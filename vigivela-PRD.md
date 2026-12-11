@@ -1,12 +1,19 @@
 # Vigivela Product Requirements Document (PRD)
 
-**Version** v1.0 draft · **Date** December 10, 2026 · **Audience** Product owners, engineers, and adapter developers
+**Version** v1.0 draft · **Date** December 11, 2026 · **Audience** Product owners, engineers, and adapter developers
 
 **Purpose.** Define the product boundary, plan the first release, and agree on acceptance criteria. The capabilities and metrics below describe delivery requirements. Implementation status and provider support require separate verification.
 
 ## 1. Product promise
 
-A user describes a problem in their own words. A large language model (LLM) uses project context to clarify the request and turn it into a structured `WorkOrder`. A background service schedules authorized work, records progress, and handles interruptions. At closure it returns a structured `DeliveryReport` explaining what was delivered, where to find the evidence, what it cost, and whether the evidence shows an improvement over previous work. Deliverables can include a difference file, analysis, code changes, or a merge request (MR).
+Vigivela is a CLI tool for managing work within a project. Users can also operate the same orders through a coding agent plugin. The background service keeps track of each order after the user leaves. The [product definition](vigivela-product-definition.md) describes four core functions.
+
+| Function | What Vigivela does |
+|---|---|
+| Intake and clarification | A large language model (LLM) uses the request and project context to draft a `WorkOrder`. It asks about missing details that affect the result and records the agreed scope and acceptance criteria. |
+| Execution and adjustment | The service schedules authorized work. It records progress, uses tool results to adjust the next step, and asks for a decision when a change needs authorization. |
+| Acceptance and delivery | Check each criterion against the actual artifact. At closure, return a `DeliveryReport` with the result, evidence, and cost. Deliverables can include a difference file, analysis, code changes, or a merge request (MR). |
+| Outcome observation | Record how each order went. Compare similar orders over time to see whether Vigivela makes fewer mistakes, meets more requirements at first delivery, and uses fewer tokens at the same quality. Users can also track the effect of a delivery on their project. |
 
 **24/7 operation.** After the original conversation closes, the service can still receive, wait for, resume, and deliver work. Progress depends on the machine, inference channel, and required tools being available. The service stays idle when the queue is empty and records why an order is waiting for a person or an execution environment. It recovers unfinished work after a restart. To cover events received while the machine was offline, an external source must support redelivery or catch-up.
 
@@ -17,19 +24,21 @@ A user describes a problem in their own words. A large language model (LLM) uses
 | Role | What they do | What they can see |
 |---|---|---|
 | Project owner | Set goals, project rules, permitted actions, and budgets. Compare outcomes. | Which work can proceed automatically, which orders need a decision, and which improvements have evidence. |
-| Requester | Submit a request through chat, the CLI, the web UI, or an existing work system. | An order ID they can use from another interface to add information, check progress, or retrieve the report. |
+| Requester | Submit a request through the CLI or coding agent plugin. | An order ID they can use from either interface to add information, check progress, or retrieve the report. |
 | Operator or reviewer | Investigate blocked work, verify results, and take over or cancel when needed. | The last successful step, the outcome of external actions, and what can happen next. |
 | Integration developer | Add a source, model, tool, or host. | Public contracts for submitting or claiming work and a common format for orders and reports. |
 
-Typical journey: install once → run `init` in a project directory → select project context and execution preferences → submit a request → answer questions if needed → close the original interface → open the same order and report in the web UI or CLI. Installing several plugins still yields one order ID.
+On first use, run `vigivela init` in the project directory, confirm the project context, and choose how the service will run work. Submit a request through the CLI or plugin. Keep the order ID to answer questions or retrieve the report later from either interface.
 
 ## 3. Installation, projects, and interfaces
 
-**R01 | One background service per OS user.** The standalone CLI, web UI, and host plugins connect to the same service, which manages SQLite. A project-level or user-level plugin installation determines where its commands are visible. Reinstallation or startup from another interface must rediscover the existing service and orders. The proposed first deployment runs on one machine, for one OS user, with a local web UI.
+**R01 | One background service per OS user.** The first release runs on one machine for one OS user. The CLI and coding agent plugin connect to the same background service and database. A project-level or user-level plugin installation determines where its commands are visible. Reinstallation or startup from another interface must rediscover the existing service and orders.
 
-**R02 | Each project has its own context.** User settings include model connections, local agents, and preferences. Keys belong in a credential store. Project settings include a stable project ID, root directory, prompts and context sources, available skills, tool permissions, executors, and budget. Git hosting and Jira are optional integrations. A subdirectory resolves to its project. Running `init` or `setup` for the same directory from the CLI, web UI, or a plugin retrieves or updates the same registration. Host-specific skill dependencies must be visible before dispatch.
+**R02 | Each project has its own context.** Running `vigivela init` in a project directory registers it in the database and shows the skills and knowledge sources found there. The user can confirm or correct the selection. Repeating setup from the CLI or plugin updates the same project. A subdirectory resolves to its project.
 
-**R03 | Interfaces are interchangeable.** The CLI supports setup, submission, queries, replies, approval, and cancellation. Host plugins expose equivalent actions through slash commands or tools. The first web UI includes a project list, order list, and order detail view. Users can submit requests, answer questions, approve or return work, cancel an order, and inspect evidence. Every interface uses the same service to check authorization and revisions. A stale reply displays the current state so the user can reconsider.
+Skills describe how to carry out work. The project knowledge base supplies rules and background for clarification, execution, and acceptance. The work order records what this request must deliver. Project settings include a stable ID, root directory, prompts, context sources, tools and their permissions, the selected executor, and budget. Required skills must be available to the selected executor before work starts. Git hosting and Jira are optional integrations.
+
+**R03 | CLI and plugin access to the same order.** The CLI supports setup, submission, progress checks, replies, approval, returning work for correction, cancellation, and retrieval of results and evidence. The plugin exposes these actions inside the coding agent. Both interfaces use the same project and order IDs and the same service to check authorization and revisions. A stale reply displays the current state so the user can reconsider. A web interface is deferred beyond the first release.
 
 ## 4. Intake and admission to execution
 
@@ -44,7 +53,7 @@ Typical journey: install once → run `init` in a project directory → select p
 
 ## 5. Submission interfaces and execution options
 
-**R05 | Three execution paths.** The service can call a model with an API key, launch a local coding agent through a verified adapter, or let an open host session claim the original order through its plugin and return results. Once a session has claimed a step, the service must prevent a second executor from doing the same step. The CLI and web UI can submit work to a local agent. A request submitted through a plugin can also run in the background through an API.
+**R05 | Two execution options.** Use the CLI to configure the model API connections and installed coding agents available on the machine, then select the executor for each project. API keys belong in a credential store. The background service can call the selected model API or launch a supported coding agent in non-interactive mode, give it the task, and collect its result. This launch works without an open interactive agent session or a separate model API key for Vigivela. An order submitted through either interface uses the project's configured executor. Only one executor can claim a given step at a time.
 
 | Configuration or condition | Required behavior |
 |---|---|
@@ -54,7 +63,7 @@ Typical journey: install once → run `init` in a project directory → select p
 | No API key and several available agents | Select and save a preference during setup. Wait for a choice if none exists. |
 | Executor offline, login required, quota exhausted, or capability missing | Save the state, cause, next action, and available alternatives. Switching billing methods requires authorization and budget. |
 
-Availability depends on an installed adapter, valid login, tool capabilities, and the required execution mode. For hosts such as Claude Code, Codex CLI, and Copilot CLI, report installation support, interactive claims, verified billing method, and unattended launch support separately. Verify background authorization explicitly. Use the host's supported login channel and report the known source of usage data in the UI and report. A host-specific order waits when its host is unavailable and resumes under the original order ID.
+Availability depends on an installed adapter, valid login, tool capabilities, and the required execution mode. For hosts such as Claude Code, Codex CLI, and Copilot CLI, verify plugin installation scope, unattended launch, background authorization, and billing method for each supported adapter. Use the host's supported login channel and identify the source of usage data in the CLI and delivery report. A host-specific order waits when its host is unavailable and resumes under the original order ID.
 
 ## 6. Orders, execution records, and reports
 
@@ -62,17 +71,17 @@ Availability depends on an installed adapter, valid login, tool capabilities, an
 
 | Record | Required information |
 |---|---|
-| `WorkOrder` | Order ID, schema version, order revision, project, source and original request reference. Goal, scope, constraints, deliverables, individual acceptance criteria, required tool capabilities, authorization, budget, stop conditions, and open questions. Register a metric, baseline, and observation window before work when measuring improvement, or record that the baseline is missing. |
-| `DeliveryReport` | Order and revision, closure status and rationale, executor, artifact references, evidence for each criterion, exceptions, and human judgments. Include elapsed, execution, and waiting time, retries, model and tool usage, cost, and human effort. Label values as measured, estimated, or unknown. |
-| Internal execution record | Run, attempts, current step, executor, state version, pending decisions, external operation keys, and outcomes. Another executor can resume using these records after the original conversation closes. |
+| `WorkOrder` | Order ID, schema version, order revision, project, source and original request reference. Goal, scope, constraints, deliverables, individual acceptance criteria, required tool capabilities, authorization, budget, stop conditions, and open questions. When the user asks to track project impact, agree on a metric and observation window during intake. Record the baseline or identify it as missing. |
+| `DeliveryReport` | Order and revision, closure status and rationale, executor, artifact references, evidence for each criterion, exceptions, and human judgments. Preserve which criteria the first delivery met as well as the final result. Include elapsed, execution, and waiting time, retries, tool and model usage, cost, and human effort. Total tokens cover all attempts, including retries. Mark the total unknown if the executor provides incomplete or no usage data. Label estimates and measurements. |
+| Internal execution record | Run, attempts, current step, executor, state version, pending decisions, external operation keys, and outcomes. Record human corrections, rework, and the reason for each intervention. Routine approvals and answers to clarification questions are tracked separately. Another executor can resume using these records after the original conversation closes. |
 
-Success, failure, and cancellation each produce a formal report. Recoverable work and orders awaiting decisions remain open. The report identifies the data or artifact version actually tested. Effects measurable only after deployment or observation belong in a dated follow-up linked to the report. Answer three questions separately: did the work meet its criteria, did it improve on the baseline, and what did the engine spend? Record an unknown per-order subscription cost when it cannot be determined. Acceptance can pass while evidence of historical improvement remains insufficient.
+Success, failure, and cancellation each produce a formal report. Recoverable work and orders awaiting decisions remain open. The report identifies the artifact version actually tested, the acceptance result, and what the engine spent. Record an unknown per-order subscription cost when it cannot be determined. Link later evidence of a missed defect or a wrongly rejected result to the original decision and artifact version. When project impact is being tracked, the order can close with a dated follow-up to compare later observations with the intake baseline.
 
 ## 7. Work states and recovery
 
 **R07 | State identifies who acts next.** The main path is received → draft or clarification → authorized and queued → running → acceptance review → closed. A reviewer can return work for correction with a reason. Distinguish waiting for a person, a host, or a retryable external service. When a stop condition is reached, mark the work blocked and let an authorized person decide whether to retry or close. Cancellation prevents further writes and preserves records of external actions already completed.
 
-**R08 | SQLite holds authoritative state. Tools establish external facts.** User actions and host reports change official state through the service. Tie each claim to an execution ID and order revision. A stale report cannot advance work. Before an external write, save the intent and a stable operation key. If a file is published just before a crash, verify it on recovery. Refer ambiguous outcomes to a person. Restarts, redelivered events, and duplicate callbacks must yield a consistent order, artifact, and report.
+**R08 | The background service owns the official record.** The service stores projects, orders, authorization, progress, pending questions, and delivery results in its database. For external artifacts it records the location and the version checked. User actions and host reports change official state through the service. Tie each claim to an execution ID and order revision. A stale report cannot advance work. Before an external write, save the intent and a stable operation key. If a file is published just before a crash, verify it on recovery. Refer ambiguous outcomes to a person. Restarts, redelivered events, and duplicate callbacks must yield a consistent order, artifact, and report.
 
 ## 8. The 4 × 6 agent workflow framework
 
@@ -97,7 +106,7 @@ The four columns describe mechanisms. The six rows describe what to examine. Eac
 | Loop | Manage queue claims, corrections within an order, and improvements across orders. Give each loop stop conditions. | Idle when empty. Block after repeated lack of progress or budget exhaustion. |
 | Graph | Define legal state transitions and decision makers. Use current evidence to choose the next step. | Closing the CLI while approval is pending preserves the wait. |
 
-The LLM interprets requests, chooses actions, and explains results. Tools supply verifiable facts. The service enforces authorization and state rules. TypeScript, LangGraph.js, and SQLite-backed checkpoints have been discussed as implementation options. **SQLite is a product design decision.** Prototype results can guide language and workflow framework selection. A workflow checkpoint and formal acceptance evidence serve distinct purposes.
+The LLM interprets requests, chooses actions, and explains results. Tools supply verifiable facts. The service enforces authorization and state rules. **SQLite is the recommended first-release database** because the single-user, single-machine setup can run without a separate database service. The database choice remains open. TypeScript and LangGraph.js are implementation options. A workflow checkpoint and formal acceptance evidence serve distinct purposes.
 
 ## 10. Autonomous progress, improvement, and metrics
 
@@ -105,12 +114,18 @@ The LLM interprets requests, chooses actions, and explains results. Tools supply
 
 **R10 | Continuous improvement.** Turn returned work, repeated retries, unusual costs, or gaps in outcomes into candidate improvement orders. Fix the evaluation set and baseline in advance. Compare versions on held-out cases and trial changes on a limited scope before wider adoption. Increased permissions or budget and relaxed criteria require independent authorization. Known-bad cases should reveal an apparent improvement achieved by deleting a failing check.
 
+Starting in M1, keep execution, acceptance, and usage evidence for every order. Use the order's scope, inputs, and agreed criteria to identify other orders of similar kind and difficulty. Assess trends once enough comparable orders exist. Until then, report the individual results.
+
 | Metric | Measurement |
 |---|---|
+| Execution and adjustment accuracy | Compare how often someone had to correct the executor and how often work had to be redone. Count ordinary approvals and clarification separately. |
+| Acceptance accuracy | Compare acceptance decisions with independently checked results. Count both accepted defects and correct results that were rejected. Mark unverified decisions as such. |
+| Completeness at first delivery | For the agreed order revision, compare the criteria met at first delivery with all the criteria due. Keep this result when later rework passes. |
+| Token use at equivalent quality | Compare total tokens across all attempts on comparable orders that achieve the same delivery quality. Report how many totals are unknown so missing data cannot appear as savings. |
 | Autonomous delivery rate | Among comparable pre-authorized orders, measure the share that pass without human rescue. Count routine required approvals separately. |
 | Reliability | Track successful recovery of recoverable interruptions, duplicate external artifacts, false acceptances, and unresolved cases. |
 | Delivery time and cost | Break time to acceptance into queue, execution, person wait, and host wait. Report cost per accepted order and share of unknown costs. |
-| Improvement | Use the preregistered metrics, baseline, sample, and observation period to classify improvement, no change, regression, or insufficient evidence. |
+| Project impact, when requested | Use the metric, baseline, sample, and observation period agreed at intake to classify improvement, no change, regression, or insufficient evidence. |
 
 Set numerical targets once pilots establish a baseline. Any capability that produces duplicate artifacts, unauthorized writes, an unapproved switch to a paid API, or acceptance of a known-bad case in a release drill requires correction and retesting.
 
@@ -118,18 +133,18 @@ Set numerical targets once pilots establish a baseline. Any capability that prod
 
 | Stage | User-facing scope | Release evidence |
 |---|---|---|
-| **M1 — Single-machine MVP** | Background service, SQLite, local CLI and web UI, project setup, both schemas, one API adapter, and one real host adapter. | Demonstrate two execution paths across scenarios A–E and identify verified capabilities of the first host. |
+| **M1 — Single-machine MVP** | Background service and database, CLI, one coding agent plugin, project setup, both public contracts, one model API adapter, and one real non-interactive coding agent adapter. | Demonstrate both execution options across scenarios A–E. Retrieve each order's acceptance evidence and token total or its unknown status. |
 | **M2 — Multiple sources and overnight operation** | Jira intake, revision, and cancellation. Scheduled scanning, capacity and budget management, backup and restore, and more host adapters. | Recover missed events, link sources, recover offline work, restart the service, upgrade an old order, and complete an actual overnight run. |
-| **M3 — Outcome feedback and broader autonomy** | Post-delivery observation, improvement candidates, version comparisons, and Sentry integration once data access is authorized. | Replay an event and trace it to the order, fix, and affected version. Demonstrate a version comparison, limited rollout, and verifiable rollback. |
+| **M3 — Outcome feedback and broader autonomy** | Use comparable order histories to evaluate versions and propose improvements. Add follow-up on requested project outcomes and Sentry integration once data access is authorized. | Replay an event and trace it to the order, fix, and affected version. Demonstrate a version comparison, limited rollout, and verifiable rollback. |
 
 **Shared case: compare two membership CSV files.** The user supplies one sentence. The LLM clarifies how to identify a member. Conventional code calculates additions, removals, and modifications. The LLM interprets the differences and the service generates an evidence-backed report. The case runs in an ordinary directory and produces a difference file.
 
 | Scenario | Observable pass condition |
 |---|---|
-| A. Standalone operation | With a model API and comparison tool, go from the original request to an accepted order and report without Git, Jira, or a coding agent. |
-| B. Host-only operation | With no engine API key, register the project from the CLI. A configured, available host helps draft, decide, and interpret. Closing the only interactive host exposes the wait reason in the web UI. Reopening it resumes the same order. |
-| C. Interface consistency | CLI and plugin setup of the same directory create one project. Submit from a plugin, answer on the web, and read the same report in the CLI. Of two concurrent replies, accept only the one valid for the current version. |
-| D. Interruption and billing boundaries | Stop the service after writing the difference file and before recording success. On restart there is one valid artifact and one formal report. Simulate host quota exhaustion: the order waits and API spending is zero. |
-| E. Evidence and isolation | Reject known-bad differences. When historical data is missing, mark improvement unknown. A second project submitting identically named files cannot access the first project's data or authorization. |
+| A. Model API execution | From the CLI, use a model API and comparison tool to complete the order without Git, Jira, or a coding agent. Retrieve the checked difference file and the report showing which criteria it met. |
+| B. Non-interactive agent execution | Start with an installed, authenticated agent, no Vigivela model API key, and no open interactive agent session. Register the project and submit the order from the CLI. The service launches the configured agent non-interactively, collects its result, and makes the checked file and report available by order ID. |
+| C. CLI and plugin consistency | Initialize the same directory twice, once from each interface. Both return the same project. Submit from the plugin, answer from the CLI, and retrieve the same order and report from both. Of two concurrent replies, accept only the one valid for the current revision. |
+| D. Interruption and billing boundaries | Stop the service after it writes the difference file and before it records success. On restart there is one valid artifact and one formal report. Exhaust the agent quota without authorizing a billing change. The order waits and model API spending stays at zero. |
+| E. Evidence and isolation | Supply an incorrect difference file, then a corrected one. Verify the first rejection and the later acceptance against the expected differences. Inspect first-delivery criteria, human corrections, rework, and total tokens across attempts. Repeat with usage unavailable and verify the total is unknown. If project impact was requested with no baseline, record insufficient evidence. A second project with identically named files cannot access the first project's data or authorization. |
 
 **Open release decisions.** Select the first OS and background startup mechanism, API provider, and host. Verify per-project and global installation and unattended operation for each host. Define schema field types and migration policy, initial pre-authorized work, budgets, and observation windows. Pilot the decisions with a real adapter, a closed original conversation, and a service restart. The MVP stages and acceptance scenarios are proposals. Implementation and release status require verification.
