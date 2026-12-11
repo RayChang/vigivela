@@ -1,0 +1,230 @@
+// Test harness: drives the compiled `vigivela` executable from separate
+// processes against a service with temporary state and runtime directories.
+// Each test file registers `afterEach(cleanup)`.
+import { Database } from 'bun:sqlite';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ancestors } from '../../src/project/resolve.ts';
+
+const ROOT = join(import.meta.dir, '..', '..');
+export const CLI = join(ROOT, 'dist', 'vigivela');
+const TIMEOUT_MS = 20_000;
+
+export interface Sandbox {
+  base: string;
+  stateDir: string;
+  runtimeDir: string;
+  dbPath: string;
+  env: Record<string, string>;
+}
+
+export interface CliResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  json<T>(): T;
+}
+
+export interface ServiceHandle {
+  pid: number;
+  stop(): Promise<number | null>;
+  kill(): Promise<void>;
+}
+
+const cleanups: (() => Promise<void>)[] = [];
+
+export async function cleanup(): Promise<void> {
+  while (cleanups.length > 0) await cleanups.pop()?.();
+}
+
+export async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function newestMtime(path: string): number {
+  const stat = statSync(path);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  return Math.max(stat.mtimeMs, ...readdirSync(path).map((entry) => newestMtime(join(path, entry))));
+}
+
+// Integration tests run the compiled executable; a stale one would test old code.
+let buildChecked = false;
+function assertFreshBuild(): void {
+  if (buildChecked) return;
+  assert.ok(existsSync(CLI), `${CLI} is missing; run "bun run build" ("bun run test" builds first).`);
+  const sources = Math.max(newestMtime(join(ROOT, 'src')), newestMtime(join(ROOT, 'package.json')));
+  assert.ok(
+    statSync(CLI).mtimeMs >= sources,
+    `${CLI} is older than src/; run "bun run build" ("bun run test" builds first).`,
+  );
+  buildChecked = true;
+}
+
+// The environment is built from scratch: no model keys, agent settings or XDG
+// paths leak in from the developer's shell, and HOME is an empty directory.
+export async function makeSandbox(): Promise<Sandbox> {
+  assertFreshBuild();
+  const base = await makeTempDir('vgv-');
+  const home = join(base, 'home');
+  await mkdir(home);
+  const sandbox: Sandbox = {
+    base,
+    stateDir: join(base, 'state'),
+    runtimeDir: join(base, 'run'),
+    dbPath: join(base, 'state', 'vigivela.db'),
+    env: {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: home,
+      LANG: 'C.UTF-8',
+      VIGIVELA_STATE_DIR: join(base, 'state'),
+      VIGIVELA_RUNTIME_DIR: join(base, 'run'),
+    },
+  };
+  // Runs before the directory is removed (cleanups run in reverse order).
+  // A service started by autostart is not ours to hold a handle on; ask it to stop.
+  cleanups.push(async () => {
+    await runCli(sandbox, base, ['service', 'stop']);
+  });
+  return sandbox;
+}
+
+// An ordinary directory: not inside a Git work tree, no skills, no KB.
+export async function makeProject(sandbox: Sandbox, name: string): Promise<string> {
+  const dir = join(sandbox.base, name);
+  await mkdir(dir, { recursive: true });
+  for (const dirOrParent of ancestors(dir)) {
+    assert.ok(!existsSync(join(dirOrParent, '.git')), `${dir} must not be inside a Git repository`);
+  }
+  return dir;
+}
+
+function collect(child: ChildProcess): Promise<CliResult> {
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
+    child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`CLI did not finish within ${TIMEOUT_MS} ms. stderr: ${stderr}`));
+    }, TIMEOUT_MS);
+    child.on('error', reject);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({
+        code,
+        stdout,
+        stderr,
+        json<T>(): T {
+          try {
+            return JSON.parse(stdout) as T;
+          } catch {
+            throw new Error(`stdout is not JSON (exit ${code}).\nstdout: ${stdout}\nstderr: ${stderr}`);
+          }
+        },
+      });
+    });
+  });
+}
+
+// Run the real CLI in a fresh process. Autostart is off unless asked for, so a
+// test that started a foreground service is sure to talk to that service.
+export function runCli(
+  sandbox: Sandbox,
+  cwd: string,
+  args: string[],
+  options: { autostart?: boolean } = {},
+): Promise<CliResult> {
+  const env = { ...sandbox.env, ...(options.autostart ? {} : { VIGIVELA_NO_AUTOSTART: '1' }) };
+  const child = spawn(CLI, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  return collect(child);
+}
+
+export const hasScript = spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0;
+
+// Run the CLI inside a pseudo-terminal (util-linux script(1)) so it takes its
+// interactive path, with `input` typed ahead in one piece.
+export function runInTerminal(sandbox: Sandbox, cwd: string, args: string[], input: string): Promise<CliResult> {
+  const quote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
+  const command = [CLI, ...args].map(quote).join(' ');
+  const child = spawn('script', ['-qec', command, '/dev/null'], {
+    cwd,
+    env: { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  child.stdin.end(input);
+  return collect(child);
+}
+
+// Launch the foreground service and wait for its ready line.
+export function startService(sandbox: Sandbox): Promise<ServiceHandle> {
+  const child = spawn(CLI, ['service', 'run'], { cwd: sandbox.base, env: sandbox.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+  const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`service not ready within ${TIMEOUT_MS} ms. stderr: ${stderr}`));
+    }, TIMEOUT_MS);
+    const earlyExit = (code: number | null): void => {
+      clearTimeout(timer);
+      reject(new Error(`service exited with ${code} before it was ready. stderr: ${stderr}`));
+    };
+    child.once('exit', earlyExit);
+    let ready = false;
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+      if (ready || !stdout.includes('"event":"ready"')) return;
+      ready = true;
+      clearTimeout(timer);
+      child.off('exit', earlyExit);
+      let stopped = false;
+      const handle: ServiceHandle = {
+        pid: child.pid ?? -1,
+        stop: async () => {
+          if (stopped) return exited;
+          stopped = true;
+          child.kill('SIGTERM');
+          return exited;
+        },
+        kill: async () => {
+          stopped = true;
+          child.kill('SIGKILL');
+          await exited;
+        },
+      };
+      cleanups.push(async () => {
+        await handle.stop();
+      });
+      resolve(handle);
+    });
+  });
+}
+
+// Read the service database directly, to check what the CLI cannot show.
+export function countRows(sandbox: Sandbox, table: 'projects' | 'orders' | 'project_sources'): number {
+  const db = new Database(sandbox.dbPath, { readonly: true });
+  try {
+    return db.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${table}`).get()?.n ?? 0;
+  } finally {
+    db.close();
+  }
+}
+
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}

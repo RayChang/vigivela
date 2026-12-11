@@ -1,0 +1,154 @@
+// The service client shared by every interface: one RPC call per request over
+// the Unix socket, plus discovery and autostart of the per-user service.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { EXIT, isErrorCode, VigivelaError } from '../core/errors.ts';
+import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
+import {
+  MAX_BODY_BYTES,
+  PROTOCOL_VERSION,
+  SERVICE_NAME,
+  type HealthResult,
+  type RpcMethod,
+} from '../core/protocol.ts';
+import { selfCommand } from '../core/version.ts';
+
+// Nothing listens on the socket: the caller may start a service.
+export class ServiceUnreachable extends Error {
+  constructor(socketPath: string, cause: string) {
+    super(`No service answers at ${socketPath} (${cause}).`);
+    this.name = 'ServiceUnreachable';
+  }
+}
+
+// Bun reports a missing socket file and a socket nobody listens on alike.
+const UNREACHABLE_CODES = new Set(['FailedToOpenSocket', 'ENOENT', 'ECONNREFUSED', 'ConnectionRefused']);
+
+export async function rpc<T>(socketPath: string, method: RpcMethod, params: unknown, timeoutMs = 30_000): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`http://localhost/rpc/${method}`, {
+      unix: socketPath,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params ?? {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const { code, name } = error as { code?: string; name?: string };
+    if (code !== undefined && UNREACHABLE_CODES.has(code)) throw new ServiceUnreachable(socketPath, code);
+    if (name === 'TimeoutError') {
+      throw new VigivelaError('service_unavailable', `The service did not answer within ${timeoutMs} ms.`);
+    }
+    throw error;
+  }
+
+  if (res.status === 413) {
+    throw new VigivelaError('invalid_request', `The request is larger than the service accepts (${MAX_BODY_BYTES} bytes).`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch {
+    throw new VigivelaError('service_mismatch', `The process at ${socketPath} did not answer with JSON.`);
+  }
+  if (res.ok) return parsed as T;
+  const error = (parsed as { error?: { code?: unknown; message?: unknown; details?: unknown } }).error;
+  throw new VigivelaError(
+    isErrorCode(error?.code) ? error.code : 'internal',
+    typeof error?.message === 'string' ? error.message : `The service answered HTTP ${res.status}.`,
+    typeof error?.details === 'object' && error.details !== null
+      ? (error.details as Record<string, unknown>)
+      : undefined,
+  );
+}
+
+// Accept only a vigivela service that speaks this protocol and uses the state
+// directory this client expects; anything else would read or write the wrong data.
+export function verifyHealth(health: HealthResult, paths: VigivelaPaths): HealthResult {
+  if (health?.service !== SERVICE_NAME) {
+    throw new VigivelaError('service_mismatch', `The process at ${paths.socketPath} is not a vigivela service.`);
+  }
+  if (health.protocolVersion !== PROTOCOL_VERSION) {
+    throw new VigivelaError(
+      'service_mismatch',
+      `The running service (version ${health.version}) speaks protocol ${health.protocolVersion}; this client needs ${PROTOCOL_VERSION}. Restart it with "vigivela service stop".`,
+    );
+  }
+  if (health.stateDir !== paths.stateDir) {
+    throw new VigivelaError(
+      'service_mismatch',
+      `The service at ${paths.socketPath} uses state directory ${health.stateDir}, but this client expects ${paths.stateDir}.`,
+    );
+  }
+  return health;
+}
+
+export interface ConnectOptions {
+  paths: VigivelaPaths;
+  autostart: boolean;
+  startTimeoutMs?: number;
+}
+
+export async function probe(paths: VigivelaPaths): Promise<HealthResult | undefined> {
+  try {
+    return verifyHealth(await rpc<HealthResult>(paths.socketPath, 'health', {}, 2000), paths);
+  } catch (error) {
+    if (error instanceof ServiceUnreachable) return undefined;
+    throw error;
+  }
+}
+
+function spawnService(paths: VigivelaPaths): ChildProcess {
+  ensurePrivateDir(paths.stateDir);
+  const logFd = openSync(paths.logPath, 'a', 0o600);
+  try {
+    const [command, ...args] = selfCommand();
+    const child = spawn(command!, [...args, 'service', 'run'], {
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      env: process.env,
+    });
+    child.unref();
+    return child;
+  } finally {
+    closeSync(logFd);
+  }
+}
+
+// Find the running service, or start one and wait until it answers. When two
+// clients start services at once, the loser exits with code 7 and both clients
+// end up talking to the winner.
+export async function connect(options: ConnectOptions): Promise<HealthResult> {
+  const { paths } = options;
+  const running = await probe(paths);
+  if (running) return running;
+  if (!options.autostart) {
+    throw new VigivelaError(
+      'service_unavailable',
+      `No vigivela service answers at ${paths.socketPath}. Start one with "vigivela service run", or unset VIGIVELA_NO_AUTOSTART.`,
+    );
+  }
+
+  const child = spawnService(paths);
+  let exitCode: number | null = null;
+  child.once('exit', (code, signal) => {
+    exitCode = code ?? (signal ? 128 : 1);
+  });
+
+  const timeoutMs = options.startTimeoutMs ?? 10_000;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const health = await probe(paths);
+    if (health) return health;
+    if (exitCode !== null && exitCode !== EXIT.alreadyRunning) {
+      throw new VigivelaError(
+        'service_unavailable',
+        `The service exited with code ${exitCode} while starting. See ${paths.logPath}.`,
+      );
+    }
+    await delay(50);
+  }
+  throw new VigivelaError('service_unavailable', `The service did not start within ${timeoutMs} ms. See ${paths.logPath}.`);
+}
