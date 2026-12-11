@@ -159,7 +159,7 @@ export function reportView(v: ReportView): string {
     lines.push(`  closed:         ${r.closedAt}`);
   }
   for (const o of v.observations) {
-    lines.push(`  observation:    ${o.kind}${o.criterionId ? ` on ${o.criterionId}` : ''}${o.value ? ` = ${o.value}` : ''}: ${o.note} (${o.actor}, ${o.observedAt})`);
+    lines.push(`  observation:    ${o.kind}${o.criterionId ? ` on ${o.criterionId}` : o.kind === 'missed_defect' ? ' (no criterion covered it)' : ''}${o.value ? ` = ${o.value}` : ''}: ${o.note} (${o.actor}, ${o.observedAt})`);
   }
   return lines.join('\n');
 }

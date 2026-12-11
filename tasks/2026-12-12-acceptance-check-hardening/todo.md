@@ -34,7 +34,7 @@ How this repository is built:
 - [x] 0 Probes on `develop` at `427f17d` that show each gap (Results, "Probes")
 - [x] 1 Acceptance guard: `approve` on `judge_criteria` is refused when a reviewed file changed
 - [ ] 2 Baseline: tool checks run when a revision is proposed and again when it is approved; warnings shown before approval; kept in the report
-- [ ] 3 Observations: a missed defect that no criterion covered
+- [x] 3 Observations: a missed defect that no criterion covered
 - [ ] 4 Verify each item: red first, `bun run build`, `bun run typecheck`, `bun run test`, mutations, independent `dispatch-verifier`
 - [ ] 5 KB capture (decisions, lessons); Results
 
@@ -53,8 +53,9 @@ How this repository is built:
    - A proposed change (`approve_change`) shows the baseline of the proposed draft.
    - A version 3 database upgrades in place and keeps its revisions.
 3. Observations (`test/integration/drill-uncovered-defect.test.ts`):
-   - `order.observe` accepts a `missed_defect` without a criterion on an order closed as succeeded and links it to the final review.
-   - It refuses one on an open, failed or cancelled order, and still refuses a `false_rejection` without a criterion.
+   - `order.observe` accepts a `missed_defect` without a criterion on an order closed as succeeded and links it to the final review; naming another review is refused.
+   - It refuses one on an open, failed or cancelled order, and still refuses a `false_rejection` without a criterion. A refused request records nothing, its request ID included.
+   - The plain `report` output marks it "(no criterion covered it)".
 4. `bun run build`, `bun run typecheck` and `bun run test` exit 0.
 5. Each changed branch has a mutation that turns a test red (Results).
 
@@ -142,3 +143,28 @@ Verifier findings (all low) and what was done:
 - The verifier did not re-run the mutations. The run above is the main session's; the report file is `~/.cache/vigivela-mutation-runs/acceptance-guard.out` (10 lines: 9 mutations and the summary).
 
 Not covered by this item: the automatic closure in `reviewNode` (no human criterion). It closes in the same step that read the files, so there is no waiting period in which they can change; the report still binds the result to the digests read.
+
+### Item 3: a missed defect that no criterion covered
+
+`src/service/handlers.ts` (`handleObserve`), `src/cli/format.ts` (the observation line), `src/core/contracts.ts` (comment on `Observation.criterionId`; the shape is unchanged), `test/integration/drill-uncovered-defect.test.ts` (3 tests). No migration: `observations.criterion_id` was already nullable.
+
+| Check | Result |
+|---|---|
+| Red first: `bun test test/integration/drill-uncovered-defect.test.ts` before the change | 2 of 3 failed (HTTP 400 "A missed defect or false rejection names a review and a criterion."); the false-rejection test passed, as intended |
+| `bun run build` | exit 0 |
+| `bun run typecheck` | exit 0 |
+| `bun run test` | exit 0; 78 pass, 0 fail in 22 files; checkpointer conformance "same results as MemorySaver" |
+| Mutations M48–M54 (below) | 7 of 7 red; the restored copy is green |
+| Independent `dispatch-verifier` | `VERDICT: PASS`; no high or medium finding; low findings handled below |
+
+| ID | Mutation | Test that goes red |
+|---|---|---|
+| M48 | Accepted on an order that did not succeed | "needs an order that was delivered as succeeded" (the failed order) |
+| M49 | May name any review | "recorded on the final review of a delivered order" |
+| M50 | Not linked to the final review | same |
+| M51 | A false rejection without a criterion is accepted | "a judgment on one criterion still names its review and its criterion" |
+| M52 | The report line does not say that no criterion covered it | "recorded on the final review of a delivered order" |
+| M53 | A missed defect on a criterion is not asked for its review | "a judgment on one criterion still names its review and its criterion" |
+| M54 | The refusal describes a closed order as still open | "needs an order that was delivered as succeeded" |
+
+Verifier findings (all low): the "nothing was recorded" assertions looked at `observations` only. They now also require that no `order.observe` request ID is kept, and the first test checks the same query against a known positive (two accepted requests give 2). The other two notes needed no change (the failed-order case is the one that catches M48; the wording is checked by pattern).
