@@ -231,3 +231,41 @@ test('the review tests the bytes on disk, not the published record: a direct wor
   assert.deepEqual(r.finalReview?.artifacts, [{ path: 'copy.txt', digest: digestOf(GOOD), size: GOOD.length }]);
   assert.deepEqual(r.artifacts, r.finalReview?.artifacts, 'the delivered artifacts are the versions that passed');
 });
+
+test('a successful report delivers the versions that passed the final review, not the last published ones', async () => {
+  const PUBLISHED = 'status: ok\n';
+  const TESTED = 'status: ok\nedited after publishing\n';
+  const d = await setup(
+    script([
+      {
+        match: 'status file',
+        intake: [
+          {
+            respond: 'proposal',
+            proposal: proposal({
+              deliverables: [{ path: 'status.txt', description: 'The status.' }],
+              criteria: [{ id: 'A', expected: 'status.txt reports ok', check: { kind: 'tool', tool: 'text_contains', path: 'status.txt', text: 'status: ok' } }],
+            }),
+          },
+        ],
+        // Publishes one version, then changes the file directly; the change still meets A.
+        execute: [{ respond: 'artifacts', files: [{ path: 'status.txt', content: PUBLISHED }], tamper: [{ path: 'status.txt', content: TESTED }] }],
+      },
+    ]),
+  );
+  const orderId = await submit(d, 'Write the status file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  const r = (await report(d, orderId)).report;
+  assert.ok(r);
+
+  const tested = [{ path: 'status.txt', digest: digestOf(TESTED), size: TESTED.length }];
+  assert.deepEqual(r.finalReview?.artifacts, tested, 'the final review lists the bytes it read');
+  assert.deepEqual(r.artifacts, tested, 'the report delivers what passed the final review');
+  // The publication record still holds the other version, so the two really differ.
+  const published = queryDb<{ digest: string }>(d.sb, 'SELECT digest FROM artifacts WHERE order_id = ?', orderId);
+  assert.deepEqual(published.map((p) => p.digest), [digestOf(PUBLISHED)]);
+  assert.match(d.service.log(), /status\.txt changed after publication/);
+});

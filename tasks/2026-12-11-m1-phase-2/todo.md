@@ -47,7 +47,10 @@ Branch `feature/m1-phase2-engine`, based on `feature/m1-phase1-cli-core` at `11d
 - [x] 13 Drill: first delivery 2/3 → 3/3
 - [x] 14 Drills: concurrent decisions, usage, recovery, stop safely, impact observation
 - [x] 15 Verify: full suite, mutations, independent `dispatch-verifier` (see Results)
-- [ ] 16 Open items: decisions D1–D7 from the user, then work W1–W5 (see Open items)
+- [x] 16 Decisions D1–D7: the user accepted every recommended default (2026-12-11)
+- [x] 17 W1 test: a successful report delivers the final review's versions (`drill-rework.test.ts`)
+- [x] 18 W2 test: a question during execution pauses and resumes the order (`drill-clarify-authorize.test.ts`)
+- [ ] 19 W3–W5 (see Open items B)
 
 ## Working notes
 
@@ -88,6 +91,8 @@ This is the single list of what remains. Everything raised in review, in the two
 
 Each has a recommended default with its basis. Nothing in B starts before its decision is made.
 
+**Decided 2026-12-11: the user accepted every recommended default ("全部照建議").** D1 is left to the PRD rewrite's author; we do not commit it. D5 and D6 mean spec text changes, made only on the docs branch by its owner.
+
 | # | Question | Recommended default and basis |
 |---|---|---|
 | D1 | The PRD in the docs worktree has an uncommitted rewrite (not ours): the web UI leaves M1 and scenarios A–E are rewritten. The plan matches the rewrite; the committed PRD still has a web UI in M1 and web steps in scenarios B and C. Commit the rewrite? | Yes, by its author. Until then the committed plan and PRD contradict each other. |
@@ -107,8 +112,8 @@ Each has a recommended default with its basis. Nothing in B starts before its de
 
 | # | Work | Size (estimate from reading the code) | Waits for |
 |---|---|---|---|
-| W1 | Test: a successful report delivers the versions that passed the final review (mutation M9 survived) | S | nothing |
-| W2 | Test: an executor question during execution pauses the order and resumes it with `execute` (`engine.ts` `askQuestion`, no test today) | S | nothing |
+| W1 | Done. Test: a successful report delivers the versions that passed the final review (M9 now red) | S | — |
+| W2 | Done. Test: an executor question during execution pauses the order and resumes it with `execute` (M10, M11 red) | S | — |
 | W3 | 3a: the plan's "two executors on one step" drill through the service | S: ~50–80 lines + ~80 test lines | D3 |
 | W4 | New revisions on a material change (no code bumps `orders.revision` today; `order_revisions` already supports `superseded` and immutable approved revisions) | M: ~300–450 lines + ~220–300 test lines | D2 |
 | W5 | 3b: stop or fence an executor that survives a restart; needs an out-of-process test executor | M–L: ~300–450 lines + ~200–250 test lines | D4 |
@@ -151,3 +156,5 @@ Starting commit `11d3251` (`feature/m1-phase1-cli-core`). Bun 1.3.11. Committed 
 | Caveat on the verifier's PASS | its brief called the recorded deviations "known and accepted as defaults pending a user decision"; the user had not accepted them, so the PASS does not cover them |
 | CoVe re-verification (2026-12-11) | gate rerun: exit 0 / 0 / 0, 52 pass. Mutations rerun in an isolated copy: M0 (resume → restart), M1 (review passes all), M2 (no write fence), M3 (conflict → absent), M4 (revocation ignored), M5 (duplicate usage), M6 (no version check), M7 (rework unmarked), M8 (review lists published versions) all red; M9 (report lists latest published instead of final review versions) survived: W1. Corrected: the new-revision gap and the unit-level executor race are deviations from plan §2, not phase 3 items. |
 | CoVe of the plan and spec (2026-12-11) | 18 claims: 11 confirmed, 1 corrected (committed PRD vs plan: D1), 2 uncertain (secrets on headless Linux, workspace confinement under `claude -p`: section C), 4 spec gaps (D2, D5, D6, D7). Local references (Hodmi `639025b`, `4d2897d`, `apps/web` `bun test ./test/unit`, PRD scenarios A–E and the membership CSV case, cross-document links) all confirmed. |
+| W1 and W2 (2026-12-11) | Both tests pass on the current code. Mutations in an isolated copy: M9 (report lists latest published versions) red on W1; M10 (a question during execution returns to intake) and M11 (the claim is kept while the question waits) red on W2. `bun run build` / `typecheck` / `test`: exit 0 / 0 / 0, 54 pass / 0 fail across 17 files; conformance identical to MemorySaver. |
+| Independent `dispatch-verifier` on W1 and W2 | VERDICT: PASS (build, typecheck, test exit 0; 54 pass). One low-severity gap fixed: W2 now also asserts that the step was claimed and then released, not merely that no claim is active. |
