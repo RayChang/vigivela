@@ -294,6 +294,15 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // The executor process of an attempt (process group and start time), so a
+    // process left running by a crashed service can be stopped on restart.
+    version: 3,
+    sql: `
+      ALTER TABLE attempts ADD COLUMN process TEXT;
+      ALTER TABLE attempts ADD COLUMN process_ended_at TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

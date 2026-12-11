@@ -1,6 +1,7 @@
 // Storage for the order engine: events, questions, revisions, executor
 // attempts and usage. Callers run these inside a transaction when several
 // writes must land together.
+import type { ProcessRecord } from '../executor/process.ts';
 import type {
   ContextVersion,
   OrderState,
@@ -225,6 +226,9 @@ export interface AttemptRow {
   outcome: string | null;
   response: ExecutorResponse | null;
   appliedAt: string | null;
+  // The executor process the call started, if any, and when it was seen to end.
+  process: ProcessRecord | null;
+  processEndedAt: string | null;
 }
 
 interface RawAttempt {
@@ -242,6 +246,8 @@ interface RawAttempt {
   outcome: string | null;
   response: string | null;
   applied_at: string | null;
+  process: string | null;
+  process_ended_at: string | null;
 }
 
 function toAttempt(r: RawAttempt): AttemptRow {
@@ -260,10 +266,12 @@ function toAttempt(r: RawAttempt): AttemptRow {
     outcome: r.outcome,
     response: r.response ? (JSON.parse(r.response) as ExecutorResponse) : null,
     appliedAt: r.applied_at,
+    process: r.process ? (JSON.parse(r.process) as ProcessRecord) : null,
+    processEndedAt: r.process_ended_at,
   };
 }
 
-export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt'>): void {
+export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt'>): void {
   db.query(
     `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, claim_id, executor, executor_version,
        context_versions, started_at)
@@ -288,6 +296,19 @@ export function listOrderAttempts(db: Database, orderId: string, purpose: Execut
     .query<RawAttempt, [string, string]>('SELECT * FROM attempts WHERE order_id = ? AND purpose = ? ORDER BY started_at, rowid')
     .all(orderId, purpose)
     .map(toAttempt);
+}
+
+export function recordAttemptProcess(db: Database, attemptId: string, record: ProcessRecord): void {
+  db.query('UPDATE attempts SET process = ?, process_ended_at = NULL WHERE attempt_id = ?').run(JSON.stringify(record), attemptId);
+}
+
+export function markAttemptProcessEnded(db: Database, attemptId: string, now: string): void {
+  db.query('UPDATE attempts SET process_ended_at = ? WHERE attempt_id = ? AND process IS NOT NULL AND process_ended_at IS NULL').run(now, attemptId);
+}
+
+// Attempts whose executor process was not seen to end.
+export function listOpenProcessAttempts(db: Database): AttemptRow[] {
+  return db.query<RawAttempt, []>('SELECT * FROM attempts WHERE process IS NOT NULL AND process_ended_at IS NULL ORDER BY started_at, rowid').all().map(toAttempt);
 }
 
 export function getAttempt(db: Database, attemptId: string): AttemptRow | undefined {

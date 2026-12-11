@@ -6,7 +6,7 @@ import { ORDER_STATES } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { newOrderId, newProjectId } from '../../src/core/ids.ts';
 import { openDatabase, transaction } from '../../src/store/database.ts';
-import { LATEST_MIGRATION } from '../../src/store/migrations.ts';
+import { LATEST_MIGRATION, MIGRATIONS } from '../../src/store/migrations.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -53,6 +53,23 @@ test('a new database is migrated to the latest version, and reopening changes no
   const again = openDatabase(path);
   assert.equal(userVersion(again), LATEST_MIGRATION);
   again.close();
+});
+
+test('a version 2 database is upgraded in place and keeps its attempts', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 2)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 2');
+  seed.run(
+    "INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, executor, executor_version, context_versions, started_at) VALUES ('att_1', 'ord_1', 1, 'execute', 1, 'scripted', '1', '[]', '2026-12-11T00:00:00.000Z')",
+  );
+  seed.close();
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 3);
+  const rows = db.query<Record<string, unknown>, []>('SELECT attempt_id, executor, outcome, process, process_ended_at FROM attempts').all();
+  assert.deepEqual(rows, [{ attempt_id: 'att_1', executor: 'scripted', outcome: null, process: null, process_ended_at: null }]);
+  db.close();
 });
 
 test('a newer database is refused and left unchanged', async () => {

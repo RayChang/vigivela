@@ -16,6 +16,9 @@
 //                             -- during execution: a `result` proposing a new agreement
 //   { "respond": "artifacts", "files": [{ "path", "content" }], "summary"?, "usage"?, "usageCallbacks"?,
 //     "afterAbort"?: true,          -- act only once the service aborts the call (an obsolete worker)
+//     "spawn"?: [argv...],          -- first run this process through the service and wait for it;
+//                                    when stopped, return at once, or with "spawnWaits": true keep
+//                                    waiting until the process exits
 //     "ignorePublishErrors"?: true, -- report success even when a write is refused
 //     "tamper"?: [{ "path", "content" }] } -- afterwards, write these files directly into the
 //                                            workspace, bypassing publish (as an agent with
@@ -141,6 +144,14 @@ export class ScriptedExecutor implements ExecutorAdapter {
         return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: typeof step.reason === 'string' ? step.reason : null, usage };
       case 'artifacts': {
         if (step.afterAbort === true) await waitForAbort(signal);
+        if (Array.isArray(step.spawn)) {
+          // Like an adapter that returns as soon as it is stopped, without waiting
+          // for its process: ending the process is the service's job.
+          const child = tools.spawn(step.spawn.map(String));
+          const exit = step.spawnWaits === true ? await child.exited : await Promise.race([child.exited, waitForAbort(signal).then(() => null)]);
+          if (exit === null || signal.aborted) return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };
+          if (exit.code !== 0) return { kind: 'error', message: `The executor process ended with ${exit.code ?? exit.signal}.`, retryable: false, usage };
+        }
         const files = Array.isArray(step.files) ? step.files : [];
         const published: string[] = [];
         for (const file of files) {

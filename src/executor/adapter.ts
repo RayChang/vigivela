@@ -2,6 +2,7 @@
 // in phase 2; Claude Code and the model API in phase 3). An executor interprets
 // a request or carries out one claimed step. It proposes and reports; only the
 // service approves transitions, checks criteria and closes orders.
+import type { ChildExit } from './process.ts';
 import type {
   ArtifactRef,
   Budget,
@@ -89,6 +90,16 @@ export interface ExecutorTools {
   publish(path: string, content: string | Uint8Array): Promise<ArtifactRef>;
   // A usage callback. Repeating a callId adds nothing.
   reportUsage(entry: UsageEntry): void;
+  // Start an executor process (argv, no shell) in the workspace. The service
+  // records it on the attempt, stops its process group when the call is
+  // stopped, and stops it on restart if a crash left it running. One process
+  // per call.
+  spawn(argv: readonly string[]): ExecutorChild;
+}
+
+export interface ExecutorChild {
+  pid: number;
+  exited: Promise<ChildExit>;
 }
 
 export interface ExecutorAdapter {

@@ -149,6 +149,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   let engine: Engine;
   try {
     engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log) });
+    // Before the socket takes requests, so no decision can start a step while
+    // a process a crashed service left running is still being stopped.
+    await engine.stopLeftoverProcesses();
   } catch (error) {
     db.close();
     lock.release();
