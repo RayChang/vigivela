@@ -3,7 +3,7 @@
 // and binds each result to the digest of the bytes it read. Human criteria
 // stay pending until a person judges them.
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import type { ArtifactRef, CheckEvidence, Criterion, CriterionReview, ToolCheck } from '../core/contracts.ts';
+import type { ArtifactRef, CheckEvidence, Criterion, CriterionReview, Review, ToolCheck } from '../core/contracts.ts';
 import { digestOf, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 
 export const REVIEWER = 'reviewer:vigivela';
@@ -98,4 +98,46 @@ export function versionsOnDisk(root: string, submitted: readonly ArtifactRef[]):
     versions.push({ path: ref.path, digest: digestOf(bytes), size: bytes.length });
   }
   return versions;
+}
+
+// A file whose bytes are no longer the ones a review read.
+export interface ChangedFile {
+  path: string;
+  reviewed: string;
+  // The digest on disk now; null when the file is gone or no longer inside the project.
+  found: string | null;
+}
+
+function digestOnDisk(root: string, path: string): string | null {
+  let file: string;
+  try {
+    file = resolveForRead(root, path);
+  } catch (error) {
+    if (error instanceof WorkspacePathError) return null;
+    throw error;
+  }
+  if (!existsSync(file) || !statSync(file).isFile()) return null;
+  return digestOf(readFileSync(file));
+}
+
+// The files a review relied on that differ on disk now. A review relies on
+// every version in its artifact list (what a person is shown) and on the bytes
+// each tool criterion read, which can belong to a file the attempt never
+// published. A judgment on that review is only about those bytes.
+export function changedSinceReview(root: string, review: Review): ChangedFile[] {
+  const reviewed: { path: string; digest: string }[] = review.artifacts.map((a) => ({ path: a.path, digest: a.digest }));
+  for (const criterion of review.criteria) {
+    const path = criterion.evidence?.args.path;
+    const digest = criterion.evidence?.testedDigest;
+    if (path && digest) reviewed.push({ path, digest });
+  }
+  const onDisk = new Map<string, string | null>();
+  const changed: ChangedFile[] = [];
+  for (const { path, digest } of reviewed) {
+    if (!onDisk.has(path)) onDisk.set(path, digestOnDisk(root, path));
+    const found = onDisk.get(path) ?? null;
+    if (found === digest || changed.some((c) => c.path === path && c.reviewed === digest)) continue;
+    changed.push({ path, reviewed: digest, found });
+  }
+  return changed;
 }

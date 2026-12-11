@@ -12,6 +12,7 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams } from '../core/protocol.ts';
+import { changedSinceReview, type ChangedFile } from '../engine/checks.ts';
 import { blockOrder, remainingLimits } from '../engine/claims.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
@@ -26,6 +27,7 @@ import {
   revokeAuthorization,
 } from '../store/execution.ts';
 import { getOrder, type OrderRow } from '../store/orders.ts';
+import { getProjectById } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { digest, requireProject, statusOf, type ServiceContext } from './handlers.ts';
 
@@ -57,6 +59,18 @@ function notPending(row: OrderRow, command: string): VigivelaError {
 // The artifact versions a person judged, as one string for the criterion record.
 function testedVersions(refs: { path: string; digest: string }[]): string {
   return refs.map((r) => `${r.path}@${r.digest}`).join(', ');
+}
+
+// A person accepts what a review read. When one of those files has changed
+// since, the acceptance is refused before anything is recorded: the order keeps
+// waiting, and the person can restore the reviewed version, return the work or cancel.
+function artifactsChanged(ctx: ServiceContext, row: OrderRow, sequence: number, changed: ChangedFile[]): VigivelaError {
+  const files = changed.map((c) => `${c.path} (reviewed ${c.reviewed}, ${c.found ? `now ${c.found}` : 'is missing now'})`).join('; ');
+  return new VigivelaError(
+    'artifacts_changed',
+    `Order ${row.orderId} cannot be accepted: files changed after review ${sequence}: ${files}. Restore the reviewed version and approve again, or send the work back: vigivela return ${row.orderId} "<reason>" --at ${row.stateVersion}.`,
+    { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, changed, latest: statusOf(ctx, row) },
+  );
 }
 
 // Authorize a draft revision for the configured executor within its budget,
@@ -161,6 +175,10 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     if (pending?.kind === 'judge_criteria') {
       const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
       if (!review) throw notPending(row, 'approve');
+      const root = getProjectById(ctx.db, row.projectId)?.root;
+      if (!root) throw new Error(`Project ${row.projectId} does not exist.`);
+      const changed = changedSinceReview(root, review);
+      if (changed.length > 0) throw artifactsChanged(ctx, row, review.attempt, changed);
       const tested = testedVersions(pending.testedVersions);
       for (const id of pending.criteria) judgeCriterion(ctx.db, review.reviewId, id, 'pass', tested, actor, now);
       const judged = listReviews(ctx.db, row.orderId, row.revision).at(-1);
