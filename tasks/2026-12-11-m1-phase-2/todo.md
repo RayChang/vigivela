@@ -124,7 +124,7 @@ Each has a recommended default with its basis. Nothing in B starts before its de
 | W4 | Done. New revisions on a material change (`drill-revision.test.ts`; M0, M14–M25 red) | M | — |
 | W5 | Done. 3b, option A: executor processes are recorded and stopped on cancellation and on restart (`drill-executor-process.test.ts`, `test/unit/process.test.ts`; M26–M31 red) | M | — |
 
-Phase 2 is done when W1–W5 pass with `bun run build`, `bun run typecheck` and `bun run test`, and the user has answered D1–D7. Status 2026-12-11: W1–W5 done and committed; D1–D7 answered. Left for others: D1 (the PRD rewrite's author commits it), D5/D6 spec text and the new public fields (docs owner).
+Phase 2 is done when W1–W5 pass with `bun run build`, `bun run typecheck` and `bun run test`, and the user has answered D1–D7. Status 2026-12-11: W1–W5 done and committed; D1–D7 answered. On the user's instruction (2026-12-11): this branch was fast-forwarded into `develop`; the PRD rewrite was checked against the plan and the code and committed on `docs/product-definition` (`2ed397a`); the spec now records D5, D6, the W4 fields and the W5 process handling (`261a576`, same branch). Nothing was pushed.
 
 Follow-ups from the W5 reviews (low, not blocking; for phase 3 with the real adapter): a process group that cannot be stopped even by SIGKILL is logged and left recorded, but the step is not held back (`settleChild`, `stopLeftoverProcesses` in `src/engine/engine.ts`); when recording a process fails, the stop is not awaited and not confirmed (`spawnFor`); a leftover group whose leader is gone is tested through `isRunning`/`stopGroup` only, not through a restart drill.
 
