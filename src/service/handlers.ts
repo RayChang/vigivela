@@ -233,7 +233,7 @@ function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Judge ${pending.criteria.join(', ')} on the tested artifacts: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}.`,
+            description: `Judge ${pending.criteria.join(', ')} on the tested artifacts: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,
           },
         };
       }

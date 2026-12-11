@@ -134,7 +134,8 @@ function baselineLine(b: Baseline): string {
 
 function reviewLine(review: Review): string {
   const results = review.criteria.map((c) => `${c.criterionId} ${c.result}`).join(', ');
-  return `${review.passed}/${review.total} pass (review ${review.attempt}: ${results})`;
+  const candidate = review.candidate === null ? '' : ` of candidate ${review.candidate}`;
+  return `${review.passed}/${review.total} pass (review ${review.attempt}${candidate}: ${results})`;
 }
 
 function usageLine(usage: UsageSummary): string {

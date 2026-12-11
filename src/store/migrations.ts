@@ -303,6 +303,40 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE attempts ADD COLUMN process_ended_at TEXT;
     `,
   },
+  {
+    // One candidate can be reviewed more than once: a review that could not
+    // check a criterion is repeated on retry, and a person can ask for the files
+    // to be reviewed again as they are now. Migration 2 allowed one review per
+    // attempt (UNIQUE on reviews.attempt_id). SQLite cannot drop a constraint,
+    // so the table is rebuilt: every row is copied with its IDs, and the rows
+    // of criterion_results and observations that refer to a review stay as they
+    // are. Foreign keys are checked at commit instead of per statement, so the
+    // commit fails, and nothing changes, unless every reference that held
+    // before still holds.
+    version: 4,
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+
+      CREATE TABLE reviews_before_4 AS SELECT * FROM reviews ORDER BY rowid;
+      DROP TABLE reviews;
+
+      CREATE TABLE reviews (
+        review_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        -- The candidate that was reviewed. Several reviews can name one attempt.
+        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+        sequence INTEGER NOT NULL CHECK (sequence >= 1),
+        artifacts TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (order_id, revision, sequence)
+      );
+
+      INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at)
+        SELECT review_id, order_id, revision, attempt_id, sequence, artifacts, created_at FROM reviews_before_4 ORDER BY rowid;
+      DROP TABLE reviews_before_4;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

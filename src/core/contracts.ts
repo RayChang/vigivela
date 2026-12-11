@@ -328,7 +328,12 @@ export interface CriterionReview {
 export interface Review {
   reviewId: string;
   revision: number;
+  // The number of this review within the revision, starting at one.
   attempt: number;
+  // The number of the execution attempt whose candidate this review read. Two
+  // reviews with the same number read one candidate: the second repeats the
+  // first, it is not rework. Null in a report stored before reviews said so.
+  candidate: number | null;
   artifacts: ArtifactRef[];
   criteria: CriterionReview[];
   passed: number;
