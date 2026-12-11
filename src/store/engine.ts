@@ -190,6 +190,16 @@ export function saveDraft(db: Database, orderId: string, revision: number, workO
   ).run(orderId, revision, JSON.stringify(workOrder), now);
 }
 
+// The revision a later approved change replaced. Its work order stays as approved.
+export function supersedeRevision(db: Database, orderId: string, revision: number): void {
+  db.query("UPDATE order_revisions SET status = 'superseded' WHERE order_id = ? AND revision = ? AND status = 'approved'").run(orderId, revision);
+}
+
+export function listRevisions(db: Database, orderId: string): RevisionRow[] {
+  const numbers = db.query<{ revision: number }, [string]>('SELECT revision FROM order_revisions WHERE order_id = ? ORDER BY revision').all(orderId);
+  return numbers.flatMap((r) => getRevision(db, orderId, r.revision) ?? []);
+}
+
 export function approveRevision(db: Database, orderId: string, revision: number, now: string): void {
   db.query("UPDATE order_revisions SET status = 'approved', approved_at = ? WHERE order_id = ? AND revision = ? AND status = 'draft'").run(
     now,
@@ -270,6 +280,14 @@ export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'out
     JSON.stringify(a.contextVersions),
     a.startedAt,
   );
+}
+
+// Every attempt of the order, all revisions, oldest first.
+export function listOrderAttempts(db: Database, orderId: string, purpose: ExecutorPurpose): AttemptRow[] {
+  return db
+    .query<RawAttempt, [string, string]>('SELECT * FROM attempts WHERE order_id = ? AND purpose = ? ORDER BY started_at, rowid')
+    .all(orderId, purpose)
+    .map(toAttempt);
 }
 
 export function getAttempt(db: Database, attemptId: string): AttemptRow | undefined {

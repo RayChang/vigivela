@@ -14,7 +14,7 @@ import {
 } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from '../store/database.ts';
-import { getRevision, listAttempts, listEvents, listUsage, type OrderEvent } from '../store/engine.ts';
+import { getRevision, listAttempts, listEvents, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
 import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listIntents, listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { transition } from './transitions.ts';
@@ -24,6 +24,8 @@ import { summarizeUsage } from './usage.ts';
 function interventionKind(event: OrderEvent): InterventionKind | null {
   switch (event.kind) {
     case 'clarification':
+    // Returning a proposed change settles the scope under the revision in force.
+    case 'change_rejected':
       return 'clarification';
     case 'approval':
       return 'approval';
@@ -127,6 +129,9 @@ function buildReport(db: Database, row: OrderRow, reason: string): DeliveryRepor
     unresolvedCriteria: unresolved,
     exceptions,
     impactStudy: workOrder?.impactStudy ?? null,
+    earlierRevisions: listRevisions(db, row.orderId)
+      .filter((r) => r.revision < row.revision && r.status !== 'draft')
+      .map((r) => ({ revision: r.revision, status: r.status as 'approved' | 'superseded', approvedAt: r.approvedAt, reviews: listReviews(db, row.orderId, r.revision) })),
     closedAt,
   };
 }

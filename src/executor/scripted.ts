@@ -12,6 +12,8 @@
 // the same step. Step is one of:
 //   { "respond": "question", "question", "expectedDecision", "evidence"?, "usage"? }
 //   { "respond": "proposal", "proposal": WorkOrderProposal, "usage"? }
+//   { "respond": "change", "proposal": WorkOrderProposal, "reason", "usage"? }
+//                             -- during execution: a `result` proposing a new agreement
 //   { "respond": "artifacts", "files": [{ "path", "content" }], "summary"?, "usage"?, "usageCallbacks"?,
 //     "afterAbort"?: true,          -- act only once the service aborts the call (an obsolete worker)
 //     "ignorePublishErrors"?: true, -- report success even when a write is refused
@@ -21,7 +23,8 @@
 //   { "respond": "unavailable", "reason", "detail" }
 //   { "respond": "error", "message", "retryable" }
 //   { "respond": "wait" }   -- runs until the service aborts the call
-//   { "when": { "contextContains"?: text, "answerContains"?: text }, "then": Step, "else": Step }
+//   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
+//               "returnReasonContains"?: text }, "then": Step, "else": Step }
 import { readFileSync, writeFileSync } from 'node:fs';
 import { VigivelaError } from '../core/errors.ts';
 import { resolveForWrite } from '../core/workspace.ts';
@@ -109,7 +112,9 @@ export class ScriptedExecutor implements ExecutorAdapter {
       const answers = request.answers.map((a) => a.answer).join('\n');
       const holds =
         (typeof when.contextContains !== 'string' || context.includes(when.contextContains)) &&
-        (typeof when.answerContains !== 'string' || answers.includes(when.answerContains));
+        (typeof when.answerContains !== 'string' || answers.includes(when.answerContains)) &&
+        (typeof when.revision !== 'number' || request.revision === when.revision) &&
+        (typeof when.returnReasonContains !== 'string' || (request.returnReason ?? '').includes(when.returnReasonContains));
       step = holds ? step.then : step.else;
     }
     if (!isRecord(step)) return `step ${request.attempt} resolves to nothing`;
@@ -132,6 +137,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
         };
       case 'proposal':
         return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: null, usage };
+      case 'change':
+        return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: typeof step.reason === 'string' ? step.reason : null, usage };
       case 'artifacts': {
         if (step.afterAbort === true) await waitForAbort(signal);
         const files = Array.isArray(step.files) ? step.files : [];
