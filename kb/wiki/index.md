@@ -1,6 +1,6 @@
 # Vigivela Wiki — Index
 
-> Auto-maintained. Last updated: 2026-12-11
+> Auto-maintained. Last updated: 2026-12-12
 
 ## root
 
@@ -28,11 +28,13 @@
 - [[decisions/sqlite-record|SQLite holds authoritative state]] — The service writes official state to SQLite so interfaces and executors can resume the same work.
 - [[decisions/runtime-and-service|Bun runtime and one local service]] — One Bun-compiled executable; a single per-user service owns the SQLite database and serves the CLI over a Unix socket.
 - [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 engine: SQLite is official, claims are fenced, proposed changes open a new revision, executor processes are stopped, and the service checks artifacts itself.
+- [[decisions/acceptance-hardening|Acceptance guard, baseline and uncovered misses]] — A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion.
 
 ## lessons
 
 - [[lessons/phase-1|Phase 1 implementation lessons]] — Mistakes caught in phase 1, each with its signal and a tripwire against a repeat.
 - [[lessons/phase-2|Phase 2 implementation lessons]] — Mistakes and pitfalls from building the phase 2 engine. Each entry names the signal that caught it and the tripwire that prevents a repeat.
+- [[lessons/acceptance-hardening|Acceptance hardening lessons]] — Pitfalls found while closing three acceptance gaps, each with its signal and a tripwire.
 
 ## Sources (4)
 
@@ -42,4 +44,4 @@
 - [[summaries/vigivela-understanding]] — An early explainer that follows one order from intake to closure.
 
 ---
-**Total: 11 pages**
+**Total: 13 pages**

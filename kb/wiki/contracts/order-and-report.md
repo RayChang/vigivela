@@ -4,9 +4,9 @@ summary: WorkOrder records the authorized agreement. DeliveryReport identifies e
 category: contracts
 tags: [contracts, acceptance]
 status: seedling
-sources: [vigivela-PRD.md]
+sources: [vigivela-PRD.md, tasks/2026-12-12-acceptance-check-hardening/todo.md]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # The work order and delivery report
@@ -15,9 +15,12 @@ updated: 2026-12-11
 
 **At closure.** Success, failure, and cancellation all produce a report. Link each criterion to evidence and the version tested. Record the actual executor, waiting time, retries, and resource use. An order can pass acceptance without a historical baseline, in which case improvement is unknown. [PRD, R06](../../raw/sources/vigivela-PRD.md)
 
+**Baseline (added 2026-12-12).** A work order carries a `baseline`: what its tool criteria said about the project when the revision was proposed and, once approved, when it was approved. It lists one result per tool criterion, the criteria that already pass and the deliverables no tool criterion reads. The delivery report copies the baseline of the delivered revision. Records stored earlier read with `baseline: null`. The reasons are on [[decisions/acceptance-hardening]]. (Task file `tasks/2026-12-12-acceptance-check-hardening/todo.md`, Results, item 2.)
+
 **Open decisions.** Field types, serialization, and migration of older orders belong to the implementation specification. [PRD, sections 6 and 11](../../raw/sources/vigivela-PRD.md)
 
 ## See also
 
 - [[delivery/order-lifecycle]]
 - [[delivery/task-acceptance]]
+- [[decisions/acceptance-hardening]]

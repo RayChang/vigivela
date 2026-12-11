@@ -1,0 +1,8 @@
+M48 an uncovered missed defect is accepted on an order that did not succeed -> RED | (fail) a missed defect without a criterion needs an order that was del
+M49 an uncovered missed defect may name any review -> RED | (fail) a missed defect that no criterion covered is recorded on the fi
+M50 the observation is not linked to the final review -> RED | (fail) a missed defect that no criterion covered is recorded on the fi
+M51 a false rejection without a criterion is accepted -> RED | (fail) a judgment on one criterion still names its review and its crit
+M52 the report line does not say that no criterion covered the defect -> RED | (fail) a missed defect that no criterion covered is recorded on the fi
+M53 a missed defect on a criterion is not asked for its review -> RED | (fail) a judgment on one criterion still names its review and its crit
+M54 the refusal describes a closed order as still open -> RED | (fail) a missed defect without a criterion needs an order that was del
+7 of 7 mutations ran, 7 red; restored copy: green

@@ -22,3 +22,4 @@ updated: 2026-12-11
 - [[contracts/order-and-report]]
 - [[integrations/execution-routes]]
 - [[delivery/order-lifecycle]]
+- [[decisions/acceptance-hardening]]

@@ -1,0 +1,10 @@
+M39 the acceptance guard is removed -> RED | (fail) acceptance is refused when a reviewed artifact was replaced, an; (fail) a reviewed artifact that is gone counts as changed, and the pla; (fail) a file that a tool criterion read is checked too, even though t; (fail) a published artifact that no tool criterion reads is checked to
+M40 the bytes a tool criterion read are not compared -> RED | (fail) a file that a tool criterion read is checked too, even though t
+M41 the review's artifact list is not compared -> RED | (fail) a published artifact that no tool criterion reads is checked to
+M42 a missing file counts as unchanged -> RED | (fail) a reviewed artifact that is gone counts as changed, and the pla
+M43 return is refused too while the files differ -> RED | (fail) the work can still be returned while the files differ [1021.44m
+M44 the refusal exits with the generic failure code -> RED | (fail) acceptance is refused when a reviewed artifact was replaced, an; (fail) a reviewed artifact that is gone counts as changed, and the pla; (fail) a file that a tool criterion read is checked too, even though t; (fail) a published artifact that no tool criterion reads is checked to
+M45 the digest found on disk is not reported -> RED | (fail) acceptance is refused when a reviewed artifact was replaced, an; (fail) a file that a tool criterion read is checked too, even though t; (fail) a published artifact that no tool criterion reads is checked to
+M46 the refusal does not carry the current state -> RED | (fail) acceptance is refused when a reviewed artifact was replaced, an
+M47 the refusal answers with a server error over the socket -> RED | (fail) a reviewed artifact that is gone counts as changed, and the pla
+9 of 9 mutations ran, 9 red; restored copy: green

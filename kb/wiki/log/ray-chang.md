@@ -4,6 +4,18 @@
 
 ---
 
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 20
+- Issues found: 0
+
+## [2026-12-12] capture | Acceptance hardening: decisions and lessons
+- Source: `tasks/2026-12-12-acceptance-check-hardening/todo.md` (a comparison of acceptance with the Claude Code team's article on verification; three of its 13 proposals were built).
+- Decisions captured: a person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline kept in the work order and the report; a missed defect may name no criterion. Two open questions recorded: reviewing one candidate more than once, and where owner-written checks live.
+- Lessons captured: a judgment bound to a version only in the record; passing checks that could not have failed; an offered command no test ran (`retry` after an uncheckable review); an unanchored `rsync --exclude` that emptied the mutation copy.
+- Pages created: [[decisions/acceptance-hardening]], [[lessons/acceptance-hardening]]
+- Pages updated: [[contracts/order-and-report]] (the baseline), [[decisions/engine-and-acceptance]] (Status: Outdated on observations), [[delivery/task-acceptance]] and [[lessons/phase-2]] (See also)
+
 ## [2026-12-11] migrate | Upgraded KB to current schema
 - Schema: rebuilt from template v1; preserved: the project name, the six categories with their annotations (product, contracts, delivery, integrations, decisions, lessons) and the Capture rule that every lesson states the failure mode, the signal and a tripwire. The Tag Vocabulary is left empty, so tags stay free-form.
 - New in the schema: the template version line, secret and scoped-absence rules, `aliases`, Status blocks, Open Questions, Current picture, the `sources` Verify target, and the query rule to say "Not in the KB" first.
