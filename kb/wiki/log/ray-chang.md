@@ -4,6 +4,17 @@
 
 ---
 
+## [2026-12-11] migrate | Upgraded KB to current schema
+- Schema: rebuilt from template v1; preserved: the project name, the six categories with their annotations (product, contracts, delivery, integrations, decisions, lessons) and the Capture rule that every lesson states the failure mode, the signal and a tripwire. The Tag Vocabulary is left empty, so tags stay free-form.
+- New in the schema: the template version line, secret and scoped-absence rules, `aliases`, Status blocks, Open Questions, Current picture, the `sources` Verify target, and the query rule to say "Not in the KB" first.
+- Already in place, unchanged: the `## Knowledge Base` section in AGENTS.md, per-developer logs, `summaries/` (every raw source has one), `overview.md`, the index Sources section. No existing page was rewritten.
+- Lint after: 0 errors, 0 warnings
+
+## [2026-12-11] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 18
+- Issues found: 0
+
 ## [2026-12-11] lint | Health check: 0 errors, 1 warnings, 0 info
 - Mode: structural
 - Pages scanned: 18
