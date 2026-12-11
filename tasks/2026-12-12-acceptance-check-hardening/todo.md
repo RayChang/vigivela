@@ -46,7 +46,7 @@ Part 2 (after the user decided D1–D6):
 - [x] 7 Proposal 4: the owner registers checks in `.vigivela/checks.json` and accepts them by digest (`vigivela checks`, `vigivela checks accept`); a criterion names a registered check; the service runs it at review
 - [x] 8 Proposal 5: standing checks attach to a draft by its deliverables; `publish` refuses protected paths and paths a standing check covers that the order does not carry
 - [x] 9 D2: spec text for what Part 1 and Part 2 add
-- [ ] 10 Verify each item as in 4; KB capture; Results (done except the mutation runs on the final tree, see "Final state" at the end)
+- [x] 10 Verify each item as in 4; KB capture; Results
 
 ## Acceptance criteria
 
@@ -452,6 +452,5 @@ Run on the final tree (the source of `4358597`):
 Failed or pending checks:
 
 - No check failed.
-- PENDING: the mutation runs on the final tree. All six sets were started in isolated copies (`command-check` 59, `standing-check` 48, `review-again` 16, `baseline` 24, `guard` 9, `observe` 7) and had not finished when the session ended. Their reports are written to `/home/server/.claude/jobs/71fa1e12/tmp/final-<set>.out`; copy them into `mutations/` here and check that every line says RED and the last line says "restored copy: green". To run a set again: `rsync -a --delete --exclude /.git --exclude /dist <worktree>/ <copy>/`, then `python3 tasks/2026-12-12-acceptance-check-hardening/mutations/mutate.py <copy> <set> <report file>`.
-- What exists so far: `command-check` 53 of 55 red before the fixes (the two others explained under item 7; the 4 mutations added for the fixes have not run, one of them was reproduced by hand by the verifier), `standing-check` 30 of 30 red before the fixes (`mutations/standing-check.out`; the 18 added mutations have not run, one was reproduced by hand by the verifier), `review-again` 16 of 16 red.
+- The mutation runs on the final tree finished after the commit that added this table, each in an isolated copy: `command-check` 59 of 59 red, `standing-check` 48 of 48, `review-again` 16 of 16, `baseline` 24 of 24, `guard` 9 of 9, `observe` 7 of 7; 163 mutations, all red, and the restored copy green each time. Reports: `mutations/<set>.out`. The independent verifiers read earlier reports and reproduced four mutations by hand; they did not run the sets.
 - Nothing was pushed or merged.
