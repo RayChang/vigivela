@@ -27,10 +27,12 @@
 
 - [[decisions/sqlite-record|SQLite holds authoritative state]] — The service writes official state to SQLite so interfaces and executors can resume the same work.
 - [[decisions/runtime-and-service|Bun runtime and one local service]] — One Bun-compiled executable; a single per-user service owns the SQLite database and serves the CLI over a Unix socket.
+- [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 design. SQLite state is official and LangGraph only coordinates; claims are checked and fenced; the service checks the artifacts itself; closure writes one report.
 
 ## lessons
 
 - [[lessons/phase-1|Phase 1 implementation lessons]] — Mistakes caught in phase 1, each with its signal and a tripwire against a repeat.
+- [[lessons/phase-2|Phase 2 implementation lessons]] — Mistakes and pitfalls from building the phase 2 engine. Each entry names the signal that caught it and the tripwire that prevents a repeat.
 
 ## Sources (2)
 
@@ -38,4 +40,4 @@
 - [[summaries/show-me-vigivela]] — A worked example for discussing task breakdown and acceptance.
 
 ---
-**Total: 9 pages**
+**Total: 11 pages**
