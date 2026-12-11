@@ -26,6 +26,11 @@
 ## decisions
 
 - [[decisions/sqlite-record|SQLite holds authoritative state]] — The service writes official state to SQLite so interfaces and executors can resume the same work.
+- [[decisions/runtime-and-service|Bun runtime and one local service]] — One Bun-compiled executable; a single per-user service owns the SQLite database and serves the CLI over a Unix socket.
+
+## lessons
+
+- [[lessons/phase-1|Phase 1 implementation lessons]] — Mistakes caught in phase 1, each with its signal and a tripwire against a repeat.
 
 ## Sources (2)
 
@@ -33,4 +38,4 @@
 - [[summaries/show-me-vigivela]] — A worked example for discussing task breakdown and acceptance.
 
 ---
-**Total: 7 pages**
+**Total: 9 pages**
