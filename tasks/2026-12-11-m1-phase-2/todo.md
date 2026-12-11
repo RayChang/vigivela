@@ -50,7 +50,8 @@ Branch `feature/m1-phase2-engine`, based on `feature/m1-phase1-cli-core` at `11d
 - [x] 16 Decisions D1–D7: the user accepted every recommended default (2026-12-11)
 - [x] 17 W1 test: a successful report delivers the final review's versions (`drill-rework.test.ts`)
 - [x] 18 W2 test: a question during execution pauses and resumes the order (`drill-clarify-authorize.test.ts`)
-- [ ] 19 W3–W5 (see Open items B)
+- [x] 19 W3 drill: two workers race for one step through the service (`drill-concurrent.test.ts`)
+- [ ] 20 W4–W5 (see Open items B)
 
 ## Working notes
 
@@ -81,7 +82,7 @@ Decisions:
 - Fault injection for the recovery drill: `VIGIVELA_TEST_FAULT=crash_after_publish_write` makes the service SIGKILL itself after a write and before recording it. It is honored only together with `VIGIVELA_TEST_EXECUTOR`.
 - Spec gaps, defaults until the user decides: the CLI table has no command for revoking a grant or for recording later observations, so `order.revoke` and `order.observe` are service methods only, exercised by the drills over the socket (D5). `waiting_for_retry` resumes on a person's `retry`; there is no automatic backoff yet (D7).
 
-- Two executors racing for one step is tested at the claim level (`test/unit/claims.test.ts`, two connections to one database file) rather than through the CLI. One service runs per user (service lock) and the scheduler serializes each order, so a second worker on a step can only be an obsolete one; that case is covered end to end by the cancel and revoke tests in `drill-stop.test.ts`. This departs from plan §2, which asks for every drill as a service and CLI integration test: W3 and W5.
+- Two workers racing for one step (D3, W3): `VIGIVELA_TEST_FAULT=race_second_worker`, honored only with the scripted executor like the crash fault, makes a second worker contend for every execute claim on the same displayed state. Both workers take the production path (`startExecution` → `claimStep`); a worker that loses the claim (`stale_state` or `claim_conflict`) logs it and runs nothing. The only test-specific code is starting the second contender. The claim-level race with two database connections stays in `test/unit/claims.test.ts`.
 
 ## Open items
 
@@ -114,7 +115,7 @@ Each has a recommended default with its basis. Nothing in B starts before its de
 |---|---|---|---|
 | W1 | Done. Test: a successful report delivers the versions that passed the final review (M9 now red) | S | — |
 | W2 | Done. Test: an executor question during execution pauses the order and resumes it with `execute` (M10, M11 red) | S | — |
-| W3 | 3a: the plan's "two executors on one step" drill through the service | S: ~50–80 lines + ~80 test lines | D3 |
+| W3 | Done. 3a: the plan's "two executors on one step" drill through the service (`drill-concurrent.test.ts`; M12, M13 red) | S | — |
 | W4 | New revisions on a material change (no code bumps `orders.revision` today; `order_revisions` already supports `superseded` and immutable approved revisions) | M: ~300–450 lines + ~220–300 test lines | D2 |
 | W5 | 3b: stop or fence an executor that survives a restart; needs an out-of-process test executor | M–L: ~300–450 lines + ~200–250 test lines | D4 |
 
@@ -158,3 +159,5 @@ Starting commit `11d3251` (`feature/m1-phase1-cli-core`). Bun 1.3.11. Committed 
 | CoVe of the plan and spec (2026-12-11) | 18 claims: 11 confirmed, 1 corrected (committed PRD vs plan: D1), 2 uncertain (secrets on headless Linux, workspace confinement under `claude -p`: section C), 4 spec gaps (D2, D5, D6, D7). Local references (Hodmi `639025b`, `4d2897d`, `apps/web` `bun test ./test/unit`, PRD scenarios A–E and the membership CSV case, cross-document links) all confirmed. |
 | W1 and W2 (2026-12-11) | Both tests pass on the current code. Mutations in an isolated copy: M9 (report lists latest published versions) red on W1; M10 (a question during execution returns to intake) and M11 (the claim is kept while the question waits) red on W2. `bun run build` / `typecheck` / `test`: exit 0 / 0 / 0, 54 pass / 0 fail across 17 files; conformance identical to MemorySaver. |
 | Independent `dispatch-verifier` on W1 and W2 | VERDICT: PASS (build, typecheck, test exit 0; 54 pass). One low-severity gap fixed: W2 now also asserts that the step was claimed and then released, not merely that no claim is active. |
+| W3 (2026-12-11) | Red first: the new drill failed because the service refused the unknown switch. Green after adding `race_second_worker`. Mutations in an isolated copy: M12 (every guard against a second claim removed: version and state checks, active-claim check, `from: ['queued']`, the unique active-claim index) red, the order never closes; M13 (the switch starts no second worker) red, no refused worker. `bun run build` / `typecheck` / `test`: exit 0 / 0 / 0, 55 pass / 0 fail across 17 files; conformance identical to MemorySaver. |
+| Independent `dispatch-verifier` on W3 | VERDICT: PASS (build, typecheck, test exit 0; 55 pass). Contenders share the pre-claim state version; production path unchanged apart from logging a lost claim; switch ignored without the scripted executor. Nit fixed: the lost-claim log line no longer repeats the order ID. |
