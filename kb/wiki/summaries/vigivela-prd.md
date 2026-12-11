@@ -8,6 +8,8 @@ tags: [product, delivery]
 
 # Product requirements v1.0 draft
 
+> **Status: Outdated** (2026-12-11) — this raw file is the 2026-12-10 snapshot. The maintained PRD is `docs/vigivela-PRD.md`: M1 is the CLI and one coding agent plugin (web UI deferred), with two execution options, and it adds quality metrics.
+
 - A versioned work agreement connects submission, execution, and closure.
 - After interruption, use the SQLite record to verify external outcomes.
 - Project settings and authorization constrain executor selection. A billing change requires authorization.

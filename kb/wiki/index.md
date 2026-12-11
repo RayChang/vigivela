@@ -27,17 +27,19 @@
 
 - [[decisions/sqlite-record|SQLite holds authoritative state]] — The service writes official state to SQLite so interfaces and executors can resume the same work.
 - [[decisions/runtime-and-service|Bun runtime and one local service]] — One Bun-compiled executable; a single per-user service owns the SQLite database and serves the CLI over a Unix socket.
-- [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 design. SQLite state is official and LangGraph only coordinates; claims are checked and fenced; a proposed change opens a new revision; executor processes are recorded and stopped; the service checks the artifacts itself; closure writes one report.
+- [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 engine: SQLite is official, claims are fenced, proposed changes open a new revision, executor processes are stopped, and the service checks artifacts itself.
 
 ## lessons
 
 - [[lessons/phase-1|Phase 1 implementation lessons]] — Mistakes caught in phase 1, each with its signal and a tripwire against a repeat.
 - [[lessons/phase-2|Phase 2 implementation lessons]] — Mistakes and pitfalls from building the phase 2 engine. Each entry names the signal that caught it and the tripwire that prevents a repeat.
 
-## Sources (2)
+## Sources (4)
 
-- [[summaries/vigivela-prd]] — Product requirements and proposed releases.
+- [[summaries/vigivela-prd]] — Product requirements and proposed releases (the 2026-12-10 snapshot; the maintained PRD is in `docs/`).
 - [[summaries/show-me-vigivela]] — A worked example for discussing task breakdown and acceptance.
+- [[summaries/session-handoff]] — The original v0.1 design baseline and session handoff, from when the project was called workorder-engine.
+- [[summaries/vigivela-understanding]] — An early explainer that follows one order from intake to closure.
 
 ---
 **Total: 11 pages**
