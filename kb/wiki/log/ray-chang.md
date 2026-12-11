@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-11] restructure | Added the lessons category
+- `schema.md`: new `wiki/lessons/` category (approved by the user); Capture now files pitfalls there with failure mode, signal and tripwire
+- Moved `decisions/phase-1-lessons` to [[lessons/phase-1]] and updated links and the index
+
+## [2026-12-11] capture | M1 phase 1: runtime, service and lessons
+- Captured the Bun runtime decision, the single-service design and the `better-sqlite3` pitfall (phase 2 needs its own LangGraph checkpointer on `bun:sqlite`)
+- Captured phase 1 lessons: lost typed-ahead readline input, `script(1)` stdin EOF, the spec and plan assumed committed but untracked
+- Pages created/updated: [[decisions/runtime-and-service]], [[lessons/phase-1]], [[decisions/sqlite-record]]
+
 ## [2026-12-11] lint | Health check: 0 errors, 1 warnings, 0 info
 - Mode: structural
 - Pages scanned: 12

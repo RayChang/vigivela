@@ -20,7 +20,8 @@ kb/
 │   ├── contracts/    # WorkOrder and DeliveryReport formats and versioning
 │   ├── delivery/     # Task decomposition, assignment, acceptance, and retries
 │   ├── integrations/ # Model providers, agent hosts, and external sources
-│   └── decisions/    # Confirmed decisions and their rationale
+│   ├── decisions/    # Confirmed decisions and their rationale
+│   └── lessons/      # Engineering lessons: failure mode, the signal that caught it, a tripwire
 └── schema.md       # This file
 ```
 
@@ -150,7 +151,7 @@ Drift audit — check wiki pages against the actual codebase (distinct from Lint
 After completing a Phase or significant implementation block:
 
 - Extract design decisions with rationale
-- Extract pitfalls / workarounds
+- Extract pitfalls / workarounds into `lessons/`: each entry states the failure mode, the signal that caught it, and the tripwire (test, grep or assertion) that prevents a repeat
 - Extract reusable patterns
 
 Do not capture: implementation progress, code snippets already in the codebase, ephemeral task state.
