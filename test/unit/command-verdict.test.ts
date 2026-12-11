@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CheckSet, CommandCheck, CommandRun, Criterion, RegisteredCheck } from '../../src/core/contracts.ts';
 import { commandVerdict, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
-import { commandCheckFrom, resolveCriteria, staleChecks, stillAccepted } from '../../src/engine/registered.ts';
+import { commandCheckFrom, draftProblems, resolveCriteria, stillAccepted } from '../../src/engine/registered.ts';
 import type { ProposedCriterion } from '../../src/executor/adapter.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -112,7 +112,7 @@ test('a proposal can only name a registered check; the definition comes from the
     { id: 'U', expected: 'the executor says: unit passes', check: { kind: 'command', name: 'unit' } },
     { id: 'X', expected: 'made up', check: { kind: 'command', name: 'made-up' } },
   ];
-  const resolved = resolveCriteria(proposed, set);
+  const resolved = resolveCriteria(proposed, set, []);
   assert.deepEqual(resolved.criteria, [
     { id: 'A', expected: 'a.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'a.txt' } },
     {
@@ -123,7 +123,7 @@ test('a proposal can only name a registered check; the definition comes from the
   ]);
   assert.deepEqual(resolved.problems, ['criterion X names the check "made-up", which is not registered for this project (registered: unit)']);
   // With nothing accepted, no command criterion resolves.
-  const none = resolveCriteria(proposed, undefined);
+  const none = resolveCriteria(proposed, undefined, []);
   assert.deepEqual(
     none.criteria.map((c) => c.id),
     ['A'],
@@ -144,6 +144,13 @@ test('a frozen command stays usable only while the accepted checks carry the sam
     { id: 'U', expected: 'unit passes', check },
     { id: 'A', expected: 'a.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'a.txt' } },
   ];
-  assert.deepEqual(staleChecks(criteria, set), []);
-  assert.deepEqual(staleChecks(criteria, undefined), ['U (unit)']);
+  assert.deepEqual(draftProblems({ criteria, deliverables: [] }, set), []);
+  assert.deepEqual(draftProblems({ criteria, deliverables: [] }, undefined), ['U (unit) is no longer registered with the command shown']);
+  // A standing check that applies to the deliverables must be among the criteria.
+  const fileOnly = criteria.filter((c) => c.id === 'A');
+  assert.deepEqual(draftProblems({ criteria: fileOnly, deliverables: [{ path: 'docs/a.md', description: '' }] }, set), []);
+  assert.deepEqual(draftProblems({ criteria: fileOnly, deliverables: [{ path: 'src/a.ts', description: '' }] }, set), [
+    'the check unit now applies to its deliverables and is not among its criteria',
+  ]);
+  assert.deepEqual(draftProblems({ criteria, deliverables: [{ path: 'src/a.ts', description: '' }] }, set), []);
 });

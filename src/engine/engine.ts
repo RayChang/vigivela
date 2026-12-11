@@ -27,7 +27,7 @@ import { isRunning, startChild, stopGroup, type StartedChild } from '../executor
 import { VigivelaError } from '../core/errors.ts';
 import type { ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
-import { digestOf, normalizeRelativePath, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
+import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
   parseExecutorResponse,
   type ContextDocument,
@@ -78,8 +78,9 @@ import { getProjectById, getSources } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
+import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
-import { resolveCriteria, stillAccepted } from './registered.ts';
+import { checkWarnings, resolveCriteria, stillAccepted, writeRefusal } from './registered.ts';
 import { closeOrder } from './report.ts';
 import { loadOrder, transition } from './transitions.ts';
 
@@ -490,7 +491,8 @@ export class Engine {
             blockOrder(this.db, row, { kind: 'blocked', reason: 'Intake returned no work order proposal.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, now);
             break;
           }
-          const resolved = resolveCriteria(response.proposal.criteria, latestCheckSet(this.db, row.projectId));
+          const accepted = latestCheckSet(this.db, row.projectId);
+          const resolved = resolveCriteria(response.proposal.criteria, accepted, response.proposal.deliverables, this.reach(row.projectId, response.proposal.deliverables));
           const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
@@ -516,7 +518,12 @@ export class Engine {
               pendingDecision: { kind: 'approve_revision', revision: row.revision, commands: ['approve', 'cancel'] },
               waiting: {
                 cause: 'approval_pending',
-                detail: [`Revision ${row.revision} is complete and needs approval before work starts.`, ...baselineWarnings(workOrder.baseline)].join(' '),
+                detail: [
+                  `Revision ${row.revision} is complete and needs approval before work starts.`,
+                  ...resolved.notes,
+                  ...baselineWarnings(workOrder.baseline),
+                  ...checkWarnings(workOrder, accepted, readChecksFile(this.requireProject(row.projectId).root)),
+                ].join(' '),
               },
               step: 'execute',
             },
@@ -729,11 +736,20 @@ export class Engine {
     const rel = normalizeRelativePath(path);
     if (rel === null) throw new VigivelaError('not_authorized', `"${path}" is not a path inside the workspace.`);
     const root = this.requireProject(order.projectId).root;
+    let landing: string;
     try {
-      resolveForRead(root, rel);
+      landing = landingPath(root, rel);
     } catch (error) {
       if (error instanceof WorkspacePathError) throw new VigivelaError('not_authorized', error.message);
       throw error;
+    }
+    // An executor does not write what a check rests on, unless the approved
+    // work order says this order delivers it.
+    const agreement = getRevision(this.db, order.orderId, order.revision)?.workOrder;
+    const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables: agreement?.deliverables ?? [] });
+    if (refusal) {
+      this.log(`order ${order.orderId}: refused a write of ${rel} by attempt ${attempt.number}: ${refusal}`);
+      throw new VigivelaError('not_authorized', refusal);
     }
     const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
     const digest = digestOf(bytes);
@@ -805,7 +821,12 @@ export class Engine {
           // new decision; the candidate, if any, is not reviewed under the old terms.
           if (response.proposal) {
             const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
-            const resolved = resolveCriteria(response.proposal.criteria, latestCheckSet(this.db, row.projectId));
+            const resolved = resolveCriteria(
+              response.proposal.criteria,
+              latestCheckSet(this.db, row.projectId),
+              response.proposal.deliverables,
+              this.reach(row.projectId, response.proposal.deliverables),
+            );
             const proposed = this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions, row.revision + 1);
             const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
             // A criterion that could not be resolved was left out of `proposed`,
@@ -813,10 +834,11 @@ export class Engine {
             if (resolved.problems.length > 0 && !changed.includes('criteria')) changed.push('criteria');
             if (changed.length > 0) {
               endActiveClaim(this.db, row.orderId, 'released', now);
-              this.proposeChange(row, attempt, proposed, changed, response.summary, now, resolved.problems);
+              this.proposeChange(row, attempt, proposed, changed, response.summary, now, resolved.problems, resolved.notes);
               break;
             }
             this.log(`order ${row.orderId}: attempt ${attempt.number} proposed the agreement unchanged; reviewing its candidate`);
+            for (const note of resolved.notes) this.log(`order ${row.orderId}: attempt ${attempt.number}: ${note}`);
           }
           endActiveClaim(this.db, row.orderId, 'completed', now);
           const artifacts = latestPerPath(listArtifacts(this.db, row.orderId, attempt.attemptId));
@@ -863,6 +885,7 @@ export class Engine {
     summary: string | null,
     now: string,
     problems: readonly string[] = [],
+    notes: readonly string[] = [],
   ): void {
     const next = row.revision + 1;
     const draft = this.withBaseline(row, proposed, now);
@@ -888,7 +911,9 @@ export class Engine {
           cause: 'change_pending',
           detail: [
             `The executor proposes revision ${next}, changing ${changed.join(', ')}: ${reason}${unapprovable} Revision ${row.revision} stays in force until a decision.`,
+            ...notes,
             ...baselineWarnings(draft.baseline),
+            ...checkWarnings(draft, latestCheckSet(this.db, row.projectId), readChecksFile(this.requireProject(row.projectId).root)),
           ].join(' '),
         },
         step: 'execute',
@@ -1167,6 +1192,14 @@ export class Engine {
     return this.executor;
   }
 
+  // Where the deliverables of a proposal deliver to: their paths and the places links lead to.
+  private reach(projectId: ProjectId, deliverables: readonly { path: string }[]): string[] {
+    return reachOf(
+      this.requireProject(projectId).root,
+      deliverables.map((d) => d.path),
+    );
+  }
+
   private requireProject(projectId: ProjectId): { root: string } {
     const project = getProjectById(this.db, projectId);
     if (!project) throw new Error(`Project ${projectId} does not exist.`);
@@ -1342,7 +1375,15 @@ function movedBetween(before: readonly ArtifactRef[], after: readonly ArtifactRe
   return [...paths].filter((path) => before.find((a) => a.path === path)?.digest !== after.find((a) => a.path === path)?.digest);
 }
 
+// A field of the agreement as it is compared. Which accepted checks file a
+// command was copied from is where it came from, not what was agreed: the same
+// check from a file accepted later is the same criterion.
+function agreed(workOrder: WorkOrder, field: WorkOrderField): unknown {
+  if (field !== 'criteria') return workOrder[field] ?? null;
+  return workOrder.criteria.map((c) => (c.check.kind === 'command' ? { ...c, check: { ...c.check, registration: null } } : c));
+}
+
 // Agreement fields where a proposed work order differs from the one in force.
 function changedFields(current: WorkOrder, proposed: WorkOrder): WorkOrderField[] {
-  return WORK_ORDER_FIELDS.filter((f) => JSON.stringify(current[f] ?? null) !== JSON.stringify(proposed[f] ?? null));
+  return WORK_ORDER_FIELDS.filter((f) => JSON.stringify(agreed(current, f)) !== JSON.stringify(agreed(proposed, f)));
 }
