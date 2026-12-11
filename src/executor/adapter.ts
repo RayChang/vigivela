@@ -1,0 +1,268 @@
+// The boundary between the service and an executor (the scripted test executor
+// in phase 2; Claude Code and the model API in phase 3). An executor interprets
+// a request or carries out one claimed step. It proposes and reports; only the
+// service approves transitions, checks criteria and closes orders.
+import type {
+  ArtifactRef,
+  Budget,
+  Criterion,
+  Deliverable,
+  ImpactStudy,
+  Review,
+  UsageEntry,
+  WorkOrder,
+} from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { canonicalDigest, normalizeRelativePath } from '../core/workspace.ts';
+
+export type ExecutorPurpose = 'intake' | 'execute';
+
+export interface ExecutorClaim {
+  claimId: string;
+  // Increases with every claim on the order. A write carrying an older fence is refused.
+  fence: number;
+  step: string;
+}
+
+export interface ContextDocument {
+  kind: 'instructions' | 'knowledge' | 'skill';
+  path: string;
+  digest: string;
+  content: string;
+}
+
+export interface AnsweredQuestion {
+  questionId: string;
+  question: string;
+  answer: string;
+}
+
+export interface ExecutorRequest {
+  purpose: ExecutorPurpose;
+  // 1-based count of calls with this purpose for this order revision, so a
+  // deterministic executor can pick its scripted response after a restart.
+  attempt: number;
+  projectId: string;
+  orderId: string;
+  revision: number;
+  projectRoot: string;
+  // The directory the executor may write to (through ExecutorTools.publish).
+  workspace: string;
+  originalRequest: string;
+  // The current draft during intake; the approved revision during execution.
+  workOrder: WorkOrder | null;
+  answers: AnsweredQuestion[];
+  context: ContextDocument[];
+  claim: ExecutorClaim | null;
+  permittedTools: string[];
+  remainingLimits: { tokens: number | null; attempts: number } | null;
+  // Set on rework: the review that returned the previous candidate, and why.
+  priorReview: Review | null;
+  returnReason: string | null;
+}
+
+// The contract fields an executor may propose at intake. The service fills in
+// identity, source, revision, authorization and context versions.
+export interface WorkOrderProposal {
+  goal: string;
+  scope: string | null;
+  constraints: string[];
+  deliverables: Deliverable[];
+  criteria: Criterion[];
+  requiredCapabilities: string[];
+  budget: Budget;
+  stopConditions: string[];
+  impactStudy: ImpactStudy | null;
+}
+
+export type ExecutorResponse =
+  | { kind: 'result'; proposal: WorkOrderProposal | null; artifacts: string[]; summary: string | null; usage: UsageEntry[] }
+  | { kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; usage: UsageEntry[] }
+  | { kind: 'unavailable'; reason: 'login' | 'quota' | 'not_installed' | 'other'; detail: string; usage: UsageEntry[] }
+  | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+
+// Service-mediated actions available to the executor during a call.
+export interface ExecutorTools {
+  // Write a file inside the workspace. The service records the operation
+  // intent first, writes, then records the artifact. Rejected when the claim is
+  // no longer active.
+  publish(path: string, content: string | Uint8Array): Promise<ArtifactRef>;
+  // A usage callback. Repeating a callId adds nothing.
+  reportUsage(entry: UsageEntry): void;
+}
+
+export interface ExecutorAdapter {
+  readonly name: string;
+  readonly version: string;
+  // Capabilities this adapter can enforce. An order needing anything else is not dispatched.
+  readonly capabilities: readonly string[];
+  run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse>;
+}
+
+// --- Boundary validation ------------------------------------------------------
+// Executor output is external input: validate the shape before the service uses it.
+
+function fail(message: string): never {
+  throw new VigivelaError('invalid_executor_response', `Executor response: ${message}`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown, field: string): string {
+  if (typeof value !== 'string') fail(`${field} must be a string`);
+  return value;
+}
+
+function nullableStr(value: unknown, field: string): string | null {
+  return value === null || value === undefined ? null : str(value, field);
+}
+
+function relPath(value: unknown, field: string): string {
+  const path = normalizeRelativePath(str(value, field));
+  if (path === null) fail(`${field} must be a project-relative file path`);
+  return path;
+}
+
+function strList(value: unknown, field: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail(`${field} must be an array of strings`);
+  return value.map((item, i) => str(item, `${field}[${i}]`));
+}
+
+function tokenCount(value: unknown, field: string): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    fail(`${field} must be a nonnegative integer or null`);
+  }
+  return value;
+}
+
+const USAGE_PHASES = new Set(['intake', 'execution', 'review', 'retry']);
+
+export function parseUsageEntry(value: unknown, field = 'usage'): UsageEntry {
+  if (!isRecord(value)) fail(`${field} must be an object`);
+  const phase = str(value.phase, `${field}.phase`);
+  if (!USAGE_PHASES.has(phase)) fail(`${field}.phase "${phase}" is not a usage phase`);
+  return {
+    callId: str(value.callId, `${field}.callId`),
+    phase: phase as UsageEntry['phase'],
+    source: str(value.source, `${field}.source`),
+    inputTokens: tokenCount(value.inputTokens, `${field}.inputTokens`),
+    outputTokens: tokenCount(value.outputTokens, `${field}.outputTokens`),
+    totalTokens: tokenCount(value.totalTokens, `${field}.totalTokens`),
+  };
+}
+
+function usageList(value: unknown): UsageEntry[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail('usage must be an array');
+  return value.map((entry, i) => parseUsageEntry(entry, `usage[${i}]`));
+}
+
+const CHECK_TOOLS: Record<string, string[]> = {
+  file_exists: ['path'],
+  sha256: ['path', 'digest'],
+  text_contains: ['path', 'text'],
+  text_absent: ['path', 'text'],
+};
+
+function parseCriterion(value: unknown, field: string): Criterion {
+  if (!isRecord(value)) fail(`${field} must be an object`);
+  const id = str(value.id, `${field}.id`);
+  const expected = str(value.expected, `${field}.expected`);
+  const check = value.check;
+  if (!isRecord(check)) fail(`${field}.check must be an object`);
+  if (check.kind === 'human') {
+    return { id, expected, check: { kind: 'human', instructions: str(check.instructions, `${field}.check.instructions`) } };
+  }
+  if (check.kind !== 'tool') fail(`${field}.check.kind must be "tool" or "human"`);
+  const tool = str(check.tool, `${field}.check.tool`);
+  const args = CHECK_TOOLS[tool];
+  if (!args) fail(`${field}.check.tool "${tool}" is not a known check tool`);
+  const parsed: Record<string, string> = { kind: 'tool', tool };
+  for (const arg of args) parsed[arg] = str(check[arg], `${field}.check.${arg}`);
+  parsed.path = relPath(check.path, `${field}.check.path`);
+  if (tool === 'sha256') {
+    const digest = canonicalDigest(parsed.digest ?? '');
+    if (digest === null) fail(`${field}.check.digest must be a SHA-256 digest`);
+    parsed.digest = digest;
+  }
+  // Shape verified field by field against CHECK_TOOLS above.
+  return { id, expected, check: parsed as unknown as Criterion['check'] };
+}
+
+function parseProposal(value: unknown): WorkOrderProposal {
+  if (!isRecord(value)) fail('proposal must be an object');
+  const budget = value.budget;
+  if (!isRecord(budget)) fail('proposal.budget must be an object');
+  const maxAttempts = budget.maxAttempts;
+  if (typeof maxAttempts !== 'number' || !Number.isInteger(maxAttempts) || maxAttempts < 1) {
+    fail('proposal.budget.maxAttempts must be a positive integer');
+  }
+  const impact = value.impactStudy;
+  let impactStudy: ImpactStudy | null = null;
+  if (impact !== null && impact !== undefined) {
+    if (!isRecord(impact)) fail('proposal.impactStudy must be an object or null');
+    impactStudy = {
+      metric: str(impact.metric, 'proposal.impactStudy.metric'),
+      baseline: nullableStr(impact.baseline, 'proposal.impactStudy.baseline'),
+      window: str(impact.window, 'proposal.impactStudy.window'),
+    };
+  }
+  if (!Array.isArray(value.deliverables)) fail('proposal.deliverables must be an array');
+  if (!Array.isArray(value.criteria)) fail('proposal.criteria must be an array');
+  const criteria = value.criteria.map((c, i) => parseCriterion(c, `proposal.criteria[${i}]`));
+  const ids = new Set(criteria.map((c) => c.id));
+  if (ids.size !== criteria.length) fail('proposal.criteria ids must be unique');
+  return {
+    goal: str(value.goal, 'proposal.goal'),
+    scope: nullableStr(value.scope, 'proposal.scope'),
+    constraints: strList(value.constraints, 'proposal.constraints'),
+    deliverables: value.deliverables.map((d, i) => {
+      if (!isRecord(d)) fail(`proposal.deliverables[${i}] must be an object`);
+      return { path: relPath(d.path, `proposal.deliverables[${i}].path`), description: str(d.description, `proposal.deliverables[${i}].description`) };
+    }),
+    criteria,
+    requiredCapabilities: strList(value.requiredCapabilities, 'proposal.requiredCapabilities'),
+    budget: { maxTokens: tokenCount(budget.maxTokens, 'proposal.budget.maxTokens'), maxAttempts },
+    stopConditions: strList(value.stopConditions, 'proposal.stopConditions'),
+    impactStudy,
+  };
+}
+
+const UNAVAILABLE_REASONS = new Set(['login', 'quota', 'not_installed', 'other']);
+
+export function parseExecutorResponse(value: unknown): ExecutorResponse {
+  if (!isRecord(value)) fail('must be an object');
+  const usage = usageList(value.usage);
+  switch (value.kind) {
+    case 'result':
+      return {
+        kind: 'result',
+        proposal: value.proposal === null || value.proposal === undefined ? null : parseProposal(value.proposal),
+        artifacts: strList(value.artifacts, 'artifacts').map((a, i) => relPath(a, `artifacts[${i}]`)),
+        summary: nullableStr(value.summary, 'summary'),
+        usage,
+      };
+    case 'needsDecision':
+      return {
+        kind: 'needsDecision',
+        question: str(value.question, 'question'),
+        evidence: strList(value.evidence, 'evidence'),
+        expectedDecision: str(value.expectedDecision, 'expectedDecision'),
+        usage,
+      };
+    case 'unavailable': {
+      const reason = str(value.reason, 'reason');
+      if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
+      return { kind: 'unavailable', reason: reason as 'login' | 'quota' | 'not_installed' | 'other', detail: str(value.detail, 'detail'), usage };
+    }
+    case 'error':
+      if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');
+      return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage };
+    default:
+      return fail(`unknown kind ${JSON.stringify(value.kind)}`);
+  }
+}

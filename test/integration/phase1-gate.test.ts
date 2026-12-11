@@ -82,7 +82,9 @@ test('phase 1 gate', async () => {
   assert.equal(status.originalRequest, REQUEST);
   assert.equal(status.waiting?.cause, 'intake_not_started', 'the pending state is visible');
   assert.equal(status.pendingQuestion, null);
-  assert.equal(status.nextAction.actor, 'service');
+  // No executor is configured in this test, so intake cannot start: a person acts next.
+  assert.equal(status.nextAction.actor, 'person');
+  assert.match(status.nextAction.description, /executor/);
   assert.ok(status.nextAction.description.trim().length > 0, 'the next action is described');
   assert.deepEqual(status.source, { kind: 'direct', interface: 'cli', requester: status.source.requester });
   assert.equal(countRows(sb, 'orders'), 1);

@@ -62,6 +62,238 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Phase 2: the order engine. Approved revisions, authorizations, evidence,
+    // usage and reports are append-only records; orders keep the current state.
+    version: 2,
+    sql: `
+      ALTER TABLE orders ADD COLUMN pending_decision TEXT;
+      ALTER TABLE orders ADD COLUMN waiting TEXT;
+      ALTER TABLE orders ADD COLUMN step TEXT;
+      ALTER TABLE orders ADD COLUMN outcome TEXT CHECK (outcome IN ('succeeded', 'failed', 'cancelled'));
+      ALTER TABLE orders ADD COLUMN closed_at TEXT;
+
+      -- One row per revision. work_order is the WorkOrder JSON without its
+      -- authorization. Once approved, a revision never changes.
+      CREATE TABLE order_revisions (
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'superseded')),
+        work_order TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_at TEXT,
+        PRIMARY KEY (order_id, revision)
+      );
+
+      CREATE TRIGGER approved_revisions_are_immutable
+      BEFORE UPDATE OF work_order ON order_revisions
+      WHEN OLD.status <> 'draft'
+      BEGIN
+        SELECT RAISE(ABORT, 'an approved revision cannot change');
+      END;
+
+      CREATE TABLE questions (
+        question_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        attempt_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        expected_decision TEXT NOT NULL,
+        -- Where the order goes once answered: back to intake or to execution.
+        return_step TEXT NOT NULL CHECK (return_step IN ('intake', 'execute')),
+        asked_at TEXT NOT NULL,
+        answer TEXT,
+        answered_by TEXT,
+        answered_at TEXT,
+        UNIQUE (attempt_id)
+      );
+
+      CREATE TABLE authorizations (
+        authorization_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        policy TEXT NOT NULL,
+        executor TEXT NOT NULL,
+        capabilities TEXT NOT NULL,
+        limits TEXT NOT NULL,
+        granted_at TEXT NOT NULL,
+        revoked_at TEXT,
+        revoke_reason TEXT
+      );
+
+      -- A claim lets one worker act on one step. fence grows with every claim on
+      -- the order, so a write carrying an older fence is refused.
+      CREATE TABLE claims (
+        claim_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        step TEXT NOT NULL,
+        fence INTEGER NOT NULL,
+        worker TEXT NOT NULL,
+        authorization_id TEXT NOT NULL REFERENCES authorizations(authorization_id),
+        status TEXT NOT NULL CHECK (status IN ('active', 'completed', 'released', 'revoked')),
+        created_at TEXT NOT NULL,
+        ended_at TEXT,
+        UNIQUE (order_id, fence)
+      );
+
+      CREATE UNIQUE INDEX one_active_claim_per_order ON claims (order_id) WHERE status = 'active';
+
+      -- One executor call. response holds the validated ExecutorResponse JSON
+      -- once the call returned; applied_at marks that the service acted on it.
+      CREATE TABLE attempts (
+        attempt_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('intake', 'execute')),
+        number INTEGER NOT NULL CHECK (number >= 1),
+        claim_id TEXT REFERENCES claims(claim_id),
+        executor TEXT NOT NULL,
+        executor_version TEXT NOT NULL,
+        context_versions TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        outcome TEXT,
+        response TEXT,
+        applied_at TEXT,
+        UNIQUE (order_id, revision, purpose, number)
+      );
+
+      -- Recorded before a write, resolved after it. A row still 'intended' after
+      -- a restart is reconciled against the file before anything else happens.
+      CREATE TABLE operation_intents (
+        operation_key TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+        claim_id TEXT NOT NULL REFERENCES claims(claim_id),
+        kind TEXT NOT NULL CHECK (kind IN ('publish_artifact')),
+        path TEXT NOT NULL,
+        expected_digest TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('intended', 'completed', 'ambiguous', 'absent')),
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        resolution TEXT
+      );
+
+      CREATE TABLE artifacts (
+        artifact_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+        operation_key TEXT NOT NULL UNIQUE REFERENCES operation_intents(operation_key),
+        path TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE reviews (
+        review_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        attempt_id TEXT NOT NULL UNIQUE REFERENCES attempts(attempt_id),
+        sequence INTEGER NOT NULL CHECK (sequence >= 1),
+        artifacts TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (order_id, revision, sequence)
+      );
+
+      CREATE TABLE criterion_results (
+        review_id TEXT NOT NULL REFERENCES reviews(review_id),
+        criterion_id TEXT NOT NULL,
+        result TEXT NOT NULL CHECK (result IN ('pass', 'fail', 'pending', 'unverified')),
+        tested_version TEXT,
+        evidence TEXT,
+        reviewer TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        PRIMARY KEY (review_id, criterion_id)
+      );
+
+      -- One row per distinct model call: a repeated callback for the same
+      -- call_id is ignored.
+      CREATE TABLE usage_records (
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        call_id TEXT NOT NULL,
+        attempt_id TEXT REFERENCES attempts(attempt_id),
+        phase TEXT NOT NULL CHECK (phase IN ('intake', 'execution', 'review', 'retry')),
+        source TEXT NOT NULL,
+        input_tokens INTEGER CHECK (input_tokens >= 0),
+        output_tokens INTEGER CHECK (output_tokens >= 0),
+        total_tokens INTEGER CHECK (total_tokens >= 0),
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY (order_id, call_id)
+      );
+
+      -- Every state change and decision, in order. Interventions and timing in
+      -- the closure report are derived from this log.
+      CREATE TABLE order_events (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        state_version INTEGER NOT NULL,
+        from_state TEXT NOT NULL,
+        to_state TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        reason TEXT,
+        payload TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX order_events_by_order ON order_events (order_id, event_id);
+
+      -- The primary key enforces one closure report per order.
+      CREATE TABLE reports (
+        order_id TEXT PRIMARY KEY REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'failed', 'cancelled')),
+        report TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE observations (
+        observation_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        kind TEXT NOT NULL CHECK (kind IN ('missed_defect', 'false_rejection', 'impact_measurement')),
+        review_id TEXT REFERENCES reviews(review_id),
+        criterion_id TEXT,
+        value TEXT,
+        note TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        observed_at TEXT NOT NULL
+      );
+
+      -- LangGraph checkpoints (engine/checkpointer.ts). Same layout as the
+      -- tables of @langchain/langgraph-checkpoint-sqlite.
+      CREATE TABLE lg_checkpoints (
+        thread_id TEXT NOT NULL,
+        checkpoint_ns TEXT NOT NULL DEFAULT '',
+        checkpoint_id TEXT NOT NULL,
+        parent_checkpoint_id TEXT,
+        type TEXT,
+        checkpoint BLOB,
+        metadata BLOB,
+        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+      );
+
+      CREATE TABLE lg_writes (
+        thread_id TEXT NOT NULL,
+        checkpoint_ns TEXT NOT NULL DEFAULT '',
+        checkpoint_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        task_path TEXT NOT NULL DEFAULT '',
+        idx INTEGER NOT NULL,
+        channel TEXT NOT NULL,
+        type TEXT,
+        value BLOB,
+        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+      );
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

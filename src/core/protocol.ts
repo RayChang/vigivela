@@ -9,7 +9,22 @@ export const SERVICE_NAME = 'vigivela';
 export const MAX_REQUEST_CHARS = 100_000;
 export const MAX_BODY_BYTES = 1024 * 1024;
 
-export const RPC_METHODS = ['health', 'shutdown', 'project.init', 'order.submit', 'order.list', 'order.status'] as const;
+// order.revoke has no CLI command yet (the spec's command table has none); it
+// is a service method so the stop-safely drill can revoke a grant mid-run.
+export const DECISION_METHODS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.revoke'] as const;
+export type DecisionMethod = (typeof DECISION_METHODS)[number];
+
+export const RPC_METHODS = [
+  'health',
+  'shutdown',
+  'project.init',
+  'order.submit',
+  'order.list',
+  'order.status',
+  'order.report',
+  'order.observe',
+  ...DECISION_METHODS,
+] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
 export function isRpcMethod(value: string): value is RpcMethod {
@@ -48,6 +63,31 @@ export interface ListParams {
 export interface StatusParams {
   cwd: string;
   orderId: string;
+}
+
+// A later observation about a closed or reviewed order (no CLI command yet).
+export interface ObserveParams {
+  cwd: string;
+  orderId: string;
+  kind: 'missed_defect' | 'false_rejection' | 'impact_measurement';
+  reviewId: string | null;
+  criterionId: string | null;
+  value: string | null;
+  note: string;
+  requestId: string;
+  requester: string | null;
+}
+
+// A person's decision on an order. `at` is the state version the person
+// reviewed; a decision made on an older version is refused as stale.
+export interface DecisionParams {
+  cwd: string;
+  orderId: string;
+  at: number;
+  requestId: string;
+  requester: string | null;
+  // The answer for reply, the reason for return, cancel and fail.
+  text: string | null;
 }
 
 function invalid(message: string): VigivelaError {
@@ -137,4 +177,54 @@ export function parseListParams(raw: unknown): ListParams {
 export function parseStatusParams(raw: unknown): StatusParams {
   const obj = asObject(raw);
   return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId') };
+}
+
+const TEXT_REQUIRED: Record<DecisionMethod, boolean> = {
+  'order.reply': true,
+  'order.approve': false,
+  'order.return': true,
+  'order.cancel': true,
+  'order.retry': false,
+  'order.fail': true,
+  'order.revoke': true,
+};
+
+export function parseDecisionParams(method: DecisionMethod, raw: unknown): DecisionParams {
+  const obj = asObject(raw);
+  const at = obj.at;
+  if (typeof at !== 'number' || !Number.isInteger(at) || at < 1) {
+    throw invalid('"at" must be the state version you reviewed (a positive integer).');
+  }
+  const text = optionalStr(obj, 'text');
+  if (TEXT_REQUIRED[method] && (text === null || text.trim() === '')) {
+    throw invalid(method === 'order.reply' ? 'The answer is empty.' : 'The reason is empty.');
+  }
+  if (text !== null && text.length > MAX_REQUEST_CHARS) throw invalid(`The text is longer than ${MAX_REQUEST_CHARS} characters.`);
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) {
+    throw invalid('"requester" must be 1-256 characters.');
+  }
+  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text };
+}
+
+const OBSERVATION_KINDS = new Set(['missed_defect', 'false_rejection', 'impact_measurement']);
+
+export function parseObserveParams(raw: unknown): ObserveParams {
+  const obj = asObject(raw);
+  const kind = str(obj, 'kind');
+  if (!OBSERVATION_KINDS.has(kind)) throw invalid('"kind" must be missed_defect, false_rejection or impact_measurement.');
+  const note = str(obj, 'note');
+  if (note.trim() === '') throw invalid('The note is empty.');
+  const requester = optionalStr(obj, 'requester');
+  return {
+    cwd: absPath(obj, 'cwd'),
+    orderId: clientId(obj, 'orderId'),
+    kind: kind as ObserveParams['kind'],
+    reviewId: optionalStr(obj, 'reviewId'),
+    criterionId: optionalStr(obj, 'criterionId'),
+    value: optionalStr(obj, 'value'),
+    note,
+    requestId: clientId(obj, 'requestId'),
+    requester: requester === '' ? null : requester,
+  };
 }

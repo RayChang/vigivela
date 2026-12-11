@@ -99,6 +99,15 @@ export interface NextAction {
   description: string;
 }
 
+export interface PendingQuestion {
+  questionId: string;
+  text: string;
+  expectedDecision: string;
+}
+
+// The result of a person's decision: the same shape as a submission.
+export type DecisionResult = SubmissionResult;
+
 export interface OrderView {
   orderId: OrderId;
   revision: number;
@@ -107,7 +116,10 @@ export interface OrderView {
   source: OrderSource;
   originalRequest: string;
   waiting: WaitingReason | null;
-  pendingQuestion: null;
+  // The open question, if the pending decision is an answer.
+  pendingQuestion: PendingQuestion | null;
+  pendingDecision: PendingDecision | null;
+  outcome: ClosureOutcome | null;
   nextAction: NextAction;
   createdAt: string;
   updatedAt: string;
@@ -116,6 +128,26 @@ export interface OrderView {
 export interface OrderStatus extends OrderView {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
+  // The current revision's work order (draft or approved) with its grant.
+  workOrder: WorkOrder | null;
+  // The latest review of the current revision.
+  latestReview: Review | null;
+}
+
+// `vigivela report`: the closure report once closed; for open work, the
+// current state and what remains before closure. Later observations are
+// linked here; the report itself never changes.
+export interface ReportView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  orderId: OrderId;
+  revision: number;
+  stateVersion: number;
+  state: OrderState;
+  report: DeliveryReport | null;
+  remaining: string[];
+  nextAction: NextAction;
+  observations: Observation[];
 }
 
 export interface OrderList {
@@ -131,4 +163,242 @@ export interface ErrorRecord {
     message: string;
     details?: Record<string, unknown>;
   };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: work orders, decisions, reviews, usage and closure reports.
+// ---------------------------------------------------------------------------
+
+// How a criterion is checked. Tool checks run in the service against the
+// actual artifact bytes; executor text never satisfies them. Paths are
+// project-relative and must stay inside the authorized workspace.
+export type ToolCheck =
+  | { kind: 'tool'; tool: 'file_exists'; path: string }
+  | { kind: 'tool'; tool: 'sha256'; path: string; digest: string }
+  | { kind: 'tool'; tool: 'text_contains'; path: string; text: string }
+  | { kind: 'tool'; tool: 'text_absent'; path: string; text: string };
+
+export interface HumanCheck {
+  kind: 'human';
+  instructions: string;
+}
+
+export type CriterionCheck = ToolCheck | HumanCheck;
+export type CheckToolName = ToolCheck['tool'];
+
+export interface Criterion {
+  id: string;
+  expected: string;
+  check: CriterionCheck;
+}
+
+export interface Deliverable {
+  path: string;
+  description: string;
+}
+
+// Limits approved for one revision. maxTokens null means no token budget.
+export interface Budget {
+  maxTokens: number | null;
+  maxAttempts: number;
+}
+
+// Requested when the user asks about project impact. A null baseline is a
+// known gap, shown as such, not a zero.
+export interface ImpactStudy {
+  metric: string;
+  baseline: string | null;
+  window: string;
+}
+
+export interface Question {
+  questionId: string;
+  text: string;
+  evidence: string[];
+  expectedDecision: string;
+  askedAt: string;
+  answer: string | null;
+  answeredAt: string | null;
+}
+
+export interface ContextVersion {
+  path: string;
+  digest: string;
+}
+
+export interface Authorization {
+  authorizationId: string;
+  revision: number;
+  actor: string;
+  policy: 'explicit_approval';
+  executor: string;
+  grantedCapabilities: string[];
+  limits: Budget;
+  grantedAt: string;
+  revokedAt: string | null;
+  revokeReason: string | null;
+}
+
+export interface WorkOrder {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  orderId: OrderId;
+  revision: number;
+  source: OrderSource;
+  originalRequest: string;
+  goal: string | null;
+  scope: string | null;
+  constraints: string[];
+  deliverables: Deliverable[];
+  criteria: Criterion[];
+  requiredCapabilities: string[];
+  authorization: Authorization | null;
+  budget: Budget | null;
+  stopConditions: string[];
+  openQuestions: Question[];
+  impactStudy: ImpactStudy | null;
+  // The project sources, and their digests, that intake used for this revision.
+  contextVersions: ContextVersion[];
+}
+
+export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail';
+
+// The one decision an order is waiting for, and the commands that answer it.
+export type PendingDecision =
+  | { kind: 'answer_question'; questionId: string; question: string; expectedDecision: string; commands: DecisionCommand[] }
+  | { kind: 'approve_revision'; revision: number; commands: DecisionCommand[] }
+  | { kind: 'judge_criteria'; criteria: string[]; testedVersions: ArtifactRef[]; commands: DecisionCommand[] }
+  | { kind: 'resolve_block'; reason: string; commands: DecisionCommand[] };
+
+export interface ArtifactRef {
+  path: string;
+  digest: string;
+  size: number;
+}
+
+// What a tool check observed. `testedDigest` is the digest of the artifact
+// bytes the check read, so the result is bound to that version.
+export interface CheckEvidence {
+  tool: CheckToolName;
+  args: Record<string, string>;
+  passed: boolean;
+  observed: string;
+  testedDigest: string | null;
+  checkedAt: string;
+}
+
+export type CriterionOutcome = 'pass' | 'fail' | 'pending' | 'unverified';
+
+export interface CriterionReview {
+  criterionId: string;
+  result: CriterionOutcome;
+  testedVersion: string | null;
+  evidence: CheckEvidence | null;
+  reviewer: string;
+}
+
+export interface Review {
+  reviewId: string;
+  revision: number;
+  attempt: number;
+  artifacts: ArtifactRef[];
+  criteria: CriterionReview[];
+  passed: number;
+  total: number;
+  createdAt: string;
+}
+
+export type UsagePhase = 'intake' | 'execution' | 'review' | 'retry';
+
+// One model call. callId makes a repeated callback for the same call a no-op.
+// Token fields are null when the executor did not report them.
+export interface UsageEntry {
+  callId: string;
+  phase: UsagePhase;
+  source: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+}
+
+export interface UsageBreakdown {
+  calls: number;
+  measuredCalls: number;
+  knownTokens: number;
+}
+
+// totalTokens is null as soon as one distinct call has no count; knownTokens
+// and the per-phase breakdown keep what was measured.
+export interface UsageSummary {
+  totalTokens: number | null;
+  knownTokens: number;
+  calls: number;
+  unmeasuredCalls: number;
+  byPhase: Record<UsagePhase, UsageBreakdown>;
+  sources: string[];
+}
+
+export type InterventionKind = 'clarification' | 'approval' | 'correction' | 'rework' | 'cancellation' | 'retry' | 'failure';
+
+export interface Intervention {
+  kind: InterventionKind;
+  actor: string;
+  stateVersion: number;
+  reason: string | null;
+  at: string;
+}
+
+export interface InterventionSummary {
+  corrections: number;
+  reworks: number;
+  clarifications: number;
+  approvals: number;
+  events: Intervention[];
+}
+
+export interface Timing {
+  createdAt: string;
+  closedAt: string;
+  queueMs: number;
+  executionMs: number;
+  hostWaitMs: number;
+  humanWaitMs: number;
+  retries: number;
+}
+
+export type ClosureOutcome = 'succeeded' | 'failed' | 'cancelled';
+
+export interface DeliveryReport {
+  schemaVersion: typeof SCHEMA_VERSION;
+  orderId: OrderId;
+  projectId: ProjectId;
+  revision: number;
+  outcome: ClosureOutcome;
+  reason: string;
+  executor: string | null;
+  artifacts: ArtifactRef[];
+  firstDelivery: Review | null;
+  finalReview: Review | null;
+  interventions: InterventionSummary;
+  usage: UsageSummary;
+  timing: Timing;
+  unresolvedCriteria: string[];
+  exceptions: string[];
+  impactStudy: ImpactStudy | null;
+  closedAt: string;
+}
+
+export type ObservationKind = 'missed_defect' | 'false_rejection' | 'impact_measurement';
+
+// Evidence found after closure, linked to the original report.
+export interface Observation {
+  observationId: string;
+  orderId: OrderId;
+  kind: ObservationKind;
+  reviewId: string | null;
+  criterionId: string | null;
+  value: string | null;
+  note: string;
+  actor: string;
+  observedAt: string;
 }

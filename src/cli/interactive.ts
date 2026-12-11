@@ -81,3 +81,16 @@ export async function reviewSources(preview: InitPreview): Promise<InitChoices |
     rl.close();
   }
 }
+
+// Show the decision a person is about to make on an order and ask once.
+// Returns true only on an explicit yes.
+export async function confirmDecision(summary: string, question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  try {
+    process.stdout.write(`${summary}\n`);
+    const answer = await lineReader(rl)(`${question} [y/N] `);
+    return answer !== null && /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}

@@ -31,6 +31,10 @@ export interface CliResult {
 
 export interface ServiceHandle {
   pid: number;
+  // Everything the service wrote to stderr so far (its log).
+  log(): string;
+  // Resolves with the exit code (null when killed by a signal) once the process ends.
+  exited: Promise<number | null>;
   stop(): Promise<number | null>;
   kill(): Promise<void>;
 }
@@ -190,6 +194,8 @@ export function startService(sandbox: Sandbox): Promise<ServiceHandle> {
       let stopped = false;
       const handle: ServiceHandle = {
         pid: child.pid ?? -1,
+        log: () => stderr,
+        exited,
         stop: async () => {
           if (stopped) return exited;
           stopped = true;
@@ -208,6 +214,40 @@ export function startService(sandbox: Sandbox): Promise<ServiceHandle> {
       resolve(handle);
     });
   });
+}
+
+// Run a read-only query on the service database, to check what the CLI cannot show.
+export function queryDb<T>(sandbox: Sandbox, sql: string, ...params: (string | number)[]): T[] {
+  const db = new Database(sandbox.dbPath, { readonly: true });
+  try {
+    return db.query<T, (string | number)[]>(sql).all(...params);
+  } finally {
+    db.close();
+  }
+}
+
+// Poll until check() returns a value, or fail after timeoutMs.
+export async function waitFor<T>(what: string, check: () => Promise<T | undefined>, timeoutMs = 15_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value !== undefined) return value;
+    } catch (error) {
+      last = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`Timed out after ${timeoutMs} ms waiting for ${what}.${last ? ` Last error: ${String(last)}` : ''}`);
+}
+
+// Write a scripted test executor and enable it for services started from now on.
+export async function useScript(sandbox: Sandbox, script: unknown): Promise<string> {
+  const path = join(sandbox.base, 'executor-script.json');
+  await Bun.write(path, JSON.stringify(script, null, 2));
+  sandbox.env.VIGIVELA_TEST_EXECUTOR = path;
+  return path;
 }
 
 // Read the service database directly, to check what the CLI cannot show.

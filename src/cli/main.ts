@@ -8,7 +8,9 @@ import { parseArgs } from 'node:util';
 import { connect, probe, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
   SCHEMA_VERSION,
+  type DecisionResult,
   type ErrorRecord,
+  type ReportView,
   type InitPreview,
   type InitResult,
   type OrderList,
@@ -17,11 +19,11 @@ import {
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
-import type { RpcMethod } from '../core/protocol.ts';
+import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import * as format from './format.ts';
-import { reviewSources } from './interactive.ts';
+import { confirmDecision, reviewSources } from './interactive.ts';
 
 const USAGE = `vigivela ${VERSION}: manage project work orders through a local service.
 
@@ -37,12 +39,34 @@ Usage:
   vigivela list [--json]
       Show the current project's orders, newest first.
   vigivela status <orderId> [--json]
-      Show one order of the current project.
+      Show one order of the current project: state, versions, waiting reason,
+      pending question or decision, and the next action.
+  vigivela reply <orderId> "<answer>"
+      Answer the order's pending question.
+  vigivela approve <orderId>
+      Authorize the displayed revision, or accept the human criteria of the
+      tested artifacts shown by status.
+  vigivela return <orderId> "<reason>"
+      Send the reviewed artifacts back for correction.
+  vigivela cancel <orderId> "<reason>"
+      Stop an open order; it closes as cancelled with a report.
+  vigivela retry <orderId>
+      Resume blocked or waiting work once its cause is resolved.
+  vigivela fail <orderId> "<reason>"
+      Close blocked work as failed, with a report.
+  vigivela report <orderId> [--json]
+      Show the closure report, or what remains before an open order closes.
   vigivela service run | status | stop | unit
       Run the service in the foreground, show or stop the running service, or
       print a systemd user unit:
         vigivela service unit > ~/.config/systemd/user/vigivela.service
         systemctl --user daemon-reload && systemctl --user enable --now vigivela.service
+
+Decisions (reply, approve, return, cancel, retry, fail) accept
+[--at <stateVersion>] [--request-id <id>] [--json]. --at is the state version
+you reviewed (shown by status); a decision made on an older version is refused
+with the latest state (exit 6). In a terminal, leaving out --at shows the
+order and asks first.
 
 Commands find the service through its socket and start it when none answers
 (set VIGIVELA_NO_AUTOSTART=1 to turn that off). VIGIVELA_STATE_DIR and
@@ -184,6 +208,74 @@ async function cmdStatus(args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
+// The person decisions: each takes the order ID, maybe a text, and --at.
+const DECISION_COMMANDS = {
+  reply: { method: 'order.reply', text: 'answer' },
+  approve: { method: 'order.approve', text: null },
+  return: { method: 'order.return', text: 'reason' },
+  cancel: { method: 'order.cancel', text: 'reason' },
+  retry: { method: 'order.retry', text: null },
+  fail: { method: 'order.fail', text: 'reason' },
+} as const satisfies Record<string, { method: DecisionMethod; text: string | null }>;
+
+type DecisionCommand = keyof typeof DECISION_COMMANDS;
+
+async function cmdDecision(command: DecisionCommand, args: string[]): Promise<number> {
+  const spec = DECISION_COMMANDS[command];
+  const { values, positionals } = parse(() =>
+    parseArgs({
+      args,
+      allowPositionals: true,
+      strict: true,
+      options: { json: { type: 'boolean' }, at: { type: 'string' }, 'request-id': { type: 'string' } },
+    }),
+  );
+  const expected = spec.text ? 2 : 1;
+  const [orderId, text] = positionals;
+  if (positionals.length !== expected || orderId === undefined) {
+    throw new VigivelaError(
+      'usage',
+      spec.text ? `Usage: vigivela ${command} <orderId> "<${spec.text}>" --at <stateVersion>.` : `Usage: vigivela ${command} <orderId> --at <stateVersion>.`,
+    );
+  }
+  let at: number;
+  if (values.at !== undefined) {
+    at = Number(values.at);
+    if (!Number.isInteger(at) || at < 1) throw new VigivelaError('usage', '--at must be a state version (a positive integer).');
+  } else if (process.stdin.isTTY && process.stdout.isTTY && !values.json) {
+    const status = await call<OrderStatus>('order.status', { cwd: process.cwd(), orderId });
+    const confirmed = await confirmDecision(format.orderStatus(status), `${command} at state version ${status.stateVersion}?`);
+    if (!confirmed) {
+      process.stdout.write('Nothing was sent.\n');
+      return EXIT.failure;
+    }
+    at = status.stateVersion;
+  } else {
+    throw new VigivelaError('usage', `Pass --at <stateVersion>: the state version you reviewed (see "vigivela status ${orderId}").`);
+  }
+  const result = await call<DecisionResult>(spec.method, {
+    cwd: process.cwd(),
+    orderId,
+    at,
+    text: text ?? null,
+    requestId: values['request-id'] ?? `cli-${randomUUID()}`,
+    requester: currentUser(),
+  });
+  emit(values.json ?? false, result, () => format.decision(command, result));
+  return EXIT.ok;
+}
+
+async function cmdReport(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } }),
+  );
+  const orderId = positionals[0];
+  if (positionals.length !== 1 || orderId === undefined) throw new VigivelaError('usage', 'Usage: vigivela report <orderId>.');
+  const result = await call<ReportView>('order.report', { cwd: process.cwd(), orderId });
+  emit(values.json ?? false, result, () => format.reportView(result));
+  return EXIT.ok;
+}
+
 async function runForeground(): Promise<number> {
   const paths = resolvePaths();
   // Loaded only here, so ordinary client commands never open SQLite.
@@ -271,9 +363,12 @@ async function main(argv: string[]): Promise<number> {
       return cmdList(rest);
     case 'status':
       return cmdStatus(rest);
+    case 'report':
+      return cmdReport(rest);
     case 'service':
       return cmdService(rest);
     default:
+      if (command in DECISION_COMMANDS) return cmdDecision(command as DecisionCommand, rest);
       throw new VigivelaError('usage', `Unknown command "${command}". Run "vigivela help".`);
   }
 }
