@@ -12,12 +12,12 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams } from '../core/protocol.ts';
-import { changedSinceReview, type ChangedFile } from '../engine/checks.ts';
+import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { blockOrder, remainingLimits } from '../engine/claims.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
 import { transaction } from '../store/database.ts';
-import { answerQuestion, approveRevision, getRevision, questionReturnStep, supersedeRevision } from '../store/engine.ts';
+import { answerQuestion, approveRevision, getRevision, questionReturnStep, saveDraft, supersedeRevision } from '../store/engine.ts';
 import {
   activeAuthorization,
   endActiveClaim,
@@ -97,6 +97,12 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
     revokeReason: null,
   };
   insertAuthorization(ctx.db, row.orderId, grant);
+  // Take the baseline again: the project may have changed while the revision
+  // waited, and this is the last moment before work starts. It is saved with
+  // the draft, which the approval then freezes.
+  const root = getProjectById(ctx.db, row.projectId)?.root;
+  if (!root) throw new Error(`Project ${row.projectId} does not exist.`);
+  saveDraft(ctx.db, row.orderId, number, { ...revision.workOrder, baseline: takeBaseline(root, revision.workOrder, now) }, now);
   approveRevision(ctx.db, row.orderId, number, now);
   return grant;
 }

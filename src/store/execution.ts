@@ -356,7 +356,8 @@ export function insertReport(db: Database, report: DeliveryReport): void {
 
 export function getReport(db: Database, orderId: string): DeliveryReport | undefined {
   const row = db.query<{ report: string }, [string]>('SELECT report FROM reports WHERE order_id = ?').get(orderId);
-  return row ? (JSON.parse(row.report) as DeliveryReport) : undefined;
+  // A report stored before baselines existed has no such field.
+  return row ? { baseline: null, ...(JSON.parse(row.report) as Omit<DeliveryReport, 'baseline'> & { baseline?: DeliveryReport['baseline'] }) } : undefined;
 }
 
 export function insertObservation(db: Database, o: Observation): void {

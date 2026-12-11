@@ -132,6 +132,7 @@ function buildReport(db: Database, row: OrderRow, reason: string): DeliveryRepor
     earlierRevisions: listRevisions(db, row.orderId)
       .filter((r) => r.revision < row.revision && r.status !== 'draft')
       .map((r) => ({ revision: r.revision, status: r.status as 'approved' | 'superseded', approvedAt: r.approvedAt, reviews: listReviews(db, row.orderId, r.revision) })),
+    baseline: workOrder?.baseline ?? null,
     closedAt,
   };
 }

@@ -62,7 +62,7 @@ import {
 } from '../store/execution.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { getProjectById, getSources } from '../store/projects.ts';
-import { reviewCriteria, REVIEWER, versionsOnDisk } from './checks.ts';
+import { baselineWarnings, reviewCriteria, REVIEWER, takeBaseline, versionsOnDisk } from './checks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
 import { closeOrder } from './report.ts';
@@ -412,7 +412,14 @@ export class Engine {
       openQuestions: listQuestions(this.db, row.orderId, row.revision),
       impactStudy: proposal.impactStudy,
       contextVersions,
+      baseline: null,
     };
+  }
+
+  // The draft with its baseline: the tool criteria run on the project as it
+  // is now, before any work under this revision.
+  private withBaseline(row: OrderRow, workOrder: WorkOrder, now: string): WorkOrder {
+    return { ...workOrder, baseline: takeBaseline(this.requireProject(row.projectId).root, workOrder, now) };
   }
 
   // Dispatch needs a goal, deliverables, checkable criteria, a budget and
@@ -449,7 +456,7 @@ export class Engine {
             blockOrder(this.db, row, { kind: 'blocked', reason: 'Intake returned no work order proposal.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, now);
             break;
           }
-          const workOrder = this.workOrderFrom(row, response.proposal, attempt.contextVersions);
+          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
           if (missing.length > 0) {
@@ -471,7 +478,10 @@ export class Engine {
               kind: 'contract_proposed',
               actor: executor,
               pendingDecision: { kind: 'approve_revision', revision: row.revision, commands: ['approve', 'cancel'] },
-              waiting: { cause: 'approval_pending', detail: `Revision ${row.revision} is complete and needs approval before work starts.` },
+              waiting: {
+                cause: 'approval_pending',
+                detail: [`Revision ${row.revision} is complete and needs approval before work starts.`, ...baselineWarnings(workOrder.baseline)].join(' '),
+              },
               step: 'execute',
             },
             now,
@@ -807,7 +817,8 @@ export class Engine {
   // revision in force stays until a person approves, returns or cancels.
   private proposeChange(row: OrderRow, attempt: AttemptRow, proposed: WorkOrder, changed: WorkOrderField[], summary: string | null, now: string): void {
     const next = row.revision + 1;
-    saveDraft(this.db, row.orderId, next, proposed, now);
+    const draft = this.withBaseline(row, proposed, now);
+    saveDraft(this.db, row.orderId, next, draft, now);
     const reason = summary?.trim() || 'The executor proposed a change to the agreement.';
     const missing = this.missingForDispatch(proposed);
     const commands: DecisionCommand[] = missing.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
@@ -826,7 +837,10 @@ export class Engine {
         pendingDecision: { kind: 'approve_change', revision: next, fromRevision: row.revision, changed, reason, commands },
         waiting: {
           cause: 'change_pending',
-          detail: `The executor proposes revision ${next}, changing ${changed.join(', ')}: ${reason}${unapprovable} Revision ${row.revision} stays in force until a decision.`,
+          detail: [
+            `The executor proposes revision ${next}, changing ${changed.join(', ')}: ${reason}${unapprovable} Revision ${row.revision} stays in force until a decision.`,
+            ...baselineWarnings(draft.baseline),
+          ].join(' '),
         },
         step: 'execute',
       },
