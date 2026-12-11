@@ -1,9 +1,5 @@
 # Wiki Health Check Report
 
-Date: 2026-12-11T14:39:03.858Z
+Date: 2026-12-11T14:59:51.394Z
 
-**Summary: 0 errors, 1 warnings, 0 info**
-
-## schema-version
-
-- [!] kb/schema.md predates template versioning; the installed kb-wiki skill ships template v1 — run Migrate to upgrade it (the schema is human-owned: Migrate reports what it preserves) (schema.md)
+**Summary: 0 errors, 0 warnings, 0 info**
