@@ -6,6 +6,20 @@
 
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 22
+- Issues found: 0
+
+## [2026-12-12] capture | Checks that run a command, standing checks, review again
+- Source: `tasks/2026-12-12-acceptance-check-hardening/todo.md`, Part 2 (the user decided D1–D6 and asked for proposals 4 and 5).
+- Decisions captured: one candidate can be reviewed again (migration 4, `retry` on a pending judgment); the owner registers check commands in `.vigivela/checks.json` and accepts them by digest; a command runs once per review, without a shell, with a reduced environment; standing checks are attached by the deliverables; executor writes to the files a check rests on are refused.
+- Lessons captured: a pending decision's command list did not bind the `approve` handler; rebuilding a referenced table with deferred foreign keys; a mutation that only a refused-earlier case covered; output from two pipes has no fixed order.
+- After two independent verifiers' findings: decisions on one run per check, the end of a run, one path comparison for standing checks and the write guard, what a draft is compared on, and why a directory argument is not protected; lessons on waiting for output instead of the process, two comparisons of the same paths, a mutation that survived behind another condition, and a cleanup by process name.
+- Open questions: two resolved; one opened (a protected file changed outside the mediated write).
+- Pages created: [[decisions/command-checks]]
+- Pages updated: [[decisions/acceptance-hardening]], [[lessons/acceptance-hardening]], [[delivery/task-acceptance]], [[index]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 20
 - Issues found: 0
 

@@ -1,6 +1,6 @@
 ---
 title: Acceptance guard, baseline and uncovered misses
-summary: Three additions to acceptance, each with its reason. A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion.
+summary: Additions to acceptance, each with its reason. A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion; a candidate can be reviewed again.
 category: decisions
 tags: [decisions, acceptance, verification]
 aliases: ["acceptance check hardening", baseline]
@@ -12,7 +12,7 @@ updated: 2026-12-12
 
 # Acceptance guard, baseline and uncovered misses
 
-On 2026-12-12 the acceptance mechanism of [[decisions/engine-and-acceptance]] was compared with an article by the Claude Code team on how they verify agent work. The comparison gave 13 proposals; the task file `tasks/2026-12-12-acceptance-check-hardening/todo.md` lists them all with their status. The user chose to build three at once. This page records what those three decided and why. The proposals not built yet are in that task file's Open items.
+On 2026-12-12 the acceptance mechanism of [[decisions/engine-and-acceptance]] was compared with an article by the Claude Code team on how they verify agent work. The comparison gave 13 proposals; the task file `tasks/2026-12-12-acceptance-check-hardening/todo.md` lists them all with their status. The user chose to build three at once. This page records what those three decided and why. The proposals not built yet are in that task file's Open items. Later the same day the user decided the open questions; reviewing a candidate again is recorded below, and proposals 4 and 5 are on [[decisions/command-checks]].
 
 ## What the comparison found
 
@@ -21,7 +21,7 @@ Four throwaway tests drove the built executable before any change. (Task file, R
 - A file replaced after the review and before the person's `approve` still closed the order as succeeded. The report named the reviewed digest, and the file on disk had another.
 - An order whose only criterion was already true closed as succeeded with no artifacts and a first delivery of 1/1.
 - A missed defect could only be recorded against a criterion that had passed. A defect that no criterion covered was refused.
-- `retry` after a review blocked on `unverifiable_criteria` left the order in `review` for good. See Open Questions.
+- `retry` after a review blocked on `unverifiable_criteria` left the order in `review` for good. Fixed; see "A candidate can be reviewed again".
 
 The article's points that the mechanism already met: the reviewer is not the author (the service runs tool criteria itself), a result is bound to the bytes it read, and failed work goes back automatically within a limit.
 
@@ -29,7 +29,7 @@ The article's points that the mechanism already met: the reviewer is not the aut
 
 `approve` on a `judge_criteria` decision first compares every version the latest review recorded with the files on disk: the review's artifact list, and the digest each tool criterion read, which can belong to a file the attempt never published. If one differs or is missing, the decision is refused with `artifacts_changed` (exit 6, HTTP 409). The refusal names each path with the reviewed and the found digest and carries the current state. Nothing is recorded and the order keeps waiting. The person can restore the reviewed version and approve again, `return` the work or `cancel`.
 
-**Why refuse and not review again:** the schema allows one review per attempt (`reviews.attempt_id` is `UNIQUE`), so a second review of the same candidate cannot be stored. Lifting that needs a rebuild of the `reviews` table, which is not an additive migration, so it waits for the user's decision (D1 in the task file).
+**Why the approval itself does not review again:** a refused decision records nothing. An automatic review inside `approve` would either answer "approved" for an order that was not accepted, or change state on an error. The person asks for the second review with `retry`, which the refusal names.
 
 **Why `return` is not guarded:** returned work gets a new attempt and a new review, so nothing is accepted on the changed files. The rejection stays bound to the versions the person was shown.
 
@@ -47,6 +47,16 @@ When a revision is proposed (the first approval, and a change proposed during a 
 
 **Why it lives in the work order JSON:** it is the same kind of fact as `contextVersions`, what the project looked like when the revision was written. Storing it there needs no migration, and the existing trigger that freezes an approved revision freezes the baseline too. Work orders and reports stored earlier read with `baseline: null`. The comparison of two revisions looks only at the agreement fields, so a baseline never makes a proposal look like a material change.
 
+## A candidate can be reviewed again
+
+**Decision (user, D1).** One candidate may have several reviews. Migration 4 rebuilds the `reviews` table without `UNIQUE (attempt_id)` and keeps every row, ID and reference. `retry` after a review blocked on `unverifiable_criteria` reviews the same candidate again once the cause is resolved. A pending human judgment also offers `retry`: it reviews the files as they are now, so a person can accept changed files only after a review has read them.
+
+**Why a rebuild although migrations are additive:** SQLite cannot drop a constraint in place. The user approved the exception. The migration defers foreign key checks to the commit, so it fails and changes nothing unless every reference that held before still holds ([[lessons/acceptance-hardening]]).
+
+**Why every review is kept and the first stays the first delivery:** reviews are evidence. The report's first delivery is the first review of the first candidate, as the spec defines it. Each review names the candidate it read (`candidate`), so a repeated review is not mistaken for rework, and a repeated review counts as a retry, not as a rework.
+
+**Why a second review is a full review:** the tool criteria run again on the current files. A criterion that fails now sends the work back like any failed review.
+
 ## A missed defect may name no criterion
 
 `order.observe` accepts a `missed_defect` with `criterionId: null`, meaning that no criterion covered the defect. It is accepted only on an order closed as succeeded and is linked to that order's final review. Naming another review is refused. A `false_rejection` still names its criterion. The record shape did not change.
@@ -57,11 +67,13 @@ When a revision is proposed (the first approval, and a change proposed during a 
 
 ## Open Questions
 
-- **Open** (2026-12-12) May one candidate be reviewed more than once? `retry` after a review blocked on `unverifiable_criteria` fails with `UNIQUE constraint failed: reviews.attempt_id` and leaves the order in `review`; reviewing again after a file changed needs the same thing — needs: the user's decision on rebuilding the `reviews` table (task file, Open items D1)
-- **Open** (2026-12-12) Where do owner-written checks live so that the executor cannot change them, and who may add a check that runs a command? — needs: the user's decisions on proposals 4 and 5 (task file, Open items). The same question is open on [[delivery/task-acceptance]] as "How does a project register its acceptance specification?"
+- **Resolved** (2026-12-12) May one candidate be reviewed more than once? — [[decisions/acceptance-hardening]]
+- **Resolved** (2026-12-12) Where do owner-written checks live so that the executor cannot change them, and who may add a check that runs a command? — [[decisions/command-checks]]
+- **Open** (2026-12-12) How does a review notice that a protected file was changed outside the mediated write? — needs: the first real executor adapter (plan §3); see "Known limits" on [[decisions/command-checks]]
 
 ## See Also
 
+- [[decisions/command-checks]]
 - [[decisions/engine-and-acceptance]]
 - [[contracts/order-and-report]]
 - [[delivery/task-acceptance]]

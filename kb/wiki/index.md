@@ -29,6 +29,7 @@
 - [[decisions/runtime-and-service|Bun runtime and one local service]] — One Bun-compiled executable; a single per-user service owns the SQLite database and serves the CLI over a Unix socket.
 - [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 engine: SQLite is official, claims are fenced, proposed changes open a new revision, executor processes are stopped, and the service checks artifacts itself.
 - [[decisions/acceptance-hardening|Acceptance guard, baseline and uncovered misses]] — A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion.
+- [[decisions/command-checks|Checks that run a command, standing checks and protected files]] — The owner registers commands and accepts them by digest; the service runs them once per review, attaches standing checks by the deliverables and guards the files they rest on.
 
 ## lessons
 

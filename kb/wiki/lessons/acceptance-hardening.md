@@ -1,6 +1,6 @@
 ---
 title: Acceptance hardening lessons
-summary: Pitfalls found while comparing acceptance with an outside verification practice and closing three gaps. Each entry names the signal that caught it and the tripwire against a repeat.
+summary: Pitfalls found while comparing acceptance with an outside verification practice, closing three gaps and adding checks that run a command. Each entry names the signal that caught it and the tripwire against a repeat.
 category: lessons
 tags: [lessons, acceptance, testing]
 status: seedling
@@ -29,7 +29,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** A review blocked on `unverifiable_criteria` offers `retry`. The retry reviews the same attempt again, the second review row violates `UNIQUE (attempt_id)`, and the order stays in `review` with an engine error in the log. No test ran that command from that block.
 - **Signal.** A throwaway test written to learn whether a candidate could be reviewed twice, before designing a feature that would have depended on it.
-- **Tripwire.** Not in place yet: the fix waits for a decision (the Open Questions on [[decisions/acceptance-hardening]]). The rule from [[lessons/phase-2]], "one test per command of each pending decision", applies to every block reason as well: for each `blockOrder` call, run each command it offers. Before designing on top of an assumption about stored state, test the assumption against the built executable.
+- **Tripwire.** `test/integration/drill-review-again.test.ts`. The rule from [[lessons/phase-2]], "one test per command of each pending decision", applies to every block reason as well: for each `blockOrder` call, run each command it offers. Before designing on top of an assumption about stored state, test the assumption against the built executable.
 
 ## An unanchored exclude emptied the copy used for mutation runs
 
@@ -37,7 +37,56 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The mutation script first builds and tests the unmutated copy and stops if either fails. It stopped with "pristine build failed" and reported no mutation.
 - **Tripwire.** Anchor the patterns (`--exclude /dist --exclude /.git`). Keep the script's first step: a green build and green tests on the unmutated copy, and a green run again after restoring. Without it, every mutation would have looked "red" for the wrong reason.
 
+## The list of offered commands did not bind the handler
+
+- **Failure mode.** A proposed change that could not be approved was offered with `return` and `cancel` only. The `approve` handler never looked at that list: it checked only whether the draft lacked a field. A draft that had silently lost one criterion (it named a check nobody registered) lacked nothing, so `approve` went through.
+- **Signal.** A new test that sent `approve` to a decision that did not offer it. It was written because the new refusal reason was the first one that left the draft dispatchable.
+- **Tripwire.** `test/integration/drill-command-check.test.ts`, "a change proposed during the work…". A pending decision's `commands` list is a promise to the client; each handler must refuse a command the list does not offer, and each new reason for leaving a command out needs a test that sends that command anyway.
+
+## Rebuilding a table that other tables reference
+
+- **Failure mode.** With foreign keys on, `DROP TABLE reviews` counts as deleting every row, and the rows of `criterion_results` and `observations` that reference them make the drop fail, or, with enforcement switched off, the migration could commit with dangling references.
+- **Signal.** A scratch script on a copy of a real database before the migration was written.
+- **Tripwire.** `test/unit/database.test.ts`, "a version 3 database keeps every review…". Inside the migration's transaction set `PRAGMA defer_foreign_keys = ON`, copy the rows, drop, recreate and copy back. The commit then fails unless every reference holds again, and the pragma resets itself at commit. Do not use `PRAGMA foreign_keys = OFF`: it is ignored inside a transaction and gives no check at the end.
+
+## A mutation that only a refused-earlier case covered
+
+- **Failure mode.** The test "retry is refused where the order does not wait for one" used a closed order. A closed order is refused before the code under test is reached, so removing the check changed nothing and the mutation survived.
+- **Signal.** The mutation run: 12 of 13 red.
+- **Tripwire.** For a refusal, test an order that reaches the check: open, waiting for another decision. Run the mutation set; a survivor is a missing test, not a wrong mutation.
+
+## Waiting for the output of a process is not waiting for the process
+
+- **Failure mode.** The runner of a check awaited the `close` event, which comes when the output pipes close. A command that started a process outside its group and exited left the pipes open: the group was empty, so stopping it at the time limit signalled nobody, and the run never returned.
+- **Signal.** The independent verifier's probe: `sh -c 'setsid sleep 20 & exit 0'` with a one-second limit was still hanging after eight seconds.
+- **Tripwire.** `test/unit/command.test.ts`, "a process that left the group cannot hold a run open" and "a run ends when the command ends…". Wait for `exit`, stop the group, then give the output a bounded time to close. When a wait has a time limit, ask what the limit acts on, and whether that thing can already be gone.
+
+## Two comparisons of the same paths
+
+- **Failure mode.** Standing checks were attached by an exact path comparison, and writes were refused by one that ignores letter case and follows links. A deliverable `SRC/a` got no check and was then refused every write, and proposing the same path again could not add the check.
+- **Signal.** The independent verifier ran both functions on the same paths and compared the answers.
+- **Tripwire.** `test/unit/protected-paths.test.ts`, "a check stands for an order when one of its paths overlaps a deliverable" (the `SRC`, link and project-root cases). When two rules must agree about the same thing, give them one comparison, and test the pair on inputs where a naive and a careful comparison differ.
+
+## A mutation that survived behind another condition
+
+- **Failure mode.** The mutation "intake ignores a check that could not be resolved" survived. The test's proposal had only the unresolved criterion, so the draft was also refused for having no criteria, and the message still named the check.
+- **Signal.** The mutation run: 53 of 55 red, one survivor, one mutation that did not build.
+- **Tripwire.** The proposal in "an executor cannot bring its own command…" now has a usable criterion beside the unresolved one. When a test asserts a refusal, make everything else about the input acceptable, so that only the condition under test can refuse it. A mutation that does not build proves nothing: fix the mutation.
+
+## A cleanup by process name reached past the test
+
+- **Failure mode.** To remove a `sleep` that a failed test run had left, a cleanup command stopped every `sleep` process of the OS user by name. A mutation run in another copy was using `sleep` in its tests at that moment, and other programs of the user could have been waiting on one.
+- **Signal.** Noticed right after the command; `systemctl --user --failed` and the service states were checked, and the mutation run was repeated on the final tree.
+- **Tripwire.** Stop a process by the PID that was recorded when it was started, as the tests do (`started`, `pidIn`). Never by name. A leftover whose PID is unknown is left to end by itself.
+
+## Output from two pipes has no fixed order
+
+- **Failure mode.** A test expected a command's standard output and standard error in the order the command wrote them. They arrive through separate pipes, so the order, and with it the digest of the output, can differ between runs.
+- **Signal.** The test failed on its first run with the two lines swapped.
+- **Tripwire.** `test/unit/command.test.ts` asserts what each stream carried, not the order between them. The stored digest is the digest of what arrived, in the order it arrived; do not compare it between runs of a command that writes to both streams.
+
 ## See Also
 
 - [[lessons/phase-2]]
+- [[decisions/command-checks]]
 - [[decisions/acceptance-hardening]]
