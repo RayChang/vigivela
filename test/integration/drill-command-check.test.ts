@@ -345,7 +345,7 @@ test('when the accepted checks change, a draft cannot be approved and an approve
   assert.equal(refused.code, EXIT.conflict, refused.stdout);
   assert.equal(refused.json<ErrorRecord>().error.code, 'checks_changed');
   assert.match(refused.json<ErrorRecord>().error.message, /T \(total\) is no longer registered with the command shown/);
-  assert.deepEqual(Object.keys(refused.json<ErrorRecord>().error.details ?? {}).sort(), ['orderId', 'stale', 'state', 'stateVersion']);
+  assert.deepEqual(Object.keys(refused.json<ErrorRecord>().error.details ?? {}).sort(), ['orderId', 'problems', 'state', 'stateVersion']);
   assert.equal((await status(d, orderId)).stateVersion, proposed.stateVersion, 'a refused approval changes nothing');
 
   const plainDraft = await runCli(d.sb, d.project, ['status', orderId]);

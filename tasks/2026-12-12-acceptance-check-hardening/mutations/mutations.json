@@ -215,8 +215,8 @@
     [
      [
       "src/engine/engine.ts",
-      ", ...baselineWarnings(workOrder.baseline)].join(' '),",
-      "].join(' '),"
+      "                  ...baselineWarnings(workOrder.baseline),\n",
+      ""
      ]
     ]
    ],
@@ -699,13 +699,8 @@
     [
      [
       "src/engine/engine.ts",
-      "          const resolved = resolveCriteria(response.proposal.criteria, latestCheckSet(this.db, row.projectId));\n          const workOrder = this.withBaseline(",
-      "          const fromFile = readChecksFile(this.requireProject(row.projectId).root);\n          const resolved = resolveCriteria(response.proposal.criteria, fromFile.status === 'ok' ? { path: '', digest: fromFile.digest, checks: fromFile.checks, acceptedBy: '', acceptedAt: '' } : undefined);\n          const workOrder = this.withBaseline("
-     ],
-     [
-      "src/engine/engine.ts",
-      "import { checkEnvironment, runCommand } from './command.ts';",
-      "import { checkEnvironment, runCommand } from './command.ts';\nimport { readChecksFile } from '../project/checks-file.ts';"
+      "          const accepted = latestCheckSet(this.db, row.projectId);\n          const resolved = resolveCriteria(",
+      "          const fromFile = readChecksFile(this.requireProject(row.projectId).root);\n          const accepted = fromFile.status === 'ok' ? { path: '', digest: fromFile.digest, checks: fromFile.checks, acceptedBy: '', acceptedAt: '' } : undefined;\n          const resolved = resolveCriteria("
      ]
     ]
    ],
@@ -734,7 +729,7 @@
     [
      [
       "src/service/decisions.ts",
-      "  if (stale.length > 0) {",
+      "  if (problems.length > 0) {",
       "  if (false) {"
      ]
     ]
@@ -1206,6 +1201,495 @@
       "src/engine/engine.ts",
       "        const shared = ran.get(check.name);\n",
       "        const shared = undefined as CommandVerdict | undefined;\n"
+     ]
+    ]
+   ]
+  ]
+ },
+ "standing-check": {
+  "tests": [
+   "test/integration/drill-standing-check.test.ts",
+   "test/unit/protected-paths.test.ts",
+   "test/unit/command-verdict.test.ts"
+  ],
+  "mutations": [
+   [
+    "M160 no standing check is attached",
+    [
+     [
+      "src/engine/registered.ts",
+      "  if (set) {\n    for (const check of standing) criteria.push(",
+      "  if (set && deliverables.length < 0) {\n    for (const check of standing) criteria.push("
+     ]
+    ]
+   ],
+   [
+    "M161 a proposal may use an ID that belongs to the service",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (criterion.id.startsWith(STANDING_PREFIX)) {\n",
+      "    if (false) {\n"
+     ]
+    ]
+   ],
+   [
+    "M162 a check the proposal names is kept beside the standing one",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (standing.some((s) => s.name === check.name)) continue;\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M163 a check stands only for a deliverable at or under its path",
+    [
+     [
+      "src/engine/registered.ts",
+      "coversFolded(a, path) || coversFolded(path, a)",
+      "coversFolded(a, path)"
+     ]
+    ]
+   ],
+   [
+    "M164 a standing check is not marked as standing",
+    [
+     [
+      "src/engine/registered.ts",
+      "check: commandCheckFrom(check, set.digest, true) });",
+      "check: commandCheckFrom(check, set.digest, false) });"
+     ]
+    ]
+   ],
+   [
+    "M165 the write guard refuses nothing",
+    [
+     [
+      "src/engine/engine.ts",
+      "    if (refusal) {\n      this.log(`order ${order.orderId}: refused a write of ${rel} by attempt",
+      "    if (refusal && rel === '') {\n      this.log(`order ${order.orderId}: refused a write of ${rel} by attempt"
+     ]
+    ]
+   ],
+   [
+    "M166 the guard looks at the path asked for, not where the write lands",
+    [
+     [
+      "src/engine/engine.ts",
+      "    const refusal = writeRefusal([rel, landing],",
+      "    const refusal = writeRefusal([rel],"
+     ]
+    ]
+   ],
+   [
+    "M167 paths are compared with their case",
+    [
+     [
+      "src/engine/registered.ts",
+      "const fold = (path: string): string => path.normalize('NFC').toLowerCase();",
+      "const fold = (path: string): string => path;"
+     ]
+    ]
+   ],
+   [
+    "M168 the configuration directory is not protected",
+    [
+     [
+      "src/engine/registered.ts",
+      "  if (coversFolded(CONFIG_DIR, path)) return `it is part of",
+      "  if (coversFolded(CONFIG_DIR, path) && path === '') return `it is part of"
+     ]
+    ]
+   ],
+   [
+    "M169 only the checks file is protected, not the configuration directory",
+    [
+     [
+      "src/engine/registered.ts",
+      "  if (coversFolded(CONFIG_DIR, path)) return `it is part of",
+      "  if (fold(path) === '.vigivela/checks.json') return `it is part of"
+     ]
+    ]
+   ],
+   [
+    "M170 what a check depends on is not protected",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (dependency) return `the check ${check.name} depends on ${dependency}`;",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M171 a file the command names is not protected",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (check.named.some((file) => fold(file) === fold(path))) return `the command of the check ${check.name} names it`;",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M172 a protected file is refused even when the work order lists it",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path))) {",
+      "    if (reason) {"
+     ]
+    ]
+   ],
+   [
+    "M173 any deliverable unlocks every protected file",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path))) {",
+      "    if (reason && agreement.deliverables.length === 0) {"
+     ]
+    ]
+   ],
+   [
+    "M174 a listed file unlocks the directory above it and its neighbours",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path))) {",
+      "    if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path) || coversFolded(path, d.path) || coversFolded(d.path.split('/')[0] ?? '', path))) {"
+     ]
+    ]
+   ],
+   [
+    "M175 an order that does not carry a standing check may write where it applies",
+    [
+     [
+      "src/engine/registered.ts",
+      "      if (applies && !agreement.criteria.some((c) => c.check.kind === 'command' && c.check.name === check.name)) {",
+      "      if (applies && path === '') {"
+     ]
+    ]
+   ],
+   [
+    "M176 listing the path is enough to write where a standing check applies",
+    [
+     [
+      "src/engine/registered.ts",
+      "      if (applies && !agreement.criteria.some((c) => c.check.kind === 'command' && c.check.name === check.name)) {",
+      "      if (applies && !agreement.deliverables.some((d) => coversFolded(d.path, path)) && !agreement.criteria.some((c) => c.check.kind === 'command' && c.check.name === check.name)) {"
+     ]
+    ]
+   ],
+   [
+    "M177 the checks frozen in the agreement protect nothing",
+    [
+     [
+      "src/engine/registered.ts",
+      "  const checks = [...(set?.checks ?? []), ...criteria.flatMap((c) => (c.check.kind === 'command' ? [c.check] : []))];",
+      "  const checks = [...(set?.checks ?? []), ...criteria.flatMap((c) => (c.check.kind === 'command' && c.id === '' ? [c.check] : []))];"
+     ]
+    ]
+   ],
+   [
+    "M178 the accepted checks protect nothing",
+    [
+     [
+      "src/engine/registered.ts",
+      "  const checks = [...(set?.checks ?? []), ...criteria.flatMap((c) => (c.check.kind === 'command' ? [c.check] : []))];",
+      "  const checks = [...criteria.flatMap((c) => (c.check.kind === 'command' ? [c.check] : []))];"
+     ]
+    ]
+   ],
+   [
+    "M179 a draft does not warn that it may change what a check rests on",
+    [
+     [
+      "src/engine/registered.ts",
+      "  if (touched.length > 0) warnings.push(",
+      "  if (touched.length < 0) warnings.push("
+     ]
+    ]
+   ],
+   [
+    "M180 a deliverable that holds protected files is not warned about",
+    [
+     [
+      "src/engine/registered.ts",
+      "    return under ? [`${d.path} (it holds files the check ${under.name} rests on)`] : [];",
+      "    return under && d.path === '' ? [`${d.path} (it holds files the check ${under.name} rests on)`] : [];"
+     ]
+    ]
+   ],
+   [
+    "M181 a draft does not warn that the checks file is not the accepted one",
+    [
+     [
+      "src/engine/registered.ts",
+      "  if (differs) warnings.push(",
+      "  if (differs && touched.length > 0) warnings.push("
+     ]
+    ]
+   ],
+   [
+    "M182 a missing or broken checks file counts as the accepted one",
+    [
+     [
+      "src/engine/registered.ts",
+      "  const differs = set ? !(file.status === 'ok' && file.digest === set.digest) : file.status !== 'missing';",
+      "  const differs = file.status === 'ok' && file.digest !== set?.digest;"
+     ]
+    ]
+   ],
+   [
+    "M183 intake adds no warning about the checks",
+    [
+     [
+      "src/engine/engine.ts",
+      "                  ...checkWarnings(workOrder, accepted, readChecksFile(this.requireProject(row.projectId).root)),\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M184 a proposed change adds no warning about the checks",
+    [
+     [
+      "src/engine/engine.ts",
+      "            ...checkWarnings(draft, latestCheckSet(this.db, row.projectId), readChecksFile(this.requireProject(row.projectId).root)),\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M185 a draft without a check that now applies can be approved",
+    [
+     [
+      "src/engine/registered.ts",
+      "  return [...stale, ...missing];",
+      "  return [...stale, ...missing.filter((m) => m === '')];"
+     ]
+    ]
+   ],
+   [
+    "M186 the same check from a later-accepted file counts as a change",
+    [
+     [
+      "src/engine/engine.ts",
+      "  if (field !== 'criteria') return workOrder[field] ?? null;",
+      "  if (field !== 'criteria' || workOrder.criteria.length > 0) return workOrder[field] ?? null;"
+     ]
+    ]
+   ],
+   [
+    "M187 a write is taken to land on the path as written",
+    [
+     [
+      "src/core/workspace.ts",
+      "  return relative(realpathSync(root), join(realpathSync(existing), ...rest)).split(sep).join('/');",
+      "  return relative(realpathSync(root), join(existing, ...rest)).split(sep).join('/');"
+     ]
+    ]
+   ],
+   [
+    "M188 a link in the last place is followed",
+    [
+     [
+      "src/core/workspace.ts",
+      "  const rest = [basename(target)];\n  let existing = dirname(target);",
+      "  const rest: string[] = [];\n  let existing = target;"
+     ]
+    ]
+   ],
+   [
+    "M189 standing checks are attached without regard to the deliverables",
+    [
+     [
+      "src/engine/registered.ts",
+      "    .filter((check) => check.appliesTo.some((a) => reach.some((path) => path === '' || coversFolded(a, path) || coversFolded(path, a))))",
+      "    .filter((check) => check.appliesTo.length > 0)"
+     ]
+    ]
+   ],
+   [
+    "M190 a standing check compares paths with their case",
+    [
+     [
+      "src/engine/registered.ts",
+      "path === '' || coversFolded(a, path) || coversFolded(path, a)",
+      "path === '' || covers(a, path) || covers(path, a)"
+     ]
+    ]
+   ],
+   [
+    "M191 where a link leads does not count as where a deliverable delivers",
+    [
+     [
+      "src/core/workspace.ts",
+      "      if (led !== relPath) out.push(led);\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M192 a link in the last place of a deliverable is not followed",
+    [
+     [
+      "src/core/workspace.ts",
+      "      const real = existsSync(landing) ? realpathSync(landing) : landing;\n",
+      "      const real = landing;\n"
+     ]
+    ]
+   ],
+   [
+    "M193 standing checks keep the order of the checks file",
+    [
+     [
+      "src/engine/registered.ts",
+      "\n    .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));",
+      ";"
+     ]
+    ]
+   ],
+   [
+    "M194 a criterion dropped for its ID is not reported",
+    [
+     [
+      "src/engine/registered.ts",
+      "        notes.push(`The proposed criterion",
+      "        ((_text: string): void => {})(`The proposed criterion"
+     ]
+    ]
+   ],
+   [
+    "M195 a restated standing criterion is reported as dropped",
+    [
+     [
+      "src/engine/registered.ts",
+      "      if (!standing.some((s) => `${STANDING_PREFIX}${s.name}` === criterion.id)) {",
+      "      if (true) {"
+     ]
+    ]
+   ],
+   [
+    "M196 the approval request of a first draft does not carry the notes",
+    [
+     [
+      "src/engine/engine.ts",
+      "                  ...resolved.notes,\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M197 the request for a proposed change does not carry the notes",
+    [
+     [
+      "src/engine/engine.ts",
+      "            ...notes,\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M198 a draft is compared with the accepted check by its command only",
+    [
+     [
+      "src/engine/registered.ts",
+      "    return asShown ? [] : [`${c.id} (${check.name}) is registered with other settings than shown`];",
+      "    return [];"
+     ]
+    ]
+   ],
+   [
+    "M199 the wording of a standing check is not compared",
+    [
+     [
+      "src/engine/registered.ts",
+      "      (!check.standing || current.expected === c.expected);",
+      "      true;"
+     ]
+    ]
+   ],
+   [
+    "M200 the wording of a check the proposal named is compared too",
+    [
+     [
+      "src/engine/registered.ts",
+      "      (!check.standing || current.expected === c.expected);",
+      "      current.expected === c.expected;"
+     ]
+    ]
+   ],
+   [
+    "M201 a file named after an equals sign is not protected",
+    [
+     [
+      "src/engine/registered.ts",
+      "      const value = argument.includes('=') ? argument.slice(argument.indexOf('=') + 1) : null;",
+      "      const value = null as string | null;"
+     ]
+    ]
+   ],
+   [
+    "M202 the value of an option starts after its last equals sign",
+    [
+     [
+      "src/engine/registered.ts",
+      "argument.slice(argument.indexOf('=') + 1)",
+      "argument.slice(argument.lastIndexOf('=') + 1)"
+     ]
+    ]
+   ],
+   [
+    "M203 a directory named as an argument protects everything under it",
+    [
+     [
+      "src/engine/registered.ts",
+      "    if (check.named.some((file) => fold(file) === fold(path))) return",
+      "    if (check.named.some((file) => coversFolded(file, path))) return"
+     ]
+    ]
+   ],
+   [
+    "M204 an approval does not look at what its request showed",
+    [
+     [
+      "src/service/decisions.ts",
+      "  if (unseen.length > 0) problems.push(",
+      "  if (false) problems.push("
+     ]
+    ]
+   ],
+   [
+    "M205 a warning the request showed still stops the approval",
+    [
+     [
+      "src/service/decisions.ts",
+      "restedOn(revision.workOrder, accepted).filter((item) => !shown.includes(item));",
+      "restedOn(revision.workOrder, accepted);"
+     ]
+    ]
+   ],
+   [
+    "M206 an approval compares the draft without where its deliverables lead",
+    [
+     [
+      "src/service/decisions.ts",
+      "    reachOf(\n      root,\n      revision.workOrder.deliverables.map((d) => d.path),\n    ),\n",
+      "    revision.workOrder.deliverables.map((d) => d.path),\n"
+     ]
+    ]
+   ],
+   [
+    "M207 intake attaches standing checks without where the deliverables lead",
+    [
+     [
+      "src/engine/engine.ts",
+      "    return reachOf(\n      this.requireProject(projectId).root,\n      deliverables.map((d) => d.path),\n    );",
+      "    return deliverables.map((d) => d.path);"
      ]
     ]
    ]

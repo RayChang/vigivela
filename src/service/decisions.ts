@@ -12,9 +12,10 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams } from '../core/protocol.ts';
+import { reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { blockOrder, remainingLimits } from '../engine/claims.ts';
-import { staleChecks } from '../engine/registered.ts';
+import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
@@ -87,15 +88,30 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   if (missing.length > 0 || !revision.workOrder.budget) {
     throw new VigivelaError('not_authorized', `Revision ${number} cannot be dispatched: it lacks ${missing.join(', ') || 'a budget'}.`);
   }
-  // A draft carries the commands of the checks that were accepted when it was
-  // written. If the owner has changed or removed one since, approving would
-  // start work that the review could not check: the command would not be run.
-  const stale = staleChecks(revision.workOrder.criteria, latestCheckSet(ctx.db, row.projectId));
-  if (stale.length > 0) {
+  // A draft carries the checks that were accepted when it was written. If the
+  // owner has changed them since, approving would start work that the review
+  // could not check as the owner now requires.
+  const root = getProjectById(ctx.db, row.projectId)?.root;
+  if (!root) throw new Error(`Project ${row.projectId} does not exist.`);
+  const accepted = latestCheckSet(ctx.db, row.projectId);
+  const problems = draftProblems(
+    revision.workOrder,
+    accepted,
+    reachOf(
+      root,
+      revision.workOrder.deliverables.map((d) => d.path),
+    ),
+  );
+  // A work order may write what a check rests on when it lists it, because the
+  // person approving was told. Told means: it stood in the request they saw.
+  const shown = row.waiting?.detail ?? '';
+  const unseen = restedOn(revision.workOrder, accepted).filter((item) => !shown.includes(item));
+  if (unseen.length > 0) problems.push(`its deliverables now include what a check rests on, which the request for approval did not say: ${unseen.join('; ')}`);
+  if (problems.length > 0) {
     throw new VigivelaError(
       'checks_changed',
-      `Revision ${number} cannot be approved: the accepted checks changed after it was written, and ${stale.join(', ')} ${stale.length > 1 ? 'are' : 'is'} no longer registered with the command shown. See "vigivela checks"; accept the checks the revision was written with, or cancel the order and submit it again.`,
-      { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, stale },
+      `Revision ${number} cannot be approved: the accepted checks changed after it was written: ${problems.join('; ')}. See "vigivela checks". Accept the checks the draft was written with again, or have a new draft written: cancel the order and submit it again, or return a proposed change.`,
+      { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, problems },
     );
   }
   const grant: Authorization = {
@@ -114,8 +130,6 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   // Take the baseline again: the project may have changed while the revision
   // waited, and this is the last moment before work starts. It is saved with
   // the draft, which the approval then freezes.
-  const root = getProjectById(ctx.db, row.projectId)?.root;
-  if (!root) throw new Error(`Project ${row.projectId} does not exist.`);
   saveDraft(ctx.db, row.orderId, number, { ...revision.workOrder, baseline: takeBaseline(root, revision.workOrder, now) }, now);
   approveRevision(ctx.db, row.orderId, number, now);
   return grant;
