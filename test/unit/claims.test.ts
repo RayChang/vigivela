@@ -44,6 +44,7 @@ function workOrder(maxAttempts: number): WorkOrder {
     openQuestions: [],
     impactStudy: null,
     contextVersions: [],
+    baseline: null,
   };
 }
 

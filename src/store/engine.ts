@@ -175,7 +175,8 @@ export function getRevision(db: Database, orderId: string, revision: number): Re
     orderId: row.order_id,
     revision: row.revision,
     status: row.status as RevisionStatus,
-    workOrder: JSON.parse(row.work_order) as WorkOrder,
+    // A work order stored before baselines existed has no such field.
+    workOrder: { baseline: null, ...(JSON.parse(row.work_order) as Omit<WorkOrder, 'baseline'> & { baseline?: WorkOrder['baseline'] }) },
     createdAt: row.created_at,
     approvedAt: row.approved_at,
   };

@@ -261,6 +261,9 @@ export interface WorkOrder {
   impactStudy: ImpactStudy | null;
   // The project sources, and their digests, that intake used for this revision.
   contextVersions: ContextVersion[];
+  // The tool criteria run on the project before any work under this revision.
+  // Null on a revision stored before baselines existed.
+  baseline: Baseline | null;
 }
 
 export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail';
@@ -297,6 +300,22 @@ export interface CheckEvidence {
 }
 
 export type CriterionOutcome = 'pass' | 'fail' | 'pending' | 'unverified';
+
+// What the tool criteria of a revision say about the project before any work
+// under it. It is taken when the revision is proposed and again when it is
+// approved; the approved one is kept. A criterion that already passes cannot
+// show that the work was done, and a deliverable no tool check reads gets no
+// machine evidence at review.
+export interface Baseline {
+  checkedAt: string;
+  // One result per tool criterion, in the order of the work order. Human
+  // criteria are not listed.
+  criteria: CriterionReview[];
+  // The tool criteria that pass on the project as it is.
+  alreadyPassing: string[];
+  // Deliverable paths that no tool criterion reads.
+  uncheckedDeliverables: string[];
+}
 
 export interface CriterionReview {
   criterionId: string;
@@ -397,6 +416,9 @@ export interface DeliveryReport {
   // Revisions the final one superseded, with their reviews. `firstDelivery`
   // and `finalReview` belong to the final revision.
   earlierRevisions: EarlierRevision[];
+  // The baseline of the final revision; null on a report stored before
+  // baselines existed.
+  baseline: Baseline | null;
   closedAt: string;
 }
 

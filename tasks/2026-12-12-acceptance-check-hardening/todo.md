@@ -33,7 +33,7 @@ How this repository is built:
 
 - [x] 0 Probes on `develop` at `427f17d` that show each gap (Results, "Probes")
 - [x] 1 Acceptance guard: `approve` on `judge_criteria` is refused when a reviewed file changed
-- [ ] 2 Baseline: tool checks run when a revision is proposed and again when it is approved; warnings shown before approval; kept in the report
+- [x] 2 Baseline: tool checks run when a revision is proposed and again when it is approved; warnings shown before approval; kept in the report
 - [x] 3 Observations: a missed defect that no criterion covered
 - [ ] 4 Verify each item: red first, `bun run build`, `bun run typecheck`, `bun run test`, mutations, independent `dispatch-verifier`
 - [ ] 5 KB capture (decisions, lessons); Results
@@ -46,12 +46,12 @@ How this repository is built:
    - Over the socket the refusal is HTTP 409.
    - After the reviewed bytes are restored, `approve` at the same state version closes the order as succeeded.
    - `return` is still accepted while the files differ.
-2. Baseline (`test/integration/drill-baseline.test.ts`, `test/unit/database.test.ts`):
-   - While a revision waits for approval, `status` shows the result of each tool criterion on the workspace as it is, the criteria that already pass and the deliverables no tool check reads.
-   - When every tool criterion already passes, the waiting reason says so before the person approves.
-   - The baseline is taken again at approval, stored with the approved revision, cannot change afterwards and is part of the closure report.
+2. Baseline (`test/integration/drill-baseline.test.ts`):
+   - While a revision waits for approval, `status` shows the result of each tool criterion on the project as it is, the criteria that already pass, the criteria that cannot be checked and the deliverables no tool check reads.
+   - When every tool criterion already passes, the waiting reason says so before the person approves. The approval is still accepted.
+   - The baseline is taken again at approval, stored with the approved revision and is part of the closure report.
    - A proposed change (`approve_change`) shows the baseline of the proposed draft.
-   - A version 3 database upgrades in place and keeps its revisions.
+   - A work order or a report stored before this change reads with `baseline: null`.
 3. Observations (`test/integration/drill-uncovered-defect.test.ts`):
    - `order.observe` accepts a `missed_defect` without a criterion on an order closed as succeeded and links it to the final review; naming another review is refused.
    - It refuses one on an open, failed or cancelled order, and still refuses a `false_rejection` without a criterion. A refused request records nothing, its request ID included.
@@ -70,7 +70,9 @@ Decisions:
 - **Item 1 covers `approve` only.** A `return` sends the work back for a new attempt and a new review, so nothing is accepted on the changed files.
 - **What "changed" compares.** Every version the review recorded: its artifact list (what the person was shown) and the digest each tool criterion read. A missing file counts as changed.
 - **Item 2 warns; it does not block.** Criteria that already pass can be legitimate (a guard that must stay true). The person approving sees the warning; the report keeps the baseline, so "succeeded" on criteria that were true before work is visible afterwards.
-- **Where the baseline lives.** A new nullable column `order_revisions.baseline` (migration 4, additive), written while the revision is a draft and frozen by a trigger once it is approved. Views add it to the work order the way they add `authorization`.
+- **Where the baseline lives (re-planned).** The first plan was a new column `order_revisions.baseline` with its own trigger (migration 4). It is stored inside the work order JSON instead, as `WorkOrder.baseline`, next to `contextVersions`, which is the same kind of fact (what the project looked like when the revision was written). This needs no migration, and the existing trigger `approved_revisions_are_immutable` freezes it with the rest of the approved revision. Records stored earlier have no such field; `getRevision` and `getReport` read them as `baseline: null`.
+- **Two moments.** The baseline taken when the revision is proposed is what the person sees before deciding. It is taken again inside the approval, the last moment before work starts, and that one is kept. If the project changed in between, the kept baseline shows it (test "the baseline is taken again at approval").
+- **What a baseline lists.** One result per tool criterion (human criteria have nothing to run), the IDs that already pass, and the deliverable paths no tool criterion reads. A deliverable counts as read when a check names it or a file under it. `changedFields` compares only `WORK_ORDER_FIELDS`, so a baseline never makes a proposal look like a material change.
 - **Item 3 needs a delivered order.** A defect that no criterion covered is a miss of the acceptance as a whole, so the order must be closed as succeeded. The observation is linked to the final review; `criterionId` is `null`.
 
 ## Open items
@@ -168,3 +170,51 @@ Not covered by this item: the automatic closure in `reviewNode` (no human criter
 | M54 | The refusal describes a closed order as still open | "needs an order that was delivered as succeeded" |
 
 Verifier findings (all low): the "nothing was recorded" assertions looked at `observations` only. They now also require that no `order.observe` request ID is kept, and the first test checks the same query against a known positive (two accepted requests give 2). The other two notes needed no change (the failed-order case is the one that catches M48; the wording is checked by pattern).
+
+### Item 2: baseline before work
+
+`src/core/contracts.ts` (`Baseline`, `WorkOrder.baseline`, `DeliveryReport.baseline`), `src/engine/checks.ts` (`takeBaseline`, `baselineWarnings`), `src/engine/engine.ts` (`withBaseline`; the waiting reason of `approval_pending` and `change_pending`), `src/service/decisions.ts` (`grantRevision` takes it again), `src/engine/report.ts`, `src/store/engine.ts` and `src/store/execution.ts` (older records read as `null`), `src/cli/format.ts` (`baseline:` and `proposed:` rows in `status`, `baseline:` line in `report`), `test/integration/drill-baseline.test.ts` (6 tests), `test/unit/baseline.test.ts` (2 tests). No migration.
+
+| Check | Result |
+|---|---|
+| Red first: `bun test test/integration/drill-baseline.test.ts` before the change | 6 of 6 failed (no baseline on the work order) |
+| `bun run build` | exit 0 |
+| `bun run typecheck` | exit 0 |
+| `bun run test` | exit 0; 86 pass, 0 fail in 24 files; checkpointer conformance "same results as MemorySaver" |
+| Mutations M55–M78 (below) | 24 of 24 red; the restored copy is green |
+| Independent `dispatch-verifier` | `VERDICT: PASS`, with one medium and one low finding; after both were handled the same verifier checked the result again: `VERDICT: PASS` |
+
+| ID | Mutation | Test that goes red |
+|---|---|---|
+| M55 | No baseline when a revision is proposed | "before approval the status names…" and four more |
+| M56 | Not taken again at approval | "the baseline is taken again at approval…" |
+| M57 | A proposed change gets no baseline | "a proposed change shows the baseline of the proposed draft…" |
+| M58 | The approval request does not carry the warnings | "before approval the status names…", "when every tool criterion already passes…", "a criterion that cannot be checked…" |
+| M59 | The change request does not carry the warnings | "a proposed change shows the baseline…" |
+| M60 | The report does not carry the baseline | four tests |
+| M61 | Human criteria are listed in the baseline | "before approval the status names…" |
+| M62 | A deliverable read through a file under it counts as unread | same |
+| M63 | Every deliverable counts as read | same |
+| M64 | Some already passing is reported as every criterion already passing | same |
+| M65 | Every criterion already passing is reported like some | "when every tool criterion already passes…" |
+| M66 | A criterion that cannot be checked is not named | "a criterion that cannot be checked is named before approval" |
+| M67 | A work order stored without a baseline reads without the field | "records written before the baseline existed…" |
+| M68 | A report stored without a baseline reads without the field | same |
+| M69 | The plain status has no baseline row | "before approval the status names…" and two more |
+| M70 | The plain status does not show the proposed revision's baseline | "a proposed change shows the baseline…" |
+| M71 | The plain report has no baseline line | "before approval the status names…", "when every tool criterion already passes…" |
+| M72 | A passing criterion is not marked as already true | three tests |
+| M73 | The line does not say that every tool criterion already passed | "when every tool criterion already passes…" |
+| M74 | The line does not name the unread deliverables | "before approval the status names…" |
+| M75 | Failing criteria are listed as already passing | four tests |
+| M76 | The approval keeps the baseline taken at the proposal | "the baseline is taken again at approval…" |
+| M77 | A deliverable whose name is a prefix of a checked path counts as read | unit: "a deliverable is read by a check that names it or a file under it…" |
+| M78 | An agreement with no tool criteria is reported as every criterion already passing | unit: "an agreement without tool criteria has an empty baseline…" |
+
+Report file: `~/.cache/vigivela-mutation-runs/acceptance-baseline.out` (25 lines: 24 mutations and the summary).
+
+Verifier findings and what was done:
+
+- Medium: the warning said "before any work". For a change proposed during a run that is false, because the project already holds the work done so far. The sentences now say "now" ("Already passing now: B.", "Every tool criterion already passes now (A), so the tool checks will not show whether the work was done."), and the report line is labelled `baseline:` instead of `before work:`. The stored data did not change.
+- Low: no test covered a deliverable whose name is a prefix of a checked path (`doc` and `docs/a.md`). Added `test/unit/baseline.test.ts` with mutations M77 and M78.
+- The verifier confirmed by reading: every `saveDraft` caller goes through the baseline, `approveRevision` has one caller (`grantRevision`), and stored work orders and reports are read only through `getRevision` and `getReport`.

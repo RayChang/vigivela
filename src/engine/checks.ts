@@ -3,7 +3,7 @@
 // and binds each result to the digest of the bytes it read. Human criteria
 // stay pending until a person judges them.
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import type { ArtifactRef, CheckEvidence, Criterion, CriterionReview, Review, ToolCheck } from '../core/contracts.ts';
+import type { ArtifactRef, Baseline, CheckEvidence, Criterion, CriterionReview, Deliverable, Review, ToolCheck } from '../core/contracts.ts';
 import { digestOf, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 
 export const REVIEWER = 'reviewer:vigivela';
@@ -98,6 +98,42 @@ export function versionsOnDisk(root: string, submitted: readonly ArtifactRef[]):
     versions.push({ path: ref.path, digest: digestOf(bytes), size: bytes.length });
   }
   return versions;
+}
+
+// Run the tool criteria on the project as it is, before any work, and note
+// which deliverables no tool criterion reads. A deliverable is read when a
+// check names it or a file under it.
+export function takeBaseline(root: string, agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] }, now: string): Baseline {
+  const tool = agreement.criteria.filter((c) => c.check.kind === 'tool');
+  const criteria = reviewCriteria(root, tool, now).criteria;
+  const read = tool.flatMap((c) => (c.check.kind === 'tool' ? [c.check.path] : []));
+  return {
+    checkedAt: now,
+    criteria,
+    alreadyPassing: criteria.filter((c) => c.result === 'pass').map((c) => c.criterionId),
+    uncheckedDeliverables: agreement.deliverables.map((d) => d.path).filter((path) => !read.some((r) => r === path || r.startsWith(`${path}/`))),
+  };
+}
+
+// What a person should know from the baseline before approving. These are
+// reminders: a criterion that must stay true is a legitimate criterion. "Now"
+// is the moment the baseline was taken; for a change proposed during a run,
+// the project already holds the work done so far.
+export function baselineWarnings(baseline: Baseline | null): string[] {
+  if (!baseline) return [];
+  const warnings: string[] = [];
+  const passing = baseline.alreadyPassing;
+  if (passing.length > 0 && passing.length === baseline.criteria.length) {
+    warnings.push(`Every tool criterion already passes now (${passing.join(', ')}), so the tool checks will not show whether the work was done.`);
+  } else if (passing.length > 0) {
+    warnings.push(`Already passing now: ${passing.join(', ')}.`);
+  }
+  const unverified = baseline.criteria.filter((c) => c.result === 'unverified');
+  if (unverified.length > 0) {
+    warnings.push(`Cannot be checked as written: ${unverified.map((c) => `${c.criterionId} (${(c.evidence?.observed ?? 'no reason recorded').replace(/\.$/, '')})`).join('; ')}.`);
+  }
+  if (baseline.uncheckedDeliverables.length > 0) warnings.push(`No tool check reads: ${baseline.uncheckedDeliverables.join(', ')}.`);
+  return warnings;
 }
 
 // A file whose bytes are no longer the ones a review read.

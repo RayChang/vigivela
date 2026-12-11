@@ -1,6 +1,7 @@
 // Human-readable output. Every command also has a --json form that prints the
 // public record unchanged; these functions only render it for people.
 import type {
+  Baseline,
   DecisionResult,
   InitPreview,
   InitResult,
@@ -89,6 +90,10 @@ export function orderStatus(s: OrderStatus): string {
       ? ([
           ['goal', s.workOrder.goal ?? '(none yet)'],
           ['criteria', s.workOrder.criteria.map((c) => `${c.id}: ${c.expected}`).join('; ') || 'none'],
+          ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),
+          ...(s.proposedWorkOrder?.baseline
+            ? ([['proposed', `revision ${s.proposedWorkOrder.revision} baseline: ${baselineLine(s.proposedWorkOrder.baseline)}`]] as [string, string][])
+            : []),
           ['grant', s.workOrder.authorization ? `${s.workOrder.authorization.executor}, ${s.workOrder.authorization.limits.maxAttempts} attempt(s)${s.workOrder.authorization.revokedAt ? ', revoked' : ''}` : 'none'],
           ...(s.workOrder.impactStudy ? ([['impact study', impactLine(s.workOrder.impactStudy)]] as [string, string][]) : []),
         ] as [string, string][])
@@ -119,6 +124,14 @@ function impactLine(study: { metric: string; baseline: string | null; window: st
   return `${study.metric}; baseline ${study.baseline ?? 'MISSING'}; window ${study.window}`;
 }
 
+// The tool criteria as they stood when the revision's baseline was taken.
+function baselineLine(b: Baseline): string {
+  const parts = [b.criteria.map((c) => `${c.criterionId} ${c.result}${c.result === 'pass' ? ' (already true)' : ''}`).join(', ') || 'no tool criteria'];
+  if (b.criteria.length > 0 && b.alreadyPassing.length === b.criteria.length) parts.push('every tool criterion already passed');
+  if (b.uncheckedDeliverables.length > 0) parts.push(`no tool check reads ${b.uncheckedDeliverables.join(', ')}`);
+  return parts.join('; ');
+}
+
 function reviewLine(review: Review): string {
   const results = review.criteria.map((c) => `${c.criterionId} ${c.result}`).join(', ');
   return `${review.passed}/${review.total} pass (review ${review.attempt}: ${results})`;
@@ -146,6 +159,7 @@ export function reportView(v: ReportView): string {
     for (const c of r.finalReview?.criteria ?? []) {
       lines.push(`    ${c.criterionId}: ${c.result}${c.testedVersion ? ` on ${c.testedVersion}` : ''}${c.evidence ? ` (${c.evidence.observed})` : ''} [${c.reviewer}]`);
     }
+    if (r.baseline) lines.push(`  baseline:       ${baselineLine(r.baseline)}`);
     const i = r.interventions;
     lines.push(
       `  interventions:  ${i.corrections} correction(s), ${i.reworks} rework(s), ${i.clarifications} clarification(s), ${i.approvals} approval(s)`,
