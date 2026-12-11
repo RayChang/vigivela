@@ -6,6 +6,7 @@ import {
   DECISION_METHODS,
   isRpcMethod,
   MAX_BODY_BYTES,
+  parseChecksAcceptParams,
   parseDecisionParams,
   parseObserveParams,
   parseInitParams,
@@ -24,7 +25,17 @@ import { ScriptedExecutor } from '../executor/scripted.ts';
 import { handleDecision } from './decisions.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
-import { handleInit, handleList, handleObserve, handleReport, handleStatus, handleSubmit, type ServiceContext } from './handlers.ts';
+import {
+  handleChecksAccept,
+  handleChecksShow,
+  handleInit,
+  handleList,
+  handleObserve,
+  handleReport,
+  handleStatus,
+  handleSubmit,
+  type ServiceContext,
+} from './handlers.ts';
 import { acquireServiceLock } from './lock.ts';
 
 export type Logger = (message: string) => void;
@@ -42,6 +53,10 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return ctx.health;
     case 'project.init':
       return handleInit(ctx, parseInitParams(body));
+    case 'checks.show':
+      return handleChecksShow(ctx, parseListParams(body));
+    case 'checks.accept':
+      return handleChecksAccept(ctx, parseChecksAcceptParams(body));
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body));
     case 'order.list':

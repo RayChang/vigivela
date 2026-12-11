@@ -2,12 +2,15 @@
 // public record unchanged; these functions only render it for people.
 import type {
   Baseline,
+  ChecksView,
+  Criterion,
   DecisionResult,
   InitPreview,
   InitResult,
   OrderList,
   OrderStatus,
   ProjectSource,
+  RegisteredCheck,
   ReportView,
   Review,
   UsageSummary,
@@ -89,8 +92,12 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.workOrder
       ? ([
           ['goal', s.workOrder.goal ?? '(none yet)'],
-          ['criteria', s.workOrder.criteria.map((c) => `${c.id}: ${c.expected}`).join('; ') || 'none'],
+          ['criteria', s.workOrder.criteria.map(criterionLine).join('; ') || 'none'],
           ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),
+          // A proposed revision shows its criteria: approving it approves the commands they run.
+          ...(s.proposedWorkOrder
+            ? ([['proposed', `revision ${s.proposedWorkOrder.revision} criteria: ${s.proposedWorkOrder.criteria.map(criterionLine).join('; ') || 'none'}`]] as [string, string][])
+            : []),
           ...(s.proposedWorkOrder?.baseline
             ? ([['proposed', `revision ${s.proposedWorkOrder.revision} baseline: ${baselineLine(s.proposedWorkOrder.baseline)}`]] as [string, string][])
             : []),
@@ -106,6 +113,50 @@ export function orderStatus(s: OrderStatus): string {
   return [`Order ${s.orderId} (project ${s.projectId})`, ...rows.map(([k, v]) => `  ${`${k}:`.padEnd(15)}${v}`)].join(
     '\n',
   );
+}
+
+// An argument vector as one line a person can read; an argument with a space
+// or a quote is shown in JSON quotes.
+function commandLine(argv: readonly string[]): string {
+  return argv.map((a) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(a) ? a : JSON.stringify(a))).join(' ');
+}
+
+// A criterion that runs a command shows the command: the person approving the
+// revision approves that it runs.
+function criterionLine(c: Criterion): string {
+  if (c.check.kind !== 'command') return `${c.id}: ${c.expected}`;
+  return `${c.id}: ${c.expected} [runs ${commandLine(c.check.run)}; check ${c.check.name}${c.check.standing ? ', standing' : ''}${c.check.unstable ? ', runs twice' : ''}]`;
+}
+
+function checkLines(check: RegisteredCheck): string[] {
+  const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
+  if (check.appliesTo.length > 0) lines.push(`    applies to: ${check.appliesTo.join(', ')} (attached to every order that delivers there)`);
+  if (check.dependsOn.length > 0) lines.push(`    depends on: ${check.dependsOn.join(', ')} (an executor may write there only as a listed deliverable)`);
+  return lines;
+}
+
+export function checksView(v: ChecksView): string {
+  const lines = [`Checks of project ${v.projectId} (${v.path})`];
+  if (v.accepted) {
+    lines.push(`Accepted ${v.accepted.digest} by ${v.accepted.acceptedBy} at ${v.accepted.acceptedAt}:`);
+    if (v.accepted.checks.length === 0) lines.push('  (no checks)');
+    for (const check of v.accepted.checks) lines.push(...checkLines(check));
+  } else {
+    lines.push('No checks are accepted: the service runs no command as an acceptance check.');
+  }
+  if (v.file.status === 'missing') {
+    lines.push(v.accepted ? `The file is missing from the project now; the accepted checks stay in force.` : `There is no ${v.path} in the project.`);
+  } else if (v.file.status === 'invalid') {
+    lines.push(`The file in the project is not valid and cannot be accepted: ${v.file.reason}.${v.accepted ? ' The accepted checks stay in force.' : ''}`);
+  } else if (v.upToDate) {
+    lines.push('The file in the project is the accepted one.');
+  } else {
+    lines.push(`The file in the project is ${v.file.digest}${v.accepted ? ', which differs from the accepted one; the accepted checks stay in force until you accept it' : ' and is not accepted'}:`);
+    if (v.file.checks.length === 0) lines.push('  (no checks)');
+    for (const check of v.file.checks) lines.push(...checkLines(check));
+    lines.push(`To accept it: vigivela checks accept --digest ${v.file.digest}`);
+  }
+  return lines.join('\n');
 }
 
 export function serviceStatus(h: HealthResult): string {
@@ -159,6 +210,11 @@ export function reportView(v: ReportView): string {
     );
     for (const c of r.finalReview?.criteria ?? []) {
       lines.push(`    ${c.criterionId}: ${c.result}${c.testedVersion ? ` on ${c.testedVersion}` : ''}${c.evidence ? ` (${c.evidence.observed})` : ''} [${c.reviewer}]`);
+      // The runs of a command: what the verdict rests on.
+      for (const run of c.evidence?.runs ?? []) {
+        const ended = run.timedOut ? 'stopped at the time limit' : run.exitCode !== null ? `exit ${run.exitCode}` : `ended by ${run.signal ?? 'a signal'}`;
+        lines.push(`      run ${run.runId}: ${ended} after ${run.durationMs} ms; ${run.outputBytes} bytes of output, ${run.outputDigest}`);
+      }
     }
     if (r.baseline) lines.push(`  baseline:       ${baselineLine(r.baseline)}`);
     const i = r.interventions;

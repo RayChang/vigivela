@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { connect, probe, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
   SCHEMA_VERSION,
+  type ChecksView,
   type DecisionResult,
   type ErrorRecord,
   type ReportView,
@@ -33,6 +34,16 @@ Usage:
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
       --accept-discovered. Returns the project ID; repeating init keeps it.
+  vigivela checks [--json]
+      Show the checks that run a command: the ones you accepted, and the
+      project's checks file (.vigivela/checks.json) as it is now.
+  vigivela checks accept [--digest <sha256>] [--json]
+      Allow the service to run the commands of the checks file as acceptance
+      checks. --digest is the digest of the file you reviewed (shown by
+      "vigivela checks"); a file that changed since is refused (exit 6). In a
+      terminal, leaving out --digest shows the checks and asks first. A later
+      change to the file has no effect until you accept it again; "vigivela
+      init" never accepts checks.
   vigivela submit "<request>" [--request-id <id>] [--json]
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.
@@ -160,6 +171,41 @@ async function cmdInit(args: string[]): Promise<number> {
     exclude: [...base.exclude, ...choices.exclude],
   });
   emit(false, result, () => format.initResult(result));
+  return EXIT.ok;
+}
+
+async function cmdChecks(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, digest: { type: 'string' } } }),
+  );
+  const json = values.json ?? false;
+  const [sub, ...extra] = positionals;
+  if (sub === undefined) {
+    if (values.digest !== undefined) throw new VigivelaError('usage', '--digest belongs to "vigivela checks accept".');
+    const view = await call<ChecksView>('checks.show', { cwd: process.cwd() });
+    emit(json, view, () => format.checksView(view));
+    return EXIT.ok;
+  }
+  if (sub !== 'accept' || extra.length > 0) throw new VigivelaError('usage', 'Usage: vigivela checks [accept [--digest <sha256>]].');
+  let digest = values.digest;
+  if (digest === undefined) {
+    if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
+      throw new VigivelaError('usage', 'Pass --digest <sha256>: the digest of the checks file you reviewed (see "vigivela checks").');
+    }
+    const view = await call<ChecksView>('checks.show', { cwd: process.cwd() });
+    if (view.file.status !== 'ok') {
+      process.stdout.write(`${format.checksView(view)}\n`);
+      throw new VigivelaError('usage', 'There is no valid checks file to accept.');
+    }
+    const confirmed = await confirmDecision(format.checksView(view), `Let the service run these commands as acceptance checks (${view.file.digest})?`);
+    if (!confirmed) {
+      process.stdout.write('Nothing was accepted.\n');
+      return EXIT.failure;
+    }
+    digest = view.file.digest;
+  }
+  const result = await call<ChecksView>('checks.accept', { cwd: process.cwd(), digest, requester: currentUser() });
+  emit(json, result, () => format.checksView(result));
   return EXIT.ok;
 }
 
@@ -358,6 +404,8 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.ok;
     case 'init':
       return cmdInit(rest);
+    case 'checks':
+      return cmdChecks(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':

@@ -1,0 +1,104 @@
+// Storage for registered checks and for the runs of check commands.
+import type { CheckSet, CommandRun, RegisteredCheck } from '../core/contracts.ts';
+import type { ProjectId } from '../core/ids.ts';
+import type { ProcessRecord } from '../executor/process.ts';
+import type { Database } from './database.ts';
+
+// --- Accepted check sets ----------------------------------------------------------
+
+interface RawCheckSet {
+  path: string;
+  digest: string;
+  checks: string;
+  accepted_by: string;
+  accepted_at: string;
+}
+
+// The checks in force for a project: the latest set its owner accepted.
+export function latestCheckSet(db: Database, projectId: ProjectId | string): CheckSet | undefined {
+  const row = db
+    .query<RawCheckSet, [string]>('SELECT path, digest, checks, accepted_by, accepted_at FROM project_check_sets WHERE project_id = ? ORDER BY rowid DESC LIMIT 1')
+    .get(projectId);
+  if (!row) return undefined;
+  return { path: row.path, digest: row.digest, checks: JSON.parse(row.checks) as RegisteredCheck[], acceptedBy: row.accepted_by, acceptedAt: row.accepted_at };
+}
+
+export function insertCheckSet(db: Database, setId: string, projectId: ProjectId, set: CheckSet): void {
+  db.query('INSERT INTO project_check_sets (set_id, project_id, path, digest, checks, accepted_by, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    setId,
+    projectId,
+    set.path,
+    set.digest,
+    JSON.stringify(set.checks),
+    set.acceptedBy,
+    set.acceptedAt,
+  );
+}
+
+// --- Check runs -------------------------------------------------------------------
+
+export type CheckRunOutcome = 'completed' | 'timed_out' | 'stopped' | 'interrupted';
+
+export interface CheckRunRow {
+  runId: string;
+  orderId: string;
+  revision: number;
+  attemptId: string;
+  criterionId: string;
+  checkName: string;
+  process: ProcessRecord;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: CheckRunOutcome | null;
+  result: CommandRun | null;
+}
+
+interface RawCheckRun {
+  run_id: string;
+  order_id: string;
+  revision: number;
+  attempt_id: string;
+  criterion_id: string;
+  check_name: string;
+  process: string;
+  started_at: string;
+  ended_at: string | null;
+  outcome: string | null;
+  result: string | null;
+}
+
+function toCheckRun(r: RawCheckRun): CheckRunRow {
+  return {
+    runId: r.run_id,
+    orderId: r.order_id,
+    revision: r.revision,
+    attemptId: r.attempt_id,
+    criterionId: r.criterion_id,
+    checkName: r.check_name,
+    process: JSON.parse(r.process) as ProcessRecord,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    outcome: r.outcome as CheckRunOutcome | null,
+    result: r.result ? (JSON.parse(r.result) as CommandRun) : null,
+  };
+}
+
+// Record a command the service just started, before anything else happens.
+export function insertCheckRun(db: Database, run: Pick<CheckRunRow, 'runId' | 'orderId' | 'revision' | 'attemptId' | 'criterionId' | 'checkName' | 'process' | 'startedAt'>): void {
+  db.query(
+    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(run.runId, run.orderId, run.revision, run.attemptId, run.criterionId, run.checkName, JSON.stringify(run.process), run.startedAt);
+}
+
+export function endCheckRun(db: Database, runId: string, outcome: CheckRunOutcome, result: CommandRun | null, now: string): void {
+  db.query('UPDATE check_runs SET ended_at = ?, outcome = ?, result = ? WHERE run_id = ? AND ended_at IS NULL').run(now, outcome, result ? JSON.stringify(result) : null, runId);
+}
+
+// Runs whose process was not seen to end.
+export function listOpenCheckRuns(db: Database): CheckRunRow[] {
+  return db.query<RawCheckRun, []>('SELECT * FROM check_runs WHERE ended_at IS NULL ORDER BY started_at, rowid').all().map(toCheckRun);
+}
+
+export function listCheckRuns(db: Database, orderId: string): CheckRunRow[] {
+  return db.query<RawCheckRun, [string]>('SELECT * FROM check_runs WHERE order_id = ? ORDER BY started_at, rowid').all(orderId).map(toCheckRun);
+}

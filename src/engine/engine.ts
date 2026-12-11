@@ -9,7 +9,19 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
-import type { ArtifactRef, ContextVersion, DecisionCommand, OrderState, Review, WaitingReason, WorkOrder, WorkOrderField } from '../core/contracts.ts';
+import type {
+  ArtifactRef,
+  CommandRun,
+  ContextVersion,
+  Criterion,
+  CriterionReview,
+  DecisionCommand,
+  OrderState,
+  Review,
+  WaitingReason,
+  WorkOrder,
+  WorkOrderField,
+} from '../core/contracts.ts';
 import { SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type StartedChild } from '../executor/process.ts';
 import { VigivelaError } from '../core/errors.ts';
@@ -60,11 +72,14 @@ import {
   upsertIntent,
   type ClaimRow,
 } from '../store/execution.ts';
+import { endCheckRun, insertCheckRun, latestCheckSet, listOpenCheckRuns } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { getProjectById, getSources } from '../store/projects.ts';
-import { baselineWarnings, reviewCriteria, REVIEWER, takeBaseline, versionsOnDisk } from './checks.ts';
+import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
+import { checkEnvironment, runCommand } from './command.ts';
+import { resolveCriteria, stillAccepted } from './registered.ts';
 import { closeOrder } from './report.ts';
 import { loadOrder, transition } from './transitions.ts';
 
@@ -225,6 +240,23 @@ export class Engine {
         }
         const now = this.now();
         transaction(this.db, () => markAttemptProcessEnded(this.db, attempt.attemptId, now));
+      }),
+    );
+    // The same for check commands: a review that was cut short runs again from
+    // the start, so its command must not still be running beside the new run.
+    await Promise.all(
+      listOpenCheckRuns(this.db).map(async (run) => {
+        const label = `check process ${run.process.pid} (${run.checkName}, criterion ${run.criterionId})`;
+        if (!isRunning(run.process)) {
+          this.log(`order ${run.orderId}: ${label} already ended`);
+        } else if (await stopGroup(run.process)) {
+          this.log(`order ${run.orderId}: stopped leftover ${label}`);
+        } else {
+          this.log(`order ${run.orderId}: could not stop leftover ${label}`);
+          return;
+        }
+        const now = this.now();
+        transaction(this.db, () => endCheckRun(this.db, run.runId, 'interrupted', null, now));
       }),
     );
   }
@@ -392,7 +424,9 @@ export class Engine {
     return {};
   }
 
-  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, contextVersions: ContextVersion[], revision = row.revision): WorkOrder {
+  // `criteria` are the proposal's criteria as resolveCriteria() returned them:
+  // a check that runs a command carries the definition the owner accepted.
+  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, criteria: Criterion[], contextVersions: ContextVersion[], revision = row.revision): WorkOrder {
     return {
       schemaVersion: SCHEMA_VERSION,
       projectId: row.projectId,
@@ -404,7 +438,7 @@ export class Engine {
       scope: proposal.scope,
       constraints: proposal.constraints,
       deliverables: proposal.deliverables,
-      criteria: proposal.criteria,
+      criteria,
       requiredCapabilities: proposal.requiredCapabilities,
       authorization: null,
       budget: proposal.budget,
@@ -456,14 +490,16 @@ export class Engine {
             blockOrder(this.db, row, { kind: 'blocked', reason: 'Intake returned no work order proposal.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, now);
             break;
           }
-          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, attempt.contextVersions), now);
+          const resolved = resolveCriteria(response.proposal.criteria, latestCheckSet(this.db, row.projectId));
+          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
-          if (missing.length > 0) {
+          if (missing.length > 0 || resolved.problems.length > 0) {
+            const reasons = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...resolved.problems];
             blockOrder(
               this.db,
               row,
-              { kind: 'blocked', reason: `The proposed work order lacks ${missing.join(', ')}.`, step: 'intake', commands: ['retry', 'fail', 'cancel'] },
+              { kind: 'blocked', reason: `The proposed work order cannot be used: ${reasons.join('; ')}.`, step: 'intake', commands: ['retry', 'fail', 'cancel'] },
               now,
             );
             break;
@@ -769,11 +805,15 @@ export class Engine {
           // new decision; the candidate, if any, is not reviewed under the old terms.
           if (response.proposal) {
             const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
-            const proposed = this.workOrderFrom(row, response.proposal, attempt.contextVersions, row.revision + 1);
+            const resolved = resolveCriteria(response.proposal.criteria, latestCheckSet(this.db, row.projectId));
+            const proposed = this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions, row.revision + 1);
             const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
+            // A criterion that could not be resolved was left out of `proposed`,
+            // so the criteria may look unchanged: it is a change all the same.
+            if (resolved.problems.length > 0 && !changed.includes('criteria')) changed.push('criteria');
             if (changed.length > 0) {
               endActiveClaim(this.db, row.orderId, 'released', now);
-              this.proposeChange(row, attempt, proposed, changed, response.summary, now);
+              this.proposeChange(row, attempt, proposed, changed, response.summary, now, resolved.problems);
               break;
             }
             this.log(`order ${row.orderId}: attempt ${attempt.number} proposed the agreement unchanged; reviewing its candidate`);
@@ -815,14 +855,23 @@ export class Engine {
 
   // Save the proposed change as the next revision's draft and pause. The
   // revision in force stays until a person approves, returns or cancels.
-  private proposeChange(row: OrderRow, attempt: AttemptRow, proposed: WorkOrder, changed: WorkOrderField[], summary: string | null, now: string): void {
+  private proposeChange(
+    row: OrderRow,
+    attempt: AttemptRow,
+    proposed: WorkOrder,
+    changed: WorkOrderField[],
+    summary: string | null,
+    now: string,
+    problems: readonly string[] = [],
+  ): void {
     const next = row.revision + 1;
     const draft = this.withBaseline(row, proposed, now);
     saveDraft(this.db, row.orderId, next, draft, now);
     const reason = summary?.trim() || 'The executor proposed a change to the agreement.';
     const missing = this.missingForDispatch(proposed);
-    const commands: DecisionCommand[] = missing.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
-    const unapprovable = missing.length > 0 ? ` It cannot be approved as proposed: it lacks ${missing.join(', ')}.` : '';
+    const obstacles = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...problems];
+    const commands: DecisionCommand[] = obstacles.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
+    const unapprovable = obstacles.length > 0 ? ` It cannot be approved as proposed: ${obstacles.join('; ')}.` : '';
     transition(
       this.db,
       {
@@ -854,24 +903,47 @@ export class Engine {
   private async reviewNode(values: GraphValues): Promise<Partial<GraphValues>> {
     const row = loadOrder(this.db, values.orderId);
     if (row.revision !== values.revision || row.state !== 'review') return {};
-    const now = this.now();
     const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute')
       .filter((a) => a.appliedAt && a.response?.kind === 'result')
       .at(-1);
     const revision = getRevision(this.db, row.orderId, row.revision);
     if (!attempt || !revision) {
+      const at = this.now();
       transaction(this.db, () =>
-        blockOrder(this.db, row, { kind: 'review_failed', reason: 'There is no submitted candidate to review.', step: 'execute', commands: ['retry', 'fail', 'cancel'] }, now),
+        blockOrder(this.db, row, { kind: 'review_failed', reason: 'There is no submitted candidate to review.', step: 'execute', commands: ['retry', 'fail', 'cancel'] }, at),
       );
       return {};
     }
     const root = this.requireProject(row.projectId).root;
-    // The checks read the files themselves; nothing the executor said is used.
-    const checks = reviewCriteria(root, revision.workOrder.criteria, now);
+    const submitted = latestPerPath(listArtifacts(this.db, row.orderId, attempt.attemptId));
+    // Checks that run a command go first, one at a time. They can take minutes,
+    // so the order may be cancelled meanwhile: then nothing is recorded.
+    const commandCriteria = revision.workOrder.criteria.filter((c) => c.check.kind === 'command');
+    const before = commandCriteria.length > 0 ? versionsOnDisk(root, submitted) : null;
+    const verdicts = commandCriteria.length > 0 ? await this.runCommandChecks(row, attempt, root, commandCriteria) : new Map<string, CommandVerdict>();
+    if (!verdicts) {
+      // Stopped: a review cut short is not recorded. After a restart it runs
+      // again from the start; a cancelled or revoked order has moved on.
+      if (this.stopping) throw new Error('The service is stopping.');
+      if (loadOrder(this.db, row.orderId).stateVersion === row.stateVersion) throw new Error(`The checks of order ${row.orderId} were stopped, but the order still waits for review.`);
+      return {};
+    }
+    const now = this.now();
     // The review lists the versions it tested, read from disk with the checks,
     // which can differ from the publication record if the workspace changed.
-    const submitted = latestPerPath(listArtifacts(this.db, row.orderId, attempt.attemptId));
     const artifacts = versionsOnDisk(root, submitted);
+    // A command verdict is about the submitted versions. If one of them changed
+    // while the commands ran, nobody knows which version a command saw.
+    const moved = before ? movedBetween(before, artifacts) : [];
+    if (moved.length > 0) {
+      const reason = `${moved.join(', ')} changed while the checks ran.`;
+      for (const criterion of commandCriteria) {
+        const runs = verdicts.get(criterion.id)?.evidence.runs ?? [];
+        if (criterion.check.kind === 'command') verdicts.set(criterion.id, commandVerdict(criterion.check, runs, reason, now));
+      }
+    }
+    // The checks read the files themselves; nothing the executor said is used.
+    const checks = reviewCriteria(root, revision.workOrder.criteria, now, verdicts, versionLabel(artifacts));
     for (const ref of submitted) {
       const tested = artifacts.find((a) => a.path === ref.path);
       if (tested?.digest !== ref.digest) {
@@ -917,7 +989,7 @@ export class Engine {
       } else if (!grant) {
         blockOrder(this.db, current, { kind: 'not_authorized', reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'], payload }, now);
       } else if (failed.length > 0) {
-        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${c.evidence?.observed ?? 'no evidence'})`).join('; ')}`;
+        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(c)})`).join('; ')}`;
         const limits = remainingLimits(this.db, row.orderId, grant);
         if (limits.exhausted) {
           blockOrder(
@@ -986,6 +1058,106 @@ export class Engine {
       }
     });
     return {};
+  }
+
+  // Run the command criteria of a review. Each check runs once (twice when it
+  // is marked unstable), never again until it passes, and once however many
+  // criteria name it: they share its verdict. Every run is recorded when it
+  // starts and when it ends. Returns null when the run was stopped: the order
+  // was cancelled or revoked, or the service is stopping.
+  private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[]): Promise<Map<string, CommandVerdict> | null> {
+    const verdicts = new Map<string, CommandVerdict>();
+    // By check name: within a revision a name stands for one definition.
+    const ran = new Map<string, CommandVerdict>();
+    const accepted = latestCheckSet(this.db, row.projectId);
+    const controller = new AbortController();
+    this.calls.set(row.orderId, controller);
+    try {
+      for (const criterion of criteria) {
+        const check = criterion.check;
+        if (check.kind !== 'command') continue;
+        const shared = ran.get(check.name);
+        if (shared) {
+          verdicts.set(criterion.id, shared);
+          this.log(`order ${row.orderId}: criterion ${criterion.id}: uses the run of ${check.name} made for another criterion`);
+          continue;
+        }
+        // The owner's accepted checks decide what may run today: a command the
+        // owner has since changed or removed is not run, whatever the approved
+        // revision says.
+        if (!stillAccepted(check, accepted)) {
+          const reason = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
+          verdicts.set(criterion.id, commandVerdict(check, [], reason, this.now()));
+          this.log(`order ${row.orderId}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
+          continue;
+        }
+        const runs: CommandRun[] = [];
+        let problem: string | null = null;
+        for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
+          if (controller.signal.aborted || this.stopping) return null;
+          const runId = newId('run');
+          const startedAt = this.now();
+          const result = await runCommand(check.run, {
+            cwd: root,
+            env: checkEnvironment(process.env),
+            timeoutMs: check.timeoutSeconds * 1000,
+            signal: controller.signal,
+            startedAt,
+            onStart: (record) => {
+              transaction(this.db, () =>
+                insertCheckRun(this.db, {
+                  runId,
+                  orderId: row.orderId,
+                  revision: row.revision,
+                  attemptId: attempt.attemptId,
+                  criterionId: criterion.id,
+                  checkName: check.name,
+                  process: record,
+                  startedAt,
+                }),
+              );
+              this.log(`order ${row.orderId}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
+            },
+          });
+          if (result.kind === 'not_started') {
+            problem = `The command of ${check.name} could not be started: ${result.reason}`;
+            break;
+          }
+          const run: CommandRun = {
+            runId,
+            exitCode: result.exitCode,
+            signal: result.signal,
+            timedOut: result.timedOut,
+            durationMs: result.durationMs,
+            outputBytes: result.outputBytes,
+            outputDigest: result.outputDigest,
+            outputTail: result.outputTail,
+          };
+          if (!result.groupGone) {
+            // Left recorded as open, so the next start tries again.
+            this.log(`order ${row.orderId}: criterion ${criterion.id}: could not stop a process ${check.name} left running`);
+          } else {
+            const ended = this.now();
+            transaction(this.db, () => endCheckRun(this.db, runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, ended));
+          }
+          if (result.stopped) {
+            this.log(`order ${row.orderId}: criterion ${criterion.id}: stopped ${check.name}`);
+            return null;
+          }
+          if (result.outputOpen) {
+            this.log(`order ${row.orderId}: criterion ${criterion.id}: ${check.name} left a process outside its group that holds its output; it was not stopped`);
+          }
+          this.log(`order ${row.orderId}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
+          runs.push(run);
+        }
+        const verdict = commandVerdict(check, runs, problem, this.now());
+        ran.set(check.name, verdict);
+        verdicts.set(criterion.id, verdict);
+      }
+    } finally {
+      this.calls.delete(row.orderId);
+    }
+    return verdicts;
   }
 
   // --- Shared ---------------------------------------------------------------------
@@ -1151,6 +1323,23 @@ export class Engine {
       now,
     );
   }
+}
+
+const FAILURE_OUTPUT_CHARS = 800;
+
+// What a failed criterion says to the executor that must correct the work. A
+// failed command adds the end of its output: the exit status alone does not
+// say what to fix.
+function failureDetail(c: CriterionReview): string {
+  const observed = c.evidence?.observed ?? 'no evidence';
+  const output = c.evidence?.runs?.at(-1)?.outputTail.trim() ?? '';
+  return output === '' ? observed : `${observed} Its output ends: ${output.slice(-FAILURE_OUTPUT_CHARS)}`;
+}
+
+// Paths whose version differs between two readings of the same artifacts.
+function movedBetween(before: readonly ArtifactRef[], after: readonly ArtifactRef[]): string[] {
+  const paths = new Set([...before, ...after].map((a) => a.path));
+  return [...paths].filter((path) => before.find((a) => a.path === path)?.digest !== after.find((a) => a.path === path)?.digest);
 }
 
 // Agreement fields where a proposed work order differs from the one in force.

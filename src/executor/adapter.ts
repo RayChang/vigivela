@@ -6,15 +6,17 @@ import type { ChildExit } from './process.ts';
 import type {
   ArtifactRef,
   Budget,
-  Criterion,
   Deliverable,
+  HumanCheck,
   ImpactStudy,
   Review,
+  ToolCheck,
   UsageEntry,
   WorkOrder,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { canonicalDigest, normalizeRelativePath } from '../core/workspace.ts';
+import { CHECK_NAME } from '../project/checks-file.ts';
 
 export type ExecutorPurpose = 'intake' | 'execute';
 
@@ -62,6 +64,18 @@ export interface ExecutorRequest {
   returnReason: string | null;
 }
 
+// A criterion as an executor proposes it. For a check that runs a command the
+// proposal carries the name of a registered check and nothing else: the command
+// comes from the definition the project owner accepted, which the service
+// copies into the draft. An executor has no field to put a command in.
+export type ProposedCheck = ToolCheck | HumanCheck | { kind: 'command'; name: string };
+
+export interface ProposedCriterion {
+  id: string;
+  expected: string;
+  check: ProposedCheck;
+}
+
 // The contract fields an executor may propose at intake. The service fills in
 // identity, source, revision, authorization and context versions.
 export interface WorkOrderProposal {
@@ -69,7 +83,7 @@ export interface WorkOrderProposal {
   scope: string | null;
   constraints: string[];
   deliverables: Deliverable[];
-  criteria: Criterion[];
+  criteria: ProposedCriterion[];
   requiredCapabilities: string[];
   budget: Budget;
   stopConditions: string[];
@@ -179,7 +193,7 @@ const CHECK_TOOLS: Record<string, string[]> = {
   text_absent: ['path', 'text'],
 };
 
-function parseCriterion(value: unknown, field: string): Criterion {
+function parseCriterion(value: unknown, field: string): ProposedCriterion {
   if (!isRecord(value)) fail(`${field} must be an object`);
   const id = str(value.id, `${field}.id`);
   const expected = str(value.expected, `${field}.expected`);
@@ -188,7 +202,14 @@ function parseCriterion(value: unknown, field: string): Criterion {
   if (check.kind === 'human') {
     return { id, expected, check: { kind: 'human', instructions: str(check.instructions, `${field}.check.instructions`) } };
   }
-  if (check.kind !== 'tool') fail(`${field}.check.kind must be "tool" or "human"`);
+  if (check.kind === 'command') {
+    // Only the name is read. Whatever else the executor put here (a command
+    // line, a time limit) is not copied: it has no way into the draft.
+    const name = str(check.name, `${field}.check.name`);
+    if (!CHECK_NAME.test(name)) fail(`${field}.check.name must be the name of a registered check`);
+    return { id, expected, check: { kind: 'command', name } };
+  }
+  if (check.kind !== 'tool') fail(`${field}.check.kind must be "tool", "command" or "human"`);
   const tool = str(check.tool, `${field}.check.tool`);
   const args = CHECK_TOOLS[tool];
   if (!args) fail(`${field}.check.tool "${tool}" is not a known check tool`);
@@ -201,7 +222,7 @@ function parseCriterion(value: unknown, field: string): Criterion {
     parsed.digest = digest;
   }
   // Shape verified field by field against CHECK_TOOLS above.
-  return { id, expected, check: parsed as unknown as Criterion['check'] };
+  return { id, expected, check: parsed as unknown as ToolCheck };
 }
 
 function parseProposal(value: unknown): WorkOrderProposal {

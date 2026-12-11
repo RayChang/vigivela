@@ -27,7 +27,13 @@ export interface ChildExit {
 
 export interface StartedChild {
   record: ProcessRecord;
+  // The process ended and its output is complete: both output pipes closed.
   exited: Promise<ChildExit>;
+  // The process itself ended. Its output pipes can still be open: something
+  // it started, and left running, may hold them.
+  ended: Promise<{ code: number | null; signal: string | null }>;
+  // Stop reading its output.
+  release: () => void;
 }
 
 // Linux: field 22 of /proc/<pid>/stat (clock ticks after boot). Elsewhere: ps.
@@ -113,10 +119,16 @@ export async function stopGroup(record: ProcessRecord, graceMs = 2_000): Promise
 }
 
 // Start argv[0] with the remaining arguments, without a shell, in a new process
-// group. Throws if it cannot be started.
-export function startChild(argv: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }, now: string): StartedChild {
+// group. Throws if it cannot be started. With onOutput, every chunk of standard
+// output and standard error goes to it as it arrives and nothing is kept here,
+// so a process with a lot of output does not grow the service's memory.
+export function startChild(
+  argv: readonly string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void },
+  now: string,
+): StartedChild {
   const [executable, ...args] = argv;
-  if (!executable) throw new Error('An executor process needs a command.');
+  if (!executable) throw new Error('A process needs a command.');
   const child = spawn(executable, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const pid = child.pid;
   if (pid === undefined) {
@@ -126,11 +138,20 @@ export function startChild(argv: readonly string[], options: { cwd: string; env:
   const record: ProcessRecord = { pid, pgid: pid, startToken: startToken(pid), executable, startedAt: now };
   let stdout = '';
   let stderr = '';
-  child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-  child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+  const onOutput = options.onOutput;
+  child.stdout?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : (stdout += chunk.toString('utf8'))));
+  child.stderr?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : (stderr += chunk.toString('utf8'))));
   const exited = new Promise<ChildExit>((resolve) => {
     child.on('error', (error) => resolve({ code: null, signal: null, stdout, stderr: `${stderr}${error.message}` }));
     child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
-  return { record, exited };
+  const ended = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
+    child.on('error', () => resolve({ code: null, signal: null }));
+    child.on('exit', (code, signal) => resolve({ code, signal }));
+  });
+  const release = (): void => {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  };
+  return { record, exited, ended, release };
 }

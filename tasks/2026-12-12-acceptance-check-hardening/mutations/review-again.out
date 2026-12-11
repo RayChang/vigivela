@@ -1,0 +1,17 @@
+M79 migration 4 keeps UNIQUE on reviews.attempt_id -> RED | (fail) a version 3 database keeps every review, result and observation; (fail) retry after a review that could not check a criterion reviews t; (fail) while a judgment is pending, retry reviews the files as they ar; (fail) a second review is a full review: a tool criterion that fails n
+M80 migration 4 does not copy the rows -> RED | (fail) a version 3 database keeps every review, result and observation
+M81 migration 4 loses UNIQUE (order_id, revision, sequence) -> RED | (fail) a version 3 database keeps every review, result and observation
+M82 migration 4 copies only the latest review of an order -> RED | (fail) a version 3 database keeps every review, result and observation
+M83 migration 4 without deferred foreign keys -> RED | (fail) a version 3 database keeps every review, result and observation
+M84 migration 4 drops the reference to attempts -> RED | (fail) a version 3 database keeps every review, result and observation
+M85 migration 4 drops CHECK (sequence >= 1) -> RED | (fail) a version 3 database keeps every review, result and observation
+M86 migration 4 leaves its copy table behind -> RED | (fail) a new database is migrated to the latest version, and reopening; (fail) a version 3 database keeps every review, result and observation
+M87 a pending judgment does not offer retry -> RED | (fail) while a judgment is pending, retry reviews the files as they ar; (fail) a second review is a full review: a tool criterion that fails n
+M88 the next action of a judgment does not name retry -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
+M89 the artifacts_changed refusal does not name retry -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
+M90 retry at the review step runs the executor again instead of reviewing -> RED | (fail) retry after a review that could not check a criterion reviews t; (fail) while a judgment is pending, retry reviews the files as they ar; (fail) a second review is a full review: a tool criterion that fails n
+M91 retry is accepted whatever the order waits for -> RED | (fail) retry is refused where the order does not wait for one [805.40m
+M92 a review names its own number as its candidate -> RED | (fail) retry after a review that could not check a criterion reviews t; (fail) while a judgment is pending, retry reviews the files as they ar; (fail) a second review is a full review: a tool criterion that fails n
+M93 a stored report without candidates is passed on as it is -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
+M94 the plain report does not say which candidate a review read -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
+16 of 16 mutations ran, 16 red; restored copy: green

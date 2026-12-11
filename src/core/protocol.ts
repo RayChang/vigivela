@@ -3,6 +3,7 @@
 // Parameters are validated here, at the service boundary.
 import { VigivelaError } from './errors.ts';
 import { isClientIdShape } from './ids.ts';
+import { canonicalDigest } from './workspace.ts';
 
 export const PROTOCOL_VERSION = 1;
 export const SERVICE_NAME = 'vigivela';
@@ -18,6 +19,8 @@ export const RPC_METHODS = [
   'health',
   'shutdown',
   'project.init',
+  'checks.show',
+  'checks.accept',
   'order.submit',
   'order.list',
   'order.status',
@@ -63,6 +66,14 @@ export interface ListParams {
 export interface StatusParams {
   cwd: string;
   orderId: string;
+}
+
+// Accept the project's checks file as it is now. `digest` is the digest of the
+// file the person reviewed; a file that has changed since is refused.
+export interface ChecksAcceptParams {
+  cwd: string;
+  digest: string;
+  requester: string | null;
 }
 
 // A later observation about a closed or reviewed order (no CLI command yet).
@@ -177,6 +188,17 @@ export function parseListParams(raw: unknown): ListParams {
 export function parseStatusParams(raw: unknown): StatusParams {
   const obj = asObject(raw);
   return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId') };
+}
+
+export function parseChecksAcceptParams(raw: unknown): ChecksAcceptParams {
+  const obj = asObject(raw);
+  const digest = canonicalDigest(str(obj, 'digest'));
+  if (digest === null) throw invalid('"digest" must be the SHA-256 digest of the checks file you reviewed.');
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) {
+    throw invalid('"requester" must be 1-256 characters.');
+  }
+  return { cwd: absPath(obj, 'cwd'), digest, requester };
 }
 
 const TEXT_REQUIRED: Record<DecisionMethod, boolean> = {

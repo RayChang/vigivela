@@ -14,8 +14,10 @@ import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams } from '../core/protocol.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { blockOrder, remainingLimits } from '../engine/claims.ts';
+import { staleChecks } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
+import { latestCheckSet } from '../store/checks.ts';
 import { transaction } from '../store/database.ts';
 import { answerQuestion, approveRevision, getRevision, questionReturnStep, saveDraft, supersedeRevision } from '../store/engine.ts';
 import {
@@ -84,6 +86,17 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   const missing = ctx.engine.missingForDispatch(revision.workOrder);
   if (missing.length > 0 || !revision.workOrder.budget) {
     throw new VigivelaError('not_authorized', `Revision ${number} cannot be dispatched: it lacks ${missing.join(', ') || 'a budget'}.`);
+  }
+  // A draft carries the commands of the checks that were accepted when it was
+  // written. If the owner has changed or removed one since, approving would
+  // start work that the review could not check: the command would not be run.
+  const stale = staleChecks(revision.workOrder.criteria, latestCheckSet(ctx.db, row.projectId));
+  if (stale.length > 0) {
+    throw new VigivelaError(
+      'checks_changed',
+      `Revision ${number} cannot be approved: the accepted checks changed after it was written, and ${stale.join(', ')} ${stale.length > 1 ? 'are' : 'is'} no longer registered with the command shown. See "vigivela checks"; accept the checks the revision was written with, or cancel the order and submit it again.`,
+      { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, stale },
+    );
   }
   const grant: Authorization = {
     authorizationId: newId('auth'),
@@ -154,6 +167,10 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       // the revision it replaces is kept, marked superseded.
       if (row.revision !== pending.fromRevision) throw notPending(row, 'approve');
       const grant = grantRevision(ctx, row, pending.revision, actor, now);
+      // A proposal that was offered without approve (it names a check nobody
+      // registered, so the draft left that criterion out) cannot be approved,
+      // even when the rest of the draft could be dispatched.
+      if (!pending.commands.includes('approve')) throw notPending(row, 'approve');
       supersedeRevision(ctx.db, row.orderId, pending.fromRevision);
       return transition(
         ctx.db,

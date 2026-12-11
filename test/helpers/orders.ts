@@ -1,9 +1,9 @@
 // Helpers for the phase 2 drills: a project driven by the scripted test
 // executor through the real CLI and service.
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { DecisionResult, OrderStatus, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { ChecksView, DecisionResult, OrderStatus, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
 import { makeProject, makeSandbox, runCli, startService, useScript, waitFor, type CliResult, type Sandbox, type ServiceHandle } from './harness.ts';
 
 export interface Drill {
@@ -33,16 +33,50 @@ export function script(scenarios: unknown[]): Record<string, unknown> {
   return { name: 'scripted', version: '1', capabilities: ['workspace.write'], scenarios };
 }
 
-// A registered project with the given files, and a running service using the script.
-export async function setup(executorScript: unknown, files: Record<string, string> = {}, name = 'project'): Promise<Drill> {
+// Write files into the project, creating their directories.
+export async function writeFiles(project: string, files: Record<string, string>): Promise<void> {
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(project, path)), { recursive: true });
+    await writeFile(join(project, path), content);
+  }
+}
+
+// A registered project with the given files, and a running service using the
+// script. `env` is added to the environment the service starts with.
+export async function setup(executorScript: unknown, files: Record<string, string> = {}, name = 'project', env: Record<string, string> = {}): Promise<Drill> {
   const sb = await makeSandbox();
+  Object.assign(sb.env, env);
   await useScript(sb, executorScript);
   const project = await makeProject(sb, name);
-  for (const [path, content] of Object.entries(files)) await writeFile(join(project, path), content);
+  await writeFiles(project, files);
   const service = await startService(sb);
   const init = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
   assert.equal(init.code, 0, init.stdout + init.stderr);
   return { sb, project, service };
+}
+
+// The text of a checks file with the given checks.
+export function checksFile(checks: unknown[]): string {
+  return `${JSON.stringify({ schemaVersion: 1, checks }, null, 2)}\n`;
+}
+
+export async function checks(d: Pick<Drill, 'sb' | 'project'>): Promise<ChecksView> {
+  const result = await runCli(d.sb, d.project, ['checks', '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  return result.json<ChecksView>();
+}
+
+// Accept the project's checks file as it is now, as its owner would after reading it.
+export async function acceptChecks(d: Pick<Drill, 'sb' | 'project'>): Promise<ChecksView> {
+  const view = await checks(d);
+  assert.equal(view.file.status, 'ok', JSON.stringify(view.file));
+  const digest = view.file.status === 'ok' ? view.file.digest : '';
+  const result = await runCli(d.sb, d.project, ['checks', 'accept', '--digest', digest, '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  const accepted = result.json<ChecksView>();
+  assert.equal(accepted.accepted?.digest, digest);
+  assert.equal(accepted.upToDate, true);
+  return accepted;
 }
 
 export async function submit(d: Pick<Drill, 'sb' | 'project'>, request: string): Promise<string> {
