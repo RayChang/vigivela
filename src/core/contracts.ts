@@ -415,6 +415,8 @@ export interface Observation {
   orderId: OrderId;
   kind: ObservationKind;
   reviewId: string | null;
+  // The criterion whose judgment was wrong. Null on a missed defect means that
+  // no criterion covered the defect; `reviewId` is then the final review.
   criterionId: string | null;
   value: string | null;
   note: string;

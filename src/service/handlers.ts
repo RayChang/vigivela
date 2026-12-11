@@ -359,6 +359,10 @@ export function handleReport(ctx: ServiceContext, params: StatusParams): ReportV
 // Evidence found later: a defect a passing review missed, a result a failing
 // review wrongly rejected, or a measurement for a requested impact study. It
 // is stored next to the report, which itself never changes.
+//
+// A missed defect either names the criterion that passed although the defect
+// was there, or names none: no criterion covered it. The second kind is a gap
+// in the agreed criteria, and it is recorded against the acceptance as a whole.
 export function handleObserve(ctx: ServiceContext, params: ObserveParams): Observation {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
@@ -375,13 +379,29 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
     }
     const row = requireOrder(ctx, params.cwd, params.orderId);
     const invalid = (message: string): VigivelaError => new VigivelaError('invalid_request', message);
+    let reviewId = params.reviewId;
     if (params.kind === 'impact_measurement') {
       const study = getRevision(db, row.orderId, row.revision)?.workOrder.impactStudy;
       if (!study) throw invalid(`Order ${row.orderId} has no impact study to measure.`);
       if (row.state !== 'closed') throw invalid('Impact is measured after delivery; the order is still open.');
       if (params.value === null) throw invalid('An impact measurement needs a value.');
+    } else if (params.kind === 'missed_defect' && params.criterionId === null) {
+      // The acceptance that let the defect through is the final review of an
+      // order delivered as succeeded. An open, failed or cancelled order accepted nothing.
+      const final = row.outcome === 'succeeded' ? (getReport(db, row.orderId)?.finalReview ?? null) : null;
+      if (!final) {
+        throw invalid(
+          `A missed defect that no criterion covered applies to an order delivered as succeeded; order ${row.orderId} is ${row.state === 'closed' ? `closed as ${row.outcome}` : 'still open'}.`,
+        );
+      }
+      if (reviewId !== null && reviewId !== final.reviewId) {
+        throw invalid(`A missed defect that no criterion covered belongs to the final review of order ${row.orderId} (${final.reviewId}), not to ${reviewId}.`);
+      }
+      reviewId = final.reviewId;
     } else {
-      if (params.reviewId === null || params.criterionId === null) throw invalid('A missed defect or false rejection names a review and a criterion.');
+      if (params.reviewId === null || params.criterionId === null) {
+        throw invalid(params.kind === 'false_rejection' ? 'A false rejection names a review and a criterion.' : 'A missed defect on a criterion names the review that passed it.');
+      }
       const review = listReviews(db, row.orderId).find((r) => r.reviewId === params.reviewId);
       const result = review?.criteria.find((c) => c.criterionId === params.criterionId)?.result;
       if (!review || !result) throw invalid(`Review ${params.reviewId} of order ${row.orderId} has no criterion ${params.criterionId}.`);
@@ -395,7 +415,7 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
       observationId: newId('obs'),
       orderId: row.orderId,
       kind: params.kind,
-      reviewId: params.reviewId,
+      reviewId,
       criterionId: params.criterionId,
       value: params.value,
       note: params.note,
