@@ -10,7 +10,7 @@ M87 a pending judgment does not offer retry -> RED | (fail) while a judgment is 
 M88 the next action of a judgment does not name retry -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
 M89 the artifacts_changed refusal does not name retry -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
 M90 retry at the review step runs the executor again instead of reviewing -> RED | (fail) retry after a review that could not check a criterion reviews t; (fail) while a judgment is pending, retry reviews the files as they ar; (fail) a second review is a full review: a tool criterion that fails n
-M91 retry is accepted whatever the order waits for -> RED | (fail) retry is refused where the order does not wait for one [805.40m
+M91 retry is accepted whatever the order waits for -> RED | (fail) retry is refused where the order does not wait for one [1041.81
 M92 a review names its own number as its candidate -> RED | (fail) retry after a review that could not check a criterion reviews t; (fail) while a judgment is pending, retry reviews the files as they ar; (fail) a second review is a full review: a tool criterion that fails n
 M93 a stored report without candidates is passed on as it is -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
 M94 the plain report does not say which candidate a review read -> RED | (fail) while a judgment is pending, retry reviews the files as they ar
