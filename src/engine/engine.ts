@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type { ArtifactRef, ContextVersion, DecisionCommand, OrderState, Review, WaitingReason, WorkOrder, WorkOrderField } from '../core/contracts.ts';
 import { SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
+import { isRunning, startChild, stopGroup, type StartedChild } from '../executor/process.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -19,6 +20,7 @@ import {
   parseExecutorResponse,
   type ContextDocument,
   type ExecutorAdapter,
+  type ExecutorChild,
   type ExecutorRequest,
   type ExecutorResponse,
   type ExecutorTools,
@@ -34,8 +36,11 @@ import {
   insertQuestion,
   listAttempts,
   listEvents,
+  listOpenProcessAttempts,
   listQuestions,
   markAttemptApplied,
+  markAttemptProcessEnded,
+  recordAttemptProcess,
   recordUsage,
   saveDraft,
   type AttemptRow,
@@ -138,6 +143,8 @@ export class Engine {
   private readonly runners = new Map<string, Promise<void>>();
   private readonly dirty = new Set<string>();
   private readonly calls = new Map<string, AbortController>();
+  // Executor processes started by calls in flight, by attempt ID.
+  private readonly children = new Map<string, StartedChild>();
   private stopping = false;
 
   constructor(options: EngineOptions) {
@@ -193,8 +200,74 @@ export class Engine {
   }
 
   // After a start or restart: pick up every open order from its checkpoint.
+  // The service calls stopLeftoverProcesses() first, before it takes requests.
   recover(): void {
     for (const orderId of listOpenOrderIds(this.db)) this.kick(orderId);
+  }
+
+  // Call once at start, before the socket accepts requests. No call is in
+  // flight then, so every recorded process not seen to end belongs to a
+  // service that is gone. Stop it before its step can run again.
+  async stopLeftoverProcesses(): Promise<void> {
+    await Promise.all(
+      listOpenProcessAttempts(this.db).map(async (attempt) => {
+        const record = attempt.process;
+        if (!record) return;
+        const label = `executor process ${record.pid} of attempt ${attempt.number}`;
+        if (!isRunning(record)) {
+          this.log(`order ${attempt.orderId}: ${label} already ended`);
+        } else if (await stopGroup(record)) {
+          this.log(`order ${attempt.orderId}: stopped leftover ${label}`);
+        } else {
+          // Left recorded as open, so the next start tries again.
+          this.log(`order ${attempt.orderId}: could not stop leftover ${label}`);
+          return;
+        }
+        const now = this.now();
+        transaction(this.db, () => markAttemptProcessEnded(this.db, attempt.attemptId, now));
+      }),
+    );
+  }
+
+  // The spawn tool: start the process, record it on the attempt before it can
+  // matter, and stop its group when the call is stopped.
+  private spawnFor(orderId: string, attemptId: string, workspace: string, argv: readonly string[]): ExecutorChild {
+    const controller = this.calls.get(orderId);
+    if (!controller || controller.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
+    if (getAttempt(this.db, attemptId)?.process) throw new VigivelaError('invalid_request', 'An executor call can start one process.');
+    const started = startChild(argv, { cwd: workspace, env: process.env }, this.now());
+    try {
+      transaction(this.db, () => recordAttemptProcess(this.db, attemptId, started.record));
+    } catch (error) {
+      // An unrecorded process could not be found after a restart: stop it now.
+      void stopGroup(started.record, 0);
+      throw error;
+    }
+    this.children.set(attemptId, started);
+    this.log(`order ${orderId}: attempt ${attemptId} started executor process ${started.record.pid} (${started.record.executable})`);
+    // Stopping the call starts stopping the group at once; the call itself
+    // returns only once the group is gone (settleChild).
+    controller.signal.addEventListener('abort', () => void stopGroup(started.record), { once: true });
+    return { pid: started.record.pid, exited: started.exited };
+  }
+
+  // At the end of a call, nothing the call started may keep running: not the
+  // process, and not a process it left behind in its group after it exited.
+  // Only then does the call return, so no later step of the order can start
+  // beside it. A group that cannot be stopped stays recorded as open, and the
+  // next start tries again.
+  private async settleChild(orderId: string, attemptId: string): Promise<void> {
+    const child = this.children.get(attemptId);
+    if (!child) return;
+    const label = `executor process ${child.record.pid} of attempt ${attemptId}`;
+    const outlived = isRunning(child.record);
+    if (!(await stopGroup(child.record))) {
+      this.log(`order ${orderId}: could not stop ${label} after its call`);
+      return;
+    }
+    this.children.delete(attemptId);
+    if (outlived) this.log(`order ${orderId}: stopped ${label}, which outlived its call`);
+    transaction(this.db, () => markAttemptProcessEnded(this.db, attemptId, this.now()));
   }
 
   // Abort executor calls in flight and wait for the runners. An aborted call is
@@ -202,6 +275,8 @@ export class Engine {
   async stop(): Promise<void> {
     this.stopping = true;
     for (const controller of this.calls.values()) controller.abort();
+    // Each call returns only once its executor processes are gone (settleChild),
+    // so waiting for the runners also means no process outlives a clean stop.
     await Promise.allSettled([...this.runners.values()]);
   }
 
@@ -310,6 +385,7 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
+      spawn: (argv) => this.spawnFor(row.orderId, attemptId, project.root, argv),
     };
     const attempt = await this.invoke(row.orderId, attemptId, request, tools);
     this.applyIntake(attempt);
@@ -484,6 +560,7 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
+      spawn: (argv) => this.spawnFor(row.orderId, attempt.attemptId, root, argv),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -958,6 +1035,7 @@ export class Engine {
       };
     } finally {
       this.calls.delete(orderId);
+      await this.settleChild(orderId, attemptId);
     }
     if (this.stopping) throw new Error('The service is stopping.');
     const now = this.now();
