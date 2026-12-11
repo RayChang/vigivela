@@ -1,0 +1,425 @@
+{
+ "guard": {
+  "tests": [
+   "test/integration/drill-stale-acceptance.test.ts"
+  ],
+  "mutations": [
+   [
+    "M39 the acceptance guard is removed",
+    [
+     [
+      "src/service/decisions.ts",
+      "      if (changed.length > 0) throw artifactsChanged(ctx, row, review.attempt, changed);\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M40 the bytes a tool criterion read are not compared",
+    [
+     [
+      "src/engine/checks.ts",
+      "    if (path && digest) reviewed.push({ path, digest });\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M41 the review's artifact list is not compared",
+    [
+     [
+      "src/engine/checks.ts",
+      "review.artifacts.map((a) => ({ path: a.path, digest: a.digest }))",
+      "[]"
+     ]
+    ]
+   ],
+   [
+    "M42 a missing file counts as unchanged",
+    [
+     [
+      "src/engine/checks.ts",
+      "    if (found === digest || changed.some(",
+      "    if (found === null || found === digest || changed.some("
+     ]
+    ]
+   ],
+   [
+    "M43 return is refused too while the files differ",
+    [
+     [
+      "src/service/decisions.ts",
+      "    if (!review) throw notPending(row, 'return');\n",
+      "    if (!review) throw notPending(row, 'return');\n    {\n      const root = getProjectById(ctx.db, row.projectId)?.root ?? '';\n      const changed = changedSinceReview(root, review);\n      if (changed.length > 0) throw artifactsChanged(ctx, row, review.attempt, changed);\n    }\n"
+     ]
+    ]
+   ],
+   [
+    "M44 the refusal exits with the generic failure code",
+    [
+     [
+      "src/core/errors.ts",
+      "  artifacts_changed: EXIT.conflict,\n",
+      "  artifacts_changed: EXIT.failure,\n"
+     ]
+    ]
+   ],
+   [
+    "M45 the digest found on disk is not reported",
+    [
+     [
+      "src/engine/checks.ts",
+      "    changed.push({ path, reviewed: digest, found });\n",
+      "    changed.push({ path, reviewed: digest, found: null });\n"
+     ]
+    ]
+   ],
+   [
+    "M46 the refusal does not carry the current state",
+    [
+     [
+      "src/service/decisions.ts",
+      "changed, latest: statusOf(ctx, row) },\n",
+      "changed },\n"
+     ]
+    ]
+   ],
+   [
+    "M47 the refusal answers with a server error over the socket",
+    [
+     [
+      "src/core/errors.ts",
+      "  artifacts_changed: 409,\n",
+      "  artifacts_changed: 500,\n"
+     ]
+    ]
+   ]
+  ]
+ },
+ "observe": {
+  "tests": [
+   "test/integration/drill-uncovered-defect.test.ts",
+   "test/integration/drill-rework.test.ts"
+  ],
+  "mutations": [
+   [
+    "M48 an uncovered missed defect is accepted on an order that did not succeed",
+    [
+     [
+      "src/service/handlers.ts",
+      "      const final = row.outcome === 'succeeded' ? (getReport(db, row.orderId)?.finalReview ?? null) : null;\n",
+      "      const final = getReport(db, row.orderId)?.finalReview ?? null;\n"
+     ]
+    ]
+   ],
+   [
+    "M49 an uncovered missed defect may name any review",
+    [
+     [
+      "src/service/handlers.ts",
+      "      if (reviewId !== null && reviewId !== final.reviewId) {\n",
+      "      if (false) {\n"
+     ]
+    ]
+   ],
+   [
+    "M50 the observation is not linked to the final review",
+    [
+     [
+      "src/service/handlers.ts",
+      "      reviewId = final.reviewId;\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M51 a false rejection without a criterion is accepted",
+    [
+     [
+      "src/service/handlers.ts",
+      "    } else if (params.kind === 'missed_defect' && params.criterionId === null) {\n",
+      "    } else if (params.criterionId === null) {\n"
+     ]
+    ]
+   ],
+   [
+    "M52 the report line does not say that no criterion covered the defect",
+    [
+     [
+      "src/cli/format.ts",
+      " : o.kind === 'missed_defect' ? ' (no criterion covered it)' : ''}${o.value",
+      " : ''}${o.value"
+     ]
+    ]
+   ],
+   [
+    "M53 a missed defect on a criterion is not asked for its review",
+    [
+     [
+      "src/service/handlers.ts",
+      "      if (params.reviewId === null || params.criterionId === null) {\n",
+      "      if (params.criterionId === null) {\n"
+     ]
+    ]
+   ],
+   [
+    "M54 the refusal describes a closed order as still open",
+    [
+     [
+      "src/service/handlers.ts",
+      "row.state === 'closed' ? `closed as ${row.outcome}` : 'still open'",
+      "row.state !== 'closed' ? `closed as ${row.outcome}` : 'still open'"
+     ]
+    ]
+   ]
+  ]
+ },
+ "baseline": {
+  "tests": [
+   "test/integration/drill-baseline.test.ts",
+   "test/unit/baseline.test.ts"
+  ],
+  "mutations": [
+   [
+    "M55 no baseline is taken when a revision is proposed",
+    [
+     [
+      "src/engine/engine.ts",
+      "const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, attempt.contextVersions), now);",
+      "const workOrder = this.workOrderFrom(row, response.proposal, attempt.contextVersions);"
+     ]
+    ]
+   ],
+   [
+    "M56 the baseline is not taken again at approval",
+    [
+     [
+      "src/service/decisions.ts",
+      "  saveDraft(ctx.db, row.orderId, number, { ...revision.workOrder, baseline: takeBaseline(root, revision.workOrder, now) }, now);\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M57 a proposed change gets no baseline",
+    [
+     [
+      "src/engine/engine.ts",
+      "    const draft = this.withBaseline(row, proposed, now);\n",
+      "    const draft = proposed;\n"
+     ]
+    ]
+   ],
+   [
+    "M58 the approval request does not carry the warnings",
+    [
+     [
+      "src/engine/engine.ts",
+      ", ...baselineWarnings(workOrder.baseline)].join(' '),",
+      "].join(' '),"
+     ]
+    ]
+   ],
+   [
+    "M59 the change request does not carry the warnings",
+    [
+     [
+      "src/engine/engine.ts",
+      "            ...baselineWarnings(draft.baseline),\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M60 the report does not carry the baseline",
+    [
+     [
+      "src/engine/report.ts",
+      "    baseline: workOrder?.baseline ?? null,\n",
+      "    baseline: null,\n"
+     ]
+    ]
+   ],
+   [
+    "M61 human criteria are listed in the baseline",
+    [
+     [
+      "src/engine/checks.ts",
+      "  const tool = agreement.criteria.filter((c) => c.check.kind === 'tool');\n",
+      "  const tool = agreement.criteria;\n"
+     ]
+    ]
+   ],
+   [
+    "M62 a deliverable read through a file under it counts as unread",
+    [
+     [
+      "src/engine/checks.ts",
+      "!read.some((r) => r === path || r.startsWith(`${path}/`))",
+      "!read.some((r) => r === path)"
+     ]
+    ]
+   ],
+   [
+    "M63 every deliverable counts as read",
+    [
+     [
+      "src/engine/checks.ts",
+      ".filter((path) => !read.some(",
+      ".filter((path) => false && !read.some("
+     ]
+    ]
+   ],
+   [
+    "M64 some already passing is reported as every criterion already passing",
+    [
+     [
+      "src/engine/checks.ts",
+      "  if (passing.length > 0 && passing.length === baseline.criteria.length) {\n",
+      "  if (passing.length > 0) {\n"
+     ]
+    ]
+   ],
+   [
+    "M65 every criterion already passing is reported like some",
+    [
+     [
+      "src/engine/checks.ts",
+      "  if (passing.length > 0 && passing.length === baseline.criteria.length) {\n",
+      "  if (passing.length < 0) {\n"
+     ]
+    ]
+   ],
+   [
+    "M66 a criterion that cannot be checked is not named",
+    [
+     [
+      "src/engine/checks.ts",
+      "  if (unverified.length > 0) {\n",
+      "  if (unverified.length < 0) {\n"
+     ]
+    ]
+   ],
+   [
+    "M67 a work order stored without a baseline reads without the field",
+    [
+     [
+      "src/store/engine.ts",
+      "{ baseline: null, ...(JSON.parse(row.work_order)",
+      "{ ...(JSON.parse(row.work_order)"
+     ]
+    ]
+   ],
+   [
+    "M68 a report stored without a baseline reads without the field",
+    [
+     [
+      "src/store/execution.ts",
+      "{ baseline: null, ...(JSON.parse(row.report)",
+      "{ ...(JSON.parse(row.report)"
+     ]
+    ]
+   ],
+   [
+    "M69 the plain status has no baseline row",
+    [
+     [
+      "src/cli/format.ts",
+      "          ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M70 the plain status does not show the proposed revision's baseline",
+    [
+     [
+      "src/cli/format.ts",
+      "          ...(s.proposedWorkOrder?.baseline\n",
+      "          ...(null\n"
+     ]
+    ]
+   ],
+   [
+    "M71 the plain report has no baseline line",
+    [
+     [
+      "src/cli/format.ts",
+      "    if (r.baseline) lines.push(`  baseline:       ${baselineLine(r.baseline)}`);\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M72 a passing baseline criterion is not marked as already true",
+    [
+     [
+      "src/cli/format.ts",
+      "${c.result === 'pass' ? ' (already true)' : ''}",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M73 the line does not say that every tool criterion already passed",
+    [
+     [
+      "src/cli/format.ts",
+      "  if (b.criteria.length > 0 && b.alreadyPassing.length === b.criteria.length) parts.push('every tool criterion already passed');\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M74 the line does not name the unread deliverables",
+    [
+     [
+      "src/cli/format.ts",
+      "  if (b.uncheckedDeliverables.length > 0) parts.push(`no tool check reads ${b.uncheckedDeliverables.join(', ')}`);\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M75 failing criteria are listed as already passing",
+    [
+     [
+      "src/engine/checks.ts",
+      "    alreadyPassing: criteria.filter((c) => c.result === 'pass').map((c) => c.criterionId),\n",
+      "    alreadyPassing: criteria.map((c) => c.criterionId),\n"
+     ]
+    ]
+   ],
+   [
+    "M76 the approval keeps the baseline taken at the proposal",
+    [
+     [
+      "src/service/decisions.ts",
+      "baseline: takeBaseline(root, revision.workOrder, now) }, now);",
+      "baseline: revision.workOrder.baseline }, now);"
+     ]
+    ]
+   ],
+   [
+    "M77 a deliverable whose name is a prefix of a checked path counts as read",
+    [
+     [
+      "src/engine/checks.ts",
+      "r.startsWith(`${path}/`)",
+      "r.startsWith(path)"
+     ]
+    ]
+   ],
+   [
+    "M78 an agreement with no tool criteria is reported as every criterion already passing",
+    [
+     [
+      "src/engine/checks.ts",
+      "  if (passing.length > 0 && passing.length === baseline.criteria.length) {\n",
+      "  if (passing.length === baseline.criteria.length) {\n"
+     ]
+    ]
+   ]
+  ]
+ }
+}

@@ -1,0 +1,25 @@
+M55 no baseline is taken when a revision is proposed -> RED | (fail) before approval the status names the criteria that already pass; (fail) when every tool criterion already passes, the person is told be; (fail) the baseline is taken again at approval and binds the bytes tha; (fail) a criterion that cannot be checked is named before approval [65; (fail) records written before the baseline existed read with a null ba
+M56 the baseline is not taken again at approval -> RED | (fail) the baseline is taken again at approval and binds the bytes tha
+M57 a proposed change gets no baseline -> RED | (fail) a proposed change shows the baseline of the proposed draft, and
+M58 the approval request does not carry the warnings -> RED | (fail) before approval the status names the criteria that already pass; (fail) when every tool criterion already passes, the person is told be; (fail) a criterion that cannot be checked is named before approval [67
+M59 the change request does not carry the warnings -> RED | (fail) a proposed change shows the baseline of the proposed draft, and
+M60 the report does not carry the baseline -> RED | (fail) before approval the status names the criteria that already pass; (fail) when every tool criterion already passes, the person is told be; (fail) the baseline is taken again at approval and binds the bytes tha; (fail) a proposed change shows the baseline of the proposed draft, and
+M61 human criteria are listed in the baseline -> RED | (fail) a deliverable is read by a check that names it or a file under ; (fail) an agreement without tool criteria has an empty baseline that s; (fail) before approval the status names the criteria that already pass
+M62 a deliverable read through a file under it counts as unread -> RED | (fail) a deliverable is read by a check that names it or a file under ; (fail) before approval the status names the criteria that already pass
+M63 every deliverable counts as read -> RED | (fail) a deliverable is read by a check that names it or a file under ; (fail) an agreement without tool criteria has an empty baseline that s; (fail) before approval the status names the criteria that already pass
+M64 some already passing is reported as every criterion already passing -> RED | (fail) before approval the status names the criteria that already pass; (fail) a proposed change shows the baseline of the proposed draft, and
+M65 every criterion already passing is reported like some -> RED | (fail) when every tool criterion already passes, the person is told be
+M66 a criterion that cannot be checked is not named -> RED | (fail) a criterion that cannot be checked is named before approval [66
+M67 a work order stored without a baseline reads without the field -> RED | (fail) records written before the baseline existed read with a null ba
+M68 a report stored without a baseline reads without the field -> RED | (fail) records written before the baseline existed read with a null ba
+M69 the plain status has no baseline row -> RED | (fail) before approval the status names the criteria that already pass; (fail) a proposed change shows the baseline of the proposed draft, and; (fail) a criterion that cannot be checked is named before approval [78
+M70 the plain status does not show the proposed revision's baseline -> RED | (fail) a proposed change shows the baseline of the proposed draft, and
+M71 the plain report has no baseline line -> RED | (fail) before approval the status names the criteria that already pass; (fail) when every tool criterion already passes, the person is told be
+M72 a passing baseline criterion is not marked as already true -> RED | (fail) before approval the status names the criteria that already pass; (fail) when every tool criterion already passes, the person is told be; (fail) a proposed change shows the baseline of the proposed draft, and
+M73 the line does not say that every tool criterion already passed -> RED | (fail) when every tool criterion already passes, the person is told be
+M74 the line does not name the unread deliverables -> RED | (fail) before approval the status names the criteria that already pass
+M75 failing criteria are listed as already passing -> RED | (fail) a deliverable is read by a check that names it or a file under ; (fail) before approval the status names the criteria that already pass; (fail) the baseline is taken again at approval and binds the bytes tha; (fail) a proposed change shows the baseline of the proposed draft, and; (fail) a criterion that cannot be checked is named before approval [68
+M76 the approval keeps the baseline taken at the proposal -> RED | (fail) the baseline is taken again at approval and binds the bytes tha
+M77 a deliverable whose name is a prefix of a checked path counts as read -> RED | (fail) a deliverable is read by a check that names it or a file under 
+M78 an agreement with no tool criteria is reported as every criterion already passing -> RED | (fail) an agreement without tool criteria has an empty baseline that s
+24 of 24 mutations ran, 24 red; restored copy: green

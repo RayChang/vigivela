@@ -6,7 +6,7 @@ tags: [decisions, engine, recovery, acceptance]
 status: developing
 sources: [tasks/2026-12-11-m1-phase-2/todo.md]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Order engine, claims and independent acceptance
@@ -61,6 +61,8 @@ Adapters start processes only through the service's `spawn` tool. The service st
 ## Closure, usage and observations
 
 Closure and its delivery report are written in one transaction. The report table's primary key allows one report per order. Usage is counted once per call ID. If any call has no count, the total is `null`, and the known part and its breakdown stay visible. Later evidence is stored as observations linked to the order: a missed defect on a passed criterion, a false rejection on a failed one, or an impact measurement after closure. The report itself never changes.
+
+> **Status: Outdated** (2026-12-12) — was: a missed defect always names a passed criterion; now it may name none, and a person's acceptance is refused when a reviewed file changed. See [[decisions/acceptance-hardening]].
 
 ## Decided defaults (user, 2026-12-11)
 
