@@ -3,20 +3,28 @@ import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
+  DECISION_METHODS,
   isRpcMethod,
   MAX_BODY_BYTES,
+  parseDecisionParams,
+  parseObserveParams,
   parseInitParams,
   parseListParams,
   parseStatusParams,
   parseSubmitParams,
   PROTOCOL_VERSION,
   SERVICE_NAME,
+  type DecisionMethod,
   type HealthResult,
   type RpcMethod,
 } from '../core/protocol.ts';
+import { Engine, type Fault } from '../engine/engine.ts';
+import type { ExecutorAdapter } from '../executor/adapter.ts';
+import { ScriptedExecutor } from '../executor/scripted.ts';
+import { handleDecision } from './decisions.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
-import { handleInit, handleList, handleStatus, handleSubmit, type ServiceContext } from './handlers.ts';
+import { handleInit, handleList, handleObserve, handleReport, handleStatus, handleSubmit, type ServiceContext } from './handlers.ts';
 import { acquireServiceLock } from './lock.ts';
 
 export type Logger = (message: string) => void;
@@ -40,7 +48,40 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleList(ctx, parseListParams(body));
     case 'order.status':
       return handleStatus(ctx, parseStatusParams(body));
+    case 'order.report':
+      return handleReport(ctx, parseStatusParams(body));
+    case 'order.observe':
+      return handleObserve(ctx, parseObserveParams(body));
+    default:
+      if ((DECISION_METHODS as readonly string[]).includes(method)) {
+        const decision = method as DecisionMethod;
+        return handleDecision(ctx, decision, parseDecisionParams(decision, body));
+      }
+      throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
   }
+}
+
+// Phase 2 has one executor: the scripted test executor, enabled by naming its
+// script. Without it, orders are saved and wait in received.
+function loadExecutor(log: Logger): ExecutorAdapter | null {
+  const script = process.env.VIGIVELA_TEST_EXECUTOR;
+  if (!script) return null;
+  const executor = ScriptedExecutor.load(script);
+  log(`using the scripted test executor from ${script}`);
+  return executor;
+}
+
+// Fault points for recovery drills. Only honored together with the scripted
+// test executor, so a production service never stops itself on purpose.
+function loadFaults(log: Logger): Set<Fault> {
+  const faults = new Set<Fault>();
+  if (!process.env.VIGIVELA_TEST_EXECUTOR) return faults;
+  for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter(Boolean)) {
+    if (name !== 'crash_after_publish_write') throw new Error(`Unknown test fault "${name}".`);
+    faults.add(name);
+    log(`test fault enabled: ${name}`);
+  }
+  return faults;
 }
 
 async function readJson(req: Request): Promise<unknown> {
@@ -103,7 +144,16 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     socketPath: paths.socketPath,
     startedAt: new Date().toISOString(),
   };
-  const ctx: ServiceContext = { db, health, now: () => new Date().toISOString() };
+  const now = (): string => new Date().toISOString();
+  let engine: Engine;
+  try {
+    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log) });
+  } catch (error) {
+    db.close();
+    lock.release();
+    throw error;
+  }
+  const ctx: ServiceContext = { db, health, engine, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -118,6 +168,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // finish. Then remove the socket, the database and finally the lock: the
       // next service can only start once all of this is done.
       await server?.stop();
+      await engine.stop();
       try {
         unlinkSync(paths.socketPath);
       } catch {
@@ -163,5 +214,6 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   }
 
   log(`service ${VERSION} listening on ${paths.socketPath} (pid ${process.pid}, state ${paths.stateDir})`);
+  engine.recover();
   return { health, closed, close };
 }

@@ -1,4 +1,10 @@
-import { ORDER_STATES, type OrderState } from '../core/contracts.ts';
+import {
+  ORDER_STATES,
+  type ClosureOutcome,
+  type OrderState,
+  type PendingDecision,
+  type WaitingReason,
+} from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from './database.ts';
 
@@ -12,6 +18,11 @@ export interface OrderRow {
   sourceInterface: 'cli';
   requester: string | null;
   originalRequest: string;
+  pendingDecision: PendingDecision | null;
+  waiting: WaitingReason | null;
+  step: string | null;
+  outcome: ClosureOutcome | null;
+  closedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -26,6 +37,11 @@ interface RawOrderRow {
   source_interface: string;
   requester: string | null;
   original_request: string;
+  pending_decision: string | null;
+  waiting: string | null;
+  step: string | null;
+  outcome: string | null;
+  closed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -44,12 +60,32 @@ function toOrder(row: RawOrderRow): OrderRow {
     sourceInterface: 'cli',
     requester: row.requester,
     originalRequest: row.original_request,
+    pendingDecision: row.pending_decision ? (JSON.parse(row.pending_decision) as PendingDecision) : null,
+    waiting: row.waiting ? (JSON.parse(row.waiting) as WaitingReason) : null,
+    step: row.step,
+    outcome: row.outcome as ClosureOutcome | null,
+    closedAt: row.closed_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export function insertOrder(db: Database, order: OrderRow): void {
+export type NewOrder = Pick<
+  OrderRow,
+  | 'orderId'
+  | 'projectId'
+  | 'revision'
+  | 'stateVersion'
+  | 'state'
+  | 'sourceKind'
+  | 'sourceInterface'
+  | 'requester'
+  | 'originalRequest'
+  | 'createdAt'
+  | 'updatedAt'
+>;
+
+export function insertOrder(db: Database, order: NewOrder): void {
   db.query(
     `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface,
        requester, original_request, created_at, updated_at)
@@ -84,4 +120,56 @@ export function getOrder(db: Database, projectId: ProjectId, orderId: string): O
     .query<RawOrderRow, [string, string]>('SELECT * FROM orders WHERE project_id = ? AND order_id = ?')
     .get(projectId, orderId);
   return row ? toOrder(row) : undefined;
+}
+
+// For the engine, which already holds an order ID it read from this database.
+export function getOrderById(db: Database, orderId: string): OrderRow | undefined {
+  const row = db.query<RawOrderRow, [string]>('SELECT * FROM orders WHERE order_id = ?').get(orderId);
+  return row ? toOrder(row) : undefined;
+}
+
+export function listOpenOrderIds(db: Database): string[] {
+  return db
+    .query<{ order_id: string }, []>("SELECT order_id FROM orders WHERE state <> 'closed' ORDER BY created_at, rowid")
+    .all()
+    .map((r) => r.order_id);
+}
+
+export interface OrderChange {
+  state: OrderState;
+  pendingDecision: PendingDecision | null;
+  waiting: WaitingReason | null;
+  step: string | null;
+  outcome?: ClosureOutcome | null;
+  closedAt?: string | null;
+}
+
+// Write a new state only if the order is still at expectedVersion, and advance
+// the version by one. Returns false when another writer got there first.
+export function writeOrderState(
+  db: Database,
+  orderId: string,
+  expectedVersion: number,
+  change: OrderChange,
+  now: string,
+): boolean {
+  const result = db
+    .query(
+      `UPDATE orders
+         SET state = ?, state_version = state_version + 1, pending_decision = ?, waiting = ?, step = ?,
+             outcome = ?, closed_at = ?, updated_at = ?
+       WHERE order_id = ? AND state_version = ?`,
+    )
+    .run(
+      change.state,
+      change.pendingDecision ? JSON.stringify(change.pendingDecision) : null,
+      change.waiting ? JSON.stringify(change.waiting) : null,
+      change.step,
+      change.outcome ?? null,
+      change.closedAt ?? null,
+      now,
+      orderId,
+      expectedVersion,
+    );
+  return result.changes === 1;
 }

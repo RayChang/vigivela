@@ -1,11 +1,15 @@
 // Human-readable output. Every command also has a --json form that prints the
 // public record unchanged; these functions only render it for people.
 import type {
+  DecisionResult,
   InitPreview,
   InitResult,
   OrderList,
   OrderStatus,
   ProjectSource,
+  ReportView,
+  Review,
+  UsageSummary,
   SourceSet,
   SubmissionResult,
 } from '../core/contracts.ts';
@@ -78,7 +82,18 @@ export function orderStatus(s: OrderStatus): string {
     ['state version', String(s.stateVersion)],
     ['request', s.originalRequest],
     ['waiting', s.waiting ? `${s.waiting.cause}: ${s.waiting.detail}` : 'no'],
-    ['question', s.pendingQuestion ?? 'none'],
+    ['question', s.pendingQuestion ? `${s.pendingQuestion.text} (expected: ${s.pendingQuestion.expectedDecision})` : 'none'],
+    ['decision', s.pendingDecision ? `${s.pendingDecision.kind} (${s.pendingDecision.commands.join(', ')})` : 'none'],
+    ...(s.outcome ? ([['outcome', s.outcome]] as [string, string][]) : []),
+    ...(s.workOrder
+      ? ([
+          ['goal', s.workOrder.goal ?? '(none yet)'],
+          ['criteria', s.workOrder.criteria.map((c) => `${c.id}: ${c.expected}`).join('; ') || 'none'],
+          ['grant', s.workOrder.authorization ? `${s.workOrder.authorization.executor}, ${s.workOrder.authorization.limits.maxAttempts} attempt(s)${s.workOrder.authorization.revokedAt ? ', revoked' : ''}` : 'none'],
+          ...(s.workOrder.impactStudy ? ([['impact study', impactLine(s.workOrder.impactStudy)]] as [string, string][]) : []),
+        ] as [string, string][])
+      : []),
+    ...(s.latestReview ? ([['last review', reviewLine(s.latestReview)]] as [string, string][]) : []),
     ['next action', `${s.nextAction.actor}: ${s.nextAction.description}`],
     ['created', s.createdAt],
     ['updated', s.updatedAt],
@@ -94,4 +109,57 @@ export function serviceStatus(h: HealthResult): string {
     `  socket: ${h.socketPath}`,
     `  state:  ${h.stateDir}`,
   ].join('\n');
+}
+
+export function decision(command: string, r: DecisionResult): string {
+  return `${command}: order ${r.orderId} is now ${r.state} (revision ${r.revision}, state version ${r.stateVersion}).`;
+}
+
+function impactLine(study: { metric: string; baseline: string | null; window: string }): string {
+  return `${study.metric}; baseline ${study.baseline ?? 'MISSING'}; window ${study.window}`;
+}
+
+function reviewLine(review: Review): string {
+  const results = review.criteria.map((c) => `${c.criterionId} ${c.result}`).join(', ');
+  return `${review.passed}/${review.total} pass (review ${review.attempt}: ${results})`;
+}
+
+function usageLine(usage: UsageSummary): string {
+  if (usage.totalTokens !== null) return `${usage.totalTokens} tokens over ${usage.calls} call(s)`;
+  return `unknown: ${usage.unmeasuredCalls} of ${usage.calls} call(s) unmeasured; ${usage.knownTokens} tokens known`;
+}
+
+export function reportView(v: ReportView): string {
+  const lines = [`Order ${v.orderId} (project ${v.projectId}), revision ${v.revision}, state ${v.state} (version ${v.stateVersion})`];
+  const r = v.report;
+  if (!r) {
+    lines.push('  Not closed yet. Remaining before closure:');
+    for (const item of v.remaining) lines.push(`    - ${item}`);
+    lines.push(`  next action: ${v.nextAction.actor}: ${v.nextAction.description}`);
+  } else {
+    lines.push(
+      `  outcome:        ${r.outcome} (${r.reason})`,
+      `  executor:       ${r.executor ?? 'none'}`,
+      `  first delivery: ${r.firstDelivery ? reviewLine(r.firstDelivery) : 'no candidate was reviewed'}`,
+      `  final review:   ${r.finalReview ? reviewLine(r.finalReview) : 'none'}`,
+    );
+    for (const c of r.finalReview?.criteria ?? []) {
+      lines.push(`    ${c.criterionId}: ${c.result}${c.testedVersion ? ` on ${c.testedVersion}` : ''}${c.evidence ? ` (${c.evidence.observed})` : ''} [${c.reviewer}]`);
+    }
+    const i = r.interventions;
+    lines.push(
+      `  interventions:  ${i.corrections} correction(s), ${i.reworks} rework(s), ${i.clarifications} clarification(s), ${i.approvals} approval(s)`,
+      `  usage:          ${usageLine(r.usage)}`,
+      `  timing:         queue ${r.timing.queueMs} ms, execution ${r.timing.executionMs} ms, host wait ${r.timing.hostWaitMs} ms, human wait ${r.timing.humanWaitMs} ms, ${r.timing.retries} retr${r.timing.retries === 1 ? 'y' : 'ies'}`,
+      `  artifacts:      ${r.artifacts.map((a) => `${a.path} ${a.digest}`).join(', ') || 'none'}`,
+    );
+    if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
+    for (const e of r.exceptions) lines.push(`  exception:      ${e}`);
+    if (r.impactStudy) lines.push(`  impact study:   ${impactLine(r.impactStudy)}; follow-up open`);
+    lines.push(`  closed:         ${r.closedAt}`);
+  }
+  for (const o of v.observations) {
+    lines.push(`  observation:    ${o.kind}${o.criterionId ? ` on ${o.criterionId}` : ''}${o.value ? ` = ${o.value}` : ''}: ${o.note} (${o.actor}, ${o.observedAt})`);
+  }
+  return lines.join('\n');
 }

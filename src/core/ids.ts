@@ -35,6 +35,12 @@ export function newOrderId(): OrderId {
   return `ord_${ulid()}` as OrderId;
 }
 
+// IDs for engine records (questions, attempts, claims, reviews, ...): a short
+// prefix names the kind, as in qst_..., att_..., clm_....
+export function newId(prefix: string): string {
+  return `${prefix}_${ulid()}`;
+}
+
 // Client-supplied IDs (order IDs typed by a person, request IDs from scripts) are
 // opaque too. Bound their size and character set so they are safe to store and print.
 const CLIENT_ID = /^[A-Za-z0-9_.:-]{1,128}$/;

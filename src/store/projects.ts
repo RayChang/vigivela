@@ -56,6 +56,11 @@ export function findEnclosingProject(db: Database, dir: string): ProjectRow | un
   return undefined;
 }
 
+export function getProjectById(db: Database, projectId: string): ProjectRow | undefined {
+  const row = db.query<RawProjectRow, [string]>('SELECT * FROM projects WHERE project_id = ?').get(projectId);
+  return row ? toProject(row) : undefined;
+}
+
 export function insertProject(db: Database, projectId: ProjectId, root: string, now: string): void {
   db.query('INSERT INTO projects (project_id, root, created_at, updated_at) VALUES (?, ?, ?, ?)').run(
     projectId,

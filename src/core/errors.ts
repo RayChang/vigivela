@@ -24,6 +24,12 @@ export type ErrorCode =
   | 'service_already_running'
   | 'unsupported_database_version'
   | 'unsafe_directory'
+  | 'stale_state'
+  | 'decision_not_pending'
+  | 'claim_conflict'
+  | 'claim_obsolete'
+  | 'not_authorized'
+  | 'invalid_executor_response'
   | 'internal';
 
 const EXIT_BY_CODE: Record<ErrorCode, number> = {
@@ -38,6 +44,12 @@ const EXIT_BY_CODE: Record<ErrorCode, number> = {
   service_already_running: EXIT.alreadyRunning,
   unsupported_database_version: EXIT.failure,
   unsafe_directory: EXIT.failure,
+  stale_state: EXIT.conflict,
+  decision_not_pending: EXIT.conflict,
+  claim_conflict: EXIT.conflict,
+  claim_obsolete: EXIT.conflict,
+  not_authorized: EXIT.failure,
+  invalid_executor_response: EXIT.failure,
   internal: EXIT.failure,
 };
 
@@ -53,6 +65,12 @@ const HTTP_BY_CODE: Record<ErrorCode, number> = {
   service_already_running: 409,
   unsupported_database_version: 500,
   unsafe_directory: 500,
+  stale_state: 409,
+  decision_not_pending: 409,
+  claim_conflict: 409,
+  claim_obsolete: 409,
+  not_authorized: 403,
+  invalid_executor_response: 502,
   internal: 500,
 };
 

@@ -1,0 +1,210 @@
+// Claims: the right of one worker to carry out one step of an order.
+//
+// claimStep() is the only way work starts. In one transaction it checks the
+// state version, the approved revision, the grant for that revision, the
+// capabilities, the attempt and token limits, and that no other claim is
+// active; then it records the claim (with a fence higher than any before it),
+// the attempt, and the queued → running transition. A check that fails for a
+// reason a person must resolve blocks the order with that reason.
+//
+// checkWriteClaim() fences writes: only the active claim with the highest
+// fence, on a running order whose grant still stands, may publish.
+import type { Authorization, ContextVersion, DecisionCommand, OrderState } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { newId } from '../core/ids.ts';
+import type { Database } from '../store/database.ts';
+import { getAttempt, getRevision, insertAttempt, listAttempts, listUsage, type AttemptRow } from '../store/engine.ts';
+import {
+  activeAuthorization,
+  activeClaim,
+  getClaim,
+  insertClaim,
+  listReviews,
+  nextFence,
+  type ClaimRow,
+} from '../store/execution.ts';
+import type { OrderRow } from '../store/orders.ts';
+import { loadOrder, staleState, transition } from './transitions.ts';
+import { summarizeUsage } from './usage.ts';
+
+export const SERVICE_ACTOR = 'service';
+
+export interface ExecutorIdentity {
+  name: string;
+  version: string;
+  capabilities: readonly string[];
+}
+
+// Execute attempts that count against the attempt limit: an attempt cut short
+// by a restart and rerun does not.
+export function attemptsUsed(db: Database, orderId: string, revision: number): number {
+  return listAttempts(db, orderId, revision, 'execute').filter((a) => a.outcome !== 'interrupted').length;
+}
+
+export interface Limits {
+  attemptsLeft: number;
+  tokensLeft: number | null;
+  // Why no further attempt may start, or null.
+  exhausted: string | null;
+}
+
+export function remainingLimits(db: Database, orderId: string, revision: number, grant: Authorization): Limits {
+  const used = attemptsUsed(db, orderId, revision);
+  const attemptsLeft = Math.max(0, grant.limits.maxAttempts - used);
+  const usage = summarizeUsage(listUsage(db, orderId));
+  const tokensLeft = grant.limits.maxTokens === null ? null : Math.max(0, grant.limits.maxTokens - usage.knownTokens);
+  let exhausted: string | null = null;
+  if (attemptsLeft === 0) exhausted = `The attempt limit of ${grant.limits.maxAttempts} is used up.`;
+  else if (tokensLeft === 0) exhausted = `The token budget of ${grant.limits.maxTokens} is used up (${usage.knownTokens} tokens recorded).`;
+  return { attemptsLeft, tokensLeft, exhausted };
+}
+
+// Put an order in blocked with a reason, the step to resume and the commands
+// that resolve it. Ends any active claim. Call inside transaction().
+export function blockOrder(
+  db: Database,
+  row: OrderRow,
+  input: { kind: string; reason: string; step: string; commands: DecisionCommand[]; actor?: string; payload?: unknown; from?: OrderState[] },
+  now: string,
+): OrderRow {
+  if (activeClaim(db, row.orderId)) {
+    db.query("UPDATE claims SET status = 'released', ended_at = ? WHERE order_id = ? AND status = 'active'").run(now, row.orderId);
+  }
+  return transition(
+    db,
+    {
+      orderId: row.orderId,
+      expectedVersion: row.stateVersion,
+      from: input.from ?? [row.state],
+      to: 'blocked',
+      kind: input.kind,
+      actor: input.actor ?? SERVICE_ACTOR,
+      reason: input.reason,
+      payload: input.payload,
+      pendingDecision: { kind: 'resolve_block', reason: input.reason, commands: input.commands },
+      waiting: { cause: input.kind, detail: input.reason },
+      step: input.step,
+    },
+    now,
+  );
+}
+
+export type ClaimOutcome =
+  | { kind: 'claimed'; row: OrderRow; claim: ClaimRow; attempt: AttemptRow; grant: Authorization; limits: Limits }
+  | { kind: 'blocked'; row: OrderRow };
+
+// Call inside transaction().
+export function claimStep(
+  db: Database,
+  input: { orderId: string; expectedVersion: number; worker: string; executor: ExecutorIdentity; contextVersions: ContextVersion[] },
+  now: string,
+): ClaimOutcome {
+  const row = loadOrder(db, input.orderId);
+  if (row.stateVersion !== input.expectedVersion) throw staleState(row, input.expectedVersion);
+  if (row.state !== 'queued') {
+    throw new VigivelaError('claim_conflict', `Order ${row.orderId} is ${row.state}; only a queued order can be claimed.`, {
+      orderId: row.orderId,
+      state: row.state,
+      stateVersion: row.stateVersion,
+    });
+  }
+  const existing = activeClaim(db, row.orderId);
+  if (existing) {
+    throw new VigivelaError('claim_conflict', `Order ${row.orderId} already has an active claim (fence ${existing.fence}).`, {
+      orderId: row.orderId,
+      claimId: existing.claimId,
+    });
+  }
+  const block = (kind: string, reason: string, commands: DecisionCommand[] = ['fail', 'cancel']): ClaimOutcome => ({
+    kind: 'blocked',
+    row: blockOrder(db, row, { kind, reason, step: 'execute', commands }, now),
+  });
+
+  const revision = getRevision(db, row.orderId, row.revision);
+  if (!revision || revision.status !== 'approved') return block('not_authorized', `Revision ${row.revision} is not approved.`);
+  const grant = activeAuthorization(db, row.orderId, row.revision);
+  if (!grant) return block('not_authorized', `No valid grant covers revision ${row.revision}: it was revoked or never given.`);
+  if (grant.executor !== input.executor.name) {
+    return block('not_authorized', `The grant names executor ${grant.executor}, but ${input.executor.name} is configured.`);
+  }
+  const required = revision.workOrder.requiredCapabilities;
+  const ungranted = required.filter((c) => !grant.grantedCapabilities.includes(c));
+  if (ungranted.length > 0) return block('not_authorized', `The grant does not include ${ungranted.join(', ')}.`);
+  const unavailable = required.filter((c) => !input.executor.capabilities.includes(c));
+  if (unavailable.length > 0) return block('capability_unavailable', `The executor cannot provide ${unavailable.join(', ')}.`);
+  const limits = remainingLimits(db, row.orderId, row.revision, grant);
+  if (limits.exhausted) return block('limit_reached', limits.exhausted);
+
+  const claim = {
+    claimId: newId('clm'),
+    orderId: row.orderId,
+    revision: row.revision,
+    step: 'execute',
+    fence: nextFence(db, row.orderId),
+    worker: input.worker,
+    authorizationId: grant.authorizationId,
+    createdAt: now,
+  };
+  insertClaim(db, claim);
+  const attemptId = newId('att');
+  const number = listAttempts(db, row.orderId, row.revision, 'execute').length + 1;
+  insertAttempt(db, {
+    attemptId,
+    orderId: row.orderId,
+    revision: row.revision,
+    purpose: 'execute',
+    number,
+    claimId: claim.claimId,
+    executor: input.executor.name,
+    executorVersion: input.executor.version,
+    contextVersions: input.contextVersions,
+    startedAt: now,
+  });
+  // Work after a returned review is rework.
+  const rework = listReviews(db, row.orderId, row.revision).length > 0;
+  const written = transition(
+    db,
+    {
+      orderId: row.orderId,
+      expectedVersion: row.stateVersion,
+      from: ['queued'],
+      to: 'running',
+      kind: 'claimed',
+      actor: SERVICE_ACTOR,
+      payload: { claimId: claim.claimId, fence: claim.fence, attempt: number, authorizationId: grant.authorizationId, rework },
+      step: 'execute',
+    },
+    now,
+  );
+  const attempt = getAttempt(db, attemptId);
+  const stored = getClaim(db, claim.claimId);
+  if (!attempt || !stored) throw new Error('The claim was not stored.');
+  return { kind: 'claimed', row: written, claim: stored, attempt, grant, limits };
+}
+
+// Throws unless claimId may write now. Call inside transaction().
+export function checkWriteClaim(db: Database, claimId: string): { row: OrderRow; claim: ClaimRow } {
+  const claim = getClaim(db, claimId);
+  if (!claim) throw new VigivelaError('claim_obsolete', `Claim ${claimId} does not exist.`);
+  const row = loadOrder(db, claim.orderId);
+  const current = activeClaim(db, claim.orderId);
+  if (claim.status !== 'active' || !current || current.claimId !== claim.claimId || current.fence !== nextFence(db, claim.orderId) - 1) {
+    throw new VigivelaError('claim_obsolete', `Claim ${claimId} (fence ${claim.fence}) is ${claim.status}; it can no longer write.`, {
+      orderId: claim.orderId,
+      claimId,
+      fence: claim.fence,
+      status: claim.status,
+    });
+  }
+  if (row.state !== 'running' || row.revision !== claim.revision) {
+    throw new VigivelaError('claim_obsolete', `Order ${row.orderId} is ${row.state} at revision ${row.revision}; claim ${claimId} can no longer write.`, {
+      orderId: row.orderId,
+      claimId,
+    });
+  }
+  if (!activeAuthorization(db, row.orderId, row.revision)) {
+    throw new VigivelaError('not_authorized', `The grant for revision ${row.revision} of order ${row.orderId} was revoked.`, { orderId: row.orderId });
+  }
+  return { row, claim };
+}
+

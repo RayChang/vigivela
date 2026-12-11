@@ -8,8 +8,9 @@ import {
   type InitPreview,
   type InitResult,
   type NextAction,
+  type Observation,
+  type ReportView,
   type OrderList,
-  type OrderState,
   type OrderStatus,
   type OrderView,
   type ProjectRecord,
@@ -18,13 +19,13 @@ import {
   type WaitingReason,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import { newOrderId, newProjectId } from '../core/ids.ts';
-import type { HealthResult, InitParams, ListParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import { newId, newOrderId, newProjectId } from '../core/ids.ts';
+import type { HealthResult, InitParams, ListParams, ObserveParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
 import { transaction, type Database } from '../store/database.ts';
-import { getOrder, insertOrder, listOrders, type OrderRow } from '../store/orders.ts';
+import { getOrder, insertOrder, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
 import {
   findEnclosingProject,
   findProjectByRoot,
@@ -35,10 +36,14 @@ import {
   type ProjectRow,
 } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
+import type { Engine } from '../engine/engine.ts';
+import { getQuestion, getRevision } from '../store/engine.ts';
+import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 
 export interface ServiceContext {
   db: Database;
   health: HealthResult;
+  engine: Engine;
   now: () => string;
 }
 
@@ -110,7 +115,7 @@ export function handleInit(ctx: ServiceContext, params: InitParams): InitResult 
   });
 }
 
-function requireProject(db: Database, cwd: string): ProjectRow {
+export function requireProject(db: Database, cwd: string): ProjectRow {
   const dir = canonicalDir(cwd);
   const project = findEnclosingProject(db, dir);
   if (!project) {
@@ -123,7 +128,7 @@ function requireProject(db: Database, cwd: string): ProjectRow {
   return project;
 }
 
-function digest(value: unknown): string {
+export function digest(value: unknown): string {
   return `sha256:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`;
 }
 
@@ -132,7 +137,7 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams): Submiss
   const project = requireProject(db, params.cwd);
   const paramsDigest = digest(['order.submit', params.request]);
 
-  return transaction(db, () => {
+  const result = transaction(db, () => {
     const prior = findRequest(db, project.projectId, params.requestId);
     if (prior) {
       if (prior.operation !== 'order.submit' || prior.paramsDigest !== paramsDigest) {
@@ -146,7 +151,7 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams): Submiss
     }
 
     const now = ctx.now();
-    const order: OrderRow = {
+    const order: NewOrder = {
       orderId: newOrderId(),
       projectId: project.projectId,
       revision: 1,
@@ -171,30 +176,84 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams): Submiss
     recordRequest(db, project.projectId, params.requestId, 'order.submit', paramsDigest, JSON.stringify(response), now);
     return response;
   });
+  ctx.engine.kick(result.orderId);
+  return result;
 }
 
-// What the order waits for and who acts next. Phase 1 has no intake engine, so a
-// received order says so instead of implying that work is under way.
-function describeState(state: OrderState): { waiting: WaitingReason | null; nextAction: NextAction } {
-  switch (state) {
+// What the order waits for and who acts next, from its state and pending decision.
+function describeState(
+  ctx: ServiceContext,
+  row: OrderRow,
+): { waiting: WaitingReason | null; nextAction: NextAction } {
+  const id = row.orderId;
+  const at = `--at ${row.stateVersion}`;
+  const pending = row.pendingDecision;
+  switch (row.state) {
     case 'received':
+      if (!ctx.engine.executor) {
+        return {
+          waiting: {
+            cause: 'intake_not_started',
+            detail: 'The request is saved. No executor is configured, so intake has not started.',
+          },
+          nextAction: { actor: 'person', description: 'Configure an executor; intake starts as soon as one is available.' },
+        };
+      }
       return {
-        waiting: {
-          cause: 'intake_not_started',
-          detail: 'The request is saved. This version of vigivela has no intake engine yet, so the order stays received.',
-        },
-        nextAction: { actor: 'service', description: 'Draft the work order from the request once intake is available.' },
+        waiting: { cause: 'intake_not_started', detail: 'The request is saved and waits for intake.' },
+        nextAction: { actor: 'service', description: 'Start intake with the configured executor.' },
       };
-    default:
+    case 'draft':
+      return { waiting: null, nextAction: { actor: 'executor', description: 'Draft the work order from the request and project context.' } };
+    case 'waiting_for_person':
+      if (pending?.kind === 'answer_question') {
+        return {
+          waiting: row.waiting,
+          nextAction: { actor: 'person', description: `Answer the question: vigivela reply ${id} "<answer>" ${at}` },
+        };
+      }
+      if (pending?.kind === 'approve_revision') {
+        return {
+          waiting: row.waiting,
+          nextAction: { actor: 'person', description: `Review revision ${pending.revision}, then vigivela approve ${id} ${at} (or cancel).` },
+        };
+      }
+      if (pending?.kind === 'judge_criteria') {
+        return {
+          waiting: row.waiting,
+          nextAction: {
+            actor: 'person',
+            description: `Judge ${pending.criteria.join(', ')} on the tested artifacts: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}.`,
+          },
+        };
+      }
+      return { waiting: row.waiting, nextAction: { actor: 'person', description: 'Decide on the pending item.' } };
+    case 'queued':
+      return { waiting: null, nextAction: { actor: 'service', description: 'Claim the next step and start the executor.' } };
+    case 'running':
+      return { waiting: null, nextAction: { actor: 'executor', description: `Carry out step ${row.step ?? 'execute'}.` } };
+    case 'review':
+      return { waiting: null, nextAction: { actor: 'service', description: 'Check every criterion on the submitted artifacts.' } };
+    case 'waiting_for_executor':
       return {
-        waiting: null,
-        nextAction: { actor: 'service', description: `This version defines no next action for state ${state}.` },
+        waiting: row.waiting,
+        nextAction: { actor: 'person', description: `Restore the executor, then vigivela retry ${id} ${at} (or fail or cancel).` },
       };
+    case 'waiting_for_retry':
+    case 'blocked':
+      return {
+        waiting: row.waiting,
+        nextAction: { actor: 'person', description: `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.` },
+      };
+    case 'closed':
+      return { waiting: null, nextAction: { actor: 'person', description: `Read the closure report: vigivela report ${id}` } };
   }
 }
 
-function orderView(row: OrderRow): OrderView {
-  const { waiting, nextAction } = describeState(row.state);
+export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
+  const { waiting, nextAction } = describeState(ctx, row);
+  const pending = row.pendingDecision;
+  const question = pending?.kind === 'answer_question' ? getQuestion(ctx.db, pending.questionId) : undefined;
   return {
     orderId: row.orderId,
     revision: row.revision,
@@ -203,10 +262,24 @@ function orderView(row: OrderRow): OrderView {
     source: { kind: row.sourceKind, interface: row.sourceInterface, requester: row.requester },
     originalRequest: row.originalRequest,
     waiting,
-    pendingQuestion: null,
+    pendingQuestion: question ? { questionId: question.questionId, text: question.text, expectedDecision: question.expectedDecision } : null,
+    pendingDecision: pending,
+    outcome: row.outcome,
     nextAction,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  };
+}
+
+export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
+  const revision = getRevision(ctx.db, row.orderId, row.revision);
+  const grant = latestAuthorization(ctx.db, row.orderId, row.revision) ?? null;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: row.projectId,
+    ...orderView(ctx, row),
+    workOrder: revision ? { ...revision.workOrder, authorization: grant } : null,
+    latestReview: listReviews(ctx.db, row.orderId, row.revision).at(-1) ?? null,
   };
 }
 
@@ -215,7 +288,7 @@ export function handleList(ctx: ServiceContext, params: ListParams): OrderList {
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,
-    orders: listOrders(ctx.db, project.projectId).map(orderView),
+    orders: listOrders(ctx.db, project.projectId).map((row) => orderView(ctx, row)),
   };
 }
 
@@ -227,5 +300,99 @@ export function handleStatus(ctx: ServiceContext, params: StatusParams): OrderSt
       projectId: project.projectId,
     });
   }
-  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, ...orderView(row) };
+  return statusOf(ctx, row);
+}
+
+function requireOrder(ctx: ServiceContext, cwd: string, orderId: string): OrderRow {
+  const project = requireProject(ctx.db, cwd);
+  const row = getOrder(ctx.db, project.projectId, orderId);
+  if (!row) throw new VigivelaError('order_not_found', `No order ${orderId} in this project.`, { projectId: project.projectId });
+  return row;
+}
+
+// What still stands between an open order and its closure.
+function remainingFor(ctx: ServiceContext, row: OrderRow): string[] {
+  const remaining: string[] = [];
+  if (row.waiting) remaining.push(`${row.waiting.cause}: ${row.waiting.detail}`);
+  const revision = getRevision(ctx.db, row.orderId, row.revision);
+  if (!revision) {
+    remaining.push('Intake has not produced a work order yet.');
+    return remaining;
+  }
+  if (revision.status !== 'approved') remaining.push(`Revision ${row.revision} of the work order is not approved yet.`);
+  const latest = listReviews(ctx.db, row.orderId, row.revision).at(-1);
+  for (const criterion of revision.workOrder.criteria) {
+    const result = latest?.criteria.find((c) => c.criterionId === criterion.id)?.result;
+    if (result !== 'pass') remaining.push(`Criterion ${criterion.id} (${criterion.expected}): ${result ?? 'not checked yet'}.`);
+  }
+  return remaining;
+}
+
+export function handleReport(ctx: ServiceContext, params: StatusParams): ReportView {
+  const row = requireOrder(ctx, params.cwd, params.orderId);
+  const report = getReport(ctx.db, row.orderId) ?? null;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: row.projectId,
+    orderId: row.orderId,
+    revision: row.revision,
+    stateVersion: row.stateVersion,
+    state: row.state,
+    report,
+    remaining: report ? [] : remainingFor(ctx, row),
+    nextAction: describeState(ctx, row).nextAction,
+    observations: listObservations(ctx.db, row.orderId),
+  };
+}
+
+// Evidence found later: a defect a passing review missed, a result a failing
+// review wrongly rejected, or a measurement for a requested impact study. It
+// is stored next to the report, which itself never changes.
+export function handleObserve(ctx: ServiceContext, params: ObserveParams): Observation {
+  const { db } = ctx;
+  const project = requireProject(db, params.cwd);
+  const paramsDigest = digest(['order.observe', params.orderId, params.kind, params.reviewId, params.criterionId, params.value, params.note]);
+  return transaction(db, () => {
+    const prior = findRequest(db, project.projectId, params.requestId);
+    if (prior) {
+      if (prior.operation !== 'order.observe' || prior.paramsDigest !== paramsDigest) {
+        throw new VigivelaError('request_id_conflict', `Request ID ${params.requestId} was already used for a different request in this project.`, {
+          requestId: params.requestId,
+        });
+      }
+      return JSON.parse(prior.response) as Observation;
+    }
+    const row = requireOrder(ctx, params.cwd, params.orderId);
+    const invalid = (message: string): VigivelaError => new VigivelaError('invalid_request', message);
+    if (params.kind === 'impact_measurement') {
+      const study = getRevision(db, row.orderId, row.revision)?.workOrder.impactStudy;
+      if (!study) throw invalid(`Order ${row.orderId} has no impact study to measure.`);
+      if (row.state !== 'closed') throw invalid('Impact is measured after delivery; the order is still open.');
+      if (params.value === null) throw invalid('An impact measurement needs a value.');
+    } else {
+      if (params.reviewId === null || params.criterionId === null) throw invalid('A missed defect or false rejection names a review and a criterion.');
+      const review = listReviews(db, row.orderId).find((r) => r.reviewId === params.reviewId);
+      const result = review?.criteria.find((c) => c.criterionId === params.criterionId)?.result;
+      if (!review || !result) throw invalid(`Review ${params.reviewId} of order ${row.orderId} has no criterion ${params.criterionId}.`);
+      const expected = params.kind === 'missed_defect' ? 'pass' : 'fail';
+      if (result !== expected) {
+        throw invalid(`A ${params.kind.replace('_', ' ')} applies to a criterion that was judged ${expected}; ${params.criterionId} was ${result}.`);
+      }
+    }
+    const now = ctx.now();
+    const observation: Observation = {
+      observationId: newId('obs'),
+      orderId: row.orderId,
+      kind: params.kind,
+      reviewId: params.reviewId,
+      criterionId: params.criterionId,
+      value: params.value,
+      note: params.note,
+      actor: `person:${params.requester ?? 'unknown'}`,
+      observedAt: now,
+    };
+    insertObservation(db, observation);
+    recordRequest(db, project.projectId, params.requestId, 'order.observe', paramsDigest, JSON.stringify(observation), now);
+    return observation;
+  });
 }

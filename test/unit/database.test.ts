@@ -26,7 +26,28 @@ test('a new database is migrated to the latest version, and reopening changes no
   const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
   assert.deepEqual(
     tables.map((r) => r.name),
-    ['client_requests', 'orders', 'project_sources', 'projects'],
+    [
+      'artifacts',
+      'attempts',
+      'authorizations',
+      'claims',
+      'client_requests',
+      'criterion_results',
+      'lg_checkpoints',
+      'lg_writes',
+      'observations',
+      'operation_intents',
+      'order_events',
+      'order_revisions',
+      'orders',
+      'project_sources',
+      'projects',
+      'questions',
+      'reports',
+      'reviews',
+      'sqlite_sequence',
+      'usage_records',
+    ],
   );
   db.close();
   const again = openDatabase(path);

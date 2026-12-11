@@ -1,0 +1,333 @@
+// Storage for the order engine: events, questions, revisions, executor
+// attempts and usage. Callers run these inside a transaction when several
+// writes must land together.
+import type {
+  ContextVersion,
+  OrderState,
+  Question,
+  UsageEntry,
+  WorkOrder,
+} from '../core/contracts.ts';
+import type { ExecutorPurpose, ExecutorResponse } from '../executor/adapter.ts';
+import type { Database } from './database.ts';
+
+// --- Events ---------------------------------------------------------------------
+
+export interface OrderEvent {
+  eventId: number;
+  orderId: string;
+  revision: number;
+  stateVersion: number;
+  fromState: OrderState;
+  toState: OrderState;
+  kind: string;
+  actor: string;
+  reason: string | null;
+  payload: unknown;
+  createdAt: string;
+}
+
+export function insertEvent(db: Database, event: Omit<OrderEvent, 'eventId'>): void {
+  db.query(
+    `INSERT INTO order_events (order_id, revision, state_version, from_state, to_state, kind, actor, reason, payload, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    event.orderId,
+    event.revision,
+    event.stateVersion,
+    event.fromState,
+    event.toState,
+    event.kind,
+    event.actor,
+    event.reason,
+    event.payload === undefined || event.payload === null ? null : JSON.stringify(event.payload),
+    event.createdAt,
+  );
+}
+
+export function listEvents(db: Database, orderId: string): OrderEvent[] {
+  return db
+    .query<
+      {
+        event_id: number;
+        order_id: string;
+        revision: number;
+        state_version: number;
+        from_state: string;
+        to_state: string;
+        kind: string;
+        actor: string;
+        reason: string | null;
+        payload: string | null;
+        created_at: string;
+      },
+      [string]
+    >('SELECT * FROM order_events WHERE order_id = ? ORDER BY event_id')
+    .all(orderId)
+    .map((r) => ({
+      eventId: r.event_id,
+      orderId: r.order_id,
+      revision: r.revision,
+      stateVersion: r.state_version,
+      fromState: r.from_state as OrderState,
+      toState: r.to_state as OrderState,
+      kind: r.kind,
+      actor: r.actor,
+      reason: r.reason,
+      payload: r.payload ? JSON.parse(r.payload) : null,
+      createdAt: r.created_at,
+    }));
+}
+
+// --- Questions ------------------------------------------------------------------
+
+interface RawQuestion {
+  question_id: string;
+  text: string;
+  evidence: string;
+  expected_decision: string;
+  asked_at: string;
+  answer: string | null;
+  answered_at: string | null;
+}
+
+function toQuestion(r: RawQuestion): Question {
+  return {
+    questionId: r.question_id,
+    text: r.text,
+    evidence: JSON.parse(r.evidence) as string[],
+    expectedDecision: r.expected_decision,
+    askedAt: r.asked_at,
+    answer: r.answer,
+    answeredAt: r.answered_at,
+  };
+}
+
+export function insertQuestion(
+  db: Database,
+  q: {
+    questionId: string;
+    orderId: string;
+    revision: number;
+    attemptId: string;
+    text: string;
+    evidence: string[];
+    expectedDecision: string;
+    returnStep: 'intake' | 'execute';
+    askedAt: string;
+  },
+): void {
+  db.query(
+    `INSERT INTO questions (question_id, order_id, revision, attempt_id, text, evidence, expected_decision, return_step, asked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(q.questionId, q.orderId, q.revision, q.attemptId, q.text, JSON.stringify(q.evidence), q.expectedDecision, q.returnStep, q.askedAt);
+}
+
+export function questionReturnStep(db: Database, questionId: string): 'intake' | 'execute' {
+  const row = db.query<{ return_step: string }, [string]>('SELECT return_step FROM questions WHERE question_id = ?').get(questionId);
+  return row?.return_step === 'execute' ? 'execute' : 'intake';
+}
+
+export function getQuestion(db: Database, questionId: string): Question | undefined {
+  const row = db.query<RawQuestion, [string]>('SELECT * FROM questions WHERE question_id = ?').get(questionId);
+  return row ? toQuestion(row) : undefined;
+}
+
+export function listQuestions(db: Database, orderId: string, revision: number): Question[] {
+  return db
+    .query<RawQuestion, [string, number]>('SELECT * FROM questions WHERE order_id = ? AND revision = ? ORDER BY asked_at, rowid')
+    .all(orderId, revision)
+    .map(toQuestion);
+}
+
+export function answerQuestion(db: Database, questionId: string, answer: string, actor: string, now: string): void {
+  db.query('UPDATE questions SET answer = ?, answered_by = ?, answered_at = ? WHERE question_id = ? AND answer IS NULL').run(
+    answer,
+    actor,
+    now,
+    questionId,
+  );
+}
+
+// --- Revisions ------------------------------------------------------------------
+
+export type RevisionStatus = 'draft' | 'approved' | 'superseded';
+
+export interface RevisionRow {
+  orderId: string;
+  revision: number;
+  status: RevisionStatus;
+  workOrder: WorkOrder;
+  createdAt: string;
+  approvedAt: string | null;
+}
+
+export function getRevision(db: Database, orderId: string, revision: number): RevisionRow | undefined {
+  const row = db
+    .query<
+      { order_id: string; revision: number; status: string; work_order: string; created_at: string; approved_at: string | null },
+      [string, number]
+    >('SELECT * FROM order_revisions WHERE order_id = ? AND revision = ?')
+    .get(orderId, revision);
+  if (!row) return undefined;
+  return {
+    orderId: row.order_id,
+    revision: row.revision,
+    status: row.status as RevisionStatus,
+    workOrder: JSON.parse(row.work_order) as WorkOrder,
+    createdAt: row.created_at,
+    approvedAt: row.approved_at,
+  };
+}
+
+// Save the draft for a revision. An approved revision is immutable (a trigger
+// in migration 2 enforces it), so this only ever replaces a draft.
+export function saveDraft(db: Database, orderId: string, revision: number, workOrder: WorkOrder, now: string): void {
+  db.query(
+    `INSERT INTO order_revisions (order_id, revision, status, work_order, created_at)
+     VALUES (?, ?, 'draft', ?, ?)
+     ON CONFLICT (order_id, revision) DO UPDATE SET work_order = excluded.work_order`,
+  ).run(orderId, revision, JSON.stringify(workOrder), now);
+}
+
+export function approveRevision(db: Database, orderId: string, revision: number, now: string): void {
+  db.query("UPDATE order_revisions SET status = 'approved', approved_at = ? WHERE order_id = ? AND revision = ? AND status = 'draft'").run(
+    now,
+    orderId,
+    revision,
+  );
+}
+
+// --- Attempts -------------------------------------------------------------------
+
+export interface AttemptRow {
+  attemptId: string;
+  orderId: string;
+  revision: number;
+  purpose: ExecutorPurpose;
+  number: number;
+  claimId: string | null;
+  executor: string;
+  executorVersion: string;
+  contextVersions: ContextVersion[];
+  startedAt: string;
+  endedAt: string | null;
+  outcome: string | null;
+  response: ExecutorResponse | null;
+  appliedAt: string | null;
+}
+
+interface RawAttempt {
+  attempt_id: string;
+  order_id: string;
+  revision: number;
+  purpose: string;
+  number: number;
+  claim_id: string | null;
+  executor: string;
+  executor_version: string;
+  context_versions: string;
+  started_at: string;
+  ended_at: string | null;
+  outcome: string | null;
+  response: string | null;
+  applied_at: string | null;
+}
+
+function toAttempt(r: RawAttempt): AttemptRow {
+  return {
+    attemptId: r.attempt_id,
+    orderId: r.order_id,
+    revision: r.revision,
+    purpose: r.purpose as ExecutorPurpose,
+    number: r.number,
+    claimId: r.claim_id,
+    executor: r.executor,
+    executorVersion: r.executor_version,
+    contextVersions: JSON.parse(r.context_versions) as ContextVersion[],
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    outcome: r.outcome,
+    response: r.response ? (JSON.parse(r.response) as ExecutorResponse) : null,
+    appliedAt: r.applied_at,
+  };
+}
+
+export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt'>): void {
+  db.query(
+    `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, claim_id, executor, executor_version,
+       context_versions, started_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    a.attemptId,
+    a.orderId,
+    a.revision,
+    a.purpose,
+    a.number,
+    a.claimId,
+    a.executor,
+    a.executorVersion,
+    JSON.stringify(a.contextVersions),
+    a.startedAt,
+  );
+}
+
+export function getAttempt(db: Database, attemptId: string): AttemptRow | undefined {
+  const row = db.query<RawAttempt, [string]>('SELECT * FROM attempts WHERE attempt_id = ?').get(attemptId);
+  return row ? toAttempt(row) : undefined;
+}
+
+export function listAttempts(db: Database, orderId: string, revision: number, purpose?: ExecutorPurpose): AttemptRow[] {
+  const rows = purpose
+    ? db
+        .query<RawAttempt, [string, number, string]>(
+          'SELECT * FROM attempts WHERE order_id = ? AND revision = ? AND purpose = ? ORDER BY number',
+        )
+        .all(orderId, revision, purpose)
+    : db.query<RawAttempt, [string, number]>('SELECT * FROM attempts WHERE order_id = ? AND revision = ? ORDER BY started_at, rowid').all(orderId, revision);
+  return rows.map(toAttempt);
+}
+
+export function finishAttempt(db: Database, attemptId: string, outcome: string, response: ExecutorResponse | null, now: string): void {
+  db.query('UPDATE attempts SET ended_at = ?, outcome = ?, response = ? WHERE attempt_id = ? AND ended_at IS NULL').run(
+    now,
+    outcome,
+    response ? JSON.stringify(response) : null,
+    attemptId,
+  );
+}
+
+export function markAttemptApplied(db: Database, attemptId: string, now: string): void {
+  db.query('UPDATE attempts SET applied_at = ? WHERE attempt_id = ?').run(now, attemptId);
+}
+
+// --- Usage ----------------------------------------------------------------------
+
+// A repeated callId is ignored, so a duplicate callback adds nothing.
+export function recordUsage(db: Database, orderId: string, attemptId: string | null, entry: UsageEntry, now: string): boolean {
+  const result = db
+    .query(
+      `INSERT OR IGNORE INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens,
+         total_tokens, recorded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(orderId, entry.callId, attemptId, entry.phase, entry.source, entry.inputTokens, entry.outputTokens, entry.totalTokens, now);
+  return result.changes === 1;
+}
+
+export function listUsage(db: Database, orderId: string): UsageEntry[] {
+  return db
+    .query<
+      { call_id: string; phase: string; source: string; input_tokens: number | null; output_tokens: number | null; total_tokens: number | null },
+      [string]
+    >('SELECT call_id, phase, source, input_tokens, output_tokens, total_tokens FROM usage_records WHERE order_id = ? ORDER BY rowid')
+    .all(orderId)
+    .map((r) => ({
+      callId: r.call_id,
+      phase: r.phase as UsageEntry['phase'],
+      source: r.source,
+      inputTokens: r.input_tokens,
+      outputTokens: r.output_tokens,
+      totalTokens: r.total_tokens,
+    }));
+}

@@ -1,0 +1,284 @@
+// Person decisions on an order: reply, approve, return, cancel, retry, fail,
+// and (service only) revoke. Every interface calls the same handler. In one
+// transaction it replays a repeated request ID, refuses a decision made on an
+// older state version (with the latest state attached), checks that the order
+// is waiting for this decision, applies it and records the response.
+import {
+  SCHEMA_VERSION,
+  type Authorization,
+  type DecisionCommand,
+  type DecisionResult,
+} from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { newId } from '../core/ids.ts';
+import type { DecisionMethod, DecisionParams } from '../core/protocol.ts';
+import { blockOrder, remainingLimits } from '../engine/claims.ts';
+import { closeOrder } from '../engine/report.ts';
+import { transition } from '../engine/transitions.ts';
+import { transaction } from '../store/database.ts';
+import { answerQuestion, approveRevision, getRevision, questionReturnStep } from '../store/engine.ts';
+import {
+  activeAuthorization,
+  endActiveClaim,
+  insertAuthorization,
+  judgeCriterion,
+  listReviews,
+  revokeAuthorization,
+} from '../store/execution.ts';
+import { getOrder, type OrderRow } from '../store/orders.ts';
+import { findRequest, recordRequest } from '../store/requests.ts';
+import { digest, requireProject, statusOf, type ServiceContext } from './handlers.ts';
+
+type Decide = (ctx: ServiceContext, row: OrderRow, params: DecisionParams, actor: string, now: string) => OrderRow;
+
+const COMMAND: Record<DecisionMethod, DecisionCommand | 'revoke'> = {
+  'order.reply': 'reply',
+  'order.approve': 'approve',
+  'order.return': 'return',
+  'order.cancel': 'cancel',
+  'order.retry': 'retry',
+  'order.fail': 'fail',
+  'order.revoke': 'revoke',
+};
+
+const OPEN_STATES = ['received', 'draft', 'waiting_for_person', 'queued', 'running', 'review', 'waiting_for_executor', 'waiting_for_retry', 'blocked'] as const;
+
+function notPending(row: OrderRow, command: string): VigivelaError {
+  const pending = row.pendingDecision;
+  return new VigivelaError(
+    'decision_not_pending',
+    pending
+      ? `Order ${row.orderId} is ${row.state} and waits for ${pending.kind} (${pending.commands.join(', ')}), not ${command}.`
+      : `Order ${row.orderId} is ${row.state} and waits for no decision; ${command} does not apply.`,
+    { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, pendingDecision: pending },
+  );
+}
+
+// The artifact versions a person judged, as one string for the criterion record.
+function testedVersions(refs: { path: string; digest: string }[]): string {
+  return refs.map((r) => `${r.path}@${r.digest}`).join(', ');
+}
+
+const DECISIONS: Record<DecisionMethod, Decide> = {
+  'order.reply': (ctx, row, params, actor, now) => {
+    const pending = row.pendingDecision;
+    if (pending?.kind !== 'answer_question') throw notPending(row, 'reply');
+    answerQuestion(ctx.db, pending.questionId, params.text ?? '', actor, now);
+    const step = questionReturnStep(ctx.db, pending.questionId);
+    return transition(
+      ctx.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: params.at,
+        from: ['waiting_for_person'],
+        to: step === 'execute' ? 'queued' : 'draft',
+        kind: 'clarification',
+        actor,
+        payload: { questionId: pending.questionId },
+        step,
+      },
+      now,
+    );
+  },
+
+  'order.approve': (ctx, row, params, actor, now) => {
+    const pending = row.pendingDecision;
+    if (pending?.kind === 'approve_revision') {
+      const revision = getRevision(ctx.db, row.orderId, row.revision);
+      if (!revision || revision.status !== 'draft') throw notPending(row, 'approve');
+      const executor = ctx.engine.executor;
+      if (!executor) throw new VigivelaError('not_authorized', 'No executor is configured, so nothing can be authorized to run this order.');
+      const missing = ctx.engine.missingForDispatch(revision.workOrder);
+      if (missing.length > 0 || !revision.workOrder.budget) {
+        throw new VigivelaError('not_authorized', `Revision ${row.revision} cannot be dispatched: it lacks ${missing.join(', ') || 'a budget'}.`);
+      }
+      const grant: Authorization = {
+        authorizationId: newId('auth'),
+        revision: row.revision,
+        actor,
+        policy: 'explicit_approval',
+        executor: executor.name,
+        grantedCapabilities: revision.workOrder.requiredCapabilities,
+        limits: revision.workOrder.budget,
+        grantedAt: now,
+        revokedAt: null,
+        revokeReason: null,
+      };
+      insertAuthorization(ctx.db, row.orderId, grant);
+      approveRevision(ctx.db, row.orderId, row.revision, now);
+      return transition(
+        ctx.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: params.at,
+          from: ['waiting_for_person'],
+          to: 'queued',
+          kind: 'approval',
+          actor,
+          payload: { approved: 'revision', revision: row.revision, authorizationId: grant.authorizationId, executor: grant.executor, limits: grant.limits },
+          step: 'execute',
+        },
+        now,
+      );
+    }
+    if (pending?.kind === 'judge_criteria') {
+      const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
+      if (!review) throw notPending(row, 'approve');
+      const tested = testedVersions(pending.testedVersions);
+      for (const id of pending.criteria) judgeCriterion(ctx.db, review.reviewId, id, 'pass', tested, actor, now);
+      const judged = listReviews(ctx.db, row.orderId, row.revision).at(-1);
+      if (!activeAuthorization(ctx.db, row.orderId, row.revision)) {
+        return blockOrder(
+          ctx.db,
+          row,
+          { kind: 'not_authorized', actor, reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'] },
+          now,
+        );
+      }
+      if (!judged || judged.passed !== judged.total) throw new Error(`Review ${review.reviewId} still has criteria that do not pass.`);
+      return closeOrder(
+        ctx.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: params.at,
+          from: ['waiting_for_person'],
+          outcome: 'succeeded',
+          kind: 'approval',
+          actor,
+          reason: `A person accepted ${pending.criteria.join(', ')} on ${tested}; all ${judged.total} criteria pass.`,
+          payload: { approved: 'criteria', reviewId: review.reviewId, criteria: pending.criteria },
+        },
+        now,
+      );
+    }
+    throw notPending(row, 'approve');
+  },
+
+  'order.return': (ctx, row, params, actor, now) => {
+    const pending = row.pendingDecision;
+    if (pending?.kind !== 'judge_criteria') throw notPending(row, 'return');
+    const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
+    if (!review) throw notPending(row, 'return');
+    for (const id of pending.criteria) judgeCriterion(ctx.db, review.reviewId, id, 'fail', testedVersions(pending.testedVersions), actor, now);
+    const reason = params.text ?? '';
+    const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
+    if (!grant) {
+      return blockOrder(ctx.db, row, { kind: 'not_authorized', actor, reason: `${reason} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+    }
+    const limits = remainingLimits(ctx.db, row.orderId, row.revision, grant);
+    if (limits.exhausted) {
+      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+    }
+    return transition(
+      ctx.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: params.at,
+        from: ['waiting_for_person'],
+        to: 'queued',
+        kind: 'correction',
+        actor,
+        reason,
+        payload: { reviewId: review.reviewId, failed: pending.criteria },
+        step: 'execute',
+      },
+      now,
+    );
+  },
+
+  'order.cancel': (ctx, row, params, actor, now) =>
+    closeOrder(
+      ctx.db,
+      { orderId: row.orderId, expectedVersion: params.at, from: OPEN_STATES, outcome: 'cancelled', kind: 'cancelled', actor, reason: params.text ?? '' },
+      now,
+    ),
+
+  'order.retry': (ctx, row, params, actor, now) => {
+    if (!row.pendingDecision?.commands.includes('retry')) throw notPending(row, 'retry');
+    const to = row.step === 'intake' ? 'draft' : row.step === 'review' ? 'review' : 'queued';
+    return transition(
+      ctx.db,
+      { orderId: row.orderId, expectedVersion: params.at, from: [row.state], to, kind: 'retry', actor, reason: row.waiting?.detail ?? null, step: row.step },
+      now,
+    );
+  },
+
+  'order.fail': (ctx, row, params, actor, now) => {
+    if (!row.pendingDecision?.commands.includes('fail')) throw notPending(row, 'fail');
+    return closeOrder(
+      ctx.db,
+      { orderId: row.orderId, expectedVersion: params.at, from: [row.state], outcome: 'failed', kind: 'failed', actor, reason: params.text ?? '' },
+      now,
+    );
+  },
+
+  'order.revoke': (ctx, row, params, actor, now) => {
+    if (row.state === 'closed') throw notPending(row, 'revoke');
+    const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
+    if (!grant) throw new VigivelaError('decision_not_pending', `Order ${row.orderId} has no grant in force to revoke.`, { orderId: row.orderId, state: row.state });
+    revokeAuthorization(ctx.db, grant.authorizationId, params.text ?? '', now);
+    endActiveClaim(ctx.db, row.orderId, 'revoked', now);
+    return blockOrder(
+      ctx.db,
+      row,
+      {
+        kind: 'authorization_revoked',
+        actor,
+        reason: `The grant for revision ${row.revision} was revoked: ${params.text ?? ''}`,
+        step: 'execute',
+        commands: ['fail', 'cancel'],
+        payload: { authorizationId: grant.authorizationId },
+      },
+      now,
+    );
+  },
+};
+
+export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams): DecisionResult {
+  const { db } = ctx;
+  const project = requireProject(db, params.cwd);
+  const paramsDigest = digest([method, params.orderId, params.at, params.text]);
+  const result = transaction(db, () => {
+    const prior = findRequest(db, project.projectId, params.requestId);
+    if (prior) {
+      if (prior.operation !== method || prior.paramsDigest !== paramsDigest) {
+        throw new VigivelaError(
+          'request_id_conflict',
+          `Request ID ${params.requestId} was already used for a different request in this project.`,
+          { requestId: params.requestId },
+        );
+      }
+      return JSON.parse(prior.response) as DecisionResult;
+    }
+    const row = getOrder(db, project.projectId, params.orderId);
+    if (!row) {
+      throw new VigivelaError('order_not_found', `No order ${params.orderId} in this project.`, { projectId: project.projectId });
+    }
+    if (row.stateVersion !== params.at) {
+      throw new VigivelaError(
+        'stale_state',
+        `Order ${row.orderId} has moved on: you decided on state version ${params.at}, it is now ${row.stateVersion} (${row.state}). Review the current state and decide again.`,
+        { latest: statusOf(ctx, row) },
+      );
+    }
+    if (row.state === 'closed') throw notPending(row, COMMAND[method]);
+    const now = ctx.now();
+    const actor = `person:${params.requester ?? 'unknown'}`;
+    const written = DECISIONS[method](ctx, row, params, actor, now);
+    const response: DecisionResult = {
+      schemaVersion: SCHEMA_VERSION,
+      projectId: written.projectId,
+      orderId: written.orderId,
+      revision: written.revision,
+      stateVersion: written.stateVersion,
+      state: written.state,
+    };
+    recordRequest(db, project.projectId, params.requestId, method, paramsDigest, JSON.stringify(response), now);
+    return response;
+  });
+  // A cancelled or revoked run stops writing: its claim is already ended.
+  if (method === 'order.cancel' || method === 'order.revoke') ctx.engine.abortOrder(result.orderId);
+  ctx.engine.kick(result.orderId);
+  return result;
+}
+

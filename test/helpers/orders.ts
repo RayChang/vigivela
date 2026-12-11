@@ -1,0 +1,110 @@
+// Helpers for the phase 2 drills: a project driven by the scripted test
+// executor through the real CLI and service.
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DecisionResult, OrderStatus, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
+import { makeProject, makeSandbox, runCli, startService, useScript, waitFor, type CliResult, type Sandbox, type ServiceHandle } from './harness.ts';
+
+export interface Drill {
+  sb: Sandbox;
+  project: string;
+  service: ServiceHandle;
+}
+
+// A work order proposal for the scripted executor. Criteria default to one
+// file_exists check on the first deliverable.
+export function proposal(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    goal: 'Write the requested file.',
+    scope: null,
+    constraints: [],
+    deliverables: [{ path: 'result.txt', description: 'The result.' }],
+    criteria: [{ id: 'A', expected: 'result.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'result.txt' } }],
+    requiredCapabilities: ['workspace.write'],
+    budget: { maxTokens: null, maxAttempts: 3 },
+    stopConditions: [],
+    impactStudy: null,
+    ...overrides,
+  };
+}
+
+export function script(scenarios: unknown[]): Record<string, unknown> {
+  return { name: 'scripted', version: '1', capabilities: ['workspace.write'], scenarios };
+}
+
+// A registered project with the given files, and a running service using the script.
+export async function setup(executorScript: unknown, files: Record<string, string> = {}, name = 'project'): Promise<Drill> {
+  const sb = await makeSandbox();
+  await useScript(sb, executorScript);
+  const project = await makeProject(sb, name);
+  for (const [path, content] of Object.entries(files)) await writeFile(join(project, path), content);
+  const service = await startService(sb);
+  const init = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.equal(init.code, 0, init.stdout + init.stderr);
+  return { sb, project, service };
+}
+
+export async function submit(d: Pick<Drill, 'sb' | 'project'>, request: string): Promise<string> {
+  const result = await runCli(d.sb, d.project, ['submit', request, '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  return result.json<SubmissionResult>().orderId;
+}
+
+export async function status(d: Pick<Drill, 'sb' | 'project'>, orderId: string): Promise<OrderStatus> {
+  const result = await runCli(d.sb, d.project, ['status', orderId, '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  return result.json<OrderStatus>();
+}
+
+export async function report(d: Pick<Drill, 'sb' | 'project'>, orderId: string): Promise<ReportView> {
+  const result = await runCli(d.sb, d.project, ['report', orderId, '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  return result.json<ReportView>();
+}
+
+// Poll status until check accepts it.
+export function until(d: Pick<Drill, 'sb' | 'project'>, orderId: string, what: string, check: (s: OrderStatus) => boolean): Promise<OrderStatus> {
+  return waitFor(what, async () => {
+    const s = await status(d, orderId);
+    return check(s) ? s : undefined;
+  });
+}
+
+export const pendingKind = (kind: string) => (s: OrderStatus): boolean => s.pendingDecision?.kind === kind;
+export const inState = (state: string) => (s: OrderStatus): boolean => s.state === state;
+
+// A decision through the CLI at the given state version.
+export function decide(
+  d: Pick<Drill, 'sb' | 'project'>,
+  command: 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail',
+  orderId: string,
+  at: number,
+  text?: string,
+  extra: string[] = [],
+): Promise<CliResult> {
+  return runCli(d.sb, d.project, [command, orderId, ...(text === undefined ? [] : [text]), '--at', String(at), '--json', ...extra]);
+}
+
+export async function decideOk(
+  d: Pick<Drill, 'sb' | 'project'>,
+  command: 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail',
+  orderId: string,
+  at: number,
+  text?: string,
+): Promise<DecisionResult> {
+  const result = await decide(d, command, orderId, at, text);
+  assert.equal(result.code, 0, `${command} failed: ${result.stdout}${result.stderr}`);
+  return result.json<DecisionResult>();
+}
+
+// Call a service method that has no CLI command (order.revoke, order.observe).
+export async function serviceRpc<T>(sb: Sandbox, method: string, params: unknown): Promise<{ status: number; body: T }> {
+  const res = await fetch(`http://localhost/rpc/${method}`, {
+    unix: join(sb.env.VIGIVELA_RUNTIME_DIR ?? '', 'vigivela.sock'),
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  return { status: res.status, body: (await res.json()) as T };
+}
