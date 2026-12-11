@@ -1,6 +1,6 @@
 ---
 title: Order engine, claims and independent acceptance
-summary: Phase 2 design. SQLite state is official and LangGraph only coordinates; claims are checked and fenced; the service checks the artifacts itself; closure writes one report.
+summary: Phase 2 design. SQLite state is official and LangGraph only coordinates; claims are checked and fenced; a proposed change opens a new revision; executor processes are recorded and stopped; the service checks the artifacts itself; closure writes one report.
 category: decisions
 tags: [decisions, engine, recovery, acceptance]
 status: developing
@@ -50,13 +50,21 @@ Tool criteria (`file_exists`, `sha256`, `text_contains`, `text_absent`) read the
 
 When a tool criterion fails and attempts remain, the service reviewer returns the work automatically. The return counts as a correction, and the next claim counts as rework. Returned work goes back through `queued`, so the claim check runs again before the rework starts. **Why:** first-delivery completeness, corrections and rework are comparable across orders only if they are measured, not reported.
 
+## A proposed change opens a new revision
+
+The adapter keeps the spec's four response kinds. During execution, a `result` whose proposal differs from the agreement in force is a proposed change. The service releases the claim, saves the proposal as the next revision's draft and waits for a person, who can approve, return or cancel. Approve grants the new revision on its own authorization, marks the old one superseded and switches the revision in one transition. The engine then starts a new graph thread for it, and the old thread ends at its next routing. Return keeps the revision in force, and its reason reaches the executor. Attempt limits count across revisions. The report's first delivery belongs to the final revision; earlier revisions and their reviews stay in the report. **Why:** the user decided D2.1–D2.6 this way. Only the executor proposes changes for now, because the spec has no command for a person to change an approved order.
+
+## Executor processes are recorded and stopped
+
+Adapters start processes only through the service's `spawn` tool. The service starts each one without a shell, as the leader of its own process group. It records the PID and the kernel's start time on the attempt before returning. When the call is stopped, by cancellation, revocation or service stop, the service stops the whole group: SIGTERM, then SIGKILL after 2 s. However a call ends, it returns only after its whole group is gone, including processes the executor left behind, so no later step starts beside them and a clean stop leaves nothing running. On start, before the socket accepts requests, it stops every recorded process not seen to end. While the group leader runs, it must still have the recorded start time. Once the leader has exited, the remaining members of its group are stopped, because the kernel does not reuse a PID while its group has members. **Why:** a child process outlives a killed service, and the spec requires terminating the child on cancellation. Checking the start time means a reused PID is never signalled. This is option A of D4. It cannot stop writes that the old process makes while the service is down. A separate workspace per claim or an OS sandbox (options B and C) is a phase 3 choice.
+
 ## Closure, usage and observations
 
 Closure and its delivery report are written in one transaction. The report table's primary key allows one report per order. Usage is counted once per call ID. If any call has no count, the total is `null`, and the known part and its breakdown stay visible. Later evidence is stored as observations linked to the order: a missed defect on a passed criterion, a false rejection on a failed one, or an impact measurement after closure. The report itself never changes.
 
-## Defaults pending a decision
+## Decided defaults (user, 2026-12-11)
 
-The spec's CLI table has no command for revoking a grant or recording observations. For now, both are service methods only. `waiting_for_retry` resumes on a person's `retry`. The deterministic test executor is chosen with `VIGIVELA_TEST_EXECUTOR`. A crash fault point exists only alongside it.
+The spec's CLI table has no command for revoking a grant or recording observations, so both stay service methods (D5). `waiting_for_retry` and `waiting_for_executor` resume on a person's `retry` (D7). The deterministic test executor is chosen with `VIGIVELA_TEST_EXECUTOR`. Its test switches (`VIGIVELA_TEST_FAULT`: a crash point and a second racing worker) work only alongside it (D3). Returned work goes `review → queued → running`, so every attempt passes the claim check; the spec text is to be amended by its owner (D6).
 
 ## See also
 

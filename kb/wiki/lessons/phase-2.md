@@ -43,6 +43,36 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** Mutation M9 (revert only the report change) left the suite green.
 - **Tripwire.** Mutate each changed branch of a fix separately. Each mutation must turn a test red.
 
+## A new pending decision was tested on two of its commands
+
+- **Failure mode.** The `approve_change` decision offers `approve`, `return` and `cancel`, and `return` can also block on a used-up limit. The first tests covered approve and return only.
+- **Signal.** The independent verifier listed cancel while a change is pending and return with the limit used up as branches no test would catch.
+- **Tripwire.** For each pending decision kind, write one test per command in its `commands` list and per refusal branch of its handler. Then mutate each one.
+
+## A truncated mutation report hid three results
+
+- **Failure mode.** The mutation run printed one JSON list for 13 mutations through `tail -75`. The first three results were cut off, and the summary started mid-list.
+- **Signal.** The output began with the end of a result entry instead of `[`.
+- **Tripwire.** Write the mutation report to a file and read all of it, or print one line per mutation. Check that the number of results equals the number of mutations.
+
+## Startup cleanup ran after the socket opened
+
+- **Failure mode.** The service stopped leftover executor processes in `recover()`, after the socket already accepted requests. A decision arriving in that window could start a step beside the old process.
+- **Signal.** The independent verifier read the startup order in `src/service/server.ts`.
+- **Tripwire.** Work that must finish before requests are served runs before `Bun.serve`. The restart drill asserts that the leftover is gone as soon as the service reports ready, using a process that ignores SIGTERM so that stopping takes time (mutation M32).
+
+## A test executor did the service's job
+
+- **Failure mode.** The scripted executor waited for its own process to exit after an abort. That hid a missing wait in the service's clean stop, and the mutation that removed the wait survived.
+- **Signal.** Mutation M34 stayed green.
+- **Tripwire.** A test double behaves like the least helpful real counterpart: the scripted executor returns as soon as it is stopped. Each guarantee the service makes needs a mutation that removes it and turns a test red.
+
+## A leftover-process check could never match
+
+- **Failure mode.** The check after the process tests was `pgrep -af 'release \] \|grandchild'`. `pgrep` uses extended regular expressions, where `\|` is a literal bar, so the check found nothing even when a test process was left running. Its "none" was reported as evidence three times.
+- **Signal.** A positive control: a known test-like process was running, and the check still listed nothing.
+- **Tripwire.** Before a negative check counts as evidence, run it once against a known positive and see it fire. For processes, use `ps -eo pid,args | awk '/pattern-a|pattern-b/'`.
+
 ## `erasableSyntaxOnly` refuses constructor parameter properties
 
 - **Failure mode.** `constructor(private readonly db: Database)` fails with TS1294 under the project's tsconfig.
