@@ -63,12 +63,13 @@ function testedVersions(refs: { path: string; digest: string }[]): string {
 
 // A person accepts what a review read. When one of those files has changed
 // since, the acceptance is refused before anything is recorded: the order keeps
-// waiting, and the person can restore the reviewed version, return the work or cancel.
+// waiting, and the person can restore the reviewed version, have the files
+// reviewed again as they are now (retry), return the work or cancel.
 function artifactsChanged(ctx: ServiceContext, row: OrderRow, sequence: number, changed: ChangedFile[]): VigivelaError {
   const files = changed.map((c) => `${c.path} (reviewed ${c.reviewed}, ${c.found ? `now ${c.found}` : 'is missing now'})`).join('; ');
   return new VigivelaError(
     'artifacts_changed',
-    `Order ${row.orderId} cannot be accepted: files changed after review ${sequence}: ${files}. Restore the reviewed version and approve again, or send the work back: vigivela return ${row.orderId} "<reason>" --at ${row.stateVersion}.`,
+    `Order ${row.orderId} cannot be accepted: files changed after review ${sequence}: ${files}. Restore the reviewed version and approve again; have the files reviewed as they are now: vigivela retry ${row.orderId} --at ${row.stateVersion}; or send the work back: vigivela return ${row.orderId} "<reason>" --at ${row.stateVersion}.`,
     { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, changed, latest: statusOf(ctx, row) },
   );
 }
@@ -281,6 +282,9 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       now,
     ),
 
+  // Resume from the recorded step. At the review step this reviews the
+  // submitted candidate again, on the files as they are now: after a block the
+  // person resolved, or while a judgment is pending.
   'order.retry': (ctx, row, params, actor, now) => {
     if (!row.pendingDecision?.commands.includes('retry')) throw notPending(row, 'retry');
     const to = row.step === 'intake' ? 'draft' : row.step === 'review' ? 'review' : 'queued';

@@ -310,8 +310,9 @@ export function judgeCriterion(
 
 export function listReviews(db: Database, orderId: string, revision?: number): Review[] {
   const reviews = db
-    .query<{ review_id: string; revision: number; sequence: number; artifacts: string; created_at: string }, [string]>(
-      'SELECT review_id, revision, sequence, artifacts, created_at FROM reviews WHERE order_id = ? ORDER BY revision, sequence',
+    .query<{ review_id: string; revision: number; sequence: number; artifacts: string; created_at: string; candidate: number }, [string]>(
+      `SELECT r.review_id, r.revision, r.sequence, r.artifacts, r.created_at, a.number AS candidate
+       FROM reviews r JOIN attempts a ON a.attempt_id = r.attempt_id WHERE r.order_id = ? ORDER BY r.revision, r.sequence`,
     )
     .all(orderId)
     .filter((r) => revision === undefined || r.revision === revision);
@@ -332,6 +333,7 @@ export function listReviews(db: Database, orderId: string, revision?: number): R
       reviewId: r.review_id,
       revision: r.revision,
       attempt: r.sequence,
+      candidate: r.candidate,
       artifacts: JSON.parse(r.artifacts) as ArtifactRef[],
       criteria,
       passed: criteria.filter((c) => c.result === 'pass').length,
@@ -354,10 +356,22 @@ export function insertReport(db: Database, report: DeliveryReport): void {
   );
 }
 
+// A review inside a report stored before reviews named their candidate.
+function withCandidate(review: Review): Review {
+  return { ...review, candidate: review.candidate ?? null };
+}
+
 export function getReport(db: Database, orderId: string): DeliveryReport | undefined {
   const row = db.query<{ report: string }, [string]>('SELECT report FROM reports WHERE order_id = ?').get(orderId);
+  if (!row) return undefined;
   // A report stored before baselines existed has no such field.
-  return row ? { baseline: null, ...(JSON.parse(row.report) as Omit<DeliveryReport, 'baseline'> & { baseline?: DeliveryReport['baseline'] }) } : undefined;
+  const stored = { baseline: null, ...(JSON.parse(row.report) as Omit<DeliveryReport, 'baseline'> & { baseline?: DeliveryReport['baseline'] }) };
+  return {
+    ...stored,
+    firstDelivery: stored.firstDelivery ? withCandidate(stored.firstDelivery) : null,
+    finalReview: stored.finalReview ? withCandidate(stored.finalReview) : null,
+    earlierRevisions: stored.earlierRevisions.map((r) => ({ ...r, reviews: r.reviews.map(withCandidate) })),
+  };
 }
 
 export function insertObservation(db: Database, o: Observation): void {

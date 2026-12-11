@@ -887,6 +887,7 @@ export class Engine {
         reviewId: newId('rev'),
         revision: row.revision,
         attempt: sequence,
+        candidate: attempt.number,
         artifacts,
         criteria: checks.criteria,
         passed,
@@ -959,7 +960,9 @@ export class Engine {
             kind: 'judgment_requested',
             actor: REVIEWER,
             payload,
-            pendingDecision: { kind: 'judge_criteria', criteria: pending.map((p) => p.criterionId), testedVersions: artifacts, commands: ['approve', 'return', 'cancel'] },
+            // retry reviews the files again as they are now: the acceptance applies
+            // only to the versions a review read.
+            pendingDecision: { kind: 'judge_criteria', criteria: pending.map((p) => p.criterionId), testedVersions: artifacts, commands: ['approve', 'return', 'retry', 'cancel'] },
             waiting: { cause: 'judgment_pending', detail: `Tool checks pass; a person must judge ${instructions}` },
             step: 'review',
           },

@@ -72,6 +72,78 @@ test('a version 2 database is upgraded in place and keeps its attempts', async (
   db.close();
 });
 
+// A version 3 database with two reviewed candidates, their criterion results
+// and two observations (one linked to a review).
+function seedVersion3(path: string): void {
+  const seed = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 3)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 3');
+  const at = '2026-12-11T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 9, 'closed', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  for (const n of [1, 2]) {
+    seed.run(
+      `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, executor, executor_version, context_versions, started_at)
+       VALUES ('att_${n}', 'ord_1', 1, 'execute', ${n}, 'scripted', '1', '[]', '${at}')`,
+    );
+    seed.run(
+      `INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at)
+       VALUES ('rev_${n}', 'ord_1', 1, 'att_${n}', ${n}, '[{"path":"result.txt","digest":"sha256:${String(n).repeat(64)}","size":${n}}]', '2026-12-11T00:0${n}:00.000Z')`,
+    );
+  }
+  seed.run(`INSERT INTO criterion_results (review_id, criterion_id, result, tested_version, evidence, reviewer, decided_at) VALUES
+    ('rev_1', 'A', 'pass', 'sha256:a', '{"tool":"file_exists"}', 'reviewer:vigivela', '${at}'),
+    ('rev_1', 'B', 'fail', NULL, NULL, 'person:ray', '${at}'),
+    ('rev_2', 'A', 'pass', 'sha256:b', NULL, 'reviewer:vigivela', '${at}'),
+    ('rev_2', 'B', 'pass', 'result.txt@sha256:b', NULL, 'person:ray', '${at}')`);
+  seed.run(`INSERT INTO observations (observation_id, order_id, kind, review_id, criterion_id, value, note, actor, observed_at) VALUES
+    ('obs_1', 'ord_1', 'false_rejection', 'rev_1', 'B', NULL, 'B was fine', 'person:ray', '${at}'),
+    ('obs_2', 'ord_1', 'impact_measurement', NULL, NULL, '12', 'measured', 'person:ray', '${at}')`);
+  seed.close();
+}
+
+test('a version 3 database keeps every review, result and observation when reviews is rebuilt, and then allows a second review of a candidate', async () => {
+  const path = await dbPath();
+  seedVersion3(path);
+  const tables = ['reviews', 'criterion_results', 'observations', 'attempts', 'orders'] as const;
+  const dump = (db: Database): Record<string, unknown[]> =>
+    Object.fromEntries(tables.map((t) => [t, db.query(`SELECT * FROM ${t} ORDER BY rowid`).all()]));
+  const before = new Database(path, { readonly: true });
+  const expected = dump(before);
+  before.close();
+  assert.equal((expected.reviews ?? []).length, 2);
+  assert.equal((expected.criterion_results ?? []).length, 4);
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 4);
+  assert.deepEqual(dump(db), expected);
+  assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
+  assert.deepEqual(db.query("SELECT name FROM sqlite_schema WHERE name LIKE 'reviews_before%'").all(), [], 'the copy used for the rebuild is gone');
+
+  const insert = db.query(
+    "INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at) VALUES (?, 'ord_1', 1, ?, ?, '[]', '2026-12-12T00:00:00.000Z')",
+  );
+  // The reason for the rebuild: one candidate, reviewed again.
+  insert.run('rev_3', 'att_2', 3);
+  assert.deepEqual(db.query("SELECT review_id FROM reviews WHERE attempt_id = 'att_2' ORDER BY sequence").all(), [{ review_id: 'rev_2' }, { review_id: 'rev_3' }]);
+  // What the table still refuses.
+  assert.throws(() => insert.run('rev_4', 'att_2', 3), /UNIQUE constraint failed: reviews.order_id, reviews.revision, reviews.sequence/);
+  assert.throws(() => insert.run('rev_3', 'att_2', 4), /UNIQUE constraint failed: reviews.review_id/);
+  assert.throws(() => insert.run('rev_5', 'att_none', 5), /FOREIGN KEY constraint failed/);
+  assert.throws(() => insert.run('rev_6', 'att_2', 0), /CHECK constraint failed/);
+  // The records that refer to a review still do.
+  assert.throws(
+    () => db.run("INSERT INTO criterion_results (review_id, criterion_id, result, reviewer, decided_at) VALUES ('rev_none', 'A', 'pass', 'x', 'now')"),
+    /FOREIGN KEY constraint failed/,
+  );
+  assert.throws(() => db.run("DELETE FROM reviews WHERE review_id = 'rev_1'"), /FOREIGN KEY constraint failed/);
+  db.close();
+});
+
 test('a newer database is refused and left unchanged', async () => {
   const path = await dbPath();
   const seed = new Database(path);

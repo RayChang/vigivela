@@ -51,7 +51,8 @@ Usage:
   vigivela cancel <orderId> "<reason>"
       Stop an open order; it closes as cancelled with a report.
   vigivela retry <orderId>
-      Resume blocked or waiting work once its cause is resolved.
+      Resume blocked or waiting work once its cause is resolved. While a
+      judgment is pending, review the files again as they are now.
   vigivela fail <orderId> "<reason>"
       Close blocked work as failed, with a report.
   vigivela report <orderId> [--json]
