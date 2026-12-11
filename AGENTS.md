@@ -1,10 +1,41 @@
 # Project agent instructions
 
+This file is the single source of agent rules for this repository. `CLAUDE.md` only imports it, so edit rules here.
+
 - Always use the `dispatch` skill when carrying out work in this project. If `RayChang/agent-skills@dispatch` is available, prefer it; otherwise, use an available `dispatch` skill. Follow its procedure to decide whether to delegate or perform the work in the main session.
 
 ## Documentation language
 
 - Write all project documentation in English.
+
+## Product sources
+
+- Implementation follows `vigivela-implementation-plan.md` (phase order and gates) and `vigivela-implementation-spec.md` (commands, records, state rules). Before writing code, read the plan section for the current phase and the spec sections it links. When code and spec disagree, raise it with the user; change the spec only with their agreement.
+
+## Working on a task
+
+- **Task file.** For work with three or more steps, keep `tasks/<YYYY-MM-DD-short-title>/todo.md` with the checklist (verification items included), acceptance criteria that a command or observation can prove, working notes (invariants, and each decision with its reason) and a final Results section. Results is the handoff: starting commit, commands run and their outcomes, artifacts, and every failed or pending check.
+- **Re-plan.** When new information invalidates the plan, stop, update `todo.md`, then continue.
+- **Thin vertical slices.** Build one user-visible behavior end to end (CLI, service, database, test) before widening it.
+- **Stop the line.** On an unexpected failure, stop adding features, keep the failing command and its output, and diagnose with explicit hypotheses until the cause is known.
+- **Red first.** For a bug, write the regression test, watch it go red, then fix it.
+- **Scope.** Change what the task needs. Record follow-ups in `todo.md` with the path and the reason they were deferred.
+- **Questions.** When blocked on a decision only the user can make, ask one targeted question with a recommended default. Otherwise proceed with the safest reading and record the assumption together with the check that would falsify it.
+- **Lessons.** After a user correction or a discovered mistake, record it with the KB `capture` workflow: the failure mode, the signal that caught it, and a tripwire (test, grep or assertion) that prevents a repeat.
+
+## Verification
+
+- **Evidence.** Work is done when `bun run build`, `bun run typecheck` and `bun run test` pass and the relevant phase gate was observed. Report each check as command → result. Plain `bun test` skips the build, so integration tests refuse to run against a `dist/vigivela` older than `src/`.
+- **No silent skips.** If a check cannot run, write down why and the exact command to run later, in the task file and in the report.
+- **Deterministic tests.** Tests create their own temporary state and runtime directories and use no network, model key, coding agent or real home directory. They wait for a condition with a timeout rather than a fixed sleep. Integration tests drive the built `vigivela` executable from separate processes.
+
+## Code rules
+
+- **Boundaries.** Validate every external input where it enters: CLI arguments, socket requests, executor output, project files and the database version. Inside, let types carry the invariants: discriminated unions for states and results, opaque ID types. Any `any` or `@ts-ignore` needs a comment giving the reason.
+- **Public contracts.** Records with `schemaVersion` are public. Cover each shape with a contract test. Change them additively, or bump the schema version.
+- **Migrations.** Forward-only and additive. A shipped migration is immutable. Preserve existing IDs, authorizations, evidence and reports.
+- **Secrets.** Keep credentials in the OS credential store and refer to them by reference. Logs, records, reports, fixtures and error messages carry the reference, never the value.
+- **Dependencies.** Prefer Bun built-ins (`bun:sqlite`, `Bun.serve`, `bun:test`), the Node APIs Bun implements, and dependencies already in `package.json`. Before adding a package, check that it runs on Bun and inside the compiled executable: native add-ons such as `better-sqlite3` do not. Record the reason for a new dependency in the task file.
 
 ## Knowledge Base
 
