@@ -4,6 +4,16 @@
 
 ---
 
+## [2026-12-11] capture | Lessons from re-verifying the phase 2 report
+- Two lessons added: a verifier brief must not pre-accept deviations; each half of a fix needs its own mutation
+- Pages updated: [[lessons/phase-2]]
+
+## [2026-12-11] capture | Phase 2 engine decisions and lessons
+- Captured the phase 2 design (authoritative order tables, LangGraph coordination, claim check and write fence, write intents and recovery, independent checks, closure report, usage) with reasons
+- Captured phase 2 pitfalls with signals and tripwires (refused decisions consume no request ID, Vitest-only conformance suite, mutation checks for drills, `erasableSyntaxOnly`, stale editor diagnostics)
+- Pages created: [[decisions/engine-and-acceptance]], [[lessons/phase-2]]
+- Pages updated: [[delivery/order-lifecycle]], [[decisions/sqlite-record]], index
+
 ## [2026-12-11] restructure | Added the lessons category
 - `schema.md`: new `wiki/lessons/` category (approved by the user); Capture now files pitfalls there with failure mode, signal and tripwire
 - Moved `decisions/phase-1-lessons` to [[lessons/phase-1]] and updated links and the index
