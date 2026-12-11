@@ -185,8 +185,77 @@ export interface HumanCheck {
   instructions: string;
 }
 
-export type CriterionCheck = ToolCheck | HumanCheck;
+// A check that runs a command. The command never comes from an executor: a
+// proposal can only name a check that the project owner registered in the
+// project's checks file and accepted (`vigivela checks accept`). The service
+// copies the accepted definition into the criterion, so the person approving
+// the revision sees the command, and it is frozen with the revision.
+export interface CommandCheck {
+  kind: 'command';
+  // The name of the registered check.
+  name: string;
+  // The argument vector. It runs without a shell, in the project root.
+  run: string[];
+  timeoutSeconds: number;
+  // An unstable check runs twice at a review; when the two runs disagree the
+  // criterion is unverified and goes to a person.
+  unstable: boolean;
+  // Project paths the check is about: a file, or a directory with everything
+  // under it. A standing check is attached to every order that delivers there.
+  appliesTo: string[];
+  // Project paths the check reads to reach its verdict (tests, configuration).
+  // An executor may write there only when the order lists the path as a deliverable.
+  dependsOn: string[];
+  // The digest of the accepted checks file the definition was copied from.
+  registration: string;
+  // True when the service attached the check because of the order's
+  // deliverables; false when the proposal named it.
+  standing: boolean;
+}
+
+export type CriterionCheck = ToolCheck | CommandCheck | HumanCheck;
 export type CheckToolName = ToolCheck['tool'];
+
+// One check as the project owner registered it.
+export interface RegisteredCheck {
+  name: string;
+  // What must be observable when the check passes; the criterion's `expected`.
+  expected: string;
+  run: string[];
+  timeoutSeconds: number;
+  unstable: boolean;
+  appliesTo: string[];
+  dependsOn: string[];
+}
+
+// The registered checks in force: the content of the checks file as the owner
+// accepted it. The service keeps its own copy, so a later change to the file
+// has no effect until the owner accepts the new digest.
+export interface CheckSet {
+  path: string;
+  digest: string;
+  checks: RegisteredCheck[];
+  acceptedBy: string;
+  acceptedAt: string;
+}
+
+// The checks file as it is in the project now.
+export type ChecksFile =
+  | { status: 'missing' }
+  | { status: 'invalid'; digest: string | null; reason: string }
+  | { status: 'ok'; digest: string; checks: RegisteredCheck[] };
+
+// `vigivela checks`: the accepted checks and the file in the project.
+export interface ChecksView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  path: string;
+  accepted: CheckSet | null;
+  file: ChecksFile;
+  // True when the file in the project is the accepted one, or when there is
+  // neither a file nor an accepted set.
+  upToDate: boolean;
+}
 
 export interface Criterion {
   id: string;
@@ -288,15 +357,35 @@ export interface ArtifactRef {
   size: number;
 }
 
+// One run of a check command. The exit status is the result; the output is
+// kept as its size, its digest and its last characters.
+export interface CommandRun {
+  runId: string;
+  // Null when the process was ended by a signal.
+  exitCode: number | null;
+  signal: string | null;
+  // The service stopped it at the check's time limit.
+  timedOut: boolean;
+  durationMs: number;
+  // Standard output and standard error together, in the order they arrived.
+  outputBytes: number;
+  outputDigest: string;
+  outputTail: string;
+}
+
 // What a tool check observed. `testedDigest` is the digest of the artifact
-// bytes the check read, so the result is bound to that version.
+// bytes the check read, so the result is bound to that version. A command
+// check (`tool` is "command") reads whatever its command reads, so it has no
+// such digest: `runs` holds its runs, and the criterion's tested version lists
+// the submitted artifact versions that were on disk around the runs.
 export interface CheckEvidence {
-  tool: CheckToolName;
+  tool: CheckToolName | 'command';
   args: Record<string, string>;
   passed: boolean;
   observed: string;
   testedDigest: string | null;
   checkedAt: string;
+  runs?: CommandRun[];
 }
 
 export type CriterionOutcome = 'pass' | 'fail' | 'pending' | 'unverified';
@@ -308,7 +397,8 @@ export type CriterionOutcome = 'pass' | 'fail' | 'pending' | 'unverified';
 // machine evidence at review.
 export interface Baseline {
   checkedAt: string;
-  // One result per tool criterion, in the order of the work order. Human
+  // One result per tool criterion that reads a file, in the order of the work
+  // order. A check that runs a command is not run for the baseline. Human
   // criteria are not listed.
   criteria: CriterionReview[];
   // The tool criteria that pass on the project as it is.

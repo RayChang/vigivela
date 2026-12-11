@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
+  type ChecksView,
   type InitPreview,
   type InitResult,
   type NextAction,
@@ -20,10 +21,12 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId } from '../core/ids.ts';
-import type { HealthResult, InitParams, ListParams, ObserveParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { ChecksAcceptParams, HealthResult, InitParams, ListParams, ObserveParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
+import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { getOrder, insertOrder, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
 import {
@@ -130,6 +133,59 @@ export function requireProject(db: Database, cwd: string): ProjectRow {
 
 export function digest(value: unknown): string {
   return `sha256:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`;
+}
+
+// The registered checks: what the owner accepted, and the file in the project
+// now. Reading the file runs nothing and changes nothing.
+function checksView(db: Database, project: ProjectRow): ChecksView {
+  const accepted = latestCheckSet(db, project.projectId) ?? null;
+  const file = readChecksFile(project.root);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: project.projectId,
+    path: CHECKS_FILE,
+    accepted,
+    file,
+    upToDate: file.status === 'ok' ? accepted?.digest === file.digest : file.status === 'missing' && accepted === null,
+  };
+}
+
+export function handleChecksShow(ctx: ServiceContext, params: ListParams): ChecksView {
+  return checksView(ctx.db, requireProject(ctx.db, params.cwd));
+}
+
+// The project owner accepts the checks file by the digest they reviewed. From
+// then on the service may run these commands as acceptance checks, from its own
+// copy: a later change to the file has no effect until it is accepted too.
+// `vigivela init` never does this: registering a project grants no permission
+// to run project content.
+export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptParams): ChecksView {
+  const { db } = ctx;
+  const project = requireProject(db, params.cwd);
+  const file = readChecksFile(project.root);
+  if (file.status === 'missing') {
+    throw new VigivelaError('path_not_found', `${CHECKS_FILE} does not exist in ${project.root}.`, { path: CHECKS_FILE });
+  }
+  if (file.status === 'invalid') throw new VigivelaError('invalid_request', `The checks file cannot be accepted: ${file.reason}.`, { path: CHECKS_FILE });
+  if (file.digest !== params.digest) {
+    throw new VigivelaError(
+      'checks_changed',
+      `${CHECKS_FILE} is ${file.digest}, not ${params.digest}: it is not the file you reviewed. Look at it again (vigivela checks) and accept the digest shown.`,
+      { path: CHECKS_FILE, reviewed: params.digest, found: file.digest },
+    );
+  }
+  transaction(db, () => {
+    // Accepting what is already in force adds nothing.
+    if (latestCheckSet(db, project.projectId)?.digest === file.digest) return;
+    insertCheckSet(db, newId('cks'), project.projectId, {
+      path: CHECKS_FILE,
+      digest: file.digest,
+      checks: file.checks,
+      acceptedBy: `person:${params.requester ?? 'unknown'}`,
+      acceptedAt: ctx.now(),
+    });
+  });
+  return checksView(db, project);
 }
 
 export function handleSubmit(ctx: ServiceContext, params: SubmitParams): SubmissionResult {

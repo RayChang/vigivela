@@ -1,10 +1,24 @@
 // Independent acceptance checks. The service runs tool criteria itself on the
 // bytes of the files in the project, whatever the executor said about them,
-// and binds each result to the digest of the bytes it read. Human criteria
-// stay pending until a person judges them.
+// and binds each result to the digest of the bytes it read. A command
+// criterion gets its verdict from the runs of its command, which the engine
+// starts (engine/command.ts). Human criteria stay pending until a person
+// judges them.
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import type { ArtifactRef, Baseline, CheckEvidence, Criterion, CriterionReview, Deliverable, Review, ToolCheck } from '../core/contracts.ts';
+import type {
+  ArtifactRef,
+  Baseline,
+  CheckEvidence,
+  CommandCheck,
+  CommandRun,
+  Criterion,
+  CriterionReview,
+  Deliverable,
+  Review,
+  ToolCheck,
+} from '../core/contracts.ts';
 import { digestOf, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
+import { overlaps } from '../project/checks-file.ts';
 
 export const REVIEWER = 'reviewer:vigivela';
 
@@ -53,18 +67,82 @@ export function runToolCheck(root: string, check: ToolCheck, now: string): { evi
   }
 }
 
+// Artifact versions as one string: what a result that is not bound to a single
+// file (a person's judgment, a command) was about.
+export function versionLabel(refs: readonly { path: string; digest: string }[]): string | null {
+  return refs.length === 0 ? null : refs.map((r) => `${r.path}@${r.digest}`).join(', ');
+}
+
+export interface CommandVerdict {
+  evidence: CheckEvidence;
+  // Why the runs settle nothing, or null when they do.
+  unverifiable: string | null;
+}
+
+function describeRun(check: CommandCheck, run: CommandRun): string {
+  if (run.timedOut) return `timed out after ${check.timeoutSeconds} s`;
+  return run.exitCode !== null ? `exit ${run.exitCode}` : `ended by ${run.signal ?? 'a signal'}`;
+}
+
+// The verdict of a command criterion. The exit status decides: 0 within the
+// time limit passes, anything else fails. `problem` says that the command
+// could not be run as approved. Runs that disagree settle nothing: the
+// criterion is unverified and a person decides; the command is not run again
+// until one run passes.
+export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string): CommandVerdict {
+  const evidence = (passed: boolean, observed: string): CheckEvidence => ({
+    tool: 'command',
+    args: { check: check.name, run: JSON.stringify(check.run) },
+    passed,
+    observed,
+    testedDigest: null,
+    checkedAt: now,
+    runs: [...runs],
+  });
+  const reason = problem ?? (runs.length === 0 ? `The command of ${check.name} was not run.` : null);
+  if (reason) return { evidence: evidence(false, reason), unverifiable: reason };
+  const passes = runs.map((run) => run.exitCode === 0 && !run.timedOut);
+  const outcomes = runs.map((run) => describeRun(check, run)).join(', ');
+  if (passes.some((passed) => passed !== passes[0])) {
+    const disagree = `The ${runs.length} runs of ${check.name} disagree (${outcomes}).`;
+    return { evidence: evidence(false, disagree), unverifiable: disagree };
+  }
+  return { evidence: evidence(passes[0] === true, `${check.name}: ${outcomes}.`), unverifiable: null };
+}
+
 export interface CheckOutcome {
   criteria: CriterionReview[];
   // Criteria whose check cannot run at all (for example a path outside the project).
   unverifiable: { criterionId: string; reason: string }[];
 }
 
-export function reviewCriteria(root: string, criteria: readonly Criterion[], now: string): CheckOutcome {
+// `commands` holds the verdict of each command criterion, by criterion ID; a
+// command criterion without one is unverified, never passed. `commandVersion`
+// is what those verdicts are about (versionLabel of the submitted artifacts).
+export function reviewCriteria(
+  root: string,
+  criteria: readonly Criterion[],
+  now: string,
+  commands: ReadonlyMap<string, CommandVerdict> = new Map(),
+  commandVersion: string | null = null,
+): CheckOutcome {
   const results: CriterionReview[] = [];
   const unverifiable: CheckOutcome['unverifiable'] = [];
   for (const criterion of criteria) {
     if (criterion.check.kind === 'human') {
       results.push({ criterionId: criterion.id, result: 'pending', testedVersion: null, evidence: null, reviewer: 'person' });
+      continue;
+    }
+    if (criterion.check.kind === 'command') {
+      const verdict = commands.get(criterion.id) ?? commandVerdict(criterion.check, [], null, now);
+      if (verdict.unverifiable) unverifiable.push({ criterionId: criterion.id, reason: verdict.unverifiable });
+      results.push({
+        criterionId: criterion.id,
+        result: verdict.unverifiable ? 'unverified' : verdict.evidence.passed ? 'pass' : 'fail',
+        testedVersion: commandVersion,
+        evidence: verdict.evidence,
+        reviewer: REVIEWER,
+      });
       continue;
     }
     const { evidence, unverifiable: reason } = runToolCheck(root, criterion.check, now);
@@ -102,16 +180,21 @@ export function versionsOnDisk(root: string, submitted: readonly ArtifactRef[]):
 
 // Run the tool criteria on the project as it is, before any work, and note
 // which deliverables no tool criterion reads. A deliverable is read when a
-// check names it or a file under it.
+// check names it or a file under it, or when a command check applies to it.
+// Command checks are not run for the baseline: a command can take minutes, and
+// the baseline is taken inside the decision that approves the revision.
 export function takeBaseline(root: string, agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] }, now: string): Baseline {
   const tool = agreement.criteria.filter((c) => c.check.kind === 'tool');
   const criteria = reviewCriteria(root, tool, now).criteria;
   const read = tool.flatMap((c) => (c.check.kind === 'tool' ? [c.check.path] : []));
+  const applied = agreement.criteria.flatMap((c) => (c.check.kind === 'command' ? c.check.appliesTo : []));
   return {
     checkedAt: now,
     criteria,
     alreadyPassing: criteria.filter((c) => c.result === 'pass').map((c) => c.criterionId),
-    uncheckedDeliverables: agreement.deliverables.map((d) => d.path).filter((path) => !read.some((r) => r === path || r.startsWith(`${path}/`))),
+    uncheckedDeliverables: agreement.deliverables
+      .map((d) => d.path)
+      .filter((path) => !read.some((r) => r === path || r.startsWith(`${path}/`)) && !applied.some((a) => overlaps(a, path))),
   };
 }
 

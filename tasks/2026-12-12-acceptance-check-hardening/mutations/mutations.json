@@ -185,8 +185,8 @@
     [
      [
       "src/engine/engine.ts",
-      "const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, attempt.contextVersions), now);",
-      "const workOrder = this.workOrderFrom(row, response.proposal, attempt.contextVersions);"
+      "          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);",
+      "          const workOrder = this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions);"
      ]
     ]
    ],
@@ -417,6 +417,795 @@
       "src/engine/checks.ts",
       "  if (passing.length > 0 && passing.length === baseline.criteria.length) {\n",
       "  if (passing.length === baseline.criteria.length) {\n"
+     ]
+    ]
+   ]
+  ]
+ },
+ "review-again": {
+  "tests": [
+   "test/integration/drill-review-again.test.ts",
+   "test/integration/drill-stale-acceptance.test.ts",
+   "test/unit/database.test.ts"
+  ],
+  "mutations": [
+   [
+    "M79 migration 4 keeps UNIQUE on reviews.attempt_id",
+    [
+     [
+      "src/store/migrations.ts",
+      "        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),\n        sequence INTEGER NOT NULL CHECK (sequence >= 1),\n        artifacts TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        UNIQUE (order_id, revision, sequence)\n      );\n\n      INSERT INTO reviews",
+      "        attempt_id TEXT NOT NULL UNIQUE REFERENCES attempts(attempt_id),\n        sequence INTEGER NOT NULL CHECK (sequence >= 1),\n        artifacts TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        UNIQUE (order_id, revision, sequence)\n      );\n\n      INSERT INTO reviews"
+     ]
+    ]
+   ],
+   [
+    "M80 migration 4 does not copy the rows",
+    [
+     [
+      "src/store/migrations.ts",
+      "      INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at)\n        SELECT review_id, order_id, revision, attempt_id, sequence, artifacts, created_at FROM reviews_before_4 ORDER BY rowid;\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M81 migration 4 loses UNIQUE (order_id, revision, sequence)",
+    [
+     [
+      "src/store/migrations.ts",
+      "        created_at TEXT NOT NULL,\n        UNIQUE (order_id, revision, sequence)\n      );\n\n      INSERT INTO reviews",
+      "        created_at TEXT NOT NULL\n      );\n\n      INSERT INTO reviews"
+     ]
+    ]
+   ],
+   [
+    "M82 migration 4 copies only the latest review of an order",
+    [
+     [
+      "src/store/migrations.ts",
+      "FROM reviews_before_4 ORDER BY rowid;",
+      "FROM reviews_before_4 WHERE sequence = (SELECT max(sequence) FROM reviews_before_4) ORDER BY rowid;"
+     ]
+    ]
+   ],
+   [
+    "M83 migration 4 without deferred foreign keys",
+    [
+     [
+      "src/store/migrations.ts",
+      "      PRAGMA defer_foreign_keys = ON;\n\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M84 migration 4 drops the reference to attempts",
+    [
+     [
+      "src/store/migrations.ts",
+      "        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),\n        sequence INTEGER NOT NULL CHECK (sequence >= 1),\n        artifacts TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        UNIQUE (order_id, revision, sequence)\n      );\n\n      INSERT INTO reviews",
+      "        attempt_id TEXT NOT NULL,\n        sequence INTEGER NOT NULL CHECK (sequence >= 1),\n        artifacts TEXT NOT NULL,\n        created_at TEXT NOT NULL,\n        UNIQUE (order_id, revision, sequence)\n      );\n\n      INSERT INTO reviews"
+     ]
+    ]
+   ],
+   [
+    "M85 migration 4 drops CHECK (sequence >= 1)",
+    [
+     [
+      "src/store/migrations.ts",
+      "        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),\n        sequence INTEGER NOT NULL CHECK (sequence >= 1),",
+      "        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),\n        sequence INTEGER NOT NULL,"
+     ]
+    ]
+   ],
+   [
+    "M86 migration 4 leaves its copy table behind",
+    [
+     [
+      "src/store/migrations.ts",
+      "      DROP TABLE reviews_before_4;\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M87 a pending judgment does not offer retry",
+    [
+     [
+      "src/engine/engine.ts",
+      "commands: ['approve', 'return', 'retry', 'cancel'] },",
+      "commands: ['approve', 'return', 'cancel'] },"
+     ]
+    ]
+   ],
+   [
+    "M88 the next action of a judgment does not name retry",
+    [
+     [
+      "src/service/handlers.ts",
+      " If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,",
+      "`,"
+     ]
+    ]
+   ],
+   [
+    "M89 the artifacts_changed refusal does not name retry",
+    [
+     [
+      "src/service/decisions.ts",
+      " have the files reviewed as they are now: vigivela retry ${row.orderId} --at ${row.stateVersion}; or send",
+      " or send"
+     ]
+    ]
+   ],
+   [
+    "M90 retry at the review step runs the executor again instead of reviewing",
+    [
+     [
+      "src/service/decisions.ts",
+      "row.step === 'intake' ? 'draft' : row.step === 'review' ? 'review' : 'queued'",
+      "row.step === 'intake' ? 'draft' : 'queued'"
+     ]
+    ]
+   ],
+   [
+    "M91 retry is accepted whatever the order waits for",
+    [
+     [
+      "src/service/decisions.ts",
+      "    if (!row.pendingDecision?.commands.includes('retry')) throw notPending(row, 'retry');\n    const to =",
+      "    const to ="
+     ]
+    ]
+   ],
+   [
+    "M92 a review names its own number as its candidate",
+    [
+     [
+      "src/store/execution.ts",
+      "a.number AS candidate",
+      "r.sequence AS candidate"
+     ]
+    ]
+   ],
+   [
+    "M93 a stored report without candidates is passed on as it is",
+    [
+     [
+      "src/store/execution.ts",
+      "    firstDelivery: stored.firstDelivery ? withCandidate(stored.firstDelivery) : null,\n    finalReview: stored.finalReview ? withCandidate(stored.finalReview) : null,\n",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M94 the plain report does not say which candidate a review read",
+    [
+     [
+      "src/cli/format.ts",
+      "const candidate = review.candidate === null ? '' : ` of candidate ${review.candidate}`;",
+      "const candidate = '';"
+     ]
+    ]
+   ]
+  ]
+ },
+ "command-check": {
+  "tests": [
+   "test/integration/drill-command-check.test.ts",
+   "test/unit/checks-file.test.ts",
+   "test/unit/command.test.ts",
+   "test/unit/command-verdict.test.ts"
+  ],
+  "mutations": [
+   [
+    "M100 fields the executor sent with a named check override the registration",
+    [
+     [
+      "src/executor/adapter.ts",
+      "    return { id, expected, check: { kind: 'command', name } };",
+      "    return { id, expected, check: { ...check, kind: 'command', name } as never };"
+     ],
+     [
+      "src/engine/registered.ts",
+      "    criteria.push({ id: criterion.id, expected: criterion.expected, check: commandCheckFrom(found, set.digest, false) });",
+      "    criteria.push({ id: criterion.id, expected: criterion.expected, check: { ...commandCheckFrom(found, set.digest, false), ...(check as object) } });"
+     ]
+    ]
+   ],
+   [
+    "M101 a criterion that names an unregistered check is dropped without a word",
+    [
+     [
+      "src/engine/registered.ts",
+      "      problems.push(\n        `criterion ${criterion.id} names",
+      "      ((_text: string): void => {})(\n        `criterion ${criterion.id} names"
+     ]
+    ]
+   ],
+   [
+    "M102 intake ignores a check that could not be resolved",
+    [
+     [
+      "src/engine/engine.ts",
+      "          if (missing.length > 0 || resolved.problems.length > 0) {",
+      "          if (missing.length > 0) {"
+     ]
+    ]
+   ],
+   [
+    "M103 a change proposal with an unresolved check stays approvable",
+    [
+     [
+      "src/engine/engine.ts",
+      "    const obstacles = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...problems];",
+      "    const obstacles = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : [])];"
+     ]
+    ]
+   ],
+   [
+    "M104 a change offered without approve can be approved",
+    [
+     [
+      "src/service/decisions.ts",
+      "      if (!pending.commands.includes('approve')) throw notPending(row, 'approve');",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M105 an unresolved check in a change that looks unchanged is not a change",
+    [
+     [
+      "src/engine/engine.ts",
+      "            if (resolved.problems.length > 0 && !changed.includes('criteria')) changed.push('criteria');",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M106 checks are accepted whatever digest was reviewed",
+    [
+     [
+      "src/service/handlers.ts",
+      "  if (file.digest !== params.digest) {\n    throw new VigivelaError(\n      'checks_changed',",
+      "  if (false) {\n    throw new VigivelaError(\n      'checks_changed',"
+     ]
+    ]
+   ],
+   [
+    "M107 accepting the checks in force adds another set",
+    [
+     [
+      "src/service/handlers.ts",
+      "    if (latestCheckSet(db, project.projectId)?.digest === file.digest) return;",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M108 the oldest accepted set stays in force",
+    [
+     [
+      "src/store/checks.ts",
+      "WHERE project_id = ? ORDER BY rowid DESC LIMIT 1",
+      "WHERE project_id = ? ORDER BY rowid ASC LIMIT 1"
+     ]
+    ]
+   ],
+   [
+    "M109 the service reads the checks from the project file, accepted or not",
+    [
+     [
+      "src/engine/engine.ts",
+      "          const resolved = resolveCriteria(response.proposal.criteria, latestCheckSet(this.db, row.projectId));\n          const workOrder = this.withBaseline(",
+      "          const fromFile = readChecksFile(this.requireProject(row.projectId).root);\n          const resolved = resolveCriteria(response.proposal.criteria, fromFile.status === 'ok' ? { path: '', digest: fromFile.digest, checks: fromFile.checks, acceptedBy: '', acceptedAt: '' } : undefined);\n          const workOrder = this.withBaseline("
+     ],
+     [
+      "src/engine/engine.ts",
+      "import { checkEnvironment, runCommand } from './command.ts';",
+      "import { checkEnvironment, runCommand } from './command.ts';\nimport { readChecksFile } from '../project/checks-file.ts';"
+     ]
+    ]
+   ],
+   [
+    "M110 a frozen command counts as accepted whatever the owner accepts now",
+    [
+     [
+      "src/engine/registered.ts",
+      "  return current !== undefined && JSON.stringify(current.run) === JSON.stringify(check.run);",
+      "  return true;"
+     ]
+    ]
+   ],
+   [
+    "M111 a frozen command counts as accepted when its name is still registered",
+    [
+     [
+      "src/engine/registered.ts",
+      "  return current !== undefined && JSON.stringify(current.run) === JSON.stringify(check.run);",
+      "  return current !== undefined;"
+     ]
+    ]
+   ],
+   [
+    "M112 a draft whose checks changed can be approved",
+    [
+     [
+      "src/service/decisions.ts",
+      "  if (stale.length > 0) {",
+      "  if (false) {"
+     ]
+    ]
+   ],
+   [
+    "M113 the review runs an approved command the owner no longer accepts",
+    [
+     [
+      "src/engine/engine.ts",
+      "        if (!stillAccepted(check, accepted)) {",
+      "        if (false) {"
+     ]
+    ]
+   ],
+   [
+    "M114 an unstable check runs once",
+    [
+     [
+      "src/engine/engine.ts",
+      "        for (let n = 0; n < (check.unstable ? 2 : 1); n++) {",
+      "        for (let n = 0; n < 1; n++) {"
+     ]
+    ]
+   ],
+   [
+    "M115 every check runs twice",
+    [
+     [
+      "src/engine/engine.ts",
+      "        for (let n = 0; n < (check.unstable ? 2 : 1); n++) {",
+      "        for (let n = 0; n < 2; n++) {"
+     ]
+    ]
+   ],
+   [
+    "M116 a failing command gets a second chance, and a pass replaces the failure",
+    [
+     [
+      "src/engine/engine.ts",
+      "          runs.push(run);\n        }",
+      "          runs.push(run);\n          if (run.exitCode !== 0 && runs.length < 2) n = -1;\n          else if (runs.length === 2 && runs[1]?.exitCode === 0) runs.shift();\n        }"
+     ]
+    ]
+   ],
+   [
+    "M117 runs that disagree count as the first run",
+    [
+     [
+      "src/engine/checks.ts",
+      "  if (passes.some((passed) => passed !== passes[0])) {",
+      "  if (false) {"
+     ]
+    ]
+   ],
+   [
+    "M118 a run stopped at the time limit can pass",
+    [
+     [
+      "src/engine/checks.ts",
+      "  const passes = runs.map((run) => run.exitCode === 0 && !run.timedOut);",
+      "  const passes = runs.map((run) => run.exitCode === 0 || run.timedOut);"
+     ]
+    ]
+   ],
+   [
+    "M119 the exit status is ignored",
+    [
+     [
+      "src/engine/checks.ts",
+      "  return { evidence: evidence(passes[0] === true, `${check.name}: ${outcomes}.`), unverifiable: null };",
+      "  return { evidence: evidence(true, `${check.name}: ${outcomes}.`), unverifiable: null };"
+     ]
+    ]
+   ],
+   [
+    "M120 a command criterion without a verdict passes",
+    [
+     [
+      "src/engine/checks.ts",
+      "        result: verdict.unverifiable ? 'unverified' : verdict.evidence.passed ? 'pass' : 'fail',",
+      "        result: verdict.unverifiable || verdict.evidence.passed ? 'pass' : 'fail',"
+     ]
+    ]
+   ],
+   [
+    "M121 an unverifiable command criterion does not block the review",
+    [
+     [
+      "src/engine/checks.ts",
+      "      if (verdict.unverifiable) unverifiable.push({ criterionId: criterion.id, reason: verdict.unverifiable });",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M122 the time limit is a thousand times longer",
+    [
+     [
+      "src/engine/engine.ts",
+      "            timeoutMs: check.timeoutSeconds * 1000,",
+      "            timeoutMs: check.timeoutSeconds * 1000 * 1000,"
+     ]
+    ]
+   ],
+   [
+    "M123 the time limit stops nothing",
+    [
+     [
+      "src/engine/command.ts",
+      "    timedOut = true;\n    stopping.push(stopGroup(record));",
+      "    timedOut = true;"
+     ]
+    ]
+   ],
+   [
+    "M124 a check inherits the whole environment of the service",
+    [
+     [
+      "src/engine/engine.ts",
+      "            env: checkEnvironment(process.env),",
+      "            env: process.env,"
+     ]
+    ]
+   ],
+   [
+    "M125 every variable is on the list",
+    [
+     [
+      "src/engine/command.ts",
+      "    if (value !== undefined && (INHERITED.has(name) || name.startsWith('LC_'))) out[name] = value;",
+      "    if (value !== undefined) out[name] = value;"
+     ]
+    ]
+   ],
+   [
+    "M126 a check runs in the directory of the service",
+    [
+     [
+      "src/engine/engine.ts",
+      "            cwd: root,\n            env: checkEnvironment(process.env),",
+      "            cwd: process.cwd(),\n            env: checkEnvironment(process.env),"
+     ]
+    ]
+   ],
+   [
+    "M127 a check runs through a shell",
+    [
+     [
+      "src/engine/command.ts",
+      "    child = startChild(argv, { cwd: options.cwd, env: options.env, onOutput }, options.startedAt);",
+      "    child = startChild(['sh', '-c', argv.join(' ')], { cwd: options.cwd, env: options.env, onOutput }, options.startedAt);"
+     ]
+    ]
+   ],
+   [
+    "M128 stopping the run does not stop the command",
+    [
+     [
+      "src/engine/command.ts",
+      "    stopped = true;\n    stopping.push(stopGroup(record));",
+      "    stopped = true;"
+     ]
+    ]
+   ],
+   [
+    "M129 cancelling an order does not reach its check",
+    [
+     [
+      "src/engine/engine.ts",
+      "    const controller = new AbortController();\n    this.calls.set(row.orderId, controller);\n    try {\n      for (const criterion of criteria) {",
+      "    const controller = new AbortController();\n    try {\n      for (const criterion of criteria) {"
+     ]
+    ]
+   ],
+   [
+    "M130 a stopped run counts as a result",
+    [
+     [
+      "src/engine/engine.ts",
+      "          if (result.stopped) {\n            this.log(`order ${row.orderId}: criterion ${criterion.id}: stopped ${check.name}`);\n            return null;\n          }",
+      "          if (result.stopped) this.log(`order ${row.orderId}: criterion ${criterion.id}: stopped ${check.name}`);"
+     ]
+    ]
+   ],
+   [
+    "M131 a leftover check process is marked ended without being stopped",
+    [
+     [
+      "src/engine/engine.ts",
+      "        } else if (await stopGroup(run.process)) {\n          this.log(`order ${run.orderId}: stopped leftover ${label}`);",
+      "        } else if (true) {\n          this.log(`order ${run.orderId}: stopped leftover ${label}`);"
+     ]
+    ]
+   ],
+   [
+    "M132 a run is not recorded when it starts",
+    [
+     [
+      "src/engine/engine.ts",
+      "              transaction(this.db, () =>\n                insertCheckRun(this.db, {",
+      "              if (this.now() === '') transaction(this.db, () =>\n                insertCheckRun(this.db, {"
+     ]
+    ]
+   ],
+   [
+    "M133 a stopped run is recorded as completed",
+    [
+     [
+      "src/engine/engine.ts",
+      "endCheckRun(this.db, runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, ended)",
+      "endCheckRun(this.db, runId, result.timedOut ? 'timed_out' : 'completed', run, ended)"
+     ]
+    ]
+   ],
+   [
+    "M134 files that changed while the checks ran are not noticed",
+    [
+     [
+      "src/engine/engine.ts",
+      "    const moved = before ? movedBetween(before, artifacts) : [];",
+      "    const moved: string[] = before ? [] : [];"
+     ]
+    ]
+   ],
+   [
+    "M135 a command that could not start is reported as not run",
+    [
+     [
+      "src/engine/engine.ts",
+      "            problem = `The command of ${check.name} could not be started: ${result.reason}`;",
+      "            problem = null;"
+     ]
+    ]
+   ],
+   [
+    "M136 the tested version of a command criterion is empty",
+    [
+     [
+      "src/engine/engine.ts",
+      "    const checks = reviewCriteria(root, revision.workOrder.criteria, now, verdicts, versionLabel(artifacts));",
+      "    const checks = reviewCriteria(root, revision.workOrder.criteria, now, verdicts, null);"
+     ]
+    ]
+   ],
+   [
+    "M137 the correction does not carry the output of a failed command",
+    [
+     [
+      "src/engine/engine.ts",
+      "  return output === '' ? observed : `${observed} Its output ends: ${output.slice(-FAILURE_OUTPUT_CHARS)}`;",
+      "  return observed;"
+     ]
+    ]
+   ],
+   [
+    "M138 the whole kept output is returned, not its last characters",
+    [
+     [
+      "src/engine/command.ts",
+      "    outputTail: text.length > OUTPUT_TAIL_CHARS ? text.slice(-OUTPUT_TAIL_CHARS) : text,",
+      "    outputTail: text,"
+     ]
+    ]
+   ],
+   [
+    "M139 the digest covers only the first chunk of output",
+    [
+     [
+      "src/engine/command.ts",
+      "    hash.update(chunk);\n    outputBytes += chunk.length;",
+      "    if (outputBytes === 0) hash.update(chunk);\n    outputBytes += chunk.length;"
+     ]
+    ]
+   ],
+   [
+    "M140 a process the command left behind keeps running",
+    [
+     [
+      "src/engine/command.ts",
+      "  const groupGone = await stopGroup(record);",
+      "  const groupGone = true;"
+     ]
+    ]
+   ],
+   [
+    "M141 a command that could not be recorded keeps running",
+    [
+     [
+      "src/engine/command.ts",
+      "    await stopGroup(child.record, 0);\n    throw error;",
+      "    throw error;"
+     ]
+    ]
+   ],
+   [
+    "M142 streamed output is not passed on",
+    [
+     [
+      "src/executor/process.ts",
+      "  child.stdout?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : (stdout += chunk.toString('utf8'))));",
+      "  child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));"
+     ]
+    ]
+   ],
+   [
+    "M143 the status of a draft does not show the command",
+    [
+     [
+      "src/cli/format.ts",
+      "  if (c.check.kind !== 'command') return `${c.id}: ${c.expected}`;",
+      "  if (c.check.kind !== 'human') return `${c.id}: ${c.expected}`;"
+     ]
+    ]
+   ],
+   [
+    "M144 the status does not show the criteria of a proposed revision",
+    [
+     [
+      "src/cli/format.ts",
+      "            ? ([['proposed', `revision ${s.proposedWorkOrder.revision} criteria: ${s.proposedWorkOrder.criteria.map(criterionLine).join('; ') || 'none'}`]] as [string, string][])",
+      "            ? ([] as [string, string][])"
+     ]
+    ]
+   ],
+   [
+    "M145 the report does not list the runs of a command",
+    [
+     [
+      "src/cli/format.ts",
+      "      for (const run of c.evidence?.runs ?? []) {",
+      "      for (const run of [] as CommandRun[]) {"
+     ],
+     [
+      "src/cli/format.ts",
+      "import type {\n  Baseline,\n  ChecksView,",
+      "import type {\n  Baseline,\n  CommandRun,\n  ChecksView,"
+     ]
+    ]
+   ],
+   [
+    "M146 an unknown field in the checks file is ignored",
+    [
+     [
+      "src/project/checks-file.ts",
+      "  if (unknown.length > 0) bad(",
+      "  if (unknown.length < 0) bad("
+     ]
+    ]
+   ],
+   [
+    "M147 a path outside the project is accepted in the checks file",
+    [
+     [
+      "src/project/checks-file.ts",
+      "    if (path === null) bad(`${where}[${i}] must be a project-relative path (a file, or a directory with everything under it)`);\n    if (!out.includes(path)) out.push(path);",
+      "    if (path !== null && !out.includes(path)) out.push(path);\n    else if (typeof item === 'string') out.push(item);"
+     ]
+    ]
+   ],
+   [
+    "M148 two checks may share a name",
+    [
+     [
+      "src/project/checks-file.ts",
+      "    if (seen.has(check.name)) bad(`the check name \"${check.name}\" is used twice`);",
+      ""
+     ]
+    ]
+   ],
+   [
+    "M149 a path covers everything that starts with the same letters",
+    [
+     [
+      "src/project/checks-file.ts",
+      "  return path === prefix || path.startsWith(`${prefix}/`);",
+      "  return path === prefix || path.startsWith(prefix);"
+     ]
+    ]
+   ],
+   [
+    "M150 a deliverable a command applies to still counts as unchecked",
+    [
+     [
+      "src/engine/checks.ts",
+      "      .filter((path) => !read.some((r) => r === path || r.startsWith(`${path}/`)) && !applied.some((a) => overlaps(a, path))),",
+      "      .filter((path) => !read.some((r) => r === path || r.startsWith(`${path}/`))),"
+     ]
+    ]
+   ],
+   [
+    "M151 the baseline counts a command criterion as a file check",
+    [
+     [
+      "src/engine/checks.ts",
+      "  const tool = agreement.criteria.filter((c) => c.check.kind === 'tool');",
+      "  const tool = agreement.criteria.filter((c) => c.check.kind !== 'human');"
+     ]
+    ]
+   ],
+   [
+    "M152 an invalid checks file is accepted as an empty one",
+    [
+     [
+      "src/service/handlers.ts",
+      "  if (file.status === 'invalid') throw new VigivelaError('invalid_request', `The checks file cannot be accepted: ${file.reason}.`, { path: CHECKS_FILE });",
+      "  if (file.status === 'invalid') return checksView(db, project);"
+     ]
+    ]
+   ],
+   [
+    "M153 without --digest and without a terminal, the file as it is gets accepted",
+    [
+     [
+      "src/cli/main.ts",
+      "    if (json || !process.stdin.isTTY || !process.stdout.isTTY) {\n      throw new VigivelaError('usage', 'Pass --digest <sha256>: the digest of the checks file you reviewed (see \"vigivela checks\").');\n    }\n    const view = await call<ChecksView>('checks.show', { cwd: process.cwd() });\n    if (view.file.status !== 'ok') {",
+      "    const view = await call<ChecksView>('checks.show', { cwd: process.cwd() });\n    if (json && view.file.status === 'ok') digest = view.file.digest;\n    if (view.file.status !== 'ok') {"
+     ],
+     [
+      "src/cli/main.ts",
+      "    const confirmed = await confirmDecision(format.checksView(view), `Let the service run these commands as acceptance checks (${view.file.digest})?`);\n    if (!confirmed) {",
+      "    const confirmed = digest !== undefined || (await confirmDecision(format.checksView(view), `Let the service run these commands as acceptance checks (${view.file.digest})?`));\n    if (!confirmed) {"
+     ]
+    ]
+   ],
+   [
+    "M154 declining in the terminal accepts anyway",
+    [
+     [
+      "src/cli/main.ts",
+      "    if (!confirmed) {\n      process.stdout.write('Nothing was accepted.\\n');\n      return EXIT.failure;\n    }\n    digest = view.file.digest;",
+      "    if (!confirmed) process.stdout.write('Nothing was accepted.\\n');\n    digest = view.file.digest;"
+     ]
+    ]
+   ],
+   [
+    "M155 a run waits for its output to close, not for the command to end",
+    [
+     [
+      "src/engine/command.ts",
+      "  const exit = await child.ended;\n",
+      "  const exit = await child.exited;\n"
+     ]
+    ]
+   ],
+   [
+    "M156 a process that left the group is waited for as long as it holds the output",
+    [
+     [
+      "src/engine/command.ts",
+      "export const OUTPUT_CLOSE_MS = 2000;",
+      "export const OUTPUT_CLOSE_MS = 2000000;"
+     ]
+    ]
+   ],
+   [
+    "M157 the result does not say that the output stayed open",
+    [
+     [
+      "src/engine/command.ts",
+      "    outputOpen: !closed,\n",
+      "    outputOpen: false,\n"
+     ]
+    ]
+   ],
+   [
+    "M158 every criterion that names a check runs it again",
+    [
+     [
+      "src/engine/engine.ts",
+      "        const shared = ran.get(check.name);\n",
+      "        const shared = undefined as CommandVerdict | undefined;\n"
      ]
     ]
    ]

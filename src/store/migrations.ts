@@ -337,6 +337,47 @@ export const MIGRATIONS: readonly Migration[] = [
       DROP TABLE reviews_before_4;
     `,
   },
+  {
+    // Checks that run a command. project_check_sets keeps what the project
+    // owner accepted: one row per acceptance, never changed; the latest row of
+    // a project is in force. check_runs records every command the service
+    // started for a review, with its process (so a process left running by a
+    // crashed service can be stopped on restart) and, once it ended, its result.
+    version: 5,
+    sql: `
+      CREATE TABLE project_check_sets (
+        set_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        path TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        checks TEXT NOT NULL,
+        accepted_by TEXT NOT NULL,
+        accepted_at TEXT NOT NULL
+      );
+
+      CREATE INDEX project_check_sets_by_project ON project_check_sets (project_id);
+
+      CREATE TABLE check_runs (
+        run_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+        criterion_id TEXT NOT NULL,
+        check_name TEXT NOT NULL,
+        process TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        -- completed: the command ended by itself; timed_out: stopped at its
+        -- time limit; stopped: the order was cancelled or the service stopped;
+        -- interrupted: found still open after a restart.
+        outcome TEXT CHECK (outcome IN ('completed', 'timed_out', 'stopped', 'interrupted')),
+        -- The CommandRun JSON for a run that completed or timed out.
+        result TEXT
+      );
+
+      CREATE INDEX check_runs_by_order ON check_runs (order_id, started_at);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;
