@@ -1,6 +1,6 @@
 # 2026-12-11 M1 phase 1: project registration, orders and the CLI
 
-Plan: `vigivela-implementation-plan.md` §1. Contract: `vigivela-implementation-spec.md` (Runtime and ownership, Project setup and CLI, Versioned records).
+Plan: `docs/vigivela-implementation-plan.md` §1. Contract: `docs/vigivela-implementation-spec.md` (Runtime and ownership, Project setup and CLI, Versioned records).
 Branch `feature/m1-phase1-cli-core`, based on `docs/product-definition` at `5544ba6`. The spec and plan are not in any commit: they are untracked files in the `docs-product-definition` worktree (`/home/server/vigivela/.worktrees/docs-product-definition/`), and this branch does not contain them.
 
 ## Acceptance criteria

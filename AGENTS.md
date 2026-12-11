@@ -10,7 +10,14 @@ This file is the single source of agent rules for this repository. `CLAUDE.md` o
 
 ## Product sources
 
-- Implementation follows `vigivela-implementation-plan.md` (phase order and gates) and `vigivela-implementation-spec.md` (commands, records, state rules). Before writing code, read the plan section for the current phase and the spec sections it links. When code and spec disagree, raise it with the user; change the spec only with their agreement.
+- Implementation follows `docs/vigivela-implementation-plan.md` (phase order and gates) and `docs/vigivela-implementation-spec.md` (commands, records, state rules). The product goals are in `docs/vigivela-product-definition.md` and `docs/vigivela-PRD.md`. Before writing code, read the plan section for the current phase and the spec sections it links. When code and spec disagree, raise it with the user; change the spec only with their agreement.
+
+## Where documents live
+
+- `docs/`: the maintained product documents above. Edit them only with the user's agreement.
+- `kb/`: the knowledge base (`kb/schema.md`). `kb/raw/sources/` holds snapshots and historical documents nobody edits any more, such as the original design baseline and handoff; `kb/wiki/` holds what was learned and decided.
+- `tasks/`: one folder per task with its checklist and results.
+- Keep new documents in one of these folders, not in the repository root.
 
 ## Working on a task
 

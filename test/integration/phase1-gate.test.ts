@@ -1,4 +1,4 @@
-// The phase 1 gate from vigivela-implementation-plan.md: one project ID across
+// The phase 1 gate from docs/vigivela-implementation-plan.md: one project ID across
 // repeated init and service restarts, an order that survives restarts, lookup
 // from a subdirectory, and no data leaking between projects.
 import assert from 'node:assert/strict';

@@ -1,6 +1,6 @@
 # 2026-12-11 M1 phase 2: background engine and the generic order flow
 
-Plan: `vigivela-implementation-plan.md` §2. Contract: `vigivela-implementation-spec.md` (One order through the engine, Execution and recovery, Acceptance and observation, Versioned records, Project setup and CLI). Both are committed on `docs/product-definition` at `0144e9e`; read them with `git show docs/product-definition:<file>`.
+Plan: `docs/vigivela-implementation-plan.md` §2. Contract: `docs/vigivela-implementation-spec.md` (One order through the engine, Execution and recovery, Acceptance and observation, Versioned records, Project setup and CLI). Both are committed on `docs/product-definition` at `0144e9e`; read them with `git show docs/product-definition:<file>`.
 Branch `feature/m1-phase2-engine`, based on `feature/m1-phase1-cli-core` at `11d3251`.
 
 ## User direction (2026-12-11)

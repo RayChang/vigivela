@@ -4,6 +4,22 @@
 
 ---
 
+## [2026-12-11] lint | Health check: 0 errors, 1 warnings, 0 info
+- Mode: structural
+- Pages scanned: 18
+- Issues found: 1
+
+## [2026-12-11] restructure | Project documents moved into folders
+- Maintained documents (product definition, PRD, implementation plan, implementation spec) moved to `docs/`; the historical handoff and explainer moved to `raw/sources/`; the root copy of `show-me-vigivela.html` was removed (identical to the raw source).
+- Pages updated: [[overview]] (where the documents live), [[product/product-scope]] and [[integrations/execution-routes]] (aligned with the maintained PRD), [[summaries/vigivela-prd]] (marked as the 2026-12-10 snapshot), [[decisions/sqlite-record]] (web interface deferred), [[decisions/runtime-and-service]] (source path).
+
+## [2026-12-11] ingest | Processed 2 source(s)
+- Sources: SESSION-HANDOFF.md, vigivela-understanding.md
+- Pages created: [[summaries/session-handoff]], [[summaries/vigivela-understanding]]
+- Pages updated: [[overview]], [[product/product-scope]], [[integrations/execution-routes]]
+- Key findings: (1) the handoff holds the v0.1 design baseline, the origin of both public contracts; (2) the explainer's open question about local-agent-only overnight work is answered by the maintained PRD's scenario B.
+- Open questions: opened 0, resolved 1
+
 ## [2026-12-11] capture | Phase 2 remaining work: race drill, new revisions, executor processes
 - Decisions: a proposed change opens a new revision (D2); executor processes are recorded and stopped (D4 option A); decided defaults D3, D5, D6, D7.
 - Lessons: test every command of a new pending decision; read the whole mutation report; startup cleanup runs before the socket opens; a test double must not do the service's job; check a negative check against a known positive.

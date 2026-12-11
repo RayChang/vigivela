@@ -4,7 +4,7 @@ summary: Vigivela is one Bun-compiled executable; a single per-user service owns
 category: decisions
 tags: [decisions, runtime, service, persistence]
 status: seedling
-sources: [vigivela-implementation-spec.md, tasks/2026-12-11-m1-phase-1/todo.md]
+sources: [docs/vigivela-implementation-spec.md, tasks/2026-12-11-m1-phase-1/todo.md]
 created: 2026-12-11
 updated: 2026-12-11
 ---
