@@ -4,6 +4,8 @@
 // only once its grant exists.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { cleanup, queryDb, startService } from '../helpers/harness.ts';
 import { decide, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until } from '../helpers/orders.ts';
 
@@ -118,4 +120,61 @@ test('an ambiguous request pauses, survives a restart, and runs only after its r
   assert.equal(r?.interventions.clarifications, 1);
   assert.equal(r?.interventions.approvals, 1);
   assert.equal(r?.interventions.corrections, 0);
+});
+
+test('a question during execution pauses the order, and the answer resumes execution under the same grant', async () => {
+  const d = await setup(
+    script([
+      {
+        match: 'greeting file',
+        intake: [
+          {
+            respond: 'proposal',
+            proposal: proposal({
+              deliverables: [{ path: 'greeting.txt', description: 'The greeting.' }],
+              criteria: [{ id: 'A', expected: 'greeting.txt greets in German', check: { kind: 'tool', tool: 'text_contains', path: 'greeting.txt', text: 'Hallo' } }],
+            }),
+          },
+        ],
+        execute: [
+          { respond: 'question', question: 'English or German?', expectedDecision: 'english or german' },
+          {
+            when: { answerContains: 'German' },
+            then: { respond: 'artifacts', files: [{ path: 'greeting.txt', content: 'Hallo\n' }] },
+            else: { respond: 'artifacts', files: [{ path: 'greeting.txt', content: 'Hello\n' }] },
+          },
+        ],
+      },
+    ]),
+  );
+  const orderId = await submit(d, 'Write the greeting file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+
+  // The executor asks during execution: the order waits for a person and holds no claim.
+  const asked = await until(d, orderId, 'the question during execution', pendingKind('answer_question'));
+  assert.equal(asked.state, 'waiting_for_person');
+  assert.equal(asked.pendingQuestion?.text, 'English or German?');
+  const count = (sql: string): number => queryDb<{ n: number }>(d.sb, sql, orderId)[0]?.n ?? -1;
+  assert.equal(count("SELECT count(*) AS n FROM claims WHERE order_id = ? AND status = 'released'"), 1, 'the step was claimed, then released');
+  assert.equal(count("SELECT count(*) AS n FROM claims WHERE order_id = ? AND status = 'active'"), 0, 'no claim is held while waiting');
+  assert.equal(count('SELECT count(*) AS n FROM reviews WHERE order_id = ?'), 0, 'nothing was submitted for review');
+
+  // The answer sends the order back to execution, not to intake, under the same grant.
+  await decideOk(d, 'reply', orderId, asked.stateVersion, 'German, please.');
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  const resumed = queryDb<{ to_state: string }>(d.sb, "SELECT to_state FROM order_events WHERE order_id = ? AND kind = 'clarification'", orderId);
+  assert.deepEqual(resumed.map((e) => e.to_state), ['queued']);
+  assert.equal(count("SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'intake'"), 1, 'intake did not run again');
+  assert.equal(count("SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'"), 2);
+  assert.equal(count('SELECT count(*) AS n FROM authorizations WHERE order_id = ?'), 1, 'no second approval was needed');
+  assert.equal(await readFile(join(d.project, 'greeting.txt'), 'utf8'), 'Hallo\n', 'the second attempt used the answer');
+
+  const r = (await report(d, orderId)).report;
+  assert.equal(r?.interventions.clarifications, 1);
+  assert.equal(r?.interventions.approvals, 1);
+  assert.equal(r?.interventions.corrections, 0);
+  assert.equal(r?.interventions.reworks, 0);
+  assert.equal(r?.firstDelivery?.passed, 1);
 });
