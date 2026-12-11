@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "kb-wiki": {
+      "commit": "12bd19c967926255bd73806d56201bc605ca2381",
+      "computedHash": "c970953f1a52df20ce20079965c32b67a24d2c155e134c0de66a4207e6324ef1",
+      "skillPath": "kb-wiki/SKILL.md",
+      "source": "RayChang/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

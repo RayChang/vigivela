@@ -1,0 +1,37 @@
+# Wiki — Log (ray-chang)
+
+> Append-only. Newest entries at top. One log file per developer.
+
+---
+
+## [2026-12-11] lint | Health check: 0 errors, 1 warnings, 0 info
+- Mode: structural
+- Pages scanned: 12
+- Issues found: 1
+
+## [2026-12-11] update | Translated project documentation into English
+- The owner authorized a one-time translation of the three source snapshots and earlier log entries.
+- Preserved source filenames, order revisions, historical links, and the original ingestion dates.
+- Updated the source summaries to identify the translated snapshots by their new SHA-256 digests.
+
+| Source snapshot | SHA-256 before translation | SHA-256 after translation |
+|---|---|---|
+| show-me-vigivela.html | `8b60eecb8d79f28fd030c50cd357d241781c7ce9c502c44f6e02d089d1187977` | `618411d76c543d89a3843061e4a51af1ab9e875cd316cdfdc05f23b9a04353c5` |
+| show-me-vigivela.md | `642f9276d44b2ba9cceaee8c108436d525f4cbef255b630181b9d10597aaaadf` | `28f2e4e82ef04df13a543262dc47a0d1287a8c4cc14802e6217d089a00b01094` |
+| vigivela-PRD.md | `bdda4383e2ce9a96ff212c228f6a062bddd5a2bdf8e77d3d701dca8e22f1965f` | `2807ff6f04350ad1e8d36bffe7ed353d859d0dd3a378339b71a3a4ee1316e7e0` |
+
+## [2026-12-11] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 11
+- Issues found: 0
+
+## [2026-12-11] ingest | Ingested the PRD and full-stack walkthrough
+- Sources: vigivela-PRD.md, show-me-vigivela.html
+- Pages created: [[product/product-scope]], [[contracts/order-and-report]], [[delivery/order-lifecycle]], [[integrations/execution-routes]], [[decisions/sqlite-record]], [[delivery/task-acceptance]]
+- Pages updated: [[overview]]
+- Distinguished product requirements, design decisions, and open proposals on the relevant pages.
+
+## [2026-12-11] update | Initialized the Vigivela knowledge base
+- Created the schema, empty index, and overview stub.
+- Registered categories: product, contracts, delivery, integrations, decisions.
+- Registered the KB in AGENTS.md.
