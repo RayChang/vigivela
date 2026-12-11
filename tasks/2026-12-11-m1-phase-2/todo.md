@@ -47,6 +47,7 @@ Branch `feature/m1-phase2-engine`, based on `feature/m1-phase1-cli-core` at `11d
 - [x] 13 Drill: first delivery 2/3 → 3/3
 - [x] 14 Drills: concurrent decisions, usage, recovery, stop safely, impact observation
 - [x] 15 Verify: full suite, mutations, independent `dispatch-verifier` (see Results)
+- [ ] 16 Open items: decisions D1–D7 from the user, then work W1–W5 (see Open items)
 
 ## Working notes
 
@@ -75,21 +76,57 @@ Decisions:
 - Tool checks for phase 2: `file_exists`, `sha256`, `text_contains`, `text_absent`, run by the service on the file bytes inside the project root. No CSV comparator (user direction).
 - A review lists the versions it tested, read from disk together with the checks; these can differ from the publication record if the workspace changed after publishing (logged). A successful report delivers the versions that passed the final review; a failed or cancelled one lists the latest published version of each path.
 - Fault injection for the recovery drill: `VIGIVELA_TEST_FAULT=crash_after_publish_write` makes the service SIGKILL itself after a write and before recording it. It is honored only together with `VIGIVELA_TEST_EXECUTOR`.
-- Spec gaps, defaults until the user decides: the CLI table has no command for revoking a grant or for recording later observations, so `order.revoke` and `order.observe` are service methods only, exercised by the drills over the socket. `waiting_for_retry` resumes on a person's `retry`; there is no automatic backoff yet.
+- Spec gaps, defaults until the user decides: the CLI table has no command for revoking a grant or for recording later observations, so `order.revoke` and `order.observe` are service methods only, exercised by the drills over the socket (D5). `waiting_for_retry` resumes on a person's `retry`; there is no automatic backoff yet (D7).
 
-- Two executors racing for one step is tested at the claim level (`test/unit/claims.test.ts`, two connections to one database file) rather than through the CLI. One service runs per user (service lock) and the scheduler serializes each order, so a second worker on a step can only be an obsolete one; that case is covered end to end by the cancel and revoke tests in `drill-stop.test.ts`. This departs from plan §2, which asks for every drill as a service and CLI integration test, so it needs the user's decision.
+- Two executors racing for one step is tested at the claim level (`test/unit/claims.test.ts`, two connections to one database file) rather than through the CLI. One service runs per user (service lock) and the scheduler serializes each order, so a second worker on a step can only be an obsolete one; that case is covered end to end by the cancel and revoke tests in `drill-stop.test.ts`. This departs from plan §2, which asks for every drill as a service and CLI integration test: W3 and W5.
 
-## Follow-ups
+## Open items
 
-- Spec gaps above (revoke and observe commands; automatic retry) need a user decision.
-- New revisions are not implemented. Plan §2 delivers the spec's order lifecycle, which includes "a material change pauses for a new decision", and "changing scope, executor billing source or acceptance criteria opens a new decision and invalidates affected claims"; plan §3 does not mention them. So this is a phase 2 gap that needs the user's decision, not a phase 3 item. What exists: an executor question during execution pauses the order (`waiting_for_person`, resume step `execute`, `src/engine/engine.ts` `askQuestion`), but no test covers that path.
-- `src/engine/report.ts`: a successful report delivers the final review's versions, but no test tells this apart from the latest published versions (mutation M9 below survived).
-- `vigivela config` (executor selection, permissions, budget) is phase 3; phase 2 selects the scripted executor by environment variable.
+This is the single list of what remains. Everything raised in review, in the two CoVe passes and in the effort estimate (2026-12-11) is here; nothing open lives only in the conversation.
+
+### A. Decisions for the user
+
+Each has a recommended default with its basis. Nothing in B starts before its decision is made.
+
+| # | Question | Recommended default and basis |
+|---|---|---|
+| D1 | The PRD in the docs worktree has an uncommitted rewrite (not ours): the web UI leaves M1 and scenarios A–E are rewritten. The plan matches the rewrite; the committed PRD still has a web UI in M1 and web steps in scenarios B and C. Commit the rewrite? | Yes, by its author. Until then the committed plan and PRD contradict each other. |
+| D2.1 | New revisions: who can propose a change of scope or criteria? | The executor during a run only, for now. A person-initiated change needs a CLI command the spec does not have. Billing-source changes need `vigivela config` (phase 3). |
+| D2.2 | Does the proposed change become the r+1 draft directly, or does intake run again? | Directly, shown to a person for approval (same path as the first approval). |
+| D2.3 | Can a person reject the change and continue on r? | Yes: `approve` accepts r+1, `return "<reason>"` rejects it and continues r, `cancel` stops. |
+| D2.4 | With several revisions, what is "first delivery"? | The first review of the final revision; earlier revisions' reviews stay in the report history. |
+| D2.5 | Attempt and token limits per revision or across revisions? | Across revisions: the budget protects the person who approved it. |
+| D2.6 | Are r's artifacts reused for r+1? | Reviewed again under r+1's criteria; nothing passes on an earlier review. |
+| D3 | 3a needs a service switch, honored only with `VIGIVELA_TEST_EXECUTOR`, that lets a second test worker try to claim a step. Acceptable? | Yes, the same pattern as `VIGIVELA_TEST_FAULT`. |
+| D4 | 3b: how to stop an executor that survives a restart? A: record its process (group, start time) on the claim and kill it on restart. B: a separate workspace per claim, copied in after checks. C: an OS sandbox. | A now: the spec already requires terminating the child on cancellation, so A is needed in every option. Decide B or C with the real Claude Code adapter (phase 3); its own sandbox only covers shell commands. |
+| D5 | Revoking a grant and recording later observations have no CLI command in the spec. Add commands? | Keep them as service methods unless you want them on the CLI; adding them changes the spec. |
+| D6 | Spec says returned work goes `review → running`; we go `review → queued → running` so every attempt passes the claim check. Keep it and amend the spec text? | Keep it and amend the spec. |
+| D7 | How do `waiting_for_retry` and `waiting_for_executor` resume: automatically or by a person? | By a person (`retry`) for now; automatic retry with backoff later. |
+
+### B. Phase 2 work left (in this order)
+
+| # | Work | Size (estimate from reading the code) | Waits for |
+|---|---|---|---|
+| W1 | Test: a successful report delivers the versions that passed the final review (mutation M9 survived) | S | nothing |
+| W2 | Test: an executor question during execution pauses the order and resumes it with `execute` (`engine.ts` `askQuestion`, no test today) | S | nothing |
+| W3 | 3a: the plan's "two executors on one step" drill through the service | S: ~50–80 lines + ~80 test lines | D3 |
+| W4 | New revisions on a material change (no code bumps `orders.revision` today; `order_revisions` already supports `superseded` and immutable approved revisions) | M: ~300–450 lines + ~220–300 test lines | D2 |
+| W5 | 3b: stop or fence an executor that survives a restart; needs an out-of-process test executor | M–L: ~300–450 lines + ~200–250 test lines | D4 |
+
+Phase 2 is done when W1–W5 pass with `bun run build`, `bun run typecheck` and `bun run test`, and the user has answered D1–D7.
+
+### C. Phase 3 (recorded, not now)
+
+- **Secrets on this server.** The spec keeps API keys in the OS credential store. Bun's `Bun.secrets` needs a running secret service daemon on Linux (GNOME Keyring or KWallet) and its docs call it "not very useful for deployment secrets" (https://bun.com/docs/runtime/secrets). Whether it works headless under a systemd user service is unverified. Decide the store before the API adapter (plan §3.2); the spec text may need a fallback.
+- **Billing source.** In `claude -p`, an `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) in the environment always wins over the subscription login (https://code.claude.com/docs/en/authentication). The adapter must launch Claude Code without them for scenarios B and D. Proposed spec addition, pending the user.
+- **Workspace confinement.** Claude Code's sandbox covers only shell commands, not its edit tools; if it cannot start it runs unsandboxed unless `sandbox.failIfUnavailable` is set; Ubuntu AppArmor can block bubblewrap; its behavior under `-p` is not documented (https://code.claude.com/docs/en/sandboxing). Ties to D4.
+- **Usage from Claude Code.** `--output-format json` reports `usage` and `total_cost_usd`; top-level `usage` excludes subagent tokens (`modelUsage` includes them) and the cost fields are client-side estimates (https://code.claude.com/docs/en/agent-sdk/cost-tracking).
+- `vigivela config` (executor selection, permissions, budget); phase 2 selects the scripted executor by environment variable.
 - A manual shell run of the compiled binary was not done: the permission check denied the command. The same path (compiled binary, separate CLI processes, human `report` output) is covered by `drill-rework.test.ts`. To repeat by hand: start `vigivela service run` with `VIGIVELA_TEST_EXECUTOR`, `VIGIVELA_STATE_DIR` and `VIGIVELA_RUNTIME_DIR` pointing at temporary paths, then `init --accept-discovered`, `submit`, `approve --at`, `report`.
 
 ## Results
 
-Starting commit `11d3251` (`feature/m1-phase1-cli-core`). Bun 1.3.11. Nothing committed yet.
+Starting commit `11d3251` (`feature/m1-phase1-cli-core`). Bun 1.3.11. Committed as `7fb77fa` (code, tests, task file) and `7a922c5` (KB).
 
 | Check | Result |
 |---|---|
@@ -112,4 +149,5 @@ Starting commit `11d3251` (`feature/m1-phase1-cli-core`). Bun 1.3.11. Nothing co
 | Gap: no test changes a file between publish and review; review artifacts came from the publication record | red first: new test in `drill-rework.test.ts` (executor publishes, then writes the file directly) failed on the review's artifact list; fixed by listing the versions read from disk and delivering the final review's versions on success |
 | `bun run build` / `bun run typecheck` / `bun run test` after the fix | exit 0 / exit 0 / exit 0: 52 pass / 0 fail across 17 files; conformance identical to MemorySaver |
 | Caveat on the verifier's PASS | its brief called the recorded deviations "known and accepted as defaults pending a user decision"; the user had not accepted them, so the PASS does not cover them |
-| CoVe re-verification (2026-12-11) | gate rerun: exit 0 / 0 / 0, 52 pass. Mutations rerun in an isolated copy: M0 (resume → restart), M1 (review passes all), M2 (no write fence), M3 (conflict → absent), M4 (revocation ignored), M5 (duplicate usage), M6 (no version check), M7 (rework unmarked), M8 (review lists published versions) all red; M9 (report lists latest published instead of final review versions) survived, see Follow-ups. Corrected: the new-revision gap and the unit-level executor race are deviations from plan §2, not phase 3 items. |
+| CoVe re-verification (2026-12-11) | gate rerun: exit 0 / 0 / 0, 52 pass. Mutations rerun in an isolated copy: M0 (resume → restart), M1 (review passes all), M2 (no write fence), M3 (conflict → absent), M4 (revocation ignored), M5 (duplicate usage), M6 (no version check), M7 (rework unmarked), M8 (review lists published versions) all red; M9 (report lists latest published instead of final review versions) survived: W1. Corrected: the new-revision gap and the unit-level executor race are deviations from plan §2, not phase 3 items. |
+| CoVe of the plan and spec (2026-12-11) | 18 claims: 11 confirmed, 1 corrected (committed PRD vs plan: D1), 2 uncertain (secrets on headless Linux, workspace confinement under `claude -p`: section C), 4 spec gaps (D2, D5, D6, D7). Local references (Hodmi `639025b`, `4d2897d`, `apps/web` `bun test ./test/unit`, PRD scenarios A–E and the membership CSV case, cross-document links) all confirmed. |
