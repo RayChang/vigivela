@@ -27,7 +27,7 @@
 
 - [[decisions/sqlite-record|SQLite holds authoritative state]] — The service writes official state to SQLite so interfaces and executors can resume the same work.
 - [[decisions/runtime-and-service|Bun runtime and one local service]] — One Bun-compiled executable; a single per-user service owns the SQLite database and serves the CLI over a Unix socket.
-- [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 design. SQLite state is official and LangGraph only coordinates; claims are checked and fenced; the service checks the artifacts itself; closure writes one report.
+- [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 design. SQLite state is official and LangGraph only coordinates; claims are checked and fenced; a proposed change opens a new revision; executor processes are recorded and stopped; the service checks the artifacts itself; closure writes one report.
 
 ## lessons
 

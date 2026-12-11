@@ -4,6 +4,11 @@
 
 ---
 
+## [2026-12-11] capture | Phase 2 remaining work: race drill, new revisions, executor processes
+- Decisions: a proposed change opens a new revision (D2); executor processes are recorded and stopped (D4 option A); decided defaults D3, D5, D6, D7.
+- Lessons: test every command of a new pending decision; read the whole mutation report; startup cleanup runs before the socket opens; a test double must not do the service's job; check a negative check against a known positive.
+- Pages updated: [[decisions/engine-and-acceptance]], [[lessons/phase-2]], [[index]]
+
 ## [2026-12-11] capture | Lessons from re-verifying the phase 2 report
 - Two lessons added: a verifier brief must not pre-accept deviations; each half of a fix needs its own mutation
 - Pages updated: [[lessons/phase-2]]
