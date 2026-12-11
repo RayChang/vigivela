@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Agent worktrees (agent-worktree add)
+.worktrees/
