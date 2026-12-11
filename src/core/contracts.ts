@@ -132,6 +132,8 @@ export interface OrderStatus extends OrderView {
   workOrder: WorkOrder | null;
   // The latest review of the current revision.
   latestReview: Review | null;
+  // The draft of a proposed change while it waits for a decision, else null.
+  proposedWorkOrder: WorkOrder | null;
 }
 
 // `vigivela report`: the closure report once closed; for open work, the
@@ -263,10 +265,17 @@ export interface WorkOrder {
 
 export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail';
 
+// The agreement fields a proposed change can alter.
+export const WORK_ORDER_FIELDS = ['goal', 'scope', 'constraints', 'deliverables', 'criteria', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
+export type WorkOrderField = (typeof WORK_ORDER_FIELDS)[number];
+
 // The one decision an order is waiting for, and the commands that answer it.
 export type PendingDecision =
   | { kind: 'answer_question'; questionId: string; question: string; expectedDecision: string; commands: DecisionCommand[] }
   | { kind: 'approve_revision'; revision: number; commands: DecisionCommand[] }
+  // The executor proposed a change to the agreement during a run. `revision` is
+  // the proposed draft, `fromRevision` the agreement still in force.
+  | { kind: 'approve_change'; revision: number; fromRevision: number; changed: WorkOrderField[]; reason: string; commands: DecisionCommand[] }
   | { kind: 'judge_criteria'; criteria: string[]; testedVersions: ArtifactRef[]; commands: DecisionCommand[] }
   | { kind: 'resolve_block'; reason: string; commands: DecisionCommand[] };
 
@@ -385,7 +394,17 @@ export interface DeliveryReport {
   unresolvedCriteria: string[];
   exceptions: string[];
   impactStudy: ImpactStudy | null;
+  // Revisions the final one superseded, with their reviews. `firstDelivery`
+  // and `finalReview` belong to the final revision.
+  earlierRevisions: EarlierRevision[];
   closedAt: string;
+}
+
+export interface EarlierRevision {
+  revision: number;
+  status: 'approved' | 'superseded';
+  approvedAt: string | null;
+  reviews: Review[];
 }
 
 export type ObservationKind = 'missed_defect' | 'false_rejection' | 'impact_measurement';

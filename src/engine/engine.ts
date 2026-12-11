@@ -9,8 +9,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
-import type { ArtifactRef, ContextVersion, OrderState, Review, WaitingReason, WorkOrder } from '../core/contracts.ts';
-import { SCHEMA_VERSION } from '../core/contracts.ts';
+import type { ArtifactRef, ContextVersion, DecisionCommand, OrderState, Review, WaitingReason, WorkOrder, WorkOrderField } from '../core/contracts.ts';
+import { SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -316,12 +316,12 @@ export class Engine {
     return {};
   }
 
-  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, contextVersions: ContextVersion[]): WorkOrder {
+  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, contextVersions: ContextVersion[], revision = row.revision): WorkOrder {
     return {
       schemaVersion: SCHEMA_VERSION,
       projectId: row.projectId,
       orderId: row.orderId,
-      revision: row.revision,
+      revision,
       source: { kind: row.sourceKind, interface: row.sourceInterface, requester: row.requester },
       originalRequest: row.originalRequest,
       goal: proposal.goal,
@@ -463,7 +463,10 @@ export class Engine {
     const { row, claim, attempt, grant, limits } = claimed;
     const revision = getRevision(this.db, row.orderId, row.revision);
     const priorReview: Review | null = listReviews(this.db, row.orderId, row.revision).at(-1) ?? null;
-    const correction = priorReview ? listEvents(this.db, row.orderId).filter((e) => e.kind === 'correction').at(-1) : undefined;
+    // Why the person sent the work back: a returned candidate or a returned change proposal.
+    const returned = listEvents(this.db, row.orderId)
+      .filter((e) => e.revision === row.revision && (e.kind === 'correction' || e.kind === 'change_rejected'))
+      .at(-1);
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
     const request: ExecutorRequest = {
       ...this.baseRequest(row, root, documents),
@@ -474,7 +477,7 @@ export class Engine {
       permittedTools: ['publish'],
       remainingLimits: { tokens: limits.tokensLeft, attempts: limits.attemptsLeft },
       priorReview,
-      returnReason: correction?.reason ?? null,
+      returnReason: returned?.reason ?? null,
     };
     const tools: ExecutorTools = {
       publish: async (path, content) => this.publish(row, claim, attempt, path, content),
@@ -675,6 +678,19 @@ export class Engine {
       const executor = this.executor?.name ?? 'executor';
       switch (response.kind) {
         case 'result': {
+          // A proposal during execution that alters the agreement pauses for a
+          // new decision; the candidate, if any, is not reviewed under the old terms.
+          if (response.proposal) {
+            const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+            const proposed = this.workOrderFrom(row, response.proposal, attempt.contextVersions, row.revision + 1);
+            const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
+            if (changed.length > 0) {
+              endActiveClaim(this.db, row.orderId, 'released', now);
+              this.proposeChange(row, attempt, proposed, changed, response.summary, now);
+              break;
+            }
+            this.log(`order ${row.orderId}: attempt ${attempt.number} proposed the agreement unchanged; reviewing its candidate`);
+          }
           endActiveClaim(this.db, row.orderId, 'completed', now);
           const artifacts = latestPerPath(listArtifacts(this.db, row.orderId, attempt.attemptId));
           transition(
@@ -708,6 +724,38 @@ export class Engine {
       }
       markAttemptApplied(this.db, attempt.attemptId, now);
     });
+  }
+
+  // Save the proposed change as the next revision's draft and pause. The
+  // revision in force stays until a person approves, returns or cancels.
+  private proposeChange(row: OrderRow, attempt: AttemptRow, proposed: WorkOrder, changed: WorkOrderField[], summary: string | null, now: string): void {
+    const next = row.revision + 1;
+    saveDraft(this.db, row.orderId, next, proposed, now);
+    const reason = summary?.trim() || 'The executor proposed a change to the agreement.';
+    const missing = this.missingForDispatch(proposed);
+    const commands: DecisionCommand[] = missing.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
+    const unapprovable = missing.length > 0 ? ` It cannot be approved as proposed: it lacks ${missing.join(', ')}.` : '';
+    transition(
+      this.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: row.stateVersion,
+        from: ['running'],
+        to: 'waiting_for_person',
+        kind: 'change_proposed',
+        actor: this.executor?.name ?? 'executor',
+        reason,
+        payload: { attemptId: attempt.attemptId, revision: next, changed },
+        pendingDecision: { kind: 'approve_change', revision: next, fromRevision: row.revision, changed, reason, commands },
+        waiting: {
+          cause: 'change_pending',
+          detail: `The executor proposes revision ${next}, changing ${changed.join(', ')}: ${reason}${unapprovable} Revision ${row.revision} stays in force until a decision.`,
+        },
+        step: 'execute',
+      },
+      now,
+    );
+    this.log(`order ${row.orderId}: attempt ${attempt.number} proposes revision ${next} (${changed.join(', ')})`);
   }
 
   // --- Review ---------------------------------------------------------------------
@@ -778,7 +826,7 @@ export class Engine {
         blockOrder(this.db, current, { kind: 'not_authorized', reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'], payload }, now);
       } else if (failed.length > 0) {
         const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${c.evidence?.observed ?? 'no evidence'})`).join('; ')}`;
-        const limits = remainingLimits(this.db, row.orderId, row.revision, grant);
+        const limits = remainingLimits(this.db, row.orderId, grant);
         if (limits.exhausted) {
           blockOrder(
             this.db,
@@ -1008,4 +1056,9 @@ export class Engine {
       now,
     );
   }
+}
+
+// Agreement fields where a proposed work order differs from the one in force.
+function changedFields(current: WorkOrder, proposed: WorkOrder): WorkOrderField[] {
+  return WORK_ORDER_FIELDS.filter((f) => JSON.stringify(current[f] ?? null) !== JSON.stringify(proposed[f] ?? null));
 }

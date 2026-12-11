@@ -16,7 +16,7 @@ import { blockOrder, remainingLimits } from '../engine/claims.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
 import { transaction } from '../store/database.ts';
-import { answerQuestion, approveRevision, getRevision, questionReturnStep } from '../store/engine.ts';
+import { answerQuestion, approveRevision, getRevision, questionReturnStep, supersedeRevision } from '../store/engine.ts';
 import {
   activeAuthorization,
   endActiveClaim,
@@ -59,6 +59,34 @@ function testedVersions(refs: { path: string; digest: string }[]): string {
   return refs.map((r) => `${r.path}@${r.digest}`).join(', ');
 }
 
+// Authorize a draft revision for the configured executor within its budget,
+// and mark it approved (immutable from then on). Call inside the decision's transaction.
+function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor: string, now: string): Authorization {
+  const revision = getRevision(ctx.db, row.orderId, number);
+  if (!revision || revision.status !== 'draft') throw notPending(row, 'approve');
+  const executor = ctx.engine.executor;
+  if (!executor) throw new VigivelaError('not_authorized', 'No executor is configured, so nothing can be authorized to run this order.');
+  const missing = ctx.engine.missingForDispatch(revision.workOrder);
+  if (missing.length > 0 || !revision.workOrder.budget) {
+    throw new VigivelaError('not_authorized', `Revision ${number} cannot be dispatched: it lacks ${missing.join(', ') || 'a budget'}.`);
+  }
+  const grant: Authorization = {
+    authorizationId: newId('auth'),
+    revision: number,
+    actor,
+    policy: 'explicit_approval',
+    executor: executor.name,
+    grantedCapabilities: revision.workOrder.requiredCapabilities,
+    limits: revision.workOrder.budget,
+    grantedAt: now,
+    revokedAt: null,
+    revokeReason: null,
+  };
+  insertAuthorization(ctx.db, row.orderId, grant);
+  approveRevision(ctx.db, row.orderId, number, now);
+  return grant;
+}
+
 const DECISIONS: Record<DecisionMethod, Decide> = {
   'order.reply': (ctx, row, params, actor, now) => {
     const pending = row.pendingDecision;
@@ -84,28 +112,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   'order.approve': (ctx, row, params, actor, now) => {
     const pending = row.pendingDecision;
     if (pending?.kind === 'approve_revision') {
-      const revision = getRevision(ctx.db, row.orderId, row.revision);
-      if (!revision || revision.status !== 'draft') throw notPending(row, 'approve');
-      const executor = ctx.engine.executor;
-      if (!executor) throw new VigivelaError('not_authorized', 'No executor is configured, so nothing can be authorized to run this order.');
-      const missing = ctx.engine.missingForDispatch(revision.workOrder);
-      if (missing.length > 0 || !revision.workOrder.budget) {
-        throw new VigivelaError('not_authorized', `Revision ${row.revision} cannot be dispatched: it lacks ${missing.join(', ') || 'a budget'}.`);
-      }
-      const grant: Authorization = {
-        authorizationId: newId('auth'),
-        revision: row.revision,
-        actor,
-        policy: 'explicit_approval',
-        executor: executor.name,
-        grantedCapabilities: revision.workOrder.requiredCapabilities,
-        limits: revision.workOrder.budget,
-        grantedAt: now,
-        revokedAt: null,
-        revokeReason: null,
-      };
-      insertAuthorization(ctx.db, row.orderId, grant);
-      approveRevision(ctx.db, row.orderId, row.revision, now);
+      const grant = grantRevision(ctx, row, row.revision, actor, now);
       return transition(
         ctx.db,
         {
@@ -116,6 +123,36 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
           kind: 'approval',
           actor,
           payload: { approved: 'revision', revision: row.revision, authorizationId: grant.authorizationId, executor: grant.executor, limits: grant.limits },
+          step: 'execute',
+        },
+        now,
+      );
+    }
+    if (pending?.kind === 'approve_change') {
+      // The proposed draft becomes the agreement in force, on its own grant;
+      // the revision it replaces is kept, marked superseded.
+      if (row.revision !== pending.fromRevision) throw notPending(row, 'approve');
+      const grant = grantRevision(ctx, row, pending.revision, actor, now);
+      supersedeRevision(ctx.db, row.orderId, pending.fromRevision);
+      return transition(
+        ctx.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: params.at,
+          from: ['waiting_for_person'],
+          to: 'queued',
+          kind: 'approval',
+          actor,
+          payload: {
+            approved: 'change',
+            revision: pending.revision,
+            supersedes: pending.fromRevision,
+            changed: pending.changed,
+            authorizationId: grant.authorizationId,
+            executor: grant.executor,
+            limits: grant.limits,
+          },
+          revision: pending.revision,
           step: 'execute',
         },
         now,
@@ -156,6 +193,33 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
 
   'order.return': (ctx, row, params, actor, now) => {
     const pending = row.pendingDecision;
+    if (pending?.kind === 'approve_change') {
+      // Keep the revision in force: the executor continues under it and is told why.
+      const reason = params.text ?? '';
+      const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
+      if (!grant) {
+        return blockOrder(ctx.db, row, { kind: 'not_authorized', actor, reason: `${reason} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+      }
+      const limits = remainingLimits(ctx.db, row.orderId, grant);
+      if (limits.exhausted) {
+        return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Change returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+      }
+      return transition(
+        ctx.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: params.at,
+          from: ['waiting_for_person'],
+          to: 'queued',
+          kind: 'change_rejected',
+          actor,
+          reason,
+          payload: { revision: pending.revision, changed: pending.changed },
+          step: 'execute',
+        },
+        now,
+      );
+    }
     if (pending?.kind !== 'judge_criteria') throw notPending(row, 'return');
     const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
     if (!review) throw notPending(row, 'return');
@@ -165,7 +229,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     if (!grant) {
       return blockOrder(ctx.db, row, { kind: 'not_authorized', actor, reason: `${reason} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
     }
-    const limits = remainingLimits(ctx.db, row.orderId, row.revision, grant);
+    const limits = remainingLimits(ctx.db, row.orderId, grant);
     if (limits.exhausted) {
       return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'] }, now);
     }

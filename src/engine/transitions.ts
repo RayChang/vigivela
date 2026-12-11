@@ -28,6 +28,8 @@ export interface TransitionInput {
   waiting?: WaitingReason | null;
   step?: string | null;
   outcome?: ClosureOutcome | null;
+  // Make this revision the agreement in force (an approved change).
+  revision?: number;
 }
 
 export function loadOrder(db: Database, orderId: string): OrderRow {
@@ -67,13 +69,14 @@ export function transition(db: Database, input: TransitionInput, now: string): O
       step: input.step === undefined ? row.step : input.step,
       outcome: closing ? (input.outcome ?? null) : null,
       closedAt: closing ? now : null,
+      revision: input.revision,
     },
     now,
   );
   if (!written) throw staleState(loadOrder(db, row.orderId), input.expectedVersion);
   insertEvent(db, {
     orderId: row.orderId,
-    revision: row.revision,
+    revision: input.revision ?? row.revision,
     stateVersion: row.stateVersion + 1,
     fromState: row.state,
     toState: input.to,

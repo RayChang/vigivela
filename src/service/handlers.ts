@@ -218,6 +218,16 @@ function describeState(
           nextAction: { actor: 'person', description: `Review revision ${pending.revision}, then vigivela approve ${id} ${at} (or cancel).` },
         };
       }
+      if (pending?.kind === 'approve_change') {
+        const approve = pending.commands.includes('approve') ? `vigivela approve ${id} ${at} to make it the agreement, ` : '';
+        return {
+          waiting: row.waiting,
+          nextAction: {
+            actor: 'person',
+            description: `Review the proposed revision ${pending.revision} (changes ${pending.changed.join(', ')}): ${approve}vigivela return ${id} "<reason>" ${at} to keep revision ${pending.fromRevision}, or vigivela cancel ${id} ${at}.`,
+          },
+        };
+      }
       if (pending?.kind === 'judge_criteria') {
         return {
           waiting: row.waiting,
@@ -280,6 +290,7 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     ...orderView(ctx, row),
     workOrder: revision ? { ...revision.workOrder, authorization: grant } : null,
     latestReview: listReviews(ctx.db, row.orderId, row.revision).at(-1) ?? null,
+    proposedWorkOrder: row.pendingDecision?.kind === 'approve_change' ? (getRevision(ctx.db, row.orderId, row.pendingDecision.revision)?.workOrder ?? null) : null,
   };
 }
 

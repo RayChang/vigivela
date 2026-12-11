@@ -13,7 +13,7 @@ import type { Authorization, ContextVersion, DecisionCommand, OrderState } from 
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { Database } from '../store/database.ts';
-import { getAttempt, getRevision, insertAttempt, listAttempts, listUsage, type AttemptRow } from '../store/engine.ts';
+import { getAttempt, getRevision, insertAttempt, listAttempts, listOrderAttempts, listUsage, type AttemptRow } from '../store/engine.ts';
 import {
   activeAuthorization,
   activeClaim,
@@ -35,10 +35,11 @@ export interface ExecutorIdentity {
   capabilities: readonly string[];
 }
 
-// Execute attempts that count against the attempt limit: an attempt cut short
-// by a restart and rerun does not.
-export function attemptsUsed(db: Database, orderId: string, revision: number): number {
-  return listAttempts(db, orderId, revision, 'execute').filter((a) => a.outcome !== 'interrupted').length;
+// Execute attempts that count against the attempt limit, across every revision
+// of the order (an approved change does not reset the limit): an attempt cut
+// short by a restart and rerun does not count.
+export function attemptsUsed(db: Database, orderId: string): number {
+  return listOrderAttempts(db, orderId, 'execute').filter((a) => a.outcome !== 'interrupted').length;
 }
 
 export interface Limits {
@@ -48,8 +49,8 @@ export interface Limits {
   exhausted: string | null;
 }
 
-export function remainingLimits(db: Database, orderId: string, revision: number, grant: Authorization): Limits {
-  const used = attemptsUsed(db, orderId, revision);
+export function remainingLimits(db: Database, orderId: string, grant: Authorization): Limits {
+  const used = attemptsUsed(db, orderId);
   const attemptsLeft = Math.max(0, grant.limits.maxAttempts - used);
   const usage = summarizeUsage(listUsage(db, orderId));
   const tokensLeft = grant.limits.maxTokens === null ? null : Math.max(0, grant.limits.maxTokens - usage.knownTokens);
@@ -132,7 +133,7 @@ export function claimStep(
   if (ungranted.length > 0) return block('not_authorized', `The grant does not include ${ungranted.join(', ')}.`);
   const unavailable = required.filter((c) => !input.executor.capabilities.includes(c));
   if (unavailable.length > 0) return block('capability_unavailable', `The executor cannot provide ${unavailable.join(', ')}.`);
-  const limits = remainingLimits(db, row.orderId, row.revision, grant);
+  const limits = remainingLimits(db, row.orderId, grant);
   if (limits.exhausted) return block('limit_reached', limits.exhausted);
 
   const claim = {

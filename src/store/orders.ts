@@ -142,6 +142,8 @@ export interface OrderChange {
   step: string | null;
   outcome?: ClosureOutcome | null;
   closedAt?: string | null;
+  // Set only when an approved change makes a new revision the agreement in force.
+  revision?: number;
 }
 
 // Write a new state only if the order is still at expectedVersion, and advance
@@ -157,7 +159,7 @@ export function writeOrderState(
     .query(
       `UPDATE orders
          SET state = ?, state_version = state_version + 1, pending_decision = ?, waiting = ?, step = ?,
-             outcome = ?, closed_at = ?, updated_at = ?
+             outcome = ?, closed_at = ?, revision = COALESCE(?, revision), updated_at = ?
        WHERE order_id = ? AND state_version = ?`,
     )
     .run(
@@ -167,6 +169,7 @@ export function writeOrderState(
       change.step,
       change.outcome ?? null,
       change.closedAt ?? null,
+      change.revision ?? null,
       now,
       orderId,
       expectedVersion,
