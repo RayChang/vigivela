@@ -1,0 +1,83 @@
+import { join } from 'node:path';
+import { createInterface, type Interface } from 'node:readline';
+import type { InitPreview } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { numberedSources, preview as formatPreview } from './format.ts';
+
+export interface InitChoices {
+  exclude: string[];
+  add: string[];
+}
+
+// readline emits every buffered line at once and drops lines that arrive while
+// no question is pending, so typed-ahead or pasted answers would be lost. Queue
+// them instead. Resolves null once input ends (Ctrl+D).
+function lineReader(rl: Interface): (prompt: string) => Promise<string | null> {
+  const queue: string[] = [];
+  let pending: ((line: string | null) => void) | undefined;
+  let closed = false;
+  rl.on('line', (line) => {
+    if (pending) {
+      const resolve = pending;
+      pending = undefined;
+      resolve(line);
+    } else {
+      queue.push(line);
+    }
+  });
+  rl.on('close', () => {
+    closed = true;
+    pending?.(null);
+    pending = undefined;
+  });
+  return (prompt) => {
+    rl.setPrompt(prompt);
+    rl.prompt();
+    const next = queue.shift();
+    if (next !== undefined) return Promise.resolve(next);
+    if (closed) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      pending = resolve;
+    });
+  };
+}
+
+// Let a person review what init found: leave sources out by number, add paths,
+// then confirm. Returns null when they decline or end the input.
+export async function reviewSources(preview: InitPreview): Promise<InitChoices | null> {
+  process.stdout.write(`${formatPreview(preview)}\n\n`);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const ask = lineReader(rl);
+  try {
+    const sources = numberedSources(preview.toSave);
+    const exclude: string[] = [];
+    if (sources.length > 0) {
+      const answer = await ask('Numbers to leave out, separated by spaces (Enter keeps all): ');
+      if (answer === null) return null;
+      for (const token of answer.split(/[\s,]+/).filter(Boolean)) {
+        const source = sources[Number(token) - 1];
+        if (!/^\d+$/.test(token) || !source) {
+          throw new VigivelaError('usage', `"${token}" is not a number from the list.`);
+        }
+        // Absolute, so the service resolves it the same way from any subdirectory.
+        exclude.push(join(preview.root, source.path));
+      }
+    }
+
+    const add: string[] = [];
+    for (;;) {
+      const line = await ask('Path of a source to add (Enter to finish): ');
+      if (line === null) return null;
+      if (line.trim() === '') break;
+      add.push(line.trim());
+    }
+
+    const confirm = await ask(`Save project ${preview.root} with these sources? [Y/n] `);
+    if (confirm === null) return null;
+    const answer = confirm.trim().toLowerCase();
+    if (answer !== '' && answer !== 'y' && answer !== 'yes') return null;
+    return { exclude, add };
+  } finally {
+    rl.close();
+  }
+}

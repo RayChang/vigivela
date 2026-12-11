@@ -1,0 +1,83 @@
+// Error codes shared by the service, the client and the CLI. Each code maps to
+// one CLI exit code and one HTTP status, so every caller reports a failure the same way.
+
+export const EXIT = {
+  ok: 0,
+  failure: 1,
+  usage: 2,
+  notFound: 3,
+  notRegistered: 4,
+  serviceUnavailable: 5,
+  conflict: 6,
+  alreadyRunning: 7,
+} as const;
+
+export type ErrorCode =
+  | 'usage'
+  | 'invalid_request'
+  | 'path_not_found'
+  | 'project_not_registered'
+  | 'order_not_found'
+  | 'request_id_conflict'
+  | 'service_unavailable'
+  | 'service_mismatch'
+  | 'service_already_running'
+  | 'unsupported_database_version'
+  | 'unsafe_directory'
+  | 'internal';
+
+const EXIT_BY_CODE: Record<ErrorCode, number> = {
+  usage: EXIT.usage,
+  invalid_request: EXIT.usage,
+  path_not_found: EXIT.notFound,
+  project_not_registered: EXIT.notRegistered,
+  order_not_found: EXIT.notFound,
+  request_id_conflict: EXIT.conflict,
+  service_unavailable: EXIT.serviceUnavailable,
+  service_mismatch: EXIT.serviceUnavailable,
+  service_already_running: EXIT.alreadyRunning,
+  unsupported_database_version: EXIT.failure,
+  unsafe_directory: EXIT.failure,
+  internal: EXIT.failure,
+};
+
+const HTTP_BY_CODE: Record<ErrorCode, number> = {
+  usage: 400,
+  invalid_request: 400,
+  path_not_found: 404,
+  project_not_registered: 404,
+  order_not_found: 404,
+  request_id_conflict: 409,
+  service_unavailable: 503,
+  service_mismatch: 503,
+  service_already_running: 409,
+  unsupported_database_version: 500,
+  unsafe_directory: 500,
+  internal: 500,
+};
+
+const ERROR_CODES = new Set<string>(Object.keys(EXIT_BY_CODE));
+
+export function isErrorCode(value: unknown): value is ErrorCode {
+  return typeof value === 'string' && ERROR_CODES.has(value);
+}
+
+export class VigivelaError extends Error {
+  readonly code: ErrorCode;
+  readonly details: Record<string, unknown> | undefined;
+
+  constructor(code: ErrorCode, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'VigivelaError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function exitCodeFor(code: ErrorCode): number {
+  return EXIT_BY_CODE[code];
+}
+
+export function httpStatusFor(code: ErrorCode): number {
+  return HTTP_BY_CODE[code];
+}
