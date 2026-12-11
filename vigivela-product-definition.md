@@ -9,7 +9,7 @@ Vigivela is a CLI tool for managing work within a project. A user can submit a r
 | **Intake and clarification** | Use the request and project background to understand the goal. Ask about missing details that affect the result. Record what the user wants, what actions they authorize, and how they will know the work is complete. |
 | **Execution and adjustment** | Carry out the agreed work using the configured tools, skills, and executor. Record progress. Use tool results to adjust the next step, and ask the user when a decision would change the agreed scope. |
 | **Acceptance and delivery** | Check the actual result against the work order. Deliver the artifacts and a report showing what was checked, which criteria passed, and what remains unresolved. |
-| **Outcome observation** | When the user wants to know whether the work produced an improvement, record the starting point during intake and compare it with later observations. An order can close after delivery while this follow-up remains open. |
+| **Outcome observation** | Compare orders of similar kind and difficulty. Measure execution and adjustment accuracy by the need for human corrections or rework. Measure acceptance accuracy by missed defects and valid results wrongly rejected. Check completeness at first delivery against agreed requirements. Compare total tokens including retries at equivalent quality, aiming to use fewer. When requested, track project impact from a starting point at intake through follow-up after closure. |
 
 ## 2. Project initialization
 
@@ -32,7 +32,7 @@ If the selected executor becomes unavailable, the recommended behavior is to rec
 
 ## 4. Background engine and database
 
-The background engine manages orders and records progress independently of the interface used to submit them. The database stores projects, work orders, authorization, status, pending questions, and delivery results. For artifacts such as CSV files, reports, or code changes, it records where to find the artifact and which version was checked.
+The background engine manages orders and records progress independently of the interface used to submit them. The database stores projects, work orders, authorization, status, pending questions, and delivery results. Every order records execution, acceptance, and token usage. Record token usage as unknown when it is unavailable. For artifacts such as CSV files, reports, or code changes, it records where to find the artifact and which version was checked.
 
 **SQLite is the recommended first-version database.** It fits the proposed single-user, single-machine setup and lets the user install Vigivela without setting up a separate database service. The choice remains open for discussion.
 
