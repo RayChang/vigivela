@@ -18,7 +18,7 @@ import {
   type HealthResult,
   type RpcMethod,
 } from '../core/protocol.ts';
-import { Engine, type Fault } from '../engine/engine.ts';
+import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { handleDecision } from './decisions.ts';
@@ -77,8 +77,9 @@ function loadFaults(log: Logger): Set<Fault> {
   const faults = new Set<Fault>();
   if (!process.env.VIGIVELA_TEST_EXECUTOR) return faults;
   for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter(Boolean)) {
-    if (name !== 'crash_after_publish_write') throw new Error(`Unknown test fault "${name}".`);
-    faults.add(name);
+    const fault = FAULTS.find((f) => f === name);
+    if (!fault) throw new Error(`Unknown test fault "${name}".`);
+    faults.add(fault);
     log(`test fault enabled: ${name}`);
   }
   return faults;

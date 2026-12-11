@@ -68,7 +68,11 @@ export { SERVICE_ACTOR };
 export type Logger = (message: string) => void;
 
 // Test-only fault points, honored only with the scripted test executor.
-export type Fault = 'crash_after_publish_write';
+// Test switches, honored only together with the scripted test executor:
+// crash_after_publish_write stops the service hard after a write and before it is
+// recorded; race_second_worker makes a second worker contend for every execute claim.
+export const FAULTS = ['crash_after_publish_write', 'race_second_worker'] as const;
+export type Fault = (typeof FAULTS)[number];
 
 const GraphState = Annotation.Root({
   orderId: Annotation<string>(),
@@ -426,19 +430,33 @@ export class Engine {
     const executor = this.requireExecutor();
     const project = this.requireProject(row.projectId);
     const { documents, versions } = this.contextFor(row.projectId);
-    const outcome = transaction(this.db, () =>
-      claimStep(
-        this.db,
-        { orderId: row.orderId, expectedVersion: row.stateVersion, worker: `${executor.name}@${process.pid}`, executor, contextVersions: versions },
-        this.now(),
-      ),
+    const workers = [`${executor.name}@${process.pid}`];
+    if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
+    await Promise.all(
+      workers.map(async (worker) => {
+        // Let every contender see the same queued state before any of them claims.
+        if (workers.length > 1) await new Promise((resolve) => setImmediate(resolve));
+        let outcome: ClaimOutcome;
+        try {
+          outcome = transaction(this.db, () =>
+            claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now()),
+          );
+        } catch (error) {
+          // Another worker claimed the step first: this one runs nothing.
+          if (error instanceof VigivelaError && (error.code === 'stale_state' || error.code === 'claim_conflict')) {
+            this.log(`order ${row.orderId}: worker ${worker} lost the claim (${error.code})`);
+            return;
+          }
+          throw error;
+        }
+        if (outcome.kind === 'blocked') {
+          this.log(`order ${row.orderId}: not started: ${outcome.row.waiting?.detail ?? 'blocked'}`);
+          return;
+        }
+        const attempt = await this.runExecute(outcome, project.root, documents);
+        this.applyExecute(attempt);
+      }),
     );
-    if (outcome.kind === 'blocked') {
-      this.log(`order ${row.orderId}: not started: ${outcome.row.waiting?.detail ?? 'blocked'}`);
-      return;
-    }
-    const attempt = await this.runExecute(outcome, project.root, documents);
-    this.applyExecute(attempt);
   }
 
   private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, documents: ContextDocument[]): Promise<AttemptRow> {
