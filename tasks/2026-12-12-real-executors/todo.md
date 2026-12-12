@@ -33,7 +33,7 @@ Slice 3, the model API:
 - [x] `vigivela config executor model-api --credential <reference>`; the view lists both executors
 - [x] Drills against a stand-in for the model service; the live check stays pending without a key
 - [x] The contract suite shared by the two adapters (S14)
-- [x] Spec and plan updated; results, mutation checks, independent verification, lessons
+- [x] Spec and plan updated; results, mutation checks, lessons (the independent verification is the item under "Every slice")
 
 Slice 4, billing and recovery:
 
@@ -256,6 +256,7 @@ Follow-ups:
 - **A store that asks a person at every read** (`src/executor/credentials.ts`). The key is read at each call (S49). A keychain set to ask each time would stop every call for a person. Deferred to Open item 1: the store decides whether this can happen.
 - **A call cut short after the owner changed the executor during it** (`src/engine/engine.ts`, `recordCutShort`). The record then names the executor only, not who paid, because the choice that was in force is no longer the one chosen. Not drilled: it needs a change of executor during a call and a kill before the call ends. The choices are all kept in `project_executor_choices`, so the source could be looked up by time if this ever matters.
 - **Authorizing an agreement again for another executor.** See Open item 5.
+- **A key that comes back in another form** (`src/executor/model-api.ts`, `masked`). What is kept of a failure has the key masked where it appears as it is, after `Bearer`, or in a key-like shape. A gateway that repeated it encoded or cut would not be masked. Deferred: no service is known to do that, and the model itself never sees the key. Raised by the verifier.
 - **A call has no token limit of its own** (`src/executor/claude-code.ts`). A call is bounded by its time limit, and the order's token budget is checked between calls, so one call can pass the budget before the service sees it. The program has a limit in money (`--max-budget-usd`), not in tokens. Deferred: needs a decision on what a limit in money means on a subscription.
 - **Taking the executor away does not stop a call under way.** The call finishes and its result is recorded; nothing new starts. `vigivela cancel` stops a call.
 
@@ -490,3 +491,23 @@ Pending, each with the reason:
 - The Mac round of stage 1b: unchanged, see slice 2.
 - A call cut short after the owner changed the executor during it: not drilled (see Follow-ups).
 - The provider's fallback for a declined request is asked for at the provider's own address only (S37). No drill can reach that address; the unit test pins when the request asks for it.
+
+### Verification of slices 3 and 4
+
+An independent verifier (fresh context, read-only, told not to run the real program or the live script, not to use the network and not to open a login or credential file) ran the three commands itself on the tree as committed (`6fd4e0f`): `bun run build` → exit 0; `bun run typecheck` → exit 0; `bun run test` → 328 pass, 0 fail, 50 files, exit 0, the checkpointer conformance run the same as MemorySaver; no `socat` process and no service left afterwards. `VERDICT: PASS`.
+
+Its first report rested, for most criteria, on the names of the tests and on this file, and it had not read the two fixes of slice 4. It was asked to read them and reported again, `VERDICT: PASS`, with no defect that breaks a criterion or a rule of `AGENTS.md`. What it read and found:
+
+- The two fixes, line by line. `claimStep` has one caller, in `startExecution`, after the new check; recovery never starts an executor; the claim's own refusal still stands behind the check. An order held for its executor can be cancelled or goes on when that executor is chosen again. The record of a cut-short call is written in the transaction that ends the attempt, has an id no real call has, and is not written for a call whose response was recorded; its phase is the one the adapters record.
+- The billing and interruption drills, the whole file: every clause of criteria 35 to 39 is asserted.
+- The drills of criteria 25 to 28 and 30, and the path of the key from the store to the request: the value reaches the provider's client and nothing else.
+
+Its notes, and what was done with each:
+
+1. Criterion 36: that the order without an agreement is then authorized for the model API was shown only by its closing. Added: the drill reads the authorization of each of the three orders (`test/integration/drill-billing-recovery.test.ts`); the file passes (4 tests).
+2. Criterion 25: the source the drills agree to ends in `@<host>`, because the stand-in is not the provider's address; the bare form `api_key:<reference>` is pinned by the unit test "who pays is the key at the reference". Left as it is.
+3. Criterion 28: the time limit is drilled at intake and a person's stop during the work, not each at both. Left as it is: both end the request under way through the same code.
+4. Criterion 30: a second process beside the first is refused in the engine's own drill (`test/integration/drill-executor-process.test.ts`), not through the model's comparison tool, which runs one comparison after another by construction. Left as it is.
+5. A recorded cut-short call can be one more than the requests that were really under way (a request that returned in the moment before the attempt ended). Known: the total is then "unknown" where it could have been a number, never a number that is too low.
+6. A key repeated in another form by a gateway would not be masked. Recorded under Follow-ups.
+7. It did not run the mutation checks again; those results are this session's own. It did not read every line of `docs/` and `kb/`.
