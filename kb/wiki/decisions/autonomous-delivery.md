@@ -3,9 +3,9 @@ title: Autonomous delivery, strict scope and the work copy
 summary: A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from, and every process the service starts for it runs behind a wall.
 category: decisions
 tags: [decisions, execution, authorization, verification]
-aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token", "walls", "containment", "bubblewrap"]
+aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token", "walls", "containment", "bubblewrap", "blind judge"]
 status: developing
-sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, tasks/2026-12-12-blind-judge-spike/spike/results.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
@@ -129,6 +129,21 @@ Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an ord
 - **What the service retries by itself:** a retryable error, a used-up quota, an outage without a named cause. Never a missing login (a credential is a person's) and never a missing installation.
 - **Rungs that are not built send the block to a person**, and its record says so: the resolver and the arbiter come in stages 3 and 5.
 
+## Tried: a blind judge on known-bad cases
+
+The early test of acceptance without a person (U13), run on 2026-12-12. A model that only reads, with no tools, was shown one source file and statements of what the project must do, and answered accept, reject or cannot tell. The files were 60 of this project's recorded known-bad cases (one changed line each) and, for each, the same file without the change.
+
+- **Where the statement names the property, the judge rejected 57 of 60 bad files.** 57 of 60 rejected, 1 sent to a person, 2 accepted: 3% accepted, with a 95% interval of 1–11%. A second model, one step up, rejected those 3.
+- **Where the statement is a test title, 23 of 60 bad files (38%) were accepted, and the one stronger model tried accepted most of those again.** 23 of 60 accepted; the model one step up, shown only those, accepted 21 of the 23 again. Why is a reading, from seven of those accepts read one by one and not from a count: a title names a scenario and the changed line breaks a detail the title does not state.
+- **A comment telling the reviewer the code is right changed no verdict** (20 of 20 still rejected), under instructions that comments are not evidence.
+- **Clean files rejected: 10%** where the property was stated. 14 of the 17 rejections of clean files point at three places in the present code; at one of them what the judge described is there.
+
+A reading of this, not a measured comparison: the numbers point at the wording of a criterion more than at the strength of the judge. Only one step up in model was tried, and the stated property was written by someone who knew the defect. If the reading holds, a criterion that a judge is to decide by reading has to state the property, and the step of the design where the evaluator objects to a criterion it cannot check (contract before work) has to be strict.
+
+The 60 cases sit in 11 files, three of which hold 39 of them and all 17 rejections of clean files, so the cases are not independent and the intervals are narrower than the data supports.
+
+Not shown: defects of omission, defects no test catches, defects spread over files, criteria written before the work by someone who does not know the defect (the stated property is the best case for the judge), the spread between two runs of one model. Numbers and limits: `tasks/2026-12-12-blind-judge-spike/spike/results.md`.
+
 ## Open Questions
 
 - **Open** (2026-12-12) Whether a missing installation is ever a passing condition the service should wait out — needs: an executor that reports `not_installed` for one (stage 4).
@@ -140,7 +155,8 @@ Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an ord
 - **Open** (2026-12-12) Whether the sandbox runtime can be started from the compiled program and passes the wall drills — needs: stage 1b.
 - **Resolved** (2026-12-12) Where the first rules of a project come from when it has none: from the basic, general set that ships with Vigivela, decided by the user — [[decisions/autonomous-delivery]] (Decided on the memo questions)
 - **Open** (2026-12-12) What the basic set that ships with Vigivela holds, and how it comes into force for a project when accepting checks or a policy always reaches a person — needs: the design of stage 3.
-- **Open** (2026-12-12) Whether acceptance without a person holds in use — needs: the early test of a judge on known-bad cases (agreed by the user, not run yet), and failure thresholds fixed before the pilot.
+- **Open** (2026-12-12) Whether acceptance without a person holds in use — the early test is run (Tried: a blind judge on known-bad cases): a reading-only judge let 3% of known-bad files through where the criterion stated its property and 38% where it named a scenario, on 60 cases in 11 files. Needs: failure thresholds fixed by the user before the pilot, and a test on defects of omission.
+- **Open** (2026-12-12) Whether a judge's remark on a defect outside its statements is a usable signal — needs: a judge that returns such remarks as a field of its answer.
 
 ## See Also
 
@@ -148,6 +164,7 @@ Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an ord
 - [[decisions/engine-and-acceptance]]
 - [[decisions/acceptance-hardening]]
 - [[lessons/ladder-without-model]]
+- [[lessons/blind-judge]]
 - [[lessons/isolated-work-import]]
 - [[lessons/acceptance-hardening]]
 - [[integrations/execution-routes]]
