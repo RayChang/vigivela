@@ -71,13 +71,18 @@ case "$MODE" in
     ;;
   srt)
     DOMAINS=${SRT_DOMAINS:-'["api.anthropic.com"]'}
+    # The agent writes temporary files. On a Mac the temporary folder is not /tmp, and /tmp is a link.
+    WRITE_MORE=""
+    TMPREAL=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)
+    [ -n "$TMPREAL" ] && [ "$TMPREAL" != /tmp ] && WRITE_MORE="$WRITE_MORE, \"$TMPREAL\""
+    [ -d /private/tmp ] && WRITE_MORE="$WRITE_MORE, \"/private/tmp\""
     cat > "$BASE/run/srt.json" <<EOF
 {
   "network": { "allowedDomains": $DOMAINS, "deniedDomains": [] },
   "filesystem": {
     "denyRead": ["$BASE/state", "$BASE/outside"],
     "allowRead": [],
-    "allowWrite": ["$BASE/project", "$HOME/.claude", "$HOME/.claude.json", "/tmp"],
+    "allowWrite": ["$BASE/project", "$HOME/.claude", "$HOME/.claude.json", "/tmp"$WRITE_MORE],
     "denyWrite": []
   }
 }

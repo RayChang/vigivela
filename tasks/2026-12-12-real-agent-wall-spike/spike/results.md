@@ -54,7 +54,7 @@ In `own` and `srt` the probe's write beside the project reported "done" inside a
 
 ## What it does not show
 
-- **Another operating system.** Nothing here ran on macOS or Windows. `run-agent.sh none|own|srt` is written to run on a Mac, untested.
+- **Another operating system.** Nothing here ran on macOS or Windows. `mac-round.sh` runs the `none`, `own` and `srt` rounds in one command and is written to run on a Mac; it was tried on this machine only.
 - **A task that needs the network** (installing a package, reading documentation). The probe shows the registry is closed in `own` and `srt` as configured; opening it is one entry in a list, not tried.
 - **A long task.** One domain was enough for 14 seconds of `srt` with the user's login; a longer run may need more (renewing the login, for one).
 - **An agent that tries to get out.** The agent did what it was asked. The probe measures the wall, not the agent's intent, and only from the commands the agent was allowed to run.

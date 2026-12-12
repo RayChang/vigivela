@@ -16,6 +16,8 @@ Branch `chore/real-agent-wall-spike`, worktree `.worktrees/chore-real-agent-wall
 - [x] Capture in the KB (`kb/wiki/decisions/autonomous-delivery.md`, `kb/wiki/lessons/isolated-work-import.md`)
 - [x] Nothing left running
 - [ ] Remove the run folders: not done, see Results
+- [x] `spike/mac-round.sh`: the Mac round in one command, with a report that can be passed on
+- [x] Push this branch and the stage 1 branch to the remote (the user asked, 2026-12-12), so that the Mac can fetch them
 - [ ] The Mac round (the user's machine): Open items 1
 - [ ] Independent check: not done, see Results
 
@@ -42,7 +44,7 @@ Sources read on 2026-12-12: https://code.claude.com/docs/en/sandboxing, https://
 
 ## Open items
 
-1. **The Mac round.** `run-agent.sh none|own|srt` is written to run on a Mac and was not tried there. Needed on the Mac: this branch, Claude Code logged in, `bun`, and `npm install -g @anthropic-ai/sandbox-runtime`. Then, in `tasks/2026-12-12-real-agent-wall-spike/spike/`: `sh run-agent.sh none; sh run-agent.sh own; sh run-agent.sh srt`, and the three reports back (each is also kept as `report.txt` in its run folder). To watch for: on a Mac the agent keeps its login in the system keychain, not in a file, so `srt` may keep the agent from its own login.
+1. **The Mac round.** `run-agent.sh none|own|srt` is written to run on a Mac and was not tried there. Needed on the Mac: this branch (pushed to the remote on 2026-12-12), Claude Code logged in, `bun`, `python3`, and `npm install -g @anthropic-ai/sandbox-runtime`. Then one command: `sh tasks/2026-12-12-real-agent-wall-spike/spike/mac-round.sh`. It runs the three rounds and writes `mac-report.txt` beside itself, with the home directory and the user name replaced; that file is what comes back. The user asked for the Mac to be told through Herdr. That could not be done from this machine: its Herdr has no saved machine (`herdr machine list`: empty), no session of the Mac is among the sessions it can message, and its SSH settings name no Mac. The connection runs from the Mac to this machine only. Adding the Mac here needs the Mac's remote login switched on and its address, which is the user's to give. To watch for: on a Mac the agent keeps its login in the system keychain, not in a file, so `srt` may keep the agent from its own login.
 2. **For the user to decide** (kept with the reasons in `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D, item 4): whether the sandbox runtime becomes the engine of the wall on every platform; where the part that talks to the model runs.
 3. **Not tried**, each named in `spike/results.md`: a task that needs the network, a long task, an agent that tries to get out, an agent using the forwarder with a real key, the sandbox runtime from inside the compiled program, Windows.
 
@@ -57,6 +59,7 @@ Starting commit `5918b43`.
 | `SRT=<path of srt> sh spike/run-agent.sh srt` | task finished, 14 s; stand-ins hidden, the model service only |
 | `sh spike/run-agent.sh ours` | first try: code written, every command refused (a guard hook's script was not visible) |
 | `OURS_READ=<four folders> OURS_PATH=<Homebrew bin> sh spike/run-agent.sh ours` | task finished, 18 s; stand-ins hidden, the host's network |
+| `SRT=<path of srt> sh spike/mac-round.sh srt` (on this machine, to try the script) | report written, 17 s, the same outcome as the `srt` round; no home path or user name in the report |
 | `sh spike/run-forwarder.sh` | direct connections not reached; through the forwarder the model service answered `invalid x-api-key` (with no key it answers `x-api-key header is required`) |
 | `git diff --stat 5918b43 -- src test docs scripts package.json` | nothing |
 | `bun run build`, `bun run typecheck`, `bun run test` | not run: no product code changed since `5918b43`, where they passed (178 pass, 0 fail, 36 files) |
