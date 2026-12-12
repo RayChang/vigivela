@@ -4,7 +4,7 @@ summary: Pitfalls found while building the work copy, the import with strict sco
 category: lessons
 tags: [lessons, execution, testing]
 status: seedling
-sources: [tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md]
+sources: [tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
@@ -66,6 +66,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** An independent checker waited for its test run with `until ! pgrep -f "bun run test"`. The pattern matched the shell that ran the loop, so the wait never ended and the report came an hour late.
 - **Signal.** The user asked whether there was a result.
 - **Tripwire.** Briefs for a checker say: run the acceptance commands in the foreground with a time limit, and wait for nothing by process name. To count processes by name, use a pattern that cannot match the counting command (`[b]un run test`), or wait on a process id.
+
+## A barrier proven only with a stand-in for what it must contain
+
+- **Failure mode.** The wall was built and proven with the scripted executor, and the first real agent was planned for three stages later. The first real run behind it refused every command: the user's agent settings name a hook whose script lies elsewhere under the home directory, which the wall hides. The wall also had no way to let the model service through, which a real agent cannot work without.
+- **Signal.** The user's question after stage 1 ("it looks as if the AI cannot really work"), then a twenty-second run.
+- **Tripwire.** `tasks/2026-12-12-real-agent-wall-spike/spike/run-agent.sh` gives a real agent one small task under each wall and judges the task from outside. Before a stage is built on a part whose worth depends on the real thing it will hold, run the smallest trial with the real thing first. The design had named "the walls stop real tools from working" as a likely failure and still put the trial last.
 
 ## A copy placed inside what it copies
 
