@@ -6,10 +6,11 @@ User request (2026-12-12, zh-TW), in four steps:
 2. Before deciding, the user stated an aspiration: while an order is processed to completion, a person should take part as little as possible, and the architecture should be designed with ambition. Their example: with the strictest write rule (C), an AI that is blocked "直接開另一條線自己去研究解決方法來達成目的". They asked whether that is possible today.
 3. "那根據我的期許，專業的 AI 團隊專家會怎麼做？"
 4. "好的請寫成一份完整的設計 / 那這樣一開始的那兩題還要回答嗎？"
+5. "好都先照建議做": U1–U6 are decided as recommended. In the same message the user asked for three questions to be kept in a memo (Open items D).
 
 Branch `feature/acceptance-check-hardening`, worktree `.worktrees/feature-acceptance-check-hardening`, starting at `5b9e019`. This task writes documents only.
 
-The design is `design.md` in this folder. It is a proposal: nothing in it is built or binding until the user decides the rows of Open items A.
+The design is `design.md` in this folder. The user accepted it on 2026-12-12 by deciding U1–U6 as recommended (Open items A). Building it is a task of its own: `tasks/2026-12-12-isolated-work-and-import/`.
 
 ## Checklist
 
@@ -21,8 +22,9 @@ The design is `design.md` in this folder. It is a proposal: nothing in it is bui
 - [x] Give the user a plain zh-TW reading version
 - [x] Converge the open items: this file holds them; Open items B of the earlier task points here
 - [x] Record the lessons of the review in the KB
-- [ ] The user decides U1–U6 (Open items A)
-- [ ] After that: amend `docs/` as listed in design §14.1, capture the decisions in the KB, ingest the sources (Open items C)
+- [x] The user decides U1–U6 (Open items A): all as recommended, 2026-12-12
+- [x] Keep the user's three questions (Open items D)
+- [ ] Carried by the build task `tasks/2026-12-12-isolated-work-and-import/`: amend `docs/` as listed in design §14.1, capture the decisions in the KB, ingest the sources (Open items C)
 
 ## Acceptance criteria
 
@@ -54,9 +56,9 @@ Environment probe for T1: `bwrap --version` gives 0.6.1 and `sysctl kernel.unpri
 
 This is the single list of what remains for this task and for Open items B of the earlier task.
 
-### A. Decisions for the user
+### A. Decisions for the user (all decided 2026-12-12: as recommended)
 
-Each row has a recommended default. The reasons are in design §16 and the sections it names.
+The user answered "好都先照建議做". Each row stands as its recommended default. The reasons are in design §16 and the sections it names.
 
 | # | Question | Recommended default |
 |---|---|---|
@@ -94,6 +96,27 @@ Open items C of `tasks/2026-12-12-acceptance-check-hardening/todo.md` stays the 
 - Implementation decisions T1–T6 (design §16) are settled in stage 0 and recorded with their reasons.
 - Not in the design: where a delivered result lands when the person is working in the project directory (a branch or a merge request as the deliverable, PRD function 3); a resolver that runs beside a continuing worker; several orders at once.
 - The two secondary sources (StrongDM through Simon Willison's report, and a summary of the Claude Code team's article on verification) were not read at their origin. Nothing in the design rests on them alone: holdout checks (§10.3) are marked as an option the owner turns on.
+
+### D. Memo: three questions the user raised on 2026-12-12
+
+Kept at the user's request. Each has what was found and what is proposed; none is decided.
+
+1. **Where do a project's rules come from?**
+   - The user's concern: a project will often have none of the rules the design relies on. Their proposal: Vigivela ships default check rules; and a skill runs at `vigivela init`, in which the AI works the rules out with the person from the structure of the project, or scans the project for the rules it already has, and stores them for Vigivela to use while it processes orders.
+   - Found: this is a gap in the design. With no accepted policy every gate is `person` (design §6), so a project without rules gets no autonomy at all, and U1 names a starting policy without saying who writes it. The product already has the place for it: initialization discovers skills and knowledge sources and shows them for confirmation (product definition §2), and checks are accepted by digest.
+   - Proposed: design it before stage 3 is built, as part of that stage. Three parts: a starting policy that ships with Vigivela; discovery at `init` of the rules a project already has (its build, test and lint commands, its CI configuration, its agent instructions, the paths it protects); and a draft policy and draft checks that the AI writes from them and the person accepts once.
+   - Constraint: the AI drafts and only the person accepts (design §12, item 1). Open: what a default check can be, given that the service executes project content only after the owner accepted it.
+2. **Does the goal of continuing by itself still exist?**
+   - The user's goal: after an order finishes, find follow-on work from its report, open those orders automatically (in the database) and continue, so that the project improves recursively.
+   - Found: yes, in the PRD, as R09 (Autonomous progress: "select the next eligible job") and R10 (Continuous improvement: "candidate improvement orders"), delivered in M2 (scheduled scanning) and M3 (propose improvements). It is not in the implementation plan, which covers M1 only, and not in the design of this task, which covers one order.
+   - What is written differs from the user's goal in three ways. The PRD speaks of candidates that need authorization; nothing says they start by themselves. The sources it names are goals, the backlog, scheduled signals, scans, returned work, retries, costs and gaps in outcomes; the report of a finished order is not named as a source. R10's improvement orders are about how work is delivered, while the user's goal is about the project.
+   - Proposed: add a stage after stage 6 to the design, "next work": candidates taken from a closed order's report (what stayed unresolved, what was left out at import, the assumptions taken), admitted by the owner's rules like any other order (design §6), each with a measure fixed in advance (R09: "a metric to verify its value"), inside the ceilings, with rejected candidates remembered. The user confirms this reading before it is designed.
+3. **If it had failed after three months of use, where?**
+   - My judgment, not a finding: at acceptance without a person (design §10). The goal needs three things: the AI can do the work, it cannot damage anything, and the system can tell finished from unfinished without the person. The second can be proven by tests before use. The third can only be measured in use, and it is the assumption of design §17 with the least evidence behind it.
+   - How it would look: orders close as passed and are wrong, the person finds out, and turns the `accept` gate back to `person`; or most criteria cannot be judged by a tool and every order ends with the person anyway. Either way the product becomes a slower route to the same coding agent.
+   - Why this one: most projects have few checks a tool can run (the same root as question 1); the evaluator is the same kind of model as the worker; the published numbers are not reassuring (a 17% miss rate in Anthropic's own gate; "skew positive" graders); and the goal of question 2 multiplies it, since each follow-on order builds on a result nobody verified.
+   - Next most likely: the walls stop real tools from working (visible in the first week, not the third month); the coding agents themselves gain these abilities and the added layers cost more than they save; nobody maintains the rules.
+   - Proposed: test the weakest assumption first, not last. The build order puts the evaluator in stage 5. A small experiment can run right after stage 1: give an AI judge, blind, the known-bad cases this project already has with their answers (`tasks/2026-12-12-acceptance-check-hardening/mutations/mutations.json`) mixed with clean ones, and count the bad ones it lets through. Also fix, before the pilot, the numbers at which the approach is judged to have failed (share of orders closed with no person; share of sampled orders with a missed defect). Both are the user's to decide.
 
 ## Results
 
@@ -138,4 +161,5 @@ One reader with no part in writing the draft checked it against the spec, the PR
 ### Failed or pending
 
 - Nothing failed.
-- Pending: U1–U6 (Open items A). Until they are decided, nothing in the design is to be built, and the product documents are unchanged.
+- U1–U6 were decided as recommended after this section was first written (2026-12-12). The amendments to `docs/` and the build are carried by `tasks/2026-12-12-isolated-work-and-import/`.
+- Pending: the three proposals of Open items D.

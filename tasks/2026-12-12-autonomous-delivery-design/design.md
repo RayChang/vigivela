@@ -1,6 +1,6 @@
 # Autonomous delivery: an order runs to completion with a person as the last resort
 
-**Status.** Proposal, 2026-12-12. Nothing here is built. The user asked for this design after stating the aspiration in section 1. It becomes binding only where the user accepts it; the product documents in `docs/` change only with their agreement (section 16, U6). An independent reader reviewed the first draft against the spec, the PRD and the code; its eleven findings are applied (task file, Results).
+**Status.** Accepted by the user on 2026-12-12: U1–U6 decided as recommended (section 16). Nothing here is built yet; the build follows section 15. The user asked for this design after stating the aspiration in section 1. Three questions the user raised on accepting it are kept in the task file (Open items D): where a project's rules come from, work that continues by itself, and where the approach is most likely to fail. An independent reader reviewed the first draft against the spec, the PRD and the code; its eleven findings are applied (task file, Results).
 
 **How to read it.** Sections 1–3 give the aim, the starting point and the evidence. Section 4 is the whole design on one page. Sections 5–13 specify each part. Section 14 lists the changes to contracts, storage and engine. Section 15 is the build order with the drill that proves each stage. Section 16 lists the decisions that remain.
 
@@ -419,6 +419,8 @@ Each stage is a thin vertical slice that ends in drills in `bun run test`, drive
 Stage 5's roles go live in `shadow` first.
 
 ## 16. Decisions
+
+Decided by the user on 2026-12-12: every row of the table below as recommended ("好都先照建議做").
 
 For the user (each with the recommended default):
 
