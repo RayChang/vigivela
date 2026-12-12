@@ -96,13 +96,25 @@ After the wall was built the user doubted that it leaves an AI able to work, ask
 - **On a Mac the two ready-made walls behave as on Linux**, with the same settings: the task was finished, the stand-ins were hidden, the commands had no network (the agent's own sandbox) or the model service only (the sandbox runtime), and the agent's login worked inside the sandbox runtime. This project's wall cannot run there.
 - **What a wall is needed for** (the answer given to the user): it is what deciding without a person requires, not what the product requires. Where a person approves the start and looks at the result, the work copy and the import do their part without it.
 
+## Decided after the experiment
+
+The user decided on 2026-12-12, each as recommended (design, U7 to U10):
+
+- **The engine of the wall becomes Anthropic's sandbox runtime on every platform**, pinned, behind the wall interface. This project's bubblewrap wall stays until the sandbox runtime passes the stage 1 wall drills from the compiled program (stage 1b). Why: one engine ran the whole agent on Linux and on a Mac with the same settings and limits the network by a list of domains; isolation is not what this product is for, and this project's wall had a hole found within a day of being built. Rejected: keeping this project's wall as the only engine (no Mac, no list of domains); the agent's own sandbox as the base (it confines the commands, and the agent itself is held by its own permission rules, not by the system).
+- **A gate is `auto` only where a wall is in force.** With the wall off or unavailable every gate is `person`. This is what makes changing the engine a small risk: a machine without a wall asks, it does not run unprotected.
+- **The model key never enters the wall.** For the model API route the service calls the model outside the wall and the commands inside have no network.
+- **Stage 2 does not wait for stage 1b.**
+
+What would reopen them: the sandbox runtime cannot be started from the compiled program; a wall drill cannot be made to pass with it; Windows must be supported and it does not run there.
+
 ## Open Questions
 
 - **Resolved** (2026-12-12) Which mechanism contains an executor process on the first deployment (one Linux machine, one OS user) — [[decisions/autonomous-delivery]] (Built: walls: bubblewrap)
-- **Open** (2026-12-12) How an executor behind the wall reaches the one network service it needs, its model API, without reaching anything else — needs: the user's decision between a forwarder of this project's own (shown to work for a plain request) and the sandbox runtime's list of domains; and a run with a real key.
+- **Resolved** (2026-12-12) How an executor behind the wall reaches its model: for the model API route it does not, the service makes the calls outside; a coding agent that runs inside as a whole gets the model provider's domain as the only one allowed, by the sandbox runtime's list. Not tried: a real key, a long run.
 - **Resolved** (2026-12-12) What contains an executor on macOS: the agent's own sandbox and the sandbox runtime both did, in the Mac round of the experiment.
 - **Open** (2026-12-12) What contains an executor on Windows, or on a Linux that forbids unprivileged user namespaces — needs: a run on such a machine; the sandbox runtime is the candidate.
-- **Open** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform — needs: the user's decision (the Linux and Mac rounds are in), and a trial from inside the compiled program.
+- **Resolved** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform: yes, decided by the user; it happens when stage 1b passes.
+- **Open** (2026-12-12) Whether the sandbox runtime can be started from the compiled program and passes the wall drills — needs: stage 1b.
 - **Open** (2026-12-12) Where the first rules of a project come from when it has none — needs: a design before stage 3 (the user's memo, `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D).
 - **Open** (2026-12-12) Whether acceptance without a person holds in use — needs: an early test of an evaluator on known-bad cases, and failure thresholds fixed before the pilot (same memo).
 

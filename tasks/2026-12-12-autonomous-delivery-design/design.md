@@ -112,6 +112,13 @@ Mechanism. To be chosen by a spike before stage 1 (section 15). Candidates on Li
 
 Chosen on 2026-12-12: bubblewrap. The spike's answers are in `tasks/2026-12-12-isolated-work-and-import/spike/results.md`, and the wall as built is in the specification (Walls, under Execution and recovery). Not tried: macOS, and a system that forbids unprivileged user namespaces; there the service reports that it has no wall and starts no executor process or check command.
 
+Decided by the user on 2026-12-12, after a real agent was tried behind three kinds of wall on Linux and on a Mac (`tasks/2026-12-12-real-agent-wall-spike/spike/results.md`; U7 and U9 in section 16):
+
+- **The engine of the wall becomes Anthropic's sandbox runtime on every platform**, behind the wall interface that exists, at a pinned version. It confined the whole agent on both systems with the same settings and limits the network by a list of domains; this project's wall cannot run on a Mac and has no such list. This project's bubblewrap wall stays in force until the sandbox runtime passes the wall drills of stage 1 from the compiled program (stage 1b, section 15). It is taken out only then.
+- **What must be denied is listed and tested.** The sandbox runtime shows everything that is not denied, where this project's wall shows only what is listed. The state directory, the runtime directory and the user's credential stores are on its deny list, and the wall drills prove each.
+- **Known and accepted for now**: with the whole agent inside the wall, the agent's own login is inside too, and whatever the agent runs can read it; the sandbox runtime is at an early version, so it is pinned, wrapped, and the drills are run again before every upgrade.
+- **The model key never enters the wall.** For the model API route the service makes the model calls outside the wall, and the commands the model asks for run inside with no network at all. A coding agent that brings its own loop runs inside as a whole, with the model provider's domain as the only one allowed.
+
 Fast feedback. The import is the wall. For an agent that edits files itself, the adapter also configures the agent's own permission rules to the deliverables, so that the agent learns of a refusal at once and not after the call. That layer is advisory: the import decides.
 
 The model API route needs no work copy for file writes: its tool actions already go through the service. Commands it asks to run use the same walls.
@@ -147,6 +154,8 @@ A coding agent in the person's own interactive session, using the plugin, acts f
 A file in the project, `.vigivela/policy.json`, handled exactly like the checks file: validated field by field, in force only after `vigivela policy accept --digest <sha256>`, kept by the service as its own copy (`project_policy_sets`), protected from the executor because it lies under `.vigivela`. `vigivela policy` shows the accepted policy and the file as it is now.
 
 With no accepted policy every gate is `person`. That is today's behaviour, so nothing changes for a project until its owner accepts a policy.
+
+With no wall in force every gate is `person` too, whatever the policy says (decided by the user on 2026-12-12, U8). A wall is what lets the system decide without asking; where the service runs with the wall switched off, or cannot build one, it asks.
 
 Illustrative shape (field names are for the implementation to settle):
 
@@ -412,6 +421,7 @@ Each stage is a thin vertical slice that ends in drills in `bun run test`, drive
 |---|---|---|
 | 0 | The decisions of section 16; the spike on the wall mechanism; spec text | — |
 | 1 Walls and import | Work copy, containment, import with strict scope, control token, checks behind walls | A scripted worker writes `a/x` (listed) and `b/y` (not listed): only `a/x` is in the project; the attempt records `b/y` as left out. A link in the work copy that points at a file outside it is left out, and that file's content is nowhere in the project. A deletion outside the deliverables is not applied. A path under a standing check accepted after the approval is left out. A worker process that runs `vigivela approve` gets nothing and records nothing. A process the worker leaves behind is gone when the call returns. A check command cannot write into the project. |
+| 1b The wall's engine | The sandbox runtime behind the wall interface, at a pinned version, with the deny list of section 5.1. Beside stages 2 and 3, before stage 4. | Every wall drill of stage 1 passes with the sandbox runtime as the engine, started from the compiled program, on Linux and on a Mac. Until then this project's wall stays. |
 | 2 Ladder without a model | Block records, rung 1 and its caps, `no_progress`, review-round cap, timed resume, `stopConditions`, the brief, the report's autonomy part | Strict scope, no person: the first attempt writes out of scope and fails a criterion; the second reaches the goal inside the scope; the order closes with no person and the report shows one block ended at rung 1. Three refusals in a row end a call. A retryable failure resumes by itself and stops at its caps. A person's `retry` after the caps grants one round and no more. A `needsDecision` with an unknown category waits for a person. |
 | 3 Policy and rules | Policy file and acceptance, gate modes, admission and autonomous change by rules alone, `standing_policy`, ceilings, `shadow` records | An order an admission rule covers starts without approval; one outside it waits. A policy with an `auto` gate and no ceilings is refused. A widening inside `change.widenWithin` becomes a new revision with its standing checks and its own authorization, and the earlier revision is unchanged. A proposal that rewords one existing criterion, or drops a stop condition, waits for a person. One that lists a protected file waits for a person. An order that would pass a ceiling waits. In `shadow` the person decides and the system's decision is counted. With no accepted policy every drill of phase 2 passes unchanged. |
 | 4 Real executors (plan §3) | Claude Code and the model API behind the walls | Plan §3 gate, plus: the live agent's out-of-scope edit is left out. |
@@ -435,6 +445,17 @@ For the user (each with the recommended default):
 | U5 | May the rules the owner accepted in advance stand as the "independent authorization" of PRD R10 for more room to write and more budget, inside the bounds of the policy? Relaxed criteria stay with a person either way. | Yes. Without it, widening and extension wait for a person and the ladder ends at rung 2. |
 | U6 | Build in the order of section 15, and amend the PRD, spec and plan as listed in 14.1? | Yes. This replaces the earlier question of which recorded item to do next. |
 
+Decided by the user on 2026-12-12 after the real-agent experiment ("好採用你的建議"), each as recommended:
+
+| # | Question | Decided |
+|---|---|---|
+| U7 | What is the engine of the wall? | Anthropic's sandbox runtime on every platform, pinned, behind the wall interface. This project's wall stays until the sandbox runtime passes the stage 1 wall drills from the compiled program (section 5.1, stage 1b). |
+| U8 | May a gate be `auto` where no wall is in force? | No. With the wall off or unavailable every gate is `person` (section 6). |
+| U9 | Where is the model called when an API key is used? | By the service, outside the wall. The commands run inside with no network. The key never enters the wall (section 5.1). |
+| U10 | Does stage 2 wait for the engine of the wall? | No. It starts now; stage 1b runs beside it. |
+
+What would make these be taken up again: the sandbox runtime cannot be started from the compiled program; a wall drill does not pass with it and cannot be made to; it does not run on Windows and Windows must be supported.
+
 The earlier question on the write scope (A, B or C) is answered by section 5.2: C, enforced at import.
 
 For the implementation (mine to settle, recorded with reasons when taken):
@@ -456,6 +477,7 @@ Not in this design, noted for later: where a delivered result lands when the pro
 | The agreed criteria notice a candidate broken by a left-out file | An audit or observation finding such a delivery (5.2) |
 | A judge that sees only the structure of a change can still decide scope changes well | `shadow` agreement on the `change` gate below the policy threshold. Then widening is left to rules alone, and what rules do not cover goes to a person. |
 | Defining the autonomous change by structure leaves enough room for real work | The share of blocks that end at rung 4 because the needed change was not an autonomous one |
+| The sandbox runtime can be started from the compiled program and passes every wall drill of stage 1 | Stage 1b. Then this project's wall stays the engine on Linux, and a machine it cannot run on has no wall: every gate is `person` there (U8). |
 | The walls hold against an executor running as the same OS user | The stage 1 drills, repeated with the real executors in stage 4; any escape moves the default to a separate OS user |
 | Rejected first deliveries are usable canaries | An evaluator that fails them for reasons unrelated to the original defect |
 | The roles cost less than the waiting they remove | The token share of the roles in the metrics, set against measured person-wait time |
