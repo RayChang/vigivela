@@ -171,7 +171,7 @@ Assumption recorded: an executor that asks a question in the middle of its work 
    - `src/engine/engine.ts` `kick`: an unforeseen error in a step is only logged, and the order waits for the next kick. Deferred: it is the engine's general behaviour, older than this task; a rule for it (after how many repeats a person is told) belongs with the ladder of stage 2.
    - `src/engine/wall.ts`: tools installed under the home directory (`bun`, Homebrew) are not visible behind the wall unless the owner lists them in `VIGIVELA_WALL_READ`; `vigivela init` could propose the list. Deferred: no real executor yet.
    - `src/engine/wall.ts`: a check that needs to write beside the code it tests (build output, caches in the project) is refused. Deferred until a real project shows the need; the likely answer is a scratch copy for checks.
-4. **The user's three memo questions** are kept in `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D. Proposed there: design the starting rules before stage 3; add a stage 7 for follow-on work; test the evaluator early with known-bad cases and fix failure thresholds before the pilot.
+4. **The user's four memo questions** are kept in `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D. Proposed there: design the starting rules before stage 3; add a stage 7 for follow-on work; test the evaluator early with known-bad cases and fix failure thresholds before the pilot; and, on whether the wall is needed at all, tie `auto` gates to a wall being in force and try a real agent behind the wall and in its own sandbox before stage 2.
 
 ## Results
 
