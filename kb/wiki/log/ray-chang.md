@@ -9,6 +9,15 @@
 - Pages scanned: 24
 - Issues found: 0
 
+## [2026-12-12] capture | A search for private details read a condensed diff
+- Before a push, the search of the outgoing changes ran through a hook that condenses git output and missed a line. Repeated on plain git output over the whole remote history: the push added no private detail.
+- Pages created/updated: [[lessons/isolated-work-import]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 24
+- Issues found: 0
+
 ## [2026-12-12] capture | A real agent behind three kinds of wall
 - An experiment after the user doubted the wall: the agent finished its task behind every wall; this project's wall refused every command until four folders were listed and has no way to let one service through; a key can stay outside the wall. The proposals (the sandbox runtime as the engine on every platform) wait for the user.
 - Lesson: a barrier proven only with a stand-in for what it must contain.
