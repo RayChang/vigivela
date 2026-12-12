@@ -6,6 +6,32 @@
 
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 26
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 26
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 26
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 26
+- Issues found: 0
+
+## [2026-12-12] capture | Blind judge on known-bad cases: what a reading-only judge catches
+- The early test of acceptance without a person (U13): 60 known-bad files and their clean twins, three ways of stating what the code must do, two judges
+- Result: 3% of bad files accepted where the statement names the property; 38% where it is a test title, and a model one step up accepted most of those again; 60 cases in 11 files
+- Five lessons: a count named for more than it counts, an interpretation written as a result, cases counted where files were not, a test title is not a criterion, the clean half of a pair is not known to be clean
+- Pages created/updated: [[lessons/blind-judge]], [[decisions/autonomous-delivery]], [[index]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 25
 - Issues found: 0
 

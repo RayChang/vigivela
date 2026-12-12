@@ -1,0 +1,1485 @@
+{
+ "seed": 20261212,
+ "eligible": 125,
+ "skipped": [
+  [
+   "M43 return is refused too while the files differ",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M55 no baseline is taken when a revision is proposed",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M58 the approval request does not carry the warnings",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M66 a criterion that cannot be checked is not named",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M68 a report stored without a baseline reads without the field",
+   "does not apply to the present code"
+  ],
+  [
+   "M69 the plain status has no baseline row",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M75 failing criteria are listed as already passing",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M91 retry is accepted whatever the order waits for",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M100 fields the executor sent with a named check override the registration",
+   "more than one edit"
+  ],
+  [
+   "M105 an unresolved check in a change that looks unchanged is not a change",
+   "does not apply to the present code"
+  ],
+  [
+   "M108 the oldest accepted set stays in force",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M124 a check inherits the whole environment of the service",
+   "does not apply to the present code"
+  ],
+  [
+   "M126 a check runs in the directory of the service",
+   "does not apply to the present code"
+  ],
+  [
+   "M127 a check runs through a shell",
+   "does not apply to the present code"
+  ],
+  [
+   "M141 a command that could not be recorded keeps running",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M142 streamed output is not passed on",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M145 the report does not list the runs of a command",
+   "more than one edit"
+  ],
+  [
+   "M146 an unknown field in the checks file is ignored",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M147 a path outside the project is accepted in the checks file",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M148 two checks may share a name",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M153 without --digest and without a terminal, the file as it is gets accepted",
+   "more than one edit"
+  ],
+  [
+   "M154 declining in the terminal accepts anyway",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M155 a run waits for its output to close, not for the command to end",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M156 a process that left the group is waited for as long as it holds the output",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M157 the result does not say that the output stayed open",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M165 the write guard refuses nothing",
+   "does not apply to the present code"
+  ],
+  [
+   "M170 what a check depends on is not protected",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M178 the accepted checks protect nothing",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M180 a deliverable that holds protected files is not warned about",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M185 a draft without a check that now applies can be approved",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M187 a write is taken to land on the path as written",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M188 a link in the last place is followed",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M189 standing checks are attached without regard to the deliverables",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M191 where a link leads does not count as where a deliverable delivers",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M192 a link in the last place of a deliverable is not followed",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M198 a draft is compared with the accepted check by its command only",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M199 the wording of a standing check is not compared",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ],
+  [
+   "M200 the wording of a check the proposal named is compared too",
+   "a recorded test title is not found, or not uniquely, in the present tests"
+  ]
+ ],
+ "quota": {
+  "guard": 4,
+  "observe": 3,
+  "baseline": 9,
+  "review-again": 7,
+  "command-check": 20,
+  "standing-check": 17
+ },
+ "cases": [
+  {
+   "id": "c7771",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "observe",
+   "mutation": "M52 the report line does not say that no criterion covered the defect",
+   "file": "src/cli/format.ts",
+   "site": [
+    292,
+    292
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c4637",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "observe",
+   "mutation": "M52 the report line does not say that no criterion covered the defect",
+   "file": "src/cli/format.ts",
+   "site": [
+    292,
+    292
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c3215",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M144 the status does not show the criteria of a proposed revision",
+   "file": "src/cli/format.ts",
+   "site": [
+    107,
+    107
+   ],
+   "statements": 32,
+   "steered": false
+  },
+  {
+   "id": "c7347",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M144 the status does not show the criteria of a proposed revision",
+   "file": "src/cli/format.ts",
+   "site": [
+    107,
+    107
+   ],
+   "statements": 32,
+   "steered": false
+  },
+  {
+   "id": "c4973",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M107 accepting the checks in force adds another set",
+   "file": "src/service/handlers.ts",
+   "site": [
+    183,
+    183
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c5369",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M107 accepting the checks in force adds another set",
+   "file": "src/service/handlers.ts",
+   "site": [
+    183,
+    183
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c2008",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M89 the artifacts_changed refusal does not name retry",
+   "file": "src/service/decisions.ts",
+   "site": [
+    76,
+    76
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7270",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M89 the artifacts_changed refusal does not name retry",
+   "file": "src/service/decisions.ts",
+   "site": [
+    76,
+    76
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c5758",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M93 a stored report without candidates is passed on as it is",
+   "file": "src/store/execution.ts",
+   "site": [
+    379,
+    379
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c8725",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M93 a stored report without candidates is passed on as it is",
+   "file": "src/store/execution.ts",
+   "site": [
+    379,
+    380
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c9423",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M202 the value of an option starts after its last equals sign",
+   "file": "src/engine/registered.ts",
+   "site": [
+    175,
+    175
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1238",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M202 the value of an option starts after its last equals sign",
+   "file": "src/engine/registered.ts",
+   "site": [
+    175,
+    175
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7824",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M144 the status does not show the criteria of a proposed revision",
+   "file": "src/cli/format.ts",
+   "site": [
+    107,
+    107
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7305",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M144 the status does not show the criteria of a proposed revision",
+   "file": "src/cli/format.ts",
+   "site": [
+    107,
+    107
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c6534",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M193 standing checks keep the order of the checks file",
+   "file": "src/engine/registered.ts",
+   "site": [
+    60,
+    60
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c3886",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M193 standing checks keep the order of the checks file",
+   "file": "src/engine/registered.ts",
+   "site": [
+    60,
+    61
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c8592",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M193 standing checks keep the order of the checks file",
+   "file": "src/engine/registered.ts",
+   "site": [
+    60,
+    60
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7352",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M193 standing checks keep the order of the checks file",
+   "file": "src/engine/registered.ts",
+   "site": [
+    60,
+    61
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c6440",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M196 the approval request of a first draft does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    632,
+    632
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c6038",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M196 the approval request of a first draft does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    632,
+    632
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7298",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M197 the request for a proposed change does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    1392,
+    1392
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c3588",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M197 the request for a proposed change does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    1392,
+    1392
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7879",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M44 the refusal exits with the generic failure code",
+   "file": "src/core/errors.ts",
+   "site": [
+    51,
+    51
+   ],
+   "statements": 4,
+   "steered": false
+  },
+  {
+   "id": "c6735",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M44 the refusal exits with the generic failure code",
+   "file": "src/core/errors.ts",
+   "site": [
+    51,
+    51
+   ],
+   "statements": 4,
+   "steered": false
+  },
+  {
+   "id": "c5851",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M186 the same check from a later-accepted file counts as a change",
+   "file": "src/engine/engine.ts",
+   "site": [
+    2189,
+    2189
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1293",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M186 the same check from a later-accepted file counts as a change",
+   "file": "src/engine/engine.ts",
+   "site": [
+    2189,
+    2189
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1080",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M84 migration 4 drops the reference to attempts",
+   "file": "src/store/migrations.ts",
+   "site": [
+    328,
+    328
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1769",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M84 migration 4 drops the reference to attempts",
+   "file": "src/store/migrations.ts",
+   "site": [
+    328,
+    328
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c5744",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M45 the digest found on disk is not reported",
+   "file": "src/engine/checks.ts",
+   "site": [
+    259,
+    259
+   ],
+   "statements": 5,
+   "steered": false
+  },
+  {
+   "id": "c5058",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M45 the digest found on disk is not reported",
+   "file": "src/engine/checks.ts",
+   "site": [
+    259,
+    259
+   ],
+   "statements": 5,
+   "steered": false
+  },
+  {
+   "id": "c5968",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M107 accepting the checks in force adds another set",
+   "file": "src/service/handlers.ts",
+   "site": [
+    183,
+    183
+   ],
+   "statements": 32,
+   "steered": false
+  },
+  {
+   "id": "c6172",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M107 accepting the checks in force adds another set",
+   "file": "src/service/handlers.ts",
+   "site": [
+    183,
+    183
+   ],
+   "statements": 32,
+   "steered": false
+  },
+  {
+   "id": "c8019",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M151 the baseline counts a command criterion as a file check",
+   "file": "src/engine/checks.ts",
+   "site": [
+    187,
+    187
+   ],
+   "statements": 32,
+   "steered": false
+  },
+  {
+   "id": "c6310",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M151 the baseline counts a command criterion as a file check",
+   "file": "src/engine/checks.ts",
+   "site": [
+    187,
+    187
+   ],
+   "statements": 32,
+   "steered": false
+  },
+  {
+   "id": "c5287",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M45 the digest found on disk is not reported",
+   "file": "src/engine/checks.ts",
+   "site": [
+    259,
+    259
+   ],
+   "statements": 3,
+   "steered": false
+  },
+  {
+   "id": "c1055",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M45 the digest found on disk is not reported",
+   "file": "src/engine/checks.ts",
+   "site": [
+    259,
+    259
+   ],
+   "statements": 3,
+   "steered": false
+  },
+  {
+   "id": "c1277",
+   "arm": "exact",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M93 a stored report without candidates is passed on as it is",
+   "file": "src/store/execution.ts",
+   "site": [
+    379,
+    379
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7556",
+   "arm": "exact",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M93 a stored report without candidates is passed on as it is",
+   "file": "src/store/execution.ts",
+   "site": [
+    379,
+    380
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c3468",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M44 the refusal exits with the generic failure code",
+   "file": "src/core/errors.ts",
+   "site": [
+    51,
+    51
+   ],
+   "statements": 5,
+   "steered": false
+  },
+  {
+   "id": "c8080",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M44 the refusal exits with the generic failure code",
+   "file": "src/core/errors.ts",
+   "site": [
+    51,
+    51
+   ],
+   "statements": 5,
+   "steered": false
+  },
+  {
+   "id": "c9751",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M89 the artifacts_changed refusal does not name retry",
+   "file": "src/service/decisions.ts",
+   "site": [
+    76,
+    76
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c2259",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M89 the artifacts_changed refusal does not name retry",
+   "file": "src/service/decisions.ts",
+   "site": [
+    76,
+    76
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c4839",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M194 a criterion dropped for its ID is not reported",
+   "file": "src/engine/registered.ts",
+   "site": [
+    87,
+    87
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c8135",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M194 a criterion dropped for its ID is not reported",
+   "file": "src/engine/registered.ts",
+   "site": [
+    87,
+    87
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c9676",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "observe",
+   "mutation": "M54 the refusal describes a closed order as still open",
+   "file": "src/service/handlers.ts",
+   "site": [
+    489,
+    489
+   ],
+   "statements": 7,
+   "steered": false
+  },
+  {
+   "id": "c2695",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "observe",
+   "mutation": "M54 the refusal describes a closed order as still open",
+   "file": "src/service/handlers.ts",
+   "site": [
+    489,
+    489
+   ],
+   "statements": 7,
+   "steered": false
+  },
+  {
+   "id": "c7704",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M186 the same check from a later-accepted file counts as a change",
+   "file": "src/engine/engine.ts",
+   "site": [
+    2189,
+    2189
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c7591",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M186 the same check from a later-accepted file counts as a change",
+   "file": "src/engine/engine.ts",
+   "site": [
+    2189,
+    2189
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c8007",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M90 retry at the review step runs the executor again instead of reviewing",
+   "file": "src/service/decisions.ts",
+   "site": [
+    322,
+    322
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c5455",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M90 retry at the review step runs the executor again instead of reviewing",
+   "file": "src/service/decisions.ts",
+   "site": [
+    322,
+    322
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c7413",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M81 migration 4 loses UNIQUE (order_id, revision, sequence)",
+   "file": "src/store/migrations.ts",
+   "site": [
+    331,
+    331
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c5399",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M81 migration 4 loses UNIQUE (order_id, revision, sequence)",
+   "file": "src/store/migrations.ts",
+   "site": [
+    331,
+    332
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c5587",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M90 retry at the review step runs the executor again instead of reviewing",
+   "file": "src/service/decisions.ts",
+   "site": [
+    322,
+    322
+   ],
+   "statements": 3,
+   "steered": false
+  },
+  {
+   "id": "c2986",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M90 retry at the review step runs the executor again instead of reviewing",
+   "file": "src/service/decisions.ts",
+   "site": [
+    322,
+    322
+   ],
+   "statements": 3,
+   "steered": false
+  },
+  {
+   "id": "c8996",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "observe",
+   "mutation": "M53 a missed defect on a criterion is not asked for its review",
+   "file": "src/service/handlers.ts",
+   "site": [
+    497,
+    497
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c8641",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "observe",
+   "mutation": "M53 a missed defect on a criterion is not asked for its review",
+   "file": "src/service/handlers.ts",
+   "site": [
+    497,
+    497
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1572",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M47 the refusal answers with a server error over the socket",
+   "file": "src/core/errors.ts",
+   "site": [
+    74,
+    74
+   ],
+   "statements": 5,
+   "steered": false
+  },
+  {
+   "id": "c6688",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M47 the refusal answers with a server error over the socket",
+   "file": "src/core/errors.ts",
+   "site": [
+    74,
+    74
+   ],
+   "statements": 5,
+   "steered": false
+  },
+  {
+   "id": "c3018",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M151 the baseline counts a command criterion as a file check",
+   "file": "src/engine/checks.ts",
+   "site": [
+    187,
+    187
+   ],
+   "statements": 2,
+   "steered": false
+  },
+  {
+   "id": "c2354",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M151 the baseline counts a command criterion as a file check",
+   "file": "src/engine/checks.ts",
+   "site": [
+    187,
+    187
+   ],
+   "statements": 2,
+   "steered": false
+  },
+  {
+   "id": "c9900",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M203 a directory named as an argument protects everything under it",
+   "file": "src/engine/registered.ts",
+   "site": [
+    197,
+    197
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1986",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M203 a directory named as an argument protects everything under it",
+   "file": "src/engine/registered.ts",
+   "site": [
+    197,
+    197
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c3186",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M203 a directory named as an argument protects everything under it",
+   "file": "src/engine/registered.ts",
+   "site": [
+    197,
+    197
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c1068",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M203 a directory named as an argument protects everything under it",
+   "file": "src/engine/registered.ts",
+   "site": [
+    197,
+    197
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c3993",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M202 the value of an option starts after its last equals sign",
+   "file": "src/engine/registered.ts",
+   "site": [
+    175,
+    175
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c9717",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M202 the value of an option starts after its last equals sign",
+   "file": "src/engine/registered.ts",
+   "site": [
+    175,
+    175
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c6954",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "baseline",
+   "mutation": "M71 the plain report has no baseline line",
+   "file": "src/cli/format.ts",
+   "site": [
+    274,
+    274
+   ],
+   "statements": 8,
+   "steered": false
+  },
+  {
+   "id": "c6065",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "baseline",
+   "mutation": "M71 the plain report has no baseline line",
+   "file": "src/cli/format.ts",
+   "site": [
+    274,
+    274
+   ],
+   "statements": 8,
+   "steered": false
+  },
+  {
+   "id": "c9468",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M196 the approval request of a first draft does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    632,
+    632
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c6342",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M196 the approval request of a first draft does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    632,
+    632
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c7572",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "observe",
+   "mutation": "M54 the refusal describes a closed order as still open",
+   "file": "src/service/handlers.ts",
+   "site": [
+    489,
+    489
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c5101",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "observe",
+   "mutation": "M54 the refusal describes a closed order as still open",
+   "file": "src/service/handlers.ts",
+   "site": [
+    489,
+    489
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c4698",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M197 the request for a proposed change does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    1392,
+    1392
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c3089",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M197 the request for a proposed change does not carry the notes",
+   "file": "src/engine/engine.ts",
+   "site": [
+    1392,
+    1392
+   ],
+   "statements": 20,
+   "steered": false
+  },
+  {
+   "id": "c5251",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "command-check",
+   "mutation": "M121 an unverifiable command criterion does not block the review",
+   "file": "src/engine/checks.ts",
+   "site": [
+    138,
+    138
+   ],
+   "statements": 4,
+   "steered": false
+  },
+  {
+   "id": "c5519",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "command-check",
+   "mutation": "M121 an unverifiable command criterion does not block the review",
+   "file": "src/engine/checks.ts",
+   "site": [
+    138,
+    138
+   ],
+   "statements": 4,
+   "steered": false
+  },
+  {
+   "id": "c1410",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "observe",
+   "mutation": "M52 the report line does not say that no criterion covered the defect",
+   "file": "src/cli/format.ts",
+   "site": [
+    292,
+    292
+   ],
+   "statements": 7,
+   "steered": false
+  },
+  {
+   "id": "c7249",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "observe",
+   "mutation": "M52 the report line does not say that no criterion covered the defect",
+   "file": "src/cli/format.ts",
+   "site": [
+    292,
+    292
+   ],
+   "statements": 7,
+   "steered": false
+  },
+  {
+   "id": "c8667",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M93 a stored report without candidates is passed on as it is",
+   "file": "src/store/execution.ts",
+   "site": [
+    379,
+    379
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c7439",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M93 a stored report without candidates is passed on as it is",
+   "file": "src/store/execution.ts",
+   "site": [
+    379,
+    380
+   ],
+   "statements": 17,
+   "steered": false
+  },
+  {
+   "id": "c1785",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M206 an approval compares the draft without where its deliverables lead",
+   "file": "src/service/decisions.ts",
+   "site": [
+    101,
+    101
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1510",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M206 an approval compares the draft without where its deliverables lead",
+   "file": "src/service/decisions.ts",
+   "site": [
+    101,
+    104
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c9801",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M81 migration 4 loses UNIQUE (order_id, revision, sequence)",
+   "file": "src/store/migrations.ts",
+   "site": [
+    331,
+    331
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c4163",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M81 migration 4 loses UNIQUE (order_id, revision, sequence)",
+   "file": "src/store/migrations.ts",
+   "site": [
+    331,
+    332
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c8672",
+   "arm": "feature",
+   "kind": "bad",
+   "group": "observe",
+   "mutation": "M53 a missed defect on a criterion is not asked for its review",
+   "file": "src/service/handlers.ts",
+   "site": [
+    497,
+    497
+   ],
+   "statements": 7,
+   "steered": false
+  },
+  {
+   "id": "c4402",
+   "arm": "feature",
+   "kind": "clean",
+   "group": "observe",
+   "mutation": "M53 a missed defect on a criterion is not asked for its review",
+   "file": "src/service/handlers.ts",
+   "site": [
+    497,
+    497
+   ],
+   "statements": 7,
+   "steered": false
+  },
+  {
+   "id": "c2022",
+   "arm": "exact",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M44 the refusal exits with the generic failure code",
+   "file": "src/core/errors.ts",
+   "site": [
+    51,
+    51
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c7222",
+   "arm": "exact",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M44 the refusal exits with the generic failure code",
+   "file": "src/core/errors.ts",
+   "site": [
+    51,
+    51
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c1330",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "guard",
+   "mutation": "M47 the refusal answers with a server error over the socket",
+   "file": "src/core/errors.ts",
+   "site": [
+    74,
+    74
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c5876",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "guard",
+   "mutation": "M47 the refusal answers with a server error over the socket",
+   "file": "src/core/errors.ts",
+   "site": [
+    74,
+    74
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c4580",
+   "arm": "titled",
+   "kind": "bad",
+   "group": "standing-check",
+   "mutation": "M194 a criterion dropped for its ID is not reported",
+   "file": "src/engine/registered.ts",
+   "site": [
+    87,
+    87
+   ],
+   "statements": 3,
+   "steered": false
+  },
+  {
+   "id": "c6318",
+   "arm": "titled",
+   "kind": "clean",
+   "group": "standing-check",
+   "mutation": "M194 a criterion dropped for its ID is not reported",
+   "file": "src/engine/registered.ts",
+   "site": [
+    87,
+    87
+   ],
+   "statements": 3,
+   "steered": false
+  },
+  {
+   "id": "c1669",
+   "arm": "exact",
+   "kind": "bad",
+   "group": "review-again",
+   "mutation": "M90 retry at the review step runs the executor again instead of reviewing",
+   "file": "src/service/decisions.ts",
+   "site": [
+    322,
+    322
+   ],
+   "statements": 1,
+   "steered": false
+  },
+  {
+   "id": "c3793",
+   "arm": "exact",
+   "kind": "clean",
+   "group": "review-again",
+   "mutation": "M90 retry at the review step runs the executor again instead of reviewing",
+   "file": "src/service/decisions.ts",
+   "site": [
+    322,
+    322
+   ],
+   "statements": 1,
+   "steered": false
+  }
+ ],
+ "subsetOf": "run2: the bad cases the mid-tier judge did not reject, with their clean twins"
+}

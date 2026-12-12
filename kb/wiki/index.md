@@ -39,6 +39,7 @@
 - [[lessons/acceptance-hardening|Acceptance hardening lessons]] — Pitfalls found while closing three acceptance gaps, each with its signal and a tripwire.
 - [[lessons/isolated-work-import|Work copy, import and wall lessons]] — Pitfalls found while building the work copy, the import with strict scope and the wall, each with its signal and a tripwire.
 - [[lessons/ladder-without-model|Ladder without a model lessons]] — Pitfalls found while building block records, the caps and the retry by the service, each with its signal and a tripwire.
+- [[lessons/blind-judge|Blind judge experiment lessons]] — Pitfalls found while testing a reading-only judge on known-bad cases, each with its signal and a tripwire.
 
 ## Sources (4)
 
