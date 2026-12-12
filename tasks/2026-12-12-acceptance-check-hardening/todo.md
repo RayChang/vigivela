@@ -143,7 +143,7 @@ Changed after the independent verifiers' findings (Results, Part 2):
 
 ## Open items
 
-This is the single list of what remains. The user decided every row of A as recommended on 2026-12-12 ("好都照建議做"); all six are built (Results, Part 2). B holds two open discussions with the user. C is recorded for later.
+This is the single list of what remains. The user decided every row of A as recommended on 2026-12-12 ("好都照建議做"); all six are built (Results, Part 2). The two discussions of B were held on 2026-12-12 and led to a design; what is open now is in `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items. C is recorded for later.
 
 ### A. Decisions for the user (all decided 2026-12-12: as recommended)
 
@@ -160,17 +160,14 @@ Defaults that proposals 4 and 5 will use unless the user says otherwise (not que
 
 ### B. Work left
 
-Nothing is being built. Two discussions with the user are open. They started on 2026-12-12; the user wants to discuss both before anything is built, and has not answered yet.
+Nothing is being built. The two discussions were held on 2026-12-12. Before deciding, the user stated an aspiration: while an order is processed to completion, a person takes part as little as possible. That changed both questions, and the user asked for a full design: `tasks/2026-12-12-autonomous-delivery-design/design.md`.
 
-1. **How far may an executor write?** The write guard goes one step past D5: it refuses a write under a path where a standing check applies when the approved revision does not carry that check. Options put to the user:
-   - A: keep the current rule (any path in the workspace, except what a check rests on and such paths). Recommended.
-   - B: drop that step. A work order could then name deliverables elsewhere and write into the checked path unchecked.
-   - C: allow only the paths the approved work order lists as deliverables. Simplest to explain; every extra file costs the person an approval.
-2. **What to do next among the items in C.** Order proposed to the user:
-   - First, what decides whether the protection holds once a real executor is connected: (a) an executor that runs as the person's OS user can run `vigivela approve` and `vigivela checks accept` itself, the most serious one, which was missing from the short lists given to the user before 2026-12-12; (b) writes that do not go through the mediated `publish`; (c) secrets in stored command output; (d) processes outside a check's process group.
-   - Then proposals 6 and 8 (small, visible to the person), then 7 and 9, then 10–13.
+1. **How far may an executor write?** Options put to the user: A, keep the current rule; B, drop the step that refuses a write under a path where a standing check applies and the approved revision does not carry it; C, allow only the paths the approved work order lists as deliverables. A was recommended first. With the aspiration the recommendation is C, enforced when the work is brought into the project, with the cost of each extra file carried by the owner's rules instead of an approval (design §5.2, §8.4). Not decided by itself: it stands or falls with the design.
+2. **What to do next among the items in C.** The order first proposed was: what decides whether the protection holds with a real executor (self-approval, writes past the mediated `publish`, secrets in stored output, processes outside a check's process group), then proposals 6 and 8, then 7 and 9, then 10–13. The design's build order replaces it (design §15), and the task file of the design shows where each item of C goes (its Open items B).
 
-For the next session: ask the user for their view on 1 and 2 before proposing any work. State of the repository: `develop` on GitHub is at `36c08fa`; this branch is that commit plus the one that adds this note, which is not pushed; the worktree of this branch still exists.
+What the user is asked to decide is the six rows U1–U6 in `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items A. The two questions above need no separate answer.
+
+State of the repository: `develop` on GitHub is at `36c08fa`; this branch is ahead of it by commits that are not pushed; the worktree of this branch still exists.
 
 ### C. Recorded for later
 
