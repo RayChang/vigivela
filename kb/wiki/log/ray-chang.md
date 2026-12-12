@@ -4,6 +4,21 @@
 
 ---
 
+## [2026-12-13] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 30
+- Issues found: 0
+
+## [2026-12-13] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 29
+- Issues found: 0
+
+## [2026-12-13] capture | Stage 4 slice 1: Claude Code as a project's executor
+- Decisions: slice order, the agreed billing source, what the agent is given, the two new reasons an executor is unavailable, what stays open
+- Lessons: a stage wrongly called separable from the wall, the agent's refusal under `.claude`, a variable that changes who pays, a stand-in that twice picked the wrong step, a build that compiled without type-checking, a message that named the program's directory, a check no tool can express
+- Pages created/updated: [[decisions/claude-code-executor]], [[lessons/real-executors]], [[index]]
+
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 27

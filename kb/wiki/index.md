@@ -31,6 +31,7 @@
 - [[decisions/acceptance-hardening|Acceptance guard, baseline and uncovered misses]] — A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion.
 - [[decisions/command-checks|Checks that run a command, standing checks and protected files]] — The owner registers commands and accepts them by digest; the service runs them once per review, attaches standing checks by the deliverables and guards the files they rest on.
 - [[decisions/autonomous-delivery|Autonomous delivery, strict scope and the work copy]] — A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from, and every process the service starts for it runs behind a wall.
+- [[decisions/claude-code-executor|Claude Code as a project's executor]] — Chosen per project with an agreed billing source, started once per call with its own customizations off, and never behind a wall that cannot give it its hosts.
 
 ## lessons
 
@@ -41,6 +42,7 @@
 - [[lessons/ladder-without-model|Ladder without a model lessons]] — Pitfalls found while building block records, the caps and the retry by the service, each with its signal and a tripwire.
 - [[lessons/blind-judge|Blind judge experiment lessons]] — Pitfalls found while testing a reading-only judge on known-bad cases, each with its signal and a tripwire.
 - [[lessons/policy-and-rules|Policy and rules lessons]] — Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode, each with its signal and a tripwire.
+- [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code as a project's executor, each with its signal and a tripwire.
 
 ## Sources (4)
 
