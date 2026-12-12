@@ -174,7 +174,6 @@ Proposals 6–13 above, and these follow-ups:
 - `src/engine/engine.ts`: the baseline is part of the work order handed to the executor. Harmless for the scripted executor; decide with the first real adapter (plan §3) whether an executor should see it.
 - `stopConditions` are stored and never evaluated (part of proposal 8).
 - Observations are listed per order; nothing adds up misses per criterion or per check kind (part of proposals 6 and 9).
-- The detached worktree `.worktrees/review-develop`, made for the read-only analysis, can be removed.
 
 From Part 2, to close before a real executor is connected (plan §3):
 
@@ -354,7 +353,7 @@ Verifier findings and what was done:
 
 ## Results, Part 2
 
-Starting commit `63aa1c1` (the end of Part 1 on this branch). Bun 1.3.11. Nothing was pushed or merged.
+Starting commit `63aa1c1` (the end of Part 1 on this branch). Bun 1.3.11. Pushed and merged at the end (Final state of Part 2).
 
 ### Item 6 (D1): review one candidate more than once
 
@@ -453,4 +452,4 @@ Failed or pending checks:
 
 - No check failed.
 - The mutation runs on the final tree finished after the commit that added this table, each in an isolated copy: `command-check` 59 of 59 red, `standing-check` 48 of 48, `review-again` 16 of 16, `baseline` 24 of 24, `guard` 9 of 9, `observe` 7 of 7; 163 mutations, all red, and the restored copy green each time. Reports: `mutations/<set>.out`. The independent verifiers read earlier reports and reproduced four mutations by hand; they did not run the sets.
-- Nothing was pushed or merged.
+- Merged and pushed on 2026-12-12 at the user's request: `develop` was moved forward to this branch (a fast-forward, as earlier work reached `develop`) and pushed. The detached read-only checkout `.worktrees/review-develop` was removed. Before the push the outgoing diff was searched for local paths, addresses, mail and keys, because the repository is public; it holds only test fixtures.
