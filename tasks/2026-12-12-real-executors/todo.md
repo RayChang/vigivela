@@ -511,3 +511,5 @@ Its notes, and what was done with each:
 5. A recorded cut-short call can be one more than the requests that were really under way (a request that returned in the moment before the attempt ended). Known: the total is then "unknown" where it could have been a number, never a number that is too low.
 6. A key repeated in another form by a gateway would not be masked. Recorded under Follow-ups.
 7. It did not run the mutation checks again; those results are this session's own. It did not read every line of `docs/` and `kb/`.
+
+The lesson of this verification is on `kb/wiki/lessons/real-executors.md` ("A verifier's first verdict rested on the author's own description"). KB lint after it: 0 errors, 0 warnings.

@@ -9,6 +9,14 @@
 - Pages scanned: 32
 - Issues found: 0
 
+## [2026-12-13] capture | Stage 4 slices 3 and 4: the verification
+- lessons/real-executors: one entry (a verifier's first verdict rested on the author's own description).
+
+## [2026-12-13] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 32
+- Issues found: 0
+
 ## [2026-12-13] capture | Stage 4 slice 4: billing and recovery with two executors
 - decisions/model-api-executor: an authorization does not carry over to another executor; a cut-short call is of unknown size.
 - lessons/real-executors: two entries (a retry after a change of executor had no way back; an interrupted call counted as nothing).

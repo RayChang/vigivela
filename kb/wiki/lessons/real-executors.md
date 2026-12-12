@@ -151,6 +151,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The interruption drill with each real adapter, which asked for the order's total after the restart.
 - **Tripwire.** The same drill expects one record without a count for the call that was cut short, and an unknown total. A stand-in that costs nothing hides what a real call costs: when a drill moves from a stand-in to the real thing, ask again what each failure path leaves unpaid or uncounted.
 
+## A verifier's first verdict rested on the author's own description
+
+- **Failure mode.** The independent verifier ran the three commands itself and returned a pass. For most criteria its "yes" rested on the names of the tests and on the Results section, and it had not read the two fixes of the slice. The brief had asked whether each test's assertions prove its criterion, and had not asked for the line that does. A pass built on the author's words is the author's opinion a second time.
+- **Signal.** The verifier's own report, which said what it had not read. It was asked to read those parts, and then found an assertion that was missing: an order approved after the change of executor was shown to be authorized for the new one only by its closing.
+- **Tripwire.** A verifier brief asks, for each criterion, for the `path:line` of the assertion that proves it, and for a line-by-line reading of every fix. A report without them is sent back before its verdict is recorded. See also "A verifier brief pre-accepted the deviations" on [[lessons/phase-2]].
+
 ## See also
 
 - [[decisions/claude-code-executor]]
@@ -158,3 +164,4 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - [[decisions/model-api-executor]]
 - [[lessons/isolated-work-import]]
 - [[lessons/policy-and-rules]]
+- [[lessons/phase-2]]
