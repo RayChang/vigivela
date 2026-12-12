@@ -97,9 +97,9 @@ Open items C of `tasks/2026-12-12-acceptance-check-hardening/todo.md` stays the 
 - Not in the design: where a delivered result lands when the person is working in the project directory (a branch or a merge request as the deliverable, PRD function 3); a resolver that runs beside a continuing worker; several orders at once.
 - The two secondary sources (StrongDM through Simon Willison's report, and a summary of the Claude Code team's article on verification) were not read at their origin. Nothing in the design rests on them alone: holdout checks (§10.3) are marked as an option the owner turns on.
 
-### D. Memo: three questions the user raised on 2026-12-12
+### D. Memo: four questions the user raised on 2026-12-12
 
-Kept at the user's request. Each has what was found and what is proposed; none is decided.
+Kept at the user's request (the fourth was raised in two side questions before the wall was built and again after it). Each has what was found and what is proposed; none is decided.
 
 1. **Where do a project's rules come from?**
    - The user's concern: a project will often have none of the rules the design relies on. Their proposal: Vigivela ships default check rules; and a skill runs at `vigivela init`, in which the AI works the rules out with the person from the structure of the project, or scans the project for the rules it already has, and stores them for Vigivela to use while it processes orders.
@@ -117,6 +117,14 @@ Kept at the user's request. Each has what was found and what is proposed; none i
    - Why this one: most projects have few checks a tool can run (the same root as question 1); the evaluator is the same kind of model as the worker; the published numbers are not reassuring (a 17% miss rate in Anthropic's own gate; "skew positive" graders); and the goal of question 2 multiplies it, since each follow-on order builds on a result nobody verified.
    - Next most likely: the walls stop real tools from working (visible in the first week, not the third month); the coding agents themselves gain these abilities and the added layers cost more than they save; nobody maintains the rules.
    - Proposed: test the weakest assumption first, not last. The build order puts the evaluator in stage 5. A small experiment can run right after stage 1: give an AI judge, blind, the known-bad cases this project already has with their answers (`tasks/2026-12-12-acceptance-check-hardening/mutations/mutations.json`) mixed with clean ones, and count the bad ones it lets through. Also fix, before the pilot, the numbers at which the approach is judged to have failed (share of orders closed with no person; share of sampled orders with a missed defect). Both are the user's to decide.
+4. **Is the wall necessary, and what does it become on a Mac or on Windows?**
+   - The user's concern: the wall brings many limits and looks as if it keeps the AI from doing real work; it is tied to Linux ("建立沙盒是必要的嗎？").
+   - Found, what needs a wall: three promises. The worker cannot decide in a person's name (the control token and the database are the user's own files, so a process of the same user can read or change them). It cannot change what the order does not deliver (the import decides what enters through the service; a process outside a wall can write the project directly). It cannot read the user's credentials. Without a wall each rests on the worker behaving. Where a person approves the start and looks at the result, that is how coding agents are used today, and the work copy and the import still do their part. With a gate in `auto` nobody looks.
+   - Found, what is not proven: the wall was exercised with the scripted executor only. Whether a real agent finishes real work behind it is unknown. Expected obstacles: no network (the model service, installing packages), no version history in the copy, checks that write build output into the project, tools installed under the home directory. Question 3 above already named "the walls stop real tools from working" as the next most likely failure.
+   - Found, outside this project (documentation read on 2026-12-12, https://code.claude.com/docs/en/sandboxing): Claude Code has a sandbox of its own. It uses bubblewrap on Linux and on WSL2 and Seatbelt on macOS, with a file layer and a network layer that lets named domains through a proxy. It covers shell commands only: the agent's own file tools are governed by permission rules, and MCP servers and hooks run outside it. So the mechanism chosen here is the one the agent's maker uses, and a route for a Mac and for Windows (through WSL2) exists already.
+   - Found, as built: without a wall the service starts no executor process unless the owner sets `VIGIVELA_WALL=off`. Nothing ties the wall to the gate modes yet (they are stage 3).
+   - Proposed: (a) the wall is what autonomy requires, not what the product requires. A rule for stage 3: a gate can be `auto` only where a wall is in force; elsewhere every gate is `person`. (b) Three levels: no wall (a person at every gate); the agent's own sandbox, where this project's wall does not exist (weaker: it is set on the agent's side and does not cover everything; which gates it may open is to be decided); this project's wall around the whole agent (Linux), needed for full `auto`. (c) Before stage 2, a small experiment with a real agent on one small real task, done two ways: behind this project's wall with a way out to the model service only, and with the agent's own sandbox. Record what breaks. It answers with evidence whether the AI can work in there and whether this project needs a wall of its own.
+   - The user's to decide: whether (c) comes before stage 2, and whether (a) becomes a rule of the design.
 
 ## Results
 
@@ -162,4 +170,4 @@ One reader with no part in writing the draft checked it against the spec, the PR
 
 - Nothing failed.
 - U1–U6 were decided as recommended after this section was first written (2026-12-12). The amendments to `docs/` and the build are carried by `tasks/2026-12-12-isolated-work-and-import/`.
-- Pending: the three proposals of Open items D.
+- Pending: the four proposals of Open items D.
