@@ -1,15 +1,15 @@
 ---
-title: Work copy and import lessons
-summary: Pitfalls found while building the work copy and the import with strict scope. Each entry names the signal that caught it and the tripwire against a repeat.
+title: Work copy, import and wall lessons
+summary: Pitfalls found while building the work copy, the import with strict scope and the wall. Each entry names the signal that caught it and the tripwire against a repeat.
 category: lessons
 tags: [lessons, execution, testing]
 status: seedling
-sources: [tasks/2026-12-12-isolated-work-and-import/todo.md]
+sources: [tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
 
-# Work copy and import lessons
+# Work copy, import and wall lessons
 
 Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-12-isolated-work-and-import/todo.md`. The decisions are on [[decisions/autonomous-delivery]].
 
@@ -36,6 +36,42 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The test that opens an older database compared whole rows with the rows before the migration, so any added column failed it, and the failure said nothing about whether earlier data changed.
 - **Signal.** The full suite after adding one nullable column.
 - **Tripwire.** `test/unit/database.test.ts` now compares each earlier column and requires each added column to be empty. A migration test states both halves: what must stay, and what the new part starts as.
+
+## An absence that was asserted where nothing was present
+
+- **Failure mode.** The drill of a check command behind the wall asserted that the command saw an empty home directory. The home directory of that test held nothing, so the assertion also held with the real home directory shown.
+- **Signal.** A mutation run: the wall was changed to show the real home directory, and this drill still passed while another failed.
+- **Tripwire.** The drill now puts a file there, and its twin without the wall asserts that the same command sees it (`test/integration/drill-walls.test.ts`). Every "it cannot see, reach or leave X" is paired with a run of the same script without the barrier that does see, reach or leave X; an assertion of absence with no such twin proves nothing. Break the barrier on purpose and watch the test fail before trusting it.
+
+## A witness that lived inside what the barrier protects
+
+- **Failure mode.** Fifteen older drills counted how often a check ran by a file the check wrote into the project. Once checks could not write there, they failed, though the behaviour they test had not changed.
+- **Signal.** The full suite right after the wall was wired in (147 pass, 15 fail), and the first failure's output: "cannot create .runs: Read-only file system".
+- **Tripwire.** Those files state at their top that they run without the wall and why; the wall has drills of its own. When a new barrier makes old tests fail, read each one and decide which of two things it is: a test of the old permission (keep it, in the mode where the permission exists) or a real break. Do not loosen the barrier to make them pass.
+
+## A convenience that read the caller's wish as a permission
+
+- **Failure mode.** To let tools installed under the home directory run, the wall showed the file of any program that lay outside what it showed. The program's path is part of the command line, and an executor writes its own command line. It could have named any executable file of the user's, or one in another attempt's copy, and read it behind the wall.
+- **Signal.** The independent check, reading with a hostile executor in mind.
+- **Tripwire.** `test/unit/wall.test.ts`, "a program named by a path must lie in what the wall shows…". For every input that widens what a confined process gets, name who chose the value. The owner's `PATH` and the owner's list may widen; a value the confined party supplies may only be looked up inside what is already shown.
+
+## A deliberate break that left a real process behind
+
+- **Failure mode.** A mutation run broke the wall on purpose (no process table of its own). The service that the worker's CLI starts for itself then survived the wall and ran on the host for 80 minutes. The drill's cleanup only knew the marked `sleep`, and its assertion only looked for that.
+- **Signal.** A process listing made for another reason.
+- **Tripwire.** `test/integration/drill-walls.test.ts` now asserts that the only service for the sandbox's state directory is the test's own, and its cleanup stops any other. A test of a barrier cleans up for the case where the barrier fails, since that is the case it exists for.
+
+## A wait that matched itself
+
+- **Failure mode.** An independent checker waited for its test run with `until ! pgrep -f "bun run test"`. The pattern matched the shell that ran the loop, so the wait never ended and the report came an hour late.
+- **Signal.** The user asked whether there was a result.
+- **Tripwire.** Briefs for a checker say: run the acceptance commands in the foreground with a time limit, and wait for nothing by process name. To count processes by name, use a pattern that cannot match the counting command (`[b]un run test`), or wait on a process id.
+
+## A copy placed inside what it copies
+
+- **Failure mode.** A work copy whose directory lay inside the project copied itself into itself until the path was too long.
+- **Signal.** A unit test that made such a copy on purpose to test hidden directories (`ENAMETOOLONG`).
+- **Tripwire.** `test/unit/wall.test.ts`, "the service's own directories stay hidden…", asserts that the copy's own directory is not in its manifest. In the product the copies live in the state directory, which is left out by name; the guard makes that hold wherever the state directory is.
 
 ## See Also
 
