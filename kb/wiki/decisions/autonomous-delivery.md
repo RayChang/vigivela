@@ -3,16 +3,16 @@ title: Autonomous delivery, strict scope and the work copy
 summary: A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from, and every process the service starts for it runs behind a wall.
 category: decisions
 tags: [decisions, execution, authorization, verification]
-aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token", "walls", "containment", "bubblewrap", "blind judge"]
+aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token", "walls", "containment", "bubblewrap", "blind judge", "policy file", "standing policy", "shadow mode", "ceilings", "basic policy"]
 status: developing
-sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, tasks/2026-12-12-blind-judge-spike/spike/results.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, tasks/2026-12-12-blind-judge-spike/spike/results.md, tasks/2026-12-12-policy-and-rules/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
 
 # Autonomous delivery, strict scope and the work copy
 
-On 2026-12-12 the user stated an aspiration for the product: while an order is worked to completion, a person takes part as little as possible, and a blocked executor gets another line of work that resolves the block instead of a stop. The design that answers it is `tasks/2026-12-12-autonomous-delivery-design/design.md`. The user accepted it the same day by deciding its six questions as recommended. This page records those decisions and what the first built slice decided. What is built so far is the two slices under "Built: import with strict scope" and "Built: control token"; everything else is agreed and not built.
+On 2026-12-12 the user stated an aspiration for the product: while an order is worked to completion, a person takes part as little as possible, and a blocked executor gets another line of work that resolves the block instead of a stop. The design that answers it is `tasks/2026-12-12-autonomous-delivery-design/design.md`. The user accepted it the same day by deciding its six questions as recommended. This page records those decisions and what the first built slice decided. What is built so far is under the sections whose names begin with "Built"; everything else is agreed and not built.
 
 ## The principle
 
@@ -144,6 +144,20 @@ The 60 cases sit in 11 files, three of which hold 39 of them and all 17 rejectio
 
 Not shown: defects of omission, defects no test catches, defects spread over files, criteria written before the work by someone who does not know the defect (the stated property is the best case for the judge), the spread between two runs of one model. Numbers and limits: `tasks/2026-12-12-blind-judge-spike/spike/results.md`.
 
+## Built: the owner's rules
+
+Stage 3 (→ `tasks/2026-12-12-policy-and-rules/todo.md`). The owner writes `.vigivela/policy.json` and accepts it by digest, as with checks. Under an accepted policy and behind a wall the service may start an order a rule covers, widen an order inside bounds, and retry by itself. No model is involved.
+
+- **The policy is accepted by digest and the latest accepted one is in force.** Editing the file changes nothing until it is accepted. This replaces the test-only source of rules that stage 2 used. Rejected: reading the file as it stands (an executor that can write the project could then change its own rules).
+- **Three gates stay a person's in any policy**: `clarify`, `accept` and `unblock` take only `person`, because the roles that would decide them come in stage 5. A policy that names a mode or a field this version does not act on is refused whole. Why: a rule the service silently ignores reads to the owner as a rule in force.
+- **A gate in `auto` needs all three ceilings** (tokens for one order, tokens in 24 hours, orders started in 24 hours). A ceiling stops the service deciding; it never stops a person, who may still approve.
+- **Admission is by rule and change is by structure.** An order starts by itself when one admission rule covers what it writes, the capabilities it asks for and its budget; the authorization names that rule and the policy's digest (`standing_policy`). A change is allowed by itself only when it adds: deliverables and criteria inside the bounds, nothing reworded, nothing dropped, no budget raised, nothing a check rests on, and every added deliverable read by a check. Rejected for change: a rule that names what may be reworded (the service cannot tell a narrowing from a clarification by reading).
+- **In `shadow` the conclusion is kept from the person until they have decided.** The service records what it would have decided and the person is asked exactly as without a policy. Why: agreement measured after showing the conclusion would measure how often a person follows a hint. In `auto`, an escalation does say why the rules did not act.
+- **The day's ceiling counts what the service has committed, not only what was spent**: tokens used in the last 24 hours, plus what the open orders it started may still spend, plus what this order may still spend. An order a person approved adds only what it used.
+- **The retry by the service stays in the event log.** `system_decisions` holds conclusions at `start` and `change`, and at `resume` only those in `shadow`. Rejected: writing the retry to both (two sources for one fact). The report reads both and shows the service's own decisions with the digest and the rule, and separately the conclusions where a person decided, with the person's command and whether the two agreed.
+- **The basic policy that ships with Vigivela is accepted with one command and only where the project has no policy file** (`vigivela policy accept --basic`). It never comes into force by itself: accepting rules always reaches a person. It puts `start` in `shadow` and `change` and `resume` in `auto`. Only this half of U11 is built; general checks for a project without its own are left to stage 5.
+- **No command withdraws a policy.** The owner accepts one that leaves every gate to a person; a retry the service had scheduled is then withdrawn at once.
+
 ## Open Questions
 
 - **Open** (2026-12-12) Whether a missing installation is ever a passing condition the service should wait out — needs: an executor that reports `not_installed` for one (stage 4).
@@ -154,7 +168,9 @@ Not shown: defects of omission, defects no test catches, defects spread over fil
 - **Resolved** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform: yes, decided by the user; it happens when stage 1b passes.
 - **Open** (2026-12-12) Whether the sandbox runtime can be started from the compiled program and passes the wall drills — needs: stage 1b.
 - **Resolved** (2026-12-12) Where the first rules of a project come from when it has none: from the basic, general set that ships with Vigivela, decided by the user — [[decisions/autonomous-delivery]] (Decided on the memo questions)
-- **Open** (2026-12-12) What the basic set that ships with Vigivela holds, and how it comes into force for a project when accepting checks or a policy always reaches a person — needs: the design of stage 3.
+- **Resolved** (2026-12-12) What the basic set of rules that ships with Vigivela holds and how it comes into force: a built-in policy the owner accepts once with one command — [[decisions/autonomous-delivery]] (Built: the owner's rules)
+- **Open** (2026-12-12) What general checks Vigivela runs on a project that has none of its own (the other half of U11) — needs: the design of acceptance in stage 5.
+- **Open** (2026-12-12) Whether a change request should use an attempt once the service can widen an order by itself — needs: real executors (stage 4) and their counts.
 - **Open** (2026-12-12) Whether acceptance without a person holds in use — the early test is run (Tried: a blind judge on known-bad cases): a reading-only judge let 3% of known-bad files through where the criterion stated its property and 38% where it named a scenario, on 60 cases in 11 files. Needs: failure thresholds fixed by the user before the pilot, and a test on defects of omission.
 - **Open** (2026-12-12) Whether a judge's remark on a defect outside its statements is a usable signal — needs: a judge that returns such remarks as a field of its answer.
 
@@ -163,6 +179,7 @@ Not shown: defects of omission, defects no test catches, defects spread over fil
 - [[decisions/command-checks]]
 - [[decisions/engine-and-acceptance]]
 - [[decisions/acceptance-hardening]]
+- [[lessons/policy-and-rules]]
 - [[lessons/ladder-without-model]]
 - [[lessons/blind-judge]]
 - [[lessons/isolated-work-import]]
