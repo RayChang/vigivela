@@ -1,0 +1,124 @@
+// What an executor that reads through the service may see of a project.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { listProjectDir, readProjectFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, ViewRefusal } from '../../src/engine/projectview.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+async function project(): Promise<{ base: string; root: string }> {
+  const base = await makeTempDir('vgv-view-');
+  const root = join(base, 'project');
+  mkdirSync(join(root, 'src/deep'), { recursive: true });
+  mkdirSync(join(root, '.git'));
+  mkdirSync(join(root, '.vigivela-state'));
+  writeFileSync(join(root, 'a.txt'), 'a\n');
+  writeFileSync(join(root, 'src/b.txt'), 'bé\n');
+  writeFileSync(join(root, 'src/deep/c.txt'), 'c\n');
+  writeFileSync(join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  writeFileSync(join(root, '.vigivela-state/vigivela.db'), 'the database\n');
+  writeFileSync(join(base, 'outside.txt'), 'kept from the executor\n');
+  symlinkSync('a.txt', join(root, 'inside-link'));
+  symlinkSync(join(base, 'outside.txt'), join(root, 'outside-link'));
+  symlinkSync(base, join(root, 'up'));
+  return { base, root };
+}
+
+const refusal = (run: () => unknown, message: RegExp): void => {
+  assert.throws(run, (error: unknown) => error instanceof ViewRefusal && message.test(error.message), String(message));
+};
+
+test('a file of the project is read as text, by a path relative to its root', async () => {
+  const { root } = await project();
+  assert.equal(readProjectFile(root, 'a.txt'), 'a\n');
+  assert.equal(readProjectFile(root, 'src/b.txt'), 'bé\n');
+  assert.equal(readProjectFile(root, './src/deep/c.txt'), 'c\n');
+  // A link that stays inside the project is the file it names.
+  assert.equal(readProjectFile(root, 'inside-link'), 'a\n');
+});
+
+test('nothing outside the project is read: not by "..", an absolute path, or a link that leaves it', async () => {
+  const { base, root } = await project();
+  refusal(() => readProjectFile(root, '../outside.txt'), /is not a path inside the project/);
+  refusal(() => readProjectFile(root, 'src/../../outside.txt'), /is not a path inside the project/);
+  refusal(() => readProjectFile(root, join(base, 'outside.txt')), /is not a path inside the project/);
+  refusal(() => readProjectFile(root, '/etc/passwd'), /is not a path inside the project/);
+  refusal(() => readProjectFile(root, 'outside-link'), /^outside-link leads outside the project, so it is not read\.$/);
+  refusal(() => readProjectFile(root, 'up/outside.txt'), /^up\/outside\.txt leads outside the project, so it is not read\.$/);
+  refusal(() => listProjectDir(root, 'up'), /leads outside the project/);
+  refusal(() => listProjectDir(root, '..'), /is not a path inside the project/);
+  // A refusal names the path as it was asked for, and nothing of where the project is.
+  for (const path of ['outside-link', 'up/outside.txt', 'missing.txt']) {
+    try {
+      readProjectFile(root, path);
+      assert.fail(`${path} was read`);
+    } catch (error) {
+      assert.ok(error instanceof ViewRefusal);
+      assert.equal(error.message.includes(base), false, error.message);
+    }
+  }
+});
+
+test('version control metadata and a directory of the service are neither read nor listed', async () => {
+  const { root } = await project();
+  const hidden = [join(root, '.vigivela-state')];
+  refusal(() => readProjectFile(root, '.git/HEAD', hidden), /^\.git\/HEAD is version control metadata, which an executor does not read\.$/);
+  refusal(() => listProjectDir(root, '.git', hidden), /version control metadata/);
+  refusal(() => readProjectFile(root, '.vigivela-state/vigivela.db', hidden), /lies in a directory of the service, which an executor does not read\.$/);
+  refusal(() => listProjectDir(root, '.vigivela-state', hidden), /lies in a directory of the service/);
+  assert.deepEqual(
+    listProjectDir(root, '.', hidden).entries.map((e) => e.name),
+    ['a.txt', 'inside-link', 'outside-link', 'src', 'up'],
+  );
+  // Without the service's word for it, the directory is one of the project's.
+  assert.ok(listProjectDir(root, '').entries.some((e) => e.name === '.vigivela-state'));
+  // A directory named .git below the top is the project's own.
+  mkdirSync(join(root, 'src/.git'));
+  writeFileSync(join(root, 'src/.git/x'), 'x\n');
+  assert.equal(readProjectFile(root, 'src/.git/x'), 'x\n');
+});
+
+test('what is not a text file of a size the service sends on is not read', async () => {
+  const { root } = await project();
+  writeFileSync(join(root, 'binary.bin'), new Uint8Array([0x50, 0x4b, 0x00, 0x01]));
+  writeFileSync(join(root, 'latin1.txt'), new Uint8Array([0x63, 0x61, 0x66, 0xe9]));
+  writeFileSync(join(root, 'big.txt'), 'x'.repeat(VIEW_MAX_FILE_BYTES + 1));
+  writeFileSync(join(root, 'just.txt'), 'x'.repeat(VIEW_MAX_FILE_BYTES));
+  assert.equal(spawnSync('mkfifo', [join(root, 'pipe')]).status, 0);
+  refusal(() => readProjectFile(root, 'binary.bin'), /^binary\.bin is not a text file\.$/);
+  refusal(() => readProjectFile(root, 'latin1.txt'), /^latin1\.txt is not a text file\.$/);
+  refusal(() => readProjectFile(root, 'big.txt'), new RegExp(`^big\\.txt has ${VIEW_MAX_FILE_BYTES + 1} bytes; a file of more than ${VIEW_MAX_FILE_BYTES} bytes is not read\\.$`));
+  assert.equal(readProjectFile(root, 'just.txt').length, VIEW_MAX_FILE_BYTES);
+  // A pipe is not opened at all: opening one waits for a writer that never comes.
+  refusal(() => readProjectFile(root, 'pipe'), /^pipe is not a plain file\.$/);
+  refusal(() => readProjectFile(root, 'src'), /^src is a directory: list it instead\.$/);
+  refusal(() => readProjectFile(root, '.'), /The project root is a directory: list it instead\./);
+  refusal(() => readProjectFile(root, 'missing.txt'), /^missing\.txt does not exist\.$/);
+  refusal(() => readProjectFile(root, 'a.txt/below'), /^a\.txt\/below does not exist\.$/);
+  refusal(() => listProjectDir(root, 'a.txt'), /^a\.txt is not a directory: read it instead\.$/);
+  refusal(() => listProjectDir(root, 'missing'), /^missing does not exist\.$/);
+});
+
+test('a directory is listed by name and kind, in order, up to a cap', async () => {
+  const { root } = await project();
+  assert.deepEqual(listProjectDir(root, 'src'), {
+    entries: [
+      { name: 'b.txt', kind: 'file' },
+      { name: 'deep', kind: 'directory' },
+    ],
+    more: 0,
+  });
+  assert.deepEqual(listProjectDir(root, 'src/'), listProjectDir(root, 'src'));
+  const top = listProjectDir(root, './');
+  assert.deepEqual(top.entries.find((e) => e.name === 'inside-link'), { name: 'inside-link', kind: 'link' });
+  assert.equal(top.entries.some((e) => e.name === '.git'), false);
+  mkdirSync(join(root, 'many'));
+  for (let i = 0; i < VIEW_MAX_ENTRIES + 3; i += 1) writeFileSync(join(root, 'many', `f${String(i).padStart(4, '0')}`), '');
+  const many = listProjectDir(root, 'many');
+  assert.equal(many.entries.length, VIEW_MAX_ENTRIES);
+  assert.equal(many.more, 3);
+  assert.equal(many.entries[0]?.name, 'f0000');
+});

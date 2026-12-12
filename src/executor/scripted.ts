@@ -23,6 +23,10 @@
 //     "spawn"?: [argv...],          -- first run this process through the service and wait for it;
 //                                    when stopped, return at once, or with "spawnWaits": true keep
 //                                    waiting until the process exits
+//     "spawnAlso"?: [argv...],      -- with "spawn": try to start this one while the first still
+//                                    runs; whether the service started or refused it is added
+//                                    to the summary
+//     "spawnThen"?: [argv...],      -- with "spawn": once the first has ended, run this one too
 //     "ignorePublishErrors"?: true, -- report success even when a write is refused
 //     "tamper"?: [{ "path", "content" }], -- afterwards, write these files directly into the
 //                                            workspace, bypassing publish (as an agent with
@@ -195,14 +199,27 @@ export class ScriptedExecutor implements ExecutorAdapter {
         return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: typeof step.reason === 'string' ? step.reason : null, usage };
       case 'artifacts': {
         if (step.afterAbort === true) await waitForAbort(signal);
+        let also = '';
         if (Array.isArray(step.spawn)) {
           // Like an adapter that returns as soon as it is stopped, without waiting
           // for its process: ending the process is the service's job.
           // "hosts" names what the process must reach, as a real adapter does for its agent.
           const child = await tools.spawn(step.spawn.map(String), Array.isArray(step.hosts) ? { hosts: step.hosts.map(String) } : {});
+          if (Array.isArray(step.spawnAlso)) {
+            try {
+              await tools.spawn(step.spawnAlso.map(String));
+              also = ' A second process was started beside the first.';
+            } catch (error) {
+              also = ` A second process beside the first was refused: ${error instanceof Error ? error.message : String(error)}`;
+            }
+          }
           const exit = step.spawnWaits === true ? await child.exited : await Promise.race([child.exited, waitForAbort(signal).then(() => null)]);
           if (exit === null || signal.aborted) return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };
           if (exit.code !== 0) return { kind: 'error', message: `The executor process ended with ${exit.code ?? exit.signal}.`, retryable: false, usage };
+          if (Array.isArray(step.spawnThen)) {
+            const next = await (await tools.spawn(step.spawnThen.map(String))).exited;
+            if (next.code !== 0) return { kind: 'error', message: `The second executor process ended with ${next.code ?? next.signal}.`, retryable: false, usage };
+          }
         }
         const files = Array.isArray(step.files) ? step.files : [];
         const published: string[] = [];
@@ -228,7 +245,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         if (Array.isArray(step.usageCallbacks)) {
           for (const [i, entry] of step.usageCallbacks.entries()) tools.reportUsage(parseUsageEntry(entry, `usageCallbacks[${i}]`));
         }
-        return { kind: 'result', proposal: null, artifacts: published, summary: typeof step.summary === 'string' ? step.summary : null, usage };
+        return { kind: 'result', proposal: null, artifacts: published, summary: typeof step.summary === 'string' || also !== '' ? `${typeof step.summary === 'string' ? step.summary : ''}${also}`.trim() : null, usage };
       }
       case 'unavailable':
         return { kind: 'unavailable', reason: String(step.reason) as never, detail: String(step.detail ?? ''), usage };

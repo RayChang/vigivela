@@ -1,0 +1,125 @@
+// What an executor with no file access of its own may read of a project.
+//
+// A coding agent reads a copy of the project. A model that is called by the
+// service reads through the service instead, and gets what such a copy would
+// hold: files inside the project, not version control metadata, not a
+// directory of the service, and never through a link that leaves the project.
+// A file is text and has a size the service is willing to send on.
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
+import { realPath, within } from './wall.ts';
+import { NOT_COPIED } from './workcopy.ts';
+
+export const VIEW_MAX_FILE_BYTES = 256 * 1024;
+export const VIEW_MAX_ENTRIES = 500;
+
+// What was asked for is not something an executor may see. The message is
+// written for the executor, and names project-relative paths only.
+export class ViewRefusal extends Error {}
+
+export interface ViewEntry {
+  name: string;
+  kind: 'file' | 'directory' | 'link' | 'other';
+}
+
+export interface ViewListing {
+  entries: ViewEntry[];
+  // Entries beyond the first VIEW_MAX_ENTRIES, which are not listed.
+  more: number;
+}
+
+const isRoot = (path: string): boolean => path === '' || path === '.' || path === './';
+
+// Where the path really is, after the checks that it may be seen.
+function locate(root: string, path: string, hidden: readonly string[]): string {
+  const realRoot = realpathSync(root);
+  if (isRoot(path)) return realRoot;
+  const rel = normalizeRelativePath(path.endsWith('/') ? path.slice(0, -1) : path);
+  if (rel === null) throw new ViewRefusal(`"${path}" is not a path inside the project. Give it relative to the project root, without "..".`);
+  let real: string;
+  try {
+    real = realpathSync(resolveForRead(root, rel));
+  } catch (error) {
+    if (error instanceof WorkspacePathError) throw new ViewRefusal(`${rel} leads outside the project, so it is not read.`);
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') throw new ViewRefusal(`${rel} does not exist.`);
+    throw new ViewRefusal(`${rel} cannot be read by the service.`);
+  }
+  if (!within(real, realRoot)) throw new ViewRefusal(`${rel} leads outside the project, so it is not read.`);
+  const first = relative(realRoot, real).split(sep)[0] ?? '';
+  if (NOT_COPIED.has(first)) throw new ViewRefusal(`${rel} is version control metadata, which an executor does not read.`);
+  if (hidden.some((dir) => within(real, realPath(dir)))) throw new ViewRefusal(`${rel} lies in a directory of the service, which an executor does not read.`);
+  return real;
+}
+
+// The text of one file of the project.
+export function readProjectFile(root: string, path: string, hidden: readonly string[] = []): string {
+  if (isRoot(path)) throw new ViewRefusal('The project root is a directory: list it instead.');
+  const real = locate(root, path, hidden);
+  // Only a plain file is opened: opening a pipe would wait for a writer that
+  // never comes, and the service with it. Opened without waiting all the
+  // same, for an entry that is swapped between the look and the opening.
+  const plain = (stat: { isDirectory(): boolean; isFile(): boolean }): void => {
+    if (stat.isDirectory()) throw new ViewRefusal(`${path} is a directory: list it instead.`);
+    if (!stat.isFile()) throw new ViewRefusal(`${path} is not a plain file.`);
+  };
+  let fd: number;
+  try {
+    plain(lstatSync(real));
+    fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error instanceof ViewRefusal) throw error;
+    throw new ViewRefusal(`${path} cannot be read by the service.`);
+  }
+  try {
+    const stat = fstatSync(fd);
+    plain(stat);
+    if (stat.size > VIEW_MAX_FILE_BYTES) throw new ViewRefusal(`${path} has ${stat.size} bytes; a file of more than ${VIEW_MAX_FILE_BYTES} bytes is not read.`);
+    const bytes = new Uint8Array(stat.size);
+    let at = 0;
+    while (at < bytes.length) {
+      const n = readSync(fd, bytes, at, bytes.length - at, at);
+      if (n === 0) break;
+      at += n;
+    }
+    const read = bytes.subarray(0, at);
+    if (read.includes(0)) throw new ViewRefusal(`${path} is not a text file.`);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(read);
+    } catch {
+      throw new ViewRefusal(`${path} is not a text file.`);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// What one directory of the project holds, by name.
+export function listProjectDir(root: string, path: string, hidden: readonly string[] = []): ViewListing {
+  const real = locate(root, path, hidden);
+  const top = real === realpathSync(root);
+  let names: string[];
+  try {
+    if (!lstatSync(real).isDirectory()) throw new ViewRefusal(`${path} is not a directory: read it instead.`);
+    names = readdirSync(real).sort();
+  } catch (error) {
+    if (error instanceof ViewRefusal) throw error;
+    throw new ViewRefusal(`${path} cannot be read by the service.`);
+  }
+  const hiddenReal = hidden.map(realPath);
+  const entries: ViewEntry[] = [];
+  for (const name of names) {
+    if (top && NOT_COPIED.has(name)) continue;
+    const file = join(real, name);
+    if (hiddenReal.includes(file)) continue;
+    let kind: ViewEntry['kind'] = 'other';
+    try {
+      const stat = lstatSync(file);
+      kind = stat.isDirectory() ? 'directory' : stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other';
+    } catch {
+      continue; // it went away while the directory was read
+    }
+    entries.push({ name, kind });
+  }
+  return { entries: entries.slice(0, VIEW_MAX_ENTRIES), more: Math.max(0, entries.length - VIEW_MAX_ENTRIES) };
+}

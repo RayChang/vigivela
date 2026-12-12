@@ -7,6 +7,8 @@ import type { Database } from './database.ts';
 export interface ChoiceSettings {
   model: string | null;
   billingSource: string;
+  // Where the key is kept, for an executor the service calls with a key.
+  credential?: string;
   budget: Budget;
   callTimeoutSeconds: number;
 }

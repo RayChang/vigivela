@@ -117,6 +117,8 @@ export interface ConfigExecutorParams {
   executor: string;
   billing: string | null;
   model: string | null;
+  // Where the executor's key is kept, as `<store>:<name>`: for the model API.
+  credential: string | null;
   // The limits proposed for each order; null takes the default (no token
   // budget, three attempts, thirty minutes a call).
   maxTokens: number | null;
@@ -298,7 +300,7 @@ function optionalCount(obj: Record<string, unknown>, key: string, min: number, m
   return value;
 }
 
-export const EXECUTOR_NAMES = ['claude-code'] as const;
+export const EXECUTOR_NAMES = ['claude-code', 'model-api'] as const;
 
 export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   const obj = asObject(raw);
@@ -310,6 +312,8 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   if (billing !== null && !/^[A-Za-z0-9_.:@-]{1,160}$/.test(billing)) throw invalid('"billing" must be a billing source as "vigivela config" shows it.');
   const model = optionalStr(obj, 'model');
   if (model !== null && !/^[A-Za-z0-9_.:\[\]-]{1,100}$/.test(model)) throw invalid('"model" must be a model name of 1-100 letters, digits, ".", "_", ":", "-", "[" or "]".');
+  const credential = optionalStr(obj, 'credential');
+  if (credential !== null && !/^[A-Za-z0-9_.:-]{1,120}$/.test(credential)) throw invalid('"credential" must be a credential reference, <store>:<name>.');
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
   return {
@@ -317,6 +321,7 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
     executor,
     billing,
     model,
+    credential,
     maxTokens: optionalCount(obj, 'maxTokens', 1, 1_000_000_000_000),
     maxAttempts: optionalCount(obj, 'maxAttempts', 1, 100),
     callTimeoutSeconds: optionalCount(obj, 'callTimeoutSeconds', 1, 86_400),

@@ -101,6 +101,7 @@ import { gateMode, mayResume, NO_RULES, personsBecause, resumePlan, reviewStop, 
 import { admissionVerdict, changeVerdict, type DraftFacts, type GateVerdict, type SpendFacts } from './policy.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
+import { listProjectDir, readProjectFile } from './projectview.ts';
 import type { Wall, WallView } from './wall.ts';
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
@@ -235,6 +236,8 @@ export class Engine {
   private readonly calls = new Map<string, AbortController>();
   // Executor processes started by calls in flight, by attempt ID.
   private readonly children = new Map<string, StartedChild>();
+  // Those of them whose process has ended; what it started may still run.
+  private readonly exitedChildren = new WeakSet<StartedChild>();
   // Refused writes of calls in flight, by attempt ID.
   private readonly refused = new Map<string, CallRefusals>();
   // Timers of calls the service retries by itself, by block ID.
@@ -387,19 +390,23 @@ export class Engine {
   private async spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): Promise<ExecutorChild> {
     const before = this.calls.get(orderId);
     if (!before || before.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
-    if (getAttempt(this.db, attemptId)?.process) throw new VigivelaError('invalid_request', 'An executor call can start one process.');
+    await this.endPrevious(orderId, attemptId);
     const walled = await this.wall.wrap(argv, view, process.env, {
       hosts: options.hosts ?? [],
       ...(options.read === undefined ? {} : { read: options.read }),
       ...(options.inherit === undefined ? {} : { inherit: options.inherit }),
     });
     // Building a wall takes time: the call may have been stopped meanwhile,
-    // or have started its one process. From here to the record of the
+    // or have started another process. From here to the record of the
     // process nothing waits, so nothing can come between.
     const controller = this.calls.get(orderId);
-    if (!controller || controller.signal.aborted || getAttempt(this.db, attemptId)?.process) {
+    if (!controller || controller.signal.aborted) {
       walled.release();
       throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
+    }
+    if (this.children.has(attemptId)) {
+      walled.release();
+      throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
     }
     let started;
     try {
@@ -418,6 +425,7 @@ export class Engine {
       throw error;
     }
     this.children.set(attemptId, started);
+    void started.ended.then(() => this.exitedChildren.add(started));
     this.log(`order ${orderId}: attempt ${attemptId} started executor process ${started.record.pid} (${started.record.executable})`);
     // Stopping the call starts stopping the group at once; the call itself
     // returns only once the group is gone (settleChild).
@@ -429,6 +437,22 @@ export class Engine {
         await stopGroup(started.record);
       },
     };
+  }
+
+  // A call runs one process at a time. Once a process has ended, the next may
+  // start; what the ended one left running in its group is stopped first, as
+  // at the end of a call, and the attempt then records the next.
+  private async endPrevious(orderId: string, attemptId: string): Promise<void> {
+    const previous = this.children.get(attemptId);
+    if (!previous) {
+      // A process on record that this service did not start is one a crash left: the start-up pass stops those.
+      const recorded = getAttempt(this.db, attemptId);
+      if (recorded?.process && recorded.processEndedAt === null) throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
+      return;
+    }
+    if (!this.exitedChildren.has(previous)) throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
+    await this.settleChild(orderId, attemptId);
+    if (this.children.has(attemptId)) throw new VigivelaError('invalid_request', 'What the previous process of this call left running could not be stopped, so no other is started.');
   }
 
   // At the end of a call, nothing the call started may keep running: not the
@@ -575,6 +599,8 @@ export class Engine {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
       spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, { root: project.root, source: project.root, writable: false }, argv, options),
+      read: async (path) => readProjectFile(project.root, path, this.hidden),
+      list: async (path) => listProjectDir(project.root, path, this.hidden),
     };
     const attempt = await this.invoke(row.orderId, attemptId, request, tools);
     this.applyIntake(attempt);
@@ -831,6 +857,8 @@ export class Engine {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
       spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, { root, source: directory, writable: workDir !== null }, argv, options),
+      read: async (path) => readProjectFile(directory, path, this.hidden),
+      list: async (path) => listProjectDir(directory, path, this.hidden),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -2417,6 +2445,8 @@ export class Engine {
 const MAX_TIMER_MS = 2_000_000_000;
 
 // Why the service ended a call, as a sentence.
+const ONE_AT_A_TIME = 'An executor call runs one process at a time: the one before has not ended.';
+
 function endedBecause(refusals: AttemptRefusals): string {
   const paths = refusals.writes.map((w) => w.path);
   const shown = `${paths.slice(-5).join(', ')}${paths.length > 5 ? `, after ${paths.length - 5} earlier` : ''}`;

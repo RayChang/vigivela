@@ -62,12 +62,18 @@ Usage:
       Show the executors found on this machine (installed, logged in, who
       pays) and the one chosen for the current project, with the limits
       proposed for each order and the tools it is given.
-  vigivela config executor <name> [--billing <source>] [--model <model>]
-          [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] [--json]
-      Choose the executor that works the project's orders: claude-code, or
-      none to take it away. --billing is the billing source you agree to
-      (shown by "vigivela config"); a call is never started on another one.
-      In a terminal, leaving out --billing shows it and asks first.
+  vigivela config executor <name> [--billing <source>] [--credential <store>:<name>]
+          [--model <model>] [--max-attempts <n>] [--max-tokens <n>]
+          [--call-timeout <seconds>] [--json]
+      Choose the executor that works the project's orders: claude-code (the
+      coding agent installed on this machine, with its own login), model-api
+      (a model the service calls with a key), or none to take it away.
+      --billing is the billing source you agree to (shown by "vigivela
+      config"); a call is never started on another one. In a terminal,
+      leaving out --billing shows it and asks first. model-api needs
+      --credential: where its key is kept, as <store>:<name>. The service
+      reads the key from that store for each call and keeps only the
+      reference; the billing source is then api_key:<store>:<name>.
   vigivela submit "<request>" [--request-id <id>] [--json]
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.
@@ -286,6 +292,7 @@ async function cmdConfig(args: string[]): Promise<number> {
         json: { type: 'boolean' },
         billing: { type: 'string' },
         model: { type: 'string' },
+        credential: { type: 'string' },
         'max-attempts': { type: 'string' },
         'max-tokens': { type: 'string' },
         'call-timeout': { type: 'string' },
@@ -294,7 +301,7 @@ async function cmdConfig(args: string[]): Promise<number> {
   );
   const json = values.json ?? false;
   const [sub, name, ...extra] = positionals;
-  const settings = [values.billing, values.model, values['max-attempts'], values['max-tokens'], values['call-timeout']];
+  const settings = [values.billing, values.model, values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
   if (sub === undefined) {
     if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', 'These options belong to "vigivela config executor <name>".');
     const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
@@ -302,38 +309,58 @@ async function cmdConfig(args: string[]): Promise<number> {
     return EXIT.ok;
   }
   if (sub !== 'executor' || name === undefined || extra.length > 0) {
-    throw new VigivelaError('usage', 'Usage: vigivela config [executor <name> [--billing <source>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].');
+    throw new VigivelaError(
+      'usage',
+      'Usage: vigivela config [executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
+    );
   }
   let billing = values.billing ?? null;
-  if (name === 'none') {
-    if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', '"vigivela config executor none" takes no settings.');
-  } else if (billing === null) {
-    if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
-      throw new VigivelaError('usage', 'Pass --billing <source>: the billing source you agree to (see "vigivela config").');
-    }
-    const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
-    const found = view.connections.find((c) => c.executor === name);
-    if (!found || found.status !== 'ready' || found.billingSource === null) {
-      process.stdout.write(`${format.configView(view)}\n`);
-      throw new VigivelaError('usage', `${name} cannot be chosen now.`);
-    }
-    const confirmed = await confirmDecision(format.configView(view), `Let ${name} work this project's orders, paid for by ${found.billingSource}?`);
-    if (!confirmed) {
-      process.stdout.write('Nothing was changed.\n');
-      return EXIT.failure;
-    }
-    billing = found.billingSource;
-  }
-  const result = await call<ConfigView>('config.executor', {
+  const choice = {
     cwd: process.cwd(),
     executor: name,
-    billing,
     model: values.model ?? null,
+    credential: values.credential ?? null,
     maxAttempts: wholeNumber(values['max-attempts'], '--max-attempts'),
     maxTokens: wholeNumber(values['max-tokens'], '--max-tokens'),
     callTimeoutSeconds: wholeNumber(values['call-timeout'], '--call-timeout'),
     requester: currentUser(),
-  });
+  };
+  if (name === 'none') {
+    if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', '"vigivela config executor none" takes no settings.');
+  } else if (billing === null) {
+    const interactive = !json && process.stdin.isTTY === true && process.stdout.isTTY === true;
+    // Who would pay. Claude Code says so itself. For the model API it follows
+    // from where the key is kept: asked without a source, the service names
+    // it and chooses nothing.
+    const derived = name === 'model-api' && values.credential !== undefined;
+    if (!interactive && !derived) {
+      throw new VigivelaError('usage', 'Pass --billing <source>: the billing source you agree to (see "vigivela config").');
+    }
+    if (interactive) {
+      const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
+      let source = derived ? null : (view.connections.find((c) => c.executor === name && c.status === 'ready')?.billingSource ?? null);
+      if (derived) {
+        try {
+          await call<ConfigView>('config.executor', { ...choice, billing: null });
+        } catch (error) {
+          const named = error instanceof VigivelaError && error.code === 'invalid_request' ? error.details?.billingSource : undefined;
+          if (typeof named !== 'string') throw error;
+          source = named;
+        }
+      }
+      if (source === null) {
+        process.stdout.write(`${format.configView(view)}\n`);
+        throw new VigivelaError('usage', `${name} cannot be chosen now.`);
+      }
+      const confirmed = await confirmDecision(format.configView(view), `Let ${name} work this project's orders, paid for by ${source}?`);
+      if (!confirmed) {
+        process.stdout.write('Nothing was changed.\n');
+        return EXIT.failure;
+      }
+      billing = source;
+    }
+  }
+  const result = await call<ConfigView>('config.executor', { ...choice, billing });
   emit(json, result, () => format.configView(result));
   return EXIT.ok;
 }

@@ -52,6 +52,8 @@ import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
+import { CREDENTIAL_STORES, CredentialError, parseCredentialReference } from '../executor/credentials.ts';
+import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../store/executors.ts';
 import { choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, type ExecutorRegistry } from './executors.ts';
 
@@ -643,12 +645,22 @@ function configView(ctx: ServiceContext, project: ProjectRow, connections: Await
     const refused = ctx.engine.wallRefuses('Claude Code', CLAUDE_CODE_HOSTS);
     if (refused !== null) notes.push(`Orders wait: ${refused}`);
   }
+  if (choice?.executor === MODEL_API) {
+    const found = connections.modelApi;
+    if (found.status !== 'ready') {
+      notes.push(`The model API cannot be used now, so orders wait: ${found.detail ?? found.status}`);
+    } else if (found.billingSource !== choice.billingSource) {
+      notes.push(
+        `The model API would now be paid for by ${found.billingSource}; it was chosen with ${choice.billingSource}. Orders wait until that is back, or until you choose the executor again with the new one.`,
+      );
+    }
+  }
   return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, containment: ctx.health.containment, notes };
 }
 
 export async function handleConfigShow(ctx: ServiceContext, params: ListParams): Promise<ConfigView> {
   const project = requireProject(ctx.db, params.cwd);
-  return configView(ctx, project, await ctx.executors.connections());
+  return configView(ctx, project, await ctx.executors.connections(project.projectId));
 }
 
 // The project's owner chooses the executor that works its orders, having seen
@@ -657,7 +669,7 @@ export async function handleConfigShow(ctx: ServiceContext, params: ListParams):
 // where they are.
 export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigExecutorParams): Promise<ConfigView> {
   const project = requireProject(ctx.db, params.cwd);
-  const connections = await ctx.executors.connections();
+  const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
   if (params.executor === 'none') {
     transaction(ctx.db, () => {
@@ -665,6 +677,44 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
       insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: 'none', settings: null, chosenBy, chosenAt: ctx.now() });
     });
     return configView(ctx, project, connections);
+  }
+  const limits = { budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS }, callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS };
+  if (params.executor === MODEL_API) {
+    // The owner names where the key is kept, and agrees to who pays: the key
+    // at that reference, sent to the address the service calls.
+    if (params.credential === null) {
+      throw new VigivelaError('invalid_request', `Say where the key of the model API is kept: --credential <store>:<name>. The stores the service can read: ${CREDENTIAL_STORES.join(', ')}.`);
+    }
+    const endpoint = modelEndpoint(ctx.executors.env);
+    if ('problem' in endpoint) throw new VigivelaError('executor_unavailable', `The model API cannot be chosen: ${endpoint.problem}`, { executor: params.executor });
+    try {
+      parseCredentialReference(params.credential);
+      // Read now, and dropped at once: a reference nothing can be read from is not a choice.
+      await ctx.executors.readCredential(params.credential);
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      throw new VigivelaError('executor_unavailable', `The model API cannot be chosen: ${error.message}`, { executor: params.executor, credential: params.credential });
+    }
+    const source = modelBillingSource(params.credential, endpoint);
+    if (params.billing === null) {
+      throw new VigivelaError('invalid_request', `Say who pays: the model API is paid for by ${source}. Choose it with that billing source to agree.`, { billingSource: source });
+    }
+    if (params.billing !== source) {
+      throw new VigivelaError('executor_unavailable', `The model API is paid for by ${source}, not ${params.billing}: it is not the billing source you agreed to. Choose with the one shown.`, {
+        agreed: params.billing,
+        found: source,
+      });
+    }
+    // The model is recorded by name, so that a later default does not change what was agreed to.
+    const settings = { model: params.model ?? MODEL_API_DEFAULT_MODEL, billingSource: source, credential: params.credential, ...limits };
+    transaction(ctx.db, () => {
+      insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
+    });
+    ctx.engine.executorChanged(project.projectId);
+    return configView(ctx, project, await ctx.executors.connections(project.projectId));
+  }
+  if (params.credential !== null) {
+    throw new VigivelaError('invalid_request', 'Claude Code brings its own login: --credential belongs to the model API.');
   }
   const host = connections.claudeCode;
   if (host.status !== 'ready' || host.billingSource === null) {
@@ -680,12 +730,7 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
       { agreed: params.billing, found: host.billingSource },
     );
   }
-  const settings = {
-    model: params.model,
-    billingSource: host.billingSource,
-    budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS },
-    callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS,
-  };
+  const settings = { model: params.model, billingSource: host.billingSource, ...limits };
   transaction(ctx.db, () => {
     insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
   });
