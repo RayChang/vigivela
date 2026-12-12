@@ -6,6 +6,31 @@
 
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 25
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 25
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 25
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 25
+- Issues found: 0
+
+## [2026-12-12] capture | Stage 2: the ladder without a model
+- Decisions: records always and caps only with rules; one source of rules, test-only until the policy file; a block of the work loop opens at the failed review; counters read from the records; the brief computed at read time; stop conditions reported by the executor and matched by the service.
+- Lessons: a timer set inside a workflow run; a test command that is a substring filter; what a surviving mutation means; a wait a timer cannot hold; a permission checked when the act was scheduled and not when it was made; a finding rated low by reading that took the service down in a drill; exact-shape assertions and new fields.
+- Pages created/updated: [[lessons/ladder-without-model]], [[decisions/autonomous-delivery]], [[index]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 24
 - Issues found: 0
 

@@ -5,7 +5,7 @@ category: decisions
 tags: [decisions, execution, authorization, verification]
 aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token", "walls", "containment", "bubblewrap"]
 status: developing
-sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
@@ -107,8 +107,23 @@ The user decided on 2026-12-12, each as recommended (design, U7 to U10):
 
 What would reopen them: the sandbox runtime cannot be started from the compiled program; a wall drill cannot be made to pass with it; Windows must be supported and it does not run there.
 
+## Built: the ladder without a model
+
+Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an order is recorded as a block; the work recovers in place where it can, stops at fixed caps, is retried by the service after a failure that may pass, and reaches a person with a brief. Rules in code decide all of it; no model is involved.
+
+- **Records always, caps only with rules.** Block records, the brief and the report's autonomy part are written for every order, because they observe and decide nothing. The caps (refused writes, review rounds, no progress) and the retry by the service are new stops and new acts, so they apply only where rules are in force. Why: the design promises that nothing changes for a project until its owner accepts a policy, and that must hold between the stages too.
+- **The rules have one source, and in this stage it is test-only.** The engine reads the rules for a project from one function. Until the policy file exists (stage 3) that function answers only for drills, from a file the service reads only together with the scripted test executor. Rejected: defaults that are in force for everyone (it would change phase 2 behaviour without the owner's word); building the caps without any way to switch them on (no drill could prove them).
+- **Without a wall every gate is a person's**, decided in one function, whatever the rules say. The caps still apply: they only make an order stop sooner.
+- **A block of the work loop opens at the failed review**, not at the refused write or the import. A change that stayed out and kept no criterion from passing is not a block; it is in the report either way.
+- **Counters are read from the records** (reviews, events), so no decision can reset them. A person's `retry` grants one further round because the count it is compared with has not changed.
+- **The brief is computed when the order is read** and never stored: its command lines carry the state version, and the stored shape of a pending decision stays as phase 2 fixed it.
+- **A stop condition is free text, so the executor reports it and the service only matches it** against the agreement in force, word for word. The report can add a stop for a person and nothing else. A person's `retry` goes on past it for one round.
+- **What the service retries by itself:** a retryable error, a used-up quota, an outage without a named cause. Never a missing login (a credential is a person's) and never a missing installation.
+- **Rungs that are not built send the block to a person**, and its record says so: the resolver and the arbiter come in stages 3 and 5.
+
 ## Open Questions
 
+- **Open** (2026-12-12) Whether a missing installation is ever a passing condition the service should wait out — needs: an executor that reports `not_installed` for one (stage 4).
 - **Resolved** (2026-12-12) Which mechanism contains an executor process on the first deployment (one Linux machine, one OS user) — [[decisions/autonomous-delivery]] (Built: walls: bubblewrap)
 - **Resolved** (2026-12-12) How an executor behind the wall reaches its model: for the model API route it does not, the service makes the calls outside; a coding agent that runs inside as a whole gets the model provider's domain as the only one allowed, by the sandbox runtime's list. Not tried: a real key, a long run.
 - **Resolved** (2026-12-12) What contains an executor on macOS: the agent's own sandbox and the sandbox runtime both did, in the Mac round of the experiment.
@@ -123,6 +138,7 @@ What would reopen them: the sandbox runtime cannot be started from the compiled 
 - [[decisions/command-checks]]
 - [[decisions/engine-and-acceptance]]
 - [[decisions/acceptance-hardening]]
+- [[lessons/ladder-without-model]]
 - [[lessons/isolated-work-import]]
 - [[lessons/acceptance-hardening]]
 - [[integrations/execution-routes]]
