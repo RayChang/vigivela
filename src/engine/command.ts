@@ -1,14 +1,16 @@
 // Running a check command. The service starts it without a shell, as the
 // leader of its own process group, in the project root, with an environment
-// that holds no credentials. It stops the whole group at the check's time
+// that holds no credentials, and behind the wall (wall.ts), where the project
+// is read-only. It stops the whole group at the check's time
 // limit or when the run is stopped, and returns only once the group is gone.
 // The exit status is the result; the output is hashed as it arrives and only
 // its last characters are kept.
 //
 // A run ends when the command itself ends, not when its output closes: what it
-// left running in its group is stopped then. A process that left the group
-// (a daemon) is out of reach; if it holds the output open, the service stops
-// reading after a short wait and says so.
+// left running in its group is stopped then. Behind the wall a process that
+// left the group ends with the wall. Without the wall (turned off by the
+// owner) such a process is out of reach; if it holds the output open, the
+// service stops reading after a short wait and says so.
 import { createHash } from 'node:crypto';
 import { startChild, stopGroup, type ProcessRecord } from '../executor/process.ts';
 
@@ -55,6 +57,8 @@ export type CommandResult =
 export interface CommandOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
+  // The command's own program, when argv starts with the wall that carries it.
+  label?: string;
   timeoutMs: number;
   signal: AbortSignal;
   startedAt: string;
@@ -80,7 +84,7 @@ export async function runCommand(argv: readonly string[], options: CommandOption
   const began = Date.now();
   let child;
   try {
-    child = startChild(argv, { cwd: options.cwd, env: options.env, onOutput }, options.startedAt);
+    child = startChild(argv, { cwd: options.cwd, env: options.env, onOutput, label: options.label }, options.startedAt);
   } catch (error) {
     return { kind: 'not_started', reason: (error as Error).message };
   }

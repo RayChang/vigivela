@@ -1,0 +1,225 @@
+// The wall's command line: what a process behind it is shown, and what it is not.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { bwrapCommand, detectWall, findProgram, walledEnvironment, type BwrapOptions, type WallView } from '../../src/engine/wall.ts';
+import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+// A place with a project, a work copy of it, a state directory, a tool
+// directory outside the system, and a PATH that finds `sh` and one tool.
+async function place(): Promise<{ base: string; root: string; tree: string; state: string; tools: string; options: BwrapOptions }> {
+  const base = await makeTempDir('vgv-wall-');
+  const root = join(base, 'project');
+  const tree = join(base, 'state', 'work', 'att_1', 'tree');
+  const state = join(base, 'state');
+  const tools = join(base, 'tools');
+  for (const dir of [join(root, 'scripts'), join(tree, 'scripts'), tools, join(base, 'run')]) mkdirSync(dir, { recursive: true });
+  for (const file of [join(tools, 'mytool'), join(root, 'scripts', 'check.sh'), join(tree, 'scripts', 'check.sh')]) {
+    writeFileSync(file, '#!/bin/sh\ntrue\n');
+    chmodSync(file, 0o755);
+  }
+  writeFileSync(join(root, 'scripts', 'plain.txt'), 'not a program\n');
+  return { base, root, tree, state, tools, options: { bwrap: '/usr/bin/bwrap', home: join(base, 'home'), read: [], hidden: [state, join(base, 'run')], path: `${tools}:/usr/bin:/bin` } };
+}
+
+// The arguments as [flag, value...] groups that mention a path.
+function mounts(argv: string[]): string[] {
+  const out: string[] = [];
+  const end = argv.indexOf('--');
+  for (let i = 1; i < end; i++) {
+    const flag = argv[i] ?? '';
+    if (flag === '--bind' || flag === '--ro-bind' || flag === '--symlink') out.push(`${flag} ${argv[i + 1]} ${argv[i + 2]}`), (i += 2);
+    else if (flag === '--tmpfs' || flag === '--dir' || flag === '--proc' || flag === '--dev' || flag === '--chdir') out.push(`${flag} ${argv[i + 1]}`), (i += 1);
+  }
+  return out;
+}
+
+test('a work copy is mounted read-write at the project path, the project itself read-only, and nothing else of the user is shown', async () => {
+  const p = await place();
+  const copy: WallView = { root: p.root, source: p.tree, writable: true };
+  const walled = bwrapCommand(p.options, ['sh', '-c', 'echo hi'], copy);
+  assert.equal(walled.label, 'sh');
+  assert.equal(walled.argv[0], '/usr/bin/bwrap');
+  for (const flag of ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-net', '--die-with-parent']) {
+    assert.ok(walled.argv.includes(flag), flag);
+  }
+  assert.equal(walled.argv.includes('--share-net'), false);
+  const shown = mounts(walled.argv);
+  assert.ok(shown.includes(`--bind ${p.tree} ${p.root}`), shown.join('\n'));
+  assert.ok(shown.includes(`--dir ${p.options.home}`), 'an empty home of its own');
+  assert.ok(shown.includes('--tmpfs /tmp') && shown.includes('--proc /proc') && shown.includes('--dev /dev'));
+  assert.equal(shown.at(-1), `--chdir ${p.root}`);
+  // Every bind is a system directory or the project path: nothing under the base but that.
+  const binds = shown.filter((m) => m.startsWith('--bind') || m.startsWith('--ro-bind')).map((m) => m.split(' ')[2] ?? '');
+  assert.deepEqual(binds.filter((dest) => dest.startsWith(p.base)), [p.root]);
+  assert.deepEqual(binds.filter((dest) => !dest.startsWith(p.base) && !['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc'].includes(dest)), []);
+  // The command follows the separator, with the program as the system finds it.
+  const command = walled.argv.slice(walled.argv.indexOf('--') + 1);
+  assert.deepEqual(command.slice(1), ['-c', 'echo hi']);
+  assert.match(command[0] ?? '', /\/sh$/);
+
+  const project = bwrapCommand(p.options, ['sh', '-c', 'true'], { root: p.root, source: p.root, writable: false });
+  assert.ok(mounts(project.argv).includes(`--ro-bind ${p.root} ${p.root}`));
+  assert.equal(mounts(project.argv).some((m) => m.startsWith('--bind ')), false, 'nothing is writable but the scratch space');
+});
+
+test('a program outside what is shown is shown by itself; a listed path is shown read-only', async () => {
+  const p = await place();
+  const view: WallView = { root: p.root, source: p.tree, writable: true };
+  const walled = bwrapCommand(p.options, ['mytool', '--flag'], view);
+  const tool = join(p.tools, 'mytool');
+  assert.ok(mounts(walled.argv).includes(`--ro-bind ${tool} ${tool}`), 'the one file');
+  assert.equal(mounts(walled.argv).includes(`--ro-bind ${p.tools} ${p.tools}`), false, 'not its directory');
+  assert.deepEqual(walled.argv.slice(walled.argv.indexOf('--') + 1), [tool, '--flag']);
+  assert.equal(walled.label, 'mytool');
+
+  const listed = bwrapCommand({ ...p.options, read: [p.tools] }, ['mytool'], view);
+  assert.ok(mounts(listed.argv).includes(`--ro-bind ${p.tools} ${p.tools}`));
+  assert.equal(mounts(listed.argv).includes(`--ro-bind ${tool} ${tool}`), false, 'already shown');
+});
+
+test('a program given as a path is taken from the project path, and one that is not there cannot start', async () => {
+  const p = await place();
+  const view: WallView = { root: p.root, source: p.tree, writable: true };
+  const relative = bwrapCommand(p.options, ['./scripts/check.sh', 'x'], view);
+  assert.deepEqual(relative.argv.slice(relative.argv.indexOf('--') + 1), [join(p.root, 'scripts/check.sh'), 'x']);
+  assert.equal(relative.label, './scripts/check.sh');
+  // Inside the project path nothing more is bound: the copy holds it.
+  assert.equal(mounts(relative.argv).filter((m) => m.includes('check.sh')).length, 0);
+  assert.throws(() => bwrapCommand(p.options, ['./scripts/missing.sh'], view), /Cannot start \.\/scripts\/missing\.sh\./);
+  assert.throws(() => bwrapCommand(p.options, ['./scripts/plain.txt'], view), /Cannot start \.\/scripts\/plain\.txt\./, 'not executable');
+  assert.throws(() => bwrapCommand(p.options, ['no-such-program-anywhere'], view), /Cannot start no-such-program-anywhere: it is not on the PATH\./);
+  assert.throws(() => bwrapCommand(p.options, [], view), /A process needs a command\./);
+  // The copy decides, not the project: a program only the project has is not in the copy.
+  writeFileSync(join(p.root, 'scripts', 'only-project.sh'), '#!/bin/sh\n');
+  chmodSync(join(p.root, 'scripts', 'only-project.sh'), 0o755);
+  assert.throws(() => bwrapCommand(p.options, ['scripts/only-project.sh'], view), /Cannot start/);
+});
+
+test('a program named by a path must lie in what the wall shows: nothing else on the machine is shown for it', async () => {
+  const p = await place();
+  const view: WallView = { root: p.root, source: p.tree, writable: true };
+  const tool = join(p.tools, 'mytool');
+  const inState = join(p.tree, 'scripts', 'check.sh'); // an executable file inside the state directory
+  // An executor chooses its own command line. A path that leaves the project is refused, not shown.
+  assert.throws(() => bwrapCommand(p.options, [tool], view), /Cannot start .*mytool: it lies outside what the wall shows\./);
+  assert.throws(() => bwrapCommand(p.options, ['../tools/mytool'], view), /Cannot start \.\.\/tools\/mytool: it lies outside what the wall shows\./);
+  assert.throws(() => bwrapCommand(p.options, ['scripts/../../tools/mytool'], view), /it lies outside what the wall shows\./);
+  assert.throws(() => bwrapCommand(p.options, [inState], view), /it lies outside what the wall shows\./);
+  // The same path under a listed directory is fine, and nothing more is bound for it.
+  const listed = bwrapCommand({ ...p.options, read: [p.tools] }, [tool], view);
+  assert.deepEqual(listed.argv.slice(listed.argv.indexOf('--') + 1), [tool]);
+  assert.equal(mounts(listed.argv).filter((m) => m.includes('mytool')).length, 0);
+  // A system program by its path needs no bind either.
+  const system = bwrapCommand(p.options, ['/usr/bin/env', 'true'], view);
+  assert.deepEqual(system.argv.slice(system.argv.indexOf('--') + 1), ['/usr/bin/env', 'true']);
+
+  // A link in the candidate that leads to a program outside: the service binds nothing for it.
+  symlinkSync(tool, join(p.tree, 'scripts', 'link'));
+  const linked = bwrapCommand(p.options, ['./scripts/link'], view);
+  assert.equal(mounts(linked.argv).some((m) => m.includes(p.tools)), false, mounts(linked.argv).join('\n'));
+
+  // A program that really lies in a directory of the service is refused, however it is reached:
+  // by a path inside a project that contains the state directory,
+  const wide: WallView = { root: p.base, source: p.base, writable: false };
+  assert.throws(() => bwrapCommand(p.options, ['state/work/att_1/tree/scripts/check.sh'], wide), /Cannot start .*: it lies in a directory of the service\./);
+  // by a link in the project,
+  symlinkSync(inState, join(p.root, 'scripts', 'into-state'));
+  assert.throws(() => bwrapCommand(p.options, ['scripts/into-state'], { root: p.root, source: p.root, writable: false }), /it lies in a directory of the service\./);
+  // by a bare name on the PATH,
+  symlinkSync(inState, join(p.tools, 'statetool'));
+  assert.throws(() => bwrapCommand(p.options, ['statetool'], { root: p.root, source: p.root, writable: false }), /Cannot start statetool: it lies in a directory of the service\./);
+  // or by a link in one work copy that leads into another.
+  const other = join(p.state, 'work', 'att_2', 'tree');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'theirs.sh'), '#!/bin/sh\n');
+  chmodSync(join(other, 'theirs.sh'), 0o755);
+  symlinkSync(join(other, 'theirs.sh'), join(p.tree, 'scripts', 'theirs'));
+  assert.throws(() => bwrapCommand(p.options, ['scripts/theirs'], view), /it lies in a directory of the service\./);
+  // The copy's own program is the candidate, though the copy is kept in the state directory.
+  bwrapCommand(p.options, ['scripts/check.sh'], view);
+});
+
+test("the service's own directories stay hidden even inside the project or a listed path", async () => {
+  const p = await place();
+  // A project that contains the state directory: its place is taken by an empty directory.
+  const wide = bwrapCommand(p.options, ['sh'], { root: p.base, source: p.base, writable: false });
+  const shown = mounts(wide.argv);
+  assert.ok(shown.indexOf(`--tmpfs ${p.state}`) > shown.indexOf(`--ro-bind ${p.base} ${p.base}`), shown.join('\n'));
+  assert.ok(shown.includes(`--tmpfs ${join(p.base, 'run')}`));
+  // The same for a listed path.
+  const listed = bwrapCommand({ ...p.options, read: [p.base] }, ['sh'], { root: p.root, source: p.root, writable: false });
+  assert.ok(mounts(listed.argv).includes(`--tmpfs ${p.state}`));
+  // Outside what is shown it is simply absent: no mount names it.
+  const narrow = bwrapCommand(p.options, ['sh'], { root: p.root, source: p.root, writable: false });
+  assert.equal(mounts(narrow.argv).some((m) => m.includes(p.state)), false);
+  // A work copy of such a project does not hold it, so nothing is put in its place.
+  const copied = bwrapCommand(p.options, ['sh'], { root: p.base, source: p.tree, writable: true });
+  assert.equal(mounts(copied.argv).some((m) => m.startsWith('--tmpfs') && m.includes(p.base)), false);
+  // A listed path that reaches the state directory through a link: hidden where it shows up.
+  symlinkSync(p.base, join(p.tools, 'everything'));
+  const linked = bwrapCommand({ ...p.options, read: [join(p.tools, 'everything')] }, ['sh'], { root: p.root, source: p.root, writable: false });
+  assert.ok(mounts(linked.argv).includes(`--tmpfs ${join(p.tools, 'everything', 'state')}`), mounts(linked.argv).join('\n'));
+  // A hidden directory that does not exist needs nothing in its place.
+  const absent = bwrapCommand({ ...p.options, hidden: [join(p.base, 'no-such-dir')] }, ['sh'], { root: p.base, source: p.base, writable: false });
+  assert.equal(mounts(absent.argv).some((m) => m.startsWith('--tmpfs') && m.includes(p.base)), false);
+
+  // And a work copy of such a project does not hold the state directory.
+  writeFileSync(join(p.state, 'control-token'), 'not-for-executors\n');
+  const copy = workCopyAt(join(p.base, 'elsewhere'), 'att_2');
+  const manifest = createWorkCopy(p.base, copy, [p.state, join(p.base, 'run')]);
+  assert.deepEqual(Object.keys(manifest).filter((path) => path.startsWith('state')), []);
+  assert.ok(Object.keys(manifest).includes('project/scripts/check.sh'));
+  // Nor itself: this copy lies inside the project it copies.
+  assert.deepEqual(Object.keys(manifest).filter((path) => path.startsWith('elsewhere')), []);
+});
+
+test('the environment behind the wall carries no variable of the service but the few it needs', () => {
+  const env = walledEnvironment({ PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/var/tmp/x', ANTHROPIC_API_KEY: 'k', VIGIVELA_STATE_DIR: '/s', SSH_AUTH_SOCK: '/a', XDG_RUNTIME_DIR: '/run/user/1' });
+  assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/tmp' });
+});
+
+test('the wall is decided once: turned off by the owner, unavailable without bubblewrap, refused when misnamed', async () => {
+  const p = await place();
+  const lines: string[] = [];
+  const config = { read: undefined, hidden: [p.state], path: `${p.tools}`, log: (m: string) => void lines.push(m) };
+
+  const off = detectWall({ ...config, mode: 'off' });
+  assert.equal(off.containment.mode, 'off');
+  assert.match(off.containment.detail ?? '', /Turned off by the owner/);
+  const env = { PATH: '/usr/bin', SECRET: 'kept as the caller passed it' };
+  assert.deepEqual(off.wrap(['sh', '-c', 'true'], { root: p.root, source: p.tree, writable: true }, env), { argv: ['sh', '-c', 'true'], cwd: p.tree, env, label: 'sh' });
+
+  // No bwrap on this PATH: nothing is started, and the reason says what to do.
+  const none = detectWall({ ...config, mode: undefined });
+  assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
+  assert.throws(() => none.wrap(['sh'], { root: p.root, source: p.root, writable: false }, {}), /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+
+  // A bwrap that does not work is as good as none.
+  writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n');
+  chmodSync(join(p.tools, 'bwrap'), 0o755);
+  const broken = detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
+  assert.deepEqual(broken.containment, { mode: 'unavailable', detail: 'bwrap: setting up uid map: Permission denied' });
+
+  assert.throws(() => detectWall({ ...config, mode: 'maybe' }), /VIGIVELA_WALL must be "bwrap" or "off", got "maybe"\./);
+  assert.throws(() => detectWall({ ...config, mode: undefined, read: 'relative/path' }), /VIGIVELA_WALL_READ must list absolute paths/);
+  detectWall({ ...config, mode: 'off', read: '/no/such/dir' });
+  assert.deepEqual(lines, [], 'with the wall off the list is not read');
+  detectWall({ ...config, mode: undefined, read: `/no/such/dir:${p.tools}` });
+  assert.deepEqual(lines, ['wall: /no/such/dir (VIGIVELA_WALL_READ) does not exist and is not shown']);
+  // A listed path inside a directory of the service is not shown, by name or through a link.
+  lines.length = 0;
+  symlinkSync(join(p.state, 'work'), join(p.tools, 'work-link'));
+  detectWall({ ...config, mode: undefined, read: `${join(p.state, 'work')}:${join(p.tools, 'work-link')}:${p.state}` });
+  assert.deepEqual(lines, [
+    `wall: ${join(p.state, 'work')} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
+    `wall: ${join(p.tools, 'work-link')} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
+    `wall: ${p.state} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
+  ]);
+  assert.equal(findProgram('mytool', `relative:${p.tools}`), join(p.tools, 'mytool'));
+  assert.equal(findProgram('mytool', undefined), null);
+});

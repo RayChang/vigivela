@@ -167,6 +167,8 @@ export function serviceStatus(h: HealthResult): string {
     `Service running (pid ${h.pid}, version ${h.version}, since ${h.startedAt}).`,
     `  socket: ${h.socketPath}`,
     `  state:  ${h.stateDir}`,
+    // A service of an earlier version reports none.
+    ...(h.containment ? [`  wall:   ${h.containment.mode === 'bwrap' ? 'in force (bubblewrap)' : `${h.containment.mode}: ${h.containment.detail ?? ''}`}`] : []),
   ].join('\n');
 }
 

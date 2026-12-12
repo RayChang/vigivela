@@ -90,7 +90,7 @@ The user accepted the autonomous delivery design on 2026-12-12 (`tasks/2026-12-1
 | 5 Judging roles | After phase 3 | Evaluator (negotiate, judge), arbiter, resolver; holdout checks; canaries; sampled audit | Contract tests: the arbiter request has no field for text an executor wrote. A scripted resolver's approach lets the next attempt pass. An evaluator `pass` without a recorded run is stored as `pending`. A known-bad case that is accepted switches `accept` to `person`. A hidden check's files are absent from the work copy. |
 | 6 Learning | After stage 5 | Improvement candidates, replay, `improve`, dial proposals, metrics | An escalation produces a proposed rule; after acceptance the same situation is decided without a person. |
 
-Before stage 1, a spike chooses the mechanism of the walls and records what it costs. With no accepted policy every drill of phase 2 passes unchanged at every stage. The roles of stage 5 go live in `shadow` first.
+Before stage 1, a spike chooses the mechanism of the walls and records what it costs. It was run on 2026-12-12 and chose bubblewrap (`tasks/2026-12-12-isolated-work-and-import/spike/results.md`); the wall it leads to has no network, so the path to named hosts that a real executor needs belongs to stage 4. With no accepted policy every drill of phase 2 passes unchanged at every stage. The roles of stage 5 go live in `shadow` first.
 
 ## Handoff after each phase
 
