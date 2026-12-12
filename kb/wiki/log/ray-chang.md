@@ -9,6 +9,15 @@
 - Pages scanned: 24
 - Issues found: 0
 
+## [2026-12-12] capture | Four decisions after the real-agent experiment
+- The user decided: the sandbox runtime becomes the engine of the wall (this project's wall stays until the wall drills pass with it), a gate is `auto` only where a wall is in force, the model key never enters the wall, and stage 2 starts without waiting.
+- Pages created/updated: [[decisions/autonomous-delivery]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 24
+- Issues found: 0
+
 ## [2026-12-12] capture | The Mac round of the real-agent experiment
 - On a Mac the agent's own sandbox and the sandbox runtime behave as on Linux. The first try measured one round of three: the list of permitted commands did not cover the wrapper the agent's setup there uses.
 - Lesson: a list of what is allowed, written on one machine.
