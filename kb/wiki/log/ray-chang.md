@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-12] capture | The control token
+- What needs the token and why it is wider than the design's list; why a refused request is not read; why the token is a file; what the interface name is worth.
+- Pages created/updated: [[decisions/autonomous-delivery]]
+
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 24

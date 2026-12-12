@@ -3,7 +3,7 @@ title: Autonomous delivery, strict scope and the work copy
 summary: A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from.
 category: decisions
 tags: [decisions, execution, authorization, verification]
-aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import"]
+aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token"]
 status: developing
 sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
@@ -12,7 +12,7 @@ updated: 2026-12-12
 
 # Autonomous delivery, strict scope and the work copy
 
-On 2026-12-12 the user stated an aspiration for the product: while an order is worked to completion, a person takes part as little as possible, and a blocked executor gets another line of work that resolves the block instead of a stop. The design that answers it is `tasks/2026-12-12-autonomous-delivery-design/design.md`. The user accepted it the same day by deciding its six questions as recommended. This page records those decisions and what the first built slice decided. What is built so far is only the slice under "Built: import with strict scope"; everything else is agreed and not built.
+On 2026-12-12 the user stated an aspiration for the product: while an order is worked to completion, a person takes part as little as possible, and a blocked executor gets another line of work that resolves the block instead of a stop. The design that answers it is `tasks/2026-12-12-autonomous-delivery-design/design.md`. The user accepted it the same day by deciding its six questions as recommended. This page records those decisions and what the first built slice decided. What is built so far is the two slices under "Built: import with strict scope" and "Built: control token"; everything else is agreed and not built.
 
 ## The principle
 
@@ -55,6 +55,18 @@ An adapter states how its executor writes: `mediated` (only through the publish 
 - **A plain copy** of the project, file by file. *Why:* correct on every file system, and nothing else is needed until a real executor shows the cost on a real project.
 
 **What this slice does not give:** containment. Until the executor process is kept from reaching outside its copy, a `work_copy` executor is trusted to stay there. The spec states this.
+
+## Built: control token
+
+Each time the service starts it writes a new random token into its state directory, readable by its owner only. A request that acts in a person's name must present it, and the CLI and the plugin read the file to do so. (→ `docs/vigivela-implementation-spec.md`, "Control token".)
+
+- **Only reading is open.** The design named decisions, accepting checks, accepting a policy and revoking. Built wider: submitting, observing, accepting the project's sources and stopping the service need the token too. *Why:* once a start gate decides by rules, a submitted order can start without a person, so whoever can submit can start work; an observation is a person's judgment that later measures count. One rule is also checked in one place, before any handler, so a method added later is protected unless it is listed as reading.
+- **A refused request is not read.** *Why:* nothing it sends reaches a handler, so nothing can be recorded, and no answer tells it whether its parameters were valid.
+- **The token is a file, not a credential-store entry.** *Why:* what must separate a person's interface from an executor is something the walls can hide; a keyring is open to every process of the user's session. The value lives in that one file. The log, the records and the errors name the path.
+- **The interface name is recorded on the events a decision wrote.** It comes from the client and is taken only together with the token, so it is worth what the token is worth. The requester name stays a label.
+- **No protocol version change.** *Why:* the token is a header an older service ignores, and a version bump would stop `vigivela service stop` from talking to the older service it is meant to stop.
+
+**What this slice does not give:** a barrier against a process of the same user that can read the state directory. For an executor that is containment again: both rest on the executor not reading files outside its walls (design §5.3, "two checks of one barrier").
 
 ## Open Questions
 
