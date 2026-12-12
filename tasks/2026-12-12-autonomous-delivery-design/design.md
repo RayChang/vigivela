@@ -110,6 +110,8 @@ Check commands and the evaluator run behind the same walls, with the project mou
 
 Mechanism. To be chosen by a spike before stage 1 (section 15). Candidates on Linux: `bubblewrap` (present on the development machine as 0.6.1, unprivileged user namespaces enabled), a user-level systemd scope with sandboxing properties, a container. On macOS: the system sandbox. The spike answers: does it need root or a daemon; does it hide the paths in item 2; can the network be limited; does ending it end every process; does the compiled executable start it without a new dependency; what does a work copy of a large project cost (reflink copy, Git worktree, plain copy). The adapter rule in the spec stays: "Expose only capabilities the adapter can enforce."
 
+Chosen on 2026-12-12: bubblewrap. The spike's answers are in `tasks/2026-12-12-isolated-work-and-import/spike/results.md`, and the wall as built is in the specification (Walls, under Execution and recovery). Not tried: macOS, and a system that forbids unprivileged user namespaces; there the service reports that it has no wall and starts no executor process or check command.
+
 Fast feedback. The import is the wall. For an agent that edits files itself, the adapter also configures the agent's own permission rules to the deliverables, so that the agent learns of a refusal at once and not after the call. That layer is advisory: the import decides.
 
 The model API route needs no work copy for file writes: its tool actions already go through the service. Commands it asks to run use the same walls.
@@ -437,7 +439,7 @@ The earlier question on the write scope (A, B or C) is answered by section 5.2: 
 
 For the implementation (mine to settle, recorded with reasons when taken):
 
-- T1 The wall mechanism (spike, stage 0), with the cost of a separate OS user reported beside it.
+- T1 The wall mechanism (spike, stage 0), with the cost of a separate OS user reported beside it. Done on 2026-12-12 for the mechanism (bubblewrap). The separate OS user was not tried: it needs root on the development machine.
 - T2 How a work copy is made for a large project.
 - T3 Whether the three non-additive contract changes of section 14 stay within `schemaVersion` 1.
 - T4 How resolution is modelled in the graph (a thread per resolution, keyed like the revision threads).
