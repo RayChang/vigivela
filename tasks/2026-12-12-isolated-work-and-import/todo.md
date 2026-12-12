@@ -119,7 +119,7 @@ Assumption recorded: an executor that asks a question in the middle of its work 
 
 ## Results
 
-Starting commit `78e13b6`. Commits: `dc1c07a` (documents), `769f57d` (S1), `d9cbe52` and `f21663e` (task records, KB), then S2.
+Starting commit `78e13b6`. Commits: `dc1c07a` (documents), `769f57d` (S1), `d9cbe52` and `f21663e` (task records, KB), `6aadb8e` (S2), `2789b0d` and `5c0892d` (task records, KB). All local; nothing is pushed.
 
 | Command | Result |
 |---|---|
