@@ -1,0 +1,6 @@
+# Test files are looked for under test/ only. The positional "test/" in the
+# package script is a substring filter, not a directory: without this root it
+# also ran test files kept elsewhere in the repository (the stub a spike hands
+# to an agent, under tasks/), which fail by design.
+[test]
+root = "./test"
