@@ -6,7 +6,8 @@
 | 2 | S1 import with strict scope | main session | lead / fable | — | main | `src/engine/workcopy.ts`, `src/engine/engine.ts`, `src/engine/registered.ts`, `src/executor/`, `src/store/`, `src/core/contracts.ts`, `src/cli/format.ts`, `src/service/server.ts`, `test/`, `docs/vigivela-implementation-spec.md` | `todo.md`, acceptance criteria 1–9 |
 | 3 | Independent check of S1 | `dispatch-verifier`, fresh context | default / sonnet | — | after 2 | none (read-only) | `VERDICT: PASS` on criteria 1–9 |
 | 3b | Independent check of the fix for the defect of row 3 | `dispatch-verifier`, fresh context | default / sonnet | — | after 3 | none (read-only) | `VERDICT: PASS` on criteria 10–11 and the full suite |
-| 4 | S2 control token | main session | lead / fable | — | main | to be listed when started | — |
+| 4 | S2 control token | main session | lead / fable | — | main | `src/service/control.ts`, `src/service/server.ts`, `src/service/decisions.ts`, `src/client/client.ts`, `src/cli/main.ts`, `src/core/protocol.ts`, `src/core/paths.ts`, `src/store/`, `test/`, `docs/vigivela-implementation-spec.md` | `todo.md`, acceptance criteria 13–16 and the full suite |
+| 4b | Independent check of S2 and of the last change of S1 | `dispatch-verifier`, fresh context | default / sonnet | — | after 4 | none (read-only) | `VERDICT: PASS` on criteria 12–16 and the full suite |
 | 5 | S3 containment | main session | lead / fable | — | main | to be listed when started | blocked: `todo.md`, Open items 1 |
 
 - Not splitting: the slices form one dependency chain through `src/engine/engine.ts`, and each is judgment work on the write path.
@@ -20,3 +21,8 @@
 | 2 | main session | done after the fix of row 3's finding | — |
 | 3 | `dispatch-verifier` | FAIL: one defect (an unreadable directory in the work copy left the order `running` for good) | fixed in the main session, red first |
 | 3b | `dispatch-verifier` | PASS; one should-fix finding (a crash window between the import record and the block) and one note, both fixed in the main session, red first; that last change is to be read again in the check of row 4 | — |
+| 4 | main session | done | — |
+| 4b | `dispatch-verifier` | PASS; no must-fix or should-fix finding, three notes recorded in `todo.md` Results | — |
+| 5 | not started | blocked on the user's permission for the wall experiment | — |
+
+Full suite after the last change, run in the main session: `bun run build`, `bun run typecheck`, `bun run test` → 162 pass, 0 fail, 34 files.
