@@ -9,6 +9,7 @@ import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../cl
 import {
   SCHEMA_VERSION,
   type ChecksView,
+  type ConfigView,
   type DecisionResult,
   type ErrorRecord,
   type ReportView,
@@ -57,6 +58,16 @@ Usage:
       6). In a terminal, leaving out --digest shows the rules and asks
       first. A later change has no effect until you accept it again;
       "vigivela init" and an upgrade never accept a policy.
+  vigivela config [--json]
+      Show the executors found on this machine (installed, logged in, who
+      pays) and the one chosen for the current project, with the limits
+      proposed for each order and the tools it is given.
+  vigivela config executor <name> [--billing <source>] [--model <model>]
+          [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] [--json]
+      Choose the executor that works the project's orders: claude-code, or
+      none to take it away. --billing is the billing source you agree to
+      (shown by "vigivela config"); a call is never started on another one.
+      In a terminal, leaving out --billing shows it and asks first.
   vigivela submit "<request>" [--request-id <id>] [--json]
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.
@@ -259,6 +270,74 @@ async function cmdPolicy(args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
+function wholeNumber(value: string | undefined, flag: string): number | null {
+  if (value === undefined) return null;
+  if (!/^[1-9][0-9]{0,14}$/.test(value)) throw new VigivelaError('usage', `${flag} takes a whole number above zero.`);
+  return Number(value);
+}
+
+async function cmdConfig(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({
+      args,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        json: { type: 'boolean' },
+        billing: { type: 'string' },
+        model: { type: 'string' },
+        'max-attempts': { type: 'string' },
+        'max-tokens': { type: 'string' },
+        'call-timeout': { type: 'string' },
+      },
+    }),
+  );
+  const json = values.json ?? false;
+  const [sub, name, ...extra] = positionals;
+  const settings = [values.billing, values.model, values['max-attempts'], values['max-tokens'], values['call-timeout']];
+  if (sub === undefined) {
+    if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', 'These options belong to "vigivela config executor <name>".');
+    const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
+    emit(json, view, () => format.configView(view));
+    return EXIT.ok;
+  }
+  if (sub !== 'executor' || name === undefined || extra.length > 0) {
+    throw new VigivelaError('usage', 'Usage: vigivela config [executor <name> [--billing <source>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].');
+  }
+  let billing = values.billing ?? null;
+  if (name === 'none') {
+    if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', '"vigivela config executor none" takes no settings.');
+  } else if (billing === null) {
+    if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
+      throw new VigivelaError('usage', 'Pass --billing <source>: the billing source you agree to (see "vigivela config").');
+    }
+    const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
+    const found = view.connections.find((c) => c.executor === name);
+    if (!found || found.status !== 'ready' || found.billingSource === null) {
+      process.stdout.write(`${format.configView(view)}\n`);
+      throw new VigivelaError('usage', `${name} cannot be chosen now.`);
+    }
+    const confirmed = await confirmDecision(format.configView(view), `Let ${name} work this project's orders, paid for by ${found.billingSource}?`);
+    if (!confirmed) {
+      process.stdout.write('Nothing was changed.\n');
+      return EXIT.failure;
+    }
+    billing = found.billingSource;
+  }
+  const result = await call<ConfigView>('config.executor', {
+    cwd: process.cwd(),
+    executor: name,
+    billing,
+    model: values.model ?? null,
+    maxAttempts: wholeNumber(values['max-attempts'], '--max-attempts'),
+    maxTokens: wholeNumber(values['max-tokens'], '--max-tokens'),
+    callTimeoutSeconds: wholeNumber(values['call-timeout'], '--call-timeout'),
+    requester: currentUser(),
+  });
+  emit(json, result, () => format.configView(result));
+  return EXIT.ok;
+}
+
 async function cmdSubmit(args: string[]): Promise<number> {
   const { values, positionals } = parse(() =>
     parseArgs({
@@ -458,6 +537,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdChecks(rest);
     case 'policy':
       return cmdPolicy(rest);
+    case 'config':
+      return cmdConfig(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':

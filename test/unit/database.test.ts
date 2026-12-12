@@ -6,6 +6,7 @@ import { ORDER_STATES } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { newOrderId, newProjectId } from '../../src/core/ids.ts';
 import { openDatabase, transaction } from '../../src/store/database.ts';
+import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
 import { LATEST_MIGRATION, MIGRATIONS } from '../../src/store/migrations.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -43,6 +44,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'order_revisions',
       'orders',
       'project_check_sets',
+      'project_executor_choices',
       'project_policy_sets',
       'project_sources',
       'projects',
@@ -196,6 +198,33 @@ test('a version 8 database is upgraded in place: an authorization a person gave 
     () => db.run("INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, decided_at) VALUES ('sdc_1', 'prj_1', 'ord_1', 1, 'start', 'person', 'rule', 'allow', 'r', 'd', 't')"),
     /CHECK constraint failed/,
   );
+  db.close();
+});
+
+test('a version 9 database is upgraded in place: a project keeps its records and has no executor chosen', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 9)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 9');
+  const at = '2026-12-12T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run("INSERT INTO project_policy_sets VALUES ('pol_1', 'prj_1', 'basic', 'p', 'd', '{}', 'person:x', 't')");
+  const kept = seed.query<Record<string, unknown>, []>('SELECT * FROM project_policy_sets').all();
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 10);
+  assert.deepEqual(db.query<Record<string, unknown>, []>('SELECT * FROM project_policy_sets').all(), kept);
+  assert.equal(latestExecutorChoice(db, 'prj_1'), undefined, 'an upgrade chooses no executor');
+  // Every choice is kept, and the latest one is in force.
+  const settings = { model: null, billingSource: 'subscription:max', budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 1800 };
+  insertExecutorChoice(db, { choiceId: 'exc_1', projectId: 'prj_1', executor: 'claude-code', settings, chosenBy: 'person:x', chosenAt: at });
+  assert.deepEqual(latestExecutorChoice(db, 'prj_1'), { choiceId: 'exc_1', projectId: 'prj_1', executor: 'claude-code', settings, chosenBy: 'person:x', chosenAt: at });
+  insertExecutorChoice(db, { choiceId: 'exc_2', projectId: 'prj_1', executor: 'none', settings: null, chosenBy: 'person:x', chosenAt: at });
+  assert.equal(latestExecutorChoice(db, 'prj_1')?.executor, 'none');
+  assert.equal(db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM project_executor_choices').get()?.n, 2);
+  assert.throws(() => insertExecutorChoice(db, { choiceId: 'exc_3', projectId: 'prj_none', executor: 'none', settings: null, chosenBy: 'x', chosenAt: at }), /FOREIGN KEY constraint failed/);
   db.close();
 });
 

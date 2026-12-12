@@ -482,6 +482,26 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE authorizations ADD COLUMN rule_id TEXT;
     `,
   },
+  {
+    // Stage 4, real executors: which executor works a project's orders, as its
+    // owner chose it. Every choice is kept; the latest one is in force, and
+    // "none" takes the executor away. settings holds what the owner agreed to
+    // with the choice: the model, the billing source they saw, the limits
+    // proposed for each order and how long one call may take.
+    version: 10,
+    sql: `
+      CREATE TABLE project_executor_choices (
+        choice_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        executor TEXT NOT NULL,
+        settings TEXT NOT NULL,
+        chosen_by TEXT NOT NULL,
+        chosen_at TEXT NOT NULL
+      );
+
+      CREATE INDEX project_executor_choices_by_project ON project_executor_choices (project_id);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

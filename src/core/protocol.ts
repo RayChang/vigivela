@@ -23,6 +23,8 @@ export const RPC_METHODS = [
   'checks.accept',
   'policy.show',
   'policy.accept',
+  'config.show',
+  'config.executor',
   'order.submit',
   'order.list',
   'order.status',
@@ -35,7 +37,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'config.show', 'order.list', 'order.status', 'order.report'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -104,6 +106,22 @@ export interface PolicyAcceptParams {
   cwd: string;
   digest: string;
   basic: boolean;
+  requester: string | null;
+}
+
+// Choose the executor that works the project's orders, or take it away with
+// "none". `billing` is the billing source the person saw (`vigivela config`)
+// and agrees to; a choice made on another one is refused.
+export interface ConfigExecutorParams {
+  cwd: string;
+  executor: string;
+  billing: string | null;
+  model: string | null;
+  // The limits proposed for each order; null takes the default (no token
+  // budget, three attempts, thirty minutes a call).
+  maxTokens: number | null;
+  maxAttempts: number | null;
+  callTimeoutSeconds: number | null;
   requester: string | null;
 }
 
@@ -271,6 +289,39 @@ export function parseDecisionParams(method: DecisionMethod, raw: unknown): Decis
     throw invalid('"requester" must be 1-256 characters.');
   }
   return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text };
+}
+
+function optionalCount(obj: Record<string, unknown>, key: string, min: number, max: number): number | null {
+  const value = obj[key];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw invalid(`"${key}" must be a whole number from ${min} to ${max}.`);
+  return value;
+}
+
+export const EXECUTOR_NAMES = ['claude-code'] as const;
+
+export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
+  const obj = asObject(raw);
+  const executor = str(obj, 'executor');
+  if (executor !== 'none' && !(EXECUTOR_NAMES as readonly string[]).includes(executor)) {
+    throw invalid(`"executor" must be one of ${EXECUTOR_NAMES.join(', ')}, or "none".`);
+  }
+  const billing = optionalStr(obj, 'billing');
+  if (billing !== null && !/^[A-Za-z0-9_.:@-]{1,160}$/.test(billing)) throw invalid('"billing" must be a billing source as "vigivela config" shows it.');
+  const model = optionalStr(obj, 'model');
+  if (model !== null && !/^[A-Za-z0-9_.:\[\]-]{1,100}$/.test(model)) throw invalid('"model" must be a model name of 1-100 letters, digits, ".", "_", ":", "-", "[" or "]".');
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  return {
+    cwd: absPath(obj, 'cwd'),
+    executor,
+    billing,
+    model,
+    maxTokens: optionalCount(obj, 'maxTokens', 1, 1_000_000_000_000),
+    maxAttempts: optionalCount(obj, 'maxAttempts', 1, 100),
+    callTimeoutSeconds: optionalCount(obj, 'callTimeoutSeconds', 1, 86_400),
+    requester,
+  };
 }
 
 const OBSERVATION_KINDS = new Set(['missed_defect', 'false_rejection', 'impact_measurement']);

@@ -1,0 +1,453 @@
+// Drill "Claude Code as the executor" (autonomous delivery stage 4, slice 1).
+// A project's owner chooses the installed coding agent for it; the service
+// then starts the agent once per call, non-interactively, reads its answer
+// and treats it as it treats any executor: it proposes, a person approves, it
+// works in a copy of the project, and the service brings in what the work
+// order delivers and checks it itself.
+//
+// A stand-in program takes the place of `claude` (test/helpers/fake-claude.ts),
+// so nothing here uses the network, a login or a model. The live drill with
+// the real program is scripts/live-claude-code.ts.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
+import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
+import { cleanup, isAlive, queryDb, waitFor } from '../helpers/harness.ts';
+import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
+
+afterEach(cleanup);
+
+const leftOutOf = (list: LeftOutChange[] | undefined): [string, string, string][] => (list ?? []).map((c) => [c.path, c.change, c.reason]);
+const flag = (argv: string[] | undefined, name: string): string | undefined => argv?.[(argv?.indexOf(name) ?? -1) + 1];
+
+async function approved(d: ClaudeDrill, request: string): Promise<string> {
+  const orderId = await submit(d, request);
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  return orderId;
+}
+
+const GREETING = {
+  match: 'greeting',
+  intake: [{ answer: proposalAnswer() }],
+  execute: [
+    {
+      answer: doneAnswer(),
+      edits: [
+        { path: 'greeting.txt', content: 'hello\n' },
+        { path: 'notes/elsewhere.txt', content: 'not asked for\n' },
+      ],
+    },
+  ],
+};
+
+test('an order is worked by the chosen agent from submit to a closed order; what it wrote outside the deliverables is left out', async () => {
+  const d = await setupClaude({ version: '9.9.9', auth: SUBSCRIPTION, scenarios: [GREETING] }, { 'README.md': 'A project.\n' }, { settings: ['--max-attempts', '2', '--max-tokens', '900000'] });
+  assert.equal(d.sb.env.VIGIVELA_TEST_EXECUTOR, undefined, 'no scripted executor is involved');
+
+  // What the owner sees before and after the choice.
+  const view = await config(d);
+  assert.deepEqual(view.connections, [{ executor: 'claude-code', status: 'ready', program: d.fake.program, version: '9.9.9', billingSource: BILLING, detail: null }]);
+  assert.equal(view.executor?.executor, 'claude-code');
+  assert.equal(view.executor?.billingSource, BILLING);
+  assert.deepEqual(view.executor?.budget, { maxTokens: 900000, maxAttempts: 2 });
+  assert.deepEqual(view.executor?.permissions, { intake: ['Read', 'Glob', 'Grep'], execute: ['Read', 'Glob', 'Grep', 'Edit', 'Write'] });
+  assert.deepEqual(view.notes, []);
+  assert.doesNotMatch(JSON.stringify(view), /example\.invalid|Example Org/, 'the account behind the login is not carried over');
+  // The record is public: its shape is pinned whole.
+  assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'executor', 'notes', 'projectId', 'schemaVersion']);
+  assert.equal(view.schemaVersion, 1);
+  assert.match(view.projectId, /^prj_/);
+  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'executor', 'model', 'permissions']);
+  assert.deepEqual([view.executor?.model, view.executor?.callTimeoutSeconds], [null, 1800]);
+  assert.match(view.executor?.chosenAt ?? '', /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(Object.keys(view.containment).sort(), ['detail', 'mode']);
+  assert.equal(view.containment.mode, 'off');
+
+  const orderId = await submit(d, 'Write a greeting file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  // The limits are the owner's, not the agent's.
+  assert.deepEqual(proposed.workOrder?.budget, { maxTokens: 900000, maxAttempts: 2 });
+  assert.deepEqual(proposed.workOrder?.requiredCapabilities, ['workspace.write']);
+  assert.deepEqual(proposed.workOrder?.deliverables, [{ path: 'greeting.txt', description: 'The greeting.' }]);
+  assert.deepEqual(proposed.workOrder?.criteria[0]?.check, { kind: 'tool', tool: 'text_contains', path: 'greeting.txt', text: 'hello' });
+  assert.equal(existsSync(join(d.project, 'greeting.txt')), false, 'intake changes nothing');
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+
+  // In the project: the deliverable, and nothing else the agent wrote.
+  assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
+  assert.equal(existsSync(join(d.project, 'notes')), false);
+  const r = (await report(d, orderId)).report;
+  assert.deepEqual(r?.artifacts.map((a) => a.path), ['greeting.txt']);
+  assert.deepEqual(leftOutOf(r?.finalReview?.leftOut), [['notes/elsewhere.txt', 'write', 'out_of_scope']]);
+
+  // What each call used, and who paid.
+  assert.equal(r?.usage.calls, 2);
+  assert.equal(r?.usage.unmeasuredCalls, 0);
+  assert.equal(r?.usage.totalTokens, 2 * (10 + 200 + 3000 + 40));
+  assert.deepEqual(r?.usage.sources, [`claude-code:${BILLING}`]);
+  const attempts = queryDb<{ purpose: string; executor: string; executor_version: string; outcome: string }>(
+    d.sb,
+    'SELECT purpose, executor, executor_version, outcome FROM attempts WHERE order_id = ? ORDER BY rowid',
+    orderId,
+  );
+  assert.deepEqual(attempts, [
+    { purpose: 'intake', executor: 'claude-code', executor_version: '9.9.9', outcome: 'result' },
+    { purpose: 'execute', executor: 'claude-code', executor_version: '9.9.9', outcome: 'result' },
+  ]);
+
+  // How the agent was started: once per call, non-interactively, with the
+  // user's own customizations off and no tool that runs a command.
+  const [intake, work, ...more] = d.fake.prints();
+  assert.deepEqual(more, []);
+  for (const call of [intake, work]) {
+    assert.ok(call?.argv?.includes('-p') && call.argv.includes('--safe-mode') && call.argv.includes('--no-session-persistence'));
+    assert.equal(flag(call?.argv, '--output-format'), 'json');
+    assert.equal(flag(call?.argv, '--permission-prompts'), 'none');
+    assert.equal(call?.argv?.includes('--model'), false, 'no model was chosen, so none is asked for');
+    assert.ok(!flag(call?.argv, '--tools')?.includes('Bash'));
+    assert.match(call?.prompt ?? '', /Write a greeting file/);
+  }
+  assert.equal(flag(intake?.argv, '--tools'), 'Read,Glob,Grep');
+  assert.equal(intake?.cwd, d.project, 'intake reads the project');
+  assert.equal(flag(work?.argv, '--tools'), 'Read,Glob,Grep,Edit,Write');
+  assert.ok(work?.cwd?.startsWith(join(d.sb.stateDir, 'work')), 'the work is done in a copy');
+  assert.match(work?.prompt ?? '', /greeting\.txt: The greeting\./);
+  assert.match(work?.prompt ?? '', /\[A\] greeting\.txt says hello \(the service checks that greeting\.txt contains "hello"\)/);
+  assert.equal(existsSync(work?.cwd ?? ''), false, 'the copy is removed once its changes are brought in');
+});
+
+test('a project without a chosen executor keeps its orders; choosing one starts them, and taking it away stops new ones', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { choose: false });
+  const before = await config(d);
+  assert.equal(before.executor, null);
+  const first = await submit(d, 'Write a greeting file');
+  const waiting = await status(d, first);
+  assert.equal(waiting.state, 'received');
+  assert.equal(waiting.waiting?.cause, 'intake_not_started');
+  assert.match(waiting.nextAction.description, /vigivela config/);
+  assert.deepEqual(d.fake.prints(), []);
+
+  // Who pays must be said, and must be what the program reports.
+  const silent = await choose(d, 'claude-code');
+  assert.equal(silent.code, 2, silent.stdout);
+  const other = await choose(d, 'claude-code', ['--billing', 'api_key:ANTHROPIC_API_KEY']);
+  assert.equal(other.code, 1);
+  assert.equal(other.json<ErrorRecord>().error.code, 'executor_unavailable');
+  assert.match(other.json<ErrorRecord>().error.message, /paid for by subscription:max, not api_key:ANTHROPIC_API_KEY/);
+  assert.equal((await config(d)).executor, null);
+  const unknown = await choose(d, 'some-other-agent', ['--billing', BILLING]);
+  assert.equal(unknown.code, 2, unknown.stdout);
+
+  const chosen = await choose(d, 'claude-code', ['--billing', BILLING, '--model', 'sonnet']);
+  assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
+  await until(d, first, 'the proposal', pendingKind('approve_revision'));
+  assert.equal(flag(d.fake.prints()[0]?.argv, '--model'), 'sonnet');
+
+  const none = await choose(d, 'none');
+  assert.equal(none.code, 0, none.stdout + none.stderr);
+  assert.equal((await config(d)).executor, null);
+  const second = await submit(d, 'Write another greeting file');
+  assert.equal((await status(d, second)).state, 'received');
+  const choices = queryDb<{ executor: string }>(d.sb, 'SELECT executor FROM project_executor_choices ORDER BY rowid');
+  assert.deepEqual(choices.map((c) => c.executor), ['claude-code', 'none'], 'every choice is kept');
+});
+
+test('an order under way when the executor is taken away waits where it is, cannot be authorized, and goes on once one is chosen', async () => {
+  const d = await setupClaude({
+    auth: SUBSCRIPTION,
+    scenarios: [
+      {
+        match: 'greeting',
+        intake: [
+          { answer: { outcome: 'question', question: { question: 'In which language?', evidence: ['The request names none.'], expectedDecision: 'A language.', category: 'choice_within_agreement' } } },
+          { answer: proposalAnswer() },
+        ],
+        execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }] }],
+      },
+      { match: 'farewell', intake: [{ answer: proposalAnswer({ deliverables: [{ path: 'farewell.txt', description: 'The farewell.' }], criteria: [{ id: 'A', expected: 'It is there', check: 'file_exists', path: 'farewell.txt' }] }) }], execute: [] },
+      {
+        match: 'welcome',
+        intake: [{ answer: proposalAnswer({ deliverables: [{ path: 'welcome.txt', description: 'The welcome.' }], criteria: [{ id: 'A', expected: 'It is there', check: 'file_exists', path: 'welcome.txt' }] }) }],
+        execute: [{ raw: 'I could not do that.', exit: 1 }, { answer: doneAnswer(), edits: [{ path: 'welcome.txt', content: 'welcome\n' }] }],
+      },
+    ],
+  });
+  // A third order fails a call during the work and waits for a person.
+  const failing = await approved(d, 'Write a welcome file');
+  const blocked = await until(d, failing, 'the block', inState('blocked'));
+  const asking = await submit(d, 'Write a greeting file');
+  const asked = await until(d, asking, 'the question', pendingKind('answer_question'));
+  const proposing = await submit(d, 'Write a farewell file');
+  const proposed = await until(d, proposing, 'the proposal', pendingKind('approve_revision'));
+  const calls = d.fake.prints().length;
+
+  assert.equal((await choose(d, 'none')).code, 0);
+  // Intake cannot go on: the answer is kept, and the order says what it waits for.
+  await decideOk(d, 'reply', asking, asked.stateVersion, 'English.');
+  const kept = await status(d, asking);
+  assert.deepEqual([kept.state, kept.waiting?.cause, kept.nextAction.actor], ['draft', 'executor_not_chosen', 'person']);
+  assert.match(kept.nextAction.description, /Choose an executor \(vigivela config\)\. Intake goes on as soon as one is chosen\./);
+  // A proposal cannot be authorized for an executor that is not there.
+  const refused = await decide(d, 'approve', proposing, proposed.stateVersion);
+  assert.notEqual(refused.code, 0);
+  assert.equal(refused.json<ErrorRecord>().error.code, 'not_authorized');
+  assert.match(refused.json<ErrorRecord>().error.message, /No executor is chosen for the project, so nothing can be authorized to run this order\./);
+  assert.equal((await status(d, proposing)).state, 'waiting_for_person');
+  // A person's retry is kept, and the work waits for an executor.
+  await decideOk(d, 'retry', failing, blocked.stateVersion);
+  const queued = await status(d, failing);
+  assert.deepEqual([queued.state, queued.waiting?.cause], ['queued', 'executor_not_chosen']);
+  assert.match(queued.nextAction.description, /The work starts as soon as one is chosen\./);
+  assert.equal(d.fake.prints().length, calls, 'the agent was not started meanwhile');
+
+  // With an executor again, both go on from where they were.
+  assert.equal((await choose(d, 'claude-code', ['--billing', BILLING])).code, 0);
+  const again = await until(d, asking, 'the proposal after the answer', pendingKind('approve_revision'));
+  const resumed = d.fake.prints().filter((call) => call.purpose === 'intake' && /Write a greeting file/.test(call.prompt ?? '')).at(-1);
+  assert.match(resumed?.prompt ?? '', /Question: In which language\?\nAnswer: English\./);
+  await decideOk(d, 'approve', asking, again.stateVersion);
+  assert.equal((await until(d, asking, 'closure', inState('closed'))).outcome, 'succeeded');
+  await decideOk(d, 'approve', proposing, (await status(d, proposing)).stateVersion);
+  assert.equal((await until(d, failing, 'closure of the retried order', inState('closed'))).outcome, 'succeeded');
+});
+
+test('an agent that is not installed, not logged in or out of quota leaves the order waiting with the cause; none of them closes it', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [{ failure: { status: 429, text: 'usage limit reached' } }, { answer: proposalAnswer() }], execute: [] }] });
+
+  // Out of quota: the call was made, so what it used is recorded.
+  const quota = await submit(d, 'Write a greeting file');
+  const waited = await until(d, quota, 'the wait', inState('waiting_for_executor'));
+  assert.equal(waited.waiting?.cause, 'executor_quota');
+  assert.match(waited.waiting?.detail ?? '', /usage limit is reached: usage limit reached/);
+  assert.equal(waited.nextAction.actor, 'person');
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE order_id = ?', quota)[0]?.n, 1);
+  await decideOk(d, 'retry', quota, waited.stateVersion);
+  await until(d, quota, 'the proposal after the retry', pendingKind('approve_revision'));
+
+  // Not logged in: the agent is not started.
+  const started = d.fake.prints().length;
+  await d.fake.set({ auth: { loggedIn: false }, scenarios: [GREETING] });
+  const login = await submit(d, 'Write a greeting file again');
+  const noLogin = await until(d, login, 'the wait', inState('waiting_for_executor'));
+  assert.equal(noLogin.waiting?.cause, 'executor_login');
+  assert.match(noLogin.waiting?.detail ?? '', /not logged in/);
+  assert.equal((await config(d)).connections[0]?.status, 'login_required');
+
+  // Not installed.
+  await d.fake.remove();
+  const missing = await submit(d, 'Write a third greeting file');
+  const notInstalled = await until(d, missing, 'the wait', inState('waiting_for_executor'));
+  assert.equal(notInstalled.waiting?.cause, 'executor_not_installed');
+  const gone = await config(d);
+  assert.equal(gone.connections[0]?.status, 'not_installed');
+  assert.match(gone.notes.join(' '), /cannot be used now, so orders wait/);
+  const refused = await choose(d, 'claude-code', ['--billing', BILLING]);
+  assert.equal(refused.json<ErrorRecord>().error.code, 'executor_unavailable');
+  assert.equal(d.fake.prints().length, started, 'the agent was started for neither');
+
+  // Restored: a person's retry lets the order go on.
+  await d.fake.install();
+  await d.fake.set({ auth: SUBSCRIPTION, scenarios: [{ match: 'third greeting', intake: [{ answer: proposalAnswer() }] }, GREETING] });
+  await decideOk(d, 'retry', missing, notInstalled.stateVersion);
+  await until(d, missing, 'the proposal once the agent is back', pendingKind('approve_revision'));
+  for (const id of [quota, login, missing]) assert.notEqual((await status(d, id)).state, 'closed');
+});
+
+test('a billing source other than the one the owner agreed to starts no agent; the order waits until it is back or agreed to', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
+  // A key in the environment of the service would make the same program bill it instead.
+  await d.fake.set({ auth: { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' }, scenarios: [GREETING] });
+  const orderId = await submit(d, 'Write a greeting file');
+  const waited = await until(d, orderId, 'the wait', inState('waiting_for_executor'));
+  assert.equal(waited.waiting?.cause, 'executor_billing');
+  assert.match(waited.waiting?.detail ?? '', /would now be paid for by api_key:ANTHROPIC_API_KEY; this project's executor was chosen with subscription:max\. The agent was not started\./);
+  assert.equal(waited.nextAction.actor, 'person');
+  assert.deepEqual(d.fake.prints(), [], 'no model call was made on the other billing source');
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records')[0]?.n, 0);
+  assert.match((await config(d)).notes.join(' '), /would now be paid for by api_key:ANTHROPIC_API_KEY; it was chosen with subscription:max/);
+  // The service does not retry this by itself, and the brief says why and what to do.
+  const billingBrief = waited.pendingDecision?.kind === 'resolve_block' ? waited.pendingDecision.brief : undefined;
+  assert.deepEqual(billingBrief?.tried.map((t) => [t.rung, t.what]), [[4, 'Who pays for the work changed, and a change of billing source needs its owner to agree. A person decides.']]);
+  assert.deepEqual([billingBrief?.recommended, billingBrief?.why], ['retry', 'After you restored the billing source, or chose the executor again with the new one (vigivela config executor).']);
+
+  // A retry alone changes nothing: the owner has not agreed.
+  await decideOk(d, 'retry', orderId, waited.stateVersion);
+  const again = await until(d, orderId, 'the second wait', (s) => s.state === 'waiting_for_executor' && s.stateVersion > waited.stateVersion);
+  assert.equal(again.waiting?.cause, 'executor_billing');
+  assert.deepEqual(d.fake.prints(), []);
+
+  // The owner agrees to the new source: the order goes on, and the usage names it.
+  const agreed = await choose(d, 'claude-code', ['--billing', 'api_key:ANTHROPIC_API_KEY']);
+  assert.equal(agreed.code, 0, agreed.stdout + agreed.stderr);
+  await decideOk(d, 'retry', orderId, again.stateVersion);
+  await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  assert.deepEqual(
+    queryDb<{ source: string }>(d.sb, 'SELECT source FROM usage_records').map((u) => u.source),
+    ['claude-code:api_key:ANTHROPIC_API_KEY'],
+  );
+});
+
+test('behind a wall that gives no network the agent is not started, and the order says why', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'default' });
+  const view = await config(d);
+  assert.notEqual(view.containment.mode, 'off');
+  assert.match(view.notes.join(' '), /^Orders wait: /);
+  const orderId = await submit(d, 'Write a greeting file');
+  const waited = await until(d, orderId, 'the wait', inState('waiting_for_executor'));
+  assert.equal(waited.waiting?.cause, 'executor_confinement');
+  assert.match(waited.waiting?.detail ?? '', /VIGIVELA_WALL=off/);
+  assert.doesNotMatch(waited.waiting?.detail ?? '', /fake-claude\//, 'the program is named without its directory');
+  assert.equal(waited.nextAction.actor, 'person');
+  assert.deepEqual(d.fake.prints(), [], 'the agent was not started');
+  const brief = waited.pendingDecision?.kind === 'resolve_block' ? waited.pendingDecision.brief : undefined;
+  assert.deepEqual(brief?.tried.map((t) => [t.rung, t.what]), [[4, "How the service confines what it starts is its owner's to change. A person decides."]]);
+  assert.deepEqual([brief?.recommended, brief?.why], ['retry', 'After the service runs with a wall the executor can work behind, or with none.']);
+});
+
+test('the registered checks are offered to the agent by name, and the service runs the one it names as the owner registered it', async () => {
+  const d = await setupClaude(
+    {
+      auth: SUBSCRIPTION,
+      scenarios: [
+        {
+          match: 'report',
+          intake: [
+            {
+              answer: proposalAnswer({
+                goal: 'The report states the total.',
+                deliverables: [{ path: 'report.txt', description: 'The report.' }],
+                criteria: [{ id: 'A', expected: 'The report states the right total.', check: 'command', name: 'total' }],
+              }),
+            },
+          ],
+          execute: [{ answer: doneAnswer(), edits: [{ path: 'report.txt', content: 'total: 3\n' }] }],
+        },
+      ],
+    },
+    { '.vigivela/checks.json': checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['grep', '-q', 'total: 3', 'report.txt'] }]) },
+  );
+  await acceptChecks(d);
+  const orderId = await submit(d, 'Write the report');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  assert.match(d.fake.prints()[0]?.prompt ?? '', /# Registered checks you may name\n\n- total: The report states the right total\./);
+  // The agent gave a name. The command is the one the owner accepted.
+  const check = proposed.workOrder?.criteria[0]?.check;
+  assert.deepEqual(check?.kind === 'command' ? [check.name, check.run] : null, ['total', ['grep', '-q', 'total: 3', 'report.txt']]);
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.match(d.fake.prints()[1]?.prompt ?? '', /the registered check "total", which the service runs after your call: grep -q total: 3 report\.txt/);
+  assert.equal(readFileSync(join(d.project, 'report.txt'), 'utf8'), 'total: 3\n');
+});
+
+test('an answer that is not in the agreed shape is a failed call with the reason, never a proposal or a candidate', async () => {
+  const d = await setupClaude({
+    auth: SUBSCRIPTION,
+    scenarios: [
+      { match: 'no json', intake: [{ raw: 'I could not do that.\n', exit: 1 }] },
+      { match: 'no answer', intake: [{}] },
+      { match: 'half an answer', intake: [{ answer: { outcome: 'proposal' } }] },
+      { match: 'absolute path', intake: [{ answer: proposalAnswer({ deliverables: [{ path: '/etc/passwd', description: 'x' }] }) }] },
+      { match: 'own command', intake: [{ answer: proposalAnswer({ criteria: [{ id: 'A', expected: 'runs', check: 'run', path: 'sh -c true' }] }) }] },
+      { match: 'server error', intake: [{ failure: { status: 529, text: 'overloaded' } }] },
+      { match: 'wrong work', intake: [{ answer: proposalAnswer() }], execute: [{ answer: { outcome: 'proposal' }, edits: [{ path: 'greeting.txt', content: 'hello\n' }] }] },
+    ],
+  });
+  const blockedWith = async (request: string, reason: RegExp): Promise<void> => {
+    const orderId = await submit(d, request);
+    const blocked = await until(d, orderId, `the block of "${request}"`, inState('blocked'));
+    assert.match(blocked.waiting?.detail ?? '', reason, request);
+    assert.equal(blocked.workOrder?.goal ?? null, null, 'nothing was taken as a proposal');
+  };
+  await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./);
+  await blockedWith('no answer please', /finished without the structured answer it was asked for/);
+  await blockedWith('half an answer please', /not in the agreed shape: the outcome is "proposal" but "proposal" is missing/);
+  await blockedWith('absolute path please', /deliverables\[0\]\.path/);
+  await blockedWith('own command please', /unknown check "run"/);
+
+  // A failure of the model's service may pass: the order waits for a retry.
+  const overloaded = await submit(d, 'server error please');
+  const retry = await until(d, overloaded, 'the wait', inState('waiting_for_retry'));
+  assert.match(retry.waiting?.detail ?? '', /\(529\): overloaded/);
+
+  // During the work: nothing of such a call reaches the project.
+  const orderId = await approved(d, 'wrong work please');
+  const blocked = await until(d, orderId, 'the block', inState('blocked'));
+  assert.match(blocked.waiting?.detail ?? '', /the outcome "proposal" is not one of done, question, stop, change/);
+  assert.equal(existsSync(join(d.project, 'greeting.txt')), false);
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM reviews WHERE order_id = ?', orderId)[0]?.n, 0, 'no candidate was reviewed');
+});
+
+test('a call the service stops ends the agent, and nothing it wrote is brought in', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] }] });
+  const orderId = await approved(d, 'Write a greeting file');
+  const pid = await waitFor('the agent at work', async () => (existsSync(join(d.fake.dir, 'waiting')) ? Number(readFileSync(join(d.fake.dir, 'waiting'), 'utf8')) : undefined));
+  assert.ok(isAlive(pid));
+  const running = await status(d, orderId);
+  assert.equal(running.state, 'running');
+  await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
+  await waitFor('the agent to end', async () => (isAlive(pid) ? undefined : true));
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'cancelled');
+  assert.equal(existsSync(join(d.project, 'greeting.txt')), false);
+});
+
+test('the agent asks a question, proposes a change and reports a stop condition through the same decisions as any executor', async () => {
+  const d = await setupClaude({
+    auth: SUBSCRIPTION,
+    scenarios: [
+      {
+        match: 'greeting',
+        intake: [
+          { answer: { outcome: 'question', question: { question: 'In which language?', evidence: ['The request names none.'], expectedDecision: 'A language.', category: 'choice_within_agreement' } } },
+          { answer: proposalAnswer({ stopConditions: ['The project already has a greeting.'] }) },
+        ],
+        execute: [
+          {
+            answer: {
+              outcome: 'change',
+              change: {
+                reason: 'The greeting also needs an index entry.',
+                proposal: {
+                  goal: 'Write the greeting file and list it.',
+                  scope: null,
+                  constraints: [],
+                  deliverables: [
+                    { path: 'greeting.txt', description: 'The greeting.' },
+                    { path: 'index.txt', description: 'The list of files.' },
+                  ],
+                  criteria: [{ id: 'A', expected: 'greeting.txt says hello', check: 'text_contains', path: 'greeting.txt', text: 'hello' }],
+                  stopConditions: ['The project already has a greeting.'],
+                },
+              },
+            },
+            edits: [{ path: 'greeting.txt', content: 'hello\n' }],
+          },
+          { answer: { outcome: 'stop', stop: { condition: 'The project already has a greeting.', evidence: ['greeting.md exists.'] } } },
+        ],
+      },
+    ],
+  });
+  const orderId = await submit(d, 'Write a greeting file');
+  const asked = await until(d, orderId, 'the question', pendingKind('answer_question'));
+  assert.match(JSON.stringify(asked.pendingDecision), /In which language\?/);
+  await decideOk(d, 'reply', orderId, asked.stateVersion, 'English');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  assert.match(d.fake.prints()[1]?.prompt ?? '', /Question: In which language\?\nAnswer: English/);
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+
+  // A change is a new agreement: a person decides, and nothing edited in that call is taken.
+  const change = await until(d, orderId, 'the change', pendingKind('approve_change'));
+  assert.equal(existsSync(join(d.project, 'greeting.txt')), false);
+  assert.deepEqual(change.workOrder?.budget, proposed.workOrder?.budget, 'a change keeps the limits of the agreement');
+  await decideOk(d, 'approve', orderId, change.stateVersion);
+
+  // A stop condition of the agreement in force stops the order for a person.
+  const stopped = await until(d, orderId, 'the stop', (s) => s.state === 'blocked' || s.pendingDecision?.kind === 'resolve_block');
+  assert.match(stopped.waiting?.detail ?? '', /The project already has a greeting\./);
+});

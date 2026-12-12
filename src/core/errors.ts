@@ -33,6 +33,7 @@ export type ErrorCode =
   | 'claim_obsolete'
   | 'not_authorized'
   | 'invalid_executor_response'
+  | 'executor_unavailable'
   | 'internal';
 
 const EXIT_BY_CODE: Record<ErrorCode, number> = {
@@ -56,6 +57,7 @@ const EXIT_BY_CODE: Record<ErrorCode, number> = {
   claim_obsolete: EXIT.conflict,
   not_authorized: EXIT.failure,
   invalid_executor_response: EXIT.failure,
+  executor_unavailable: EXIT.failure,
   internal: EXIT.failure,
 };
 
@@ -80,6 +82,7 @@ const HTTP_BY_CODE: Record<ErrorCode, number> = {
   claim_obsolete: 409,
   not_authorized: 403,
   invalid_executor_response: 502,
+  executor_unavailable: 409,
   internal: 500,
 };
 

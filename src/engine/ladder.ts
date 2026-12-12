@@ -53,12 +53,29 @@ export function reviewStop(reviews: readonly Review[], limits: LadderLimits): { 
 }
 
 // Why an executor could not be used, as a block records it.
-export type UnavailableCause = 'temporary_failure' | 'quota' | 'login' | 'not_installed' | 'other';
+export type UnavailableCause = 'temporary_failure' | 'quota' | 'login' | 'not_installed' | 'billing' | 'confinement' | 'other';
 
-// A missing login is a person's (a credential), and so is a missing
-// installation: neither passes by waiting.
+// A missing login is a person's (a credential), and so are a missing
+// installation, a change of who pays and a wall that cannot hold the
+// executor: none passes by waiting.
 export function mayResume(cause: UnavailableCause): boolean {
   return cause === 'temporary_failure' || cause === 'quota' || cause === 'other';
+}
+
+// Why a cause that waiting cannot cure is a person's.
+export function personsBecause(cause: UnavailableCause): string {
+  switch (cause) {
+    case 'login':
+      return "A login is a person's to give.";
+    case 'not_installed':
+      return 'Only a person can install the executor.';
+    case 'billing':
+      return 'Who pays for the work changed, and a change of billing source needs its owner to agree.';
+    case 'confinement':
+      return 'How the service confines what it starts is its owner\'s to change.';
+    default:
+      return 'Only a person can resolve this.';
+  }
 }
 
 // Whether the service retries a call by itself once more, and after what wait.
@@ -114,6 +131,8 @@ function recommend(block: BlockRow | null, commands: readonly DecisionCommand[])
     case 'unavailable':
       if (block.facts.cause === 'login') return pick('retry', 'After you logged the executor in.');
       if (block.facts.cause === 'not_installed') return pick('retry', 'After you installed the executor.');
+      if (block.facts.cause === 'billing') return pick('retry', 'After you restored the billing source, or chose the executor again with the new one (vigivela config executor).');
+      if (block.facts.cause === 'confinement') return pick('retry', 'After the service runs with a wall the executor can work behind, or with none.');
       return pick('retry', 'Once the executor works again. It grants one further try.');
     case 'unverified':
       return pick('retry', 'After you restored what the check needs. It reviews the files again as they are.');

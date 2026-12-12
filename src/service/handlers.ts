@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
   type ChecksView,
+  type ConfigView,
   type InitPreview,
   type InitResult,
   type NextAction,
@@ -24,7 +25,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId } from '../core/ids.ts';
-import type { ChecksAcceptParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -50,24 +51,29 @@ import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
+import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
+import { insertExecutorChoice, latestExecutorChoice } from '../store/executors.ts';
+import { choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, type ExecutorRegistry } from './executors.ts';
 
 export interface ServiceContext {
   db: Database;
   health: HealthResult;
   engine: Engine;
+  executors: ExecutorRegistry;
   now: () => string;
 }
 
-function projectRecord(row: ProjectRow, sources: SourceSet): ProjectRecord {
+function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): ProjectRecord {
+  const choice = choiceView(latestExecutorChoice(db, row.projectId));
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: row.projectId,
     root: row.root,
     contextSources: sources.contextSources,
     skills: sources.skills,
-    executor: null,
+    executor: choice?.executor ?? null,
     allowedCapabilities: row.allowedCapabilities,
-    budget: null,
+    budget: choice?.budget ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -202,7 +208,7 @@ export function handleInit(ctx: ServiceContext, params: InitParams): InitResult 
     replaceSources(db, projectId, toSave, now);
     const row = findProjectByRoot(db, root);
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
-    return { ...projectRecord(row, getSources(db, projectId)), created: current === undefined };
+    return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined };
   });
 }
 
@@ -324,6 +330,14 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams): Submiss
   return result;
 }
 
+// The project's executor was taken away while the order was under way.
+function executorTakenAway(then: string): { waiting: WaitingReason | null; nextAction: NextAction } {
+  return {
+    waiting: { cause: 'executor_not_chosen', detail: 'No executor is chosen for the project any more, so the order waits where it is.' },
+    nextAction: { actor: 'person', description: `Choose an executor (vigivela config). ${then} as soon as one is chosen.` },
+  };
+}
+
 // What the order waits for and who acts next, from its state and pending decision.
 function describeState(
   ctx: ServiceContext,
@@ -334,13 +348,13 @@ function describeState(
   const pending = row.pendingDecision;
   switch (row.state) {
     case 'received':
-      if (!ctx.engine.executor) {
+      if (!ctx.engine.executorFor(row.projectId)) {
         return {
           waiting: {
             cause: 'intake_not_started',
-            detail: 'The request is saved. No executor is configured, so intake has not started.',
+            detail: 'The request is saved. No executor is chosen for the project, so intake has not started.',
           },
-          nextAction: { actor: 'person', description: 'Configure an executor; intake starts as soon as one is available.' },
+          nextAction: { actor: 'person', description: 'Choose an executor (vigivela config); intake starts as soon as one is chosen.' },
         };
       }
       return {
@@ -348,6 +362,7 @@ function describeState(
         nextAction: { actor: 'service', description: 'Start intake with the configured executor.' },
       };
     case 'draft':
+      if (!ctx.engine.executorFor(row.projectId)) return executorTakenAway('Intake goes on');
       return { waiting: null, nextAction: { actor: 'executor', description: 'Draft the work order from the request and project context.' } };
     case 'waiting_for_person':
       if (pending?.kind === 'answer_question') {
@@ -383,6 +398,7 @@ function describeState(
       }
       return { waiting: row.waiting, nextAction: { actor: 'person', description: 'Decide on the pending item.' } };
     case 'queued':
+      if (!ctx.engine.executorFor(row.projectId)) return executorTakenAway('The work starts');
       return { waiting: null, nextAction: { actor: 'service', description: 'Claim the next step and start the executor.' } };
     case 'running':
       return { waiting: null, nextAction: { actor: 'executor', description: `Carry out step ${row.step ?? 'execute'}.` } };
@@ -605,4 +621,75 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
     recordRequest(db, project.projectId, params.requestId, 'order.observe', paramsDigest, JSON.stringify(observation), now);
     return observation;
   });
+}
+
+// --- Executors ------------------------------------------------------------------------
+
+// What stands between the chosen executor and the project's orders, in words.
+function configView(ctx: ServiceContext, project: ProjectRow, connections: Awaited<ReturnType<ExecutorRegistry['connections']>>): ConfigView {
+  const choice = choiceView(latestExecutorChoice(ctx.db, project.projectId));
+  const notes: string[] = [];
+  const fixed = ctx.executors.fixed;
+  if (fixed) notes.push(`The service runs with the test executor "${fixed.name}", which works the orders of every project; a chosen executor is not used.`);
+  if (choice?.executor === CLAUDE_CODE) {
+    const host = connections.claudeCode;
+    if (host.status !== 'ready') {
+      notes.push(`Claude Code cannot be used now, so orders wait: ${host.detail ?? host.status}`);
+    } else if (host.billingSource !== choice.billingSource) {
+      notes.push(
+        `Claude Code would now be paid for by ${host.billingSource}; it was chosen with ${choice.billingSource}. Orders wait until that billing source is back, or until you choose the executor again with the new one.`,
+      );
+    }
+    const refused = ctx.engine.wallRefuses('Claude Code', CLAUDE_CODE_HOSTS);
+    if (refused !== null) notes.push(`Orders wait: ${refused}`);
+  }
+  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, containment: ctx.health.containment, notes };
+}
+
+export async function handleConfigShow(ctx: ServiceContext, params: ListParams): Promise<ConfigView> {
+  const project = requireProject(ctx.db, params.cwd);
+  return configView(ctx, project, await ctx.executors.connections());
+}
+
+// The project's owner chooses the executor that works its orders, having seen
+// who pays for it. The choice records that billing source: a call is not
+// started on another one. "none" takes the executor away; orders then wait
+// where they are.
+export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigExecutorParams): Promise<ConfigView> {
+  const project = requireProject(ctx.db, params.cwd);
+  const connections = await ctx.executors.connections();
+  const chosenBy = `person:${params.requester ?? 'unknown'}`;
+  if (params.executor === 'none') {
+    transaction(ctx.db, () => {
+      if (!choiceView(latestExecutorChoice(ctx.db, project.projectId))) return;
+      insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: 'none', settings: null, chosenBy, chosenAt: ctx.now() });
+    });
+    return configView(ctx, project, connections);
+  }
+  const host = connections.claudeCode;
+  if (host.status !== 'ready' || host.billingSource === null) {
+    throw new VigivelaError('executor_unavailable', `Claude Code cannot be chosen: ${host.detail ?? `it is ${host.status}`}`, { executor: params.executor, status: host.status });
+  }
+  if (params.billing === null) {
+    throw new VigivelaError('invalid_request', `Say who pays: Claude Code is paid for by ${host.billingSource}. Choose it with that billing source to agree.`, { billingSource: host.billingSource });
+  }
+  if (params.billing !== host.billingSource) {
+    throw new VigivelaError(
+      'executor_unavailable',
+      `Claude Code is paid for by ${host.billingSource}, not ${params.billing}: it is not the billing source you agreed to. Look again (vigivela config) and choose with the one shown.`,
+      { agreed: params.billing, found: host.billingSource },
+    );
+  }
+  const settings = {
+    model: params.model,
+    billingSource: host.billingSource,
+    budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS },
+    callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS,
+  };
+  transaction(ctx.db, () => {
+    insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
+  });
+  // Orders that waited for an executor to be chosen start now.
+  ctx.engine.executorChanged(project.projectId);
+  return configView(ctx, project, connections);
 }

@@ -41,6 +41,8 @@ import {
   type ExecutorRequest,
   type ExecutorResponse,
   type ExecutorTools,
+  type SpawnOptions,
+  type UnavailableReason,
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
 import { inspectFile } from '../project/discovery.ts';
@@ -95,7 +97,7 @@ import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaselin
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
-import { gateMode, mayResume, NO_RULES, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { gateMode, mayResume, NO_RULES, personsBecause, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, changeVerdict, type DraftFacts, type GateVerdict, type SpendFacts } from './policy.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
@@ -194,9 +196,12 @@ function scopePaths(attempt: AttemptRow): BlockPath[] {
   return [...refused, ...leftOut];
 }
 
+// The executor that works a project's orders; null where its owner chose none.
+export type ExecutorSource = (projectId: string) => ExecutorAdapter | null;
+
 export interface EngineOptions {
   db: Database;
-  executor: ExecutorAdapter | null;
+  executors: ExecutorSource;
   log: Logger;
   now: () => string;
   faults?: ReadonlySet<Fault>;
@@ -215,7 +220,7 @@ export interface EngineOptions {
 
 export class Engine {
   private readonly db: Database;
-  readonly executor: ExecutorAdapter | null;
+  private readonly executors: ExecutorSource;
   private readonly log: Logger;
   private readonly now: () => string;
   private readonly faults: ReadonlySet<Fault>;
@@ -240,7 +245,7 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     this.db = options.db;
-    this.executor = options.executor;
+    this.executors = options.executors;
     this.log = options.log;
     this.now = options.now;
     this.faults = options.faults ?? new Set();
@@ -276,7 +281,10 @@ export class Engine {
   // Ask the engine to look at an order. Runs for one order never overlap; a kick
   // during a run makes the run go round once more.
   kick(orderId: string): void {
-    if (this.stopping || !this.executor) return;
+    if (this.stopping) return;
+    // An order whose project has no executor stays as it is: nothing could work it.
+    const order = getOrderById(this.db, orderId);
+    if (!order || !this.executorFor(order.projectId)) return;
     if (this.runners.has(orderId)) {
       this.dirty.add(orderId);
       return;
@@ -305,6 +313,11 @@ export class Engine {
     this.removeStaleWorkCopies();
     // Each kick also arms the retries the service still owes (see kick).
     for (const orderId of listOpenOrderIds(this.db)) this.kick(orderId);
+  }
+
+  // Why the wall in force would not start `program` with these needs; null when it would.
+  wallRefuses(program: string, hosts: readonly string[]): string | null {
+    return this.wall.refuses(program, { hosts });
   }
 
   // Whether a wall confines what the service starts. Without one the service
@@ -371,12 +384,12 @@ export class Engine {
   // attempt before it can matter, and stop its group when the call is stopped.
   // `view` is what the process finds at the project's path: a work copy it may
   // change, or the project itself, read-only.
-  private spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[]): ExecutorChild {
+  private spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): ExecutorChild {
     const controller = this.calls.get(orderId);
     if (!controller || controller.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
     if (getAttempt(this.db, attemptId)?.process) throw new VigivelaError('invalid_request', 'An executor call can start one process.');
-    const walled = this.wall.wrap(argv, view, process.env);
-    const started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label }, this.now());
+    const walled = this.wall.wrap(argv, view, process.env, { hosts: options.hosts ?? [] });
+    const started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }) }, this.now());
     try {
       transaction(this.db, () => recordAttemptProcess(this.db, attemptId, started.record));
     } catch (error) {
@@ -389,7 +402,13 @@ export class Engine {
     // Stopping the call starts stopping the group at once; the call itself
     // returns only once the group is gone (settleChild).
     controller.signal.addEventListener('abort', () => void stopGroup(started.record), { once: true });
-    return { pid: started.record.pid, exited: started.exited };
+    return {
+      pid: started.record.pid,
+      exited: started.exited,
+      stop: async () => {
+        await stopGroup(started.record);
+      },
+    };
   }
 
   // At the end of a call, nothing the call started may keep running: not the
@@ -492,7 +511,11 @@ export class Engine {
     if (last && !last.endedAt) {
       transaction(this.db, () => finishAttempt(this.db, last.attemptId, 'interrupted', null, this.now()));
     }
-    const executor = this.requireExecutor();
+    const executor = this.requireExecutor(row.projectId);
+    await this.prepared(executor);
+    // The order may have been decided while the executor was looked at.
+    row = loadOrder(this.db, values.orderId);
+    if (row.revision !== values.revision || row.state !== 'draft') return {};
     const project = this.requireProject(row.projectId);
     const { documents, versions } = this.contextFor(row.projectId);
     const attemptId = newId('att');
@@ -531,7 +554,7 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
-      spawn: (argv) => this.spawnFor(row.orderId, attemptId, { root: project.root, source: project.root, writable: false }, argv),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, { root: project.root, source: project.root, writable: false }, argv, options),
     };
     const attempt = await this.invoke(row.orderId, attemptId, request, tools);
     this.applyIntake(attempt);
@@ -578,7 +601,7 @@ export class Engine {
     if (workOrder.deliverables.length === 0) missing.push('deliverables');
     if (workOrder.criteria.length === 0) missing.push('acceptance criteria');
     if (!workOrder.budget) missing.push('a budget');
-    const available = new Set(this.executor?.capabilities ?? []);
+    const available = new Set(this.executorFor(workOrder.projectId)?.capabilities ?? []);
     const unavailable = workOrder.requiredCapabilities.filter((c) => !available.has(c));
     if (unavailable.length > 0) missing.push(`capabilities the executor cannot provide (${unavailable.join(', ')})`);
     return missing;
@@ -594,7 +617,7 @@ export class Engine {
         markAttemptApplied(this.db, attempt.attemptId, now);
         return;
       }
-      const executor = this.executor?.name ?? 'executor';
+      const executor = attempt.executor;
       this.executorAnswered(row, response, now);
       switch (response.kind) {
         case 'needsDecision':
@@ -630,7 +653,7 @@ export class Engine {
           const checksFile = readChecksFile(this.requireProject(row.projectId).root);
           const gate = this.gate(row.projectId, 'start');
           const verdict = gate ? admissionVerdict(gate.rules, workOrder, this.draftFacts(row, workOrder), this.spendFacts(row, now)) : null;
-          if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executor) {
+          if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
             const grant = this.grantByRule(row, row.revision, workOrder, verdict, gate.rules, now);
             transition(
               this.db,
@@ -705,7 +728,9 @@ export class Engine {
     if (this.reconcileIntents(queued)) return;
     const row = loadOrder(this.db, queued.orderId);
     if (row.state !== 'queued') return;
-    const executor = this.requireExecutor();
+    const executor = this.requireExecutor(row.projectId);
+    // A claim made on a state that changed meanwhile is refused as stale.
+    await this.prepared(executor);
     const project = this.requireProject(row.projectId);
     const { documents, versions } = this.contextFor(row.projectId);
     const workers = [`${executor.name}@${process.pid}`];
@@ -749,7 +774,7 @@ export class Engine {
     // for this claim. It never writes into the project: after the call the
     // service brings in what the agreement allows (importCandidate).
     let workDir: string | null = null;
-    if (this.executor?.writes === 'work_copy') {
+    if (this.executorFor(row.projectId)?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
         createWorkCopy(root, copy, this.hidden);
@@ -785,7 +810,7 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
-      spawn: (argv) => this.spawnFor(row.orderId, attempt.attemptId, { root, source: directory, writable: workDir !== null }, argv),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, { root, source: directory, writable: workDir !== null }, argv, options),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -1264,7 +1289,7 @@ export class Engine {
         if (response) this.log(`order ${row.orderId}: ignored the result of obsolete attempt ${attempt.number} (order is ${row.state})`);
         return;
       }
-      const executor = this.executor?.name ?? 'executor';
+      const executor = attempt.executor;
       this.executorAnswered(row, response, now);
       switch (response.kind) {
         case 'result': {
@@ -1426,7 +1451,7 @@ export class Engine {
             widenings: countAllowed(this.db, row.orderId, 'change'),
           })
         : null;
-    if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executor) {
+    if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
       // As an approved change: the proposed draft becomes the agreement in
       // force on its own grant, and the revision it replaces is kept, superseded.
       const grant = this.grantByRule(row, next, draft, verdict, gate.rules, now);
@@ -1472,7 +1497,7 @@ export class Engine {
         from: ['running'],
         to: 'waiting_for_person',
         kind: 'change_proposed',
-        actor: this.executor?.name ?? 'executor',
+        actor: attempt.executor,
         reason,
         payload: { attemptId: attempt.attemptId, revision: next, changed },
         pendingDecision: { kind: 'approve_change', revision: next, fromRevision: row.revision, changed, reason, commands },
@@ -1553,7 +1578,7 @@ export class Engine {
   // approved (immutable from then on). The baseline of the draft was taken in
   // the same step, so it is not taken again. Call inside transaction().
   private grantByRule(row: OrderRow, number: number, draft: WorkOrder, verdict: GateVerdict, rules: Rules, now: string): Authorization {
-    const executor = this.executor;
+    const executor = this.executorFor(row.projectId);
     if (!executor || !draft.budget) throw new Error(`Revision ${number} of order ${row.orderId} cannot be authorized by rule: it has no executor or no budget.`);
     const grant: Authorization = {
       authorizationId: newId('auth'),
@@ -1933,9 +1958,32 @@ export class Engine {
 
   // --- Shared ---------------------------------------------------------------------
 
-  private requireExecutor(): ExecutorAdapter {
-    if (!this.executor) throw new Error('No executor is configured.');
-    return this.executor;
+  // The executor that works the project's orders, as its owner chose it.
+  executorFor(projectId: string): ExecutorAdapter | null {
+    return this.executors(projectId);
+  }
+
+  // Let the executor bring what it says of itself up to date before a call
+  // is recorded. A failure here is not the call's: the call reports it.
+  private async prepared(executor: ExecutorAdapter): Promise<void> {
+    try {
+      await executor.prepare?.();
+    } catch (error) {
+      this.log(`executor ${executor.name}: could not be looked at before the call: ${(error as Error).message}`);
+    }
+  }
+
+  private requireExecutor(projectId: string): ExecutorAdapter {
+    const executor = this.executorFor(projectId);
+    if (!executor) throw new Error('No executor is configured for the project.');
+    return executor;
+  }
+
+  // The project's executor changed: look at its open orders again.
+  executorChanged(projectId: string): void {
+    for (const orderId of listOpenOrderIds(this.db)) {
+      if (getOrderById(this.db, orderId)?.projectId === projectId) this.kick(orderId);
+    }
   }
 
   // Where the deliverables of a proposal deliver to: their paths and the places links lead to.
@@ -1969,8 +2017,9 @@ export class Engine {
     row: OrderRow,
     root: string,
     documents: ContextDocument[],
-  ): Pick<ExecutorRequest, 'projectId' | 'orderId' | 'revision' | 'projectRoot' | 'workspace' | 'originalRequest' | 'answers' | 'context'> {
+  ): Pick<ExecutorRequest, 'projectId' | 'orderId' | 'revision' | 'projectRoot' | 'workspace' | 'originalRequest' | 'answers' | 'context' | 'checks'> {
     return {
+      checks: (latestCheckSet(this.db, row.projectId)?.checks ?? []).map((c) => ({ name: c.name, expected: c.expected, appliesTo: c.appliesTo })),
       projectId: row.projectId,
       orderId: row.orderId,
       revision: row.revision,
@@ -1998,7 +2047,7 @@ export class Engine {
   }
 
   private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, tools: ExecutorTools): Promise<AttemptRow> {
-    const executor = this.requireExecutor();
+    const executor = this.requireExecutor(request.projectId);
     const controller = new AbortController();
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
@@ -2059,7 +2108,7 @@ export class Engine {
         from: [row.state],
         to: 'waiting_for_person',
         kind: 'question_asked',
-        actor: this.executor?.name ?? 'executor',
+        actor: attempt.executor,
         payload: { questionId },
         pendingDecision: {
           kind: 'answer_question',
@@ -2141,7 +2190,7 @@ export class Engine {
     let delayMs: number | null = null;
     let why = '';
     if (!mayResume(wait.cause)) {
-      why = wait.cause === 'login' ? 'A login is a person\'s to give.' : 'Only a person can install the executor.';
+      why = personsBecause(wait.cause);
       concluded = { verdict: 'escalate', reason: why, ruleId: null };
     } else if (rules && (barred === null || shadow)) {
       const made = this.resumesMade(row.orderId);
@@ -2200,6 +2249,7 @@ export class Engine {
   // `resume` gate, and a wall must be. Asked when a retry is scheduled and
   // again before it is made, because a restart can change either.
   private resumeBarred(projectId: string): string | null {
+    if (!this.executorFor(projectId)) return 'No executor is chosen for the project.';
     const rules = this.rules(projectId);
     if (!rules) return 'No rules are in force that let the service retry by itself.';
     if (gateMode(rules, 'resume', this.wallInForce()) === 'auto') return null;
@@ -2218,7 +2268,7 @@ export class Engine {
   // outside the run (see kick); arming twice adds nothing. It raises no
   // error: it is called by runners and by timers, where nothing would catch one.
   private armResumes(): void {
-    if (this.stopping || !this.executor) return;
+    if (this.stopping) return;
     let pending: BlockRow[];
     try {
       pending = listPendingResumes(this.db);
@@ -2323,7 +2373,7 @@ export class Engine {
     }
   }
 
-  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: 'login' | 'quota' | 'not_installed' | 'other', detail: string, step: string, now: string): void {
+  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: UnavailableReason, detail: string, step: string, now: string): void {
     this.waitOnExecutor(
       row,
       attempt,
