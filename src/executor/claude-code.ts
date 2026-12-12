@@ -221,6 +221,10 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   }
 
   // The version of the program as last found; "unknown" before it was looked for or when it is not installed.
+  get usageSource(): string {
+    return `${CLAUDE_CODE}:${this.settings.billingSource}`;
+  }
+
   get version(): string {
     return this.host?.found.version ?? 'unknown';
   }
