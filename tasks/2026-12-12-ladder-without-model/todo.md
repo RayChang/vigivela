@@ -81,12 +81,15 @@ Each is a drill in `bun run test` that drives the compiled `vigivela`.
 
 One list, in the order they matter.
 
-Waiting for the user (none of them blocks this stage):
+Answered by the user on 2026-12-12, after the report of this stage:
 
-1. Merging. This branch and the two before it (`feature/isolated-work-import`, `chore/real-agent-wall-spike`) are not merged into `develop`. Commits after `b2052f0` exist only on this machine.
-2. Memo items 1 to 3 of `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D: starting rules for a project that has none before stage 3; reading "automatically find follow-on work" as a stage after stage 6; testing acceptance without a person early on known-bad cases.
-3. Details that were public before these tasks (an account name in a path in two handoff documents, a home path in two task files of 2026-12-11, the name of another product of the user): remove them or leave them. They are listed in `tasks/2026-12-12-real-agent-wall-spike/todo.md`.
-4. Two leftover folders of stand-in files from the real-agent experiment, outside the repository, named in the task file of that experiment. Deleting them was declined twice; they are harmless.
+1. Merging: asked for. This branch, which holds the two before it (`feature/isolated-work-import`, `chore/real-agent-wall-spike`), goes to `develop` by a fast-forward.
+2. Memo items 1 to 3 of `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D: decided, and recorded there and in the design as U11 to U13.
+4. Two leftover folders of stand-in files from the real-agent experiment, outside the repository, named in the task file of that experiment: the user deletes them and asked for the command.
+
+Waiting for the user:
+
+3. Details that were public before these tasks (an account name in a path in two handoff documents, a home path in two task files of 2026-12-11, the name of another product of the user): remove them or leave them. They are listed in `tasks/2026-12-12-real-agent-wall-spike/todo.md`. The user did not follow the question as it was put; it is put again in plainer words.
 
 Follow-ups, each with where it lands and why it was left:
 

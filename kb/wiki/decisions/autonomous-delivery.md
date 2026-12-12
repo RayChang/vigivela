@@ -107,6 +107,14 @@ The user decided on 2026-12-12, each as recommended (design, U7 to U10):
 
 What would reopen them: the sandbox runtime cannot be started from the compiled program; a wall drill cannot be made to pass with it; Windows must be supported and it does not run there.
 
+## Decided on the memo questions
+
+On 2026-12-12 the user decided the three memo questions that were still open (U11 to U13 in the design):
+
+- A project that has no rules of its own uses the basic, general set that ships with Vigivela. Rules the project has take the place of that set. What the set holds and how it comes into force are settled when stage 3 is designed.
+- Finding follow-on work from the report of a closed order is a stage after stage 6. It is not designed yet.
+- Acceptance without a person is the assumption with the least evidence behind it, so it is tested early: a blind judge on the known-bad cases the project already has. The numbers at which the approach counts as failed are fixed before the pilot.
+
 ## Built: the ladder without a model
 
 Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an order is recorded as a block; the work recovers in place where it can, stops at fixed caps, is retried by the service after a failure that may pass, and reaches a person with a brief. Rules in code decide all of it; no model is involved.
@@ -130,8 +138,9 @@ Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an ord
 - **Open** (2026-12-12) What contains an executor on Windows, or on a Linux that forbids unprivileged user namespaces — needs: a run on such a machine; the sandbox runtime is the candidate.
 - **Resolved** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform: yes, decided by the user; it happens when stage 1b passes.
 - **Open** (2026-12-12) Whether the sandbox runtime can be started from the compiled program and passes the wall drills — needs: stage 1b.
-- **Open** (2026-12-12) Where the first rules of a project come from when it has none — needs: a design before stage 3 (the user's memo, `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D).
-- **Open** (2026-12-12) Whether acceptance without a person holds in use — needs: an early test of an evaluator on known-bad cases, and failure thresholds fixed before the pilot (same memo).
+- **Resolved** (2026-12-12) Where the first rules of a project come from when it has none: from the basic, general set that ships with Vigivela, decided by the user — [[decisions/autonomous-delivery]] (Decided on the memo questions)
+- **Open** (2026-12-12) What the basic set that ships with Vigivela holds, and how it comes into force for a project when accepting checks or a policy always reaches a person — needs: the design of stage 3.
+- **Open** (2026-12-12) Whether acceptance without a person holds in use — needs: the early test of a judge on known-bad cases (agreed by the user, not run yet), and failure thresholds fixed before the pilot.
 
 ## See Also
 
