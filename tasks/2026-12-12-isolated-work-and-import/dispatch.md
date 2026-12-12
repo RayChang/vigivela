@@ -1,0 +1,22 @@
+# Dispatch table: isolated work and import
+
+| # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
+|---|---|---|---|---|---|---|---|
+| 1 | Amend the PRD, the spec and the plan (design §14.1) | main session | lead / fable | — | main | `docs/` | the sentences of design §14.1 are in the documents |
+| 2 | S1 import with strict scope | main session | lead / fable | — | main | `src/engine/workcopy.ts`, `src/engine/engine.ts`, `src/engine/registered.ts`, `src/executor/`, `src/store/`, `src/core/contracts.ts`, `src/cli/format.ts`, `src/service/server.ts`, `test/`, `docs/vigivela-implementation-spec.md` | `todo.md`, acceptance criteria 1–9 |
+| 3 | Independent check of S1 | `dispatch-verifier`, fresh context | default / sonnet | — | after 2 | none (read-only) | `VERDICT: PASS` on criteria 1–9 |
+| 3b | Independent check of the fix for the defect of row 3 | `dispatch-verifier`, fresh context | default / sonnet | — | after 3 | none (read-only) | `VERDICT: PASS` on criteria 10–11 and the full suite |
+| 4 | S2 control token | main session | lead / fable | — | main | to be listed when started | — |
+| 5 | S3 containment | main session | lead / fable | — | main | to be listed when started | blocked: `todo.md`, Open items 1 |
+
+- Not splitting: the slices form one dependency chain through `src/engine/engine.ts`, and each is judgment work on the write path.
+- No task is proposed for `dispatch-expert`. No worker edits files, so the table needs no approval gate.
+
+## Outcome
+
+| # | Route taken | Verdict | Retries |
+|---|---|---|---|
+| 1 | main session | done (commit `7d24e0a`) | — |
+| 2 | main session | done after the fix of row 3's finding | — |
+| 3 | `dispatch-verifier` | FAIL: one defect (an unreadable directory in the work copy left the order `running` for good) | fixed in the main session, red first |
+| 3b | `dispatch-verifier` | PASS; one should-fix finding (a crash window between the import record and the block) and one note, both fixed in the main session, red first; that last change is to be read again in the check of row 4 | — |
