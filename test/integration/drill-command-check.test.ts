@@ -24,13 +24,20 @@ import {
   proposal,
   report,
   script,
-  setup,
+  setup as wallOnSetup,
   status,
   submit,
   until,
   writeFiles,
   type Drill,
 } from '../helpers/orders.ts';
+
+// These drills run with the wall turned off (VIGIVELA_WALL=off). Their
+// witness of whether and how often a command ran is a file the command writes
+// into the project, which is independent of what the service records; behind
+// the wall a check cannot write there. The same service code decides what
+// runs in both modes. drill-walls.test.ts covers check commands behind the wall.
+const setup: typeof wallOnSetup = (executorScript, files, name, env) => wallOnSetup(executorScript, files, name, { VIGIVELA_WALL: 'off', ...env });
 
 afterEach(cleanup);
 

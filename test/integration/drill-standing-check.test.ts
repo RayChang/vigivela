@@ -11,7 +11,12 @@ import { join } from 'node:path';
 import type { ErrorRecord } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, runCli } from '../helpers/harness.ts';
-import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup as wallOnSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
+
+// These drills run with the wall turned off (VIGIVELA_WALL=off): their check
+// commands leave a file in the project as the witness that they ran, which a
+// check behind the wall cannot do. drill-walls.test.ts covers checks behind the wall.
+const setup: typeof wallOnSetup = (executorScript, files, name, env) => wallOnSetup(executorScript, files, name, { VIGIVELA_WALL: 'off', ...env });
 
 afterEach(cleanup);
 

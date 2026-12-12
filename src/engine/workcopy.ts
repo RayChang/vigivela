@@ -72,7 +72,9 @@ function unreadable(error: unknown): boolean {
 // being followed, directories are recreated. Not copied: anything else (a
 // socket, a pipe, a device), and an entry the service cannot read. The digest
 // in the manifest is that of the copy, the version the executor starts from.
-export function createWorkCopy(root: string, copy: WorkCopy): Manifest {
+// `hidden` lists directories that are never copied wherever they lie: the
+// service's own state and runtime directories, should a project contain them.
+export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly string[] = []): Manifest {
   if (!removeWorkCopy(copy)) throw new Error(`an earlier work copy at ${copy.dir} could not be removed`);
   mkdirSync(copy.tree, { recursive: true, mode: 0o700 });
   const manifest: Manifest = {};
@@ -80,6 +82,8 @@ export function createWorkCopy(root: string, copy: WorkCopy): Manifest {
     for (const name of listed(from)) {
       if (rel === '' && NOT_COPIED.has(name)) continue;
       const source = join(from, name);
+      // Nor the copy itself, should it lie inside the project: it would be copied without end.
+      if (hidden.includes(source) || source === copy.dir) continue;
       const target = join(to, name);
       const path = rel === '' ? name : `${rel}/${name}`;
       try {

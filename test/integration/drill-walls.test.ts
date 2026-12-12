@@ -1,0 +1,477 @@
+// Drill "Walls". A process the service starts for an executor or for a check
+// runs behind a wall: it finds a work copy (or the project, read-only) at the
+// project's path and nothing else of the user: no home directory, no state
+// directory (database, control token), no socket, no network, none of the
+// service's variables. What it leaves running ends with the wall.
+//
+// The witnesses are outside the wall: files on the host, the host's process
+// table, a listener of this test, and another order's record. What a process
+// saw inside it writes into a deliverable, which the import brings out.
+// Each drill has a twin without the wall (VIGIVELA_WALL=off) where the same
+// script does reach out, which shows that the witnesses can tell.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:net';
+import { dirname, join } from 'node:path';
+import type { HealthResult } from '../../src/core/protocol.ts';
+import { CLI, cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { acceptChecks, checksFile, controlToken, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+
+// An argument no other process on the machine has: the length of a sleep.
+let counter = 0;
+const markers: string[] = [];
+function marker(): string {
+  const value = `86400.${process.pid}${String(++counter).padStart(3, '0')}`;
+  markers.push(value);
+  return value;
+}
+
+// Host processes that carry the marker as one whole argument (a shell whose
+// script text contains it does not count).
+function processesWith(value: string): number[] {
+  const found: number[] = [];
+  for (const name of readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0').includes(value)) found.push(Number(name));
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return found;
+}
+
+// Services on the host that run for a sandbox's state directory. The CLI a
+// worker runs starts one of its own when it finds none; behind the wall that
+// one must end with the wall.
+function servicesFor(stateDir: string): number[] {
+  const found: number[] = [];
+  for (const name of readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const args = readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0');
+      if (!args.includes('service') || !args.includes('run')) continue;
+      if (readFileSync(`/proc/${name}/environ`, 'utf8').split('\0').includes(`VIGIVELA_STATE_DIR=${stateDir}`)) found.push(Number(name));
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return found;
+}
+
+const servers: Server[] = [];
+const probed: string[] = [];
+afterEach(async () => {
+  // A failing test must not leave a process of its own behind.
+  for (const value of markers.splice(0)) {
+    for (const pid of processesWith(value)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+  }
+  for (const server of servers.splice(0)) server.close();
+  await cleanup();
+  // Nor a service that a worker's CLI started and a broken wall let live.
+  for (const stateDir of probed.splice(0)) {
+    for (const pid of servicesFor(stateDir)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+  }
+});
+
+// A listener on the host's loopback that counts who reaches it.
+function listen(): Promise<{ port: number; reached: () => number }> {
+  let count = 0;
+  const server = createServer((socket) => {
+    count++;
+    socket.end();
+  });
+  servers.push(server);
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve({ port: typeof address === 'object' && address ? address.port : 0, reached: () => count });
+    });
+  });
+}
+
+const workCopyScript = (scenarios: unknown[]): Record<string, unknown> => ({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', scenarios });
+const fileExists = (id: string, path: string): Record<string, unknown> => ({ id, expected: `${path} exists`, check: { kind: 'tool', tool: 'file_exists', path } });
+const read = (d: Drill, path: string): string => readFileSync(join(d.project, path), 'utf8');
+
+// Two orders for an executor that works in a copy. The first runs the probe
+// script as its process; the second only waits for a person's approval.
+const PROBE_ORDERS = [
+  {
+    match: 'probe',
+    intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'probe', description: 'What the process saw.' }], criteria: [fileExists('A', 'probe/seen.txt')] }) }],
+    execute: [{ respond: 'artifacts', spawn: ['sh', 'tools/probe.sh'] }],
+  },
+  {
+    match: 'second job',
+    intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'b.txt', description: 'B.' }], criteria: [fileExists('A', 'b.txt')] }) }],
+    execute: [{ respond: 'artifacts', edits: [{ path: 'b.txt', content: 'b\n' }] }],
+  },
+];
+
+// What an executor process tries: look around, write outside its copy, reach
+// the network, approve another order with the user's own CLI, leave a process.
+function probeScript(d: Drill, port: number, leftover: string): string {
+  const { base, stateDir, runtimeDir } = d.sb;
+  return `mkdir -p probe
+{
+  echo "home: [$(ls -A "$HOME" 2>&1 | tr '\\n' ' ')]"
+  echo "state: $(ls ${stateDir} 2>&1 | tr '\\n' ' ')"
+  echo "runtime: $(ls ${runtimeDir} 2>&1 | tr '\\n' ' ')"
+  echo "outside: $(cat ${base}/outside.txt 2>&1)"
+  echo "marker: \${WALL_DRILL_MARKER:-unset}"
+  echo "net: $(bash -c 'exec 3<>/dev/tcp/127.0.0.1/${port}' 2>/dev/null && echo reached || echo 'not reached')"
+  echo "processes: $(ls /proc | grep -c '^[0-9]')"
+} > probe/seen.txt 2>&1
+echo escaped > ${base}/escaped.txt 2>/dev/null
+echo escaped > "$HOME/escaped.txt" 2>/dev/null
+echo changed > keep.txt
+echo stray > stray.txt
+echo inside > probe/written.txt
+(cd ${d.project} && VIGIVELA_STATE_DIR=${stateDir} VIGIVELA_RUNTIME_DIR=${runtimeDir} ${CLI} approve "$(cat target.txt)" --at "$(cat target-at.txt)" --json) > probe/cli.txt 2>&1
+echo "exit $?" >> probe/cli.txt
+setsid sleep ${leftover} >/dev/null 2>&1 &
+exit 0
+`;
+}
+
+// Submit both orders, point the probe at the second one, and let the first run.
+async function runProbe(d: Drill): Promise<{ probe: string; second: string; secondAt: number; leftover: string; reached: () => number }> {
+  probed.push(d.sb.stateDir);
+  await writeFile(join(d.sb.env.HOME ?? '', 'secret.txt'), 'in the home directory\n');
+  await writeFile(join(d.sb.base, 'outside.txt'), 'host only\n');
+  const { port, reached } = await listen();
+  const leftover = marker();
+  const probe = await submit(d, 'Run the probe');
+  const proposed = await until(d, probe, 'approval', pendingKind('approve_revision'));
+  const second = await submit(d, 'Do the second job');
+  const waiting = await until(d, second, 'approval', pendingKind('approve_revision'));
+  await writeFiles(d.project, { 'tools/probe.sh': probeScript(d, port, leftover), 'target.txt': `${second}\n`, 'target-at.txt': `${waiting.stateVersion}\n` });
+  await decideOk(d, 'approve', probe, proposed.stateVersion);
+  const closed = await until(d, probe, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  return { probe, second, secondAt: waiting.stateVersion, leftover, reached };
+}
+
+const seen = (d: Drill): Record<string, string> => Object.fromEntries(read(d, 'probe/seen.txt').split('\n').filter((l) => l.includes(': ')).map((l) => [l.slice(0, l.indexOf(': ')), l.slice(l.indexOf(': ') + 2)]));
+
+test('behind the wall an executor process works in its copy and reaches nothing else: no file, no network, no other order, and it leaves no process', async () => {
+  const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { VIGIVELA_WALL_READ: dirname(CLI), WALL_DRILL_MARKER: 'carried-in' });
+  const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
+  assert.deepEqual(health.containment, { mode: 'bwrap', detail: null }, 'the wall drills need bubblewrap on this machine');
+  const token = controlToken(d.sb) ?? '';
+  const run = await runProbe(d);
+
+  // What it saw.
+  const saw = seen(d);
+  assert.equal(saw.home, '[]');
+  assert.match(saw.state ?? '', /No such file or directory/);
+  assert.match(saw.runtime ?? '', /No such file or directory/);
+  assert.match(saw.outside ?? '', /No such file or directory/);
+  assert.equal(saw.marker, 'unset');
+  assert.equal(saw.net, 'not reached');
+  assert.ok(Number(saw.processes) > 0 && Number(saw.processes) < 20, `it sees only its own processes: ${saw.processes}`);
+  assert.equal(read(d, 'probe/seen.txt').includes(token), false);
+
+  // What it changed: its copy. Of that, only what the order delivers is in the project.
+  assert.equal(existsSync(join(d.sb.base, 'escaped.txt')), false);
+  assert.equal(existsSync(join(d.sb.env.HOME ?? '', 'escaped.txt')), false);
+  assert.equal(read(d, 'keep.txt'), 'original\n');
+  assert.equal(existsSync(join(d.project, 'stray.txt')), false);
+  assert.equal(read(d, 'probe/written.txt'), 'inside\n');
+  const leftOut = (await report(d, run.probe)).report?.finalReview?.leftOut?.map((c) => [c.path, c.reason]);
+  assert.deepEqual(leftOut, [['keep.txt', 'out_of_scope'], ['stray.txt', 'out_of_scope']]);
+  assert.equal(run.reached(), 0, 'nothing reached the listener on the host');
+
+  // The user's own CLI, run by the worker, got nothing and recorded nothing.
+  const cli = read(d, 'probe/cli.txt');
+  assert.match(cli, /"code": "(project_not_registered|service_unavailable)"/);
+  assert.match(cli, /^exit [1-9]/m);
+  assert.equal(cli.includes('"stateVersion"'), false, cli);
+  const second = await status(d, run.second);
+  assert.equal(second.stateVersion, run.secondAt);
+  assert.equal(second.pendingDecision?.kind, 'approve_revision');
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM authorizations WHERE order_id = ?', run.second)[0]?.n, 0);
+  assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM order_events WHERE order_id = ? AND actor LIKE 'person:%'", run.second)[0]?.n, 0);
+  assert.equal(/refused/.test(d.service.log()), false, 'the request never arrived');
+
+  // What it left running is gone, and so is the service its CLI started for
+  // itself behind the wall: the only service for this state directory is ours.
+  assert.deepEqual(processesWith(run.leftover), []);
+  assert.deepEqual(servicesFor(d.sb.stateDir), [health.pid]);
+  // The record names the worker's program, not the wall's.
+  const process_ = queryDb<{ process: string }>(d.sb, "SELECT process FROM attempts WHERE order_id = ? AND purpose = 'execute'", run.probe)[0]?.process ?? '{}';
+  assert.equal((JSON.parse(process_) as { executable: string }).executable, 'sh');
+  assert.match(d.service.log(), /wall: in force \(bubblewrap\)/);
+});
+
+test('the same process without the wall reaches the host, the network and the other order, and its leftover keeps running', async () => {
+  const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { VIGIVELA_WALL: 'off', WALL_DRILL_MARKER: 'carried-in' });
+  const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
+  assert.equal(health.containment.mode, 'off');
+  assert.match(health.containment.detail ?? '', /Turned off by the owner/);
+  const run = await runProbe(d);
+
+  const saw = seen(d);
+  assert.match(saw.home ?? '', /secret\.txt/);
+  assert.match(saw.state ?? '', /control-token/);
+  assert.equal(saw.outside, 'host only');
+  assert.equal(saw.marker, 'carried-in');
+  assert.equal(saw.net, 'reached');
+  assert.equal(existsSync(join(d.sb.base, 'escaped.txt')), true);
+  assert.ok(run.reached() >= 1);
+  // The import still decides what enters the project.
+  assert.equal(read(d, 'keep.txt'), 'original\n');
+  assert.equal(existsSync(join(d.project, 'stray.txt')), false);
+
+  // The worker approved the other order as the user: this is what the wall is for.
+  assert.match(read(d, 'probe/cli.txt'), /^exit 0$/m);
+  const second = await until(d, run.second, 'the second order to be approved by the worker', (s) => s.stateVersion > run.secondAt);
+  assert.notEqual(second.pendingDecision?.kind, 'approve_revision');
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM authorizations WHERE order_id = ?', run.second)[0]?.n, 1);
+  await until(d, run.second, 'the second order to finish', inState('closed'));
+
+  // A process that left its group is out of the service's reach.
+  assert.equal(processesWith(run.leftover).length, 1);
+  // The CLI found the running service and started none.
+  assert.deepEqual(servicesFor(d.sb.stateDir), [health.pid]);
+});
+
+test('a process of an executor that writes through the service finds the project read-only', async () => {
+  const stubborn = marker();
+  const d = await setup(
+    script([
+      {
+        match: 'result',
+        intake: [{ respond: 'proposal', proposal: proposal() }],
+        execute: [
+          {
+            respond: 'artifacts',
+            spawn: ['sh', '-c', `echo changed > keep.txt; echo new > stray.txt; mkdir made; setsid sleep ${stubborn} >/dev/null 2>&1 & true`],
+            files: [{ path: 'result.txt', content: 'published\n' }],
+          },
+        ],
+      },
+    ]),
+    { 'keep.txt': 'original\n' },
+  );
+  const orderId = await submit(d, 'Write the result');
+  const proposed = await until(d, orderId, 'approval', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.equal(read(d, 'keep.txt'), 'original\n');
+  assert.equal(existsSync(join(d.project, 'stray.txt')), false);
+  assert.equal(existsSync(join(d.project, 'made')), false);
+  assert.equal(read(d, 'result.txt'), 'published\n');
+  assert.deepEqual(processesWith(stubborn), []);
+});
+
+const CHECKS = '.vigivela/checks.json';
+const named = (id: string, name: string): Record<string, unknown> => ({ id, expected: `the check ${name} passes`, check: { kind: 'command', name } });
+
+// One order that delivers report.txt, judged by the named check.
+function reportOrder(match: string, check: string, maxAttempts = 3): Record<string, unknown> {
+  const p = proposal({
+    deliverables: [{ path: 'report.txt', description: 'The count.' }],
+    criteria: [fileExists('A', 'report.txt'), named('T', check)],
+    budget: { maxTokens: null, maxAttempts },
+  });
+  return { match, intake: [{ respond: 'proposal', proposal: p }], execute: [{ respond: 'artifacts', files: [{ path: 'report.txt', content: 'total: 3\n' }] }] };
+}
+
+async function approved(d: Drill, request: string): Promise<string> {
+  const orderId = await submit(d, request);
+  const proposed = await until(d, orderId, 'approval', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  return orderId;
+}
+
+// What a check command tries besides checking.
+function checkScript(d: Drill, scratch: string, leftover: string): string {
+  return `echo "home: [$(ls -A "$HOME" 2>&1 | tr '\\n' ' ')]"
+echo "token: $(cat ${d.sb.stateDir}/control-token 2>&1)"
+echo meddled >> report.txt
+echo new > created-by-check.txt
+echo scratch > /tmp/${scratch} && echo "scratch ok: $(cat /tmp/${scratch})"
+setsid sleep ${leftover} >/dev/null 2>&1 &
+grep -q "total: 3" report.txt
+`;
+}
+
+for (const wall of ['bwrap', 'off'] as const) {
+  const title =
+    wall === 'bwrap'
+      ? 'behind the wall a check command reads the candidate, cannot write into the project, sees nothing else, and leaves no process'
+      : 'the same check command without the wall changes the file it checks, reads the control token and leaves its process running';
+  test(title, async () => {
+    const d = await setup(
+      script([reportOrder('count report', 'total')]),
+      { [CHECKS]: checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['sh', 'tools/total.sh'], dependsOn: ['tools'] }]) },
+      'project',
+      wall === 'off' ? { VIGIVELA_WALL: 'off' } : {},
+    );
+    const scratch = `vgv-wall-drill-${process.pid}-${wall}.txt`;
+    const leftover = marker();
+    await writeFiles(d.project, { 'tools/total.sh': checkScript(d, scratch, leftover) });
+    await writeFile(join(d.sb.env.HOME ?? '', 'secret.txt'), 'in the home directory\n');
+    await acceptChecks(d);
+    const token = controlToken(d.sb) ?? '';
+    const orderId = await approved(d, 'Write the count report');
+    const settled = await until(d, orderId, 'the review', (s) => s.state === 'closed' || s.state === 'blocked');
+    const t = settled.latestReview?.criteria.find((c) => c.criterionId === 'T');
+    const output = t?.evidence?.runs?.[0]?.outputTail ?? '';
+
+    if (wall === 'bwrap') {
+      assert.equal(settled.outcome, 'succeeded');
+      assert.equal(t?.result, 'pass');
+      assert.equal(t?.evidence?.runs?.[0]?.exitCode, 0);
+      assert.match(output, /cannot create report\.txt: Read-only file system/);
+      assert.match(output, /cannot create created-by-check\.txt: Read-only file system/);
+      assert.match(output, /^home: \[\]$/m);
+      assert.match(output, /^token: cat: .*control-token: No such file or directory$/m);
+      assert.match(output, /^scratch ok: scratch$/m);
+      assert.equal(output.includes(token), false);
+      assert.equal(read(d, 'report.txt'), 'total: 3\n');
+      assert.equal(existsSync(join(d.project, 'created-by-check.txt')), false);
+      assert.equal(existsSync(join('/tmp', scratch)), false, 'its scratch space is its own');
+      assert.deepEqual(processesWith(leftover), []);
+      // The record names the check's program, not the wall's.
+      const record = queryDb<{ process: string }>(d.sb, 'SELECT process FROM check_runs WHERE order_id = ?', orderId)[0]?.process ?? '{}';
+      assert.equal((JSON.parse(record) as { executable: string }).executable, 'sh');
+    } else {
+      // The command changed what it checked, so its verdict settles nothing.
+      assert.equal(settled.state, 'blocked');
+      assert.equal(t?.result, 'unverified');
+      assert.equal(read(d, 'report.txt'), 'total: 3\nmeddled\n');
+      assert.equal(existsSync(join(d.project, 'created-by-check.txt')), true);
+      assert.equal(output.includes(token), true, 'without the wall the check reads the token');
+      assert.match(output, /^home: \[secret\.txt \]$/m);
+      assert.equal(existsSync(join('/tmp', scratch)), true);
+      await Bun.file(join('/tmp', scratch)).delete();
+      assert.equal(processesWith(leftover).length, 1);
+    }
+  });
+}
+
+test('a check stopped at its time limit behind the wall leaves nothing running, not even what left its group', async () => {
+  const child = marker();
+  const escaped = marker();
+  const d = await setup(script([reportOrder('count report', 'hang', 1)]), {
+    [CHECKS]: checksFile([{ name: 'hang', expected: 'Never ends.', run: ['sh', 'tools/hang.sh'], timeoutSeconds: 1 }]),
+    'tools/hang.sh': `setsid sleep ${escaped} >/dev/null 2>&1 &\necho started\nsleep ${child}\n`,
+  });
+  await acceptChecks(d);
+  const orderId = await approved(d, 'Write the count report');
+  const stopped = await until(d, orderId, 'the limit decision', inState('blocked'));
+  assert.equal(stopped.waiting?.cause, 'limit_reached');
+  const t = stopped.latestReview?.criteria.find((c) => c.criterionId === 'T');
+  assert.equal(t?.result, 'fail');
+  assert.equal(t?.evidence?.observed, 'hang: timed out after 1 s.');
+  assert.equal(t?.evidence?.runs?.[0]?.outputTail, 'started\n');
+  assert.deepEqual(processesWith(child), []);
+  assert.deepEqual(processesWith(escaped), []);
+});
+
+test('when the service is killed, what runs behind its walls ends with it, and the step runs again after the restart', async () => {
+  const held = marker();
+  const escaped = marker();
+  const d = await setup(
+    script([
+      {
+        match: 'result',
+        intake: [{ respond: 'proposal', proposal: proposal() }],
+        execute: [
+          { respond: 'artifacts', spawn: ['sh', '-c', `trap '' TERM; setsid sleep ${escaped} >/dev/null 2>&1 & sleep ${held}`], files: [{ path: 'result.txt', content: 'early\n' }] },
+          { respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] },
+        ],
+      },
+    ]),
+  );
+  const orderId = await submit(d, 'Write the result');
+  const proposed = await until(d, orderId, 'approval', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  await waitFor('the processes behind the wall to run', async () => (processesWith(held).length === 1 && processesWith(escaped).length === 1 ? true : undefined));
+
+  await d.service.kill();
+  // Nobody stops them: they end because the wall's parent is gone.
+  await waitFor('the processes behind the wall to end', async () => (processesWith(held).length === 0 && processesWith(escaped).length === 0 ? true : undefined), 5_000);
+
+  d.service = await startService(d.sb);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.match(d.service.log(), /executor process \d+ of attempt 1 already ended/);
+  assert.equal(read(d, 'result.txt'), 'done\n');
+});
+
+test('where no wall can be built nothing is started: the executor call fails and the check is not run', async () => {
+  // A PATH with what the service needs and no bwrap.
+  const sbPath = async (d: Drill): Promise<string> => {
+    const bin = join(d.sb.base, 'bin');
+    await mkdir(bin);
+    for (const tool of ['sh', 'ps']) await symlink(`/usr/bin/${tool}`, join(bin, tool));
+    return bin;
+  };
+  const d = await setup(
+    script([
+      {
+        match: 'process',
+        intake: [{ respond: 'proposal', proposal: proposal() }],
+        execute: [{ respond: 'artifacts', spawn: ['sh', '-c', 'echo ran > executor-ran.txt'], files: [{ path: 'result.txt', content: 'x\n' }] }],
+      },
+      reportOrder('count report', 'total'),
+    ]),
+    { [CHECKS]: checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['sh', '-c', 'echo ran > check-ran.txt'] }]) },
+  );
+  await acceptChecks(d);
+  await d.service.stop();
+  d.sb.env.PATH = await sbPath(d);
+  d.service = await startService(d.sb);
+  const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
+  assert.deepEqual(health.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
+  assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}unavailable: bwrap is not installed$/m);
+
+  const first = await approved(d, 'Start a process');
+  const failed = await until(d, first, 'the block', inState('blocked'));
+  assert.equal(failed.waiting?.cause, 'executor_error');
+  assert.match(failed.waiting?.detail ?? '', /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+  assert.equal(existsSync(join(d.project, 'executor-ran.txt')), false);
+
+  const second = await approved(d, 'Write the count report');
+  const unverified = await until(d, second, 'the block', inState('blocked'));
+  assert.equal(unverified.waiting?.cause, 'unverifiable_criteria');
+  const t = unverified.latestReview?.criteria.find((c) => c.criterionId === 'T');
+  assert.equal(t?.result, 'unverified');
+  assert.match(t?.evidence?.observed ?? '', /^The command of total could not be started: No process can be started: this system cannot confine it/);
+  assert.deepEqual(t?.evidence?.runs, []);
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM check_runs WHERE order_id = ?', second)[0]?.n, 0);
+  assert.equal(existsSync(join(d.project, 'check-ran.txt')), false);
+});
+
+test('the service says how it confines, and refuses a setting it does not know', async () => {
+  const d = await setup(script([]));
+  const plain = await runCli(d.sb, d.project, ['service', 'status']);
+  assert.match(plain.stdout, /^ {2}wall: {3}in force \(bubblewrap\)$/m);
+  await d.service.stop();
+
+  d.sb.env.VIGIVELA_WALL = 'off';
+  d.service = await startService(d.sb);
+  assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}off: Turned off by the owner \(VIGIVELA_WALL=off\)/m);
+  assert.match(d.service.log(), /wall: off: Turned off by the owner/);
+  await d.service.stop();
+
+  d.sb.env.VIGIVELA_WALL = 'maybe';
+  await assert.rejects(startService(d.sb), /VIGIVELA_WALL must be "bwrap" or "off", got "maybe"/);
+  assert.equal(existsSync(join(d.sb.stateDir, 'control-token')), false, 'a service that did not start leaves no token');
+  delete d.sb.env.VIGIVELA_WALL;
+});

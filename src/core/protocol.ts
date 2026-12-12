@@ -57,6 +57,10 @@ export interface HealthResult {
   stateDir: string;
   socketPath: string;
   startedAt: string;
+  // How the service confines the processes it starts for executors and
+  // checks: "bwrap" (in force), "off" (turned off by the owner) or
+  // "unavailable" (no such process is started); detail says why.
+  containment: { mode: 'bwrap' | 'off' | 'unavailable'; detail: string | null };
 }
 
 export interface InitParams {

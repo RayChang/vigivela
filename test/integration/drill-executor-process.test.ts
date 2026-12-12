@@ -11,7 +11,13 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanup, queryDb, startService, waitFor } from '../helpers/harness.ts';
-import { decideOk, inState, pendingKind, proposal, script, setup, submit, until, type Drill } from '../helpers/orders.ts';
+import { decideOk, inState, pendingKind, proposal, script, setup as wallOnSetup, submit, until, type Drill } from '../helpers/orders.ts';
+
+// These drills run with the wall turned off (VIGIVELA_WALL=off): they are
+// about a process that runs unconfined, which can outlive the service and
+// keep writing into the project. Behind the wall it ends with the service and
+// writes only into its work copy; drill-walls.test.ts covers that.
+const setup: typeof wallOnSetup = (executorScript, files, name, env) => wallOnSetup(executorScript, files, name, { VIGIVELA_WALL: 'off', ...env });
 
 const leftovers: number[] = [];
 afterEach(async () => {

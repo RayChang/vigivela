@@ -1,0 +1,296 @@
+// The wall: what a process the service starts for an executor or for a check
+// can see and reach.
+//
+// Behind the wall a process has:
+//   - the project's path, holding either a work copy it may change (an
+//     executor that edits files itself) or the project itself, read-only (a
+//     check command, a process of an executor that writes through the service);
+//   - the system directories and the owner's listed tool paths, read-only;
+//   - a home directory and a /tmp of its own, empty, gone with the wall;
+//   - no network, and only its own processes.
+// It has no view of the user's home directory, of the service's state and
+// runtime directories (database, control token, socket), or of anything else
+// on the machine. Ending the wall ends every process in it, including one
+// that left its session and process group.
+//
+// The mechanism is bubblewrap (`bwrap`), chosen by the experiment recorded in
+// tasks/2026-12-12-isolated-work-and-import/spike/results.md: it needs no
+// root and no daemon. Where it cannot be used the service does not start
+// such a process at all, unless the owner turned the wall off.
+import { spawnSync } from 'node:child_process';
+import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { VigivelaError } from '../core/errors.ts';
+
+export type ContainmentMode = 'bwrap' | 'off' | 'unavailable';
+
+// What the service reports about its wall (HealthResult.containment).
+export interface Containment {
+  mode: ContainmentMode;
+  // Why it is unavailable, or that the owner turned it off; null when in force.
+  detail: string | null;
+}
+
+// What is at the project's path behind the wall.
+export interface WallView {
+  // The project's path, as the process sees it.
+  root: string;
+  // The directory mounted there: the project itself, or a work copy of it.
+  source: string;
+  // A work copy may be changed; the project itself is read-only.
+  writable: boolean;
+}
+
+export interface WalledCommand {
+  argv: string[];
+  // The working directory to start the wall in (it sets its own inside).
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  // The command's own program, for records: never the wall's.
+  label: string;
+}
+
+export interface Wall {
+  readonly containment: Containment;
+  // The command to start so that `argv` runs behind the wall with `view` at
+  // the project's path. Throws when the wall is unavailable, or when the
+  // program cannot be found.
+  wrap(argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv): WalledCommand;
+}
+
+export interface WallConfig {
+  // VIGIVELA_WALL: unset or "bwrap" asks for the wall, "off" turns it off.
+  mode: string | undefined;
+  // VIGIVELA_WALL_READ: more paths to show read-only, separated like PATH.
+  read: string | undefined;
+  // Directories that are never shown, even inside the project or a listed path.
+  hidden: readonly string[];
+  path: string | undefined;
+  log: (message: string) => void;
+}
+
+// What every process may read: the system, as installed.
+const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc'];
+
+// What a walled process inherits from the service's environment: enough to
+// find programs and to speak the user's language. No key or token passes.
+const INHERITED = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LANGUAGE', 'TZ']);
+
+export function walledEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && (INHERITED.has(name) || name.startsWith('LC_'))) out[name] = value;
+  }
+  // The wall has a /tmp of its own; a directory named outside does not exist in it.
+  out.TMPDIR = '/tmp';
+  return out;
+}
+
+function within(path: string, dir: string): boolean {
+  return path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
+}
+
+// Where a path really is, links resolved; the path itself when that cannot be told.
+export function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The file a bare program name stands for, found as the system would find it.
+export function findProgram(name: string, path: string | undefined): string | null {
+  for (const dir of (path ?? '').split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, name);
+    if (isExecutableFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+// The program to start behind the wall, as an absolute path there, and the
+// one file to show for it, if any. Throws when the program cannot start, so
+// that this is told apart from a command that ran and failed.
+//
+// A bare name is looked up on the service's PATH, which is the owner's; a
+// program found outside what is shown is shown as that one file. A path is
+// the caller's own choice (an executor's command line), so nothing is shown
+// for it: it must already lie in what the wall shows, at the project's path
+// or in a system or listed directory. A program that really lies in a
+// directory of the service is refused however it is reached.
+function programFor(name: string, options: BwrapOptions, view: WallView): { inside: string; bind: string | null } {
+  const shown = [...SYSTEM_DIRS, ...options.read, view.root];
+  // A work copy is kept in the service's state directory: what is in the
+  // copy that is mounted is the candidate, and is not meant here.
+  const source = realPath(view.source);
+  const ofService = (file: string): boolean => {
+    const real = realPath(file);
+    return options.hidden.some((dir) => {
+      const hidden = realPath(dir);
+      return within(real, hidden) && !(within(source, hidden) && within(real, source));
+    });
+  };
+  if (!name.includes('/')) {
+    const found = findProgram(name, options.path);
+    if (found === null) throw new Error(`Cannot start ${name}: it is not on the PATH.`);
+    if (ofService(found)) throw new Error(`Cannot start ${name}: it lies in a directory of the service.`);
+    return { inside: found, bind: shown.some((dir) => within(found, dir)) ? null : found };
+  }
+  const inside = isAbsolute(name) ? resolve(name) : resolve(view.root, name);
+  if (!shown.some((dir) => within(inside, dir))) throw new Error(`Cannot start ${name}: it lies outside what the wall shows.`);
+  // What is at the project's path behind the wall is view.source outside it.
+  const outside = within(inside, view.root) ? join(view.source, relative(view.root, inside)) : inside;
+  if (!isExecutableFile(outside)) throw new Error(`Cannot start ${name}.`);
+  if (ofService(outside)) throw new Error(`Cannot start ${name}: it lies in a directory of the service.`);
+  return { inside, bind: null };
+}
+
+const OFF = 'Turned off by the owner (VIGIVELA_WALL=off): executor processes and check commands run as the user, unconfined.';
+
+function offWall(): Wall {
+  return {
+    containment: { mode: 'off', detail: OFF },
+    wrap: (argv, view, env) => {
+      const [program] = argv;
+      if (!program) throw new Error('A process needs a command.');
+      return { argv: [...argv], cwd: view.source, env, label: program };
+    },
+  };
+}
+
+function unavailableWall(detail: string): Wall {
+  return {
+    containment: { mode: 'unavailable', detail },
+    wrap: () => {
+      throw new Error(`No process can be started: this system cannot confine it (${detail}). Install bubblewrap, or run the service with VIGIVELA_WALL=off to work without confinement.`);
+    },
+  };
+}
+
+// The part of the wall that is the same for every process.
+export function systemArgs(home: string): string[] {
+  const args = ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try', '--unshare-net', '--die-with-parent'];
+  for (const dir of SYSTEM_DIRS) {
+    let stat;
+    try {
+      stat = lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) args.push('--symlink', readlinkSync(dir), dir);
+    else if (stat.isDirectory()) args.push('--ro-bind', dir, dir);
+  }
+  args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/run', '--dir', home);
+  return args;
+}
+
+export interface BwrapOptions {
+  bwrap: string;
+  home: string;
+  read: readonly string[];
+  hidden: readonly string[];
+  path: string | undefined;
+}
+
+// The bubblewrap command line for one process. Exported for the unit test.
+export function bwrapCommand(options: BwrapOptions, argv: readonly string[], view: WallView): { argv: string[]; label: string } {
+  const [name, ...rest] = argv;
+  if (!name) throw new Error('A process needs a command.');
+  const program = programFor(name, options, view);
+  const args = systemArgs(options.home);
+  // Each directory shown: the name it has behind the wall, and what is mounted there.
+  const shown: [name: string, source: string][] = SYSTEM_DIRS.map((dir) => [dir, dir]);
+  for (const dir of options.read) {
+    args.push('--ro-bind', dir, dir);
+    shown.push([dir, dir]);
+  }
+  // A program on the PATH that is installed outside what is shown (under the
+  // home directory, say) is shown by itself: that one file, nothing beside it.
+  if (program.bind !== null) args.push('--ro-bind', program.bind, program.bind);
+  args.push(view.writable ? '--bind' : '--ro-bind', view.source, view.root);
+  shown.push([view.root, view.source]);
+  // What must never be seen stays hidden even where it lies inside the
+  // project or a listed path: an empty directory takes its place. Where it
+  // lies is judged by real location, so a path through a link hides nothing
+  // from this. A work copy never holds such a directory (createWorkCopy
+  // leaves it out), so nothing is found under it.
+  for (const dir of options.hidden) {
+    if (!existsSync(dir)) continue;
+    const hidden = realPath(dir);
+    for (const [name, source] of shown) {
+      const real = realPath(source);
+      if (within(hidden, real)) args.push('--tmpfs', join(name, relative(real, hidden)));
+    }
+  }
+  args.push('--chdir', view.root, '--', program.inside, ...rest);
+  return { argv: [options.bwrap, ...args], label: name };
+}
+
+function bwrapWall(options: BwrapOptions): Wall {
+  return {
+    containment: { mode: 'bwrap', detail: null },
+    wrap: (argv, view, env) => {
+      const command = bwrapCommand(options, argv, view);
+      // HOME names the empty home directory the wall makes, whatever the service's own environment says.
+      return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env), HOME: options.home }, label: command.label };
+    },
+  };
+}
+
+// Paths the owner lists to be shown read-only. Each must be absolute and
+// exist. One that contains a directory of the service is accepted, since that
+// directory is masked inside it; one that lies in such a directory is not shown.
+function readPaths(value: string | undefined, hidden: readonly string[], log: (message: string) => void): string[] {
+  const out: string[] = [];
+  for (const entry of (value ?? '').split(delimiter).filter((e) => e !== '')) {
+    if (!isAbsolute(entry)) throw new VigivelaError('usage', `VIGIVELA_WALL_READ must list absolute paths, got "${entry}".`);
+    const path = resolve(entry);
+    if (!existsSync(path)) {
+      log(`wall: ${path} (VIGIVELA_WALL_READ) does not exist and is not shown`);
+      continue;
+    }
+    if (hidden.some((dir) => within(realPath(path), realPath(dir)))) {
+      log(`wall: ${path} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`);
+      continue;
+    }
+    out.push(path);
+  }
+  return out;
+}
+
+// Decide the wall once, when the service starts: find bubblewrap and try it.
+export function detectWall(config: WallConfig): Wall {
+  if (config.mode === 'off') return offWall();
+  if (config.mode !== undefined && config.mode !== '' && config.mode !== 'bwrap') {
+    throw new VigivelaError('usage', `VIGIVELA_WALL must be "bwrap" or "off", got "${config.mode}".`);
+  }
+  const read = readPaths(config.read, config.hidden, config.log);
+  const bwrap = findProgram('bwrap', config.path);
+  if (bwrap === null) return unavailableWall('bwrap is not installed');
+  const options: BwrapOptions = { bwrap, home: homedir(), read, hidden: config.hidden, path: config.path };
+  // One trial run: namespaces may be forbidden on this system even though the program exists.
+  let trial;
+  try {
+    const command = bwrapCommand(options, ['true'], { root: '/tmp', source: '/tmp', writable: false });
+    trial = spawnSync(command.argv[0] ?? bwrap, command.argv.slice(1), { encoding: 'utf8', timeout: 10_000, env: walledEnvironment(process.env), stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (error) {
+    return unavailableWall((error as Error).message);
+  }
+  if (trial.error || trial.status !== 0) {
+    const why = trial.error?.message ?? (trial.stderr ?? '').trim().split('\n').at(-1) ?? `bwrap exited with ${trial.status}`;
+    return unavailableWall(why === '' ? `bwrap exited with ${trial.status}` : why);
+  }
+  return bwrapWall(options);
+}

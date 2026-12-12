@@ -83,6 +83,7 @@ import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
+import type { Wall, WallView } from './wall.ts';
 import { checkWarnings, resolveCriteria, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
@@ -155,6 +156,11 @@ export interface EngineOptions {
   // Where the work copies of execution attempts are kept, one directory per
   // attempt: a directory only the service uses.
   workBase: string;
+  // What confines the processes the service starts for executors and checks.
+  wall: Wall;
+  // Directories no executor is given, wherever they lie: the service's state
+  // and runtime directories.
+  hidden?: readonly string[];
 }
 
 export class Engine {
@@ -164,6 +170,8 @@ export class Engine {
   private readonly now: () => string;
   private readonly faults: ReadonlySet<Fault>;
   private readonly workBase: string;
+  private readonly wall: Wall;
+  private readonly hidden: readonly string[];
   private readonly saver: BunSqliteSaver;
   private readonly graph;
   private readonly runners = new Map<string, Promise<void>>();
@@ -180,6 +188,8 @@ export class Engine {
     this.now = options.now;
     this.faults = options.faults ?? new Set();
     this.workBase = options.workBase;
+    this.wall = options.wall;
+    this.hidden = options.hidden ?? [];
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
   }
@@ -287,13 +297,16 @@ export class Engine {
     );
   }
 
-  // The spawn tool: start the process, record it on the attempt before it can
-  // matter, and stop its group when the call is stopped.
-  private spawnFor(orderId: string, attemptId: string, workspace: string, argv: readonly string[]): ExecutorChild {
+  // The spawn tool: start the process behind the wall, record it on the
+  // attempt before it can matter, and stop its group when the call is stopped.
+  // `view` is what the process finds at the project's path: a work copy it may
+  // change, or the project itself, read-only.
+  private spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[]): ExecutorChild {
     const controller = this.calls.get(orderId);
     if (!controller || controller.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
     if (getAttempt(this.db, attemptId)?.process) throw new VigivelaError('invalid_request', 'An executor call can start one process.');
-    const started = startChild(argv, { cwd: workspace, env: process.env }, this.now());
+    const walled = this.wall.wrap(argv, view, process.env);
+    const started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label }, this.now());
     try {
       transaction(this.db, () => recordAttemptProcess(this.db, attemptId, started.record));
     } catch (error) {
@@ -444,7 +457,7 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
-      spawn: (argv) => this.spawnFor(row.orderId, attemptId, project.root, argv),
+      spawn: (argv) => this.spawnFor(row.orderId, attemptId, { root: project.root, source: project.root, writable: false }, argv),
     };
     const attempt = await this.invoke(row.orderId, attemptId, request, tools);
     this.applyIntake(attempt);
@@ -629,7 +642,7 @@ export class Engine {
     if (this.executor?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        createWorkCopy(root, copy);
+        createWorkCopy(root, copy, this.hidden);
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         this.dropWorkCopy(copy);
@@ -661,7 +674,7 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
-      spawn: (argv) => this.spawnFor(row.orderId, attempt.attemptId, directory, argv),
+      spawn: (argv) => this.spawnFor(row.orderId, attempt.attemptId, { root, source: directory, writable: workDir !== null }, argv),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -1395,9 +1408,19 @@ export class Engine {
           if (controller.signal.aborted || this.stopping) return null;
           const runId = newId('run');
           const startedAt = this.now();
-          const result = await runCommand(check.run, {
-            cwd: root,
-            env: checkEnvironment(process.env),
+          // Behind the wall the project is read-only: a check reads the
+          // candidate and writes only to its own scratch space.
+          let walled;
+          try {
+            walled = this.wall.wrap(check.run, { root, source: root, writable: false }, checkEnvironment(process.env));
+          } catch (error) {
+            problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
+            break;
+          }
+          const result = await runCommand(walled.argv, {
+            cwd: walled.cwd,
+            env: walled.env,
+            label: walled.label,
             timeoutMs: check.timeoutSeconds * 1000,
             signal: controller.signal,
             startedAt,

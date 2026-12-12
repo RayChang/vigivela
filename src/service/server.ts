@@ -23,6 +23,7 @@ import {
   type RpcMethod,
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
+import { detectWall, realPath } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
@@ -171,6 +172,19 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
+  // Decided once, before anything is issued: what confines executor processes
+  // and check commands. The service's own directories are never shown behind
+  // it, judged by where they really are (a project's files are copied and
+  // shown by location). A setting it does not know keeps the service from starting.
+  const hidden = [paths.stateDir, paths.runtimeDir].map(realPath);
+  let wall;
+  try {
+    wall = detectWall({ mode: process.env.VIGIVELA_WALL, read: process.env.VIGIVELA_WALL_READ, hidden, path: process.env.PATH, log });
+  } catch (error) {
+    db.close();
+    lock.release();
+    throw error;
+  }
   // A new token for this run, in place before the socket takes requests.
   let control: ControlToken;
   try {
@@ -180,7 +194,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
-
+  log(wall.containment.mode === 'bwrap' ? 'wall: in force (bubblewrap)' : `wall: ${wall.containment.mode}: ${wall.containment.detail}`);
   const health: HealthResult = {
     service: SERVICE_NAME,
     protocolVersion: PROTOCOL_VERSION,
@@ -189,11 +203,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     stateDir: paths.stateDir,
     socketPath: paths.socketPath,
     startedAt: new Date().toISOString(),
+    containment: wall.containment,
   };
   const now = (): string => new Date().toISOString();
   let engine: Engine;
   try {
-    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work') });
+    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();

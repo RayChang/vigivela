@@ -122,9 +122,11 @@ export async function stopGroup(record: ProcessRecord, graceMs = 2_000): Promise
 // group. Throws if it cannot be started. With onOutput, every chunk of standard
 // output and standard error goes to it as it arrives and nothing is kept here,
 // so a process with a lot of output does not grow the service's memory.
+// `label` names the program in the record when argv starts with something
+// that only carries it (the wall).
 export function startChild(
   argv: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void },
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; label?: string },
   now: string,
 ): StartedChild {
   const [executable, ...args] = argv;
@@ -133,9 +135,9 @@ export function startChild(
   const pid = child.pid;
   if (pid === undefined) {
     child.on('error', () => {});
-    throw new Error(`Cannot start ${executable}.`);
+    throw new Error(`Cannot start ${options.label ?? executable}.`);
   }
-  const record: ProcessRecord = { pid, pgid: pid, startToken: startToken(pid), executable, startedAt: now };
+  const record: ProcessRecord = { pid, pgid: pid, startToken: startToken(pid), executable: options.label ?? executable, startedAt: now };
   let stdout = '';
   let stderr = '';
   const onOutput = options.onOutput;
