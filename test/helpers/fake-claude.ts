@@ -11,7 +11,7 @@
 //   { "answer": {...}, "edits": [{ "path", "content" | "remove": true }], "usage": {...} | null }
 //   { "failure": { "status": 429, "text": "..." } }      an error result
 //   { "raw": "text", "exit": 1 }                          not the agreed output at all
-//   { "wait": true }                                      runs until it is stopped
+//   { "wait": true, "edits": [...] }                      makes the edits, then runs until it is stopped
 //   { ..., "look": "<path>", "reach": ["<url>"] }       with an answer: writes what the process can
 //                                                       see and reach to <path>, as JSON
 // It is read again on every call, so a test can change it while the service runs.
@@ -171,6 +171,11 @@ async function look(urls: string[]): Promise<Record<string, unknown>> {
 }
 
 if (step.wait === true) {
+  // What it had written when it stopped answering: left in the working directory.
+  for (const edit of Array.isArray(step.edits) ? (step.edits as { path: string; content?: string }[]) : []) {
+    mkdirSync(dirname(join(process.cwd(), edit.path)), { recursive: true });
+    writeFileSync(join(process.cwd(), edit.path), edit.content ?? '');
+  }
   writeFileSync(join(dir, 'waiting'), String(process.pid));
   setInterval(() => {}, 1000);
 } else if (typeof step.raw === 'string') {
