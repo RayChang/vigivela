@@ -14,6 +14,20 @@
 - Pages scanned: 25
 - Issues found: 0
 
+## [2026-12-12] capture | The user's decisions on the three memo questions
+- Updated: [[autonomous-delivery]] (section "Decided on the memo questions": the basic set that ships with Vigivela for a project without rules, follow-on work as a stage after stage 6, the early test of acceptance without a person)
+- Source: `tasks/2026-12-12-autonomous-delivery-design/design.md` (U11 to U13)
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 25
+- Issues found: 0
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 25
+- Issues found: 0
+
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 25

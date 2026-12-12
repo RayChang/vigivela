@@ -155,6 +155,8 @@ A file in the project, `.vigivela/policy.json`, handled exactly like the checks 
 
 With no accepted policy every gate is `person`. That is today's behaviour, so nothing changes for a project until its owner accepts a policy.
 
+A project that has no rules of its own gets the basic, general set that ships with Vigivela: a starting policy and general checks (decided by the user on 2026-12-12, U11). Rules the project has take the place of that set. How the set comes into force for a project, given item 1 of the floor (section 12), and what a check can be that ships with the product and not with the project, are settled when stage 3 is designed.
+
 With no wall in force every gate is `person` too, whatever the policy says (decided by the user on 2026-12-12, U8). A wall is what lets the system decide without asking; where the service runs with the wall switched off, or cannot build one, it asks.
 
 Illustrative shape (field names are for the implementation to settle):
@@ -430,6 +432,8 @@ Each stage is a thin vertical slice that ends in drills in `bun run test`, drive
 
 Stage 5's roles go live in `shadow` first.
 
+Two additions decided by the user on 2026-12-12 (section 16). After stage 6 comes a further stage, **next work**: follow-on orders found from the report of a closed order and admitted by the owner's rules; it is designed when stage 6 is done (U12). And the assumption of section 10 with the least evidence behind it is tested early, not in stage 5: an AI judge is given, blind, the known-bad cases this project already has, mixed with clean ones, and the bad ones it lets through are counted (U13).
+
 ## 16. Decisions
 
 Decided by the user on 2026-12-12: every row of the table below as recommended ("好都先照建議做").
@@ -453,6 +457,14 @@ Decided by the user on 2026-12-12 after the real-agent experiment ("好採用你
 | U8 | May a gate be `auto` where no wall is in force? | No. With the wall off or unavailable every gate is `person` (section 6). |
 | U9 | Where is the model called when an API key is used? | By the service, outside the wall. The commands run inside with no network. The key never enters the wall (section 5.1). |
 | U10 | Does stage 2 wait for the engine of the wall? | No. It starts now; stage 1b runs beside it. |
+
+Decided by the user on 2026-12-12, on the memo questions 1 to 3 of the task file (in the user's words: "如果專案本身沒有檢查規則那就…用 vigivela 提供基礎通用的檢查條件", "可留到第六階段之後", "可以"):
+
+| # | Question | Decided |
+|---|---|---|
+| U11 | Where do the rules of a project come from when it has none? | From Vigivela: a basic, general set ships with it and is what such a project uses (section 6). Finding the rules a project already has at `init`, and a draft the AI writes from them, stay as proposed and are designed with stage 3. |
+| U12 | Is finding follow-on work by itself part of this design? | It is a stage after stage 6, "next work" (section 15). It is not designed now. |
+| U13 | Is acceptance without a person tested before stage 5? | Yes, early: a blind judge on this project's known-bad cases (section 15). The numbers at which the approach counts as failed are fixed before the pilot, with the result of that test at hand. |
 
 What would make these be taken up again: the sandbox runtime cannot be started from the compiled program; a wall drill does not pass with it and cannot be made to; it does not run on Windows and Windows must be supported.
 
