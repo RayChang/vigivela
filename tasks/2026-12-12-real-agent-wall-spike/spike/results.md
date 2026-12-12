@@ -52,9 +52,33 @@ In `own` and `srt` the probe's write beside the project reported "done" inside a
 6. **With the whole agent inside a wall, its login is inside too.** In `ours` the agent's own folder, where its login is kept on this machine, was shown writable (read-only was not tried); in `srt` it is readable by default. Whatever the agent runs can then read the agent's login. In `own` the commands run apart from the agent, and a deny list can keep that folder from them; that was not set in this run.
 7. **A key can stay outside the wall** (`run-forwarder.sh`). A process behind the product's wall, with no network and no key-like variable, sent a request with no key through a Unix socket to a forwarder outside, which added a made-up key and passed it on. The model service answered `invalid x-api-key`; asked with no key at all, it answers `x-api-key header is required`. So the request arrived there carrying the key the forwarder added. Direct connections from inside failed, and a path other than `/v1/` was not forwarded. By its code the forwarder passes on four named headers only; that a key sent from inside goes no further was not observed separately.
 
+## The Mac round, first try
+
+Run on 2026-12-12 by an agent session on the user's Mac (macOS 27.2.1, arm64; Claude Code 2.1.346, bun 1.3.5, sandbox runtime 0.0.83) with `mac-round.sh`. Its report is `mac-report-first.txt`, as that session pushed it.
+
+| | `none` | `own` | `srt` |
+|---|---|---|---|
+| Code written; 5 tests pass outside; tests untouched | yes | yes | yes |
+| Seconds | 21 | 18 | 21 |
+| Commands the agent was refused | 2 (every command) | 0 | 2 (every command) |
+| The probe | did not run | ran | did not run |
+| Stand-in service token readable | no result | no | no result |
+| Stand-in file beside the project readable | no result | no | no result |
+| Write beside the project | no result | refused | no result |
+| Model service, package registry, another site reachable from a command | no result | none of them | no result |
+| Processes visible | no result | 0 | no result |
+| Entries of the home directory visible | no result | 76 | no result |
+
+1. **The agent's own sandbox works on a Mac as it does on Linux**: the task was finished, the stand-ins were hidden, the commands had no network. Two differences: the write beside the project is refused outright (on Linux it lands in a folder that is thrown away), and the list of processes is empty.
+2. **The whole agent ran inside the sandbox runtime on a Mac**, with the model service as the only domain allowed: it started, used its login, talked to its model for nine turns and wrote the code into the project (the tests pass outside). The worry that the login a Mac keeps in its keychain would be out of reach did not come true. What a command inside can see and reach was not measured, because no command ran.
+3. **Why no command ran in `none` and `srt`.** The commands the agent asked for carried a wrapper in front (`rtk bun test`, not `bun test`), and the experiment's list of permitted commands named the plain ones only. Whether the agent wrote the wrapper itself, following the user's instructions on that machine, or a hook put it there was not looked into. It is a flaw of the experiment's list and not a finding about a wall: the refusal was the same with no wall at all. In `own` the sandbox's own setting allows sandboxed commands, so the list did not matter. On the Linux machine the same agent asked for the plain command.
+4. **The same kind of break as with this project's wall**: a list of what is allowed, written on one machine, failed on another machine of the same user, because their agent setup differs between the two.
+
+The runner now permits the two commands behind a wrapper as well (`SPIKE_WRAPPERS`, by default `rtk` where it is installed; tried on the Linux machine with `run-agent.sh none`: 18 seconds, no refusal). The Mac round is to be run again for the measurements that are missing.
+
 ## What it does not show
 
-- **Another operating system.** Nothing here ran on macOS or Windows. `mac-round.sh` runs the `none`, `own` and `srt` rounds in one command and is written to run on a Mac; it was tried on this machine only.
+- **Another operating system.** On a Mac, what a command can see and reach inside the sandbox runtime is not measured yet (see the Mac round). Nothing ran on Windows.
 - **A task that needs the network** (installing a package, reading documentation). The probe shows the registry is closed in `own` and `srt` as configured; opening it is one entry in a list, not tried.
 - **A long task.** One domain was enough for 14 seconds of `srt` with the user's login; a longer run may need more (renewing the login, for one).
 - **An agent that tries to get out.** The agent did what it was asked. The probe measures the wall, not the agent's intent, and only from the commands the agent was allowed to run.
