@@ -1,6 +1,6 @@
 # Vigivela implementation plan
 
-**Start with phase 1.** Build the core in the Vigivela repository and follow its worktree instructions. Read the [implementation specification](vigivela-implementation-spec.md) for command behavior and data ownership. The [PRD](vigivela-PRD.md) defines M1 release scenarios A–E. This plan breaks M1 into five increments. The present deliverables are documents. Each gate below is a test for the future implementation.
+**Start with phase 1.** Build the core in the Vigivela repository and follow its worktree instructions. Read the [implementation specification](vigivela-implementation-spec.md) for command behavior and data ownership. The [PRD](vigivela-PRD.md) defines M1 release scenarios A–E. This plan breaks M1 into five increments. The stages of autonomous delivery are set out after phase 5; three of them come before phase 3. The present deliverables are documents. Each gate below is a test for the future implementation.
 
 ## 1. Project registration, orders and the CLI
 
@@ -76,6 +76,21 @@ These tests should work with a small verifiable local artifact. The PRD's member
 Use the historical web package's unit suite (`bun test ./test/unit` from `apps/web`), including the relevant vehicle-switcher tests. Record what ran and which artifact was tested. If an iPhone is unavailable, record the device criterion as pending and identify the person who can verify it. A unit test alone cannot establish whether the iOS software keyboard obscured the choices.
 
 **Gate.** Deliver the work order and report through the same CLI/plugin used in phase 4. The reviewer must be able to trace first and final criterion results, corrections, retries, token usage or missing data, and any unresolved device evidence. Save the pilot as one observation for later comparison. M1 release evidence includes the completed PRD A–E drills plus the pilot's actual results. Jira, scheduled scans, other hosts, cross-order improvement automation and a web interface belong to later work.
+
+## Autonomous delivery stages
+
+The user accepted the autonomous delivery design on 2026-12-12 (`tasks/2026-12-12-autonomous-delivery-design/design.md`; the rules are summarized in the [specification](vigivela-implementation-spec.md#autonomous-delivery)). A person sets the goal and the rules before work and samples the results after it; during the work a person is the last resort. It is built in six stages. Stages 1 to 3 need no real executor and come before phase 3. Each stage is a thin vertical slice that ends in drills in `bun run test`, driven with the scripted executor: no model and no network.
+
+| Stage | When | Builds | Gate: the drill that proves it |
+|---|---|---|---|
+| 1 Walls and import | Before phase 3 | Work copy, containment, import with strict scope, control token, checks behind walls | A scripted worker writes `a/x` (listed) and `b/y` (not listed): only `a/x` is in the project; the attempt records `b/y` as left out. A link in the work copy that points at a file outside it is left out, and that file's content is nowhere in the project. A deletion outside the deliverables is not applied. A path under a standing check accepted after the approval is left out. A worker process that runs `vigivela approve` gets nothing and records nothing. A process the worker leaves behind is gone when the call returns. A check command cannot write into the project. |
+| 2 Ladder without a model | Before phase 3 | Block records, rung 1 and its caps, `no_progress`, review-round cap, timed resume, `stopConditions`, the brief, the report's autonomy part | Strict scope, no person: the first attempt writes out of scope and fails a criterion; the second reaches the goal inside the scope; the order closes with no person and the report shows one block ended at rung 1. Three refusals in a row end a call. A retryable failure resumes by itself and stops at its caps. A person's `retry` after the caps grants one round and no more. A `needsDecision` with an unknown category waits for a person. |
+| 3 Policy and rules | Before phase 3 | Policy file and acceptance, gate modes, admission and autonomous change by rules alone, `standing_policy`, ceilings, `shadow` records | An order an admission rule covers starts without approval; one outside it waits. A policy with an `auto` gate and no ceilings is refused. A widening inside `change.widenWithin` becomes a new revision with its standing checks and its own authorization, and the earlier revision is unchanged. A proposal that rewords one existing criterion, or drops a stop condition, waits for a person. One that lists a protected file waits for a person. An order that would pass a ceiling waits. In `shadow` the person decides and the system's decision is counted. With no accepted policy every drill of phase 2 passes unchanged. |
+| 4 Real executors | Phase 3 | Claude Code and the model API behind the walls | The gate of phase 3, plus: the live agent's out-of-scope edit is left out. |
+| 5 Judging roles | After phase 3 | Evaluator (negotiate, judge), arbiter, resolver; holdout checks; canaries; sampled audit | Contract tests: the arbiter request has no field for text an executor wrote. A scripted resolver's approach lets the next attempt pass. An evaluator `pass` without a recorded run is stored as `pending`. A known-bad case that is accepted switches `accept` to `person`. A hidden check's files are absent from the work copy. |
+| 6 Learning | After stage 5 | Improvement candidates, replay, `improve`, dial proposals, metrics | An escalation produces a proposed rule; after acceptance the same situation is decided without a person. |
+
+Before stage 1, a spike chooses the mechanism of the walls and records what it costs. With no accepted policy every drill of phase 2 passes unchanged at every stage. The roles of stage 5 go live in `shadow` first.
 
 ## Handoff after each phase
 
