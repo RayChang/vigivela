@@ -143,7 +143,7 @@ Changed after the independent verifiers' findings (Results, Part 2):
 
 ## Open items
 
-This is the single list of what remains. The user decided every row of A as recommended on 2026-12-12 ("好都照建議做"); all six are built (Results, Part 2). B is empty. C is recorded for later.
+This is the single list of what remains. The user decided every row of A as recommended on 2026-12-12 ("好都照建議做"); all six are built (Results, Part 2). B holds two open discussions with the user. C is recorded for later.
 
 ### A. Decisions for the user (all decided 2026-12-12: as recommended)
 
@@ -160,9 +160,17 @@ Defaults that proposals 4 and 5 will use unless the user says otherwise (not que
 
 ### B. Work left
 
-Nothing. Proposals 4 and 5, D1 and D2 are done (Results, Part 2).
+Nothing is being built. Two discussions with the user are open. They started on 2026-12-12; the user wants to discuss both before anything is built, and has not answered yet.
 
-One thing for the user to confirm, not blocking: the write guard goes one step past D5. It also refuses a write under a path where a standing check applies when the approved revision does not carry that check. The alternative is to allow such writes; then a work order could name deliverables elsewhere and write into the checked path unchecked.
+1. **How far may an executor write?** The write guard goes one step past D5: it refuses a write under a path where a standing check applies when the approved revision does not carry that check. Options put to the user:
+   - A: keep the current rule (any path in the workspace, except what a check rests on and such paths). Recommended.
+   - B: drop that step. A work order could then name deliverables elsewhere and write into the checked path unchecked.
+   - C: allow only the paths the approved work order lists as deliverables. Simplest to explain; every extra file costs the person an approval.
+2. **What to do next among the items in C.** Order proposed to the user:
+   - First, what decides whether the protection holds once a real executor is connected: (a) an executor that runs as the person's OS user can run `vigivela approve` and `vigivela checks accept` itself, the most serious one, which was missing from the short lists given to the user before 2026-12-12; (b) writes that do not go through the mediated `publish`; (c) secrets in stored command output; (d) processes outside a check's process group.
+   - Then proposals 6 and 8 (small, visible to the person), then 7 and 9, then 10–13.
+
+For the next session: ask the user for their view on 1 and 2 before proposing any work. State of the repository: `develop` on GitHub is at `36c08fa`; this branch is that commit plus the one that adds this note, which is not pushed; the worktree of this branch still exists.
 
 ### C. Recorded for later
 
