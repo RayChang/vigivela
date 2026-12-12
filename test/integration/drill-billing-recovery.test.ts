@@ -133,6 +133,9 @@ test('the agent has used up its quota: the order waits and says what to do, and 
   await decideOk(d, 'approve', early, proposed.stateVersion);
   assert.equal((await until(d, early, 'closure', inState('closed'))).outcome, 'succeeded');
   assert.deepEqual(attemptsOf(d, early), ['intake 1 claude-code unavailable', 'intake 2 claude-code unavailable', 'intake 3 model-api result', 'execute 1 model-api result']);
+  const grantedFor = (orderId: string): string[] => queryDb<{ executor: string }>(d.sb, 'SELECT executor FROM authorizations WHERE order_id = ? ORDER BY rowid', orderId).map((a) => a.executor);
+  assert.deepEqual(grantedFor(early), ['model-api'], 'the approval after the change authorized the executor chosen then');
+  assert.deepEqual([grantedFor(late), grantedFor(other)], [['claude-code'], ['claude-code']]);
   assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
   assert.deepEqual((await report(d, early)).report?.usage.sources.sort(), [`claude-code:${BILLING}`, `model-api:${d.billing}`]);
 
