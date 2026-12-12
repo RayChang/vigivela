@@ -6,6 +6,16 @@
 
 ## [2026-12-13] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 31
+- Issues found: 0
+
+## [2026-12-13] capture | Stage 4 slice 2: the wall with a way out
+- Decisions: a second wall engine on the sandbox runtime chosen by the owner, the same view as the old wall, the runtime's open ends closed on its command, hosts per process, the agent's login shown read-only and not renewed, no commands for the agent, the pinned dependency
+- Lessons: a scratch directory the runtime shares, `npm` run at start, a probe under `.claude` again, a client that leaves the proxy out for the loopback, two expectations written before looking, a paid call's answer cut off, a kept reason that would have named a directory
+- Pages created/updated: [[decisions/sandbox-runtime-wall]], [[decisions/claude-code-executor]], [[lessons/real-executors]], [[index]]
+
+## [2026-12-13] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 30
 - Issues found: 0
 

@@ -1,6 +1,6 @@
 ---
 title: Real executor lessons
-summary: Pitfalls found while connecting Claude Code as a project's executor (autonomous delivery stage 4, slice 1). Each entry names the signal that caught it and the tripwire against a repeat.
+summary: Pitfalls found while connecting Claude Code as a project's executor and building the wall with a way out (autonomous delivery stage 4, slices 1 and 2). Each entry names the signal that caught it and the tripwire against a repeat.
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
@@ -11,7 +11,7 @@ updated: 2026-12-13
 
 # Real executor lessons
 
-Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-12-real-executors/todo.md`. The decisions are on [[decisions/claude-code-executor]].
+Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-12-real-executors/todo.md`. The decisions are on [[decisions/claude-code-executor]] and [[decisions/sandbox-runtime-wall]].
 
 ## A stage was said to be separable from the wall, and it was not
 
@@ -55,8 +55,51 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The live run stopped at `judge_criteria` instead of closing.
 - **Tripwire.** None in code. The live script judges that criterion itself by reading the file, and records that it did. Whether to add checks so that fewer criteria fall to a person is recorded as a follow-up.
 
+## The runtime shares a scratch directory between everything it confines
+
+- **Failure mode.** The sandbox runtime gives every process it confines the same directory on the host as writable scratch space, and neither of its deny lists takes it away. A file one order's process left there was on the host and there for the next process.
+- **Signal.** A probe wrote a file behind the wall and the file was on the host afterwards.
+- **Tripwire.** The wall covers that directory with an empty one of the process's own. `test/integration/drill-sandbox-runtime.test.ts` writes there behind the wall and looks on the host and from a second process; `test/unit/sandbox-runtime.test.ts` pins what the wall adds to the runtime's command.
+
+## Starting the wall ran `npm` in the user's home directory
+
+- **Failure mode.** Inside the compiled program the runtime did not find one of its own files and asked `npm` where its package was installed. Every start of the service ran `npm root -g`, which wrote a log file under the user's home directory.
+- **Signal.** A scratch home directory that should have stayed empty held `.npm/_logs` after the service started.
+- **Tripwire.** The program carries that file and hands the runtime its path. The hosts drill asserts that the home directory is empty after the wall is built.
+
+## A probe's copy lay under `.claude`, again
+
+- **Failure mode.** The first live call behind the new wall ran in a directory under one named `.claude`. The agent refused to write there, as slice 1 had already recorded, and the call was spent on a refusal.
+- **Signal.** The agent's answer said the write needed an approval nobody could give.
+- **Tripwire.** `scripts/live-claude-code.ts` makes its directory under the system's temporary directory and says why. A throwaway probe gets its directory the same way.
+
+## A client leaves the proxy out for an address on the loopback
+
+- **Failure mode.** The stand-in agent was to show that the wall refuses another host, using a listener on the loopback as that host. Its HTTP client went around the proxy for a loopback address, so the request failed for a reason that had nothing to do with the wall's list.
+- **Signal.** The stand-in reported a refused connection where the wall's own refusal (403) was expected, while a name through the same proxy got the 403.
+- **Tripwire.** The stand-in asks the proxy by hand over a socket (`test/helpers/fake-claude.ts`, `ask`), and the drill expects the wall's refusal for both the loopback address and a name.
+
+## Two expectations were written before looking
+
+- **Failure mode.** A new drill expected an empty body from a refused request and two bridge processes. The proxy answers a refusal with a line of text, and this version of the runtime serves both ways out on one socket.
+- **Signal.** Both drills failed on their first run with the real values in the message.
+- **Tripwire.** The drill now reads the number of bridges from the record the service wrote instead of assuming it.
+
+## A paid call's answer was cut off by the command that showed it
+
+- **Failure mode.** The output of a live probe was piped through a command that kept the last lines only, and the line with the agent's answer was not among them. The call had to be reasoned about from what was left.
+- **Signal.** The result line was missing from the output.
+- **Tripwire.** What a paid call returns is written to a file before anything is shown. The live script does this with `--out`.
+
+## A reason kept on an order would have named a directory
+
+- **Failure mode.** The new wall's reason for being unavailable named the directory `socat` is installed in. That reason is kept in `health` and on every order that waits for it; the same mistake as the program's directory in slice 1.
+- **Signal.** Reading the new messages against the rule of slice 1 before the first run.
+- **Tripwire.** The directory goes to the service's log. A drill asserts the exact kept reason and that the log names the directory.
+
 ## See also
 
 - [[decisions/claude-code-executor]]
+- [[decisions/sandbox-runtime-wall]]
 - [[lessons/isolated-work-import]]
 - [[lessons/policy-and-rules]]
