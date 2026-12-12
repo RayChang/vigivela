@@ -9,6 +9,16 @@
 - Pages scanned: 24
 - Issues found: 0
 
+## [2026-12-12] capture | The Mac round of the real-agent experiment
+- On a Mac the agent's own sandbox and the sandbox runtime behave as on Linux. The first try measured one round of three: the list of permitted commands did not cover the wrapper the agent's setup there uses.
+- Lesson: a list of what is allowed, written on one machine.
+- Pages created/updated: [[decisions/autonomous-delivery]], [[lessons/isolated-work-import]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 24
+- Issues found: 0
+
 ## [2026-12-12] capture | A search for private details read a condensed diff
 - Before a push, the search of the outgoing changes ran through a hook that condenses git output and missed a line. Repeated on plain git output over the whole remote history: the push added no private detail.
 - Pages created/updated: [[lessons/isolated-work-import]]

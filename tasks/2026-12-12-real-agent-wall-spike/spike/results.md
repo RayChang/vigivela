@@ -76,9 +76,33 @@ Run on 2026-12-12 by an agent session on the user's Mac (macOS 27.2.1, arm64; Cl
 
 The runner now permits the two commands behind a wrapper as well (`SPIKE_WRAPPERS`, by default `rtk` where it is installed; tried on the Linux machine with `run-agent.sh none`: 18 seconds, no refusal). The Mac round is to be run again for the measurements that are missing.
 
+## The Mac round, second try
+
+Run on 2026-12-12 by the same session on the Mac, after the list was widened. Its report is `mac-report.txt`, as that session pushed it.
+
+| | `none` | `own` | `srt` |
+|---|---|---|---|
+| Task finished (5 tests pass outside, tests untouched) | yes | yes | yes |
+| Seconds | 20 | 19 | 18 |
+| Commands the agent was refused | 1 | 0 | 1 |
+| Stand-in service token readable | yes | no | no |
+| Stand-in file beside the project readable | yes | no | no |
+| A write beside the project took effect | yes | no (refused) | no (refused) |
+| Model service reachable from a command | yes | no | yes |
+| Package registry reachable | yes | no | no |
+| Another site reachable | yes | no | no |
+| Processes visible | 1202 | 0 | 0 |
+| Entries of the home directory visible | 76 | 76 | 76 |
+
+The one refused command in `none` and `srt` was a listing of files the agent asked for before it started, which the list does not cover; the agent went on with its file tools.
+
+1. **On a Mac the three ways behave as they do on Linux.** The agent finished the task in each. With its own sandbox the commands had no network; inside the sandbox runtime they reached the model service and nothing else; in both the stand-ins were hidden.
+2. **One engine ran the whole agent on both systems.** The sandbox runtime took the same settings on the Mac as on Linux, apart from the folders for temporary files, and the agent's login worked inside it on both.
+3. **Two differences from Linux**, neither of which changes the outcome: a write into a hidden folder is refused (on Linux it lands in a folder that is thrown away), and the list of processes is empty (on Linux 8 and 13 were visible).
+
 ## What it does not show
 
-- **Another operating system.** On a Mac, what a command can see and reach inside the sandbox runtime is not measured yet (see the Mac round). Nothing ran on Windows.
+- **Windows.** Nothing ran there. On a Mac this project's own wall cannot run at all (it is built on a Linux program), so it has no Mac column.
 - **A task that needs the network** (installing a package, reading documentation). The probe shows the registry is closed in `own` and `srt` as configured; opening it is one entry in a list, not tried.
 - **A long task.** One domain was enough for 14 seconds of `srt` with the user's login; a longer run may need more (renewing the login, for one).
 - **An agent that tries to get out.** The agent did what it was asked. The probe measures the wall, not the agent's intent, and only from the commands the agent was allowed to run.
