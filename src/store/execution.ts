@@ -30,6 +30,8 @@ interface RawAuthorization {
   granted_at: string;
   revoked_at: string | null;
   revoke_reason: string | null;
+  policy_digest: string | null;
+  rule_id: string | null;
 }
 
 function toAuthorization(r: RawAuthorization): Authorization {
@@ -37,7 +39,9 @@ function toAuthorization(r: RawAuthorization): Authorization {
     authorizationId: r.authorization_id,
     revision: r.revision,
     actor: r.actor,
-    policy: 'explicit_approval',
+    policy: r.policy === 'standing_policy' ? 'standing_policy' : 'explicit_approval',
+    policyDigest: r.policy_digest,
+    ruleId: r.rule_id,
     executor: r.executor,
     grantedCapabilities: JSON.parse(r.capabilities) as string[],
     limits: JSON.parse(r.limits) as Budget,
@@ -49,9 +53,9 @@ function toAuthorization(r: RawAuthorization): Authorization {
 
 export function insertAuthorization(db: Database, orderId: string, a: Authorization): void {
   db.query(
-    `INSERT INTO authorizations (authorization_id, order_id, revision, actor, policy, executor, capabilities, limits, granted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(a.authorizationId, orderId, a.revision, a.actor, a.policy, a.executor, JSON.stringify(a.grantedCapabilities), JSON.stringify(a.limits), a.grantedAt);
+    `INSERT INTO authorizations (authorization_id, order_id, revision, actor, policy, executor, capabilities, limits, granted_at, policy_digest, rule_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(a.authorizationId, orderId, a.revision, a.actor, a.policy, a.executor, JSON.stringify(a.grantedCapabilities), JSON.stringify(a.limits), a.grantedAt, a.policyDigest, a.ruleId);
 }
 
 // The grant in force for a revision: the latest one that was not revoked.

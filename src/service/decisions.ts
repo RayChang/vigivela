@@ -31,6 +31,7 @@ import {
   revokeAuthorization,
 } from '../store/execution.ts';
 import { getOrder, type OrderRow } from '../store/orders.ts';
+import { recordPersonDecision } from '../store/policy.ts';
 import { getProjectById } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { digest, requireProject, statusOf, type ServiceContext } from './handlers.ts';
@@ -120,6 +121,8 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
     revision: number,
     actor,
     policy: 'explicit_approval',
+    policyDigest: null,
+    ruleId: null,
     executor: executor.name,
     grantedCapabilities: revision.workOrder.requiredCapabilities,
     limits: revision.workOrder.budget,
@@ -410,6 +413,9 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
       now,
     );
     const written = DECISIONS[method](ctx, row, params, actor, now);
+    // Where the service had concluded on this gate too, the person's command is
+    // written beside its conclusion.
+    if (command !== 'revoke') recordPersonDecision(db, row.orderId, row.stateVersion, command, actor, now);
     markEventsInterface(db, row.orderId, before, via);
     const response: DecisionResult = {
       schemaVersion: SCHEMA_VERSION,

@@ -15,6 +15,8 @@ import {
   type OrderStatus,
   type OrderView,
   type PendingDecision,
+  type PolicySet,
+  type PolicyView,
   type ProjectRecord,
   type SourceSet,
   type SubmissionResult,
@@ -22,13 +24,15 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId } from '../core/ids.ts';
-import type { ChecksAcceptParams, HealthResult, InitParams, ListParams, ObserveParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { ChecksAcceptParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
+import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
 import { transaction, type Database } from '../store/database.ts';
+import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.ts';
 import { getOrder, insertOrder, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
 import {
   findEnclosingProject,
@@ -67,6 +71,86 @@ function projectRecord(row: ProjectRow, sources: SourceSet): ProjectRecord {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+// The owner's rules: the policy they accepted, the file in the project now,
+// and the basic policy of this version. Reading changes nothing.
+function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView {
+  const accepted = latestPolicySet(ctx.db, project.projectId) ?? null;
+  const file = readPolicyFile(project.root);
+  let upToDate: boolean;
+  if (file.status === 'ok') upToDate = accepted?.source === 'file' && accepted.digest === file.digest;
+  else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && accepted.digest === BASIC_POLICY.digest);
+  else upToDate = false;
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: project.projectId,
+    path: POLICY_FILE,
+    accepted,
+    file,
+    basic: { path: BASIC_POLICY.path, digest: BASIC_POLICY.digest, rules: BASIC_POLICY.rules },
+    upToDate,
+    wallInForce: ctx.engine.wallInForce(),
+    shadow: shadowCounts(ctx.db, project.projectId),
+  };
+}
+
+export function handlePolicyShow(ctx: ServiceContext, params: ListParams): PolicyView {
+  return policyView(ctx, requireProject(ctx.db, params.cwd));
+}
+
+// The project owner accepts a policy by the digest they reviewed: the policy
+// file of the project, or, where the project has no policy file, the basic
+// policy that ships with Vigivela. From then on the service decides at the
+// gates the policy gives it, from its own copy: a later change to the file, or
+// a later version of the basic policy, has no effect until it is accepted too.
+// Nothing else puts a policy in force: not `vigivela init`, and not an upgrade.
+export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptParams): PolicyView {
+  const { db } = ctx;
+  const project = requireProject(db, params.cwd);
+  const file = readPolicyFile(project.root);
+  let set: Omit<PolicySet, 'acceptedBy' | 'acceptedAt'>;
+  if (params.basic) {
+    // Rules the project has take the place of the basic set.
+    if (file.status !== 'missing') {
+      throw new VigivelaError('invalid_request', `The project has a policy file (${POLICY_FILE}), so the basic policy does not apply. Accept the file: vigivela policy accept.`, {
+        path: POLICY_FILE,
+      });
+    }
+    if (params.digest !== BASIC_POLICY.digest) {
+      throw new VigivelaError(
+        'policy_changed',
+        `The basic policy of this version is ${BASIC_POLICY.digest}, not ${params.digest}: it is not the one you reviewed. Look at it again (vigivela policy) and accept the digest shown.`,
+        { path: BASIC_POLICY.path, reviewed: params.digest, found: BASIC_POLICY.digest },
+      );
+    }
+    set = { source: 'basic', path: BASIC_POLICY.path, digest: BASIC_POLICY.digest, rules: BASIC_POLICY.rules };
+  } else {
+    if (file.status === 'missing') {
+      throw new VigivelaError('path_not_found', `${POLICY_FILE} does not exist in ${project.root}. A project without a policy file can accept the basic policy: vigivela policy accept --basic.`, {
+        path: POLICY_FILE,
+      });
+    }
+    if (file.status === 'invalid') throw new VigivelaError('invalid_request', `The policy file cannot be accepted: ${file.reason}.`, { path: POLICY_FILE });
+    if (file.digest !== params.digest) {
+      throw new VigivelaError(
+        'policy_changed',
+        `${POLICY_FILE} is ${file.digest}, not ${params.digest}: it is not the file you reviewed. Look at it again (vigivela policy) and accept the digest shown.`,
+        { path: POLICY_FILE, reviewed: params.digest, found: file.digest },
+      );
+    }
+    set = { source: 'file', path: POLICY_FILE, digest: file.digest, rules: file.rules };
+  }
+  transaction(db, () => {
+    // Accepting what is already in force adds nothing.
+    const inForce = latestPolicySet(db, project.projectId);
+    if (inForce?.source === set.source && inForce.digest === set.digest) return;
+    insertPolicySet(db, newId('pol'), project.projectId, { ...set, acceptedBy: `person:${params.requester ?? 'unknown'}`, acceptedAt: ctx.now() });
+  });
+  // A policy can move a gate: a retry the service had scheduled may now be a
+  // person's, which the engine finds out when it looks at the order again.
+  ctx.engine.rulesChanged(project.projectId);
+  return policyView(ctx, project);
 }
 
 export function handleInit(ctx: ServiceContext, params: InitParams): InitResult | InitPreview {

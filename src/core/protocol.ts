@@ -21,6 +21,8 @@ export const RPC_METHODS = [
   'project.init',
   'checks.show',
   'checks.accept',
+  'policy.show',
+  'policy.accept',
   'order.submit',
   'order.list',
   'order.status',
@@ -33,7 +35,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'order.list', 'order.status', 'order.report'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -92,6 +94,16 @@ export interface StatusParams {
 export interface ChecksAcceptParams {
   cwd: string;
   digest: string;
+  requester: string | null;
+}
+
+// Accept a policy for the project: the policy file as it is now, or, for a
+// project without one, the basic policy that ships with Vigivela (`basic`).
+// `digest` is the digest of what the person reviewed; anything else is refused.
+export interface PolicyAcceptParams {
+  cwd: string;
+  digest: string;
+  basic: boolean;
   requester: string | null;
 }
 
@@ -229,6 +241,19 @@ const TEXT_REQUIRED: Record<DecisionMethod, boolean> = {
   'order.fail': true,
   'order.revoke': true,
 };
+
+export function parsePolicyAcceptParams(raw: unknown): PolicyAcceptParams {
+  const obj = asObject(raw);
+  const digest = canonicalDigest(str(obj, 'digest'));
+  if (digest === null) throw invalid('"digest" must be the SHA-256 digest of the policy you reviewed.');
+  const basic = obj.basic ?? false;
+  if (typeof basic !== 'boolean') throw invalid('"basic" must be true or false.');
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) {
+    throw invalid('"requester" must be 1-256 characters.');
+  }
+  return { cwd: absPath(obj, 'cwd'), digest, basic, requester };
+}
 
 export function parseDecisionParams(method: DecisionMethod, raw: unknown): DecisionParams {
   const obj = asObject(raw);

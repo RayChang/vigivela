@@ -2,83 +2,26 @@
 // from them for a failed review, a failed call and a person's brief. Pure
 // functions over records; the engine applies what they answer.
 //
-// The rules in force for a project come from its accepted policy. Until the
-// policy file is built (stage 3 of the autonomous delivery design) there is no
-// such source for a real project, so no rules are in force: every gate is a
-// person's and no cap applies, as before this module existed.
-import { BLOCK_KINDS, GATE_MODES, GATES, type BlockKind, type BlockStep, type Brief, type BriefOption, type DecisionCommand, type Gate, type GateMode, type PendingDecision, type Review } from '../core/contracts.ts';
-import { VigivelaError } from '../core/errors.ts';
+// The rules in force for a project are its accepted policy
+// (src/project/policy-file.ts). A project whose owner accepted none has no
+// rules: every gate is a person's and no cap applies, as before this module existed.
+import { BLOCK_KINDS, type BlockKind, type BlockStep, type Brief, type BriefOption, type DecisionCommand, type Gate, type GateMode, type PendingDecision, type PolicyLimits, type PolicyRules, type Review } from '../core/contracts.ts';
 import type { BlockRow } from '../store/blocks.ts';
 
-export interface LadderLimits {
-  // Refused writes in a row, and in one call, after which the service ends the call.
-  refusalsInARow: number;
-  refusalsPerAttempt: number;
-  // Reviews of one order, across its revisions.
-  reviewRounds: number;
-  // Calls the service retries by itself for one order, and how long it waits for them in all.
-  resumeAttempts: number;
-  resumeMaxWaitHours: number;
-  // The wait before the first retry; each later wait is twice the one before.
-  resumeFirstDelaySeconds: number;
-}
+export { DEFAULT_LIMITS } from '../project/policy-file.ts';
 
-export const DEFAULT_LIMITS: LadderLimits = {
-  refusalsInARow: 3,
-  refusalsPerAttempt: 20,
-  reviewRounds: 3,
-  resumeAttempts: 6,
-  resumeMaxWaitHours: 24,
-  resumeFirstDelaySeconds: 30,
-};
+export type LadderLimits = PolicyLimits;
 
-export interface Rules {
-  gates: Record<Gate, GateMode>;
-  limits: LadderLimits;
+// The accepted policy as the engine uses it: its rules, and the digest every
+// decision taken under it names.
+export interface Rules extends PolicyRules {
+  digest: string;
 }
 
 // Where the engine reads the rules in force for a project; null when none are.
 export type RulesSource = (projectId: string) => Rules | null;
 
 export const NO_RULES: RulesSource = () => null;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-// Read rules from parsed JSON: `{ "gates": { <gate>: <mode> }, "limits": {
-// <cap>: <number> } }`. A gate left out is `person`, a cap left out has its
-// default. Anything it does not know is refused, so a misspelt gate cannot be
-// taken for a rule that is in force.
-export function parseRules(value: unknown, where: string): Rules {
-  const bad = (message: string): never => {
-    throw new VigivelaError('invalid_request', `${where}: ${message}`);
-  };
-  if (!isRecord(value)) return bad('must be a JSON object');
-  for (const key of Object.keys(value)) if (key !== 'gates' && key !== 'limits') bad(`unknown field "${key}"`);
-  const gates = Object.fromEntries(GATES.map((g) => [g, 'person'])) as Record<Gate, GateMode>;
-  const givenGates = value.gates ?? {};
-  if (!isRecord(givenGates)) return bad('gates must be an object');
-  for (const [gate, mode] of Object.entries(givenGates)) {
-    const known = GATES.find((g) => g === gate);
-    if (!known) return bad(`unknown gate "${gate}"`);
-    const knownMode = GATE_MODES.find((m) => m === mode);
-    if (!knownMode) return bad(`gates.${gate} must be one of ${GATE_MODES.join(', ')}`);
-    gates[known] = knownMode;
-  }
-  const limits: LadderLimits = { ...DEFAULT_LIMITS };
-  const givenLimits = value.limits ?? {};
-  if (!isRecord(givenLimits)) return bad('limits must be an object');
-  const whole: (keyof LadderLimits)[] = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts'];
-  for (const [name, given] of Object.entries(givenLimits)) {
-    const key = (Object.keys(DEFAULT_LIMITS) as (keyof LadderLimits)[]).find((k) => k === name);
-    if (!key) return bad(`unknown limit "${name}"`);
-    if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0) return bad(`limits.${name} must be a number above 0`);
-    if (whole.includes(key) && !Number.isInteger(given)) return bad(`limits.${name} must be a whole number`);
-    limits[key] = given;
-  }
-  return { gates, limits };
-}
 
 // The mode a gate is in. A gate is the system's only where rules are in force
 // and a wall is: without a wall every gate is a person's, whatever the rules say.

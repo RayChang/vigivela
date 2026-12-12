@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
-import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, parseRules, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertOrder } from '../../src/store/orders.ts';
@@ -20,30 +21,14 @@ const PROJECT = 'prj_test' as ProjectId;
 
 // --- Rules ----------------------------------------------------------------------
 
-test('rules read from JSON: a gate left out is a person\'s, a cap left out has its default', () => {
-  const rules = parseRules({ gates: { resume: 'auto', accept: 'shadow' }, limits: { reviewRounds: 5 } }, 'rules');
-  assert.deepEqual(rules.gates, { clarify: 'person', start: 'person', change: 'person', accept: 'shadow', unblock: 'person', resume: 'auto' });
-  assert.deepEqual(rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
-  assert.deepEqual(parseRules({}, 'rules').limits, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30 });
-  for (const [value, message] of [
-    [[], /rules: must be a JSON object/],
-    [{ gates: [] }, /gates must be an object/],
-    [{ limits: 3 }, /limits must be an object/],
-    [{ limits: { resumeAttempts: '2' } }, /limits\.resumeAttempts must be a number above 0/],
-    [{ limits: { resumeMaxWaitHours: -1 } }, /limits\.resumeMaxWaitHours must be a number above 0/],
-    [{ limits: { refusalsInARow: 2.5 } }, /limits\.refusalsInARow must be a whole number/],
-  ] as const) {
-    assert.throws(() => parseRules(value, 'rules'), message);
-  }
-  // A wait may be a fraction; a count may not.
-  assert.equal(parseRules({ limits: { resumeFirstDelaySeconds: 0.5 } }, 'rules').limits.resumeFirstDelaySeconds, 0.5);
-});
-
 test('a gate is the system\'s only with rules in force and a wall in force', () => {
-  const rules = parseRules({ gates: { resume: 'auto', accept: 'shadow' } }, 'rules');
+  const rules = {
+    ...parsePolicyValue({ schemaVersion: 1, gates: { resume: 'auto', start: 'shadow' }, ceilings: { orderTokens: 1, dailyTokens: 1, ordersPerDay: 1 } }),
+    digest: 'sha256:test',
+  };
   assert.equal(gateMode(rules, 'resume', true), 'auto');
-  assert.equal(gateMode(rules, 'accept', true), 'shadow');
-  assert.equal(gateMode(rules, 'start', true), 'person');
+  assert.equal(gateMode(rules, 'start', true), 'shadow');
+  assert.equal(gateMode(rules, 'change', true), 'person');
   assert.equal(gateMode(rules, 'resume', false), 'person', 'no wall: a person decides');
   assert.equal(gateMode(null, 'resume', true), 'person', 'no rules: a person decides');
   assert.equal(NO_RULES('prj_any'), null);

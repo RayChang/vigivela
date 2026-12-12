@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ChecksView, DecisionResult, OrderStatus, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
+import type { ChecksView, DecisionResult, OrderStatus, PolicyView, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
 import { makeProject, makeSandbox, runCli, startService, useScript, waitFor, type CliResult, type Sandbox, type ServiceHandle } from './harness.ts';
 
 export interface Drill {
@@ -54,6 +54,33 @@ export async function setup(executorScript: unknown, files: Record<string, strin
   const init = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
   assert.equal(init.code, 0, init.stdout + init.stderr);
   return { sb, project, service };
+}
+
+// The text of a policy file. It gives ceilings unless the caller gives its
+// own, since a policy with a gate in `auto` is refused without them.
+export function policyFile(policy: Record<string, unknown> = {}): string {
+  return `${JSON.stringify({ schemaVersion: 1, ceilings: { orderTokens: 1_000_000, dailyTokens: 10_000_000, ordersPerDay: 100 }, ...policy }, null, 2)}\n`;
+}
+
+export async function policy(d: Pick<Drill, 'sb' | 'project'>): Promise<PolicyView> {
+  const result = await runCli(d.sb, d.project, ['policy', '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  return result.json<PolicyView>();
+}
+
+// Accept a policy as the project's owner would after reading it: the given
+// rules, written as the project's policy file, or the file as it is now.
+export async function acceptPolicy(d: Pick<Drill, 'sb' | 'project'>, rules?: Record<string, unknown>): Promise<PolicyView> {
+  if (rules) await writeFiles(d.project, { '.vigivela/policy.json': policyFile(rules) });
+  const view = await policy(d);
+  assert.equal(view.file.status, 'ok', JSON.stringify(view.file));
+  const digest = view.file.status === 'ok' ? view.file.digest : '';
+  const result = await runCli(d.sb, d.project, ['policy', 'accept', '--digest', digest, '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  const accepted = result.json<PolicyView>();
+  assert.equal(accepted.accepted?.digest, digest);
+  assert.equal(accepted.upToDate, true);
+  return accepted;
 }
 
 // The text of a checks file with the given checks.

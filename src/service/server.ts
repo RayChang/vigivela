@@ -8,6 +8,7 @@ import {
   isRpcMethod,
   MAX_BODY_BYTES,
   parseChecksAcceptParams,
+  parsePolicyAcceptParams,
   parseDecisionParams,
   parseObserveParams,
   parseInitParams,
@@ -23,7 +24,7 @@ import {
   type RpcMethod,
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
-import { NO_RULES, parseRules, type RulesSource } from '../engine/ladder.ts';
+import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
@@ -31,9 +32,12 @@ import { callerOf, issueControlToken, requirePerson, type Caller, type ControlTo
 import { handleDecision } from './decisions.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
+import { latestPolicySet } from '../store/policy.ts';
 import {
   handleChecksAccept,
   handleChecksShow,
+  handlePolicyAccept,
+  handlePolicyShow,
   handleInit,
   handleList,
   handleObserve,
@@ -69,6 +73,10 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleChecksShow(ctx, parseListParams(body));
     case 'checks.accept':
       return handleChecksAccept(ctx, parseChecksAcceptParams(body));
+    case 'policy.show':
+      return handlePolicyShow(ctx, parseListParams(body));
+    case 'policy.accept':
+      return handlePolicyAccept(ctx, parsePolicyAcceptParams(body));
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body));
     case 'order.list':
@@ -98,23 +106,14 @@ function loadExecutor(log: Logger): ExecutorAdapter | null {
   return executor;
 }
 
-// The rules of the ladder (the mode of each gate, the caps) come from a
-// project's accepted policy, which is not built yet. Until it is, rules exist
-// only for drills: a file named by VIGIVELA_TEST_POLICY, honored only together
-// with the scripted test executor and applied to every project. A production
-// service therefore has no rules in force: every gate is a person's.
-function loadRules(log: Logger): RulesSource {
-  const path = process.env.VIGIVELA_TEST_POLICY;
-  if (!process.env.VIGIVELA_TEST_EXECUTOR || !path) return NO_RULES;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
-  } catch (error) {
-    throw new Error(`Test policy ${path}: cannot read it as JSON (${(error as Error).message}).`);
-  }
-  const rules = parseRules(parsed, `Test policy ${path}`);
-  log(`test rules in force from ${path}`);
-  return () => rules;
+// The rules in force for a project: the policy its owner accepted, read from
+// the service's own copy each time the engine asks. A project whose owner
+// accepted none has no rules: every gate is a person's.
+function rulesFrom(db: Database): RulesSource {
+  return (projectId) => {
+    const set = latestPolicySet(db, projectId);
+    return set ? { ...set.rules, digest: set.digest } : null;
+  };
 }
 
 // Fault points for recovery drills. Only honored together with the scripted
@@ -228,7 +227,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const now = (): string => new Date().toISOString();
   let engine: Engine;
   try {
-    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: loadRules(log) });
+    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: rulesFrom(db) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();

@@ -431,6 +431,57 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE attempts ADD COLUMN refusals TEXT;
     `,
   },
+  {
+    // The owner's rules. project_policy_sets keeps what the project owner
+    // accepted: one row per acceptance, never changed; the latest row of a
+    // project is in force. system_decisions records what the service concluded
+    // at a gate under those rules: one row per conclusion, with the policy it
+    // was reached under. state_version is the order's state version while a
+    // person decides that gate; their command is written onto the row, and
+    // agreed says whether it matched a conclusion the service only recorded.
+    // An authorization granted by a rule names the policy and the rule.
+    version: 9,
+    sql: `
+      CREATE TABLE project_policy_sets (
+        set_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        source TEXT NOT NULL CHECK (source IN ('file', 'basic')),
+        path TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        rules TEXT NOT NULL,
+        accepted_by TEXT NOT NULL,
+        accepted_at TEXT NOT NULL
+      );
+
+      CREATE INDEX project_policy_sets_by_project ON project_policy_sets (project_id);
+
+      CREATE TABLE system_decisions (
+        decision_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        gate TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('shadow', 'auto')),
+        decider TEXT NOT NULL,
+        verdict TEXT NOT NULL CHECK (verdict IN ('allow', 'escalate')),
+        reason TEXT NOT NULL,
+        policy_digest TEXT NOT NULL,
+        rule_id TEXT,
+        state_version INTEGER,
+        decided_at TEXT NOT NULL,
+        person_command TEXT,
+        person_actor TEXT,
+        person_at TEXT,
+        agreed INTEGER CHECK (agreed IN (0, 1))
+      );
+
+      CREATE INDEX system_decisions_by_order ON system_decisions (order_id, decided_at);
+      CREATE INDEX system_decisions_by_project ON system_decisions (project_id, gate, decided_at);
+
+      ALTER TABLE authorizations ADD COLUMN policy_digest TEXT;
+      ALTER TABLE authorizations ADD COLUMN rule_id TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

@@ -304,7 +304,12 @@ export interface Authorization {
   authorizationId: string;
   revision: number;
   actor: string;
-  policy: 'explicit_approval';
+  // `explicit_approval`: a person approved the revision. `standing_policy`: a
+  // rule of the policy the project owner accepted admitted it; `actor` is then
+  // the service, and `policyDigest` and `ruleId` name the policy and the rule.
+  policy: 'explicit_approval' | 'standing_policy';
+  policyDigest: string | null;
+  ruleId: string | null;
   executor: string;
   grantedCapabilities: string[];
   limits: Budget;
@@ -494,6 +499,140 @@ export interface SystemDecision {
   verdict: 'allow';
   reason: string;
   at: string;
+  // The accepted policy the decision was taken under, and the rule of it that
+  // allowed it (an admission entry); null where no single rule is named, and on
+  // a decision recorded before policies existed.
+  policyDigest: string | null;
+  ruleId: string | null;
+}
+
+// A gate decision a person took, with what the system concluded beside it. In
+// `shadow` the system reaches its decision and only records it; in `auto` this
+// is a decision the rules sent to a person. The conclusion is not shown to the
+// person before they decide, so that agreement counts two independent judgments.
+export interface ReferredDecision {
+  gate: Gate;
+  mode: 'shadow' | 'auto';
+  decider: string;
+  // `allow`: the system would have decided it by itself. `escalate`: by the
+  // rules it is a person's.
+  verdict: 'allow' | 'escalate';
+  reason: string;
+  at: string;
+  policyDigest: string;
+  ruleId: string | null;
+  // What the person decided; null while they have not.
+  person: { command: DecisionCommand; actor: string; at: string } | null;
+  // For a `shadow` conclusion of `allow`: whether the person decided the same
+  // way (approve, or retry at `resume`). Null otherwise.
+  agreed: boolean | null;
+}
+
+// --- The owner's rules -----------------------------------------------------------
+
+// The caps of the ladder.
+export interface PolicyLimits {
+  // Refused writes in a row, and in one call, after which the service ends the call.
+  refusalsInARow: number;
+  refusalsPerAttempt: number;
+  // Reviews of one order, across its revisions.
+  reviewRounds: number;
+  // Calls the service retries by itself for one order, and how long it waits for them in all.
+  resumeAttempts: number;
+  resumeMaxWaitHours: number;
+  // The wait before the first retry; each later wait is twice the one before.
+  resumeFirstDelaySeconds: number;
+}
+
+// A kind of order that may start without a person: where it may write, with
+// which capabilities, and how much it may spend.
+export interface AdmissionRule {
+  id: string;
+  // Project paths; "." is the whole project. Every deliverable must lie under one.
+  writes: string[];
+  capabilities: string[];
+  maxTokens: number;
+  maxAttempts: number;
+}
+
+// The bounds of the one change to an agreement the system may make by itself:
+// more deliverables, with nothing else altered.
+export interface ChangeRules {
+  // Project paths an added deliverable may lie under.
+  widenWithin: string[];
+  // An added deliverable may also lie in a directory that already holds one
+  // (never the project root).
+  widenBeside: boolean;
+  // Widenings the system may make for one order, and change requests an order may make in all.
+  maxWidenings: number;
+  maxRequests: number;
+}
+
+// What the system may commit without a person. A day is the 24 hours before the decision.
+export interface Ceilings {
+  orderTokens: number;
+  dailyTokens: number;
+  ordersPerDay: number;
+}
+
+export interface PolicyRules {
+  gates: Record<Gate, GateMode>;
+  admission: AdmissionRule[];
+  change: ChangeRules;
+  // Null when the policy gives none; a policy with a gate in `auto` must give them.
+  ceilings: Ceilings | null;
+  limits: PolicyLimits;
+}
+
+// The policy in force: the rules as the owner accepted them. The service
+// keeps its own copy, so a later change to the file has no effect until the
+// owner accepts the new digest. `source` is `basic` for the policy that ships
+// with Vigivela, which a project without a policy file of its own can accept.
+export interface PolicySet {
+  source: 'file' | 'basic';
+  path: string;
+  digest: string;
+  rules: PolicyRules;
+  acceptedBy: string;
+  acceptedAt: string;
+}
+
+// The policy file as it is in the project now.
+export type PolicyFile =
+  | { status: 'missing' }
+  | { status: 'invalid'; digest: string | null; reason: string }
+  | { status: 'ok'; digest: string; rules: PolicyRules };
+
+// `vigivela policy`: the accepted policy, the file in the project, and the
+// basic policy of this version.
+export interface PolicyView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  path: string;
+  accepted: PolicySet | null;
+  file: PolicyFile;
+  basic: { path: string; digest: string; rules: PolicyRules };
+  // True when the accepted policy is the file in the project, or, with no
+  // file, the basic policy of this version, or when there is neither a file
+  // nor an accepted policy.
+  upToDate: boolean;
+  // False when the service runs without a wall: every gate is then a person's
+  // whatever the policy says.
+  wallInForce: boolean;
+  // How often a person decided as the service had concluded in `shadow`, by gate.
+  shadow: ShadowCount[];
+}
+
+// What the service concluded in `shadow` at one gate of a project, counted.
+export interface ShadowCount {
+  gate: Gate;
+  // Conclusions that the service would have decided by itself which a person
+  // has since decided, and how many of those the same way.
+  decided: number;
+  agreed: number;
+  // Conclusions that a person must decide, and conclusions a person has not decided yet.
+  escalated: number;
+  waiting: number;
 }
 
 export type VerifiedBy = 'tool' | 'command' | 'evaluator' | 'person' | 'none';
@@ -503,6 +642,9 @@ export type VerifiedBy = 'tool' | 'command' | 'evaluator' | 'person' | 'none';
 export interface AutonomyReport {
   blocks: BlockRecord[];
   decisions: SystemDecision[];
+  // The gate decisions a person took where a policy had the system conclude
+  // too. Absent on a report stored before policies existed.
+  referred?: ReferredDecision[];
   // Changes of candidates that were not brought into the project, by attempt.
   leftOut: { revision: number; attempt: number; changes: LeftOutChange[] }[];
   // Writes the service refused during a call, by attempt.

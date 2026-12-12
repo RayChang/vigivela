@@ -1,6 +1,7 @@
 // Human-readable output. Every command also has a --json form that prints the
 // public record unchanged; these functions only render it for people.
 import type {
+  Authorization,
   AutonomyReport,
   Baseline,
   BlockRecord,
@@ -13,6 +14,8 @@ import type {
   LeftOutChange,
   OrderList,
   OrderStatus,
+  PolicyRules,
+  PolicyView,
   ProjectSource,
   RegisteredCheck,
   ReportView,
@@ -109,7 +112,7 @@ export function orderStatus(s: OrderStatus): string {
           ...(s.proposedWorkOrder?.baseline
             ? ([['proposed', `revision ${s.proposedWorkOrder.revision} baseline: ${baselineLine(s.proposedWorkOrder.baseline)}`]] as [string, string][])
             : []),
-          ['grant', s.workOrder.authorization ? `${s.workOrder.authorization.executor}, ${s.workOrder.authorization.limits.maxAttempts} attempt(s)${s.workOrder.authorization.revokedAt ? ', revoked' : ''}` : 'none'],
+          ['grant', s.workOrder.authorization ? grantLine(s.workOrder.authorization) : 'none'],
           ...(s.workOrder.impactStudy ? ([['impact study', impactLine(s.workOrder.impactStudy)]] as [string, string][]) : []),
         ] as [string, string][])
       : []),
@@ -149,7 +152,13 @@ function autonomyLines(a: AutonomyReport): string[] {
   const stayedOut = a.leftOut.reduce((n, l) => n + l.changes.length, 0) + a.refused.reduce((n, r) => n + r.writes.length, 0);
   lines.push(`  autonomy:       ${a.blocks.length} block(s), ${a.decisions.length} decision(s) by the service, ${stayedOut} change(s) kept out of the project`);
   for (const b of a.blocks) lines.push(`    block ${blockLine(b)}`);
-  for (const d of a.decisions) lines.push(`    decision ${d.gate}: ${d.verdict} by ${d.decider} at ${d.at}`);
+  for (const d of a.decisions) {
+    lines.push(`    decision ${d.gate}: ${d.verdict} by ${d.decider}${d.ruleId ? ` ${d.ruleId}` : ''} at ${d.at}${d.policyDigest ? ` (policy ${d.policyDigest})` : ''}`);
+  }
+  for (const r of a.referred ?? []) {
+    const person = r.person ? `a person chose ${r.person.command}${r.agreed === null ? '' : r.agreed ? ' (the same)' : ' (not the same)'}` : 'not decided yet';
+    lines.push(`    ${r.mode} ${r.gate}: the rules said ${r.verdict === 'allow' ? 'the service may decide' : 'a person decides'} (${r.reason}); ${person}`);
+  }
   for (const r of a.refused) lines.push(`    refused in attempt ${r.attempt}: ${r.writes.map((w) => w.path).join(', ')}`);
   if (a.verification.length > 0) lines.push(`    verified by:  ${a.verification.map((v) => `${v.criterionId} ${v.by}`).join(', ')}`);
   return lines;
@@ -195,6 +204,83 @@ export function checksView(v: ChecksView): string {
     if (v.file.checks.length === 0) lines.push('  (no checks)');
     for (const check of v.file.checks) lines.push(...checkLines(check));
     lines.push(`To accept it: vigivela checks accept --digest ${v.file.digest}`);
+  }
+  return lines.join('\n');
+}
+
+// A grant by a rule of the owner's policy names the rule and the policy; one a person gave does not.
+function grantLine(a: Authorization): string {
+  const by = a.policy === 'standing_policy' ? `, by rule ${a.ruleId ?? '(none)'} of policy ${a.policyDigest ?? '(unknown)'}, without approval` : '';
+  return `${a.executor}, ${a.limits.maxAttempts} attempt(s)${by}${a.revokedAt ? ', revoked' : ''}`;
+}
+
+// The rules of a policy, one line per part. "." in a path list is the whole project.
+function policyLines(rules: PolicyRules): string[] {
+  const where = (paths: readonly string[]): string => paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ');
+  const lines = [`  gates:     ${Object.entries(rules.gates).map(([gate, mode]) => `${gate} ${mode}`).join(', ')}`];
+  if (rules.admission.length === 0) lines.push('  admission: no rule (no order starts without a person)');
+  for (const rule of rules.admission) {
+    lines.push(
+      `  admission: ${rule.id}: writes in ${where(rule.writes)}; capabilities ${rule.capabilities.join(', ') || 'none'}; up to ${rule.maxTokens} tokens and ${rule.maxAttempts} attempt(s)`,
+    );
+  }
+  const c = rules.change;
+  const room = [...(c.widenWithin.length > 0 ? [`within ${where(c.widenWithin)}`] : []), ...(c.widenBeside ? ['beside what the order already delivers'] : [])];
+  lines.push(
+    room.length > 0 && c.maxWidenings > 0
+      ? `  change:    an order may gain deliverables ${room.join(', or ')}; at most ${c.maxWidenings} change(s) by the service and ${c.maxRequests} request(s) an order`
+      : '  change:    none (every change to an agreement is a person\'s)',
+  );
+  lines.push(
+    rules.ceilings
+      ? `  ceilings:  ${rules.ceilings.orderTokens} tokens an order; ${rules.ceilings.dailyTokens} tokens and ${rules.ceilings.ordersPerDay} order(s) started in 24 hours`
+      : '  ceilings:  none',
+  );
+  const l = rules.limits;
+  lines.push(
+    `  limits:    refused writes ${l.refusalsInARow} in a row or ${l.refusalsPerAttempt} a call; ${l.reviewRounds} review(s) an order; ${l.resumeAttempts} retry(ies) within ${l.resumeMaxWaitHours} h, the first after ${l.resumeFirstDelaySeconds} s`,
+  );
+  return lines;
+}
+
+export function policyView(v: PolicyView): string {
+  const lines = [`Policy of project ${v.projectId} (${v.path})`];
+  if (v.accepted) {
+    lines.push(`Accepted ${v.accepted.digest} by ${v.accepted.acceptedBy} at ${v.accepted.acceptedAt} (${v.accepted.source === 'basic' ? 'the basic policy of Vigivela' : 'the policy file'}):`);
+    lines.push(...policyLines(v.accepted.rules));
+    if (!v.wallInForce) lines.push('No wall is in force, so every gate is a person\'s whatever the policy says.');
+  } else {
+    lines.push('No policy is accepted: every gate is a person\'s.');
+  }
+  for (const s of v.shadow) {
+    lines.push(
+      `In shadow at ${s.gate}: a person decided ${s.decided} time(s) what the service would have decided by itself, ${s.agreed} of them the same way; ${s.escalated} more the rules gave to a person${s.waiting > 0 ? `; ${s.waiting} not decided yet` : ''}.`,
+    );
+  }
+  const basicOffer = (): void => {
+    lines.push(...policyLines(v.basic.rules));
+    lines.push(`To accept it: vigivela policy accept --basic --digest ${v.basic.digest}`);
+  };
+  if (v.file.status === 'missing') {
+    if (!v.accepted) {
+      lines.push(`There is no ${v.path} in the project. A project without one can accept the basic policy of Vigivela (${v.basic.digest}):`);
+      basicOffer();
+    } else if (v.accepted.source === 'file') {
+      lines.push('The file is missing from the project now; the accepted policy stays in force.');
+    } else if (v.upToDate) {
+      lines.push(`The project has no ${v.path}; the basic policy stays in force until you accept a policy file.`);
+    } else {
+      lines.push(`The basic policy of this version is ${v.basic.digest}, which differs from the accepted one; the accepted one stays in force until you accept it:`);
+      basicOffer();
+    }
+  } else if (v.file.status === 'invalid') {
+    lines.push(`The file in the project is not valid and cannot be accepted: ${v.file.reason}.${v.accepted ? ' The accepted policy stays in force.' : ''}`);
+  } else if (v.upToDate) {
+    lines.push('The file in the project is the accepted one.');
+  } else {
+    lines.push(`The file in the project is ${v.file.digest}${v.accepted ? ', which differs from the accepted policy; the accepted one stays in force until you accept it' : ' and is not accepted'}:`);
+    lines.push(...policyLines(v.file.rules));
+    lines.push(`To accept it: vigivela policy accept --digest ${v.file.digest}`);
   }
   return lines.join('\n');
 }

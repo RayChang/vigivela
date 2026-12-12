@@ -43,12 +43,14 @@ test('a new database is migrated to the latest version, and reopening changes no
       'order_revisions',
       'orders',
       'project_check_sets',
+      'project_policy_sets',
       'project_sources',
       'projects',
       'questions',
       'reports',
       'reviews',
       'sqlite_sequence',
+      'system_decisions',
       'usage_records',
     ],
   );
@@ -159,6 +161,41 @@ test('a version 3 database keeps every review, result and observation when revie
     /FOREIGN KEY constraint failed/,
   );
   assert.throws(() => db.run("DELETE FROM reviews WHERE review_id = 'rev_1'"), /FOREIGN KEY constraint failed/);
+  db.close();
+});
+
+test('a version 8 database is upgraded in place: an authorization a person gave keeps its record and names no policy', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 8)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 8');
+  const at = '2026-12-12T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 4, 'running', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  const before = seed.query<Record<string, unknown>, []>('SELECT * FROM authorizations').all();
+  assert.deepEqual(before, []);
+  seed.run(
+    `INSERT INTO authorizations (authorization_id, order_id, revision, actor, policy, executor, capabilities, limits, granted_at)
+     VALUES ('auth_1', 'ord_1', 1, 'person:ray', 'explicit_approval', 'scripted', '["workspace.write"]', '{"maxTokens":null,"maxAttempts":3}', '${at}')`,
+  );
+  const kept = seed.query<Record<string, unknown>, []>('SELECT * FROM authorizations').get();
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 9);
+  assert.deepEqual(db.query<Record<string, unknown>, []>('SELECT * FROM authorizations').get(), { ...kept, policy_digest: null, rule_id: null });
+  assert.equal(db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM project_policy_sets').get()?.n, 0, 'an upgrade accepts no policy');
+  assert.equal(db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM system_decisions').get()?.n, 0);
+  // The new tables hold only what they were made for.
+  assert.throws(() => db.run("INSERT INTO project_policy_sets VALUES ('pol_1', 'prj_1', 'default', 'p', 'd', '{}', 'a', 't')"), /CHECK constraint failed/);
+  assert.throws(
+    () => db.run("INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, decided_at) VALUES ('sdc_1', 'prj_1', 'ord_1', 1, 'start', 'person', 'rule', 'allow', 'r', 'd', 't')"),
+    /CHECK constraint failed/,
+  );
   db.close();
 });
 

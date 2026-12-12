@@ -1,0 +1,191 @@
+// What the owner's rules answer at the `start` and `change` gates. Pure
+// functions over records: the engine gathers the facts and applies the answer.
+//
+// The order of every answer is the design's: first the floor (matters that
+// are a person's whatever the policy says), then the rules of the policy.
+// What neither decides is a person's too: no model is asked in this version.
+import { posix } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { AdmissionRule, WorkOrder, WorkOrderField } from '../core/contracts.ts';
+import { covers } from '../project/checks-file.ts';
+import { touchesConfig, within } from '../project/policy-file.ts';
+import type { Rules } from './ladder.ts';
+
+export interface GateVerdict {
+  // `allow`: by the rules the system may decide this by itself. `escalate`: a person decides.
+  verdict: 'allow' | 'escalate';
+  reason: string;
+  // The admission rule that covers the order, when one does.
+  ruleId: string | null;
+}
+
+const escalate = (reason: string): GateVerdict => ({ verdict: 'escalate', reason, ruleId: null });
+
+// What the service computed about a draft before the rules are asked.
+export interface DraftFacts {
+  // What a check rests on that the deliverables would change.
+  restsOn: readonly string[];
+  // Why the draft no longer fits the accepted checks.
+  problems: readonly string[];
+  // The checks file in the project is not the accepted one.
+  checksFileDiffers: boolean;
+}
+
+// What the project has spent and committed, for the ceilings.
+export interface SpendFacts {
+  // Known tokens of every call recorded for the project in the last 24 hours.
+  usedToday: number;
+  // What the other open orders the system admitted may still spend.
+  committed: number;
+  // Known tokens this order has used.
+  spent: number;
+  // Orders the system started by itself in the last 24 hours.
+  startedToday: number;
+}
+
+const list = (items: readonly string[], max = 4): string => (items.length > max ? `${items.slice(0, max).join(', ')} and ${items.length - max} more` : items.join(', '));
+
+// The floor and the state of the checks: reasons a draft is a person's that
+// no policy can remove. Null when there is none.
+function floor(draft: WorkOrder, facts: DraftFacts): string | null {
+  const config = draft.deliverables.map((d) => d.path).filter(touchesConfig);
+  if (config.length > 0) return `A deliverable (${list(config)}) is the project's .vigivela directory or lies in it.`;
+  if (facts.restsOn.length > 0) return `The order may change what a check rests on: ${list(facts.restsOn)}.`;
+  if (facts.problems.length > 0) return `The draft does not fit the accepted checks: ${list(facts.problems)}.`;
+  if (facts.checksFileDiffers) return 'The checks file in the project is not the accepted one.';
+  return null;
+}
+
+// Why an admission rule does not cover a draft; null when it does.
+function uncovered(rule: AdmissionRule, draft: WorkOrder): string | null {
+  const outside = draft.deliverables.map((d) => d.path).filter((path) => !within(rule.writes, path));
+  if (outside.length > 0) return `${list(outside)} is outside its paths`;
+  const ungranted = draft.requiredCapabilities.filter((c) => !rule.capabilities.includes(c));
+  if (ungranted.length > 0) return `it does not grant ${list(ungranted)}`;
+  const budget = draft.budget;
+  if (!budget || budget.maxTokens === null) return 'the order has no token limit';
+  if (budget.maxTokens > rule.maxTokens) return `the token limit of ${budget.maxTokens} is above its ${rule.maxTokens}`;
+  if (budget.maxAttempts > rule.maxAttempts) return `the attempt limit of ${budget.maxAttempts} is above its ${rule.maxAttempts}`;
+  return null;
+}
+
+// The admission rule that covers a draft, or why none does.
+function covering(rules: Rules, draft: WorkOrder): { rule: AdmissionRule } | { why: string } {
+  if (rules.admission.length === 0) return { why: 'The policy has no admission rule.' };
+  const misses: string[] = [];
+  for (const rule of rules.admission) {
+    const miss = uncovered(rule, draft);
+    if (miss === null) return { rule };
+    misses.push(`${rule.id}: ${miss}`);
+  }
+  return { why: `No admission rule covers the order (${list(misses, 3)}).` };
+}
+
+// Whether the system may start a drafted order by itself.
+export function admissionVerdict(rules: Rules, draft: WorkOrder, facts: DraftFacts, spend: SpendFacts): GateVerdict {
+  const person = floor(draft, facts);
+  if (person !== null) return escalate(person);
+  // An order is started by rule only when its checks can show whether the
+  // work was done: nothing left to prove, a criterion that cannot be checked
+  // and a deliverable no check reads are each for a person to weigh.
+  const baseline = draft.baseline;
+  if (!baseline) return escalate('No baseline was taken for the draft.');
+  if (baseline.alreadyPassing.length > 0 && baseline.alreadyPassing.length === baseline.criteria.length) {
+    return escalate(`Every tool criterion already passes now (${list(baseline.alreadyPassing)}), so the checks would not show whether the work was done.`);
+  }
+  const unverified = baseline.criteria.filter((c) => c.result === 'unverified').map((c) => c.criterionId);
+  if (unverified.length > 0) return escalate(`A criterion cannot be checked as written: ${list(unverified)}.`);
+  if (baseline.uncheckedDeliverables.length > 0) return escalate(`No check reads ${list(baseline.uncheckedDeliverables)}.`);
+
+  const covered = covering(rules, draft);
+  if ('why' in covered) return escalate(covered.why);
+  const limit = draft.budget?.maxTokens ?? null;
+  if (limit === null) return escalate('The order has no token limit.');
+  const ceilings = rules.ceilings;
+  if (ceilings) {
+    if (limit > ceilings.orderTokens) return escalate(`The token limit of ${limit} is above the ceiling for one order (${ceilings.orderTokens}).`);
+    if (spend.startedToday >= ceilings.ordersPerDay) {
+      return escalate(`The system started ${spend.startedToday} order(s) in the last 24 hours; the ceiling is ${ceilings.ordersPerDay}.`);
+    }
+    const ahead = spend.usedToday + spend.committed + Math.max(0, limit - spend.spent);
+    if (ahead > ceilings.dailyTokens) {
+      return escalate(
+        `With this order the project could reach ${ahead} tokens in 24 hours (${spend.usedToday} used, ${spend.committed} left to other orders the system started); the ceiling is ${ceilings.dailyTokens}.`,
+      );
+    }
+  }
+  return {
+    verdict: 'allow',
+    ruleId: covered.rule.id,
+    reason: `Admission rule ${covered.rule.id} covers the order (${draft.deliverables.length} deliverable(s), ${limit} tokens, ${draft.budget?.maxAttempts} attempt(s))${ceilings ? ', inside the ceilings' : ''}.`,
+  };
+}
+
+// The agreement fields an autonomous change may differ in.
+const WIDENABLE: readonly WorkOrderField[] = ['deliverables', 'criteria'];
+
+// True when `path` lies beside what the order already delivers: in a directory
+// that directly holds a deliverable (never the project root), or inside a
+// deliverable that is a directory.
+function beside(path: string, delivered: readonly string[]): boolean {
+  const parent = posix.dirname(path);
+  return delivered.some((d) => covers(d, path) || (parent !== '.' && posix.dirname(d) === parent));
+}
+
+// What an order has asked for and been given so far, for the caps on changes.
+export interface ChangeFacts extends DraftFacts {
+  // Why the proposal cannot be approved as it stands (a missing field, a check nobody registered).
+  obstacles: readonly string[];
+  // Change requests the order made before this one, and changes the system made for it by itself.
+  requests: number;
+  widenings: number;
+}
+
+// Whether a change an executor proposes during work is an autonomous change:
+// the one change to an agreement the system may make by itself. It is told by
+// structure: everything agreed is still there, word for word, and what is added
+// lies inside the bounds the owner accepted. The system can add obligations
+// and room to work; it cannot take an obligation away.
+export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOrder, changed: readonly WorkOrderField[], facts: ChangeFacts): GateVerdict {
+  if (facts.obstacles.length > 0) return escalate(`The proposal cannot be approved as it stands: ${list(facts.obstacles)}.`);
+  const other = changed.filter((field) => !WIDENABLE.includes(field));
+  if (other.length > 0) return escalate(`It changes ${other.join(', ')}; the system may only add deliverables and criteria.`);
+
+  const paths = current.deliverables.map((d) => d.path);
+  const kept = current.deliverables.every((old) => proposed.deliverables.some((d) => isDeepStrictEqual(d, old)));
+  if (!kept) return escalate('It removes or alters a deliverable of the agreement.');
+  const altered = current.criteria.filter((old) => !proposed.criteria.some((c) => isDeepStrictEqual(c, old))).map((c) => c.id);
+  if (altered.length > 0) return escalate(`It removes or alters a criterion of the agreement: ${list(altered)}.`);
+  const added = proposed.deliverables.map((d) => d.path).filter((path) => !paths.includes(path));
+
+  const person = floor(proposed, facts);
+  if (person !== null) return escalate(person);
+  const change = rules.change;
+  const beyond = added.filter((path) => !within(change.widenWithin, path) && !(change.widenBeside && beside(path, paths)));
+  if (beyond.length > 0) return escalate(`${list(beyond)} is outside what the policy lets an order widen to.`);
+  if (facts.requests >= change.maxRequests) return escalate(`The order has made ${facts.requests} change request(s) before this one; the cap is ${change.maxRequests}.`);
+  if (facts.widenings >= change.maxWidenings) return escalate(`The system has changed this order's agreement ${facts.widenings} time(s) by itself; the cap is ${change.maxWidenings}.`);
+
+  // What is added must be checkable, as at admission. Work may be under way,
+  // so criteria that already pass are no objection here.
+  const baseline = proposed.baseline;
+  if (!baseline) return escalate('No baseline was taken for the proposed revision.');
+  const unverified = baseline.criteria.filter((c) => c.result === 'unverified').map((c) => c.criterionId);
+  if (unverified.length > 0) return escalate(`A criterion cannot be checked as written: ${list(unverified)}.`);
+  const unread = baseline.uncheckedDeliverables.filter((path) => added.includes(path));
+  if (unread.length > 0) return escalate(`No check reads the added ${list(unread)}.`);
+
+  // The widened order passes the same admission as a new one. Its budget is
+  // unchanged, so it adds nothing to what the day may cost.
+  const covered = covering(rules, proposed);
+  if ('why' in covered) return escalate(covered.why);
+  const limit = proposed.budget?.maxTokens ?? null;
+  if (limit === null) return escalate('The order has no token limit.');
+  if (rules.ceilings && limit > rules.ceilings.orderTokens) return escalate(`The token limit of ${limit} is above the ceiling for one order (${rules.ceilings.orderTokens}).`);
+  const more = proposed.criteria.length - current.criteria.length;
+  return {
+    verdict: 'allow',
+    ruleId: covered.rule.id,
+    reason: `An autonomous change: it adds ${added.length > 0 ? list(added) : 'no deliverable'}${more > 0 ? ` and ${more} criterion(s)` : ''} and alters nothing agreed. Admission rule ${covered.rule.id} covers the widened order.`,
+  };
+}
