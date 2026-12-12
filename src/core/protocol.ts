@@ -30,6 +30,21 @@ export const RPC_METHODS = [
 ] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
+// Requests that only read. Every other request acts in a person's name (it
+// submits, decides, accepts or stops) and must present the control token of
+// the running service. `project.init` reads in its preview mode only.
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'order.list', 'order.status', 'order.report'];
+
+// The interfaces that hold the control token. The label is recorded on each
+// decision; it is as trustworthy as the token that comes with it.
+export const INTERFACES = ['cli', 'plugin'] as const;
+export type Interface = (typeof INTERFACES)[number];
+
+// How a client presents the token and names itself.
+export const CONTROL_HEADER = 'authorization';
+export const CONTROL_SCHEME = 'Bearer ';
+export const INTERFACE_HEADER = 'x-vigivela-interface';
+
 export function isRpcMethod(value: string): value is RpcMethod {
   return (RPC_METHODS as readonly string[]).includes(value);
 }

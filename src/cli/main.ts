@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { connect, probe, rpc, ServiceUnreachable } from '../client/client.ts';
+import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
   SCHEMA_VERSION,
   type ChecksView,
@@ -103,7 +103,7 @@ function emit(json: boolean, value: unknown, human: () => string): void {
 async function call<T>(method: RpcMethod, params: unknown): Promise<T> {
   const paths = resolvePaths();
   await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
-  return rpc<T>(paths.socketPath, method, params);
+  return rpc<T>(paths.socketPath, method, params, undefined, { via: 'cli', token: readControlToken(paths) });
 }
 
 function currentUser(): string | null {
@@ -372,7 +372,7 @@ async function cmdService(args: string[]): Promise<number> {
         emit(json, { schemaVersion: SCHEMA_VERSION, stopped: false }, () => 'No service was running.');
         return EXIT.ok;
       }
-      await rpc(paths.socketPath, 'shutdown', {});
+      await rpc(paths.socketPath, 'shutdown', {}, undefined, { via: 'cli', token: readControlToken(paths) });
       const deadline = Date.now() + 10_000;
       while ((await probe(paths)) && Date.now() < deadline) await delay(50);
       if (await probe(paths)) throw new VigivelaError('service_unavailable', 'The service did not stop within 10 s.');

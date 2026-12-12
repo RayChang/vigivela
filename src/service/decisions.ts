@@ -11,7 +11,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
-import type { DecisionMethod, DecisionParams } from '../core/protocol.ts';
+import type { DecisionMethod, DecisionParams, Interface } from '../core/protocol.ts';
 import { reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { blockOrder, remainingLimits } from '../engine/claims.ts';
@@ -20,7 +20,7 @@ import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
 import { transaction } from '../store/database.ts';
-import { answerQuestion, approveRevision, getRevision, questionReturnStep, saveDraft, supersedeRevision } from '../store/engine.ts';
+import { answerQuestion, approveRevision, getRevision, lastEventId, markEventsInterface, questionReturnStep, saveDraft, supersedeRevision } from '../store/engine.ts';
 import {
   activeAuthorization,
   endActiveClaim,
@@ -357,7 +357,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   },
 };
 
-export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams): DecisionResult {
+export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface): DecisionResult {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
   const paramsDigest = digest([method, params.orderId, params.at, params.text]);
@@ -387,7 +387,9 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
     if (row.state === 'closed') throw notPending(row, COMMAND[method]);
     const now = ctx.now();
     const actor = `person:${params.requester ?? 'unknown'}`;
+    const before = lastEventId(db, row.orderId);
     const written = DECISIONS[method](ctx, row, params, actor, now);
+    markEventsInterface(db, row.orderId, before, via);
     const response: DecisionResult = {
       schemaVersion: SCHEMA_VERSION,
       projectId: written.projectId,

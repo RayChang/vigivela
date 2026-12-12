@@ -387,6 +387,15 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE attempts ADD COLUMN import TEXT;
     `,
   },
+  {
+    // The interface a person's decision came through (cli, plugin), for each
+    // event that decision wrote. NULL for what the service or an executor
+    // caused, and for every event written before this column.
+    version: 7,
+    sql: `
+      ALTER TABLE order_events ADD COLUMN interface TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

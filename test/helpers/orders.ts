@@ -1,6 +1,7 @@
 // Helpers for the phase 2 drills: a project driven by the scripted test
 // executor through the real CLI and service.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { ChecksView, DecisionResult, OrderStatus, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
@@ -132,12 +133,34 @@ export async function decideOk(
   return result.json<DecisionResult>();
 }
 
-// Call a service method that has no CLI command (order.revoke, order.observe).
-export async function serviceRpc<T>(sb: Sandbox, method: string, params: unknown): Promise<{ status: number; body: T }> {
+// The control token of the sandbox's running service, as an interface reads it.
+export function controlToken(sb: Sandbox): string | null {
+  try {
+    return readFileSync(join(sb.stateDir, 'control-token'), 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+// Call a service method directly, as an interface does: with the control token
+// of the running service and the interface name. Used for methods that have no
+// CLI command (order.revoke, order.observe). `sender` replaces either value;
+// null leaves the header out, which is what a process without the token sends.
+export async function serviceRpc<T>(
+  sb: Sandbox,
+  method: string,
+  params: unknown,
+  sender: { token?: string | null; via?: string | null } = {},
+): Promise<{ status: number; body: T }> {
+  const token = sender.token === undefined ? controlToken(sb) : sender.token;
+  const via = sender.via === undefined ? 'cli' : sender.via;
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (token !== null) headers.authorization = `Bearer ${token}`;
+  if (via !== null) headers['x-vigivela-interface'] = via;
   const res = await fetch(`http://localhost/rpc/${method}`, {
     unix: join(sb.env.VIGIVELA_RUNTIME_DIR ?? '', 'vigivela.sock'),
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers,
     body: JSON.stringify(params),
   });
   return { status: res.status, body: (await res.json()) as T };
