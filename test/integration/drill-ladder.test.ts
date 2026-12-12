@@ -4,18 +4,17 @@
 // brief. Rules in code decide all of it; the scripted executor stands in for
 // the worker.
 //
-// The policy file is a later stage, so the rules in force (gate modes, caps)
-// come from a test-only file here. A service started without it has no rules:
-// every gate is a person's and no cap applies.
+// The rules in force (gate modes, caps) are the policy the project's owner
+// accepted. A project without an accepted policy has no rules: every gate is
+// a person's and no cap applies.
 import { Database } from 'bun:sqlite';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BlockRecord, Brief, OrderStatus, PendingDecision } from '../../src/core/contracts.ts';
-import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
-import { decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { acceptPolicy, decideOk, inState, pendingKind, policy, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -27,11 +26,16 @@ const write = (path: string, content = 'x\n'): { path: string; content: string }
 const budget = (maxAttempts: number): { maxTokens: null; maxAttempts: number } => ({ maxTokens: null, maxAttempts });
 const RETRYABLE = { respond: 'error', message: 'The model service answered 529.', retryable: true };
 
-// The environment that puts test rules in force for a service.
-async function rules(value: { gates?: Record<string, string>; limits?: Record<string, number> }): Promise<Record<string, string>> {
-  const path = join(await makeTempDir('vgv-rules-'), 'rules.json');
-  await writeFile(path, JSON.stringify(value));
-  return { VIGIVELA_TEST_POLICY: path };
+// A project whose owner accepted a policy with these gates and caps.
+type Rules = { gates?: Record<string, string>; limits?: Record<string, number> };
+const rules = (value: Rules): { policy: Rules } => ({ policy: value });
+
+// As the shared setup; `options` may carry a policy to accept beside the service's environment.
+async function setup(executorScript: unknown, files: Record<string, string> = {}, name = 'project', options: { policy?: Rules } & Record<string, unknown> = {}): Promise<Drill> {
+  const { policy, ...env } = options;
+  const d = await baseSetup(executorScript, files, name, env as Record<string, string>);
+  if (policy) await acceptPolicy(d, policy);
+  return d;
 }
 
 async function approved(d: Drill, request: string): Promise<string> {
@@ -80,7 +84,7 @@ test('strict scope, no person: an out-of-scope first attempt is told why, the se
   // Nobody decided anything after the approval that started the work.
   assert.deepEqual(personActs(r.interventions.events), ['approval']);
   assert.equal(r.interventions.corrections, 1);
-  assert.deepEqual(Object.keys(r.autonomy).sort(), ['assumptions', 'blocks', 'decisions', 'leftOut', 'refused', 'verification']);
+  assert.deepEqual(Object.keys(r.autonomy).sort(), ['assumptions', 'blocks', 'decisions', 'leftOut', 'referred', 'refused', 'verification']);
   assert.equal(r.autonomy.blocks.length, 1);
   const block = r.autonomy.blocks[0] as BlockRecord;
   assert.deepEqual(Object.keys(block).sort(), ['attempt', 'blockId', 'command', 'endedAt', 'endedBy', 'ending', 'facts', 'kind', 'openedAt', 'resumeAt', 'revision', 'rung', 'step', 'steps']);
@@ -142,7 +146,7 @@ const strayWriter = (match: string, files: string[]): Record<string, unknown> =>
 });
 
 test('with rules in force, three refused writes in a row end the call, and a person gets a brief', async () => {
-  const d = await setup(script([strayWriter('stray', ['a/1.txt', 'b/2.txt', 'c/3.txt', 'd/4.txt', 'result.txt'])]), {}, 'project', await rules({}));
+  const d = await setup(script([strayWriter('stray', ['a/1.txt', 'b/2.txt', 'c/3.txt', 'd/4.txt', 'result.txt'])]), {}, 'project', rules({}));
   const orderId = await approved(d, 'Do the stray work');
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
   assert.equal(blocked.waiting?.cause, 'out_of_scope');
@@ -204,7 +208,7 @@ test('with rules in force, three refused writes in a row end the call, and a per
 test('a write that goes through resets the count in a row; the cap on one call still ends it', async () => {
   const mixed = ['a/1.txt', 'b/2.txt', 'result.txt', 'c/3.txt', 'd/4.txt'];
   // Never three in a row: the call runs to its end and its candidate is reviewed.
-  const d = await setup(script([strayWriter('stray', mixed)]), {}, 'project', await rules({}));
+  const d = await setup(script([strayWriter('stray', mixed)]), {}, 'project', rules({}));
   const orderId = await approved(d, 'Do the stray work');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');
@@ -212,7 +216,7 @@ test('a write that goes through resets the count in a row; the cap on one call s
   assert.deepEqual(r?.autonomy?.blocks, []);
   assert.deepEqual(r?.autonomy?.refused.map((x) => x.writes.map((w) => w.path)), [['a/1.txt', 'b/2.txt', 'c/3.txt', 'd/4.txt']]);
 
-  const capped = await setup(script([strayWriter('stray', [...mixed, 'e/5.txt'])]), {}, 'capped', await rules({ limits: { refusalsPerAttempt: 4 } }));
+  const capped = await setup(script([strayWriter('stray', [...mixed, 'e/5.txt'])]), {}, 'capped', rules({ limits: { refusalsPerAttempt: 4 } }));
   const second = await approved(capped, 'Do the stray work');
   const blocked = await until(capped, second, 'the block', inState('blocked'));
   assert.equal(openBlocks(blocked)[0]?.facts.cause, 'refusals_per_attempt');
@@ -248,7 +252,7 @@ function makeDue(d: Drill, orderId: string, at: string): void {
 }
 
 test('with resume in auto, a retryable failure is retried by the service and the order closes with no person', async () => {
-  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', await rules({ gates: { resume: 'auto' }, limits: FAST }));
+  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', rules({ gates: { resume: 'auto' }, limits: FAST }));
   const orderId = await approved(d, 'Do the flaky work');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');
@@ -260,7 +264,11 @@ test('with resume in auto, a retryable failure is retried by the service and the
     r.autonomy.decisions.map((x) => [x.gate, x.mode, x.decider, x.verdict]),
     [['resume', 'auto', 'rule', 'allow']],
   );
-  assert.deepEqual(Object.keys(r.autonomy.decisions[0] ?? {}).sort(), ['at', 'decider', 'gate', 'mode', 'reason', 'verdict']);
+  assert.deepEqual(Object.keys(r.autonomy.decisions[0] ?? {}).sort(), ['at', 'decider', 'gate', 'mode', 'policyDigest', 'reason', 'ruleId', 'verdict']);
+  // The decision names the policy it was taken under; a retry is allowed by the gate's mode, not by one rule.
+  assert.equal(r.autonomy.decisions[0]?.policyDigest, (await policy(d)).accepted?.digest);
+  assert.equal(r.autonomy.decisions[0]?.ruleId, null);
+  assert.deepEqual(r.autonomy.referred, []);
   assert.deepEqual(
     r.autonomy.blocks.map((b) => [b.kind, b.facts.cause, b.rung, b.ending, b.endedBy]),
     [['unavailable', 'temporary_failure', 1, 'recovered', 'service']],
@@ -273,7 +281,7 @@ test('a retryable failure during intake is retried the same way, and the proposa
     script([{ match: 'flaky', intake: [RETRYABLE, { respond: 'proposal', proposal: proposal() }], execute: [OK] }]),
     {},
     'project',
-    await rules({ gates: { resume: 'auto' }, limits: FAST }),
+    rules({ gates: { resume: 'auto' }, limits: FAST }),
   );
   const orderId = await submit(d, 'Do the flaky work');
   // Retrying a call is the service's; approving the agreement is not.
@@ -291,7 +299,7 @@ test('retries by the service stop at their cap; a person\'s retry then grants on
     script([flaky('down', [RETRYABLE, RETRYABLE, RETRYABLE, RETRYABLE, OK])]),
     {},
     'project',
-    await rules({ gates: { resume: 'auto' }, limits: { ...FAST, resumeAttempts: 2 } }),
+    rules({ gates: { resume: 'auto' }, limits: { ...FAST, resumeAttempts: 2 } }),
   );
   const orderId = await approved(d, 'Do the work while the service is down');
   // Attempt 1 fails, the service retries twice (attempts 2 and 3), then the cap: a person.
@@ -335,7 +343,7 @@ test('retries by the service stop when the next wait would pass the time allowan
     script([flaky('down', [RETRYABLE, RETRYABLE, OK])]),
     {},
     'project',
-    await rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 0.05, resumeMaxWaitHours: 0.06 / 3600 } }),
+    rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 0.05, resumeMaxWaitHours: 0.06 / 3600 } }),
   );
   const orderId = await approved(d, 'Do the work while the service is down');
   const waiting = await until(d, orderId, 'the allowance', (s) => s.state === 'waiting_for_retry' && s.nextAction.actor === 'person');
@@ -344,7 +352,7 @@ test('retries by the service stop when the next wait would pass the time allowan
 });
 
 test('a pending retry survives a restart of the service', async () => {
-  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', await rules({ gates: { resume: 'auto' }, limits: SLOW }));
+  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', rules({ gates: { resume: 'auto' }, limits: SLOW }));
   const orderId = await approved(d, 'Do the flaky work');
   const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
   assert.equal(waiting.nextAction.actor, 'service');
@@ -369,7 +377,7 @@ test('a retry whose record is damaged does not keep the other retries from being
     script([flaky('first', [RETRYABLE, OK]), flaky('second', [RETRYABLE, OK]), flaky('third', [RETRYABLE, OK])]),
     {},
     'project',
-    await rules({ gates: { resume: 'auto' }, limits: SLOW }),
+    rules({ gates: { resume: 'auto' }, limits: SLOW }),
   );
   const first = await approved(d, 'Do the first work');
   await until(d, first, 'the wait', inState('waiting_for_retry'));
@@ -407,7 +415,7 @@ test('a retry whose record is damaged does not keep the other retries from being
 });
 
 test('a person who decides during the wait is not overtaken by the retry', async () => {
-  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', await rules({ gates: { resume: 'auto' }, limits: SLOW }));
+  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', rules({ gates: { resume: 'auto' }, limits: SLOW }));
   const orderId = await approved(d, 'Do the flaky work');
   const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
   await decideOk(d, 'fail', orderId, waiting.stateVersion, 'Not worth waiting for.');
@@ -420,7 +428,7 @@ test('a person who decides during the wait is not overtaken by the retry', async
 test('a retry that comes due after a person decided does nothing', async () => {
   // Here the timer must fire while the service runs, after the decision: a wait of three seconds,
   // many times what the decision takes.
-  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', await rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 3, resumeMaxWaitHours: 1 } }));
+  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 3, resumeMaxWaitHours: 1 } }));
   const orderId = await approved(d, 'Do the flaky work');
   const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
   const due = Date.parse(openBlocks(waiting)[0]?.resumeAt ?? '');
@@ -443,7 +451,7 @@ test('a wait longer than a timer can hold is not cut short', async () => {
     script([flaky('flaky', [RETRYABLE, OK])]),
     {},
     'project',
-    await rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 3_000_000, resumeMaxWaitHours: 10_000 } }),
+    rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 3_000_000, resumeMaxWaitHours: 10_000 } }),
   );
   const orderId = await approved(d, 'Do the flaky work');
   const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
@@ -465,7 +473,7 @@ test('a missing login and a missing installation are never retried by the servic
     ]),
     {},
     'project',
-    await rules({ gates: { resume: 'auto' }, limits: FAST }),
+    rules({ gates: { resume: 'auto' }, limits: FAST }),
   );
   for (const [request, cause, why] of [
     ['Do the login work', 'login', /A login is a person's to give\. A person decides\./],
@@ -488,7 +496,7 @@ test('a missing login and a missing installation are never retried by the servic
 });
 
 test('without a wall the service decides nothing by itself, whatever the rules say', async () => {
-  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', { ...(await rules({ gates: { resume: 'auto' }, limits: FAST })), VIGIVELA_WALL: 'off' });
+  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', { ...rules({ gates: { resume: 'auto' }, limits: FAST }), VIGIVELA_WALL: 'off' });
   const orderId = await approved(d, 'Do the flaky work');
   const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
   assert.equal(waiting.nextAction.actor, 'person');
@@ -499,19 +507,25 @@ test('without a wall the service decides nothing by itself, whatever the rules s
   assert.equal(count(eventKinds(d, orderId), 'resumed'), 0);
 });
 
-test('a retry that was pending is withdrawn when the service comes back without a wall, or without the rules', async () => {
-  const env = await rules({ gates: { resume: 'auto' }, limits: SLOW });
+test('a retry that was pending is withdrawn when the service comes back without a wall, or when the owner takes the gate back', async () => {
   for (const [name, change, why] of [
-    ['no-wall', (d: Drill) => void (d.sb.env.VIGIVELA_WALL = 'off'), /No wall is in force, so the service decides nothing by itself\. A person decides\./],
-    ['no-rules', (d: Drill) => void delete d.sb.env.VIGIVELA_TEST_POLICY, /No rules are in force that let the service retry by itself\. A person decides\./],
+    [
+      'no-wall',
+      async (d: Drill) => {
+        await d.service.stop();
+        d.sb.env.VIGIVELA_WALL = 'off';
+        d.service = await startService(d.sb);
+      },
+      /No wall is in force, so the service decides nothing by itself\. A person decides\./,
+    ],
+    // A policy that leaves retrying to a person, accepted while a retry is pending: no restart is needed.
+    ['gate-taken-back', async (d: Drill) => void (await acceptPolicy(d, { limits: SLOW })), /The rules leave retrying to a person\. A person decides\./],
   ] as const) {
-    const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, name, env);
+    const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, name, rules({ gates: { resume: 'auto' }, limits: SLOW }));
     const orderId = await approved(d, 'Do the flaky work');
     const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
     assert.equal(waiting.nextAction.actor, 'service');
-    await d.service.stop();
-    change(d);
-    d.service = await startService(d.sb);
+    await change(d);
 
     // What let the service retry is gone: the retry it had promised is a person's again.
     const handed = await until(d, orderId, 'the hand-over', (s) => s.nextAction.actor === 'person');
@@ -554,7 +568,7 @@ test('the cap on reviews stops the work loop; a person\'s retry grants one round
     ]),
     {},
     'project',
-    await rules({ limits: { reviewRounds: 2 } }),
+    rules({ limits: { reviewRounds: 2 } }),
   );
   const orderId = await approved(d, 'Go through the rounds');
   const first = await until(d, orderId, 'the cap', inState('blocked'));
@@ -607,7 +621,7 @@ test('two reviews in a row with the same failures stop the work loop, and the bl
     ]),
     {},
     'project',
-    await rules({}),
+    rules({}),
   );
   const orderId = await approved(d, 'Write the summary');
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
@@ -656,7 +670,7 @@ test('a question waits for a person whatever its category says; an unknown categ
     ]),
     {},
     'project',
-    await rules({ gates: { clarify: 'auto' } }),
+    rules({}),
   );
   for (const [request, category, detail, what] of [
     ['An unknown category', null, /it gave the category "whatever_suits_me", which is not a known one/, /A question of this kind is a person's to answer\./],
@@ -808,26 +822,6 @@ test('a report stored before blocks were recorded reads autonomy: null', async (
   assert.equal(view.report?.autonomy, null);
   assert.equal(view.report?.outcome, 'succeeded');
   assert.doesNotMatch((await runCli(d.sb, d.project, ['report', orderId])).stdout, /autonomy:/);
-});
-
-test('test rules are refused when they name something unknown, and ignored without the test executor', async () => {
-  const d = await setup(script([]));
-  await d.service.stop();
-  for (const [value, message] of [
-    [{ gates: { restart: 'auto' } }, /unknown gate "restart"/],
-    [{ gates: { resume: 'always' } }, /gates\.resume must be one of person, shadow, auto/],
-    [{ limits: { reviewRound: 2 } }, /unknown limit "reviewRound"/],
-    [{ limits: { reviewRounds: 0 } }, /limits\.reviewRounds must be a number above 0/],
-    [{ limits: { reviewRounds: 1.5 } }, /limits\.reviewRounds must be a whole number/],
-    [{ gate: {} }, /unknown field "gate"/],
-  ] as const) {
-    Object.assign(d.sb.env, await rules(value as never));
-    await assert.rejects(startService(d.sb), message);
-  }
-  // Without the scripted test executor the file is not read at all: a real service has no rules from it.
-  delete d.sb.env.VIGIVELA_TEST_EXECUTOR;
-  d.service = await startService(d.sb);
-  assert.doesNotMatch(d.service.log(), /test rules in force/);
 });
 
 test('status lists the blocks of an order, open and ended', async () => {

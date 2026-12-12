@@ -1,0 +1,270 @@
+// The project's policy file: the rules by which the project owner lets the
+// service decide at a gate without asking. The file is project content, so it
+// is validated here, field by field, and nothing in it is in force until the
+// owner accepts its digest (`vigivela policy accept`).
+//
+// The file holds what this version acts on and nothing else. A field or a gate
+// mode the service would not apply is refused: a rule the owner reads in an
+// accepted policy is one the service applies.
+import { GATE_MODES, GATES, type AdmissionRule, type Ceilings, type ChangeRules, type Gate, type GateMode, type PolicyFile, type PolicyLimits, type PolicyRules } from '../core/contracts.ts';
+import { digestOf, normalizeRelativePath } from '../core/workspace.ts';
+import { covers, overlaps } from './checks-file.ts';
+import { inspectFile } from './discovery.ts';
+
+export const POLICY_FILE = '.vigivela/policy.json';
+export const POLICY_FILE_VERSION = 1;
+// The project's directory for what the owner accepts; never the system's to write.
+const CONFIG_DIR = '.vigivela';
+// Compared without regard to case or Unicode form, as the checks compare paths:
+// on a file system that ignores them, ".VIGIVELA" is that directory.
+const fold = (path: string): string => path.normalize('NFC').toLowerCase();
+// A path list entry that stands for the whole project.
+export const WHOLE_PROJECT = '.';
+const MAX_ADMISSION_RULES = 32;
+const MAX_PATHS = 64;
+const MAX_CAPABILITIES = 32;
+const MAX_CAPABILITY_CHARS = 128;
+
+// A rule ID is typed by people and recorded on every authorization it grants.
+const RULE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+// The gates a rule in code can decide in this version. The others need a role
+// that is not built (an evaluator, a resolver), so they accept `person` only:
+// a later version must not start deciding under a policy that was accepted
+// when the word did nothing.
+export const RULE_GATES: readonly Gate[] = ['start', 'change', 'resume'];
+
+export const DEFAULT_LIMITS: PolicyLimits = {
+  refusalsInARow: 3,
+  refusalsPerAttempt: 20,
+  reviewRounds: 3,
+  resumeAttempts: 6,
+  resumeMaxWaitHours: 24,
+  resumeFirstDelaySeconds: 30,
+};
+
+export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 };
+
+export class PolicyFileError extends Error {}
+
+function bad(message: string): never {
+  throw new PolicyFileError(message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// A typo in a field name must not pass silently: an unknown field is an error.
+function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], where: string): void {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  if (unknown.length > 0) bad(`${where} has unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((k) => `"${k}"`).join(', ')}`);
+}
+
+function whole(value: unknown, where: string, min: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) bad(`${where} must be a whole number of at least ${min}`);
+  return value;
+}
+
+// Project paths the system may act in: a file, a directory with everything
+// under it, or "." for the whole project. Never the project's `.vigivela`.
+function paths(value: unknown, where: string): string[] {
+  if (!Array.isArray(value) || value.length > MAX_PATHS) bad(`${where} must be a list of at most ${MAX_PATHS} project-relative paths`);
+  const out: string[] = [];
+  for (const [i, item] of value.entries()) {
+    let path: string | null = null;
+    if (typeof item === 'string') {
+      // A directory may be written with a final slash. The normalizer refuses an absolute path and one that leaves the project.
+      const trimmed = item.replace(/\/+$/, '');
+      path = trimmed === WHOLE_PROJECT ? WHOLE_PROJECT : normalizeRelativePath(trimmed);
+    }
+    if (path === null) bad(`${where}[${i}] must be a project-relative path (a file, a directory with everything under it, or "." for the whole project)`);
+    if (path !== WHOLE_PROJECT && covers(CONFIG_DIR, fold(path))) bad(`${where}[${i}] lies in ${CONFIG_DIR}, which holds what the owner accepts and is never the system's to write`);
+    if (!out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+function parseGates(value: unknown): Record<Gate, GateMode> {
+  const gates = Object.fromEntries(GATES.map((g) => [g, 'person'])) as Record<Gate, GateMode>;
+  if (value === undefined) return gates;
+  if (!isRecord(value)) bad('"gates" must be an object');
+  for (const [name, given] of Object.entries(value)) {
+    const gate = GATES.find((g) => g === name);
+    if (!gate) bad(`gates has the unknown gate "${name}"; the gates are ${GATES.join(', ')}`);
+    const mode = GATE_MODES.find((m) => m === given);
+    if (!mode) bad(`gates.${gate} must be one of ${GATE_MODES.join(', ')}`);
+    if (mode !== 'person' && !RULE_GATES.includes(gate)) {
+      bad(`gates.${gate} must be "person": this version of Vigivela cannot decide that gate, so "${mode}" would be a rule it does not apply`);
+    }
+    gates[gate] = mode;
+  }
+  return gates;
+}
+
+const ADMISSION_KEYS = ['id', 'writes', 'capabilities', 'maxTokens', 'maxAttempts'] as const;
+
+function parseAdmission(value: unknown): AdmissionRule[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ADMISSION_RULES) bad(`"admission" must be a list of at most ${MAX_ADMISSION_RULES} rules`);
+  const rules: AdmissionRule[] = [];
+  for (const [i, item] of value.entries()) {
+    const where = `admission[${i}]`;
+    if (!isRecord(item)) bad(`${where} must be an object`);
+    onlyKeys(item, ADMISSION_KEYS, where);
+    const id = item.id;
+    if (typeof id !== 'string' || !RULE_ID.test(id)) bad(`${where}.id must be 1-64 characters from a-z, 0-9, ".", "_" and "-", starting with a letter or digit`);
+    if (rules.some((r) => r.id === id)) bad(`the admission rule ID "${id}" is used twice`);
+    const writes = paths(item.writes, `${where}.writes`);
+    if (writes.length === 0) bad(`${where}.writes must name at least one path`);
+    const capabilities = item.capabilities ?? [];
+    if (
+      !Array.isArray(capabilities) ||
+      capabilities.length > MAX_CAPABILITIES ||
+      !capabilities.every((c): c is string => typeof c === 'string' && c.trim() !== '' && c.length <= MAX_CAPABILITY_CHARS)
+    ) {
+      bad(`${where}.capabilities must be a list of at most ${MAX_CAPABILITIES} capability names`);
+    }
+    rules.push({
+      id,
+      writes,
+      capabilities: [...new Set(capabilities)],
+      maxTokens: whole(item.maxTokens, `${where}.maxTokens`, 1),
+      maxAttempts: whole(item.maxAttempts, `${where}.maxAttempts`, 1),
+    });
+  }
+  return rules;
+}
+
+const CHANGE_KEYS = ['widenWithin', 'widenBeside', 'maxWidenings', 'maxRequests'] as const;
+
+function parseChange(value: unknown): ChangeRules {
+  if (value === undefined) return { ...NO_CHANGE };
+  if (!isRecord(value)) bad('"change" must be an object');
+  onlyKeys(value, CHANGE_KEYS, 'change');
+  const widenBeside = value.widenBeside ?? false;
+  if (typeof widenBeside !== 'boolean') bad('change.widenBeside must be true or false');
+  const maxWidenings = value.maxWidenings === undefined ? 0 : whole(value.maxWidenings, 'change.maxWidenings', 0);
+  return {
+    widenWithin: value.widenWithin === undefined ? [] : paths(value.widenWithin, 'change.widenWithin'),
+    widenBeside,
+    maxWidenings,
+    // With no cap of its own, an order may ask as often as the system may widen.
+    maxRequests: value.maxRequests === undefined ? maxWidenings : whole(value.maxRequests, 'change.maxRequests', 0),
+  };
+}
+
+const CEILING_KEYS = ['orderTokens', 'dailyTokens', 'ordersPerDay'] as const;
+
+function parseCeilings(value: unknown): Ceilings | null {
+  if (value === undefined) return null;
+  if (!isRecord(value)) bad('"ceilings" must be an object');
+  onlyKeys(value, CEILING_KEYS, 'ceilings');
+  return {
+    orderTokens: whole(value.orderTokens, 'ceilings.orderTokens', 1),
+    dailyTokens: whole(value.dailyTokens, 'ceilings.dailyTokens', 1),
+    ordersPerDay: whole(value.ordersPerDay, 'ceilings.ordersPerDay', 1),
+  };
+}
+
+function parseLimits(value: unknown): PolicyLimits {
+  const limits: PolicyLimits = { ...DEFAULT_LIMITS };
+  if (value === undefined) return limits;
+  if (!isRecord(value)) bad('"limits" must be an object');
+  const counts: (keyof PolicyLimits)[] = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts'];
+  for (const [name, given] of Object.entries(value)) {
+    const key = (Object.keys(DEFAULT_LIMITS) as (keyof PolicyLimits)[]).find((k) => k === name);
+    if (!key) bad(`limits has the unknown limit "${name}"`);
+    if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0) bad(`limits.${name} must be a number above 0`);
+    if (counts.includes(key) && !Number.isInteger(given)) bad(`limits.${name} must be a whole number`);
+    limits[key] = given;
+  }
+  return limits;
+}
+
+// The rules a parsed policy file states. Throws PolicyFileError with the first problem.
+export function parsePolicyValue(parsed: unknown): PolicyRules {
+  if (!isRecord(parsed)) bad('it must be a JSON object');
+  onlyKeys(parsed, ['schemaVersion', 'gates', 'admission', 'change', 'ceilings', 'limits'], 'the file');
+  if (parsed.schemaVersion !== POLICY_FILE_VERSION) bad(`"schemaVersion" must be ${POLICY_FILE_VERSION}`);
+  const rules: PolicyRules = {
+    gates: parseGates(parsed.gates),
+    admission: parseAdmission(parsed.admission),
+    change: parseChange(parsed.change),
+    ceilings: parseCeilings(parsed.ceilings),
+    limits: parseLimits(parsed.limits),
+  };
+  // What the system may commit without a person is bounded before it may decide anything.
+  const auto = GATES.filter((g) => rules.gates[g] === 'auto');
+  if (auto.length > 0 && rules.ceilings === null) {
+    bad(`gates.${auto[0]} is "auto", so "ceilings" must give orderTokens, dailyTokens and ordersPerDay: the system decides nothing by itself without a ceiling`);
+  }
+  return rules;
+}
+
+// Parse the text of a policy file. Throws PolicyFileError with the first problem.
+export function parsePolicy(content: string): PolicyRules {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch (error) {
+    bad(`it is not valid JSON (${(error as Error).message})`);
+  }
+  return parsePolicyValue(parsed);
+}
+
+// The policy file as it is in the project now.
+export function readPolicyFile(root: string): PolicyFile {
+  const inspection = inspectFile(root, POLICY_FILE);
+  if (inspection.status === 'missing') return { status: 'missing' };
+  if (inspection.status === 'skipped') return { status: 'invalid', digest: null, reason: `${POLICY_FILE}: ${inspection.reason}` };
+  try {
+    return { status: 'ok', digest: inspection.digest, rules: parsePolicy(inspection.content) };
+  } catch (error) {
+    if (!(error instanceof PolicyFileError)) throw error;
+    return { status: 'invalid', digest: inspection.digest, reason: `${POLICY_FILE}: ${error.message}` };
+  }
+}
+
+// True when `path` lies inside an entry of a policy's path list.
+export function within(list: readonly string[], path: string): boolean {
+  return list.some((entry) => entry === WHOLE_PROJECT || covers(entry, path));
+}
+
+// True when `path` is the project's `.vigivela` directory, lies in it or holds it.
+export function touchesConfig(path: string): boolean {
+  return overlaps(CONFIG_DIR, fold(path));
+}
+
+// --- The basic policy --------------------------------------------------------------
+
+// The policy that ships with Vigivela, for a project that has no policy file
+// of its own (decided by the user, U11). It is accepted once by the owner like
+// any policy, by its digest, and never comes into force by itself: a new
+// version of Vigivela with a different basic policy changes nothing for a
+// project until its owner accepts that one too.
+//
+// It holds what this version can decide. Starting an order is concluded beside
+// the person and only recorded (`shadow`), so the owner can see how often the
+// rule and they agree before handing it over. A widening and a retry are the
+// system's. No folder is named: a built-in policy cannot know a project's
+// folders, so an order may only widen beside what it already delivers.
+const BASIC_POLICY_TEXT = `{
+  "schemaVersion": 1,
+  "gates": { "start": "shadow", "change": "auto", "resume": "auto" },
+  "admission": [
+    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxTokens": 400000, "maxAttempts": 4 }
+  ],
+  "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6 },
+  "ceilings": { "orderTokens": 600000, "dailyTokens": 3000000, "ordersPerDay": 20 }
+}
+`;
+
+export const BASIC_POLICY_PATH = 'vigivela:basic-policy';
+
+export const BASIC_POLICY: { path: string; digest: string; text: string; rules: PolicyRules } = {
+  path: BASIC_POLICY_PATH,
+  digest: digestOf(BASIC_POLICY_TEXT),
+  text: BASIC_POLICY_TEXT,
+  rules: parsePolicy(BASIC_POLICY_TEXT),
+};

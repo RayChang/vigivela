@@ -25,6 +25,7 @@ import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
+import { listSystemDecisions } from '../store/policy.ts';
 
 // Event kinds that are interventions, and how they count.
 function interventionKind(event: OrderEvent): InterventionKind | null {
@@ -101,12 +102,43 @@ function latestArtifacts(db: Database, orderId: string, revision: number): Artif
 // what the verdict on each criterion rests on.
 function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, finalReview: Review | null, events: readonly OrderEvent[]): AutonomyReport {
   const attempts = listOrderAttempts(db, row.orderId, 'execute');
+  const concluded = listSystemDecisions(db, row.orderId);
   return {
     blocks: listBlocks(db, row.orderId).map(blockRecord),
-    // The one gate the service decides in code so far: retrying a call by itself.
-    decisions: events
-      .filter((e) => e.kind === 'resumed')
-      .map((e) => ({ gate: 'resume' as const, mode: 'auto' as const, decider: 'rule', verdict: 'allow' as const, reason: e.reason ?? '', at: e.createdAt })),
+    // What the service decided by itself: a call it retried (from the event
+    // log), and an order it started or an agreement it changed by a rule.
+    decisions: [
+      ...events
+        .filter((e) => e.kind === 'resumed')
+        .map((e) => ({
+          gate: 'resume' as const,
+          mode: 'auto' as const,
+          decider: 'rule',
+          verdict: 'allow' as const,
+          reason: e.reason ?? '',
+          at: e.createdAt,
+          policyDigest: (e.payload as { policyDigest?: string | null } | null)?.policyDigest ?? null,
+          ruleId: null,
+        })),
+      ...concluded
+        .filter((d) => d.mode === 'auto' && d.verdict === 'allow')
+        .map((d) => ({ gate: d.gate, mode: 'auto' as const, decider: d.decider, verdict: 'allow' as const, reason: d.reason, at: d.decidedAt, policyDigest: d.policyDigest, ruleId: d.ruleId })),
+    ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
+    // What the service concluded at a gate a person decided.
+    referred: concluded
+      .filter((d) => !(d.mode === 'auto' && d.verdict === 'allow'))
+      .map((d) => ({
+        gate: d.gate,
+        mode: d.mode,
+        decider: d.decider,
+        verdict: d.verdict,
+        reason: d.reason,
+        at: d.decidedAt,
+        policyDigest: d.policyDigest,
+        ruleId: d.ruleId,
+        person: d.personCommand && d.personActor && d.personAt ? { command: d.personCommand, actor: d.personActor, at: d.personAt } : null,
+        agreed: d.agreed,
+      })),
     leftOut: attempts.filter((a) => (a.import?.leftOut.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, changes: a.import?.leftOut ?? [] })),
     refused: attempts.filter((a) => (a.refusals?.writes.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, writes: a.refusals?.writes ?? [] })),
     assumptions: [],

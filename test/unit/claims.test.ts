@@ -54,6 +54,8 @@ function grant(id: string): Authorization {
     revision: 1,
     actor: 'person:test',
     policy: 'explicit_approval',
+    policyDigest: null,
+    ruleId: null,
     executor: 'scripted',
     grantedCapabilities: ['workspace.write'],
     limits: { maxTokens: null, maxAttempts: 2 },

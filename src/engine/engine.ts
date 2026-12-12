@@ -11,12 +11,14 @@ import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
   ArtifactRef,
+  Authorization,
   BlockPath,
   CommandRun,
   ContextVersion,
   Criterion,
   CriterionReview,
   DecisionCommand,
+  Gate,
   LeftOutChange,
   OrderState,
   RefusedWrite,
@@ -54,12 +56,15 @@ import {
   listOpenProcessAttempts,
   listOrderAttempts,
   listQuestions,
+  approveRevision,
+  supersedeRevision,
   markAttemptApplied,
   markAttemptProcessEnded,
   recordAttemptImport,
   recordAttemptProcess,
   recordAttemptRefusals,
   recordUsage,
+  listUsage,
   saveDraft,
   type AttemptRefusals,
   type AttemptRow,
@@ -69,6 +74,7 @@ import { getBlock, listBlocks, listPendingResumes, setBlockResume, type BlockRow
 import {
   activeAuthorization,
   activeClaim,
+  insertAuthorization,
   endActiveClaim,
   getClaim,
   getIntent,
@@ -83,18 +89,21 @@ import {
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listOpenCheckRuns } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
+import { countAllowed, insertSystemDecision, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { getProjectById, getSources } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
-import { gateMode, mayResume, NO_RULES, resumePlan, reviewStop, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { gateMode, mayResume, NO_RULES, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { admissionVerdict, changeVerdict, type DraftFacts, type GateVerdict, type SpendFacts } from './policy.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import type { Wall, WallView } from './wall.ts';
-import { checkWarnings, resolveCriteria, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
+import { checkWarnings, draftProblems, resolveCriteria, restedOn, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
+import { summarizeUsage } from './usage.ts';
 import { loadOrder, transition } from './transitions.ts';
 
 export { SERVICE_ACTOR };
@@ -300,7 +309,7 @@ export class Engine {
 
   // Whether a wall confines what the service starts. Without one the service
   // decides nothing by itself (every gate is a person's).
-  private wallInForce(): boolean {
+  wallInForce(): boolean {
     return this.wall.containment.mode !== 'off' && this.wall.containment.mode !== 'unavailable';
   }
 
@@ -615,7 +624,34 @@ export class Engine {
             );
             break;
           }
-          transition(
+          // The `start` gate. Where the owner's rules give it to the system, an
+          // admission rule decides; where they have the system conclude beside
+          // the person, the conclusion is recorded and the person decides as before.
+          const checksFile = readChecksFile(this.requireProject(row.projectId).root);
+          const gate = this.gate(row.projectId, 'start');
+          const verdict = gate ? admissionVerdict(gate.rules, workOrder, this.draftFacts(row, workOrder), this.spendFacts(row, now)) : null;
+          if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executor) {
+            const grant = this.grantByRule(row, row.revision, workOrder, verdict, gate.rules, now);
+            transition(
+              this.db,
+              {
+                orderId: row.orderId,
+                expectedVersion: row.stateVersion,
+                from: ['draft'],
+                to: 'queued',
+                kind: 'admitted',
+                actor: SERVICE_ACTOR,
+                reason: verdict.reason,
+                payload: { revision: row.revision, authorizationId: grant.authorizationId, executor: grant.executor, limits: grant.limits, policyDigest: gate.rules.digest, ruleId: verdict.ruleId },
+                step: 'execute',
+              },
+              now,
+            );
+            this.conclude(row, row.revision, 'start', 'auto', verdict, gate.rules, null, now);
+            this.log(`order ${row.orderId}: revision ${row.revision} starts without approval (${verdict.reason})`);
+            break;
+          }
+          const proposedAt = transition(
             this.db,
             {
               orderId: row.orderId,
@@ -629,15 +665,19 @@ export class Engine {
                 cause: 'approval_pending',
                 detail: [
                   `Revision ${row.revision} is complete and needs approval before work starts.`,
+                  // Said only where the system would have decided: in `shadow` its
+                  // conclusion is kept from the person until they have decided.
+                  ...(gate?.mode === 'auto' && verdict ? [`The rules did not start it by themselves: ${verdict.reason}`] : []),
                   ...resolved.notes,
                   ...baselineWarnings(workOrder.baseline),
-                  ...checkWarnings(workOrder, accepted, readChecksFile(this.requireProject(row.projectId).root)),
+                  ...checkWarnings(workOrder, accepted, checksFile),
                 ].join(' '),
               },
               step: 'execute',
             },
             now,
           );
+          if (gate && verdict) this.conclude(row, row.revision, 'start', gate.mode, verdict, gate.rules, proposedAt.stateVersion, now);
           break;
         }
         case 'unavailable':
@@ -1373,7 +1413,58 @@ export class Engine {
     const obstacles = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...problems];
     const commands: DecisionCommand[] = obstacles.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
     const unapprovable = obstacles.length > 0 ? ` It cannot be approved as proposed: ${obstacles.join('; ')}.` : '';
-    transition(
+    // The `change` gate. The one change the system may make by itself is told
+    // by structure (see changeVerdict); every other change is a person's.
+    const gate = this.gate(row.projectId, 'change');
+    const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    const verdict =
+      gate && current
+        ? changeVerdict(gate.rules, current, draft, changed, {
+            ...this.draftFacts(row, draft),
+            obstacles,
+            requests: listEvents(this.db, row.orderId).filter((e) => e.kind === 'change_proposed' || e.kind === 'change_admitted').length,
+            widenings: countAllowed(this.db, row.orderId, 'change'),
+          })
+        : null;
+    if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executor) {
+      // As an approved change: the proposed draft becomes the agreement in
+      // force on its own grant, and the revision it replaces is kept, superseded.
+      const grant = this.grantByRule(row, next, draft, verdict, gate.rules, now);
+      supersedeRevision(this.db, row.orderId, row.revision);
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['running'],
+          to: 'queued',
+          kind: 'change_admitted',
+          actor: SERVICE_ACTOR,
+          reason: `${reason} ${verdict.reason}`,
+          payload: {
+            attemptId: attempt.attemptId,
+            revision: next,
+            supersedes: row.revision,
+            changed,
+            authorizationId: grant.authorizationId,
+            executor: grant.executor,
+            limits: grant.limits,
+            policyDigest: gate.rules.digest,
+            ruleId: verdict.ruleId,
+          },
+          revision: next,
+          step: 'execute',
+        },
+        now,
+      );
+      this.conclude(row, next, 'change', 'auto', verdict, gate.rules, null, now);
+      this.log(`order ${row.orderId}: attempt ${attempt.number} proposed revision ${next} (${changed.join(', ')}), which the rules allow: ${verdict.reason}`);
+      // The work goes on under the new revision, which has a workflow of its
+      // own: this run ends at the change, and the runner goes round once more.
+      this.kick(row.orderId);
+      return;
+    }
+    const proposedAt = transition(
       this.db,
       {
         orderId: row.orderId,
@@ -1389,6 +1480,7 @@ export class Engine {
           cause: 'change_pending',
           detail: [
             `The executor proposes revision ${next}, changing ${changed.join(', ')}: ${reason}${unapprovable} Revision ${row.revision} stays in force until a decision.`,
+            ...(gate?.mode === 'auto' && verdict ? [`The rules did not allow it by themselves: ${verdict.reason}`] : []),
             ...notes,
             ...baselineWarnings(draft.baseline),
             ...checkWarnings(draft, latestCheckSet(this.db, row.projectId), readChecksFile(this.requireProject(row.projectId).root)),
@@ -1398,7 +1490,108 @@ export class Engine {
       },
       now,
     );
+    if (gate && verdict) this.conclude(row, next, 'change', gate.mode, verdict, gate.rules, proposedAt.stateVersion, now);
     this.log(`order ${row.orderId}: attempt ${attempt.number} proposes revision ${next} (${changed.join(', ')})`);
+  }
+
+  // --- The owner's rules at a gate -------------------------------------------------
+
+  // The rules in force for a gate of a project and the mode they put it in,
+  // or null where the gate is a person's: no accepted policy, no wall, or a
+  // policy that leaves it to a person.
+  private gate(projectId: ProjectId, gate: Gate): { rules: Rules; mode: 'shadow' | 'auto' } | null {
+    const rules = this.rules(projectId);
+    const mode = gateMode(rules, gate, this.wallInForce());
+    return rules && mode !== 'person' ? { rules, mode } : null;
+  }
+
+  // What the service computes about a draft before the rules are asked: the
+  // matters of the floor that depend on the accepted checks.
+  private draftFacts(row: OrderRow, draft: WorkOrder): DraftFacts {
+    const accepted = latestCheckSet(this.db, row.projectId);
+    const file = readChecksFile(this.requireProject(row.projectId).root);
+    return {
+      restsOn: restedOn(draft, accepted),
+      problems: draftProblems(draft, accepted, this.reach(row.projectId, draft.deliverables)),
+      checksFileDiffers: accepted ? !(file.status === 'ok' && file.digest === accepted.digest) : file.status !== 'missing',
+    };
+  }
+
+  // What the project spent and committed in the 24 hours before `now`.
+  private spendFacts(row: OrderRow, now: string): SpendFacts {
+    const since = new Date(Date.parse(now) - 24 * 60 * 60 * 1000).toISOString();
+    return {
+      usedToday: projectTokensSince(this.db, row.projectId, since),
+      committed: standingCommitment(this.db, row.projectId, row.orderId),
+      spent: summarizeUsage(listUsage(this.db, row.orderId)).knownTokens,
+      startedToday: ordersStartedSince(this.db, row.projectId, since),
+    };
+  }
+
+  // Record what the rules concluded at a gate. `stateVersion` is the order's
+  // state version while a person decides the gate, null when nobody is asked.
+  // Call inside transaction().
+  private conclude(row: OrderRow, revision: number, gate: Gate, mode: 'shadow' | 'auto', verdict: GateVerdict, rules: Rules, stateVersion: number | null, now: string): void {
+    insertSystemDecision(this.db, {
+      decisionId: newId('sdc'),
+      projectId: row.projectId,
+      orderId: row.orderId,
+      revision,
+      gate,
+      mode,
+      decider: 'rule',
+      verdict: verdict.verdict,
+      reason: verdict.reason,
+      policyDigest: rules.digest,
+      ruleId: verdict.ruleId,
+      stateVersion,
+      decidedAt: now,
+    });
+  }
+
+  // Authorize a draft revision by a rule of the accepted policy and mark it
+  // approved (immutable from then on). The baseline of the draft was taken in
+  // the same step, so it is not taken again. Call inside transaction().
+  private grantByRule(row: OrderRow, number: number, draft: WorkOrder, verdict: GateVerdict, rules: Rules, now: string): Authorization {
+    const executor = this.executor;
+    if (!executor || !draft.budget) throw new Error(`Revision ${number} of order ${row.orderId} cannot be authorized by rule: it has no executor or no budget.`);
+    const grant: Authorization = {
+      authorizationId: newId('auth'),
+      revision: number,
+      actor: SERVICE_ACTOR,
+      policy: 'standing_policy',
+      policyDigest: rules.digest,
+      ruleId: verdict.ruleId,
+      executor: executor.name,
+      grantedCapabilities: draft.requiredCapabilities,
+      limits: draft.budget,
+      grantedAt: now,
+      revokedAt: null,
+      revokeReason: null,
+    };
+    insertAuthorization(this.db, row.orderId, grant);
+    approveRevision(this.db, row.orderId, number, now);
+    return grant;
+  }
+
+  // The owner accepted a policy. A retry the service had scheduled under the
+  // earlier rules is looked at again at once; every other decision reads the
+  // rules when it is taken. It raises no error: the acceptance is already recorded.
+  rulesChanged(projectId: string): void {
+    if (this.stopping) return;
+    try {
+      for (const block of listPendingResumes(this.db)) {
+        if (block.resumeAt === null || loadOrder(this.db, block.orderId).projectId !== projectId) continue;
+        const barred = this.resumeBarred(projectId);
+        if (barred === null) continue;
+        const timer = this.resumeTimers.get(block.blockId);
+        if (timer) clearTimeout(timer);
+        this.resumeTimers.delete(block.blockId);
+        transaction(this.db, () => this.withdrawResume(block, barred, this.now()));
+      }
+    } catch (error) {
+      this.log(`the retries the service owes could not be looked at again after a policy was accepted: ${(error as Error).message}`);
+    }
   }
 
   // --- Review ---------------------------------------------------------------------
@@ -1941,17 +2134,29 @@ export class Engine {
   ): void {
     const rules = this.rules(row.projectId);
     const barred = this.resumeBarred(row.projectId);
+    // Where the rules have the system conclude beside the person (`shadow`),
+    // what it would have done is worked out and recorded, and nothing is retried.
+    const shadow = this.gate(row.projectId, 'resume')?.mode === 'shadow';
+    let concluded: GateVerdict | null = null;
     let delayMs: number | null = null;
     let why = '';
     if (!mayResume(wait.cause)) {
       why = wait.cause === 'login' ? 'A login is a person\'s to give.' : 'Only a person can install the executor.';
-    } else if (barred !== null || !rules) {
-      why = barred ?? '';
-    } else {
+      concluded = { verdict: 'escalate', reason: why, ruleId: null };
+    } else if (rules && (barred === null || shadow)) {
       const made = this.resumesMade(row.orderId);
       const plan = resumePlan(rules.limits, made.count, made.waitedMs);
-      if ('stop' in plan) why = plan.stop;
-      else delayMs = plan.delayMs;
+      if ('stop' in plan) {
+        why = plan.stop;
+        concluded = { verdict: 'escalate', reason: plan.stop, ruleId: null };
+      } else if (barred === null) {
+        delayMs = plan.delayMs;
+      } else {
+        why = barred;
+        concluded = { verdict: 'allow', reason: `The service would have retried the call by itself after ${Math.round(plan.delayMs / 1000)} second(s).`, ruleId: null };
+      }
+    } else {
+      why = barred ?? '';
     }
     const resumeAt = delayMs === null ? null : new Date(Date.parse(now) + delayMs).toISOString();
     // The time of a pending retry is kept on the block, not in the waiting
@@ -1987,6 +2192,7 @@ export class Engine {
       now,
     );
     setBlockResume(this.db, block.blockId, resumeAt, resumeAt === null ? null : written.stateVersion);
+    if (rules && shadow && concluded) this.conclude(row, row.revision, 'resume', 'shadow', concluded, rules, written.stateVersion, now);
   }
 
   // Why the service may not retry a call by itself for the project as things
@@ -2097,7 +2303,7 @@ export class Engine {
             kind: 'resumed',
             actor: SERVICE_ACTOR,
             reason: `The service retried the call by itself. It had waited on: ${block.facts.detail}`,
-            payload: { blockId },
+            payload: { blockId, policyDigest: this.rules(row.projectId)?.digest ?? null },
             step: row.step,
           },
           now,

@@ -16,6 +16,7 @@ import {
   type InitResult,
   type OrderList,
   type OrderStatus,
+  type PolicyView,
   type SubmissionResult,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
@@ -44,6 +45,18 @@ Usage:
       terminal, leaving out --digest shows the checks and asks first. A later
       change to the file has no effect until you accept it again; "vigivela
       init" never accepts checks.
+  vigivela policy [--json]
+      Show the rules by which the service may decide without asking: the
+      policy you accepted, the project's policy file (.vigivela/policy.json)
+      as it is now, and, for a project without one, the basic policy that
+      ships with Vigivela. With no accepted policy every decision is yours.
+  vigivela policy accept [--basic] [--digest <sha256>] [--json]
+      Put the policy file in force, or with --basic, in a project that has
+      no policy file, the basic policy. --digest is the digest of what you
+      reviewed (shown by "vigivela policy"); anything else is refused (exit
+      6). In a terminal, leaving out --digest shows the rules and asks
+      first. A later change has no effect until you accept it again;
+      "vigivela init" and an upgrade never accept a policy.
   vigivela submit "<request>" [--request-id <id>] [--json]
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.
@@ -206,6 +219,43 @@ async function cmdChecks(args: string[]): Promise<number> {
   }
   const result = await call<ChecksView>('checks.accept', { cwd: process.cwd(), digest, requester: currentUser() });
   emit(json, result, () => format.checksView(result));
+  return EXIT.ok;
+}
+
+async function cmdPolicy(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, digest: { type: 'string' }, basic: { type: 'boolean' } } }),
+  );
+  const json = values.json ?? false;
+  const basic = values.basic ?? false;
+  const [sub, ...extra] = positionals;
+  if (sub === undefined) {
+    if (values.digest !== undefined || basic) throw new VigivelaError('usage', '--digest and --basic belong to "vigivela policy accept".');
+    const view = await call<PolicyView>('policy.show', { cwd: process.cwd() });
+    emit(json, view, () => format.policyView(view));
+    return EXIT.ok;
+  }
+  if (sub !== 'accept' || extra.length > 0) throw new VigivelaError('usage', 'Usage: vigivela policy [accept [--basic] [--digest <sha256>]].');
+  let digest = values.digest;
+  if (digest === undefined) {
+    if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
+      throw new VigivelaError('usage', 'Pass --digest <sha256>: the digest of the policy you reviewed (see "vigivela policy").');
+    }
+    const view = await call<PolicyView>('policy.show', { cwd: process.cwd() });
+    const offered = basic ? (view.file.status === 'missing' ? view.basic.digest : null) : view.file.status === 'ok' ? view.file.digest : null;
+    if (offered === null) {
+      process.stdout.write(`${format.policyView(view)}\n`);
+      throw new VigivelaError('usage', basic ? 'The project has a policy file, so the basic policy does not apply.' : 'There is no valid policy file to accept.');
+    }
+    const confirmed = await confirmDecision(format.policyView(view), `Let the service decide by these rules without asking you (${offered})?`);
+    if (!confirmed) {
+      process.stdout.write('Nothing was accepted.\n');
+      return EXIT.failure;
+    }
+    digest = offered;
+  }
+  const result = await call<PolicyView>('policy.accept', { cwd: process.cwd(), digest, basic, requester: currentUser() });
+  emit(json, result, () => format.policyView(result));
   return EXIT.ok;
 }
 
@@ -406,6 +456,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdInit(rest);
     case 'checks':
       return cmdChecks(rest);
+    case 'policy':
+      return cmdPolicy(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':
