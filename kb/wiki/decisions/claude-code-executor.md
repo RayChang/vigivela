@@ -41,5 +41,6 @@ Why no command tool: with the wall off a command would run as the user with ever
 
 - [[decisions/autonomous-delivery]]
 - [[decisions/sandbox-runtime-wall]]
+- [[decisions/model-api-executor]]
 - [[integrations/execution-routes]]
 - [[lessons/real-executors]]
