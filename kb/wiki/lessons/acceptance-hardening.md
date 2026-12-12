@@ -4,7 +4,7 @@ summary: Pitfalls found while comparing acceptance with an outside verification 
 category: lessons
 tags: [lessons, acceptance, testing]
 status: seedling
-sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md]
+sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, tasks/2026-12-12-autonomous-delivery-design/todo.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
@@ -84,6 +84,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** A test expected a command's standard output and standard error in the order the command wrote them. They arrive through separate pipes, so the order, and with it the digest of the output, can differ between runs.
 - **Signal.** The test failed on its first run with the two lines swapped.
 - **Tripwire.** `test/unit/command.test.ts` asserts what each stream carried, not the order between them. The stored digest is the digest of what arrived, in the order it arrived; do not compare it between runs of a command that writes to both streams.
+
+## A design changed rules of the spec without naming them
+
+- **Failure mode.** The first draft of the autonomous delivery design called its changes additive. It contradicted several sentences of the spec (design §14.1 lists them) and the reading of PRD R10 ("Increased permissions or budget and relaxed criteria require independent authorization"), and three of its contract changes were not additive: a new value of a single-literal field, a new key of a record keyed by every phase, and new counts in a summary.
+- **Signal.** An independent reader who checked the draft against the spec, the PRD and the contracts, not against the draft's own description of itself.
+- **Tripwire.** A design that changes behavior carries a table of the maintained sentences it changes, each with the proposed wording (design §14.1). Before the review, search the spec and the PRD for the rules the design touches: `waits for a person`, `stays pending`, `only`, `independent authorization`.
+
+## A control read a value written by the party it controls
+
+- **Failure mode.** In the same draft the worker set the mark "this criterion needs a person", chose the kind of block that decides who is asked, and its prose reached the arbiter inside the text of a proposed change. A policy could also switch off one item of the list that was described as impossible to switch off.
+- **Signal.** The same review, asking of every gate: who writes the value this decision reads?
+- **Tripwire.** For each input of a gate, name its writer; a value written by an executor is a claim and only routes toward a person, never away from one. The drill planned for it: a contract test that the arbiter's request has no field for text an executor wrote (design §15, stage 5).
+
+## A guard was dropped because a newer mechanism seemed to cover it
+
+- **Failure mode.** The draft removed the step of the write guard that refuses a path under a standing check the approved revision does not carry, on the ground that strict scope at import covers it. It does not: the owner can accept a new standing check after the approval, and the deliverable is then inside the scope and outside the check.
+- **Signal.** The same review, which walked the order of events (approve, then `checks accept`, then write) instead of comparing the two rules as written.
+- **Tripwire.** Before removing a guard, list the events that can happen between the decision it protects and the write, and keep a drill for each. The drill planned here: a path under a standing check accepted after the approval is left out at import (design §15, stage 1).
 
 ## See Also
 
