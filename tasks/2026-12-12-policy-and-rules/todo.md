@@ -74,7 +74,7 @@ Each is a drill in `bun run test` with the scripted executor, behind the wall, u
 
 For the user:
 
-1. **U11, what was built and what was not.** Built: a basic policy that ships with Vigivela, accepted with one command by a project that has no policy file (P11, P12). It is my reading that it must be accepted once and never comes into force by itself. Not built: general checks that Vigivela runs on any project (P13). Recommended: keep both as they are; the general checks are designed with acceptance in stage 5.
+1. **U11, what was built and what was not.** Built: a basic policy that ships with Vigivela, accepted with one command by a project that has no policy file (P11, P12). It is my reading that it must be accepted once and never comes into force by itself. Not built: general checks that Vigivela runs on any project (P13). Not designed either, although the design's U11 row said it would be designed with stage 3: finding the rules a project already has at `init`, and a draft of a policy and checks written from them. The draft needs a model, and this stage has none. Recommended: keep the basic policy as it is; design the general checks with acceptance in stage 5, and the finding and drafting with stage 4, when a real executor is connected.
 2. **A standing check counts as reading an added deliverable** (P20). Recommended: keep. The other reading (only a criterion that names the file counts) would send most widenings in a project with folder-wide checks to a person.
 3. **A change request uses an attempt** (P17). With autonomous changes an order can run out of attempts without a failed review. Recommended: keep until real executors are tried (stage 4), then decide with data.
 
@@ -84,6 +84,7 @@ Follow-ups, not started:
 5. Stopping work that is already running when `dailyTokens` is reached (P6). `src/engine/engine.ts`, where a call's usage is recorded.
 6. Raising a budget by rule (`budgetExtension`, P8): belongs to `unblock`, stage 5.
 7. General checks for a project with no rules of its own (P13): stage 5.
+11. Finding a project's existing rules at `init` and drafting a policy and checks from them (U11 in `tasks/2026-12-12-autonomous-delivery-design/design.md`). Deferred: the draft needs a model; proposed for stage 4.
 8. `src/engine/engine.ts` `runCommandChecks` reads the accepted check set once before its loop, so checks accepted while a review runs are not seen by that review. Found by the blind judge (five of its rejections of clean files). Not confirmed as a defect; needs a drill that accepts new checks during a review.
 9. `changeVerdict` (`src/engine/policy.ts`) trusts its caller for the list of changed fields. Moving `changedFields` beside it would let it compute the list itself. Deferred: it means moving code out of `src/engine/engine.ts` for no change in behaviour.
 10. `changeVerdict` compares criteria with the check's registration included (see Verification 4). Deferred: it errs towards a person, and the right comparison is the one `changedFields` makes, which item 9 would share.
@@ -128,4 +129,4 @@ Not done, and why:
 ### What changed in `docs/`
 
 - `docs/vigivela-implementation-spec.md`: a row for `vigivela policy` in the command table; `authorization` in the `WorkOrder` row (`standing_policy`, `policyDigest`, `ruleId`); `autonomy.decisions` and `autonomy.referred` in the `DeliveryReport` row; the sentence on the test-only source of rules replaced; the withdrawn retry reworded; a new part "What stage 3 built" under "Autonomous delivery".
-- `docs/vigivela-implementation-plan.md`: one paragraph after the stage table saying that stage 3 is built and what was left.
+- `docs/vigivela-implementation-plan.md`: one paragraph after the stage table saying that stage 3 is built and what was left, including the part of U11 that was to be designed with this stage and was not.
