@@ -9,6 +9,16 @@
 - Pages scanned: 22
 - Issues found: 0
 
+## [2026-12-12] capture | Lessons from the review of the autonomous delivery design
+- Three entries: a design that changed spec rules without naming them; a control that read a value written by the party it controls; a guard dropped because a newer mechanism seemed to cover it.
+- The design itself is a proposal in `tasks/2026-12-12-autonomous-delivery-design/` and is not captured as a decision.
+- Pages created/updated: [[lessons/acceptance-hardening]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 22
+- Issues found: 0
+
 ## [2026-12-12] capture | Checks that run a command, standing checks, review again
 - Source: `tasks/2026-12-12-acceptance-check-hardening/todo.md`, Part 2 (the user decided D1–D6 and asked for proposals 4 and 5).
 - Decisions captured: one candidate can be reviewed again (migration 4, `retry` on a pending judgment); the owner registers check commands in `.vigivela/checks.json` and accepts them by digest; a command runs once per review, without a shell, with a reduced environment; standing checks are attached by the deliverables; executor writes to the files a check rests on are refused.
