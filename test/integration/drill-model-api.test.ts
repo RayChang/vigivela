@@ -196,8 +196,11 @@ test('the key is a reference everywhere but in one request header, and a key, an
   };
   const echo: Scenario = {
     match: 'Echo the key',
-    // A gateway that repeats what it was sent, in the worst place: its error message.
-    intake: (seen) => ({ fail: { status: 401, type: 'authentication_error', message: `the key ${seen.headers.authorization ?? ''} is not known` } }),
+    // A gateway that repeats what it was sent, in the worst place: its error message. Once as the header had it, once bare.
+    intake: (seen) => {
+      const sent = seen.headers.authorization ?? '';
+      return { fail: { status: 401, type: 'authentication_error', message: `the key ${sent} (${sent.replace(/^Bearer /, '')}) is not known` } };
+    },
   };
   // Without a wall, a process gets every variable of the service: the weakest case.
   const d = await setupModel(scripted([COMPARE, echo]), { 'old.txt': OLD, 'new.txt': NEW }, { wall: 'off', env: fromEnv, prepare: recordingDiff });
@@ -224,7 +227,7 @@ test('the key is a reference everywhere but in one request header, and a key, an
   const refused = await submit(d, 'Echo the key');
   const waited = await until(d, refused, 'the wait', inState('waiting_for_executor'));
   assert.equal(waited.waiting?.cause, 'executor_login');
-  assert.match(waited.waiting?.detail ?? '', /The model service refused the key at secret-service:test-key: 401 the key Bearer <key> is not known/);
+  assert.match(waited.waiting?.detail ?? '', /The model service refused the key at secret-service:test-key: 401 the key Bearer <key> \(<key>\) is not known/);
 
   // Nowhere else: not in a file the service or a process wrote, not in what the service or the CLI printed.
   assert.deepEqual(filesHolding(d.sb, STORED_KEY), []);
@@ -514,6 +517,79 @@ test('a call may compare more than once: the comparisons run one after another, 
   assert.ok(row?.process_ended_at);
 });
 
+test('a comparison tool that could not compare writes nothing and the model is told why; where there is no comparison tool the order waits', async () => {
+  // A stand-in for the machine's tool: it prints something and fails as a tool that could not compare does.
+  const broken = async (sb: Sandbox): Promise<void> => {
+    const dir = join(sb.base, 'broken-diff');
+    await mkdir(dir);
+    await writeFile(join(dir, 'diff'), "#!/bin/sh\necho 'partial output'\necho 'diff: memory exhausted' >&2\nexit 2\n");
+    await chmod(join(dir, 'diff'), 0o755);
+    sb.env.PATH = `${dir}:${sb.env.PATH ?? ''}`;
+  };
+  const work: Turn[] = [
+    { calls: [{ name: 'compare_files', input: { first: 'old.txt', second: 'new.txt', output: 'out/changes.diff' } }] },
+    // Told that the comparison failed, the model writes the file itself.
+    write('out/changes.diff', 'by hand\n'),
+    done,
+  ];
+  // Without a wall, so that the stand-in tool is the one the service finds and starts.
+  const d = await setupModel(scripted([{ match: 'Compare', intake: [proposalFor('out/changes.diff')], execute: work }]), { 'old.txt': OLD, 'new.txt': NEW }, { wall: 'off', prepare: broken });
+  const orderId = await approved(d, 'Compare the two files');
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  const [, afterCompare] = d.model.requests.filter((seen) => seen.purpose === 'execute');
+  assert.deepEqual(told(afterCompare as Seen), [{ content: 'The comparison tool could not compare the two files: diff: memory exhausted', isError: true }]);
+  // What the tool printed before it failed was not written anywhere: the one write of the order is the model's own.
+  assert.equal(readFileSync(join(d.project, 'out/changes.diff'), 'utf8'), 'by hand\n');
+  assert.deepEqual(filesHolding(d.sb, 'partial output'), [join(d.sb.base, 'broken-diff', 'diff')], 'only the stand-in tool itself holds what it prints');
+
+  // The same request where the service finds no comparison tool at all: it has the store's program and what that needs, and nothing else.
+  const bare = join(d.sb.base, 'bare-path');
+  await mkdir(bare);
+  symlinkSync(Bun.which('cat', { PATH: d.sb.env.PATH ?? '' }) ?? assert.fail('this machine has cat'), join(bare, 'cat'));
+  await d.service.stop();
+  d.sb.env.PATH = `${join(d.store.dir, 'bin')}:${bare}`;
+  d.service = await startService(d.sb);
+  const before = d.model.requests.length;
+  const second = await approved(d, 'Compare the two files again');
+  const waited = await until(d, second, 'the wait', inState('waiting_for_executor'));
+  assert.equal(waited.waiting?.cause, 'executor_not_installed');
+  assert.equal(waited.waiting?.detail, 'The comparison tool "diff" is not on the PATH of the service.');
+  // Nothing was started, and the model was not asked beyond the turn that asked for the comparison.
+  assert.equal(d.model.requests.length - before, 2);
+  assert.doesNotMatch(d.service.log(), /started executor process/);
+  assert.equal(readFileSync(join(d.project, 'out/changes.diff'), 'utf8'), 'by hand\n');
+});
+
+test('a directory of the service that lies inside the project is neither listed for the model nor read for it, at intake or during the work', async () => {
+  const look: Turn = {
+    calls: [
+      { name: 'list_files', input: { path: '.' } },
+      { name: 'read_file', input: { path: 'service-state/vigivela.db' } },
+      { name: 'list_files', input: { path: 'service-state' } },
+      { name: 'read_file', input: { path: 'docs/guide.md' } },
+    ],
+  };
+  // The state directory of the service is a directory of the project.
+  const inside = async (sb: Sandbox): Promise<void> => {
+    sb.stateDir = join(sb.base, 'project', 'service-state');
+    sb.dbPath = join(sb.stateDir, 'vigivela.db');
+    sb.env.VIGIVELA_STATE_DIR = sb.stateDir;
+  };
+  const d = await setupModel(scripted([{ match: 'a file', intake: [look, proposalFor('out/a.txt')], execute: [look, write('out/a.txt'), done] }]), { 'docs/guide.md': 'The guide.\n' }, { prepare: inside });
+  assert.equal(existsSync(join(d.project, 'service-state', 'vigivela.db')), true, 'the database of the service is in the project');
+  const orderId = await approved(d, 'Write a file');
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  const afterLook = [d.model.requests.filter((seen) => seen.purpose === 'intake')[1], d.model.requests.filter((seen) => seen.purpose === 'execute')[1]];
+  for (const seen of afterLook) {
+    assert.deepEqual(told(seen as Seen), [
+      { content: 'docs/', isError: false },
+      { content: 'service-state/vigivela.db lies in a directory of the service, which an executor does not read.', isError: true },
+      { content: 'service-state lies in a directory of the service, which an executor does not read.', isError: true },
+      { content: 'The guide.\n', isError: false },
+    ]);
+  }
+});
+
 test('a request the model service does not answer with a message leaves the order waiting or failed by what the failure is, and what the earlier requests used is kept', async () => {
   let flaky = 0;
   let unreadable = 0;
@@ -543,6 +619,10 @@ test('a request the model service does not answer with a message leaves the orde
     assert.match(waited.waiting?.detail ?? '', detail, request);
     assert.equal(d.model.requests.length - before, requests, request);
     assert.deepEqual(usageRows(d, orderId).map((u) => u.total_tokens), records, request);
+    // The response the adapter gave says the same: it carries what the requests of its call used.
+    const kept = queryDb<{ response: string }>(d.sb, 'SELECT response FROM attempts WHERE order_id = ? ORDER BY rowid DESC LIMIT 1', orderId)[0];
+    const carried = (JSON.parse(kept?.response ?? '{}') as { usage?: { totalTokens: number | null }[] }).usage ?? [];
+    assert.deepEqual(carried.map((u) => u.totalTokens), records, request);
   };
   await waits('refused key', 'waiting_for_executor', 'executor_login', /^The model service refused the key at secret-service:test-key: 401 invalid x-api-key \(request_id: req_\d+, path: \/v1\/messages, type: authentication_error\)$/, 1, []);
   await waits('no permission', 'waiting_for_executor', 'executor_login', /refused the key at secret-service:test-key: 403 this key may not use the model/, 1, []);
