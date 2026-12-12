@@ -33,6 +33,7 @@
 - [[decisions/autonomous-delivery|Autonomous delivery, strict scope and the work copy]] — A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from, and every process the service starts for it runs behind a wall.
 - [[decisions/sandbox-runtime-wall|The wall with a way out (sandbox runtime)]] — A second wall engine, chosen with `VIGIVELA_WALL=srt`: it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands.
 - [[decisions/claude-code-executor|Claude Code as a project's executor]] — Chosen per project with an agreed billing source, started once per call with its own customizations off, and never behind a wall that cannot give it its hosts.
+- [[decisions/model-api-executor|The model API as a project's executor]] — The service calls the model outside the wall and carries out what it asks for through its own checks; the key is a reference read at each call, who pays includes the address called, and an authorization does not carry over to another executor.
 
 ## lessons
 
@@ -43,7 +44,7 @@
 - [[lessons/ladder-without-model|Ladder without a model lessons]] — Pitfalls found while building block records, the caps and the retry by the service, each with its signal and a tripwire.
 - [[lessons/blind-judge|Blind judge experiment lessons]] — Pitfalls found while testing a reading-only judge on known-bad cases, each with its signal and a tripwire.
 - [[lessons/policy-and-rules|Policy and rules lessons]] — Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode, each with its signal and a tripwire.
-- [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code as a project's executor and building the wall with a way out, each with its signal and a tripwire.
+- [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out, each with its signal and a tripwire.
 
 ## Sources (4)
 

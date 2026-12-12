@@ -1,6 +1,6 @@
 ---
 title: Real executor lessons
-summary: Pitfalls found while connecting Claude Code as a project's executor and building the wall with a way out (autonomous delivery stage 4, slices 1 and 2). Each entry names the signal that caught it and the tripwire against a repeat.
+summary: Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out (autonomous delivery stage 4, slices 1 to 4). Each entry names the signal that caught it and the tripwire against a repeat.
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
@@ -11,7 +11,7 @@ updated: 2026-12-13
 
 # Real executor lessons
 
-Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-12-real-executors/todo.md`. The decisions are on [[decisions/claude-code-executor]] and [[decisions/sandbox-runtime-wall]].
+Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-12-real-executors/todo.md`. The decisions are on [[decisions/claude-code-executor]], [[decisions/sandbox-runtime-wall]] and [[decisions/model-api-executor]].
 
 ## A stage was said to be separable from the wall, and it was not
 
@@ -109,9 +109,52 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** A look for bridge processes after the whole suite found two that were older than the suite.
 - **Tripwire.** After a mutation run, list the bridge processes with their start times (`ps -o pid,lstart,args`), match each to the run that started it, and end those by process id. After the unchanged suite there must be none; the verifier checks that separately.
 
+## A named pipe in the project stopped the whole service
+
+- **Failure mode.** The service reads a project file for the model. Opening a named pipe for reading waits for a writer, and the service is one process: every order of every project would have waited with it. The import of a work copy already opened without blocking; the new reader did not.
+- **Signal.** The unit test for "anything that is not a plain file is refused" never returned and was ended by an outer time limit.
+- **Tripwire.** `test/unit/projectview.test.ts` reads a named pipe and expects a refusal at once. The rule: a path opened for an executor is looked at first without following it (`lstat`), opened without following a link and without blocking, and looked at again once open.
+
+## The provider's client takes more from the environment than a key
+
+- **Failure mode.** The client was given the key and the address in code, which stops it reading a key or an address from the environment. It still read two other variables of the service: one adds headers to every request, and an `Authorization` among them replaced the key the owner chose; the other sets a log level, and at its most detailed the client wrote every request, the project's text included, to the service's output.
+- **Signal.** Reading the client's constructor while writing the drill "a key among the service's variables is not used", then an experiment against a listener on the loopback.
+- **Tripwire.** The drill "the key is a reference everywhere but in one header" (`test/integration/drill-model-api.test.ts`) starts the service with both variables set and expects the stored key at the listener and no request in the service's output. Before adopting a client of a provider, read what its constructor takes from the environment, not only what its documentation lists.
+
+## The header that carries the key was guessed
+
+- **Failure mode.** The drill expected the key in `x-api-key` and a path with a query. This version of the client sends `Authorization: Bearer` and a plain path. The drill failed on the guess, not on the product.
+- **Signal.** The first run of the drill.
+- **Tripwire.** The drill now looks for the value in every header and expects it in exactly one, whatever its name. Look at what is sent before writing what must be sent (see also "Two expectations were written before looking").
+
+## Tool input cut off in the middle read as valid input with less in it
+
+- **Failure mode.** The client reads a tool call's input leniently. Text that stopped in the middle (`{"path": "REA`) came back as an empty object, and no error was raised; a cut-off file body would have come back as a shorter body and been written as if whole. The adapter had checked the fields of what the client parsed, which catches a missing field and not a shortened one.
+- **Signal.** A drill that expected "the answer could not be read" saw the conversation go on to a second turn. The provider's own guidance says not to rely on an exception; it had been read, and the code relied on the client's parsing all the same.
+- **Tripwire.** `inputOf` reads the text as it was sent, strictly, and `test/unit/model-api.test.ts` lists the cut-off forms; the drill's "cut short" case expects the model to be told what it sent and nothing to be done. When a client offers both the raw text and its reading of it, act on a strict reading of the raw text.
+
+## The executor was told it had one attempt more than it had
+
+- **Failure mode.** The request told the executor "N attempt(s) after this one" with the number the service counts as left, which includes the attempt under way. On its last attempt an executor was told one more would follow. In the product since the first slice; the unit test had the same wrong number in it.
+- **Signal.** The contract suite, whose expectation was written from the agreement (two attempts agreed, the first under way, so one left) and not from the code.
+- **Tripwire.** `test/integration/contract-executors.test.ts` asserts the sentence for both adapters. Write an expectation from what was agreed with the person, then run it.
+
+## A retry after a change of executor ended in a block with no way back
+
+- **Failure mode.** An order was authorized for the agent, the agent ran out of quota, and the owner chose the model API for the project. A person's retry was accepted, and the claim then blocked the order because its authorization named the other executor. That block offered only `fail` and `cancel`: choosing the agent again did not bring the order back, and the agreement was lost. With one executor the case could not arise, so no test had it.
+- **Signal.** The billing drill, written to follow what a person would do next after the order waited.
+- **Tripwire.** `test/integration/drill-billing-recovery.test.ts` retries such an order after the change, expects it to stay queued with the cause `executor_not_authorized`, and expects it to go on by itself when the agent is chosen again. When a second way of doing something is added, drill what happens to work that was under way with the first.
+
+## An interrupted call cost something and counted as nothing
+
+- **Failure mode.** After a restart, an attempt that was cut short was closed without a usage record. With the scripted executor that was harmless. With a real one the call had been paid for: the agent reports what it used only when it ends, and a request to the model that had not returned reported nothing. The order's total was then a sum that left the call out, shown as if it were complete.
+- **Signal.** The interruption drill with each real adapter, which asked for the order's total after the restart.
+- **Tripwire.** The same drill expects one record without a count for the call that was cut short, and an unknown total. A stand-in that costs nothing hides what a real call costs: when a drill moves from a stand-in to the real thing, ask again what each failure path leaves unpaid or uncounted.
+
 ## See also
 
 - [[decisions/claude-code-executor]]
 - [[decisions/sandbox-runtime-wall]]
+- [[decisions/model-api-executor]]
 - [[lessons/isolated-work-import]]
 - [[lessons/policy-and-rules]]

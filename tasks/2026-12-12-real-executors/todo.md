@@ -27,21 +27,28 @@ Slice 2, the wall with a way out to named hosts (stage 1b on Linux):
 
 Slice 3, the model API:
 
-- [ ] A credential reference and where the value is kept on this machine (a decision for the user)
-- [ ] The adapter: the service calls the model, the model asks for tool actions through the service's checks
-- [ ] Drills against a stand-in for the model service; the live check stays pending without a key
+- [x] A credential reference, read from a store at each call. Where the value is kept on this machine is the user's decision (Open item 1), and the live check waits for it
+- [x] The adapter: the service calls the model, the model asks for tool actions through the service's checks
+- [x] Reading the project through the service; a comparison tool whose output the service writes
+- [x] `vigivela config executor model-api --credential <reference>`; the view lists both executors
+- [x] Drills against a stand-in for the model service; the live check stays pending without a key
+- [x] The contract suite shared by the two adapters (S14)
+- [x] Spec and plan updated; results, mutation checks, independent verification, lessons
 
 Slice 4, billing and recovery:
 
-- [ ] Quota used up at the Claude Code adapter: the order waits, the API adapter is not called, status names the next action
-- [ ] The interruption drill with each adapter
+- [x] Quota used up at the Claude Code adapter: the order waits, the API adapter is not called, status names the next action
+- [x] The interruption drill with each adapter
+- [x] Found by the drills and fixed: an order authorized for one executor had no way back after the owner chose another (S55); a call cut short was counted as nothing (S56)
 
-Every slice (slice 1 and slice 2: all four done on 2026-12-13, see Results; the boxes are ticked when the stage is done):
+Every slice (all four slices: done on 2026-12-13, see Results; slices 3 and 4 were verified together):
 
-- [ ] `bun run build`, `bun run typecheck`, `bun run test`
-- [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
-- [ ] KB capture, KB lint
-- [ ] Results
+- [x] `bun run build`, `bun run typecheck`, `bun run test`
+- [x] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+- [x] KB capture, KB lint
+- [x] Results
+
+Not done in this stage, each with its reason in Results: the live check of the model API (Open item 1), and the Mac round of the new wall (needs the user's Mac).
 
 ## Acceptance criteria
 
@@ -74,6 +81,29 @@ Slice 2. Each is a drill in `bun run test` against the compiled program with `VI
 22. `bun run build`, `bun run typecheck` and `bun run test` pass.
 
 Pending by design: the same drills on a Mac. The engine answers `unavailable` there until that round is built and run; it needs the user's Mac.
+
+Slice 3. Each is a drill in `bun run test` against the compiled program, with a listener of the test on the loopback in place of the model service and a stand-in program in place of the credential store, unless it says "live". No drill uses a key, a login, a coding agent or a host other than the loopback.
+
+23. Scenario A through the model API. In a directory that is not a Git repository, with no scripted executor and no `claude` program to be found, an order submitted from the CLI is worked by the model API adapter: a proposal at intake, a person's approval, the work (the model reads, asks for a comparison, answers), the service's own review of the files, a closed order. A fresh CLI reads the report. The difference file is what the machine's `diff` wrote, byte for byte.
+24. The key is a reference everywhere but in one header. The value the store gives reaches the model service as the request's key and is found nowhere else: not in the database, the log, a record, what the CLI prints, a message kept on an order, nor in the variables or arguments of a process the call starts. A key or an address among the service's own variables is not used.
+25. Who pays. The owner names the reference and agrees to the source `api_key:<reference>`; another source is refused; a reference that cannot be read cannot be chosen, and the message names the reference. When the address the service calls is no longer the one agreed to, no request is made and the order waits (`billing`).
+26. Every action of the model goes through the service. A write outside the deliverables is refused at once, the model is told why, the refusal is recorded on the attempt, and nothing outside is in the project. A read of a path outside the project, of a link that leaves it, of a directory of the service, of a file that is not text or is too large is refused, and the model is told why.
+27. Failures. A refused key waits as `login`; a used-up quota or spend limit waits as `quota`; a reference that cannot be read waits as `login`; a failure of the model service is a retryable failed call; a refusal by the model and an answer cut off at the output limit are failed calls and no tool of that turn is run; an answer that is not in the agreed shape is a failed call. What the requests used is recorded in every case.
+28. Limits. A call stops when its requests have used what is left of the order's token budget, at its cap on requests, and at its time limit. A call the service stops ends the request under way. The usage of the requests that completed is kept.
+29. Usage. One record for each request to the model, made when it returns; input counts new input and what was written to and read from the prompt cache.
+30. Processes one after another. Two comparisons in one call both run; a second process while the first still runs is refused; what the first left running is gone before the second starts.
+31. `vigivela config` lists both executors and, for the model API, the model, the reference and the tools. A project on Claude Code is unaffected, and every earlier drill passes unchanged.
+32. The contract suite: the same scenarios (the request reaches the adapter, the result is validated, usage is normalized, a stopped call ends, an unavailable executor makes the order wait, a result is applied once) pass for both adapters.
+33. `bun run build`, `bun run typecheck` and `bun run test` pass. The drills run the compiled program, so they show the SDK working inside it.
+34. Live: the real model service completes one small authorized order with a key the user designates. Pending until Open item 1 is decided; nothing falls back to another credential meanwhile.
+
+Slice 4. Each is a drill in `bun run test` against the compiled program (`test/integration/drill-billing-recovery.test.ts`), with the stand-ins of slices 1 and 3 side by side.
+
+35. The billing boundary (the PRD's scenario D, second half). A project is worked by Claude Code, and the model API could be used on the same machine: the store holds a key and the model service answers. The agent's quota is used up, before an agreement and during the work. Each order waits (`waiting_for_executor`, `executor_quota`), is not closed, and status names the next action and its command. The model service gets no request, the store is not asked for the key, and every usage record names the agent. A person's retry while the quota is still used up waits again, with the same zeros.
+36. Who pays changes when a person says so. Asking to choose the model API without naming its billing source is refused with the source, and costs nothing. Once it is chosen, an order that had no agreement goes on with it at the person's retry and is authorized for it. An order that was authorized for the agent is not started: it stays queued with the cause `executor_not_authorized`, the model is never asked about it, it can be cancelled as its next action says, and it goes on by itself when the agent is chosen again.
+37. Interruption with the model API (scenario D, first half). The service is killed after the comparison's output is written and before the order's result is recorded. After the restart there is one artifact and one report, the difference file is the tool's output, and the model is not asked again.
+38. Interruption with Claude Code. The service is killed while the agent is at work, with half of the work in its copy. After the restart the agent that was left is stopped, nothing of the unfinished copy is in the project, a new attempt does the work, and there is one artifact and one report.
+39. A call a restart found cut short is on record as one call of unknown size: the order's total is unknown and not a sum that leaves the call out, and what the requests that had returned used is still there.
 
 ## Working notes
 
@@ -113,6 +143,16 @@ Four small live calls of the real Claude Code behind the new wall (2026-12-13, v
 - The agent's own rules refused to write in a copy that lay under a directory named `.claude` (the first probe's mistake, and the finding of slice 1 again).
 - With the `Bash` tool allowed for one probe, a command the agent ran worked in its copy, and the wall refused the other host it asked for. What such a command can reach is what the agent can: the file of the login, and the model's host.
 
+### What was found before building slice 3
+
+Looked up on 2026-12-13, before any code:
+
+- This machine has no OS credential store the service could use: no `secret-tool`, no keyring on the session bus, and it is not a Mac. The 1Password CLI is installed; the `ant` program is not. So the stores the spec names can be built and drilled with a stand-in here, and the live check cannot run on this machine until the user decides where the key is kept (Open item 1).
+- The official SDK is `@anthropic-ai/sdk` 1.20.0. Its documentation (the `claude-api` skill of this session) says what the adapter does below: a streamed request with `finalMessage()`, typed error classes, the stop reasons to handle before reading content, the fields of `usage`, structured output for the final answer, and the refusal fallback that is the documented default for the current Opus model.
+- The machine's comparison tool is GNU `diff` 3.8; `-u` and `-L` exist in the BSD `diff` of a Mac too.
+- The engine let an executor call start one process, ever. A model asks for more than one comparison.
+- A call that was cut short after it published is recovered after a restart as a result with the files it published, and reviewed. Nothing in this slice changes that.
+
 ### Invariants
 
 - An executor proposes and reports. Only the service approves, checks and closes. A real executor changes nothing of that.
@@ -151,15 +191,56 @@ Four small live calls of the real Claude Code behind the new wall (2026-12-13, v
 - **S27 The agent still runs no commands, also behind the new wall.** Its tools stay `Read`, `Glob`, `Grep`, `Edit` and `Write`. Why: the whole agent is behind one wall, so a command it runs finds what the agent finds: the file of its login, and its model's host. That host serves every account, so a command could hand the login, or the project's files, to another account there, and the wall cannot tell that from the agent's own calls. With file tools only nothing behind the wall can send anything anywhere but through the agent's own model calls. What a command would be for is done outside the agent: the service runs the registered checks on what the agent delivers, behind a wall with no network, and sends the work back with the result. What lifting this needs: an inner wall for the agent's commands with no network and without the login (the program has a sandbox of its own for its commands; whether it works inside this wall is not tried), or commands run by the service on the agent's behalf. This narrows what U10 accepted ("whatever the agent runs can read it") to nothing being run; it is the user's to widen.
 - **S28 A file a process names is shown read-only, and the agent's login is not renewed behind the wall.** The host the program renews a login at (`platform.claude.com`, read from the program's own text) is not among those the agent may reach, and the file is read-only, so a login that ran out stays so: the call fails as `login`, the order waits, and using the program once outside the wall renews it. Why not let the agent renew it: the file would have to be writable behind the wall, and whatever replaces it there decides which account the user's later sessions run under. Not observed: a login running out (see the assumptions). How often an order waits for this on a machine nobody uses the program on is not known; it is an open item for the user.
 - **S7 Dispatch: main session.** One dependency chain through the adapter boundary and `src/engine/engine.ts`; the wall engine and the credential design need judgment (`dispatch.md`).
+- **S29 The model API route is the Messages API with a loop the service runs, not an agent hosted by the provider.** Why: the user decided (U9) that the service calls the model outside the wall and carries out what the model asks for through its own checks. Every write is decided by the scope check at the moment the model asks for it, every request is recorded when it returns, and the service can stop between two requests. A hosted agent runs the loop and the tools on the provider's side, which is the opposite of that decision.
+- **S30 New dependency: `@anthropic-ai/sdk`, pinned to 1.20.0 exactly.** Why: it is the provider's own client: typed errors, retries with backoff, the streaming protocol. Writing the HTTP calls by hand would redo that and miss its fixes. It brings `standardwebhooks`, `json-schema-to-ts` and `@opentelemetry/api`; none is a native add-on. Checked: it runs on Bun (unit tests) and inside the compiled executable (every drill of this slice runs `dist/vigivela`).
+- **S31 The model has four tools and one answer.** `list_files` and `read_file` at intake; those with `write_file` and `compare_files` for the work; the answer in the shape both adapters share, as structured output. No tool runs a command the model writes. Why: as for the agent (S27), what a command would be for is done by the service, which runs the registered checks on what was delivered and sends the work back with the result. A command tool needs more than this slice has: a time limit of its own for each command, and the rule that it is offered only where a wall is in force. Recorded as a follow-up.
+- **S32 The model reads the project through the service** (`ExecutorTools.read` and `list`, implemented by the engine). What can be read is what a work copy would hold: inside the project, not the top-level names a copy leaves out, not a directory of the service, never through a link that leaves the project, text only, up to a size. Why: the adapter is given no file access of its own, so one implementation decides what an executor may see, and a link in the project cannot send a file of the user to the model's provider.
+- **S33 The comparison is run by the service and written by the service.** `compare_files` starts the machine's `diff` behind the wall (the project read-only, no network), and the service publishes what it wrote at the path the model named, through the scope check. The model does not retype the difference. Why: the PRD's example ("the comparison tool writes the difference file only to an authorized location"), and a difference that passes through a model is no longer the tool's output.
+- **S34 An executor call may start processes one after another.** One at a time: a second while the first runs is refused, and what the first left running is ended before the second starts. The attempt records the latest. Why: one process per call was enough for an agent that is the process; a model asks for several comparisons.
+- **S35 The key is named by a reference `<store>:<name>` and read by the service at each call.** The store's own program gives the value (`secret-tool` for `secret-service:`, `security` for `keychain:`); the service keeps it in memory for the call and hands it to the SDK. It is in no record, log, message, argument or variable of a process, and never behind the wall: the processes of a call get the wall's own short list of variables. Neither store exists on this machine, so the live check is pending (Open item 1); the mechanism takes another store as one more row.
+- **S36 Who pays for the model API is `api_key:<reference>`**, with `@<host>` added when the service is told to call another address than the provider's own (`VIGIVELA_MODEL_API_URL`). The owner names the reference (`--credential`) and agrees to the source (`--billing`), as in S8; each call compares. The SDK is given the key and the address explicitly: a key, a token or an address among the service's variables, and a login of the provider's own command-line program, are not used. Why: where the key is sent is part of who pays, and a fallback to whatever credential the environment holds is the silent fallback the plan forbids.
+- **S37 The request.** The model the owner names, `claude-opus-5-5` when they name none. Adaptive thinking, effort `high`, streamed, an output ceiling of 64,000 tokens, the prompt cache on. For the models that have it, and only when the provider's own address is called, the provider's fallback for a refused request (`fallbacks: "default"`, a beta): another model of the provider takes the turn over, paid for by the same key, and the usage record names the model that answered. Why the fallback: it is the provider's documented default for these models, and without it one false refusal ends the call and the order waits for a person. Not sent to another address, which may not know the parameter; the same holds for streaming tool input as it is generated.
+- **S38 One usage record for each request to the model, made when it returns**, so a call that is cut short keeps what it spent. Counted as in S13. Where a fallback took over, every attempt the provider reports for the request is counted.
+- **S39 A call has limits of its own.** It stops when its requests have used what is left of the order's token budget, at 50 requests, and at its time limit (`--call-timeout`), which ends the request under way. Why: each request costs money, and the order's budget is otherwise checked only between calls.
+- **S40 How failures are told apart: by the SDK's error classes, never by a message.** A refused key or permission (401, 403): `login`. A rate limit, a spend limit or a payment problem (429, 402): `quota`. A reference that cannot be read: `login`. The service's own failures and a connection that failed (5xx, 529, 504, no response): a retryable failed call. A request the service rejects (400, 404, 413, 422): a failed call that is not retried. A wall that cannot be built for a comparison: `confinement`.
+- **S41 A refusal, and an answer cut off at the output ceiling, are failed calls, and no tool that turn asked for is run.** Why: a cut-off tool input usually still reads as valid input, and a refused turn can stop in the middle of one.
+- **S42 The stand-ins.** The model service is a listener of the test on the loopback that speaks the streaming protocol and answers from a script; the service is pointed at it with `VIGIVELA_MODEL_API_URL`. The credential store is a stand-in `secret-tool` on the service's PATH that gives a made-up value. As in S15, the drills cross the same boundaries as the real thing: the SDK's own request, a real process for the store.
+- **S43 What the two adapters share moves to `src/executor/brief.ts`**: the shape of the answer, its translation to the service's response, and the parts of the request text that say what the service's records hold. Each adapter keeps what is its own: how it reaches the model, and what it tells the model about its tools.
+
+Decided while building slice 3:
+
+- **S44 The key travels the way the provider's client sends it.** This version sends it as `Authorization: Bearer <key>`, not in a header of its own. The drills look for the value in every header of a request and expect it in exactly one, so they hold whichever header a later version uses.
+- **S45 The provider's client is kept apart from the service's environment.** Given the key and the address in code, it reads neither from the environment. It still reads a variable that adds headers to every request (an `Authorization` there replaced the key) and one that sets its log level (at the most detailed it wrote every request to the service's output). The adapter takes the first away while the client is built and puts it back, and turns the client's log and tracing off. Why not remove the variables from the service: they are the user's, and another program the service starts may need them.
+- **S46 What a tool call asks for is read strictly from the text the model service sent.** The client reads that text leniently: input cut off in the middle came back as an object with less in it, and nothing was raised. So the adapter keeps the text of each call as it streamed, reads it as one whole JSON object, and checks the fields the tool needs. Anything else is not acted on; the model is told what it sent (`INVALID_JSON`) and can ask again. Tool input streamed as it is generated is asked for at the provider's own address only (S37).
+- **S47 An answer the client could not read at all is asked for again, three times at most, and each such request is on record as an unmeasured call.** Why: the request was made and paid for, and nobody knows its size. An unmeasured call makes the order's total unknown, which is true, where leaving it out would make the total too low.
+- **S48 The token budget is looked at before each request.** A call can therefore pass what was left by one request at most. Why not stop inside a request: what a request uses is known only when it returns.
+- **S49 The store is read whenever the service needs to know that the key can be read.** Choosing the executor reads it twice (may this reference be chosen; is the executor ready), `vigivela config` once each time it is shown, and each call once. Nothing is kept between them. Why: a value kept in the service is a value that can leak, and a key that was taken out of the store should stop working at the next call. What follows: a store that asks the user at every read asks often; see the follow-ups.
+- **S50 Only a plain file is read for the model.** The path is looked at without following it, opened without following a link and without blocking, and looked at again once open. Why: a named pipe in the project made the service wait for a writer that never comes, and the service is one process for every order.
+- **S51 An executor is told how many attempts are left after the one under way.** The number the service counts as left includes that one; the request said it as if it did not, so an executor on its last attempt was told one more would follow. In the product since slice 1, for both adapters now fixed in the shared text (`src/executor/brief.ts`).
+- **S52 The contract suite is one set of scenarios and a kit for each adapter** (`test/integration/contract-executors.test.ts`). A scenario is written in words that fit any executor (propose, write, hang, run out of quota, answer out of shape); a kit plays it through that adapter's stand-in. Why: the suite then says what every adapter owes the service, and a third adapter is a third kit.
+- **S53 In a script, choosing the model API without `--billing` is refused by the service, which names the source to agree to.** Why: the source is derived from the reference, so only the service can say it; the CLI's general "pass --billing" would leave the owner to guess its form.
+
+Decided while building slice 4:
+
+- **S54 The interruption drills kill the service at a moment the stand-in can see.** The switch that makes the service stop between a write and its record works only with the scripted test executor, and that is kept: a service with a real executor cannot be told to crash by a variable. That exact window is drilled with the scripted executor through the same code (`test/integration/drill-recovery.test.ts`). With the real adapters the service is killed when the model has been told that the comparison is written and is asked for its answer, and when the agent has written half of its work and not answered.
+- **S55 An order authorized for one executor is not started while another is chosen.** It stays queued, says why (`executor_not_authorized`), and goes on by itself when its executor is chosen again. Why: an authorization names its executor, and with another executor someone else may pay; the plan says a change of billing source needs authorization. Found by the drill: before, a person's retry after the owner had chosen another executor ended in a block that offered only `fail` or `cancel`, and choosing the first executor again did not bring the order back. Not built: authorizing the same agreement again for the new executor (Open item 5).
+- **S56 A call a restart found cut short is on record as one call of unknown size.** Why: a real executor's call costs something from the moment it starts. The agent reports what it used only when it ends, and a request to the model that had not returned reported nothing; without the record the order's total was a sum that left the call out. The record names the executor's source when that executor is still the one chosen, and the executor's name otherwise. It also applies to the scripted executor: a call nobody heard back from has no count, whoever made it.
 
 ## Open items
 
 For the user:
 
-1. **Where the model API key is kept** (slice 3). The spec says the OS credential store; this machine is a server without a desktop keyring. Until decided, the model API route is built against a stand-in and its live check stays pending.
+1. **Where the model API key is kept** (slice 3). The spec says the OS credential store; this machine is a server without a desktop keyring. The route is built and drilled against stand-ins, and its live check is pending until this is decided. Three ways:
+   - (a) **1Password, read at each call with its command-line program**, from a vault and a read-only service account made for Vigivela alone. It is one more row in the table of stores (`src/executor/credentials.ts`, `STORES`), a drill with a stand-in for the program, and a line in the spec. The owner makes the vault, the item and the service account; the service never touches a vault of another program.
+   - (b) **A Secret Service keyring installed on this server.** Needs system packages and a keyring that is unlocked without a desktop session, which on a server means a keyring without a password.
+   - (c) **A file only the user can read.** Simplest, and not a credential store: the spec would have to say so.
+
+   Recommended: (a). It is how the other services on this machine already get their keys, and the key stays out of every file. Until the owner answers, no key is used: not one of another service, not one found in the environment.
 
 2. **The agent's login behind the wall runs out** (S28). Behind the wall the agent can use its login and cannot renew it, so on a machine where nobody uses Claude Code for some hours an order may wait for a person. Three ways: (a) as built: the order waits, using the program once outside renews the login; (b) let the agent renew it behind the wall: the login file writable there and the login host reachable; (c) a long-lived token made once with the program's own command and kept by reference, with the model API key of item 1. Recommended: (a) now, (c) with slice 3. No answer is needed to go on.
 3. **Commands for the agent behind the wall** (S27). The agent edits files and runs no commands; the service runs the checks. Letting it run commands needs an inner wall first. Recommended: leave it as built until that inner wall is designed. No answer is needed to go on.
+4. **The provider's fallback for a declined request is on** (S37). At the provider's own address, when the model declines a request, another model of the same provider takes that turn over, paid for by the same key; the usage record names the model that answered. It is the provider's documented default. Turning it off is one line; without it one mistaken refusal ends the call and the order waits for a person. No answer is needed to go on.
+5. **Moving an order to another executor** (S55). An order that was authorized for the agent cannot be handed to the model API, or the other way round: it waits for its executor, or it is cancelled and submitted again, which costs a second intake. A decision that authorizes the same agreement for the executor now chosen would save that. Recommended: leave it until a pilot shows that it is missed. No answer is needed to go on.
 
 Follow-ups:
 
@@ -169,8 +250,12 @@ Follow-ups:
 - **A program that is one file under many names** (`programAt`). A program found on the PATH outside the shown directories is started by its real path, so one that acts by the name it was called with (a multi-call binary) acts as its real name. The bubblewrap wall has the same limit.
 - **A state directory under a path named `.claude`** (`src/service/handlers.ts`, `configView`). The agent refuses to write there, so every work copy would be unwritable. Nothing warns of it. Deferred: no default state directory lies there.
 - **Criteria only a person can judge** (`src/executor/claude-code.ts`, the intake prompt and `toCheck`). The live order asked for "the first line is exactly …"; no tool check says that, so the agent left it to a person and the order waited. More tool checks (a line, a pattern) would let more orders close by themselves. Deferred to stage 5, with acceptance.
-- **The contract suite shared by the adapters** (`test/`). See S14: written with the second adapter.
-- **`vigivela config` with more than one executor.** The view lists what the service can find; today that is Claude Code only. The model API joins in slice 3.
+- **A live script for the model API** (`scripts/`). The live drill script drives Claude Code only. One for the model API is written with the store the user decides on (Open item 1), since it has to name a reference the service can read on this machine.
+- **Commands for the model** (`src/executor/model-api.ts`, `toolsFor`). The model reads, writes and compares; it runs no command, and the service runs the registered checks after the call. A command tool would run behind the wall with no network; it needs the same inner-wall question as Open item 3 answered for what the command may read. Deferred with it.
+- **The effort the model is asked for** (`src/executor/model-api.ts`, `paramsFor`). Fixed at `high`. A setting per project would let an owner trade cost for depth; deferred until a pilot shows which orders need it.
+- **A store that asks a person at every read** (`src/executor/credentials.ts`). The key is read at each call (S49). A keychain set to ask each time would stop every call for a person. Deferred to Open item 1: the store decides whether this can happen.
+- **A call cut short after the owner changed the executor during it** (`src/engine/engine.ts`, `recordCutShort`). The record then names the executor only, not who paid, because the choice that was in force is no longer the one chosen. Not drilled: it needs a change of executor during a call and a kill before the call ends. The choices are all kept in `project_executor_choices`, so the source could be looked up by time if this ever matters.
+- **Authorizing an agreement again for another executor.** See Open item 5.
 - **A call has no token limit of its own** (`src/executor/claude-code.ts`). A call is bounded by its time limit, and the order's token budget is checked between calls, so one call can pass the budget before the service sees it. The program has a limit in money (`--max-budget-usd`), not in tokens. Deferred: needs a decision on what a limit in money means on a subscription.
 - **Taking the executor away does not stop a call under way.** The call finishes and its result is recorded; nothing new starts. `vigivela cancel` stops a call.
 
@@ -333,3 +418,75 @@ An independent verifier (fresh context, read-only, told not to run the real prog
 2. Note: the verifier did not confirm that the hosts of a process are released when the record of the process cannot be written. They are: the release is tied to the end of the process before the record is written, and a process that cannot be recorded is stopped at once (`spawnFor`).
 3. Note: the verifier did not run the mutation checks again; that result is this session's own.
 4. Note: the drills of the sandbox runtime wall need `bwrap`, `socat`, `rg` and `curl` on the machine and fail with a message where one is missing. They do not skip.
+
+### Slices 3 and 4 (2026-12-13)
+
+Starting commit: `4eeef99` (the last commit of slice 2 on this branch). Branch `feature/connect-real-executors`. Not pushed.
+
+Commands and what they showed, on the final tree:
+
+- `bun run typecheck` → exit 0.
+- `bun run build` → `dist/vigivela` compiled, exit 0.
+- `bun run test` → 328 pass, 0 fail, 50 files, exit 0 (the build, the whole suite and the checkpointer conformance run: same results as MemorySaver). No `socat` process and no service of a test was left afterwards.
+
+On the way there: the first whole run on the slice 3 tree was 321 pass, 1 fail of 322. The failure was a test of slice 1 that pins the `vigivela config` view, which now lists two executors; the test was brought up to date. The whole run with slice 4's changes was 325 pass, 0 fail; the three tests more in the final run are the drills the mutation checks asked for and the interruption at intake.
+
+The drill that proves each criterion of slice 3 (`test/integration/drill-model-api.test.ts` unless another file is named):
+
+- 23: "scenario A: in a directory without Git, an order is worked through the model API and the comparison tool, and its report is read from the CLI". It also pins what is sent: the model, the stream, adaptive thinking, the cache marker, effort `high`, the answer's schema, the tools of each step, and that no fallback is asked for at an address that is not the provider's.
+- 24: "the key is a reference everywhere but in one request header, and a key, an address or extra headers among the service's variables are not used". The service runs with a key, a token, an address, extra headers and a log level among its variables, without a wall. Every request carries the stored key and none of those; the comparison tool's arguments and variables are written down by a stand-in and hold no key; a gateway that repeats the key in its error message, once with and once without the word before it, has it masked in what is kept; no file under the test's directory and nothing the service or the CLI printed holds the key. Unit tests: `test/unit/credentials.test.ts` (4), and "no words kept of a failure hold the key" in `test/unit/model-api.test.ts`.
+- 25: "the owner names where the key is kept and agrees to who pays; a reference that cannot be read cannot be chosen", and "when the address the service calls is not the one agreed to, or the key can no longer be read, no request is made and the order waits".
+- 26: "every action of the model goes through the service: a write outside the deliverables and a read outside the project are refused at once, and the model is told why", and "a directory of the service that lies inside the project is neither listed for the model nor read for it, at intake or during the work" (the state directory of the service is put inside the project). Unit tests: `test/unit/projectview.test.ts` (5).
+- 27: "a request the model service does not answer with a message leaves the order waiting or failed by what the failure is, and what the earlier requests used is kept", and "a turn the model declines or that is cut off runs none of its tools, and an answer that is not in the agreed shape is a failed call".
+- 28: "a call ends at what is left of the token budget, at its cap on requests, at its time limit and when the service stops it; what its requests used is kept".
+- 29: scenario A asserts the five records of its five requests, by id and size; the unit tests "one request is one usage record" and "where a fallback model answered, every attempt the provider reports is counted".
+- 30: "a call may compare more than once", "a comparison tool that could not compare writes nothing and the model is told why; where there is no comparison tool the order waits", and in `test/integration/drill-executor-process.test.ts` "a call runs one process at a time" and "a call may run one process after another".
+- 31: the choosing drill above (the view), and the pinned view in `test/integration/drill-claude-code.test.ts`.
+- 32: `test/integration/contract-executors.test.ts`: four scenarios, each run for both adapters (8 tests).
+- 33: the three commands above.
+- 34: pending, see below.
+
+The drill that proves each criterion of slice 4 (`test/integration/drill-billing-recovery.test.ts`):
+
+- 35 and 36: "the agent has used up its quota: the order waits and says what to do, and the model API, ready on the same machine, is not asked and costs nothing". Three orders: one that waits before it has an agreement, two that wait during the work. With the quota used up, and again after a person's retry: 0 requests at the model service, 0 lookups at the store, every usage record names the agent. Choosing the model API without naming its billing source is refused with the source. After the owner chose it, the order without an agreement goes on and closes; the two authorized for the agent stay queued with `executor_not_authorized`, one is cancelled as its next action says, and the other closes by itself once the agent is chosen again and its quota is back. The model was never asked about either.
+- 37: "the model API, killed after the difference file is written and before the result is recorded: one artifact, one report, and the model is not asked again".
+- 38: "Claude Code, killed while the agent is at work on a correction: the agent that was left is stopped, its unfinished work is dropped, and a new attempt delivers the artifact and one report". The first call's file had been sent back by the review, so the call that was cut short is a correction; what it had written (half a file, and a file outside the deliverables) is in its copy only and never in the project.
+- 39: the two drills above and "the model API, killed while the model is asked for a proposal: it is asked again after the restart, and the request that was cut short is on record". Each asserts the record without a count, its phase (intake, execution, retry), its source, and that the report's total is unknown while the known part is kept.
+
+What the drills of slice 4 found in the product, each fixed red first:
+
+- An order authorized for the agent, retried after the owner chose the model API, was blocked with only `fail` and `cancel` on offer, and choosing the agent again did not bring it back. Now it is not started and waits where it is (S55).
+- A call a restart found cut short left no usage record, so an order's total left a paid call out and looked complete (S56).
+
+Mutation checks: single changes to the new code, each applied alone on a separate copy of the tree and run against the tests named for it, by a script kept outside the repository.
+
+- First round, slice 3: 72 changes, 62 caught, 10 not.
+  - Two were the script's mistake: it ran the change against the wrong tests. Run against the right ones (the unit test of the project view; the choosing drill), both are caught.
+  - Six were missing drills or assertions, and each has one now: the key repeated without the word before it; a comparison tool that fails; no comparison tool on the PATH; a directory of the service inside the project; the usage a failed call's response carries; a request's usage recorded when it returns and not at the end of the call (the model API interruption drill of slice 4 shows it).
+  - Two change nothing a test could see, and are left: the second look that a path does not leave the project (`src/engine/projectview.ts`, `locate`) repeats what `resolveForRead` already refused, for the path that is then opened; and looking at a file before opening it (`readProjectFile`) gives the same refusal as looking at it after a non-waiting open. The first look keeps the service from opening a special file at all, and no deterministic test tells the two apart.
+- Second round, 26 changes on the tree with the new drills: the 8 of the first round that a test should see, 3 more for a directory of the service read through the other tools the engine hands out, and 15 for slice 4 (an order authorized for another executor; the record of a call cut short: that it is made at each of the three places, its id, its phase, its size, its source). 25 caught, 1 not, and that one was expected: after the owner changed the executor during a call that was then cut short, the record names the first executor only. It is not drilled (see Follow-ups).
+- After each round every changed source file had its original checksum.
+
+Mistakes found while building, all before any commit (each is a lesson on `kb/wiki/lessons/real-executors.md`):
+
+- A named pipe in a project stopped the whole service when the model asked to read it. Only a plain file is opened now, and without waiting (S50).
+- The provider's client read extra headers from the service's environment and would have sent them along. It is kept apart from the environment (S45).
+- The header the key travels in was written from memory and was wrong for this version of the client. The drill reads the header off the request (S44).
+- Tool input that stopped in the middle was read by the client as if nothing were missing, so a call with half a path was acted on. Input is read strictly from the text as it was sent (S46).
+- An executor was told one attempt more was left than there was, since slice 1. Found by the contract suite (S51).
+- Two expectations in new drills were written before looking: a usage call id, and a stand-in tool that holds the words the drill searched for.
+
+What changed in `docs/` (the user's agreement is the merge):
+
+- `docs/vigivela-implementation-spec.md`: the `config` row names the model API and `--credential`; a choice records the reference of the key; new passages "The model API" (the loop, the four tools, how each is carried out, what is read, the request), "The key of the model API" (the reference, the stores, when it is read, where it may appear), how failures are told apart, usage and limits of a call, "Processes of a call"; that an authorization is for one executor and what an order does while another is chosen; that a call a restart finds cut short is recorded without a count.
+- `docs/vigivela-implementation-plan.md`: the paragraph on stage 4 says what the third and fourth slices built and what is still to be verified live.
+
+A new dependency: `@anthropic-ai/sdk` 1.20.0, pinned exactly. The reason, and the check that it runs on Bun and inside the compiled executable, are in S30.
+
+Pending, each with the reason:
+
+- Criterion 34, the live check of the model API. No key is designated and this machine has no store the service can read (Open item 1). Until then nothing falls back to another credential. To run it once a store holds a key, from a small project directory: `vigivela config executor model-api --credential <store>:<name> --billing api_key:<store>:<name> --max-attempts 2 --max-tokens 200000`, then `vigivela submit "<a small request>"`, approve the proposal, and read `vigivela report <order>`. A script like the one for Claude Code is a follow-up.
+- A real used-up quota at the agent: cannot be brought about on purpose. The drill uses the stand-in's answer, which is the answer slice 1 mapped from the program's documented output.
+- The Mac round of stage 1b: unchanged, see slice 2.
+- A call cut short after the owner changed the executor during it: not drilled (see Follow-ups).
+- The provider's fallback for a declined request is asked for at the provider's own address only (S37). No drill can reach that address; the unit test pins when the request asks for it.
