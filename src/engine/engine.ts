@@ -775,6 +775,8 @@ export class Engine {
     const row = loadOrder(this.db, queued.orderId);
     if (row.state !== 'queued') return;
     const executor = this.requireExecutor(row.projectId);
+    // Authorized for another executor than the one chosen now: not started.
+    if (this.authorizedElsewhere(row) !== null) return;
     // A claim made on a state that changed meanwhile is refused as stale.
     await this.prepared(executor);
     const project = this.requireProject(row.projectId);
@@ -2010,6 +2012,16 @@ export class Engine {
   // The executor that works the project's orders, as its owner chose it.
   executorFor(projectId: string): ExecutorAdapter | null {
     return this.executors(projectId);
+  }
+
+  // The executor an order's agreement was authorized for, when that is not
+  // the one chosen for its project now. An authorization is for one executor:
+  // with another, someone else may pay. Such an order is not started; it stays
+  // where it is and goes on when its executor is chosen again.
+  authorizedElsewhere(row: Pick<OrderRow, 'orderId' | 'projectId' | 'revision'>): string | null {
+    const chosen = this.executorFor(row.projectId);
+    const grant = activeAuthorization(this.db, row.orderId, row.revision);
+    return chosen && grant && grant.executor !== chosen.name ? grant.executor : null;
   }
 
   // Let the executor bring what it says of itself up to date before a call

@@ -399,9 +399,24 @@ function describeState(
         };
       }
       return { waiting: row.waiting, nextAction: { actor: 'person', description: 'Decide on the pending item.' } };
-    case 'queued':
-      if (!ctx.engine.executorFor(row.projectId)) return executorTakenAway('The work starts');
+    case 'queued': {
+      const chosen = ctx.engine.executorFor(row.projectId);
+      if (!chosen) return executorTakenAway('The work starts');
+      const granted = ctx.engine.authorizedElsewhere(row);
+      if (granted !== null) {
+        return {
+          waiting: {
+            cause: 'executor_not_authorized',
+            detail: `The order was authorized for ${granted}, and the project is now worked by ${chosen.name}. An authorization is for one executor, because who pays may differ; the order waits where it is.`,
+          },
+          nextAction: {
+            actor: 'person',
+            description: `Choose ${granted} again (vigivela config): the work goes on as soon as it is chosen. To have ${chosen.name} do the work instead, cancel this order (vigivela cancel ${id} "<reason>" ${at}) and submit the request again.`,
+          },
+        };
+      }
       return { waiting: null, nextAction: { actor: 'service', description: 'Claim the next step and start the executor.' } };
+    }
     case 'running':
       return { waiting: null, nextAction: { actor: 'executor', description: `Carry out step ${row.step ?? 'execute'}.` } };
     case 'review':
