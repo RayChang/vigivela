@@ -14,7 +14,8 @@ import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams, Interface } from '../core/protocol.ts';
 import { reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
-import { blockOrder, remainingLimits } from '../engine/claims.ts';
+import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
+import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
@@ -258,7 +259,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       }
       const limits = remainingLimits(ctx.db, row.orderId, grant);
       if (limits.exhausted) {
-        return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Change returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+        return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Change returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits) }, now);
       }
       return transition(
         ctx.db,
@@ -287,7 +288,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     }
     const limits = remainingLimits(ctx.db, row.orderId, grant);
     if (limits.exhausted) {
-      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, pending.criteria) }, now);
     }
     return transition(
       ctx.db,
@@ -388,6 +389,26 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
     const now = ctx.now();
     const actor = `person:${params.requester ?? 'unknown'}`;
     const before = lastEventId(db, row.orderId);
+    // The blocks the order waited on end with this decision: a person is the
+    // last rung. They are ended first, so that a block the decision itself
+    // leads to (a limit reached on a return) stays open. A refused decision
+    // throws below and takes this back with it.
+    const command = COMMAND[method];
+    endBlocks(
+      db,
+      row.orderId,
+      (block) => !isWorkLoop(block),
+      {
+        ending: 'person',
+        by: actor,
+        command: command === 'revoke' ? null : command,
+        what:
+          command === 'revoke'
+            ? 'A person revoked the grant.'
+            : `A person chose ${command}.`,
+      },
+      now,
+    );
     const written = DECISIONS[method](ctx, row, params, actor, now);
     markEventsInterface(db, row.orderId, before, via);
     const response: DecisionResult = {

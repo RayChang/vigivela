@@ -396,6 +396,41 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE order_events ADD COLUMN interface TEXT;
     `,
   },
+  {
+    // Blocks: what stopped an order on its way, how far up the ladder it went
+    // and how it ended. One row per block; facts and steps are JSON. resume_at
+    // is set while the service waits to retry a call by itself, and
+    // wait_version is the order's state version during that wait, so that a
+    // decision taken meanwhile is never overtaken. attempts.refusals keeps the
+    // writes the service refused during a call (the AttemptRefusals JSON); NULL
+    // for a call with none.
+    version: 8,
+    sql: `
+      CREATE TABLE blocks (
+        block_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        attempt INTEGER,
+        step TEXT NOT NULL CHECK (step IN ('intake', 'execute', 'review')),
+        facts TEXT NOT NULL,
+        rung INTEGER NOT NULL,
+        steps TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        resume_at TEXT,
+        wait_version INTEGER,
+        superseded_by TEXT REFERENCES blocks(block_id),
+        ended_at TEXT,
+        ending TEXT CHECK (ending IN ('recovered', 'superseded', 'person')),
+        ended_by TEXT,
+        command TEXT
+      );
+
+      CREATE INDEX blocks_by_order ON blocks (order_id, opened_at);
+
+      ALTER TABLE attempts ADD COLUMN refusals TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

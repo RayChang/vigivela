@@ -1,0 +1,285 @@
+// The rules of the ladder and the block records, without a service: what the
+// rules answer for given records, and what a block keeps of what happened.
+import { afterEach, beforeEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
+import type { OrderId, ProjectId } from '../../src/core/ids.ts';
+import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
+import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, parseRules, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
+import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
+import { insertOrder } from '../../src/store/orders.ts';
+import { insertProject } from '../../src/store/projects.ts';
+
+const T = (seconds: number): string => new Date(Date.UTC(2026, 11, 12, 0, 0, seconds)).toISOString();
+const ORDER = 'ord_test' as OrderId;
+const PROJECT = 'prj_test' as ProjectId;
+
+// --- Rules ----------------------------------------------------------------------
+
+test('rules read from JSON: a gate left out is a person\'s, a cap left out has its default', () => {
+  const rules = parseRules({ gates: { resume: 'auto', accept: 'shadow' }, limits: { reviewRounds: 5 } }, 'rules');
+  assert.deepEqual(rules.gates, { clarify: 'person', start: 'person', change: 'person', accept: 'shadow', unblock: 'person', resume: 'auto' });
+  assert.deepEqual(rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
+  assert.deepEqual(parseRules({}, 'rules').limits, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30 });
+  for (const [value, message] of [
+    [[], /rules: must be a JSON object/],
+    [{ gates: [] }, /gates must be an object/],
+    [{ limits: 3 }, /limits must be an object/],
+    [{ limits: { resumeAttempts: '2' } }, /limits\.resumeAttempts must be a number above 0/],
+    [{ limits: { resumeMaxWaitHours: -1 } }, /limits\.resumeMaxWaitHours must be a number above 0/],
+    [{ limits: { refusalsInARow: 2.5 } }, /limits\.refusalsInARow must be a whole number/],
+  ] as const) {
+    assert.throws(() => parseRules(value, 'rules'), message);
+  }
+  // A wait may be a fraction; a count may not.
+  assert.equal(parseRules({ limits: { resumeFirstDelaySeconds: 0.5 } }, 'rules').limits.resumeFirstDelaySeconds, 0.5);
+});
+
+test('a gate is the system\'s only with rules in force and a wall in force', () => {
+  const rules = parseRules({ gates: { resume: 'auto', accept: 'shadow' } }, 'rules');
+  assert.equal(gateMode(rules, 'resume', true), 'auto');
+  assert.equal(gateMode(rules, 'accept', true), 'shadow');
+  assert.equal(gateMode(rules, 'start', true), 'person');
+  assert.equal(gateMode(rules, 'resume', false), 'person', 'no wall: a person decides');
+  assert.equal(gateMode(null, 'resume', true), 'person', 'no rules: a person decides');
+  assert.equal(NO_RULES('prj_any'), null);
+});
+
+const review = (revision: number, results: Record<string, CriterionReview['result']>): Review => ({
+  reviewId: 'rev',
+  revision,
+  attempt: 1,
+  candidate: 1,
+  artifacts: [],
+  criteria: Object.entries(results).map(([criterionId, result]) => ({ criterionId, result, testedVersion: null, evidence: null, reviewer: 'reviewer:vigivela' }) as CriterionReview),
+  passed: 0,
+  total: Object.keys(results).length,
+  createdAt: T(0),
+});
+
+test('a failed review stops the work loop at the cap on reviews, and earlier when nothing newly passes', () => {
+  const limits = { ...DEFAULT_LIMITS, reviewRounds: 3 };
+  const ab = review(1, { A: 'fail', B: 'fail' });
+  const b = review(1, { A: 'pass', B: 'fail' });
+  assert.equal(reviewStop([], limits), null);
+  assert.equal(reviewStop([ab], limits), null);
+  assert.equal(reviewStop([ab, b], limits), null, 'A newly passes: progress');
+  assert.deepEqual(reviewStop([ab, b, review(1, { A: 'fail', B: 'pass' })], limits), { kind: 'rounds', detail: 'The order was reviewed 3 time(s); the cap is 3.' });
+  // The same failures twice in a row, whatever their order in the review.
+  assert.deepEqual(reviewStop([ab, review(1, { B: 'fail', A: 'fail' })], limits), {
+    kind: 'no_progress',
+    detail: 'Two reviews in a row failed the same criteria (A, B): the last attempt made no progress.',
+  });
+  // No progress is said before the cap is: it names the cause more exactly.
+  assert.equal(reviewStop([ab, b, b], limits)?.kind, 'no_progress');
+  // A changed agreement is a new start for "the same failures", not for the count.
+  assert.equal(reviewStop([ab, review(2, { A: 'fail', B: 'fail' })], limits), null);
+  assert.equal(reviewStop([ab, b, review(2, { A: 'pass', B: 'fail' })], limits)?.kind, 'rounds');
+  // Only failures count: an unverified criterion is not "the same failure".
+  assert.equal(reviewStop([review(1, { A: 'unverified' }), review(1, { A: 'unverified' })], limits), null);
+  // The count is never reset: past the cap every further failed review stops the loop.
+  assert.equal(reviewStop([ab, b, ab, b], limits)?.kind, 'rounds');
+});
+
+test('the service retries after a wait that doubles, up to a number of retries and a total wait', () => {
+  const limits = { ...DEFAULT_LIMITS, resumeFirstDelaySeconds: 30, resumeAttempts: 3, resumeMaxWaitHours: 1 };
+  assert.deepEqual(resumePlan(limits, 0, 0), { delayMs: 30_000 });
+  assert.deepEqual(resumePlan(limits, 1, 30_000), { delayMs: 60_000 });
+  assert.deepEqual(resumePlan(limits, 2, 90_000), { delayMs: 120_000 });
+  assert.deepEqual(resumePlan(limits, 3, 210_000), { stop: 'The service retried 3 time(s) by itself, which is the cap.' });
+  // The allowance is on the waits in all: the next one must still fit.
+  assert.deepEqual(resumePlan(limits, 1, 3_600_000 - 60_000), { delayMs: 60_000 });
+  assert.deepEqual(resumePlan(limits, 1, 3_600_000 - 59_999), { stop: 'The service waited 3540 s over 1 retry; the next wait would pass the allowance of 1 h.' });
+  assert.deepEqual(resumePlan({ ...limits, resumeMaxWaitHours: 0.001 }, 0, 0), { stop: 'The service waited 0 s over 0 retries; the next wait would pass the allowance of 0.001 h.' });
+
+  assert.deepEqual(
+    (['temporary_failure', 'quota', 'other', 'login', 'not_installed'] as const).map(mayResume),
+    [true, true, true, false, false],
+  );
+});
+
+test('the block kinds are the ten of the design', () => {
+  const kinds: BlockKind[] = ['out_of_scope', 'protected', 'no_progress', 'needs_decision', 'unverified', 'rounds', 'limits', 'unavailable', 'ambiguous_effect', 'stop_condition'];
+  for (const kind of kinds) assert.equal(isBlockKind(kind), true, kind);
+  for (const other of ['executor_error', 'revoked', 'limit_reached', '']) assert.equal(isBlockKind(other), false, other);
+});
+
+// --- Block records --------------------------------------------------------------
+
+let dir: string;
+let db: Database;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'vgv-ladder-'));
+  db = openDatabase(join(dir, 'vigivela.db'));
+  transaction(db, () => {
+    insertProject(db, PROJECT, dir, T(0));
+    insertOrder(db, {
+      orderId: ORDER,
+      projectId: PROJECT,
+      revision: 1,
+      stateVersion: 1,
+      state: 'running',
+      sourceKind: 'direct',
+      sourceInterface: 'cli',
+      requester: null,
+      originalRequest: 'Do it',
+      createdAt: T(0),
+      updatedAt: T(0),
+    });
+  });
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const order = { orderId: ORDER, revision: 1 };
+const scope = (path: string, rung = 1, what = 'Returned to the executor.'): BlockInput => ({
+  kind: 'out_of_scope',
+  attempt: 1,
+  step: 'execute',
+  facts: facts(`${path} stayed out.`, { paths: [{ path, change: 'write', reason: 'out_of_scope', digest: null }], criteria: ['A'] }),
+  rung,
+  what,
+});
+
+test('a further occurrence of an open block is a step of the same block; it keeps every path and criterion seen', () => {
+  const first = openBlock(db, order, scope('notes/a.txt'), T(1));
+  assert.match(first.blockId, /^blk_/);
+  const second = openBlock(db, { ...order, revision: 2 }, { ...scope('notes/b.txt'), attempt: 2, facts: facts('notes/b.txt stayed out.', { paths: [{ path: 'notes/b.txt', change: 'write', reason: 'out_of_scope', digest: null }], criteria: ['B', 'A'] }) }, T(2));
+  assert.equal(second.blockId, first.blockId);
+  assert.equal(listBlocks(db, ORDER).length, 1);
+  assert.equal(second.revision, 2);
+  assert.equal(second.attempt, 2);
+  assert.equal(second.facts.detail, 'notes/b.txt stayed out.');
+  assert.deepEqual(second.facts.paths.map((p) => p.path), ['notes/a.txt', 'notes/b.txt']);
+  assert.deepEqual(second.facts.criteria, ['A', 'B']);
+  assert.deepEqual(second.steps, [
+    { rung: 1, at: T(1), what: 'Returned to the executor.' },
+    { rung: 1, at: T(2), what: 'Returned to the executor.' },
+  ]);
+  assert.equal(second.openedAt, T(1));
+
+  // A block of another kind is another block. The same path written twice is listed once.
+  const other = openBlock(db, order, { kind: 'unavailable', attempt: 2, step: 'execute', facts: facts('The model service answered 529.', { cause: 'temporary_failure' }), rung: 1, what: 'The service retries.' }, T(3));
+  assert.notEqual(other.blockId, first.blockId);
+  assert.equal(openBlock(db, order, scope('notes/a.txt'), T(4)).facts.paths.length, 2);
+
+  // The rung of a block is the highest it reached.
+  addBlockStep(db, other, 4, 'A person decides.', T(5));
+  addBlockStep(db, getBlock(db, other.blockId) ?? other, 1, 'Noted.', T(6));
+  assert.equal(getBlock(db, other.blockId)?.rung, 4);
+  assert.deepEqual(getBlock(db, other.blockId)?.steps.map((s) => s.rung), [1, 4, 1]);
+});
+
+test('a block ends once, with who ended it and how; a person\'s ending is the last rung', () => {
+  const block = openBlock(db, order, scope('notes/a.txt'), T(1));
+  openBlock(db, order, { kind: 'needs_decision', attempt: 1, step: 'execute', facts: facts('The executor asked.'), rung: 4, what: 'A person answers.' }, T(2));
+  assert.equal(isWorkLoop(block), true);
+  assert.equal(isWorkLoop({ kind: 'out_of_scope', rung: 4 }), false, 'once it reached a person the order waits on it');
+  assert.equal(isWorkLoop({ kind: 'needs_decision', rung: 1 }), false);
+
+  // Only what is selected ends.
+  assert.equal(endBlocks(db, ORDER, (b) => !isWorkLoop(b), { ending: 'person', by: 'person:test', command: 'reply', what: 'A person chose reply.' }, T(3)), 1);
+  assert.deepEqual(listOpenBlocks(db, ORDER).map((b) => b.kind), ['out_of_scope']);
+  const answered = listBlocks(db, ORDER).find((b) => b.kind === 'needs_decision');
+  assert.deepEqual([answered?.ending, answered?.endedBy, answered?.command, answered?.endedAt, answered?.rung], ['person', 'person:test', 'reply', T(3), 4]);
+
+  assert.equal(endBlocks(db, ORDER, isWorkLoop, { ending: 'recovered', by: 'reviewer:vigivela', what: 'Review 2 failed no criterion.' }, T(4)), 1);
+  const recovered = getBlock(db, block.blockId);
+  assert.deepEqual([recovered?.ending, recovered?.endedBy, recovered?.command, recovered?.rung], ['recovered', 'reviewer:vigivela', null, 1]);
+  assert.deepEqual(recovered?.steps.at(-1), { rung: 1, at: T(4), what: 'Review 2 failed no criterion.' });
+  // An ended block is not ended again, and a new occurrence is a new block.
+  assert.equal(endBlocks(db, ORDER, () => true, { ending: 'person', by: 'person:test', what: 'x' }, T(5)), 0);
+  assert.notEqual(openBlock(db, order, scope('notes/c.txt'), T(6)).blockId, block.blockId);
+
+  // A person's ending of a block low on the ladder records the rung it took.
+  endBlocks(db, ORDER, () => true, { ending: 'person', by: 'person:test', command: 'cancel', what: 'A person chose cancel.' }, T(7));
+  assert.deepEqual(listBlocks(db, ORDER).map((b) => [b.kind, b.ending, b.rung]), [
+    ['out_of_scope', 'recovered', 1],
+    ['needs_decision', 'person', 4],
+    ['out_of_scope', 'person', 4],
+  ]);
+});
+
+test('a block that stops the work loop takes over from the blocks the loop worked on', () => {
+  const worked = openBlock(db, order, scope('notes/a.txt'), T(1));
+  const waiting = openBlock(db, order, { kind: 'unavailable', attempt: 1, step: 'execute', facts: facts('down'), rung: 4, what: 'A person decides.' }, T(2));
+  const stop = openBlock(db, order, { kind: 'rounds', attempt: 2, step: 'execute', facts: facts('Reviewed 3 times.'), rung: 4, what: 'A person decides.' }, T(3));
+  supersedeWorkLoop(db, ORDER, stop, T(3));
+  const ended = getBlock(db, worked.blockId);
+  assert.deepEqual([ended?.ending, ended?.supersededBy, ended?.endedBy], ['superseded', stop.blockId, 'service']);
+  assert.equal(getBlock(db, waiting.blockId)?.endedAt, null, 'a block the order waits on is not taken over');
+  assert.equal(getBlock(db, stop.blockId)?.endedAt, null);
+
+  // What a person reads: the record without the fields the service keeps for itself.
+  const record = blockRecord(ended ?? worked);
+  assert.deepEqual(Object.keys(record).sort(), ['attempt', 'blockId', 'command', 'endedAt', 'endedBy', 'ending', 'facts', 'kind', 'openedAt', 'resumeAt', 'revision', 'rung', 'step', 'steps']);
+  assert.deepEqual(Object.keys(record.steps[0] ?? {}).sort(), ['at', 'rung', 'what']);
+  assert.deepEqual(Object.keys(record.facts.paths[0] ?? {}).sort(), ['change', 'digest', 'path', 'reason']);
+});
+
+test('a pending retry is kept on its block until the block ends', () => {
+  const block = openBlock(db, order, { kind: 'unavailable', attempt: 1, step: 'execute', facts: facts('down', { cause: 'temporary_failure' }), rung: 1, what: 'The service retries.' }, T(1));
+  assert.deepEqual(listPendingResumes(db), []);
+  setBlockResume(db, block.blockId, T(31), 6);
+  assert.deepEqual(listPendingResumes(db).map((b) => [b.blockId, b.resumeAt, b.waitVersion]), [[block.blockId, T(31), 6]]);
+  endBlocks(db, ORDER, () => true, { ending: 'person', by: 'person:test', command: 'fail', what: 'A person chose fail.' }, T(2));
+  assert.deepEqual(listPendingResumes(db), []);
+  assert.deepEqual([getBlock(db, block.blockId)?.resumeAt, getBlock(db, block.blockId)?.waitVersion], [null, null]);
+});
+
+// --- The brief ------------------------------------------------------------------
+
+test('a brief says what stopped the order, what was tried, each command, and what the rules recommend', () => {
+  const worked = openBlock(db, order, scope('notes/a.txt'), T(1));
+  const stop = openBlock(db, order, { kind: 'no_progress', attempt: 2, step: 'execute', facts: facts('Two reviews in a row failed A.', { criteria: ['A'] }), rung: 4, what: 'A person decides.' }, T(3));
+  supersedeWorkLoop(db, ORDER, stop, T(3));
+  const pending: Extract<PendingDecision, { kind: 'resolve_block' }> = { kind: 'resolve_block', reason: 'Review 2: 0/1 criteria pass.', commands: ['retry', 'fail', 'cancel'] };
+  const takenOver = listBlocks(db, ORDER).filter((b) => b.supersededBy === stop.blockId);
+  const brief = briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, pending, getBlock(db, stop.blockId) ?? null, takenOver);
+  assert.deepEqual(Object.keys(brief).sort(), ['blockId', 'kind', 'options', 'recommended', 'summary', 'tried', 'why']);
+  assert.equal(brief.blockId, stop.blockId);
+  assert.equal(brief.kind, 'no_progress');
+  assert.equal(brief.summary, 'Two reviews in a row failed A.');
+  // What the superseded block tried comes first, in the order it happened.
+  assert.deepEqual(brief.tried.map((t) => [t.rung, t.at]), [
+    [1, T(1)],
+    [1, T(3)],
+    [4, T(3)],
+  ]);
+  assert.equal(worked.steps[0]?.what, brief.tried[0]?.what);
+  assert.deepEqual(brief.options, [
+    { command: 'retry', does: 'Grants one further round: one attempt and its review. The counters of the order are not reset.', run: 'vigivela retry ord_test --at 9' },
+    { command: 'fail', does: 'Closes the order as failed. What was brought into the project stays there.', run: 'vigivela fail ord_test "<reason>" --at 9' },
+    { command: 'cancel', does: 'Closes the order as cancelled. What was brought into the project stays there.', run: 'vigivela cancel ord_test "<reason>" --at 9' },
+  ]);
+  assert.deepEqual(Object.keys(brief.options[0] ?? {}).sort(), ['command', 'does', 'run']);
+  assert.equal(brief.recommended, null);
+
+  // A retry does what the step it resumes does.
+  assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'review' }, pending, null, []).options[0]?.does, 'Reviews the files again as they are now.');
+  assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'intake' }, pending, null, []).options[0]?.does, 'Runs intake again.');
+
+  // A cause that is not a block kind still gets its commands; nothing is recommended.
+  const plain = briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, pending, null, []);
+  assert.deepEqual([plain.blockId, plain.kind, plain.summary, plain.recommended, plain.tried.length], [null, null, 'Review 2: 0/1 criteria pass.', null, 0]);
+
+  // A recommendation is made only for a command that is on offer.
+  const limits = openBlock(db, order, { kind: 'limits', attempt: 2, step: 'execute', facts: facts('No attempt is left.', { cause: 'attempts' }), rung: 4, what: 'A person decides.' }, T(4));
+  assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, { ...pending, commands: ['fail', 'cancel'] }, limits, []).recommended, 'fail');
+  assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, { ...pending, commands: ['cancel'] }, limits, []).recommended, null);
+
+  const question: Extract<PendingDecision, { kind: 'answer_question' }> = { kind: 'answer_question', questionId: 'q_1', question: 'Which file?', expectedDecision: 'A path.', commands: ['reply', 'cancel'] };
+  const asked = openBlock(db, order, { kind: 'needs_decision', attempt: 2, step: 'execute', facts: facts('The executor asked: Which file?', { questionId: 'q_1' }), rung: 4, what: 'A person answers.' }, T(5));
+  const answer = briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, question, asked, []);
+  assert.equal(answer.recommended, 'reply');
+  assert.equal(answer.options[0]?.run, 'vigivela reply ord_test "<answer>" --at 9');
+  assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, question, null, []).summary, 'Which file?');
+});

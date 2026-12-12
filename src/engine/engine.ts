@@ -11,6 +11,7 @@ import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
   ArtifactRef,
+  BlockPath,
   CommandRun,
   ContextVersion,
   Criterion,
@@ -18,6 +19,7 @@ import type {
   DecisionCommand,
   LeftOutChange,
   OrderState,
+  RefusedWrite,
   Review,
   WaitingReason,
   WorkOrder,
@@ -50,16 +52,20 @@ import {
   listAttempts,
   listEvents,
   listOpenProcessAttempts,
+  listOrderAttempts,
   listQuestions,
   markAttemptApplied,
   markAttemptProcessEnded,
   recordAttemptImport,
   recordAttemptProcess,
+  recordAttemptRefusals,
   recordUsage,
   saveDraft,
+  type AttemptRefusals,
   type AttemptRow,
   type ImportRecord,
 } from '../store/engine.ts';
+import { getBlock, listBlocks, listPendingResumes, setBlockResume, type BlockRow } from '../store/blocks.ts';
 import {
   activeAuthorization,
   activeClaim,
@@ -79,8 +85,10 @@ import { endCheckRun, insertCheckRun, latestCheckSet, listOpenCheckRuns } from '
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { getProjectById, getSources } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
+import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
-import { blockOrder, checkWriteClaim, claimStep, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
+import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
+import { gateMode, mayResume, NO_RULES, resumePlan, reviewStop, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import type { Wall, WallView } from './wall.ts';
@@ -147,6 +155,36 @@ function latestPerPath(refs: readonly ArtifactRef[]): ArtifactRef[] {
   return [...latest.values()];
 }
 
+// A write the service refused because of where it would land. It is counted
+// against the caps of a call; any other failed write is not.
+class WriteRefused extends VigivelaError {
+  readonly refusal: RefusedWrite;
+
+  constructor(refusal: RefusedWrite) {
+    super('not_authorized', refusal.detail);
+    this.refusal = refusal;
+  }
+}
+
+// The refused writes of a call in flight.
+interface CallRefusals extends AttemptRefusals {
+  inARow: number;
+}
+
+// Events whose reason tells the next attempt why the work came back.
+const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'no_progress', 'rounds', 'out_of_scope', 'protected'];
+
+// What an attempt tried to change outside the agreement: the writes the
+// service refused during its call, and the changes it left out at import
+// because of where they would land.
+function scopePaths(attempt: AttemptRow): BlockPath[] {
+  const refused = (attempt.refusals?.writes ?? []).map((w): BlockPath => ({ path: w.path, change: 'write', reason: w.reason, digest: null }));
+  const leftOut = (attempt.import?.leftOut ?? [])
+    .filter((c) => c.reason === 'out_of_scope' || c.reason === 'protected')
+    .map((c): BlockPath => ({ path: c.path, change: c.change, reason: c.reason, digest: c.digest }));
+  return [...refused, ...leftOut];
+}
+
 export interface EngineOptions {
   db: Database;
   executor: ExecutorAdapter | null;
@@ -161,6 +199,9 @@ export interface EngineOptions {
   // Directories no executor is given, wherever they lie: the service's state
   // and runtime directories.
   hidden?: readonly string[];
+  // The rules in force for a project: gate modes and the caps of the ladder.
+  // Left out, no rules are in force anywhere.
+  rules?: RulesSource;
 }
 
 export class Engine {
@@ -172,6 +213,7 @@ export class Engine {
   private readonly workBase: string;
   private readonly wall: Wall;
   private readonly hidden: readonly string[];
+  private readonly rules: RulesSource;
   private readonly saver: BunSqliteSaver;
   private readonly graph;
   private readonly runners = new Map<string, Promise<void>>();
@@ -179,6 +221,12 @@ export class Engine {
   private readonly calls = new Map<string, AbortController>();
   // Executor processes started by calls in flight, by attempt ID.
   private readonly children = new Map<string, StartedChild>();
+  // Refused writes of calls in flight, by attempt ID.
+  private readonly refused = new Map<string, CallRefusals>();
+  // Timers of calls the service retries by itself, by block ID.
+  private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Blocks whose retry could not be armed at the last try, so that each is reported once.
+  private readonly unarmable = new Set<string>();
   private stopping = false;
 
   constructor(options: EngineOptions) {
@@ -190,6 +238,7 @@ export class Engine {
     this.workBase = options.workBase;
     this.wall = options.wall;
     this.hidden = options.hidden ?? [];
+    this.rules = options.rules ?? NO_RULES;
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
   }
@@ -231,6 +280,11 @@ export class Engine {
         } catch (error) {
           if (!this.stopping) this.log(`order ${orderId}: engine error: ${(error as Error).stack ?? String(error)}`);
         }
+        // Here, after the workflow run returned, and never inside a step of
+        // it: a timer set inside a run carries the run's context, and the
+        // workflow started from it is taken for a part of that finished run
+        // and does nothing. armResumes() raises no error.
+        this.armResumes();
       } while (this.dirty.has(orderId) && !this.stopping);
     })().finally(() => this.runners.delete(orderId));
     this.runners.set(orderId, run);
@@ -240,7 +294,14 @@ export class Engine {
   // The service calls stopLeftoverProcesses() first, before it takes requests.
   recover(): void {
     this.removeStaleWorkCopies();
+    // Each kick also arms the retries the service still owes (see kick).
     for (const orderId of listOpenOrderIds(this.db)) this.kick(orderId);
+  }
+
+  // Whether a wall confines what the service starts. Without one the service
+  // decides nothing by itself (every gate is a person's).
+  private wallInForce(): boolean {
+    return this.wall.containment.mode !== 'off' && this.wall.containment.mode !== 'unavailable';
   }
 
   // A work copy outlives its call only while its changes wait to be brought
@@ -345,6 +406,9 @@ export class Engine {
   // not applied; its attempt is recovered after the next start.
   async stop(): Promise<void> {
     this.stopping = true;
+    // A pending retry stays recorded on its block and is armed again at the next start.
+    for (const timer of this.resumeTimers.values()) clearTimeout(timer);
+    this.resumeTimers.clear();
     for (const controller of this.calls.values()) controller.abort();
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
@@ -449,6 +513,7 @@ export class Engine {
       remainingLimits: null,
       priorReview: null,
       returnReason: null,
+      overriddenStopConditions: [],
     };
     const tools: ExecutorTools = {
       publish: async () => {
@@ -521,9 +586,14 @@ export class Engine {
         return;
       }
       const executor = this.executor?.name ?? 'executor';
+      this.executorAnswered(row, response, now);
       switch (response.kind) {
         case 'needsDecision':
           this.askQuestion(row, attempt, response, 'intake', now);
+          break;
+        case 'stopConditionMet':
+          // No agreement is in force during intake, so there is no condition to meet.
+          this.failedCall(row, attempt, 'It reported a stop condition during intake, before any agreement was in force.', false, 'intake', now);
           break;
         case 'result': {
           if (!response.proposal) {
@@ -571,10 +641,10 @@ export class Engine {
           break;
         }
         case 'unavailable':
-          this.waitForExecutor(row, response.reason, response.detail, 'intake', now);
+          this.waitForExecutor(row, attempt, response.reason, response.detail, 'intake', now);
           break;
         case 'error':
-          this.failedCall(row, response.message, response.retryable, 'intake', now);
+          this.failedCall(row, attempt, response.message, response.retryable, 'intake', now);
           break;
       }
       markAttemptApplied(this.db, attempt.attemptId, now);
@@ -632,7 +702,7 @@ export class Engine {
     const priorReview: Review | null = listReviews(this.db, row.orderId, row.revision).at(-1) ?? null;
     // Why the person sent the work back: a returned candidate or a returned change proposal.
     const returned = listEvents(this.db, row.orderId)
-      .filter((e) => e.revision === row.revision && (e.kind === 'correction' || e.kind === 'change_rejected'))
+      .filter((e) => e.revision === row.revision && RETURN_KINDS.includes(e.kind))
       .at(-1);
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
     // An executor that edits files itself works in a copy of the project made
@@ -663,13 +733,14 @@ export class Engine {
       remainingLimits: { tokens: limits.tokensLeft, attempts: limits.attemptsLeft },
       priorReview,
       returnReason: returned?.reason ?? null,
+      overriddenStopConditions: this.overriddenStops(row.orderId, attempt.attemptId),
     };
     const tools: ExecutorTools = {
       publish: async (path, content) => {
         if (workDir !== null) {
           throw new VigivelaError('not_authorized', 'This executor works in a copy of the project: it edits files there, and the service brings its changes in after the call.');
         }
-        return this.publish(row, claim, attempt, path, content);
+        return this.mediatedPublish(row, claim, attempt, path, content);
       },
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
@@ -783,6 +854,14 @@ export class Engine {
             step: 'execute',
             commands: ['retry', 'fail', 'cancel'],
             payload: { conflicts },
+            block: {
+              kind: 'ambiguous_effect',
+              attempt: null,
+              step: 'execute',
+              facts: facts(`The outcome of an interrupted write cannot be established (${conflicts.join('; ')}).`),
+              rung: 4,
+              what: 'An effect whose outcome cannot be established is a person\'s to decide.',
+            },
           },
           now,
         );
@@ -790,6 +869,47 @@ export class Engine {
     });
     for (const intent of open) this.log(`order ${row.orderId}: reconciled write of ${intent.path} (${intent.operationKey})`);
     return conflicts.length > 0;
+  }
+
+  // A write an executor asks the service to make during its call. A write
+  // refused for where it would land is answered with what was refused and why,
+  // so that the executor can reach the goal another way inside the agreement,
+  // and it is counted. Where rules are in force the count has caps: at so many
+  // refusals in a row, or in one call, the service ends the call.
+  private mediatedPublish(order: OrderRow, claim: ClaimRow, attempt: AttemptRow, path: string, content: string | Uint8Array): ArtifactRef {
+    const state = this.refused.get(attempt.attemptId) ?? { writes: [], inARow: 0, ended: null };
+    if (state.ended) throw new VigivelaError('not_authorized', 'The service ended this call: it takes no further write.');
+    try {
+      const ref = this.publish(order, claim, attempt, path, content);
+      state.inARow = 0;
+      return ref;
+    } catch (error) {
+      if (!(error instanceof WriteRefused)) throw error;
+      state.writes.push(error.refusal);
+      state.inARow += 1;
+      this.refused.set(attempt.attemptId, state);
+      const limits = this.rules(order.projectId)?.limits;
+      if (limits) {
+        state.ended = state.inARow >= limits.refusalsInARow ? 'refusals_in_a_row' : state.writes.length >= limits.refusalsPerAttempt ? 'refusals_per_attempt' : null;
+        if (state.ended) {
+          this.log(`order ${order.orderId}: ending the call of attempt ${attempt.number}: ${endedBecause(state)}`);
+          this.calls.get(order.orderId)?.abort();
+          throw new VigivelaError('not_authorized', `${error.message} The service ended this call: ${endedBecause(state)}`);
+        }
+      }
+      throw error;
+    }
+  }
+
+  // The stop conditions a person decided to go on past, for this attempt only.
+  // A person's retry on a met stop condition is their override for one round:
+  // it holds for the first execution attempt after it, and for no later one.
+  private overriddenStops(orderId: string, attemptId: string): string[] {
+    const attempts = listOrderAttempts(this.db, orderId, 'execute').filter((a) => a.outcome !== 'interrupted' || a.attemptId === attemptId);
+    return listBlocks(this.db, orderId)
+      .filter((b) => b.kind === 'stop_condition' && b.ending === 'person' && b.command === 'retry' && b.endedAt !== null && b.facts.condition !== null)
+      .filter((b) => attempts.find((a) => a.startedAt >= (b.endedAt ?? ''))?.attemptId === attemptId)
+      .map((b) => b.facts.condition ?? '');
   }
 
   // The mediated write. Record the intent, write the file atomically, then
@@ -801,12 +921,12 @@ export class Engine {
   // all), and of the work copy's mode only the executable bit is carried over.
   private publish(order: OrderRow, claim: ClaimRow, attempt: AttemptRow, path: string, content: string | Uint8Array, executable?: boolean): ArtifactRef {
     const rel = normalizeRelativePath(path);
-    if (rel === null) throw new VigivelaError('not_authorized', `"${path}" is not a path inside the workspace.`);
+    if (rel === null) throw new WriteRefused({ path, reason: 'out_of_scope', detail: `"${path}" is not a path inside the workspace.` });
     const root = this.requireProject(order.projectId).root;
     const decision = this.writeDecision(order, rel);
     if (!decision.ok) {
       this.log(`order ${order.orderId}: refused a write of ${rel} by attempt ${attempt.number}: ${decision.detail}`);
-      throw new VigivelaError('not_authorized', decision.detail);
+      throw new WriteRefused({ path: rel, reason: decision.reason, detail: decision.detail });
     }
     const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
     const digest = digestOf(bytes);
@@ -959,6 +1079,14 @@ export class Engine {
           step: 'execute',
           commands: ['retry', 'fail', 'cancel'],
           payload: { attemptId: attempt.attemptId },
+          block: {
+            kind: 'ambiguous_effect',
+            attempt: attempt.number,
+            step: 'execute',
+            facts: facts(`The changes of attempt ${attempt.number} could not all be brought into the project (${failure}).`),
+            rung: 4,
+            what: 'An effect whose outcome cannot be established is a person\'s to decide.',
+          },
         },
         now,
       );
@@ -1097,6 +1225,7 @@ export class Engine {
         return;
       }
       const executor = this.executor?.name ?? 'executor';
+      this.executorAnswered(row, response, now);
       switch (response.kind) {
         case 'result': {
           // A proposal during execution that alters the agreement pauses for a
@@ -1133,17 +1262,82 @@ export class Engine {
           endActiveClaim(this.db, row.orderId, 'released', now);
           this.askQuestion(row, attempt, response, 'execute', now);
           break;
+        case 'stopConditionMet':
+          endActiveClaim(this.db, row.orderId, 'released', now);
+          this.stopConditionMet(row, attempt, response, now);
+          break;
         case 'unavailable':
           endActiveClaim(this.db, row.orderId, 'released', now);
-          this.waitForExecutor(row, response.reason, response.detail, 'execute', now);
+          this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now);
           break;
         case 'error':
           endActiveClaim(this.db, row.orderId, 'released', now);
-          this.failedCall(row, response.message, response.retryable, 'execute', now);
+          if (attempt.refusals?.ended) this.blockAfterRefusals(row, attempt, attempt.refusals, now);
+          else this.failedCall(row, attempt, response.message, response.retryable, 'execute', now);
           break;
       }
       markAttemptApplied(this.db, attempt.attemptId, now);
     });
+  }
+
+  // The service ended a call at a cap on refused writes. The worker was told
+  // at every refusal and went on, so trying in place is exhausted; the next
+  // rung (a resolver) is not built, and a person decides.
+  private blockAfterRefusals(row: OrderRow, attempt: AttemptRow, refusals: AttemptRefusals, now: string): void {
+    const kind = refusals.writes.some((w) => w.reason === 'protected') ? 'protected' : 'out_of_scope';
+    const paths = refusals.writes.map((w): BlockPath => ({ path: w.path, change: 'write', reason: w.reason, digest: null }));
+    const detail = `The service ended attempt ${attempt.number}: ${endedBecause(refusals)}`;
+    const about = facts(detail, { paths, cause: refusals.ended });
+    openBlock(
+      this.db,
+      row,
+      { kind, attempt: attempt.number, step: 'execute', facts: about, rung: 1, what: 'Each refused write was answered with what was refused and why. The executor went on writing outside the agreement.' },
+      now,
+    );
+    blockOrder(
+      this.db,
+      row,
+      {
+        kind,
+        reason: `${detail} An executor writes only what the work order allows.`,
+        step: 'execute',
+        commands: ['retry', 'fail', 'cancel'],
+        payload: { attemptId: attempt.attemptId, refused: refusals.writes.map((w) => w.path) },
+        block: { kind, attempt: attempt.number, step: 'execute', facts: about, rung: 4, what: 'The service ended the call at the cap. A resolver that could look for another approach is not built: a person decides.' },
+      },
+      now,
+    );
+  }
+
+  // The executor reports that a stop condition of the agreement is met. That
+  // is a claim, and it can only stop the order for a person: it is taken for a
+  // condition the agreement in force holds, and for no other text. In the one
+  // round a person granted past that condition it does not stop the order again.
+  private stopConditionMet(row: OrderRow, attempt: AttemptRow, response: Extract<ExecutorResponse, { kind: 'stopConditionMet' }>, now: string): void {
+    const agreement = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    const condition = agreement?.stopConditions.find((c) => c.trim() === response.condition.trim());
+    if (condition === undefined) {
+      this.failedCall(row, attempt, `It reported a stop condition the agreement does not hold: "${response.condition.slice(0, 200)}".`, false, 'execute', now);
+      return;
+    }
+    if (this.overriddenStops(row.orderId, attempt.attemptId).includes(condition)) {
+      this.failedCall(row, attempt, `It stopped on a condition a person decided to go on past for this round: "${condition}".`, false, 'execute', now);
+      return;
+    }
+    const detail = `The executor reported that a stop condition of the agreement is met: ${condition}`;
+    blockOrder(
+      this.db,
+      row,
+      {
+        kind: 'stop_condition',
+        reason: `${detail}${response.evidence.length > 0 ? ` (${response.evidence.join('; ')})` : ''}`,
+        step: 'execute',
+        commands: ['retry', 'fail', 'cancel'],
+        payload: { attemptId: attempt.attemptId, condition },
+        block: { kind: 'stop_condition', attempt: attempt.number, step: 'execute', facts: facts(detail, { condition }), rung: 4, what: 'A stop condition is a person\'s to decide: they wrote it to be stopped.' },
+      },
+      now,
+    );
   }
 
   // The agreement an execution result proposes, and the fields in which it
@@ -1281,17 +1475,49 @@ export class Engine {
       const pending = checks.criteria.filter((c) => c.result === 'pending');
       const grant = activeAuthorization(this.db, row.orderId, row.revision);
       const payload = { reviewId: review.reviewId, passed, total: review.total };
+      const failedIds = failed.map((c) => c.criterionId);
+      // A failed criterion after changes stayed out of the project is a block
+      // of the work loop: the worker is told and tries inside the agreement.
+      const scope = scopePaths(attempt);
+      const scopeBlock = (what: string): void => {
+        if (scope.length === 0) return;
+        openBlock(
+          this.db,
+          current,
+          {
+            kind: scope.some((p) => p.reason === 'protected') ? 'protected' : 'out_of_scope',
+            attempt: attempt.number,
+            step: 'execute',
+            facts: facts(`Review ${sequence} failed ${failedIds.join(', ')} after ${scope.length} change(s) of attempt ${attempt.number} stayed out of the project.`, { paths: scope, criteria: failedIds }),
+            rung: 1,
+            what,
+          },
+          now,
+        );
+      };
+      // A review that fails nothing shows that the work got past such a block.
+      const recovered = (): number =>
+        endBlocks(this.db, row.orderId, isWorkLoop, { ending: 'recovered', by: REVIEWER, what: `Review ${sequence} (attempt ${attempt.number}) failed no criterion.` }, now);
       if (checks.unverifiable.length > 0) {
+        const unverifiable = `Some criteria cannot be checked: ${checks.unverifiable.map((u) => `${u.criterionId} (${u.reason})`).join('; ')}`;
         blockOrder(
           this.db,
           current,
           {
             kind: 'unverifiable_criteria',
             actor: REVIEWER,
-            reason: `Some criteria cannot be checked: ${checks.unverifiable.map((u) => `${u.criterionId} (${u.reason})`).join('; ')}`,
+            reason: unverifiable,
             step: 'review',
             commands: ['retry', 'fail', 'cancel'],
             payload,
+            block: {
+              kind: 'unverified',
+              attempt: attempt.number,
+              step: 'review',
+              facts: facts(unverifiable, { criteria: checks.unverifiable.map((u) => u.criterionId) }),
+              rung: 4,
+              what: 'Reviewing again by rule is not built: a person decides.',
+            },
           },
           now,
         );
@@ -1302,14 +1528,43 @@ export class Engine {
         const leftOut = attempt.import?.leftOut ?? [];
         const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(c)})`).join('; ')}${leftOutNote(leftOut)}`;
         const limits = remainingLimits(this.db, row.orderId, grant);
+        // With rules in force the work loop has caps of its own: so many
+        // reviews of one order, and two in a row that fail the same criteria.
+        const rules = this.rules(row.projectId);
+        const stop = rules ? reviewStop(listReviews(this.db, row.orderId), rules.limits) : null;
         if (limits.exhausted) {
+          scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
           blockOrder(
             this.db,
             current,
-            { kind: 'limit_reached', actor: REVIEWER, reason: `${reason}. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], payload },
+            { kind: 'limit_reached', actor: REVIEWER, reason: `${reason}. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], payload, block: limitsBlock(limits, failedIds) },
+            now,
+          );
+        } else if (stop) {
+          scopeBlock(`Review ${sequence} failed with these changes left out.`);
+          blockOrder(
+            this.db,
+            current,
+            {
+              kind: stop.kind,
+              actor: REVIEWER,
+              reason: `${reason}. ${stop.detail}`,
+              step: 'execute',
+              commands: ['retry', 'fail', 'cancel'],
+              payload: { ...payload, failed: failedIds },
+              block: {
+                kind: stop.kind,
+                attempt: attempt.number,
+                step: 'execute',
+                facts: facts(stop.detail, { criteria: failedIds }),
+                rung: 4,
+                what: 'A resolver that could look for another approach is not built: a person decides.',
+              },
+            },
             now,
           );
         } else {
+          scopeBlock('The work was returned to the executor with what stayed out and why, to reach the goal inside the agreement.');
           transition(
             this.db,
             {
@@ -1320,13 +1575,14 @@ export class Engine {
               kind: 'correction',
               actor: REVIEWER,
               reason,
-              payload: { ...payload, failed: failed.map((c) => c.criterionId) },
+              payload: { ...payload, failed: failedIds },
               step: 'execute',
             },
             now,
           );
         }
       } else if (pending.length > 0) {
+        recovered();
         const instructions = pending
           .map((p) => {
             const criterion = revision.workOrder.criteria.find((c) => c.id === p.criterionId);
@@ -1352,6 +1608,7 @@ export class Engine {
           now,
         );
       } else {
+        recovered();
         closeOrder(
           this.db,
           {
@@ -1565,11 +1822,17 @@ export class Engine {
       this.calls.delete(orderId);
       await this.settleChild(orderId, attemptId);
     }
+    const refused = this.refused.get(attemptId);
+    this.refused.delete(attemptId);
     if (this.stopping) throw new Error('The service is stopping.');
+    // A call the service ended is a failed call, whatever the executor returned from it.
+    if (refused?.ended) response = { kind: 'error', message: `The service ended the call: ${endedBecause(refused)}`, retryable: false, usage: response.usage };
+    const recorded = response;
     const now = this.now();
     transaction(this.db, () => {
-      finishAttempt(this.db, attemptId, response.kind, response, now);
-      for (const entry of response.usage) recordUsage(this.db, orderId, attemptId, entry, now);
+      finishAttempt(this.db, attemptId, recorded.kind, recorded, now);
+      if (refused) recordAttemptRefusals(this.db, attemptId, { writes: refused.writes, ended: refused.ended });
+      for (const entry of recorded.usage) recordUsage(this.db, orderId, attemptId, entry, now);
     });
     const attempt = getAttempt(this.db, attemptId);
     if (!attempt) throw new Error(`Attempt ${attemptId} vanished.`);
@@ -1617,51 +1880,272 @@ export class Engine {
       },
       now,
     );
-  }
-
-  private waitForExecutor(row: OrderRow, reason: string, detail: string, step: string, now: string): void {
-    const waiting: WaitingReason = { cause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).` };
-    transition(
+    // The category only routes the question. A question about the project, or
+    // a choice inside the agreement, could be looked up by a resolver, which is
+    // not built; every other category, an unknown one and none are a person's.
+    // A response stored before categories existed has neither field.
+    const category = response.category ?? null;
+    const given = response.categoryGiven ?? null;
+    const lookup = category === 'fact_about_project' || category === 'choice_within_agreement';
+    openBlock(
       this.db,
+      row,
       {
-        orderId: row.orderId,
-        expectedVersion: row.stateVersion,
-        from: [row.state],
-        to: 'waiting_for_executor',
-        kind: 'executor_unavailable',
-        actor: SERVICE_ACTOR,
-        reason: waiting.detail,
-        pendingDecision: { kind: 'resolve_block', reason: waiting.detail, commands: ['retry', 'fail', 'cancel'] },
-        waiting,
-        step,
+        kind: 'needs_decision',
+        attempt: attempt.number,
+        step: returnStep,
+        facts: facts(
+          `The executor asked: ${response.question}${category ? ` (category ${category})` : given !== null ? ` (it gave the category "${given}", which is not a known one)` : ' (it gave no category)'}`,
+          { category, questionId },
+        ),
+        rung: 4,
+        what: lookup ? 'A resolver that could look this up in the project is not built: a person answers.' : 'A question of this kind is a person\'s to answer.',
       },
       now,
     );
   }
 
-  private failedCall(row: OrderRow, message: string, retryable: boolean, step: string, now: string): void {
+  // The executor answered a call. If the order had waited for it to be usable
+  // again, it got past that block without a person.
+  private executorAnswered(row: OrderRow, response: ExecutorResponse, now: string): void {
+    if (response.kind === 'unavailable' || (response.kind === 'error' && response.retryable)) return;
+    endBlocks(this.db, row.orderId, (b) => b.kind === 'unavailable', { ending: 'recovered', by: SERVICE_ACTOR, what: `The executor answered the call (${response.kind}).` }, now);
+  }
+
+  // How many calls the service retried by itself for the order, and how long
+  // the order waited for them in all: read from the events, so that no
+  // decision resets them.
+  private resumesMade(orderId: string): { count: number; waitedMs: number } {
+    const events = listEvents(this.db, orderId);
+    let count = 0;
+    let waitedMs = 0;
+    events.forEach((event, i) => {
+      if (event.kind !== 'resumed') return;
+      count += 1;
+      const before = events[i - 1];
+      if (before) waitedMs += Math.max(0, Date.parse(event.createdAt) - Date.parse(before.createdAt));
+    });
+    return { count, waitedMs };
+  }
+
+  // The order waits for an executor that could not be used, or that failed in
+  // a way that may pass. Where the rules give the service the `resume` gate, a
+  // wall is in force and the cause is one that waiting can cure, the service
+  // retries the call by itself after a growing wait, inside its caps.
+  // Otherwise, and at the caps, a person decides. Call inside transaction().
+  private waitOnExecutor(
+    row: OrderRow,
+    attempt: AttemptRow,
+    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string },
+    now: string,
+  ): void {
+    const rules = this.rules(row.projectId);
+    const barred = this.resumeBarred(row.projectId);
+    let delayMs: number | null = null;
+    let why = '';
+    if (!mayResume(wait.cause)) {
+      why = wait.cause === 'login' ? 'A login is a person\'s to give.' : 'Only a person can install the executor.';
+    } else if (barred !== null || !rules) {
+      why = barred ?? '';
+    } else {
+      const made = this.resumesMade(row.orderId);
+      const plan = resumePlan(rules.limits, made.count, made.waitedMs);
+      if ('stop' in plan) why = plan.stop;
+      else delayMs = plan.delayMs;
+    }
+    const resumeAt = delayMs === null ? null : new Date(Date.parse(now) + delayMs).toISOString();
+    // The time of a pending retry is kept on the block, not in the waiting
+    // reason: the status adds it while the retry is pending, and stops when
+    // it is withdrawn.
+    const written = transition(
+      this.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: row.stateVersion,
+        from: [row.state],
+        to: wait.to,
+        kind: wait.kind,
+        actor: SERVICE_ACTOR,
+        reason: wait.detail,
+        pendingDecision: { kind: 'resolve_block', reason: wait.detail, commands: ['retry', 'fail', 'cancel'] },
+        waiting: { cause: wait.waitingCause, detail: wait.detail },
+        step: wait.step,
+      },
+      now,
+    );
+    const block = openBlock(
+      this.db,
+      row,
+      {
+        kind: 'unavailable',
+        attempt: attempt.number,
+        step: wait.step === 'intake' ? 'intake' : 'execute',
+        facts: facts(wait.detail, { cause: wait.cause }),
+        rung: resumeAt === null ? 4 : 1,
+        what: resumeAt === null ? `${why} A person decides.` : `The service retries the call by itself at ${resumeAt}.`,
+      },
+      now,
+    );
+    setBlockResume(this.db, block.blockId, resumeAt, resumeAt === null ? null : written.stateVersion);
+  }
+
+  // Why the service may not retry a call by itself for the project as things
+  // are now, or null when it may: rules must be in force that give it the
+  // `resume` gate, and a wall must be. Asked when a retry is scheduled and
+  // again before it is made, because a restart can change either.
+  private resumeBarred(projectId: string): string | null {
+    const rules = this.rules(projectId);
+    if (!rules) return 'No rules are in force that let the service retry by itself.';
+    if (gateMode(rules, 'resume', this.wallInForce()) === 'auto') return null;
+    return this.wallInForce() ? 'The rules leave retrying to a person.' : 'No wall is in force, so the service decides nothing by itself.';
+  }
+
+  // A retry the service had scheduled is a person's after all. Call inside transaction().
+  private withdrawResume(block: BlockRow, why: string, now: string): void {
+    setBlockResume(this.db, block.blockId, null, null);
+    addBlockStep(this.db, block, 4, `${why} A person decides.`, now);
+    this.log(`order ${block.orderId}: the retry the service had scheduled is withdrawn (${why})`);
+  }
+
+  // Arm a timer for every call the service is to retry by itself. Called
+  // after every run of an order's workflow, the one at a start included, from
+  // outside the run (see kick); arming twice adds nothing. It raises no
+  // error: it is called by runners and by timers, where nothing would catch one.
+  private armResumes(): void {
+    if (this.stopping || !this.executor) return;
+    let pending: BlockRow[];
+    try {
+      pending = listPendingResumes(this.db);
+    } catch (error) {
+      this.log(`the retries the service owes could not be read: ${(error as Error).message}`);
+      return;
+    }
+    // A block that is no longer pending needs no memory of a failed try.
+    for (const id of this.unarmable) if (!pending.some((b) => b.blockId === id)) this.unarmable.delete(id);
+    for (const block of pending) {
+      if (this.resumeTimers.has(block.blockId) || block.resumeAt === null) continue;
+      try {
+        // Not armed at all: a retry whose recorded time cannot be read (a timer
+        // given no number fires at once), and one scheduled under rules or a
+        // wall that are gone since (a restart).
+        const barred = Number.isNaN(Date.parse(block.resumeAt)) ? 'The time recorded for the retry cannot be read.' : this.resumeBarred(loadOrder(this.db, block.orderId).projectId);
+        if (barred !== null) {
+          transaction(this.db, () => this.withdrawResume(block, barred, this.now()));
+          this.unarmable.delete(block.blockId);
+          continue;
+        }
+      } catch (error) {
+        // One retry that cannot be armed must not keep the others from being
+        // armed, nor stop the service. It is tried again at the next run (an
+        // error that passes) and said once (a damaged record never passes).
+        if (!this.unarmable.has(block.blockId)) this.log(`block ${block.blockId}: its retry cannot be armed: ${(error as Error).message}`);
+        this.unarmable.add(block.blockId);
+        continue;
+      }
+      this.unarmable.delete(block.blockId);
+      // A timer takes no wait above 2^31 ms and fires at once when given one:
+      // a longer wait is cut here, and resume() arms again when it is early.
+      const delay = Math.min(MAX_TIMER_MS, Math.max(0, Date.parse(block.resumeAt) - Date.parse(this.now())));
+      this.resumeTimers.set(
+        block.blockId,
+        setTimeout(() => {
+          // Nothing catches what a timer raises: an error here would end the service.
+          try {
+            this.resume(block.blockId);
+          } catch (error) {
+            this.log(`block ${block.blockId}: engine error in its retry: ${(error as Error).stack ?? String(error)}`);
+          }
+        }, delay),
+      );
+    }
+  }
+
+  // The wait is over: retry the call, unless something moved the order
+  // meanwhile (a person decided, the order closed). The retry is recorded as
+  // the service's own act and counts against its caps.
+  private resume(blockId: string): void {
+    this.resumeTimers.delete(blockId);
+    if (this.stopping) return;
+    const now = this.now();
+    let resumed: string | null = null;
+    let early = false;
+    try {
+      transaction(this.db, () => {
+        const block = getBlock(this.db, blockId);
+        if (!block || block.endedAt !== null || block.resumeAt === null) return;
+        if (Date.parse(block.resumeAt) > Date.parse(now)) {
+          early = true;
+          return;
+        }
+        const row = loadOrder(this.db, block.orderId);
+        if (row.stateVersion !== block.waitVersion || (row.state !== 'waiting_for_retry' && row.state !== 'waiting_for_executor')) {
+          setBlockResume(this.db, blockId, null, null);
+          return;
+        }
+        const barred = this.resumeBarred(row.projectId);
+        if (barred !== null) {
+          this.withdrawResume(block, barred, now);
+          return;
+        }
+        transition(
+          this.db,
+          {
+            orderId: row.orderId,
+            expectedVersion: row.stateVersion,
+            from: [row.state],
+            to: row.step === 'intake' ? 'draft' : 'queued',
+            kind: 'resumed',
+            actor: SERVICE_ACTOR,
+            reason: `The service retried the call by itself. It had waited on: ${block.facts.detail}`,
+            payload: { blockId },
+            step: row.step,
+          },
+          now,
+        );
+        setBlockResume(this.db, blockId, null, null);
+        addBlockStep(this.db, block, 1, 'The service retried the call.', now);
+        resumed = row.orderId;
+      });
+    } catch (error) {
+      this.log(`block ${blockId}: the retry could not be started: ${(error as Error).message}`);
+      return;
+    }
+    if (early) this.armResumes();
+    if (resumed !== null) {
+      this.log(`order ${resumed}: the service retries the call by itself (block ${blockId})`);
+      this.kick(resumed);
+    }
+  }
+
+  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: 'login' | 'quota' | 'not_installed' | 'other', detail: string, step: string, now: string): void {
+    this.waitOnExecutor(
+      row,
+      attempt,
+      { to: 'waiting_for_executor', kind: 'executor_unavailable', cause: reason, waitingCause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).`, step },
+      now,
+    );
+  }
+
+  private failedCall(row: OrderRow, attempt: AttemptRow, message: string, retryable: boolean, step: string, now: string): void {
     const reason = `The executor reported an error: ${message}`;
     if (!retryable) {
       blockOrder(this.db, row, { kind: 'executor_error', reason, step, commands: ['retry', 'fail', 'cancel'] }, now);
       return;
     }
-    transition(
-      this.db,
-      {
-        orderId: row.orderId,
-        expectedVersion: row.stateVersion,
-        from: [row.state],
-        to: 'waiting_for_retry',
-        kind: 'temporary_failure',
-        actor: SERVICE_ACTOR,
-        reason,
-        pendingDecision: { kind: 'resolve_block', reason, commands: ['retry', 'fail', 'cancel'] },
-        waiting: { cause: 'temporary_failure', detail: reason },
-        step,
-      },
-      now,
-    );
+    this.waitOnExecutor(row, attempt, { to: 'waiting_for_retry', kind: 'temporary_failure', cause: 'temporary_failure', waitingCause: 'temporary_failure', detail: reason, step }, now);
   }
+}
+
+// The longest wait a timer takes (setTimeout treats a longer one as none).
+const MAX_TIMER_MS = 2_000_000_000;
+
+// Why the service ended a call, as a sentence.
+function endedBecause(refusals: AttemptRefusals): string {
+  const paths = refusals.writes.map((w) => w.path);
+  const shown = `${paths.slice(-5).join(', ')}${paths.length > 5 ? `, after ${paths.length - 5} earlier` : ''}`;
+  return refusals.ended === 'refusals_per_attempt'
+    ? `${paths.length} writes were refused in this call (${shown}).`
+    : `the last writes in a row were all refused (${shown}).`;
 }
 
 const FAILURE_OUTPUT_CHARS = 800;
