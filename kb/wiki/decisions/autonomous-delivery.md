@@ -93,14 +93,16 @@ After the wall was built the user doubted that it leaves an AI able to work, ask
 - **Hiding everything by default broke the user's own agent setup**: a guard hook's script was not visible and every command was refused, until four folders were listed. The two ready-made walls read everything that is not denied and worked unchanged.
 - **This project's wall has no way to let one service through**; the ready-made ones take a list of domains.
 - **A key can stay outside the wall**: a forwarder outside adds it, shown with a made-up key for a plain request.
+- **On a Mac the two ready-made walls behave as on Linux**, with the same settings: the task was finished, the stand-ins were hidden, the commands had no network (the agent's own sandbox) or the model service only (the sandbox runtime), and the agent's login worked inside the sandbox runtime. This project's wall cannot run there.
 - **What a wall is needed for** (the answer given to the user): it is what deciding without a person requires, not what the product requires. Where a person approves the start and looks at the result, the work copy and the import do their part without it.
 
 ## Open Questions
 
 - **Resolved** (2026-12-12) Which mechanism contains an executor process on the first deployment (one Linux machine, one OS user) — [[decisions/autonomous-delivery]] (Built: walls: bubblewrap)
 - **Open** (2026-12-12) How an executor behind the wall reaches the one network service it needs, its model API, without reaching anything else — needs: the user's decision between a forwarder of this project's own (shown to work for a plain request) and the sandbox runtime's list of domains; and a run with a real key.
-- **Open** (2026-12-12) What contains an executor on macOS, on Windows, or on a Linux that forbids unprivileged user namespaces — needs: the Mac round of the experiment (`tasks/2026-12-12-real-agent-wall-spike/todo.md`, Open items 1); the sandbox runtime is the candidate.
-- **Open** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform — needs: the user's decision, the Mac round, and a trial from inside the compiled program.
+- **Resolved** (2026-12-12) What contains an executor on macOS: the agent's own sandbox and the sandbox runtime both did, in the Mac round of the experiment.
+- **Open** (2026-12-12) What contains an executor on Windows, or on a Linux that forbids unprivileged user namespaces — needs: a run on such a machine; the sandbox runtime is the candidate.
+- **Open** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform — needs: the user's decision (the Linux and Mac rounds are in), and a trial from inside the compiled program.
 - **Open** (2026-12-12) Where the first rules of a project come from when it has none — needs: a design before stage 3 (the user's memo, `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D).
 - **Open** (2026-12-12) Whether acceptance without a person holds in use — needs: an early test of an evaluator on known-bad cases, and failure thresholds fixed before the pilot (same memo).
 

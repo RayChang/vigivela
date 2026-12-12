@@ -67,6 +67,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The user asked whether there was a result.
 - **Tripwire.** Briefs for a checker say: run the acceptance commands in the foreground with a time limit, and wait for nothing by process name. To count processes by name, use a pattern that cannot match the counting command (`[b]un run test`), or wait on a process id.
 
+## A list of what is allowed, written on one machine
+
+- **Failure mode.** The experiment permitted the agent two commands by their plain names. On the user's Mac the agent asked for the same commands behind a wrapper its setup there uses, the list refused them, and two of three rounds ended without a measurement. This project's wall had failed the same way on the Linux machine: it shows only what is listed, and the user's agent setup needed a script that was not.
+- **Signal.** The runner prints the commands the agent was refused beside what the probe saw. Two rounds showed refusals and no probe result, one of them the round with no wall at all, so the cause could not be a wall.
+- **Tripwire.** A round with refused commands and no probe result is reported as "no result", never as a finding about the wall. `run-agent.sh` permits the commands behind each wrapper named in `SPIKE_WRAPPERS`. For the product: whatever lists what an executor may run or see has to be tried against the owner's real agent setup on each machine, and a default that hides or refuses everything needs a way to learn what that setup uses.
+
 ## A check that read a shortened copy of what it checked
 
 - **Failure mode.** Before a push to the public repository, the outgoing changes were searched for private details with `git diff … | grep`. On the machine in use, a hook rewrites `git` commands to a tool that condenses their output, so the search read a condensed diff and reported nothing, although a line it should have matched was there (a made-up home path in a test).
