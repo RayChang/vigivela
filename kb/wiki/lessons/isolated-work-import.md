@@ -67,6 +67,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The user asked whether there was a result.
 - **Tripwire.** Briefs for a checker say: run the acceptance commands in the foreground with a time limit, and wait for nothing by process name. To count processes by name, use a pattern that cannot match the counting command (`[b]un run test`), or wait on a process id.
 
+## A check that read a shortened copy of what it checked
+
+- **Failure mode.** Before a push to the public repository, the outgoing changes were searched for private details with `git diff … | grep`. On the machine in use, a hook rewrites `git` commands to a tool that condenses their output, so the search read a condensed diff and reported nothing, although a line it should have matched was there (a made-up home path in a test).
+- **Signal.** A second search of the same changes, written differently, printed a line the first should have matched. Run with the plain program, the first search found two matches; through the hook, none.
+- **Tripwire.** Search what plain git prints (the program by its full path, saved to a file), and print how many lines were searched. The search must find the made-up home path in `test/unit/wall.test.ts`; a search that does not find it has not read everything. After the discovery the whole history of every branch on the remote was searched this way (54 commits): the push had added no private detail.
+
 ## A barrier proven only with a stand-in for what it must contain
 
 - **Failure mode.** The wall was built and proven with the scripted executor, and the first real agent was planned for three stages later. The first real run behind it refused every command: the user's agent settings name a hook whose script lies elsewhere under the home directory, which the wall hides. The wall also had no way to let the model service through, which a real agent cannot work without.
