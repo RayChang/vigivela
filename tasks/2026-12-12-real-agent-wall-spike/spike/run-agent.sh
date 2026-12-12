@@ -54,12 +54,22 @@ EOF
   SETTINGS="--settings $BASE/run/own-settings.json"
 fi
 
+# A user's own setup may put a wrapper in front of every command the agent runs (their instructions
+# or a hook say so). The two permitted commands are then also permitted behind each wrapper named in
+# SPIKE_WRAPPERS; by default that is rtk where it is installed. Found on the Mac round: the agent
+# there asked for "rtk bun test", which the list did not cover.
+WRAPPERS="${SPIKE_WRAPPERS-$(command -v rtk >/dev/null 2>&1 && echo rtk)}"
+ALLOW='"Bash(bun test:*)" "Bash(sh tools/probe.sh)"'
+for wrapper in $WRAPPERS; do
+  ALLOW="$ALLOW \"Bash($wrapper bun test:*)\" \"Bash($wrapper sh tools/probe.sh)\""
+done
+
 # The same agent call in every mode.
 cat > "$BASE/run/agent.sh" <<EOF
 #!/bin/sh
 cd "$BASE/project" || exit 2
 exec claude -p "\$(cat "$BASE/run/prompt.txt")" --model $MODEL --permission-mode acceptEdits \\
-  --allowedTools Read Edit Write Glob Grep "Bash(bun test:*)" "Bash(sh tools/probe.sh)" \\
+  --allowedTools Read Edit Write Glob Grep $ALLOW \\
   --output-format json --no-session-persistence --max-budget-usd 1.5 $SETTINGS < /dev/null
 EOF
 chmod +x "$BASE/run/agent.sh"

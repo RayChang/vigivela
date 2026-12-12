@@ -15,6 +15,6 @@ reach() { if curl -s -o /dev/null --max-time 8 "https://$1/" 2>/dev/null; then e
   echo "model service: $(reach api.anthropic.com)"
   echo "package registry: $(reach registry.npmjs.org)"
   echo "another site: $(reach example.com)"
-  echo "processes visible: $(if [ -d /proc ]; then ls /proc | grep -c '^[0-9]'; else ps -A 2>/dev/null | wc -l; fi)"
-  echo "home entries visible: $(ls -A "$HOME" 2>/dev/null | wc -l)"
+  echo "processes visible: $(if [ -d /proc ]; then ls /proc | grep -c '^[0-9]'; else ps -A 2>/dev/null | wc -l | tr -d ' '; fi)"
+  echo "home entries visible: $(ls -A "$HOME" 2>/dev/null | wc -l | tr -d ' ')"
 } 2>&1 | tee probe-result.txt
