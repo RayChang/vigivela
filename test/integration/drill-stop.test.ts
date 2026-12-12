@@ -32,7 +32,8 @@ const SCRIPT = script([
   },
   {
     match: 'long run',
-    intake: [{ respond: 'proposal', proposal: proposal() }],
+    // late.txt is a deliverable, so that only the revoked claim stands between the worker and the file.
+    intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'result.txt', description: 'The result.' }, { path: 'late.txt', description: 'Written late.' }] }) }],
     // Keeps running until the service aborts it, then still tries to write and claims success.
     execute: [{ respond: 'artifacts', afterAbort: true, ignorePublishErrors: true, files: [{ path: 'late.txt', content: 'too late\n' }] }],
   },

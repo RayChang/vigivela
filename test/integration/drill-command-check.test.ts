@@ -145,7 +145,7 @@ test('a registered check decides by its exit status: failing sends the work back
   // The public shapes of the evidence of a command, of one run and of a review.
   assert.deepEqual(Object.keys(failed).sort(), ['args', 'checkedAt', 'observed', 'passed', 'runs', 'testedDigest', 'tool']);
   assert.deepEqual(Object.keys(failed.runs?.[0] ?? {}).sort(), ['durationMs', 'exitCode', 'outputBytes', 'outputDigest', 'outputTail', 'runId', 'signal', 'timedOut']);
-  assert.deepEqual(Object.keys(r.finalReview ?? {}).sort(), ['artifacts', 'attempt', 'candidate', 'createdAt', 'criteria', 'passed', 'reviewId', 'revision', 'total']);
+  assert.deepEqual(Object.keys(r.finalReview ?? {}).sort(), ['artifacts', 'attempt', 'candidate', 'createdAt', 'criteria', 'leftOut', 'passed', 'removed', 'reviewId', 'revision', 'total']);
   // A file check carries no runs.
   assert.equal('runs' in (r.finalReview?.criteria.find((c) => c.criterionId === 'A')?.evidence ?? {}), false);
   assert.deepEqual(failed.args, { check: 'total', run: JSON.stringify(['sh', 'tools/total.sh']) });

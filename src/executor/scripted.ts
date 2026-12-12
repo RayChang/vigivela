@@ -4,6 +4,8 @@
 // The script is a JSON file named by VIGIVELA_TEST_EXECUTOR:
 //
 //   { "name": "scripted", "version": "1", "capabilities": ["workspace.write"],
+//     "writes"?: "work_copy",   -- like an agent that edits files itself: every execution call
+//                                 gets a copy of the project, and steps use "edits"
 //     "scenarios": [ { "match": "<substring of the request>",
 //                      "intake": [Step, ...], "execute": [Step, ...] } ] }
 //
@@ -20,15 +22,22 @@
 //                                    when stopped, return at once, or with "spawnWaits": true keep
 //                                    waiting until the process exits
 //     "ignorePublishErrors"?: true, -- report success even when a write is refused
-//     "tamper"?: [{ "path", "content" }] } -- afterwards, write these files directly into the
+//     "tamper"?: [{ "path", "content" }], -- afterwards, write these files directly into the
 //                                            workspace, bypassing publish (as an agent with
 //                                            workspace access could)
+//     "edits"?: [Edit, ...] }       -- with "writes": "work_copy": change the work copy directly.
+//                                    Edit is one of { "path", "content", "executable"?: true },
+//                                    { "path", "remove": true }, { "path", "linkTo": target },
+//                                    { "path", "hardLinkTo": absolute path }, { "path", "pipe": true },
+//                                    { "path", "lockedDir": true } (a directory nobody may read)
 //   { "respond": "unavailable", "reason", "detail" }
 //   { "respond": "error", "message", "retryable" }
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
 //               "returnReasonContains"?: text }, "then": Step, "else": Step }
-import { readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { VigivelaError } from '../core/errors.ts';
 import { resolveForWrite } from '../core/workspace.ts';
 import type { ExecutorAdapter, ExecutorPurpose, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
@@ -63,17 +72,48 @@ function waitForAbort(signal: AbortSignal): Promise<void> {
   });
 }
 
+// One change in the work copy, made the way a process with file access makes
+// it: no check of where the path leads. The service decides afterwards what
+// it brings into the project.
+function applyEdit(workDir: string, edit: Record<string, unknown>): void {
+  const file = join(workDir, String(edit.path));
+  if (edit.remove === true) {
+    rmSync(file, { recursive: true, force: true });
+    return;
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  if (typeof edit.linkTo === 'string') {
+    rmSync(file, { recursive: true, force: true });
+    symlinkSync(edit.linkTo, file);
+  } else if (typeof edit.hardLinkTo === 'string') {
+    rmSync(file, { recursive: true, force: true });
+    linkSync(edit.hardLinkTo, file);
+  } else if (edit.pipe === true) {
+    rmSync(file, { recursive: true, force: true });
+    spawnSync('mkfifo', [file]);
+  } else if (edit.lockedDir === true) {
+    mkdirSync(file, { recursive: true });
+    writeFileSync(join(file, 'inside.txt'), 'inside\n');
+    chmodSync(file, 0o000);
+  } else {
+    writeFileSync(file, String(edit.content ?? ''));
+    if (edit.executable === true) chmodSync(file, 0o755);
+  }
+}
+
 export class ScriptedExecutor implements ExecutorAdapter {
   readonly name: string;
   readonly version: string;
   readonly capabilities: readonly string[];
+  readonly writes: 'mediated' | 'work_copy';
   private readonly scenarios: Scenario[];
 
-  constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[]) {
+  constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[], writes: 'mediated' | 'work_copy' = 'mediated') {
     this.name = name;
     this.version = version;
     this.capabilities = capabilities;
     this.scenarios = scenarios;
+    this.writes = writes;
   }
 
   static load(path: string): ScriptedExecutor {
@@ -90,6 +130,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (!Array.isArray(capabilities) || !capabilities.every((c) => typeof c === 'string')) {
       bad(path, 'capabilities must be an array of strings');
     }
+    if (parsed.writes !== undefined && parsed.writes !== 'mediated' && parsed.writes !== 'work_copy') bad(path, 'writes must be "mediated" or "work_copy"');
     if (!Array.isArray(parsed.scenarios)) bad(path, 'scenarios must be an array');
     const scenarios = parsed.scenarios.map((s, i) => {
       if (!isRecord(s) || typeof s.match !== 'string' || s.match === '') bad(path, `scenarios[${i}].match must be a non-empty string`);
@@ -99,7 +140,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         execute: steps(s.execute, path, `scenarios[${i}].execute`),
       };
     });
-    return new ScriptedExecutor(name, version, capabilities as string[], scenarios);
+    return new ScriptedExecutor(name, version, capabilities as string[], scenarios, parsed.writes === 'work_copy' ? 'work_copy' : 'mediated');
   }
 
   private pick(request: ExecutorRequest): Step | string {
@@ -141,6 +182,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
       case 'proposal':
         return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: null, usage };
       case 'change':
+        // An executor may have worked in its copy before it found the agreement too narrow.
+        if (Array.isArray(step.edits) && request.workDir !== null) for (const edit of step.edits) if (isRecord(edit)) applyEdit(request.workDir, edit);
         return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: typeof step.reason === 'string' ? step.reason : null, usage };
       case 'artifacts': {
         if (step.afterAbort === true) await waitForAbort(signal);
@@ -163,6 +206,10 @@ export class ScriptedExecutor implements ExecutorAdapter {
             if (step.ignorePublishErrors !== true) throw error;
             published.push(String(file.path));
           }
+        }
+        if (Array.isArray(step.edits)) {
+          if (request.workDir === null) return { kind: 'error', message: 'Scripted executor: "edits" needs "writes": "work_copy".', retryable: false, usage };
+          for (const edit of step.edits) if (isRecord(edit)) applyEdit(request.workDir, edit);
         }
         if (Array.isArray(step.tamper)) {
           for (const file of step.tamper) {

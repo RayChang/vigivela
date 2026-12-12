@@ -3,7 +3,9 @@
 // writes must land together.
 import type { ProcessRecord } from '../executor/process.ts';
 import type {
+  ArtifactRef,
   ContextVersion,
+  LeftOutChange,
   OrderState,
   Question,
   UsageEntry,
@@ -230,6 +232,18 @@ export interface AttemptRow {
   // The executor process the call started, if any, and when it was seen to end.
   process: ProcessRecord | null;
   processEndedAt: string | null;
+  // What was brought into the project from this attempt's work copy.
+  import: ImportRecord | null;
+}
+
+// The outcome of importing a work copy: the files written into the project
+// (each also an artifact of the attempt), the files removed from it, and the
+// changes that were left out.
+export interface ImportRecord {
+  imported: ArtifactRef[];
+  removed: string[];
+  leftOut: LeftOutChange[];
+  at: string;
 }
 
 interface RawAttempt {
@@ -249,6 +263,7 @@ interface RawAttempt {
   applied_at: string | null;
   process: string | null;
   process_ended_at: string | null;
+  import: string | null;
 }
 
 function toAttempt(r: RawAttempt): AttemptRow {
@@ -269,10 +284,11 @@ function toAttempt(r: RawAttempt): AttemptRow {
     appliedAt: r.applied_at,
     process: r.process ? (JSON.parse(r.process) as ProcessRecord) : null,
     processEndedAt: r.process_ended_at,
+    import: r.import ? (JSON.parse(r.import) as ImportRecord) : null,
   };
 }
 
-export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt'>): void {
+export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import'>): void {
   db.query(
     `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, claim_id, executor, executor_version,
        context_versions, started_at)
@@ -335,6 +351,10 @@ export function finishAttempt(db: Database, attemptId: string, outcome: string, 
     response ? JSON.stringify(response) : null,
     attemptId,
   );
+}
+
+export function recordAttemptImport(db: Database, attemptId: string, record: ImportRecord): void {
+  db.query('UPDATE attempts SET import = ? WHERE attempt_id = ?').run(JSON.stringify(record), attemptId);
 }
 
 export function markAttemptApplied(db: Database, attemptId: string, now: string): void {

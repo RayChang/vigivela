@@ -1,4 +1,5 @@
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
@@ -163,7 +164,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const now = (): string => new Date().toISOString();
   let engine: Engine;
   try {
-    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log) });
+    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work') });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();

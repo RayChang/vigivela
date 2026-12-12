@@ -9,6 +9,7 @@ import type {
   CriterionOutcome,
   CriterionReview,
   DeliveryReport,
+  LeftOutChange,
   Observation,
   ObservationKind,
   Review,
@@ -310,8 +311,8 @@ export function judgeCriterion(
 
 export function listReviews(db: Database, orderId: string, revision?: number): Review[] {
   const reviews = db
-    .query<{ review_id: string; revision: number; sequence: number; artifacts: string; created_at: string; candidate: number }, [string]>(
-      `SELECT r.review_id, r.revision, r.sequence, r.artifacts, r.created_at, a.number AS candidate
+    .query<{ review_id: string; revision: number; sequence: number; artifacts: string; created_at: string; candidate: number; import: string | null }, [string]>(
+      `SELECT r.review_id, r.revision, r.sequence, r.artifacts, r.created_at, a.number AS candidate, a.import AS import
        FROM reviews r JOIN attempts a ON a.attempt_id = r.attempt_id WHERE r.order_id = ? ORDER BY r.revision, r.sequence`,
     )
     .all(orderId)
@@ -339,6 +340,8 @@ export function listReviews(db: Database, orderId: string, revision?: number): R
       passed: criteria.filter((c) => c.result === 'pass').length,
       total: criteria.length,
       createdAt: r.created_at,
+      leftOut: r.import ? (JSON.parse(r.import) as { leftOut: LeftOutChange[] }).leftOut : [],
+      removed: r.import ? (JSON.parse(r.import) as { removed: string[] }).removed : [],
     };
   });
 }
