@@ -91,7 +91,7 @@ Follow-ups, not started:
 
 ## Results
 
-Starting commit: `d1a1701` (`develop`), with the blind-judge commit `17e3f7d` fast-forwarded underneath so the two branches merge in order. Nothing is pushed.
+Starting commit: `d1a1701` (`develop`), with the blind-judge commit `17e3f7d` fast-forwarded underneath so the two branches merge in order. Merged into `develop` (see "Merge").
 
 Commands and what they showed, on the final tree:
 
@@ -123,8 +123,13 @@ An independent verifier (fresh context, read-only) ran `bun run typecheck`, `bun
 
 Not done, and why:
 
-- Nothing is pushed or merged: that is the user's call.
-- The follow-ups in Open items 4 to 8.
+- The follow-ups in Open items 4 to 11.
+
+### Merge
+
+On 2026-12-12 the user asked for the push and the merge, which is also their agreement to the changes in `docs/` listed below. Before the push the whole outgoing change (5 commits against `develop`: the blind-judge experiment and this stage; 11,195 added lines; every commit message) was searched for private details on plain git output saved to a file. The search found the made-up path of `test/unit/wall.test.ts` over the tree, which shows it works, and nothing in the outgoing lines; in the commit messages only the author name and the session trailer every earlier commit carries. The repository was public with no open pull request. `git push origin feature/policy-rules-gates:develop` → a fast-forward, `d1a1701..f49bcbc`.
+
+The three points of Open items 1 to 3 are still the user's to confirm; the merge does not settle them.
 
 ### What changed in `docs/`
 
