@@ -553,7 +553,10 @@ export class Engine {
       return {};
     }
     if (last && !last.endedAt) {
-      transaction(this.db, () => finishAttempt(this.db, last.attemptId, 'interrupted', null, this.now()));
+      transaction(this.db, () => {
+        finishAttempt(this.db, last.attemptId, 'interrupted', null, this.now());
+        this.recordCutShort(row, last);
+      });
     }
     const executor = this.requireExecutor(row.projectId);
     await this.prepared(executor);
@@ -891,14 +894,44 @@ export class Engine {
         summary: 'Recovered after a restart: the attempt was cut short after publishing; its artifacts were verified on disk.',
         usage: [],
       };
-      transaction(this.db, () => finishAttempt(this.db, attempt.attemptId, 'recovered', response, now));
+      transaction(this.db, () => {
+        finishAttempt(this.db, attempt.attemptId, 'recovered', response, now);
+        this.recordCutShort(row, attempt);
+      });
       this.log(`order ${row.orderId}: attempt ${attempt.number} was cut short; reusing ${artifacts.length} verified artifact(s)`);
       const recovered = getAttempt(this.db, attempt.attemptId);
       if (recovered) this.applyExecute(recovered);
       return;
     }
-    transaction(this.db, () => finishAttempt(this.db, attempt.attemptId, 'interrupted', null, now));
+    transaction(this.db, () => {
+      finishAttempt(this.db, attempt.attemptId, 'interrupted', null, now);
+      this.recordCutShort(row, attempt);
+    });
     this.requeue(loadOrder(this.db, row.orderId), `Attempt ${attempt.number} was cut short before it published anything.`);
+  }
+
+  // A call that a restart found cut short was made, and what it used was
+  // never reported. It goes on record as one call of unknown size, so that the
+  // order's total says "unknown" and not a sum that leaves the call out. What
+  // the call reported before it was cut short stays as it is.
+  private recordCutShort(row: Pick<OrderRow, 'orderId' | 'projectId'>, attempt: AttemptRow): void {
+    const executor = this.executorFor(row.projectId);
+    const rework = attempt.purpose === 'execute' && listReviews(this.db, row.orderId, attempt.revision).length > 0;
+    recordUsage(
+      this.db,
+      row.orderId,
+      attempt.attemptId,
+      {
+        callId: `${attempt.executor}:${attempt.purpose}:r${attempt.revision}:${attempt.number}:cut-short`,
+        phase: attempt.purpose === 'intake' ? 'intake' : rework ? 'retry' : 'execution',
+        // Who paid is the executor's to say, when it is still the one chosen.
+        source: (executor?.name === attempt.executor ? executor.usageSource : undefined) ?? attempt.executor,
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: null,
+      },
+      this.now(),
+    );
   }
 
   private requeue(row: OrderRow, reason: string): void {

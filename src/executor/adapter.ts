@@ -186,6 +186,9 @@ export interface ExecutorAdapter {
   // through ExecutorTools.publish. work_copy: it edits files itself, so the
   // service gives each execution call a copy of the project to work in.
   readonly writes?: 'mediated' | 'work_copy';
+  // The source its usage entries name: the executor and who pays for it. The
+  // service uses it for a call that was cut short before it reported anything.
+  readonly usageSource?: string;
   // Bring what the adapter says of itself (its version) up to date. The
   // service calls it before it records a call, and it never raises: an
   // executor that cannot be used says so in the call's response.

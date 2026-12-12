@@ -133,6 +133,10 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return this.settings.model ?? MODEL_API_DEFAULT_MODEL;
   }
 
+  get usageSource(): string {
+    return `${MODEL_API}:${this.settings.billingSource}`;
+  }
+
   // What an attempt records as the executor's version: the model asked for, and the client that asks.
   get version(): string {
     return `${this.model} (sdk ${SDK_VERSION})`;
