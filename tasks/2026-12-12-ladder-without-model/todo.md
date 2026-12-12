@@ -83,7 +83,7 @@ One list, in the order they matter.
 
 Answered by the user on 2026-12-12, after the report of this stage:
 
-1. Merging: asked for. This branch, which holds the two before it (`feature/isolated-work-import`, `chore/real-agent-wall-spike`), goes to `develop` by a fast-forward.
+1. Merging: done (Results, Merge). This branch, which holds the two before it (`feature/isolated-work-import`, `chore/real-agent-wall-spike`), went to `develop` by a fast-forward.
 2. Memo items 1 to 3 of `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D: decided, and recorded there and in the design as U11 to U13.
 4. Two leftover folders of stand-in files from the real-agent experiment, outside the repository, named in the task file of that experiment: the user deletes them and asked for the command.
 
@@ -160,6 +160,10 @@ Five read-only checks, each by a fresh `dispatch-verifier` that had not written 
 - Code: `src/engine/ladder.ts`, `src/engine/blocks.ts`, `src/store/blocks.ts` (new); `src/engine/engine.ts`, `src/engine/claims.ts`, `src/engine/report.ts`, `src/service/decisions.ts`, `src/service/handlers.ts`, `src/service/server.ts`, `src/executor/adapter.ts`, `src/executor/scripted.ts`, `src/store/engine.ts`, `src/store/execution.ts`, `src/store/migrations.ts` (version 8), `src/core/contracts.ts`, `src/cli/format.ts`.
 - Tests: `test/integration/drill-ladder.test.ts`, `test/unit/ladder.test.ts`, `test/unit/database.test.ts`; `bunfig.toml`.
 - Knowledge base: `kb/wiki/lessons/ladder-without-model.md` (new), `kb/wiki/decisions/autonomous-delivery.md`, the index and the log.
+
+### Merge
+
+On 2026-12-12 the user asked for the merge. Before the push the whole outgoing change (30 commits against `develop`, 8,549 added lines, and every commit message) was searched for private details on plain git output; the search found the made-up path of `test/unit/wall.test.ts` over the whole tree, and in the outgoing lines only that path and the names of the two leftover folders of the real-agent experiment, which were public on that experiment's branch already. The repository was public, with no pull requests. `develop` went from `36c08fa` to `4f8a29f` by a fast-forward (`git push origin feature/ladder-without-model:develop`), and the local `develop` followed. It holds stage 1, the real-agent experiment and this stage.
 
 ### Failed or pending checks
 
