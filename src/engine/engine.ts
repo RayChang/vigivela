@@ -384,12 +384,32 @@ export class Engine {
   // attempt before it can matter, and stop its group when the call is stopped.
   // `view` is what the process finds at the project's path: a work copy it may
   // change, or the project itself, read-only.
-  private spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): ExecutorChild {
-    const controller = this.calls.get(orderId);
-    if (!controller || controller.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
+  private async spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): Promise<ExecutorChild> {
+    const before = this.calls.get(orderId);
+    if (!before || before.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
     if (getAttempt(this.db, attemptId)?.process) throw new VigivelaError('invalid_request', 'An executor call can start one process.');
-    const walled = this.wall.wrap(argv, view, process.env, { hosts: options.hosts ?? [] });
-    const started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }) }, this.now());
+    const walled = await this.wall.wrap(argv, view, process.env, {
+      hosts: options.hosts ?? [],
+      ...(options.read === undefined ? {} : { read: options.read }),
+      ...(options.inherit === undefined ? {} : { inherit: options.inherit }),
+    });
+    // Building a wall takes time: the call may have been stopped meanwhile,
+    // or have started its one process. From here to the record of the
+    // process nothing waits, so nothing can come between.
+    const controller = this.calls.get(orderId);
+    if (!controller || controller.signal.aborted || getAttempt(this.db, attemptId)?.process) {
+      walled.release();
+      throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
+    }
+    let started;
+    try {
+      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }) }, this.now());
+    } catch (error) {
+      walled.release();
+      throw error;
+    }
+    // What the wall set up for this one process goes when the process does.
+    void started.exited.then(walled.release, walled.release);
     try {
       transaction(this.db, () => recordAttemptProcess(this.db, attemptId, started.record));
     } catch (error) {
@@ -1887,7 +1907,7 @@ export class Engine {
           // candidate and writes only to its own scratch space.
           let walled;
           try {
-            walled = this.wall.wrap(check.run, { root, source: root, writable: false }, checkEnvironment(process.env));
+            walled = await this.wall.wrap(check.run, { root, source: root, writable: false }, checkEnvironment(process.env));
           } catch (error) {
             problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
             break;
@@ -1914,7 +1934,8 @@ export class Engine {
               );
               this.log(`order ${row.orderId}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
             },
-          });
+          // Whether it ran or could not start: what the wall set up for it goes.
+          }).finally(walled.release);
           if (result.kind === 'not_started') {
             problem = `The command of ${check.name} could not be started: ${result.reason}`;
             break;

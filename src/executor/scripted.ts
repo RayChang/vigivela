@@ -198,7 +198,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
         if (Array.isArray(step.spawn)) {
           // Like an adapter that returns as soon as it is stopped, without waiting
           // for its process: ending the process is the service's job.
-          const child = tools.spawn(step.spawn.map(String));
+          // "hosts" names what the process must reach, as a real adapter does for its agent.
+          const child = await tools.spawn(step.spawn.map(String), Array.isArray(step.hosts) ? { hosts: step.hosts.map(String) } : {});
           const exit = step.spawnWaits === true ? await child.exited : await Promise.race([child.exited, waitForAbort(signal).then(() => null)]);
           if (exit === null || signal.aborted) return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };
           if (exit.code !== 0) return { kind: 'error', message: `The executor process ended with ${exit.code ?? exit.signal}.`, retryable: false, usage };

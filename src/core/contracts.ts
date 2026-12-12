@@ -664,7 +664,7 @@ export interface ConfigView {
   projectId: ProjectId;
   connections: MachineConnection[];
   executor: ExecutorChoice | null;
-  containment: { mode: 'bwrap' | 'off' | 'unavailable'; detail: string | null };
+  containment: { mode: 'bwrap' | 'srt' | 'off' | 'unavailable'; detail: string | null };
   // What stands between the chosen executor and the project's orders, in
   // words: a billing source that changed, a wall it cannot work behind, a
   // test executor that works every project instead. Empty when nothing does.

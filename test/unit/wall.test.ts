@@ -188,33 +188,36 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   const lines: string[] = [];
   const config = { read: undefined, hidden: [p.state], path: `${p.tools}`, log: (m: string) => void lines.push(m) };
 
-  const off = detectWall({ ...config, mode: 'off' });
+  const off = await detectWall({ ...config, mode: 'off' });
   assert.equal(off.containment.mode, 'off');
   assert.match(off.containment.detail ?? '', /Turned off by the owner/);
   const env = { PATH: '/usr/bin', SECRET: 'kept as the caller passed it' };
-  assert.deepEqual(off.wrap(['sh', '-c', 'true'], { root: p.root, source: p.tree, writable: true }, env), { argv: ['sh', '-c', 'true'], cwd: p.tree, env, label: 'sh' });
+  const { release, ...unwalled } = await off.wrap(['sh', '-c', 'true'], { root: p.root, source: p.tree, writable: true }, env);
+  assert.deepEqual(unwalled, { argv: ['sh', '-c', 'true'], cwd: p.tree, env, label: 'sh' });
+  release();
+  assert.equal(off.environment(env), env, 'with the wall off a process gets the environment as it is');
 
   // No bwrap on this PATH: nothing is started, and the reason says what to do.
-  const none = detectWall({ ...config, mode: undefined });
+  const none = await detectWall({ ...config, mode: undefined });
   assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
-  assert.throws(() => none.wrap(['sh'], { root: p.root, source: p.root, writable: false }, {}), /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+  await assert.rejects(none.wrap(['sh'], { root: p.root, source: p.root, writable: false }, {}), /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
 
   // A bwrap that does not work is as good as none.
   writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n');
   chmodSync(join(p.tools, 'bwrap'), 0o755);
-  const broken = detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
+  const broken = await detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
   assert.deepEqual(broken.containment, { mode: 'unavailable', detail: 'bwrap: setting up uid map: Permission denied' });
 
-  assert.throws(() => detectWall({ ...config, mode: 'maybe' }), /VIGIVELA_WALL must be "bwrap" or "off", got "maybe"\./);
-  assert.throws(() => detectWall({ ...config, mode: undefined, read: 'relative/path' }), /VIGIVELA_WALL_READ must list absolute paths/);
-  detectWall({ ...config, mode: 'off', read: '/no/such/dir' });
+  await assert.rejects(detectWall({ ...config, mode: 'maybe' }), /VIGIVELA_WALL must be "bwrap", "srt" or "off", got "maybe"\./);
+  await assert.rejects(detectWall({ ...config, mode: undefined, read: 'relative/path' }), /VIGIVELA_WALL_READ must list absolute paths/);
+  await detectWall({ ...config, mode: 'off', read: '/no/such/dir' });
   assert.deepEqual(lines, [], 'with the wall off the list is not read');
-  detectWall({ ...config, mode: undefined, read: `/no/such/dir:${p.tools}` });
+  await detectWall({ ...config, mode: undefined, read: `/no/such/dir:${p.tools}` });
   assert.deepEqual(lines, ['wall: /no/such/dir (VIGIVELA_WALL_READ) does not exist and is not shown']);
   // A listed path inside a directory of the service is not shown, by name or through a link.
   lines.length = 0;
   symlinkSync(join(p.state, 'work'), join(p.tools, 'work-link'));
-  detectWall({ ...config, mode: undefined, read: `${join(p.state, 'work')}:${join(p.tools, 'work-link')}:${p.state}` });
+  await detectWall({ ...config, mode: undefined, read: `${join(p.state, 'work')}:${join(p.tools, 'work-link')}:${p.state}` });
   assert.deepEqual(lines, [
     `wall: ${join(p.state, 'work')} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
     `wall: ${join(p.tools, 'work-link')} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
@@ -233,26 +236,36 @@ test('a process that needs hosts is started only by a wall that can give them; n
   // A bubblewrap wall (a stand-in that only passes the trial run) has no network at all.
   writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\nexit 0\n');
   chmodSync(join(p.tools, 'bwrap'), 0o755);
-  const wall = detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
+  const wall = await detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
   assert.equal(wall.containment.mode, 'bwrap');
-  assert.throws(
-    () => wall.wrap(['mytool'], view, {}, needs),
-    (error: unknown) => error instanceof WallRefusal && /^mytool was not started: it needs the network \(api\.anthropic\.com\), and the wall in force gives a process none\. Run the service with VIGIVELA_WALL=off/.test(error.message),
+  await assert.rejects(
+    wall.wrap(['mytool'], view, {}, needs),
+    (error: unknown) =>
+      error instanceof WallRefusal &&
+      /^mytool was not started: it needs the network \(api\.anthropic\.com\), and the wall in force gives a process none\. Run the service with VIGIVELA_WALL=srt for a wall that lets it reach these hosts and nothing else, or with VIGIVELA_WALL=off/.test(error.message),
   );
   assert.match(wall.refuses('Claude Code', needs) ?? '', /^Claude Code was not started: it needs the network \(api\.anthropic\.com\)/);
   // A process that needs none is started as before, with the network unshared.
   assert.equal(wall.refuses('mytool', { hosts: [] }), null);
-  const started = wall.wrap(['mytool'], view, {}, { hosts: [] });
+  const started = await wall.wrap(['mytool'], view, {}, { hosts: [] });
   assert.ok(started.argv.includes('--unshare-net'));
-  assert.deepEqual(started.argv, wall.wrap(['mytool'], view, {}).argv);
+  assert.deepEqual(started.argv, (await wall.wrap(['mytool'], view, {})).argv);
+  // A file the process names is shown where it is, read-only; one that is not there is passed over.
+  const login = join(p.base, 'login.json');
+  writeFileSync(login, '{}\n');
+  const shown = await wall.wrap(['mytool'], view, { CLAUDE_CONFIG_DIR: '/elsewhere', OTHER: 'x' }, { hosts: [], read: [login, join(p.base, 'absent')], inherit: ['CLAUDE_CONFIG_DIR'] });
+  assert.ok(mounts(shown.argv).includes(`--ro-bind ${login} ${login}`));
+  assert.equal(shown.argv.join(' ').includes('absent'), false);
+  assert.deepEqual(shown.env, { CLAUDE_CONFIG_DIR: '/elsewhere', TMPDIR: '/tmp', HOME: wall.environment({}).HOME });
+  assert.deepEqual(wall.environment({ CLAUDE_CONFIG_DIR: '/elsewhere', OTHER: 'x' }, { hosts: [], inherit: ['CLAUDE_CONFIG_DIR'] }), shown.env, 'a program is asked outside with the variables it gets inside');
 
   // With the wall off there is nothing to give or refuse.
-  const off = detectWall({ ...config, mode: 'off', path: p.tools });
+  const off = await detectWall({ ...config, mode: 'off', path: p.tools });
   assert.equal(off.refuses('Claude Code', needs), null);
-  assert.deepEqual(off.wrap(['mytool'], view, {}, needs).argv, ['mytool']);
+  assert.deepEqual((await off.wrap(['mytool'], view, {}, needs)).argv, ['mytool']);
 
   // A system that cannot confine starts nothing, and says the same beforehand.
-  const none = detectWall({ ...config, mode: undefined, path: join(p.base, 'empty') });
+  const none = await detectWall({ ...config, mode: undefined, path: join(p.base, 'empty') });
   assert.match(none.refuses('Claude Code', needs) ?? '', /^No process can be started: this system cannot confine it/);
-  assert.throws(() => none.wrap(['mytool'], view, {}, needs), (error: unknown) => error instanceof WallRefusal);
+  await assert.rejects(none.wrap(['mytool'], view, {}, needs), (error: unknown) => error instanceof WallRefusal);
 });

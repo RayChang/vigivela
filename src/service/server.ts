@@ -28,7 +28,7 @@ import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { probeClaudeCode } from '../executor/claude-code.ts';
+import { CLAUDE_CODE_INHERIT, probeClaudeCode } from '../executor/claude-code.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
@@ -208,7 +208,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const hidden = [paths.stateDir, paths.runtimeDir].map(realPath);
   let wall;
   try {
-    wall = detectWall({ mode: process.env.VIGIVELA_WALL, read: process.env.VIGIVELA_WALL_READ, hidden, path: process.env.PATH, log });
+    wall = await detectWall({ mode: process.env.VIGIVELA_WALL, read: process.env.VIGIVELA_WALL_READ, hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
   } catch (error) {
     db.close();
     lock.release();
@@ -219,11 +219,18 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   try {
     control = issueControlToken(paths.tokenPath);
   } catch (error) {
+    await wall.close();
     db.close();
     lock.release();
     throw error;
   }
-  log(wall.containment.mode === 'bwrap' ? 'wall: in force (bubblewrap)' : `wall: ${wall.containment.mode}: ${wall.containment.detail}`);
+  log(
+    wall.containment.mode === 'bwrap'
+      ? 'wall: in force (bubblewrap)'
+      : wall.containment.mode === 'srt'
+        ? 'wall: in force (sandbox runtime)'
+        : `wall: ${wall.containment.mode}: ${wall.containment.detail}`,
+  );
   const health: HealthResult = {
     service: SERVICE_NAME,
     protocolVersion: PROTOCOL_VERSION,
@@ -235,9 +242,10 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     containment: wall.containment,
   };
   const now = (): string => new Date().toISOString();
-  // What is installed is asked in the service's own environment: that is the
-  // one the executor's process is started with.
-  const executors = new ExecutorRegistry(db, loadExecutor(log), () => probeClaudeCode(process.env));
+  // What is installed is looked for in the service's own environment, and
+  // asked who pays in the one its process is started with: the service's own
+  // where no wall is in force, the few variables a wall lets through otherwise.
+  const executors = new ExecutorRegistry(db, loadExecutor(log), () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT })));
   let engine: Engine;
   try {
     engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: rulesFrom(db) });
@@ -245,6 +253,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();
   } catch (error) {
+    await wall.close();
     control.remove();
     db.close();
     lock.release();
@@ -266,6 +275,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // next service can only start once all of this is done.
       await server?.stop();
       await engine.stop();
+      // After the last process behind it ended: what the wall itself keeps running.
+      await wall.close().catch((error: unknown) => log(`wall: could not be closed: ${(error as Error).message}`));
       try {
         unlinkSync(paths.socketPath);
       } catch {
@@ -311,6 +322,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     chmodSync(paths.socketPath, 0o600);
   } catch (error) {
     void server?.stop(true);
+    await wall.close();
     control.remove();
     db.close();
     lock.release();

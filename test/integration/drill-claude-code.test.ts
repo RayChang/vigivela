@@ -11,13 +11,35 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
 import { cleanup, isAlive, queryDb, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
-afterEach(cleanup);
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) server.close();
+  await cleanup();
+});
+
+// A host on the machine's loopback that counts who asks it.
+function host(): Promise<{ port: number; requests: () => number }> {
+  let count = 0;
+  const server = createServer((_request, response) => {
+    count++;
+    response.end('hello\n');
+  });
+  servers.push(server);
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve({ port: typeof address === 'object' && address ? address.port : 0, requests: () => count });
+    });
+  });
+}
 
 const leftOutOf = (list: LeftOutChange[] | undefined): [string, string, string][] => (list ?? []).map((c) => [c.path, c.change, c.reason]);
 const flag = (argv: string[] | undefined, name: string): string | undefined => argv?.[(argv?.indexOf(name) ?? -1) + 1];
@@ -300,13 +322,63 @@ test('behind a wall that gives no network the agent is not started, and the orde
   const orderId = await submit(d, 'Write a greeting file');
   const waited = await until(d, orderId, 'the wait', inState('waiting_for_executor'));
   assert.equal(waited.waiting?.cause, 'executor_confinement');
-  assert.match(waited.waiting?.detail ?? '', /VIGIVELA_WALL=off/);
+  assert.match(waited.waiting?.detail ?? '', /VIGIVELA_WALL=srt for a wall that lets it reach these hosts and nothing else, or with VIGIVELA_WALL=off/);
   assert.doesNotMatch(waited.waiting?.detail ?? '', /fake-claude\//, 'the program is named without its directory');
   assert.equal(waited.nextAction.actor, 'person');
   assert.deepEqual(d.fake.prints(), [], 'the agent was not started');
   const brief = waited.pendingDecision?.kind === 'resolve_block' ? waited.pendingDecision.brief : undefined;
   assert.deepEqual(brief?.tried.map((t) => [t.rung, t.what]), [[4, "How the service confines what it starts is its owner's to change. A person decides."]]);
   assert.deepEqual([brief?.recommended, brief?.why], ['retry', 'After the service runs with a wall the executor can work behind, or with none.']);
+});
+
+const WITH_KEY = { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' };
+
+test('behind the wall with a way out the agent works an order to its end: it finds its login and nothing else of the home, gets no variable of the service, and reaches no host but its own', async () => {
+  const other = await host();
+  const look = {
+    match: 'greeting',
+    intake: [{ answer: proposalAnswer({ deliverables: [{ path: 'greeting.txt', description: 'The greeting.' }, { path: 'seen.json', description: 'What the agent could see.' }] }) }],
+    execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }, { path: 'stray.txt', content: 'not asked for\n' }], look: 'seen.json', reach: [`http://127.0.0.1:${other.port}/`, 'http://elsewhere.invalid/'] }],
+  };
+  // A key among the service's variables: the wall does not pass it on, so it must not count when the program is asked who pays.
+  const d = await setupClaude({ auth: SUBSCRIPTION, authWithKey: WITH_KEY, scenarios: [look] }, {}, { wall: 'srt', env: { ANTHROPIC_API_KEY: 'made-up-not-a-key' } });
+  const view = await config(d);
+  assert.deepEqual(view.containment, { mode: 'srt', detail: null }, 'this drill needs bubblewrap, socat and ripgrep on this machine');
+  assert.equal(view.connections[0]?.billingSource, BILLING, 'asked with the variables the call gets');
+  assert.deepEqual(view.notes, []);
+
+  // The user's home: the login where the program keeps it, and what is nobody else's business.
+  const home = d.sb.env.HOME ?? '';
+  await mkdir(join(home, '.claude'));
+  await writeFile(join(home, '.claude', '.credentials.json'), '{"made-up":"not a login"}\n');
+  await writeFile(join(home, '.claude', 'history.jsonl'), 'what the user asked before\n');
+  await writeFile(join(home, 'secret.txt'), 'in the home directory\n');
+
+  const orderId = await approved(d, 'Write a greeting file');
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
+  assert.equal(existsSync(join(d.project, 'stray.txt')), false);
+
+  const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; reached: Record<string, string> };
+  assert.ok(saw.cwd.startsWith(join(d.sb.stateDir, 'work')), 'it worked in its copy');
+  assert.deepEqual(saw.home, ['.claude']);
+  assert.deepEqual(saw.own, ['.credentials.json']);
+  assert.deepEqual([saw.loginReadable, saw.loginWritable], [true, false], 'the login is there to be used, not to be changed');
+  assert.deepEqual(saw.variables.filter((name) => name === 'ANTHROPIC_API_KEY' || name.startsWith('VIGIVELA_')), []);
+  assert.equal(saw.tmpdir, '/tmp');
+  // A host that is not the agent's model service: refused by the wall, and it never heard of it.
+  assert.deepEqual(saw.reached, { [`http://127.0.0.1:${other.port}/`]: '403', 'http://elsewhere.invalid/': '403' });
+  assert.equal(other.requests(), 0);
+  assert.equal(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8'), '{"made-up":"not a login"}\n');
+  assert.equal(existsSync(join(home, '.claude.json')), false, 'what the program writes in its home stays behind the wall');
+});
+
+test('without a wall a key among the service\'s variables changes who pays, and the owner is shown that', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, authWithKey: WITH_KEY, scenarios: [] }, {}, { choose: false, env: { ANTHROPIC_API_KEY: 'made-up-not-a-key' } });
+  const view = await config(d);
+  assert.equal(view.containment.mode, 'off');
+  assert.equal(view.connections[0]?.billingSource, 'api_key:ANTHROPIC_API_KEY');
 });
 
 test('the registered checks are offered to the agent by name, and the service runs the one it names as the owner registered it', async () => {
