@@ -1,11 +1,11 @@
 ---
 title: Autonomous delivery, strict scope and the work copy
-summary: A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from.
+summary: A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from, and every process the service starts for it runs behind a wall.
 category: decisions
 tags: [decisions, execution, authorization, verification]
-aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token"]
+aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import", "control token", "walls", "containment", "bubblewrap"]
 status: developing
-sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
 updated: 2026-12-12
 ---
@@ -54,7 +54,7 @@ An adapter states how its executor writes: `mediated` (only through the publish 
 - **Nothing in a work copy may stop an order.** An entry the service cannot read is left out, and what was under it is not taken as removed. An import that still breaks off records what it brought in and blocks the order for a person. *Why:* the executor writes the copy, so it chooses which errors the service meets there; an order left `running` is seen by nobody. (→ [[lessons/isolated-work-import]])
 - **A plain copy** of the project, file by file. *Why:* correct on every file system, and nothing else is needed until a real executor shows the cost on a real project.
 
-**What this slice does not give:** containment. Until the executor process is kept from reaching outside its copy, a `work_copy` executor is trusted to stay there. The spec states this.
+**What this slice does not give by itself:** a barrier around the executor process while it runs. That is the wall, below.
 
 ## Built: control token
 
@@ -66,11 +66,29 @@ Each time the service starts it writes a new random token into its state directo
 - **The interface name is recorded on the events a decision wrote.** It comes from the client and is taken only together with the token, so it is worth what the token is worth. The requester name stays a label.
 - **No protocol version change.** *Why:* the token is a header an older service ignores, and a version bump would stop `vigivela service stop` from talking to the older service it is meant to stop.
 
-**What this slice does not give:** a barrier against a process of the same user that can read the state directory. For an executor that is containment again: both rest on the executor not reading files outside its walls (design §5.3, "two checks of one barrier").
+**What this slice does not give by itself:** a barrier against a process of the same user that can read the state directory. For a process the service starts, the wall is that barrier: the token and the socket are not visible behind it. Both rest on the executor not reading files outside its walls (design §5.3, "two checks of one barrier").
+
+## Built: walls
+
+Every process the service starts for an executor, and every check command, runs behind a wall made with bubblewrap. At the project's path it finds its work copy (an executor that edits files itself) or the project read-only (a check, a process of a mediated executor). It can read the system and the paths the owner lists, and has an empty home and scratch space of its own. It has no network, sees only its own processes, and everything behind the wall ends with the command. (→ `docs/vigivela-implementation-spec.md`, "Walls"; the experiment: `tasks/2026-12-12-isolated-work-and-import/spike/results.md`.)
+
+- **Bubblewrap.** *Why:* on the first deployment target (one Linux machine, one OS user) it needs no root and no daemon, and the experiment showed each property the design asked for: the state directory, the runtime directory and the home directory are hidden; the network can be cut; ending the wall, or its parent, ends every process in it. The other candidates each needed something the target does not have (a session bus, a daemon, root).
+- **Fail closed.** Where no wall can be built, the service starts no executor process and no check command and says why. The owner can turn the wall off, and the status then says so. *Why:* the token and strict scope are only worth something if the process cannot read the state directory; a silent fallback would close orders on a guarantee that was not there.
+- **Decided by a trial run at start.** *Why:* a system can have the program and still forbid what it needs.
+- **The project is read-only for everything but a work-copy executor.** *Why:* a check that can change the project can change what it judges. Before the wall the service only refused to trust such a run; now the write is refused.
+- **The service's own directories are always hidden**, even inside the project or a listed path, judged by where they really are, and a work copy leaves them out. *Why:* the state directory can be placed anywhere, and the token must not depend on where.
+- **Nothing is shown because an executor asked.** A program named by a path must already lie in what the wall shows; only a bare name found on the service's `PATH` gets its one file shown. *Why:* the executor chooses its command line. The first version showed any executable file it named, which the independent check found. (→ [[lessons/isolated-work-import]])
+- **No network at all.** *Why:* the experiment showed that sharing the host's network reaches every listener on the machine. A real agent needs its model API, so stage 4 must add a path to named hosts.
+- **The environment behind the wall is the short list a check already had.** *Why:* an executor process used to inherit everything the service held, keys included.
+- **Records name the command's own program**, with and without the wall; the recorded process is the wall's, so stopping it stops what is behind it.
+
+**What the wall does not give:** limits on memory, processor time or disk; a wall on macOS or on a Linux that forbids unprivileged user namespaces (the service reports that it has none); a second OS user; containment of the adapter itself, which is part of the service. (→ `tasks/2026-12-12-isolated-work-and-import/todo.md`, Open items 1.)
 
 ## Open Questions
 
-- **Open** (2026-12-12) Which mechanism contains an executor process on the first deployment (one Linux machine, one OS user) — needs: the wall experiment of `tasks/2026-12-12-isolated-work-and-import/spike/`, which waits for the user's permission to run.
+- **Resolved** (2026-12-12) Which mechanism contains an executor process on the first deployment (one Linux machine, one OS user) — [[decisions/autonomous-delivery]] (Built: walls: bubblewrap)
+- **Open** (2026-12-12) How an executor behind the wall reaches the one network service it needs, its model API, without reaching anything else — needs: a design before stage 4 (a forwarder outside the wall, reached through a socket shown inside, is the candidate).
+- **Open** (2026-12-12) What contains an executor on macOS, or on a Linux that forbids unprivileged user namespaces — needs: an experiment on such a machine.
 - **Open** (2026-12-12) Where the first rules of a project come from when it has none — needs: a design before stage 3 (the user's memo, `tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D).
 - **Open** (2026-12-12) Whether acceptance without a person holds in use — needs: an early test of an evaluator on known-bad cases, and failure thresholds fixed before the pilot (same memo).
 

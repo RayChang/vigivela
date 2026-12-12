@@ -4,6 +4,17 @@
 
 ---
 
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 24
+- Issues found: 0
+
+## [2026-12-12] capture | The wall, and six lessons from building it
+- The wall experiment was run with the user's permission and chose bubblewrap; the decisions of the built wall are captured (fail closed, trial run at start, read-only project for checks, hidden service directories, no network, short environment), with what it does not give.
+- The open question on the containment mechanism is resolved; two new ones are recorded (a network path for a real executor, a wall on other systems).
+- Lessons: an absence asserted where nothing was present; a witness that lived inside what the barrier protects; a copy placed inside what it copies; a convenience that read the caller's wish as a permission (the independent check's finding); a deliberate break that left a real process behind; a wait that matched itself.
+- Pages created/updated: [[decisions/autonomous-delivery]], [[lessons/isolated-work-import]]
+
 ## [2026-12-12] capture | The control token
 - What needs the token and why it is wider than the design's list; why a refused request is not read; why the token is a file; what the interface name is worth.
 - Pages created/updated: [[decisions/autonomous-delivery]]
