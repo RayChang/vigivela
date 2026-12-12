@@ -264,7 +264,7 @@ Follow-ups:
 
 ### Slice 1 (2026-12-13)
 
-Starting commit: `dfff51f` (`develop`). Branch `feature/connect-real-executors`. Not pushed.
+Starting commit: `dfff51f` (`develop`). Branch `feature/connect-real-executors`. Merged into `develop` (see "Merge").
 
 Commands and what they showed, on the final tree:
 
@@ -336,7 +336,7 @@ After that run, three made-up key-shaped strings in `test/unit/claude-code.test.
 
 ### Slice 2 (2026-12-13)
 
-Starting commit: `a435dd2` (the last commit of slice 1 on this branch). Branch `feature/connect-real-executors`. Not pushed.
+Starting commit: `a435dd2` (the last commit of slice 1 on this branch). Branch `feature/connect-real-executors`. Merged into `develop` (see "Merge").
 
 Commands and what they showed, on the final tree:
 
@@ -422,7 +422,7 @@ An independent verifier (fresh context, read-only, told not to run the real prog
 
 ### Slices 3 and 4 (2026-12-13)
 
-Starting commit: `4eeef99` (the last commit of slice 2 on this branch). Branch `feature/connect-real-executors`. Not pushed.
+Starting commit: `4eeef99` (the last commit of slice 2 on this branch). Branch `feature/connect-real-executors`. Merged into `develop` (see "Merge").
 
 Commands and what they showed, on the final tree:
 
@@ -513,3 +513,9 @@ Its notes, and what was done with each:
 7. It did not run the mutation checks again; those results are this session's own. It did not read every line of `docs/` and `kb/`.
 
 The lesson of this verification is on `kb/wiki/lessons/real-executors.md` ("A verifier's first verdict rested on the author's own description"). KB lint after it: 0 errors, 0 warnings.
+
+### Merge
+
+On 2026-12-13 the user asked for the push and the merge of stage 4, which is also their agreement to the changes in `docs/` listed under each slice. Before the push the repository was checked to be public still, with no open pull request, and the whole outgoing change (14 commits against `develop`, `dfff51f..721e7a0`; 8,887 added lines) was searched for private details on plain git output saved to a file. The 14 commit messages were searched the same way right after the push, which is later than it should have been; they hold none. The search found the made-up path of `test/unit/wall.test.ts` (which shows that it works) and nothing else but made-up fixtures of the tests: the path `/home/u`, addresses at `example.invalid`, `b.example` and `gateway.example`, five key-shaped strings that all read `made-up`, and the fixture billing source of the stand-in agent. The push was a fast-forward of `develop` to `721e7a0`.
+
+Still the user's to decide, and not settled by the merge: Open items 1 to 5. The live check of the model API waits for Open item 1.
