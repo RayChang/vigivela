@@ -1,0 +1,38 @@
+---
+title: Policy and rules lessons
+summary: Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode (autonomous delivery stage 3). Each entry names the signal that caught it and the tripwire against a repeat.
+category: lessons
+tags: [lessons, authorization, testing]
+status: seedling
+sources: [tasks/2026-12-12-policy-and-rules/todo.md]
+created: 2026-12-12
+updated: 2026-12-12
+---
+
+# Policy and rules lessons
+
+Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-12-policy-and-rules/todo.md`. The decisions are on [[decisions/autonomous-delivery]].
+
+## Three drills timed out, and each cause was in the drill
+
+- **Failure mode.** Three new drills ended with "Timed out … waiting for closure". The causes were three different mistakes in the drills, none in the code under test. A standing check tested one file (`docs/a.md`) while other orders in the same drill delivered other files, so their reviews failed. An attempt limit of 2 was used up by two change requests, because a change request uses an attempt. A scripted scenario had no step for the second call of a revision after a returned change, because the n-th call uses step n.
+- **Signal.** The timeout itself says only what was waited for. A throwaway test outside the repository that ran the same scenario and printed the order's status and events showed the real stop in each case within minutes.
+- **Tripwire.** When a drill times out waiting for a state, read the order's status and events before reading the code: the stop is recorded there. In fixtures, a standing check tests what every order of the drill delivers (`test -d docs`, not one file). A drill that requests n changes needs `maxAttempts` of at least n + 1 (`test/integration/drill-policy.test.ts`, "the caps on changes"); `test/integration/drill-revision.test.ts`, "attempt limits count across revisions", fails if that rule changes.
+
+## An expectation was written before the rule it rested on was read
+
+- **Failure mode.** A drill expected the service to refuse a widening because "no check reads the added deliverable", in a project whose standing check applies to the whole folder. The baseline counts such a check as reading everything in the folder, so the change was allowed. The drill's expectation contradicted a rule that already existed.
+- **Signal.** The drill received a new revision where it waited for a pending decision.
+- **Tripwire.** `test/unit/policy.test.ts`, "a change the rules allow, and the ones they give to a person": both sides are asserted, with and without a standing check that applies to the folder. The rule is recorded as decision P20 of the task file and is an open item for the user, because the blind judge had pointed at the same place.
+
+## A table of refusals covered only the refusals the author remembered
+
+- **Failure mode.** The parser of the policy file has more than twenty refusals. The unit test listed them in a table, written from memory of the parser, and two had no row: an unknown gate name and a rule ID used twice. The same happened in two other places tested by a list of cases. The verdict function had no case for an order that had spent more than its limit (it gives nothing back to the day's ceiling). Two counting queries in the store had no assertion on their edge: agreement is counted only for conclusions in `shadow`, and an order counts once however many records of its start there are.
+- **Signal.** The mutation run: 6 of 110 single changes passed every test. All 35 changes to the engine, the service and the report were caught by the drills. Every survivor was in code tested by a list of cases: the parser, the verdict function, the counting queries.
+- **Tripwire.** For a parser, write the table of refusals from the code, one row for each call that refuses, not from the specification; for a boundary, one case on each side. The five assertions are in `test/unit/policy.test.ts`, and a second run of those five changes was caught. The sixth survivor was a guard the path normalizer already makes; it was removed (the stage 2 lesson again: a mutation that survives is a missing test or a line too many, [[lessons/ladder-without-model]]).
+
+## A run that edits source in the background must be able to prove it left nothing behind
+
+- **Failure mode.** The mutation script changes one source line at a time and restores it. The session was about to end while the script was still running; had it been interrupted between a change and its restore, a deliberately broken rule would have stayed in the working tree, in a file full of other uncommitted work, with nothing to say which line it was.
+- **Signal.** Writing the handoff: "nothing is committed" and "a script is still editing these files" were true at the same time.
+- **Tripwire.** The script restores in `finally`, and has a `check` mode that passes only when every original line is found exactly once and no changed line is found. Run `check` after every run and before any commit. Better still: commit the work under test before starting a run that edits it, so `git diff` shows a leftover.

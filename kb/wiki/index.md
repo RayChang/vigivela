@@ -40,6 +40,7 @@
 - [[lessons/isolated-work-import|Work copy, import and wall lessons]] — Pitfalls found while building the work copy, the import with strict scope and the wall, each with its signal and a tripwire.
 - [[lessons/ladder-without-model|Ladder without a model lessons]] — Pitfalls found while building block records, the caps and the retry by the service, each with its signal and a tripwire.
 - [[lessons/blind-judge|Blind judge experiment lessons]] — Pitfalls found while testing a reading-only judge on known-bad cases, each with its signal and a tripwire.
+- [[lessons/policy-and-rules|Policy and rules lessons]] — Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode, each with its signal and a tripwire.
 
 ## Sources (4)
 
