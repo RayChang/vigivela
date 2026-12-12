@@ -3,16 +3,18 @@
 // a request or carries out one claimed step. It proposes and reports; only the
 // service approves transitions, checks criteria and closes orders.
 import type { ChildExit } from './process.ts';
-import type {
-  ArtifactRef,
-  Budget,
-  Deliverable,
-  HumanCheck,
-  ImpactStudy,
-  Review,
-  ToolCheck,
-  UsageEntry,
-  WorkOrder,
+import {
+  NEEDS_DECISION_CATEGORIES,
+  type ArtifactRef,
+  type Budget,
+  type Deliverable,
+  type HumanCheck,
+  type ImpactStudy,
+  type NeedsDecisionCategory,
+  type Review,
+  type ToolCheck,
+  type UsageEntry,
+  type WorkOrder,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { canonicalDigest, normalizeRelativePath } from '../core/workspace.ts';
@@ -67,6 +69,9 @@ export interface ExecutorRequest {
   // Set on rework: the review that returned the previous candidate, and why.
   priorReview: Review | null;
   returnReason: string | null;
+  // Stop conditions of the agreement that a person decided to go on past, for
+  // this call only: the executor does not stop on them. Empty otherwise.
+  overriddenStopConditions: string[];
 }
 
 // A criterion as an executor proposes it. For a check that runs a command the
@@ -97,7 +102,14 @@ export interface WorkOrderProposal {
 
 export type ExecutorResponse =
   | { kind: 'result'; proposal: WorkOrderProposal | null; artifacts: string[]; summary: string | null; usage: UsageEntry[] }
-  | { kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; usage: UsageEntry[] }
+  // `category` says what kind of question it is, from a fixed list. It only
+  // routes the question. A category the service does not know is kept as
+  // `categoryGiven` and the question is treated as having none.
+  | { kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; category: NeedsDecisionCategory | null; categoryGiven: string | null; usage: UsageEntry[] }
+  // The executor found a stop condition of the agreement to be met and did not
+  // go on. `condition` repeats that condition word for word. This is a claim:
+  // the service takes it only for a condition the agreement in force holds.
+  | { kind: 'stopConditionMet'; condition: string; evidence: string[]; usage: UsageEntry[] }
   | { kind: 'unavailable'; reason: 'login' | 'quota' | 'not_installed' | 'other'; detail: string; usage: UsageEntry[] }
   | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
 
@@ -274,6 +286,7 @@ function parseProposal(value: unknown): WorkOrderProposal {
 }
 
 const UNAVAILABLE_REASONS = new Set(['login', 'quota', 'not_installed', 'other']);
+const CATEGORY_GIVEN_CHARS = 80;
 
 export function parseExecutorResponse(value: unknown): ExecutorResponse {
   if (!isRecord(value)) fail('must be an object');
@@ -287,14 +300,22 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
         summary: nullableStr(value.summary, 'summary'),
         usage,
       };
-    case 'needsDecision':
+    case 'needsDecision': {
+      const given = nullableStr(value.category, 'category');
+      const category = NEEDS_DECISION_CATEGORIES.find((c) => c === given) ?? null;
       return {
         kind: 'needsDecision',
         question: str(value.question, 'question'),
         evidence: strList(value.evidence, 'evidence'),
         expectedDecision: str(value.expectedDecision, 'expectedDecision'),
+        category,
+        // What the executor wrote where no known category stands, shortened: it is shown to a person, never acted on.
+        categoryGiven: given !== null && category === null ? given.slice(0, CATEGORY_GIVEN_CHARS) : null,
         usage,
       };
+    }
+    case 'stopConditionMet':
+      return { kind: 'stopConditionMet', condition: str(value.condition, 'condition'), evidence: strList(value.evidence, 'evidence'), usage };
     case 'unavailable': {
       const reason = str(value.reason, 'reason');
       if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);

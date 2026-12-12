@@ -4,19 +4,25 @@
 import {
   SCHEMA_VERSION,
   type ArtifactRef,
+  type AutonomyReport,
   type ClosureOutcome,
   type DeliveryReport,
   type Intervention,
   type InterventionKind,
   type InterventionSummary,
   type OrderState,
+  type Review,
   type Timing,
+  type VerifiedBy,
+  type WorkOrder,
 } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from '../store/database.ts';
-import { getRevision, listAttempts, listEvents, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
+import { blockRecord, listBlocks } from '../store/blocks.ts';
+import { getRevision, listAttempts, listEvents, listOrderAttempts, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
 import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listIntents, listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
+import { endBlocks } from './blocks.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 
@@ -90,6 +96,34 @@ function latestArtifacts(db: Database, orderId: string, revision: number): Artif
   return [...latest.values()];
 }
 
+// How the order went with regard to people, from the records: its blocks,
+// what the service decided by itself, what stayed out of the project, and
+// what the verdict on each criterion rests on.
+function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, finalReview: Review | null, events: readonly OrderEvent[]): AutonomyReport {
+  const attempts = listOrderAttempts(db, row.orderId, 'execute');
+  return {
+    blocks: listBlocks(db, row.orderId).map(blockRecord),
+    // The one gate the service decides in code so far: retrying a call by itself.
+    decisions: events
+      .filter((e) => e.kind === 'resumed')
+      .map((e) => ({ gate: 'resume' as const, mode: 'auto' as const, decider: 'rule', verdict: 'allow' as const, reason: e.reason ?? '', at: e.createdAt })),
+    leftOut: attempts.filter((a) => (a.import?.leftOut.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, changes: a.import?.leftOut ?? [] })),
+    refused: attempts.filter((a) => (a.refusals?.writes.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, writes: a.refusals?.writes ?? [] })),
+    assumptions: [],
+    verification: (workOrder?.criteria ?? []).map((criterion) => {
+      const reviewed = finalReview?.criteria.find((c) => c.criterionId === criterion.id);
+      const result = reviewed?.result ?? null;
+      let by: VerifiedBy = 'none';
+      if (reviewed && (result === 'pass' || result === 'fail')) {
+        if (criterion.check.kind === 'tool') by = 'tool';
+        else if (criterion.check.kind === 'command') by = 'command';
+        else if (reviewed.reviewer.startsWith('person:')) by = 'person';
+      }
+      return { criterionId: criterion.id, by, result };
+    }),
+  };
+}
+
 function buildReport(db: Database, row: OrderRow, reason: string): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
   const outcome = row.outcome as ClosureOutcome;
@@ -133,6 +167,7 @@ function buildReport(db: Database, row: OrderRow, reason: string): DeliveryRepor
       .filter((r) => r.revision < row.revision && r.status !== 'draft')
       .map((r) => ({ revision: r.revision, status: r.status as 'approved' | 'superseded', approvedAt: r.approvedAt, reviews: listReviews(db, row.orderId, r.revision) })),
     baseline: workOrder?.baseline ?? null,
+    autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     closedAt,
   };
 }
@@ -153,6 +188,21 @@ export interface CloseInput {
 // transaction(); the reports primary key refuses a second report.
 export function closeOrder(db: Database, input: CloseInput, now: string): OrderRow {
   endActiveClaim(db, input.orderId, input.outcome === 'succeeded' ? 'completed' : 'revoked', now);
+  // No block outlives its order. One that is still open ends with the order:
+  // by the person who closed it, or recovered when the review accepted the work.
+  const person = input.actor.startsWith('person:');
+  endBlocks(
+    db,
+    input.orderId,
+    () => true,
+    {
+      ending: person ? 'person' : 'recovered',
+      by: input.actor,
+      command: person ? (input.outcome === 'cancelled' ? 'cancel' : input.outcome === 'failed' ? 'fail' : 'approve') : null,
+      what: `The order was closed as ${input.outcome}.`,
+    },
+    now,
+  );
   const row = transition(
     db,
     {

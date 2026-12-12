@@ -1,7 +1,10 @@
 // Human-readable output. Every command also has a --json form that prints the
 // public record unchanged; these functions only render it for people.
 import type {
+  AutonomyReport,
   Baseline,
+  BlockRecord,
+  Brief,
   ChecksView,
   Criterion,
   DecisionResult,
@@ -89,6 +92,10 @@ export function orderStatus(s: OrderStatus): string {
     ['waiting', s.waiting ? `${s.waiting.cause}: ${s.waiting.detail}` : 'no'],
     ['question', s.pendingQuestion ? `${s.pendingQuestion.text} (expected: ${s.pendingQuestion.expectedDecision})` : 'none'],
     ['decision', s.pendingDecision ? `${s.pendingDecision.kind} (${s.pendingDecision.commands.join(', ')})` : 'none'],
+    // What stops the order now, and how far up the ladder it went.
+    // A service of an earlier version reports none.
+    ...(s.blocks ?? []).filter((b) => b.endedAt === null).map((b): [string, string] => ['block', blockLine(b)]),
+    ...briefRows(s.pendingDecision && 'brief' in s.pendingDecision ? s.pendingDecision.brief : undefined),
     ...(s.outcome ? ([['outcome', s.outcome]] as [string, string][]) : []),
     ...(s.workOrder
       ? ([
@@ -116,6 +123,36 @@ export function orderStatus(s: OrderStatus): string {
   return [`Order ${s.orderId} (project ${s.projectId})`, ...rows.map(([k, v]) => `  ${`${k}:`.padEnd(15)}${v}`)].join(
     '\n',
   );
+}
+
+const RUNGS = ['', 'recover in place', 'resolver', 'rules and arbiter', 'a person'];
+
+function blockLine(b: BlockRecord): string {
+  const ended = b.ending ? `, ended ${b.ending}${b.command ? ` (${b.command})` : ''}` : b.resumeAt ? `, the service retries at ${b.resumeAt}` : ', open';
+  return `${b.kind}${b.attempt === null ? '' : ` (attempt ${b.attempt})`}: reached rung ${b.rung} (${RUNGS[b.rung] ?? '?'})${ended}. ${b.facts.detail}`;
+}
+
+// The brief of a pending decision: what was tried, each command, and the one the rules recommend.
+function briefRows(brief: Brief | undefined): [string, string][] {
+  if (!brief) return [];
+  return [
+    ...brief.tried.map((t): [string, string] => ['tried', `rung ${t.rung}: ${t.what}`]),
+    ...brief.options.map((o): [string, string] => ['option', `${o.run}  (${o.does})`]),
+    ['recommended', `${brief.recommended ?? 'none'}: ${brief.why}`],
+  ];
+}
+
+// The autonomy part of a report: blocks, the service's own decisions, what
+// stayed out, and what each verdict rests on.
+function autonomyLines(a: AutonomyReport): string[] {
+  const lines: string[] = [];
+  const stayedOut = a.leftOut.reduce((n, l) => n + l.changes.length, 0) + a.refused.reduce((n, r) => n + r.writes.length, 0);
+  lines.push(`  autonomy:       ${a.blocks.length} block(s), ${a.decisions.length} decision(s) by the service, ${stayedOut} change(s) kept out of the project`);
+  for (const b of a.blocks) lines.push(`    block ${blockLine(b)}`);
+  for (const d of a.decisions) lines.push(`    decision ${d.gate}: ${d.verdict} by ${d.decider} at ${d.at}`);
+  for (const r of a.refused) lines.push(`    refused in attempt ${r.attempt}: ${r.writes.map((w) => w.path).join(', ')}`);
+  if (a.verification.length > 0) lines.push(`    verified by:  ${a.verification.map((v) => `${v.criterionId} ${v.by}`).join(', ')}`);
+  return lines;
 }
 
 // An argument vector as one line a person can read; an argument with a space
@@ -245,6 +282,7 @@ export function reportView(v: ReportView): string {
     // What the last candidate changed beyond its artifacts: files it removed, and changes that stayed in its work copy.
     if (r.finalReview?.removed?.length) lines.push(`  removed:        ${r.finalReview.removed.join(', ')}`);
     if (r.finalReview?.leftOut?.length) lines.push(`  left out:       ${leftOutLine(r.finalReview.leftOut)}`);
+    if (r.autonomy) lines.push(...autonomyLines(r.autonomy));
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
     for (const e of r.exceptions) lines.push(`  exception:      ${e}`);
     if (r.impactStudy) lines.push(`  impact study:   ${impactLine(r.impactStudy)}; follow-up open`);

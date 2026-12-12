@@ -12,7 +12,9 @@
 // The n-th intake (or execute) call for an order revision uses step n. The
 // attempt number comes from the service database, so a restarted service picks
 // the same step. Step is one of:
-//   { "respond": "question", "question", "expectedDecision", "evidence"?, "usage"? }
+//   { "respond": "question", "question", "expectedDecision", "evidence"?, "category"?, "usage"? }
+//   { "respond": "stop", "condition", "evidence"?, "usage"? }
+//                             -- a stop condition of the agreement is met: `stopConditionMet`
 //   { "respond": "proposal", "proposal": WorkOrderProposal, "usage"? }
 //   { "respond": "change", "proposal": WorkOrderProposal, "reason", "usage"? }
 //                             -- during execution: a `result` proposing a new agreement
@@ -34,7 +36,7 @@
 //   { "respond": "error", "message", "retryable" }
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
-//               "returnReasonContains"?: text }, "then": Step, "else": Step }
+//               "returnReasonContains"?: text, "overriddenStopContains"?: text }, "then": Step, "else": Step }
 import { spawnSync } from 'node:child_process';
 import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -158,7 +160,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
         (typeof when.contextContains !== 'string' || context.includes(when.contextContains)) &&
         (typeof when.answerContains !== 'string' || answers.includes(when.answerContains)) &&
         (typeof when.revision !== 'number' || request.revision === when.revision) &&
-        (typeof when.returnReasonContains !== 'string' || (request.returnReason ?? '').includes(when.returnReasonContains));
+        (typeof when.returnReasonContains !== 'string' || (request.returnReason ?? '').includes(when.returnReasonContains)) &&
+        (typeof when.overriddenStopContains !== 'string' || request.overriddenStopConditions.some((c) => c.includes(String(when.overriddenStopContains))));
       step = holds ? step.then : step.else;
     }
     if (!isRecord(step)) return `step ${request.attempt} resolves to nothing`;
@@ -172,13 +175,18 @@ export class ScriptedExecutor implements ExecutorAdapter {
     const usage = Array.isArray(step.usage) ? step.usage.map((u, i) => parseUsageEntry(u, `usage[${i}]`)) : [];
     switch (step.respond) {
       case 'question':
+        // The category goes out as the script gives it, known or not: sorting it is the service's job.
         return {
           kind: 'needsDecision',
           question: String(step.question),
           evidence: Array.isArray(step.evidence) ? step.evidence.map(String) : [],
           expectedDecision: String(step.expectedDecision ?? 'An answer to the question.'),
+          category: (typeof step.category === 'string' ? step.category : null) as never,
+          categoryGiven: null,
           usage,
         };
+      case 'stop':
+        return { kind: 'stopConditionMet', condition: String(step.condition), evidence: Array.isArray(step.evidence) ? step.evidence.map(String) : [], usage };
       case 'proposal':
         return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: null, usage };
       case 'change':

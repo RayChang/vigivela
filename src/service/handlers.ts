@@ -14,6 +14,7 @@ import {
   type OrderList,
   type OrderStatus,
   type OrderView,
+  type PendingDecision,
   type ProjectRecord,
   type SourceSet,
   type SubmissionResult,
@@ -39,7 +40,10 @@ import {
   type ProjectRow,
 } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
+import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
+import { briefFor } from '../engine/ladder.ts';
+import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 
@@ -301,11 +305,27 @@ function describeState(
     case 'review':
       return { waiting: null, nextAction: { actor: 'service', description: 'Check every criterion on the submitted artifacts.' } };
     case 'waiting_for_executor':
+    case 'waiting_for_retry': {
+      // The service retries by itself where the rules let it; a person may still decide earlier.
+      const resumeAt = listOpenBlocks(ctx.db, row.orderId).find((b) => b.resumeAt !== null && b.waitVersion === row.stateVersion)?.resumeAt;
+      if (resumeAt) {
+        return {
+          // The time is on the block, not in the stored reason: it is shown only while the retry is pending.
+          waiting: row.waiting ? { ...row.waiting, detail: `${row.waiting.detail} The service retries by itself at ${resumeAt}.` } : row.waiting,
+          nextAction: { actor: 'service', description: `Retry the call by itself at ${resumeAt}. To decide earlier: vigivela retry ${id} ${at}, or vigivela fail ${id} "<reason>" ${at}.` },
+        };
+      }
+      if (row.state === 'waiting_for_executor') {
+        return {
+          waiting: row.waiting,
+          nextAction: { actor: 'person', description: `Restore the executor, then vigivela retry ${id} ${at} (or fail or cancel).` },
+        };
+      }
       return {
         waiting: row.waiting,
-        nextAction: { actor: 'person', description: `Restore the executor, then vigivela retry ${id} ${at} (or fail or cancel).` },
+        nextAction: { actor: 'person', description: `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.` },
       };
-    case 'waiting_for_retry':
+    }
     case 'blocked':
       return {
         waiting: row.waiting,
@@ -316,9 +336,27 @@ function describeState(
   }
 }
 
+// The pending decision as a person reads it. A block and a question come with
+// a brief: what stopped the order, what was tried, and each command with the
+// state version it applies to. It is computed here and never stored.
+function pendingWithBrief(ctx: ServiceContext, row: OrderRow): PendingDecision | null {
+  const pending = row.pendingDecision;
+  if (!pending || (pending.kind !== 'resolve_block' && pending.kind !== 'answer_question')) return pending;
+  const blocks = listBlocks(ctx.db, row.orderId);
+  // The block the order waits on: the open one, not of the work loop, that something happened to last.
+  const latest = (b: { steps: { at: string }[] }): string => b.steps.at(-1)?.at ?? '';
+  const block =
+    blocks
+      .filter((b) => b.endedAt === null && !isWorkLoop(b))
+      .sort((a, b) => latest(a).localeCompare(latest(b)))
+      .at(-1) ?? null;
+  const takenOver = block ? blocks.filter((b) => b.supersededBy === block.blockId) : [];
+  return { ...pending, brief: briefFor({ orderId: row.orderId, stateVersion: row.stateVersion, step: row.step }, pending, block, takenOver) };
+}
+
 export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
   const { waiting, nextAction } = describeState(ctx, row);
-  const pending = row.pendingDecision;
+  const pending = pendingWithBrief(ctx, row);
   const question = pending?.kind === 'answer_question' ? getQuestion(ctx.db, pending.questionId) : undefined;
   return {
     orderId: row.orderId,
@@ -347,6 +385,7 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     workOrder: revision ? { ...revision.workOrder, authorization: grant } : null,
     latestReview: listReviews(ctx.db, row.orderId, row.revision).at(-1) ?? null,
     proposedWorkOrder: row.pendingDecision?.kind === 'approve_change' ? (getRevision(ctx.db, row.orderId, row.pendingDecision.revision)?.workOrder ?? null) : null,
+    blocks: listBlocks(ctx.db, row.orderId).map(blockRecord),
   };
 }
 

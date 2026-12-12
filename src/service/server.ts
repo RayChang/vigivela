@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
+import { chmodSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
@@ -23,6 +23,7 @@ import {
   type RpcMethod,
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
+import { NO_RULES, parseRules, type RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
@@ -95,6 +96,25 @@ function loadExecutor(log: Logger): ExecutorAdapter | null {
   const executor = ScriptedExecutor.load(script);
   log(`using the scripted test executor from ${script}`);
   return executor;
+}
+
+// The rules of the ladder (the mode of each gate, the caps) come from a
+// project's accepted policy, which is not built yet. Until it is, rules exist
+// only for drills: a file named by VIGIVELA_TEST_POLICY, honored only together
+// with the scripted test executor and applied to every project. A production
+// service therefore has no rules in force: every gate is a person's.
+function loadRules(log: Logger): RulesSource {
+  const path = process.env.VIGIVELA_TEST_POLICY;
+  if (!process.env.VIGIVELA_TEST_EXECUTOR || !path) return NO_RULES;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new Error(`Test policy ${path}: cannot read it as JSON (${(error as Error).message}).`);
+  }
+  const rules = parseRules(parsed, `Test policy ${path}`);
+  log(`test rules in force from ${path}`);
+  return () => rules;
 }
 
 // Fault points for recovery drills. Only honored together with the scripted
@@ -208,7 +228,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const now = (): string => new Date().toISOString();
   let engine: Engine;
   try {
-    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden });
+    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: loadRules(log) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();

@@ -134,6 +134,9 @@ export interface OrderStatus extends OrderView {
   latestReview: Review | null;
   // The draft of a proposed change while it waits for a decision, else null.
   proposedWorkOrder: WorkOrder | null;
+  // Every block of the order, oldest first: what stopped it, how far up the
+  // ladder each went and how it ended.
+  blocks: BlockRecord[];
 }
 
 // `vigivela report`: the closure report once closed; for open work, the
@@ -342,14 +345,174 @@ export const WORK_ORDER_FIELDS = ['goal', 'scope', 'constraints', 'deliverables'
 export type WorkOrderField = (typeof WORK_ORDER_FIELDS)[number];
 
 // The one decision an order is waiting for, and the commands that answer it.
+// `brief` is what a person needs to decide a block: it is added when the order
+// is read (it names the commands with the current state version), never stored.
 export type PendingDecision =
-  | { kind: 'answer_question'; questionId: string; question: string; expectedDecision: string; commands: DecisionCommand[] }
+  | { kind: 'answer_question'; questionId: string; question: string; expectedDecision: string; commands: DecisionCommand[]; brief?: Brief }
   | { kind: 'approve_revision'; revision: number; commands: DecisionCommand[] }
   // The executor proposed a change to the agreement during a run. `revision` is
   // the proposed draft, `fromRevision` the agreement still in force.
   | { kind: 'approve_change'; revision: number; fromRevision: number; changed: WorkOrderField[]; reason: string; commands: DecisionCommand[] }
   | { kind: 'judge_criteria'; criteria: string[]; testedVersions: ArtifactRef[]; commands: DecisionCommand[] }
-  | { kind: 'resolve_block'; reason: string; commands: DecisionCommand[] };
+  | { kind: 'resolve_block'; reason: string; commands: DecisionCommand[]; brief?: Brief };
+
+// --- Blocks, the ladder and the brief -------------------------------------------
+
+// The places where an order can wait for a person. Each has a mode: a person
+// decides; the system decides beside the person and is only recorded (shadow);
+// or the system decides.
+export const GATES = ['clarify', 'start', 'change', 'accept', 'unblock', 'resume'] as const;
+export type Gate = (typeof GATES)[number];
+export const GATE_MODES = ['person', 'shadow', 'auto'] as const;
+export type GateMode = (typeof GATE_MODES)[number];
+
+// What can stop an order on its way.
+export const BLOCK_KINDS = [
+  // A change outside the deliverables was refused or left out, and a criterion then failed.
+  'out_of_scope',
+  // The same for a change to something a check rests on.
+  'protected',
+  // Two reviews in a row with the same failures.
+  'no_progress',
+  // The executor asked a question.
+  'needs_decision',
+  // A criterion could not be checked.
+  'unverified',
+  // The cap on reviews of one order was reached.
+  'rounds',
+  // The attempts or tokens of the agreement are used up.
+  'limits',
+  // The executor could not be used, or failed in a way that may pass.
+  'unavailable',
+  // A write whose outcome cannot be established.
+  'ambiguous_effect',
+  // A stop condition of the agreement is met.
+  'stop_condition',
+] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+
+// What kind of question an executor asks. It only routes the question: it
+// grants nothing. An unknown category, or none, is a question for a person.
+export const NEEDS_DECISION_CATEGORIES = ['fact_about_project', 'choice_within_agreement', 'change_to_agreement', 'permission_or_cost', 'other'] as const;
+export type NeedsDecisionCategory = (typeof NEEDS_DECISION_CATEGORIES)[number];
+
+// A write the service refused during a call of an executor that writes through it.
+export interface RefusedWrite {
+  path: string;
+  reason: 'out_of_scope' | 'protected';
+  detail: string;
+}
+
+// A path a block is about: a write that was refused, or a change left out at import.
+export interface BlockPath {
+  path: string;
+  change: 'write' | 'delete';
+  reason: LeftOutReason;
+  digest: string | null;
+}
+
+// What the service recorded about a block. Every field is always present.
+export interface BlockFacts {
+  // One sentence written by the service.
+  detail: string;
+  paths: BlockPath[];
+  // The criteria that failed or could not be checked.
+  criteria: string[];
+  // unavailable: temporary_failure, quota, login, not_installed or other.
+  // limits: attempts or tokens. out_of_scope and protected: refusals_in_a_row
+  // or refusals_per_attempt when the service ended the call. Else null.
+  cause: string | null;
+  // needs_decision: the category the executor gave, when it is a known one.
+  category: NeedsDecisionCategory | null;
+  questionId: string | null;
+  // stop_condition: the condition of the agreement, word for word.
+  condition: string | null;
+}
+
+// One thing that was tried or happened on a rung of the ladder.
+export interface BlockStep {
+  // 1: recover in place (the worker is told, the service retries). 2: a
+  // resolver. 3: rules and an arbiter. 4: a person.
+  rung: number;
+  at: string;
+  what: string;
+}
+
+// recovered: the work got past it without a person. superseded: the work loop
+// was stopped by another block, which carries on from here. person: a person decided.
+export type BlockEnding = 'recovered' | 'superseded' | 'person';
+
+export interface BlockRecord {
+  blockId: string;
+  kind: BlockKind;
+  revision: number;
+  // The number of the attempt it arose in, within its revision and step; null
+  // when it arose outside an executor call.
+  attempt: number | null;
+  step: 'intake' | 'execute' | 'review';
+  facts: BlockFacts;
+  // The highest rung reached.
+  rung: number;
+  steps: BlockStep[];
+  openedAt: string;
+  // When the service retries the call by itself; null when no retry is pending.
+  resumeAt: string | null;
+  endedAt: string | null;
+  ending: BlockEnding | null;
+  // Who ended it, and for a person the command they gave.
+  endedBy: string | null;
+  command: DecisionCommand | null;
+}
+
+export interface BriefOption {
+  command: DecisionCommand;
+  // What the command leads to.
+  does: string;
+  // The command line, with the state version it applies to.
+  run: string;
+}
+
+// What a person needs to decide a block: what stopped the order, what was
+// tried, the options, and the one the rules recommend (null when no rule does).
+export interface Brief {
+  // The block the order waits on; null when the cause is not one of the block kinds.
+  blockId: string | null;
+  kind: BlockKind | null;
+  summary: string;
+  tried: BlockStep[];
+  options: BriefOption[];
+  recommended: DecisionCommand | null;
+  why: string;
+}
+
+// A decision the system took at a gate without a person.
+export interface SystemDecision {
+  gate: Gate;
+  mode: 'auto';
+  // Who decided: `rule` for a rule in code.
+  decider: string;
+  verdict: 'allow';
+  reason: string;
+  at: string;
+}
+
+export type VerifiedBy = 'tool' | 'command' | 'evaluator' | 'person' | 'none';
+
+// How the order went with regard to people: what stopped it, what the system
+// decided, what stayed out of the project, and what each criterion rests on.
+export interface AutonomyReport {
+  blocks: BlockRecord[];
+  decisions: SystemDecision[];
+  // Changes of candidates that were not brought into the project, by attempt.
+  leftOut: { revision: number; attempt: number; changes: LeftOutChange[] }[];
+  // Writes the service refused during a call, by attempt.
+  refused: { revision: number; attempt: number; writes: RefusedWrite[] }[];
+  // Defaults taken instead of asking (none before the clarify gate is built).
+  assumptions: string[];
+  // What the verdict on each criterion of the final revision rests on; `none`
+  // when it was not checked or its check did not reach a verdict.
+  verification: { criterionId: string; by: VerifiedBy; result: CriterionOutcome | null }[];
+}
 
 export interface ArtifactRef {
   path: string;
@@ -540,6 +703,8 @@ export interface DeliveryReport {
   // The baseline of the final revision; null on a report stored before
   // baselines existed.
   baseline: Baseline | null;
+  // Null on a report stored before blocks were recorded.
+  autonomy: AutonomyReport | null;
   closedAt: string;
 }
 

@@ -24,6 +24,7 @@ import {
   type ClaimRow,
 } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
+import { facts, openBlock, supersedeWorkLoop, type BlockInput } from './blocks.ts';
 import { loadOrder, staleState, transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 
@@ -60,16 +61,38 @@ export function remainingLimits(db: Database, orderId: string, grant: Authorizat
   return { attemptsLeft, tokensLeft, exhausted };
 }
 
+// The block record of an order stopped because the attempts or tokens of its
+// agreement are used up. Raising them by rule (one extension inside a ceiling)
+// is not built, so the block is a person's at once.
+export function limitsBlock(limits: Limits, criteria: string[] = []): BlockInput {
+  return {
+    kind: 'limits',
+    attempt: null,
+    step: 'execute',
+    facts: facts(limits.exhausted ?? 'The limits of the agreement are used up.', { cause: limits.attemptsLeft === 0 ? 'attempts' : 'tokens', criteria }),
+    rung: 4,
+    what: 'The budget of the agreement is used up. Extending it by rule is not built: a person decides.',
+  };
+}
+
+// Blocks that end the work loop: they take over from the blocks the loop was working on.
+const STOPS_THE_LOOP: readonly string[] = ['no_progress', 'rounds', 'limits'];
+
 // Put an order in blocked with a reason, the step to resume and the commands
-// that resolve it. Ends any active claim. Call inside transaction().
+// that resolve it. Ends any active claim. `block` records it as a block of
+// one of the known kinds. Call inside transaction().
 export function blockOrder(
   db: Database,
   row: OrderRow,
-  input: { kind: string; reason: string; step: string; commands: DecisionCommand[]; actor?: string; payload?: unknown; from?: OrderState[] },
+  input: { kind: string; reason: string; step: string; commands: DecisionCommand[]; actor?: string; payload?: unknown; from?: OrderState[]; block?: BlockInput },
   now: string,
 ): OrderRow {
   if (activeClaim(db, row.orderId)) {
     db.query("UPDATE claims SET status = 'released', ended_at = ? WHERE order_id = ? AND status = 'active'").run(now, row.orderId);
+  }
+  if (input.block) {
+    const block = openBlock(db, row, input.block, now);
+    if (STOPS_THE_LOOP.includes(block.kind)) supersedeWorkLoop(db, row.orderId, block, now);
   }
   return transition(
     db,
@@ -116,9 +139,9 @@ export function claimStep(
       claimId: existing.claimId,
     });
   }
-  const block = (kind: string, reason: string, commands: DecisionCommand[] = ['fail', 'cancel']): ClaimOutcome => ({
+  const block = (kind: string, reason: string, record?: BlockInput): ClaimOutcome => ({
     kind: 'blocked',
-    row: blockOrder(db, row, { kind, reason, step: 'execute', commands }, now),
+    row: blockOrder(db, row, { kind, reason, step: 'execute', commands: ['fail', 'cancel'], block: record }, now),
   });
 
   const revision = getRevision(db, row.orderId, row.revision);
@@ -134,7 +157,7 @@ export function claimStep(
   const unavailable = required.filter((c) => !input.executor.capabilities.includes(c));
   if (unavailable.length > 0) return block('capability_unavailable', `The executor cannot provide ${unavailable.join(', ')}.`);
   const limits = remainingLimits(db, row.orderId, grant);
-  if (limits.exhausted) return block('limit_reached', limits.exhausted);
+  if (limits.exhausted) return block('limit_reached', limits.exhausted, limitsBlock(limits));
 
   const claim = {
     claimId: newId('clm'),
