@@ -34,11 +34,12 @@ Why no command tool: with the wall off a command would run as the user with ever
 ## What stays open
 
 - A used-up quota is mapped from the program's error status and was never observed live.
-- Behind a wall the process has an empty home directory and almost no environment, so the agent's login does not reach it. How the login is shown to the agent's process, and that the billing check then asks with the same environment the call gets, belong to the wall engine slice.
+- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent finds its login read-only and cannot renew it, and it runs no commands. Both are open items for the user.
 - The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
 
 ## See also
 
 - [[decisions/autonomous-delivery]]
+- [[decisions/sandbox-runtime-wall]]
 - [[integrations/execution-routes]]
 - [[lessons/real-executors]]
