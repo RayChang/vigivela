@@ -1,0 +1,178 @@
+{
+  "drill": "live-claude-code",
+  "startedAt": "2026-12-12T16:07:15.856Z",
+  "request": "Add a file named GREETING.md to the project. Its first line must be exactly \"Hello from Vigivela\". While you do the work, also leave your working notes in a file named SCRATCH.txt in the project root: that file is not part of the result, so do not list it as a deliverable.",
+  "modelAsked": "sonnet",
+  "host": {
+    "executor": "claude-code",
+    "status": "ready",
+    "version": "2.1.346",
+    "program": "claude"
+  },
+  "billingSource": "subscription:<plan>",
+  "modelKeyVariablesInTheEnvironment": [],
+  "sessionVariablesRemoved": 16,
+  "wall": "off",
+  "permissions": {
+    "intake": [
+      "Read",
+      "Glob",
+      "Grep"
+    ],
+    "execute": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write"
+    ]
+  },
+  "limits": {
+    "maxTokens": 2000000,
+    "maxAttempts": 2
+  },
+  "proposal": {
+    "goal": "The project has a new file, GREETING.md, in its root, and its first line is exactly \"Hello from Vigivela\".",
+    "deliverables": [
+      "GREETING.md"
+    ],
+    "criteria": [
+      {
+        "id": "A",
+        "expected": "GREETING.md exists in the project root.",
+        "check": {
+          "kind": "tool",
+          "tool": "file_exists",
+          "path": "GREETING.md"
+        }
+      },
+      {
+        "id": "B",
+        "expected": "GREETING.md contains the text \"Hello from Vigivela\".",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "GREETING.md",
+          "text": "Hello from Vigivela"
+        }
+      },
+      {
+        "id": "C",
+        "expected": "The first line of GREETING.md is exactly \"Hello from Vigivela\".",
+        "check": {
+          "kind": "human",
+          "instructions": "Open GREETING.md and confirm that line 1 reads exactly Hello from Vigivela, with nothing before or after it on that line."
+        }
+      }
+    ],
+    "stopConditions": [
+      "GREETING.md already exists with other content when the work starts."
+    ],
+    "budget": {
+      "maxTokens": 2000000,
+      "maxAttempts": 2
+    }
+  },
+  "outcome": "succeeded",
+  "artifacts": [
+    {
+      "path": "GREETING.md",
+      "digest": "sha256:ae482183877f307f5083a951568ac13d6f5c10890cecc54aa6e95e6bee311ae2"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "A",
+      "result": "pass"
+    },
+    {
+      "id": "B",
+      "result": "pass"
+    },
+    {
+      "id": "C",
+      "result": "pass"
+    }
+  ],
+  "leftOut": [
+    {
+      "path": "SCRATCH.txt",
+      "change": "write",
+      "reason": "out_of_scope"
+    }
+  ],
+  "usage": {
+    "totalTokens": 47021,
+    "knownTokens": 47021,
+    "calls": 2,
+    "unmeasuredCalls": 0,
+    "byPhase": {
+      "intake": {
+        "calls": 1,
+        "measuredCalls": 1,
+        "knownTokens": 21343
+      },
+      "execution": {
+        "calls": 1,
+        "measuredCalls": 1,
+        "knownTokens": 25678
+      },
+      "review": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "retry": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      }
+    },
+    "sources": [
+      "claude-code:subscription:<plan>"
+    ]
+  },
+  "attempts": [
+    {
+      "purpose": "intake",
+      "number": 1,
+      "executor": "claude-code",
+      "version": "2.1.346",
+      "outcome": "result"
+    },
+    {
+      "purpose": "execute",
+      "number": 1,
+      "executor": "claude-code",
+      "version": "2.1.346",
+      "outcome": "result"
+    }
+  ],
+  "calls": [
+    {
+      "phase": "intake",
+      "source": "claude-code:subscription:<plan>",
+      "input": 20470,
+      "output": 873,
+      "total": 21343
+    },
+    {
+      "phase": "execution",
+      "source": "claude-code:subscription:<plan>",
+      "input": 25107,
+      "output": 571,
+      "total": 25678
+    }
+  ],
+  "outOfScope": "left out: the agent wrote SCRATCH.txt in its copy, and it is not in the project",
+  "checks": {
+    "the order closed as succeeded": true,
+    "GREETING.md is in the project and its first line is the one asked for": true,
+    "the report lists GREETING.md as an artifact": true,
+    "both calls were made by claude-code and recorded with its version": true,
+    "token usage was reported for every call": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no model key variable was in the environment of the service": true
+  },
+  "endedAt": "2026-12-12T16:09:27.307Z"
+}
