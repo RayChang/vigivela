@@ -30,12 +30,14 @@
 - [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 engine: SQLite is official, claims are fenced, proposed changes open a new revision, executor processes are stopped, and the service checks artifacts itself.
 - [[decisions/acceptance-hardening|Acceptance guard, baseline and uncovered misses]] — A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion.
 - [[decisions/command-checks|Checks that run a command, standing checks and protected files]] — The owner registers commands and accepts them by digest; the service runs them once per review, attaches standing checks by the deliverables and guards the files they rest on.
+- [[decisions/autonomous-delivery|Autonomous delivery, strict scope and the work copy]] — A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from.
 
 ## lessons
 
 - [[lessons/phase-1|Phase 1 implementation lessons]] — Mistakes caught in phase 1, each with its signal and a tripwire against a repeat.
 - [[lessons/phase-2|Phase 2 implementation lessons]] — Mistakes and pitfalls from building the phase 2 engine. Each entry names the signal that caught it and the tripwire that prevents a repeat.
 - [[lessons/acceptance-hardening|Acceptance hardening lessons]] — Pitfalls found while closing three acceptance gaps, each with its signal and a tripwire.
+- [[lessons/isolated-work-import|Work copy and import lessons]] — Pitfalls found while building the work copy and the import with strict scope, each with its signal and a tripwire.
 
 ## Sources (4)
 

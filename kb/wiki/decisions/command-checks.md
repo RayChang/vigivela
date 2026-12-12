@@ -84,6 +84,7 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 ## See Also
 
+- [[decisions/autonomous-delivery]] (since 2026-12-12 a write must also land inside the deliverables)
 - [[decisions/acceptance-hardening]]
 - [[decisions/engine-and-acceptance]]
 - [[delivery/task-acceptance]]

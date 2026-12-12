@@ -6,6 +6,25 @@
 
 ## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 24
+- Issues found: 0
+
+## [2026-12-12] capture | Lessons from the work copy and the import
+- Four entries: a step that caught only the errors it had named and left an order running for good; a removal inferred from a directory that could not be read; two writes that only mean something together; a migration test that compared whole rows.
+- Pages created/updated: [[lessons/isolated-work-import]], [[decisions/autonomous-delivery]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 23
+- Issues found: 0
+
+## [2026-12-12] capture | The accepted autonomous delivery design and the first built slice
+- The user decided the design's six questions as recommended; the decisions and their reasons are captured, with strict scope (C) and the work copy and import as built.
+- Open questions recorded on the page: the containment mechanism, where a project's first rules come from, and whether acceptance without a person holds in use.
+- Pages created/updated: [[decisions/autonomous-delivery]], [[decisions/command-checks]]
+
+## [2026-12-12] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 22
 - Issues found: 0
 
