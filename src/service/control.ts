@@ -1,0 +1,91 @@
+// The control token: what tells a person's interface from any other local
+// process that can reach the socket.
+//
+// The service makes a new random token each time it starts and writes it into
+// its state directory, readable by the owner only. The CLI and the plugin read
+// the file and send the token with every request that acts in a person's name
+// (core/protocol.ts, READ_METHODS lists the requests that need none). A
+// process that cannot read the state directory, such as an executor behind
+// walls, cannot decide anything, even if it reaches the socket.
+//
+// The token is a credential of this one service run. Its value is never
+// logged, recorded or put into an error; those carry the path of the file.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { closeSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { VigivelaError } from '../core/errors.ts';
+import { CONTROL_HEADER, CONTROL_SCHEME, INTERFACE_HEADER, INTERFACES, type Interface, type RpcMethod } from '../core/protocol.ts';
+
+export interface ControlToken {
+  path: string;
+  matches(presented: string | null): boolean;
+  // Remove the file when the service stops, so no client presents a dead token.
+  remove(): void;
+}
+
+function sha256(value: string): Buffer {
+  return createHash('sha256').update(value).digest();
+}
+
+// Write a new token. Only the holder of the service lock calls this, so the
+// file it replaces belongs to a service that is gone.
+export function issueControlToken(path: string): ControlToken {
+  const token = randomBytes(32).toString('base64url');
+  const temp = `${path}.${process.pid}.tmp`;
+  try {
+    unlinkSync(temp);
+  } catch {
+    // No leftover.
+  }
+  // "wx" refuses an existing file or link, and the mode holds whatever the umask is.
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    writeSync(fd, `${token}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, path);
+  const expected = sha256(token);
+  return {
+    path,
+    matches: (presented) => presented !== null && timingSafeEqual(sha256(presented), expected),
+    remove: () => {
+      try {
+        unlinkSync(path);
+      } catch {
+        // Already gone.
+      }
+    },
+  };
+}
+
+// Who sent a request, as far as the service can tell.
+export interface Caller {
+  // The request presented the token of this service run.
+  authorized: boolean;
+  // The interface label it sent, unchecked.
+  label: string | null;
+  tokenPath: string;
+}
+
+export function callerOf(req: Request, control: ControlToken): Caller {
+  const header = req.headers.get(CONTROL_HEADER);
+  const presented = header !== null && header.startsWith(CONTROL_SCHEME) ? header.slice(CONTROL_SCHEME.length).trim() : null;
+  return { authorized: control.matches(presented), label: req.headers.get(INTERFACE_HEADER), tokenPath: control.path };
+}
+
+// Admit a request that acts in a person's name, and return the interface it
+// came through. Refused requests reach no handler, so nothing is recorded.
+export function requirePerson(caller: Caller, method: RpcMethod): Interface {
+  if (!caller.authorized) {
+    throw new VigivelaError(
+      'not_authorized',
+      `${method} acts in a person's name. Only an interface that can read the control token of the running service may send it: use the vigivela CLI as the user who runs the service. If the service was restarted a moment ago, run the command again.`,
+      { tokenPath: caller.tokenPath },
+    );
+  }
+  const via = INTERFACES.find((name) => name === caller.label);
+  if (!via) {
+    throw new VigivelaError('invalid_request', `${method} must name the interface it comes through (${INTERFACES.join(', ')}).`);
+  }
+  return via;
+}

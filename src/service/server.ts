@@ -15,14 +15,17 @@ import {
   parseStatusParams,
   parseSubmitParams,
   PROTOCOL_VERSION,
+  READ_METHODS,
   SERVICE_NAME,
   type DecisionMethod,
   type HealthResult,
+  type Interface,
   type RpcMethod,
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
+import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
@@ -48,12 +51,18 @@ export interface RunningService {
   close(): Promise<void>;
 }
 
-function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, body: unknown): unknown {
+// `via` is the interface of an admitted person's request; null for a request
+// that only reads, and for project.init, which is admitted here by its mode.
+function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, body: unknown, admit: () => Interface, via: Interface | null): unknown {
   switch (method) {
     case 'health':
       return ctx.health;
-    case 'project.init':
-      return handleInit(ctx, parseInitParams(body));
+    case 'project.init': {
+      const params = parseInitParams(body);
+      // A preview only reads; accepting records the person's choice of sources.
+      if (params.mode === 'accept') admit();
+      return handleInit(ctx, params);
+    }
     case 'checks.show':
       return handleChecksShow(ctx, parseListParams(body));
     case 'checks.accept':
@@ -71,7 +80,7 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     default:
       if ((DECISION_METHODS as readonly string[]).includes(method)) {
         const decision = method as DecisionMethod;
-        return handleDecision(ctx, decision, parseDecisionParams(decision, body));
+        return handleDecision(ctx, decision, parseDecisionParams(decision, body), via ?? admit());
       }
       throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
   }
@@ -99,6 +108,17 @@ function loadFaults(log: Logger): Set<Fault> {
     log(`test fault enabled: ${name}`);
   }
   return faults;
+}
+
+// Admit a request made for a person, and log a refusal: it names the method
+// and the reason, never what was presented.
+function admitPerson(caller: Caller, method: RpcMethod, log: Logger): Interface {
+  try {
+    return requirePerson(caller, method);
+  } catch (error) {
+    log(`refused ${method}: ${caller.authorized ? 'no known interface was named' : 'the control token was missing or wrong'}`);
+    throw error;
+  }
 }
 
 async function readJson(req: Request): Promise<unknown> {
@@ -151,6 +171,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
+  // A new token for this run, in place before the socket takes requests.
+  let control: ControlToken;
+  try {
+    control = issueControlToken(paths.tokenPath);
+  } catch (error) {
+    db.close();
+    lock.release();
+    throw error;
+  }
 
   const health: HealthResult = {
     service: SERVICE_NAME,
@@ -169,6 +198,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();
   } catch (error) {
+    control.remove();
     db.close();
     lock.release();
     throw error;
@@ -194,6 +224,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       } catch {
         // Already gone.
       }
+      control.remove();
       db.close();
       lock.release();
       log('service stopped');
@@ -214,12 +245,17 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           }
           const method = pathname.slice('/rpc/'.length);
           if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
+          const caller = callerOf(req, control);
+          const admit = (): Interface => admitPerson(caller, method, log);
+          // Whatever is not reading acts in a person's name and is admitted
+          // before its body is looked at. project.init decides by its mode.
+          const via = READ_METHODS.includes(method) || method === 'project.init' ? null : admit();
           const body = await readJson(req);
           if (method === 'shutdown') {
             void close();
             return Response.json({ schemaVersion: SCHEMA_VERSION, stopping: true });
           }
-          return Response.json(dispatch(ctx, method, body));
+          return Response.json(dispatch(ctx, method, body, admit, via));
         } catch (error) {
           return errorResponse(error, log);
         }
@@ -228,6 +264,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     chmodSync(paths.socketPath, 0o600);
   } catch (error) {
     void server?.stop(true);
+    control.remove();
     db.close();
     lock.release();
     throw error;

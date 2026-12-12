@@ -10,6 +10,8 @@ export interface VigivelaPaths {
   lockPath: string;
   socketPath: string;
   logPath: string;
+  // The control token of the running service (service/control.ts).
+  tokenPath: string;
 }
 
 // Linux sun_path holds 108 bytes including the terminating NUL.
@@ -60,6 +62,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): VigivelaPath
     lockPath: join(stateDir, 'service.lock'),
     socketPath,
     logPath: join(stateDir, 'service.log'),
+    tokenPath: join(stateDir, 'control-token'),
   };
 }
 

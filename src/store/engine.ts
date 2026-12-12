@@ -28,9 +28,11 @@ export interface OrderEvent {
   reason: string | null;
   payload: unknown;
   createdAt: string;
+  // The interface a person's decision came through; null for any other event.
+  interface: string | null;
 }
 
-export function insertEvent(db: Database, event: Omit<OrderEvent, 'eventId'>): void {
+export function insertEvent(db: Database, event: Omit<OrderEvent, 'eventId' | 'interface'>): void {
   db.query(
     `INSERT INTO order_events (order_id, revision, state_version, from_state, to_state, kind, actor, reason, payload, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -63,6 +65,7 @@ export function listEvents(db: Database, orderId: string): OrderEvent[] {
         reason: string | null;
         payload: string | null;
         created_at: string;
+        interface: string | null;
       },
       [string]
     >('SELECT * FROM order_events WHERE order_id = ? ORDER BY event_id')
@@ -79,7 +82,19 @@ export function listEvents(db: Database, orderId: string): OrderEvent[] {
       reason: r.reason,
       payload: r.payload ? JSON.parse(r.payload) : null,
       createdAt: r.created_at,
+      interface: r.interface,
     }));
+}
+
+export function lastEventId(db: Database, orderId: string): number {
+  return db.query<{ id: number | null }, [string]>('SELECT max(event_id) AS id FROM order_events WHERE order_id = ?').get(orderId)?.id ?? 0;
+}
+
+// Mark the events a person's decision wrote with the interface it came
+// through. Call inside the decision's transaction with the last event ID
+// from before it, so that exactly its events are marked.
+export function markEventsInterface(db: Database, orderId: string, afterEventId: number, via: string): void {
+  db.query('UPDATE order_events SET interface = ? WHERE order_id = ? AND event_id > ?').run(via, orderId, afterEventId);
 }
 
 // --- Questions ------------------------------------------------------------------

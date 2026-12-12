@@ -1,15 +1,19 @@
 // The service client shared by every interface: one RPC call per request over
 // the Unix socket, plus discovery and autostart of the per-user service.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, openSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { EXIT, isErrorCode, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
+  CONTROL_HEADER,
+  CONTROL_SCHEME,
+  INTERFACE_HEADER,
   MAX_BODY_BYTES,
   PROTOCOL_VERSION,
   SERVICE_NAME,
   type HealthResult,
+  type Interface,
   type RpcMethod,
 } from '../core/protocol.ts';
 import { selfCommand } from '../core/version.ts';
@@ -25,13 +29,37 @@ export class ServiceUnreachable extends Error {
 // Bun reports a missing socket file and a socket nobody listens on alike.
 const UNREACHABLE_CODES = new Set(['FailedToOpenSocket', 'ENOENT', 'ECONNREFUSED', 'ConnectionRefused']);
 
-export async function rpc<T>(socketPath: string, method: RpcMethod, params: unknown, timeoutMs = 30_000): Promise<T> {
+// What an interface presents with a request made for a person: its name and
+// the control token of the running service (service/control.ts).
+export interface Sender {
+  via: Interface;
+  token: string | null;
+}
+
+// The token of the running service. Null when the file is missing or cannot
+// be read: the request then goes without one, and the service refuses
+// whatever needs it. Read it only after connect() has verified the service.
+export function readControlToken(paths: VigivelaPaths): string | null {
+  try {
+    const token = readFileSync(paths.tokenPath, 'utf8').trim();
+    return token === '' ? null : token;
+  } catch {
+    return null;
+  }
+}
+
+export async function rpc<T>(socketPath: string, method: RpcMethod, params: unknown, timeoutMs = 30_000, sender?: Sender): Promise<T> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (sender) {
+    headers[INTERFACE_HEADER] = sender.via;
+    if (sender.token !== null) headers[CONTROL_HEADER] = `${CONTROL_SCHEME}${sender.token}`;
+  }
   let res: Response;
   try {
     res = await fetch(`http://localhost/rpc/${method}`, {
       unix: socketPath,
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify(params ?? {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
