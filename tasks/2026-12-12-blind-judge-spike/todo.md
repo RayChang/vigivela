@@ -112,3 +112,7 @@ Starting commit: `f5333f3` (`develop`). No product code changed; the task folder
 **Failed or pending checks**
 
 - None pending. What the experiment does not show is listed in `spike/results.md`.
+
+**Merge**
+
+- On 2026-12-12 the user asked for the merge. The commit went to `develop` by a fast-forward together with stage 3, which was built on top of it (`tasks/2026-12-12-policy-and-rules/todo.md`, Merge). The failure thresholds of Open item 1 are still the user's to fix.
