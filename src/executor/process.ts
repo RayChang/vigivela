@@ -123,19 +123,25 @@ export async function stopGroup(record: ProcessRecord, graceMs = 2_000): Promise
 // output and standard error goes to it as it arrives and nothing is kept here,
 // so a process with a lot of output does not grow the service's memory.
 // `label` names the program in the record when argv starts with something
-// that only carries it (the wall).
+// that only carries it (the wall). `stdin` is written to the process's
+// standard input, which is then closed; without it the process has none.
 export function startChild(
   argv: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; label?: string },
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; label?: string; stdin?: string },
   now: string,
 ): StartedChild {
   const [executable, ...args] = argv;
   if (!executable) throw new Error('A process needs a command.');
-  const child = spawn(executable, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(executable, args, { cwd: options.cwd, env: options.env, detached: true, stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
   const pid = child.pid;
   if (pid === undefined) {
     child.on('error', () => {});
     throw new Error(`Cannot start ${options.label ?? executable}.`);
+  }
+  if (options.stdin !== undefined && child.stdin) {
+    // A process that ends without reading its input closes the pipe: that is its exit to report, not an error here.
+    child.stdin.on('error', () => {});
+    child.stdin.end(options.stdin);
   }
   const record: ProcessRecord = { pid, pgid: pid, startToken: startToken(pid), executable: options.label ?? executable, startedAt: now };
   let stdout = '';

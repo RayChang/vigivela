@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
-import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
 import { parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -82,8 +82,18 @@ test('the service retries after a wait that doubles, up to a number of retries a
   assert.deepEqual(resumePlan({ ...limits, resumeMaxWaitHours: 0.001 }, 0, 0), { stop: 'The service waited 0 s over 0 retries; the next wait would pass the allowance of 0.001 h.' });
 
   assert.deepEqual(
-    (['temporary_failure', 'quota', 'other', 'login', 'not_installed'] as const).map(mayResume),
-    [true, true, true, false, false],
+    (['temporary_failure', 'quota', 'other', 'login', 'not_installed', 'billing', 'confinement'] as const).map(mayResume),
+    [true, true, true, false, false, false, false],
+  );
+  // What waiting cannot cure is a person's, and each cause says why.
+  assert.deepEqual(
+    (['login', 'not_installed', 'billing', 'confinement'] as const).map(personsBecause),
+    [
+      "A login is a person's to give.",
+      'Only a person can install the executor.',
+      'Who pays for the work changed, and a change of billing source needs its owner to agree.',
+      "How the service confines what it starts is its owner's to change.",
+    ],
   );
 });
 

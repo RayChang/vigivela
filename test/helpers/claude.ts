@@ -1,0 +1,134 @@
+// Helpers for drills with the Claude Code adapter: a stand-in program takes
+// the place of `claude`, so no drill uses the network, a login or a model.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ConfigView } from '../../src/core/contracts.ts';
+import { makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
+import { writeFiles, type Drill } from './orders.ts';
+
+const STAND_IN = join(import.meta.dir, 'fake-claude.ts');
+
+export interface FakeScript {
+  version?: string;
+  auth?: Record<string, unknown>;
+  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
+}
+
+export interface FakeCall {
+  kind: 'auth' | 'print';
+  purpose?: 'intake' | 'execute';
+  n?: number;
+  argv?: string[];
+  cwd?: string;
+  prompt?: string;
+  pid?: number;
+  hasApiKey?: boolean;
+}
+
+export interface FakeClaude {
+  dir: string;
+  // The path the service is told the program is at.
+  program: string;
+  // Replace the script; the next call reads it.
+  set(script: FakeScript): Promise<void>;
+  // Every call so far; `prints` leaves out the status queries.
+  calls(): FakeCall[];
+  prints(): FakeCall[];
+  // Take the program away, and put it back.
+  remove(): Promise<void>;
+  install(): Promise<void>;
+}
+
+export const SUBSCRIPTION = { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' };
+export const BILLING = 'subscription:max';
+
+// Put the stand-in in the sandbox and point the service at it.
+export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<FakeClaude> {
+  const dir = join(sb.base, 'fake-claude');
+  await mkdir(dir, { recursive: true });
+  const program = join(dir, 'claude');
+  const fake: FakeClaude = {
+    dir,
+    program,
+    set: (next) => writeFile(join(dir, 'script.json'), JSON.stringify(next, null, 2)),
+    calls: () =>
+      existsSync(join(dir, 'calls.jsonl'))
+        ? readFileSync(join(dir, 'calls.jsonl'), 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as FakeCall)
+        : [],
+    prints: () => fake.calls().filter((c) => c.kind === 'print'),
+    remove: async () => {
+      await writeFile(program, '');
+      await chmod(program, 0o644);
+    },
+    install: async () => {
+      await writeFile(program, `#!/bin/sh\nexec "${process.execPath}" "${STAND_IN}" "$@"\n`);
+      await chmod(program, 0o755);
+    },
+  };
+  await fake.set(script);
+  await fake.install();
+  sb.env.VIGIVELA_CLAUDE = program;
+  sb.env.FAKE_CLAUDE_DIR = dir;
+  return fake;
+}
+
+export interface ClaudeDrill extends Drill {
+  fake: FakeClaude;
+}
+
+export async function config(d: Pick<Drill, 'sb' | 'project'>): Promise<ConfigView> {
+  const result = await runCli(d.sb, d.project, ['config', '--json']);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  return result.json<ConfigView>();
+}
+
+export function choose(d: Pick<Drill, 'sb' | 'project'>, name: string, extra: string[] = []): Promise<CliResult> {
+  return runCli(d.sb, d.project, ['config', 'executor', name, ...extra, '--json']);
+}
+
+// A registered project with the given files and a running service that finds
+// the stand-in. Without `choose: false` its owner chooses Claude Code for it,
+// agreeing to the billing source the stand-in reports. The wall is off unless
+// `wall` says otherwise: the wall this machine has gives a process no network.
+export async function setupClaude(
+  script: FakeScript,
+  files: Record<string, string> = {},
+  options: { choose?: boolean; wall?: 'off' | 'default'; env?: Record<string, string>; settings?: string[] } = {},
+): Promise<ClaudeDrill> {
+  const sb = await makeSandbox();
+  if (options.wall !== 'default') sb.env.VIGIVELA_WALL = 'off';
+  Object.assign(sb.env, options.env ?? {});
+  const fake = await useFakeClaude(sb, script);
+  const project = await makeProject(sb, 'project');
+  await writeFiles(project, files);
+  const service = await startService(sb);
+  const init = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.equal(init.code, 0, init.stdout + init.stderr);
+  const d: ClaudeDrill = { sb, project, service, fake };
+  if (options.choose !== false) {
+    const chosen = await choose(d, 'claude-code', ['--billing', BILLING, ...(options.settings ?? [])]);
+    assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
+  }
+  return d;
+}
+
+// The agent's answers, as the stand-in gives them.
+export const proposalAnswer = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  outcome: 'proposal',
+  proposal: {
+    goal: 'Write the greeting file.',
+    scope: null,
+    constraints: [],
+    deliverables: [{ path: 'greeting.txt', description: 'The greeting.' }],
+    criteria: [{ id: 'A', expected: 'greeting.txt says hello', check: 'text_contains', path: 'greeting.txt', text: 'hello' }],
+    stopConditions: [],
+    ...overrides,
+  },
+});
+
+export const doneAnswer = (summary = 'Wrote the file.'): Record<string, unknown> => ({ outcome: 'done', summary });

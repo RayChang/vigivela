@@ -8,6 +8,7 @@ import {
   isRpcMethod,
   MAX_BODY_BYTES,
   parseChecksAcceptParams,
+  parseConfigExecutorParams,
   parsePolicyAcceptParams,
   parseDecisionParams,
   parseObserveParams,
@@ -27,6 +28,7 @@ import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
+import { probeClaudeCode } from '../executor/claude-code.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
@@ -36,6 +38,8 @@ import { latestPolicySet } from '../store/policy.ts';
 import {
   handleChecksAccept,
   handleChecksShow,
+  handleConfigExecutor,
+  handleConfigShow,
   handlePolicyAccept,
   handlePolicyShow,
   handleInit,
@@ -46,6 +50,7 @@ import {
   handleSubmit,
   type ServiceContext,
 } from './handlers.ts';
+import { ExecutorRegistry } from './executors.ts';
 import { acquireServiceLock } from './lock.ts';
 
 export type Logger = (message: string) => void;
@@ -77,6 +82,10 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handlePolicyShow(ctx, parseListParams(body));
     case 'policy.accept':
       return handlePolicyAccept(ctx, parsePolicyAcceptParams(body));
+    case 'config.show':
+      return handleConfigShow(ctx, parseListParams(body));
+    case 'config.executor':
+      return handleConfigExecutor(ctx, parseConfigExecutorParams(body));
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body));
     case 'order.list':
@@ -96,8 +105,9 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
   }
 }
 
-// Phase 2 has one executor: the scripted test executor, enabled by naming its
-// script. Without it, orders are saved and wait in received.
+// The scripted test executor, enabled by naming its script: it then works the
+// orders of every project. Without it each project is worked by the executor
+// its owner chose, and a project without one keeps its orders in received.
 function loadExecutor(log: Logger): ExecutorAdapter | null {
   const script = process.env.VIGIVELA_TEST_EXECUTOR;
   if (!script) return null;
@@ -225,9 +235,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     containment: wall.containment,
   };
   const now = (): string => new Date().toISOString();
+  // What is installed is asked in the service's own environment: that is the
+  // one the executor's process is started with.
+  const executors = new ExecutorRegistry(db, loadExecutor(log), () => probeClaudeCode(process.env));
   let engine: Engine;
   try {
-    engine = new Engine({ db, executor: loadExecutor(log), log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: rulesFrom(db) });
+    engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: rulesFrom(db) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();
@@ -237,7 +250,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
-  const ctx: ServiceContext = { db, health, engine, now };
+  const ctx: ServiceContext = { db, health, engine, executors, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -289,7 +302,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
             void close();
             return Response.json({ schemaVersion: SCHEMA_VERSION, stopping: true });
           }
-          return Response.json(dispatch(ctx, method, body, admit, via));
+          return Response.json(await dispatch(ctx, method, body, admit, via));
         } catch (error) {
           return errorResponse(error, log);
         }

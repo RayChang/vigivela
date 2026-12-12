@@ -7,6 +7,7 @@ import type {
   BlockRecord,
   Brief,
   ChecksView,
+  ConfigView,
   Criterion,
   DecisionResult,
   InitPreview,
@@ -377,5 +378,32 @@ export function reportView(v: ReportView): string {
   for (const o of v.observations) {
     lines.push(`  observation:    ${o.kind}${o.criterionId ? ` on ${o.criterionId}` : o.kind === 'missed_defect' ? ' (no criterion covered it)' : ''}${o.value ? ` = ${o.value}` : ''}: ${o.note} (${o.actor}, ${o.observedAt})`);
   }
+  return lines.join('\n');
+}
+
+export function configView(v: ConfigView): string {
+  const lines = [`Executors of project ${v.projectId}`, 'On this machine:'];
+  for (const c of v.connections) {
+    const what =
+      c.status === 'ready'
+        ? `ready, version ${c.version ?? 'unknown'}, paid for by ${c.billingSource ?? 'an unknown source'}`
+        : `${c.status.replaceAll('_', ' ')}${c.version ? `, version ${c.version}` : ''}`;
+    lines.push(`  ${c.executor}: ${what}${c.program ? ` (${c.program})` : ''}`);
+    if (c.detail) lines.push(`    ${c.detail}`);
+  }
+  if (v.executor) {
+    const e = v.executor;
+    lines.push(`Chosen for this project: ${e.executor}, by ${e.chosenBy} at ${e.chosenAt}`);
+    lines.push(`  Paid for by: ${e.billingSource}`);
+    lines.push(`  Model: ${e.model ?? "the executor's default"}`);
+    lines.push(`  Limits proposed for each order: ${e.budget.maxAttempts} attempt(s), ${e.budget.maxTokens === null ? 'no token budget' : `${e.budget.maxTokens} token(s)`}; one call may take ${e.callTimeoutSeconds} second(s)`);
+    lines.push(`  Tools at intake: ${e.permissions.intake.join(', ')}`);
+    lines.push(`  Tools at work: ${e.permissions.execute.join(', ')} (in a copy of the project)`);
+  } else {
+    lines.push('No executor is chosen for this project: its orders are saved and wait.');
+    const ready = v.connections.find((c) => c.status === 'ready' && c.billingSource !== null);
+    if (ready) lines.push(`To choose it: vigivela config executor ${ready.executor} --billing ${ready.billingSource}`);
+  }
+  for (const note of v.notes) lines.push(note);
   return lines.join('\n');
 }

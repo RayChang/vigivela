@@ -3,7 +3,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bwrapCommand, detectWall, findProgram, walledEnvironment, type BwrapOptions, type WallView } from '../../src/engine/wall.ts';
+import { bwrapCommand, detectWall, findProgram, walledEnvironment, WallRefusal, type BwrapOptions, type WallView } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -222,4 +222,37 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   ]);
   assert.equal(findProgram('mytool', `relative:${p.tools}`), join(p.tools, 'mytool'));
   assert.equal(findProgram('mytool', undefined), null);
+});
+
+test('a process that needs hosts is started only by a wall that can give them; no wall is weakened for it', async () => {
+  const p = await place();
+  const config = { read: undefined, hidden: [p.state], log: () => {} };
+  const view: WallView = { root: p.root, source: p.tree, writable: true };
+  const needs = { hosts: ['api.anthropic.com'] };
+
+  // A bubblewrap wall (a stand-in that only passes the trial run) has no network at all.
+  writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(p.tools, 'bwrap'), 0o755);
+  const wall = detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
+  assert.equal(wall.containment.mode, 'bwrap');
+  assert.throws(
+    () => wall.wrap(['mytool'], view, {}, needs),
+    (error: unknown) => error instanceof WallRefusal && /^mytool was not started: it needs the network \(api\.anthropic\.com\), and the wall in force gives a process none\. Run the service with VIGIVELA_WALL=off/.test(error.message),
+  );
+  assert.match(wall.refuses('Claude Code', needs) ?? '', /^Claude Code was not started: it needs the network \(api\.anthropic\.com\)/);
+  // A process that needs none is started as before, with the network unshared.
+  assert.equal(wall.refuses('mytool', { hosts: [] }), null);
+  const started = wall.wrap(['mytool'], view, {}, { hosts: [] });
+  assert.ok(started.argv.includes('--unshare-net'));
+  assert.deepEqual(started.argv, wall.wrap(['mytool'], view, {}).argv);
+
+  // With the wall off there is nothing to give or refuse.
+  const off = detectWall({ ...config, mode: 'off', path: p.tools });
+  assert.equal(off.refuses('Claude Code', needs), null);
+  assert.deepEqual(off.wrap(['mytool'], view, {}, needs).argv, ['mytool']);
+
+  // A system that cannot confine starts nothing, and says the same beforehand.
+  const none = detectWall({ ...config, mode: undefined, path: join(p.base, 'empty') });
+  assert.match(none.refuses('Claude Code', needs) ?? '', /^No process can be started: this system cannot confine it/);
+  assert.throws(() => none.wrap(['mytool'], view, {}, needs), (error: unknown) => error instanceof WallRefusal);
 });

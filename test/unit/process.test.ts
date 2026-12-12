@@ -62,3 +62,23 @@ test('a group whose leader has exited is still stopped through its remaining mem
 test('a command that cannot start is refused', () => {
   assert.throws(() => startChild([], { cwd: '/', env: {} }, new Date().toISOString()), /needs a command/);
 });
+
+test('a process is given its standard input in one piece and then sees its end; without one it has none', async () => {
+  const dir = await makeTempDir('vgv-proc-');
+  // More than a pipe holds at once, so that the write is shown to complete.
+  const input = `${'a line of the request\n'.repeat(20_000)}the end\n`;
+  const fed = startChild(['/bin/sh', '-c', 'wc -c; echo read'], { cwd: dir, env: process.env, stdin: input }, new Date().toISOString());
+  started.push(fed.record.pid);
+  const exit = await fed.exited;
+  assert.equal(exit.code, 0);
+  assert.equal(exit.stdout.replace(/\s+/g, ' ').trim(), `${Buffer.byteLength(input)} read`);
+
+  // A process that ends without reading leaves an unread pipe: that is not an error of the service.
+  const deaf = startChild(['/bin/sh', '-c', 'exit 3'], { cwd: dir, env: process.env, stdin: input }, new Date().toISOString());
+  started.push(deaf.record.pid);
+  assert.equal((await deaf.exited).code, 3);
+
+  const none = startChild(['/bin/sh', '-c', 'cat; echo done'], { cwd: dir, env: process.env }, new Date().toISOString());
+  started.push(none.record.pid);
+  assert.equal((await none.exited).stdout, 'done\n', 'no input: the read ends at once');
+});

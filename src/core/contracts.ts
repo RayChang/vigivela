@@ -52,9 +52,11 @@ export interface ProjectRecord extends SourceSet {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
   root: string;
-  executor: null;
+  // The executor chosen for the project and the limits proposed for each of
+  // its orders (see ConfigView); null while its owner chose none.
+  executor: string | null;
   allowedCapabilities: string[];
-  budget: null;
+  budget: Budget | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -621,6 +623,52 @@ export interface PolicyView {
   wallInForce: boolean;
   // How often a person decided as the service had concluded in `shadow`, by gate.
   shadow: ShadowCount[];
+}
+
+// An executor the service can find on this machine, as it is now.
+export interface MachineConnection {
+  executor: string;
+  // ready: installed and logged in. login_required: installed, not logged in.
+  // unavailable: installed, but it did not answer as expected; detail says how.
+  status: 'ready' | 'not_installed' | 'login_required' | 'unavailable';
+  program: string | null;
+  version: string | null;
+  // Who pays for its model calls, as the program reports it, for example
+  // `subscription:max` or `api_key:ANTHROPIC_API_KEY`: the name of where a
+  // key comes from, never a key. Null when it is not known.
+  billingSource: string | null;
+  detail: string | null;
+}
+
+// The executor a project's owner chose for its orders, and what they agreed
+// to with the choice.
+export interface ExecutorChoice {
+  executor: string;
+  // The model asked for; null leaves the executor's own default.
+  model: string | null;
+  // The billing source the owner saw. A call is not started on another one.
+  billingSource: string;
+  // The limits proposed for each order. An executor has no say in them.
+  budget: Budget;
+  // How long one call may take before the service stops it.
+  callTimeoutSeconds: number;
+  // The tools the executor is given at each step.
+  permissions: { intake: string[]; execute: string[] };
+  chosenBy: string;
+  chosenAt: string;
+}
+
+// `vigivela config`: the executors on this machine and the one chosen for the project.
+export interface ConfigView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  connections: MachineConnection[];
+  executor: ExecutorChoice | null;
+  containment: { mode: 'bwrap' | 'off' | 'unavailable'; detail: string | null };
+  // What stands between the chosen executor and the project's orders, in
+  // words: a billing source that changed, a wall it cannot work behind, a
+  // test executor that works every project instead. Empty when nothing does.
+  notes: string[];
 }
 
 // What the service concluded in `shadow` at one gate of a project, counted.

@@ -20,7 +20,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { VigivelaError } from '../core/errors.ts';
 
 export type ContainmentMode = 'bwrap' | 'off' | 'unavailable';
@@ -51,12 +51,37 @@ export interface WalledCommand {
   label: string;
 }
 
+// What a process needs from outside the wall to do its job at all.
+export interface WallNeeds {
+  // Hosts it must reach over the network, such as its model's service.
+  hosts: readonly string[];
+}
+
 export interface Wall {
   readonly containment: Containment;
   // The command to start so that `argv` runs behind the wall with `view` at
-  // the project's path. Throws when the wall is unavailable, or when the
-  // program cannot be found.
-  wrap(argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv): WalledCommand;
+  // the project's path. Throws when the wall is unavailable, when the
+  // program cannot be found, or (a WallRefusal) when the wall cannot give
+  // the process what it needs.
+  wrap(argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv, needs?: WallNeeds): WalledCommand;
+  // Why this wall would not start `program` with these needs, without trying; null when it would.
+  refuses(program: string, needs: WallNeeds): string | null;
+}
+
+// The wall in force cannot give a process what it needs, so the process is
+// not started. Nothing is weakened to make it fit.
+export class WallRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WallRefusal';
+  }
+}
+
+// What a wall without any network says to a process that needs hosts.
+export function noNetwork(program: string, hosts: readonly string[]): WallRefusal {
+  return new WallRefusal(
+    `${program} was not started: it needs the network (${hosts.join(', ')}), and the wall in force gives a process none. Run the service with VIGIVELA_WALL=off to work without confinement; every gate is then a person's.`,
+  );
 }
 
 export interface WallConfig {
@@ -167,15 +192,18 @@ function offWall(): Wall {
       if (!program) throw new Error('A process needs a command.');
       return { argv: [...argv], cwd: view.source, env, label: program };
     },
+    refuses: () => null,
   };
 }
 
 function unavailableWall(detail: string): Wall {
+  const message = `No process can be started: this system cannot confine it (${detail}). Install bubblewrap, or run the service with VIGIVELA_WALL=off to work without confinement.`;
   return {
     containment: { mode: 'unavailable', detail },
     wrap: () => {
-      throw new Error(`No process can be started: this system cannot confine it (${detail}). Install bubblewrap, or run the service with VIGIVELA_WALL=off to work without confinement.`);
+      throw new WallRefusal(message);
     },
+    refuses: () => message,
   };
 }
 
@@ -241,11 +269,16 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
 function bwrapWall(options: BwrapOptions): Wall {
   return {
     containment: { mode: 'bwrap', detail: null },
-    wrap: (argv, view, env) => {
+    wrap: (argv, view, env, needs) => {
+      // This wall has no network at all, and letting a process share the
+      // host's network would let it reach everything.
+      // The program is named without its directory: the message is kept on the order.
+      if (needs && needs.hosts.length > 0) throw noNetwork(basename(argv[0] ?? '') || 'The process', needs.hosts);
       const command = bwrapCommand(options, argv, view);
       // HOME names the empty home directory the wall makes, whatever the service's own environment says.
       return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env), HOME: options.home }, label: command.label };
     },
+    refuses: (program, needs) => (needs.hosts.length > 0 ? noNetwork(program, needs.hosts).message : null),
   };
 }
 

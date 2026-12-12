@@ -42,6 +42,14 @@ export interface AnsweredQuestion {
   answer: string;
 }
 
+// A registered check as an executor is told of it: its name, what passing
+// shows and where it applies. Never its command.
+export interface OfferedCheck {
+  name: string;
+  expected: string;
+  appliesTo: string[];
+}
+
 export interface ExecutorRequest {
   purpose: ExecutorPurpose;
   // 1-based count of calls with this purpose for this order revision, so a
@@ -63,6 +71,9 @@ export interface ExecutorRequest {
   workOrder: WorkOrder | null;
   answers: AnsweredQuestion[];
   context: ContextDocument[];
+  // The checks the project owner registered and accepted: what a proposal
+  // may name for a criterion that a command checks.
+  checks: OfferedCheck[];
   claim: ExecutorClaim | null;
   permittedTools: string[];
   remainingLimits: { tokens: number | null; attempts: number } | null;
@@ -110,8 +121,22 @@ export type ExecutorResponse =
   // go on. `condition` repeats that condition word for word. This is a claim:
   // the service takes it only for a condition the agreement in force holds.
   | { kind: 'stopConditionMet'; condition: string; evidence: string[]; usage: UsageEntry[] }
-  | { kind: 'unavailable'; reason: 'login' | 'quota' | 'not_installed' | 'other'; detail: string; usage: UsageEntry[] }
+  // `billing`: who pays is not who the owner chose the executor with.
+  // `confinement`: the wall in force cannot give the executor what it needs.
+  | { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[] }
   | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+
+export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
+export type UnavailableReason = (typeof UNAVAILABLE_REASON_LIST)[number];
+
+// What a process an executor starts gets besides its arguments.
+export interface SpawnOptions {
+  // Written to its standard input, which is then closed.
+  stdin?: string;
+  // Hosts it must reach to do its job at all (a coding agent's model
+  // service). A wall that cannot give exactly these refuses to start it.
+  hosts?: readonly string[];
+}
 
 // Service-mediated actions available to the executor during a call.
 export interface ExecutorTools {
@@ -124,13 +149,16 @@ export interface ExecutorTools {
   // Start an executor process (argv, no shell) in the workspace. The service
   // records it on the attempt, stops its process group when the call is
   // stopped, and stops it on restart if a crash left it running. One process
-  // per call.
-  spawn(argv: readonly string[]): ExecutorChild;
+  // per call. Throws a WallRefusal when the wall cannot give it `hosts`.
+  spawn(argv: readonly string[], options?: SpawnOptions): ExecutorChild;
 }
 
 export interface ExecutorChild {
   pid: number;
   exited: Promise<ChildExit>;
+  // Stop the process and whatever it started, for an adapter that gives its
+  // process a time limit. Resolves once they are gone.
+  stop(): Promise<void>;
 }
 
 export interface ExecutorAdapter {
@@ -142,6 +170,10 @@ export interface ExecutorAdapter {
   // through ExecutorTools.publish. work_copy: it edits files itself, so the
   // service gives each execution call a copy of the project to work in.
   readonly writes?: 'mediated' | 'work_copy';
+  // Bring what the adapter says of itself (its version) up to date. The
+  // service calls it before it records a call, and it never raises: an
+  // executor that cannot be used says so in the call's response.
+  prepare?(): Promise<void>;
   run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse>;
 }
 
@@ -285,7 +317,7 @@ function parseProposal(value: unknown): WorkOrderProposal {
   };
 }
 
-const UNAVAILABLE_REASONS = new Set(['login', 'quota', 'not_installed', 'other']);
+const UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(UNAVAILABLE_REASON_LIST);
 const CATEGORY_GIVEN_CHARS = 80;
 
 export function parseExecutorResponse(value: unknown): ExecutorResponse {
@@ -319,7 +351,7 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
     case 'unavailable': {
       const reason = str(value.reason, 'reason');
       if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-      return { kind: 'unavailable', reason: reason as 'login' | 'quota' | 'not_installed' | 'other', detail: str(value.detail, 'detail'), usage };
+      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage };
     }
     case 'error':
       if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');

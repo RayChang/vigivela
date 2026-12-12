@@ -84,8 +84,8 @@ function artifactsChanged(ctx: ServiceContext, row: OrderRow, sequence: number, 
 function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor: string, now: string): Authorization {
   const revision = getRevision(ctx.db, row.orderId, number);
   if (!revision || revision.status !== 'draft') throw notPending(row, 'approve');
-  const executor = ctx.engine.executor;
-  if (!executor) throw new VigivelaError('not_authorized', 'No executor is configured, so nothing can be authorized to run this order.');
+  const executor = ctx.engine.executorFor(row.projectId);
+  if (!executor) throw new VigivelaError('not_authorized', 'No executor is chosen for the project, so nothing can be authorized to run this order.');
   const missing = ctx.engine.missingForDispatch(revision.workOrder);
   if (missing.length > 0 || !revision.workOrder.budget) {
     throw new VigivelaError('not_authorized', `Revision ${number} cannot be dispatched: it lacks ${missing.join(', ') || 'a budget'}.`);
