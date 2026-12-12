@@ -97,6 +97,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** Reading the new messages against the rule of slice 1 before the first run.
 - **Tripwire.** The directory goes to the service's log. A drill asserts the exact kept reason and that the log names the directory.
 
+## A drill passed because of the runtime, not because of the line it was written for
+
+- **Failure mode.** The drill of a service that stops stopped it with a signal. On a signal the runtime ends its bridge processes by itself, so the drill passed with the service's own closing of the wall removed. Asked to stop by the ordinary command, where no signal arrives, a service without that line never ends at all, and no drill tried it.
+- **Signal.** A mutation check: the line was removed and the drill still passed.
+- **Tripwire.** The drill now also stops a service with `vigivela service stop` and waits for it to end; a unit test closes a wall in a process that keeps running and waits until nothing listens on the recorded sockets.
+
+## Runs that are broken on purpose leave behind what the removed line cleaned up
+
+- **Failure mode.** Three mutation checks removed what ends a bridge process. Each of those runs left a `socat` process and its socket on the machine, and nothing said so.
+- **Signal.** A look for bridge processes after the whole suite found two that were older than the suite.
+- **Tripwire.** After a mutation run, list the bridge processes with their start times (`ps -o pid,lstart,args`), match each to the run that started it, and end those by process id. After the unchanged suite there must be none; the verifier checks that separately.
+
 ## See also
 
 - [[decisions/claude-code-executor]]
