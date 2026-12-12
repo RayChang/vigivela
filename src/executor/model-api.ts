@@ -1,0 +1,606 @@
+// The model API adapter: a model the service calls itself, used as an executor.
+//
+// One call is a conversation the service runs. The service sends the request,
+// the model answers with what it wants done (list a directory, read a file,
+// write a file, compare two files), the service does it through its own
+// checks and sends back what happened, until the model gives its answer in
+// the shape both adapters share. The model has no access of its own: every
+// read and write is the service's, decided when it is asked for.
+//
+// The key is named by a reference. It is read from its store when a call
+// starts, handed to the provider's client, and is nowhere else: not in a
+// record or a message, and not behind a wall. The process a comparison runs
+// in gets the wall's own short list of variables and no network.
+import Anthropic from '@anthropic-ai/sdk';
+import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
+import type { Budget, UsageEntry } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { normalizeRelativePath } from '../core/workspace.ts';
+import { ViewRefusal } from '../engine/projectview.ts';
+import { findProgram, WallRefusal } from '../engine/wall.ts';
+import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
+import {
+  AnswerError,
+  checksSection,
+  contextSection,
+  INTAKE_SCHEMA,
+  isRecord,
+  limitsSection,
+  orderSection,
+  PROPOSAL_RULES,
+  returnedSection,
+  section,
+  shared,
+  text,
+  toResponse,
+  WORK_SCHEMA,
+  bullets,
+} from './brief.ts';
+import { CredentialError, type CredentialReader } from './credentials.ts';
+
+type Message = Anthropic.Beta.BetaMessage;
+type ContentBlock = Anthropic.Beta.BetaContentBlock;
+type ToolCall = Anthropic.Beta.BetaToolUseBlock;
+
+export const MODEL_API = 'model-api';
+export const MODEL_API_DEFAULT_MODEL = 'claude-opus-5-5';
+
+// What the model can ask the service to do at each step.
+export const MODEL_API_TOOLS = {
+  intake: ['list_files', 'read_file'],
+  execute: ['list_files', 'read_file', 'write_file', 'compare_files'],
+} as const;
+
+const CAPABILITIES = ['workspace.write'] as const;
+const PROVIDER_URL = 'https://api.anthropic.com';
+// The provider's fallback for a request its model declines: another of its
+// models takes the turn over. A beta, sent to the provider's own address only.
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+// The most one request may write, thinking included. A streamed request can
+// ask for this much; a turn that reaches it is a failed call.
+const MAX_OUTPUT_TOKENS = 64_000;
+// A call that has not answered after this many requests is not going to.
+export const MAX_REQUESTS = 50;
+const COMPARE_PROGRAM = 'diff';
+const COMPARE_TIMEOUT_MS = 60_000;
+const DETAIL_CHARS = 600;
+
+const short = (value: string): string => (value.length > DETAIL_CHARS ? `${value.slice(0, DETAIL_CHARS)}…` : value);
+
+// --- Where the model is called, and who pays ------------------------------------------
+
+export type ModelEndpoint = { url: string; own: boolean; host: string } | { problem: string };
+
+// The provider's own address, or the one `VIGIVELA_MODEL_API_URL` names (a
+// gateway of the owner's; the stand-in of a test). Variables the provider's
+// client would read by itself are not consulted.
+export function modelEndpoint(env: NodeJS.ProcessEnv): ModelEndpoint {
+  const named = text(env.VIGIVELA_MODEL_API_URL);
+  if (named === null) return { url: PROVIDER_URL, own: true, host: new URL(PROVIDER_URL).host };
+  let url: URL;
+  try {
+    url = new URL(named);
+  } catch {
+    return { problem: 'VIGIVELA_MODEL_API_URL is not an address the service can call.' };
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+    return { problem: 'VIGIVELA_MODEL_API_URL must be a plain http or https address, without a user, a query or a fragment.' };
+  }
+  return { url: `${url.origin}${url.pathname.replace(/\/+$/, '')}`, own: false, host: url.host };
+}
+
+// Who pays for the model's calls: the key at the reference. Where the key is
+// sent is part of that, so another address than the provider's own is named.
+export function modelBillingSource(credential: string, endpoint: { own: boolean; host: string }): string {
+  return `api_key:${credential}${endpoint.own ? '' : `@${endpoint.host}`}`;
+}
+
+// --- The executor ---------------------------------------------------------------------
+
+export interface ModelApiSettings {
+  // The model to ask for; null is MODEL_API_DEFAULT_MODEL.
+  model: string | null;
+  // Where the key is kept.
+  credential: string;
+  // The billing source the owner agreed to when they chose the executor.
+  billingSource: string;
+  // The limits proposed for each order. They are the owner's, not the model's.
+  budget: Budget;
+  // How long one call may take before the service ends the request under way.
+  callTimeoutSeconds: number;
+}
+
+type Unavailable = Extract<ExecutorResponse, { kind: 'unavailable' }>;
+
+// What a tool call came to: something to tell the model, or the end of the call.
+type Acted = { content: string; isError: boolean } | { end: ExecutorResponse };
+
+export class ModelApiExecutor implements ExecutorAdapter {
+  readonly name = MODEL_API;
+  readonly capabilities: readonly string[] = CAPABILITIES;
+  readonly writes = 'mediated' as const;
+  private readonly settings: ModelApiSettings;
+  private readonly readCredential: CredentialReader;
+  private readonly env: NodeJS.ProcessEnv;
+
+  constructor(settings: ModelApiSettings, readCredential: CredentialReader, env: NodeJS.ProcessEnv = process.env) {
+    this.settings = settings;
+    this.readCredential = readCredential;
+    this.env = env;
+  }
+
+  get model(): string {
+    return this.settings.model ?? MODEL_API_DEFAULT_MODEL;
+  }
+
+  // What an attempt records as the executor's version: the model asked for, and the client that asks.
+  get version(): string {
+    return `${this.model} (sdk ${SDK_VERSION})`;
+  }
+
+  async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
+    const unavailable = (reason: Unavailable['reason'], detail: string): ExecutorResponse => ({ kind: 'unavailable', reason, detail, usage: [] });
+    const endpoint = modelEndpoint(this.env);
+    if ('problem' in endpoint) return unavailable('other', endpoint.problem);
+    const billing = modelBillingSource(this.settings.credential, endpoint);
+    if (billing !== this.settings.billingSource) {
+      return unavailable(
+        'billing',
+        `The model API would now be paid for by ${billing}; this project's executor was chosen with ${this.settings.billingSource}. No request was made. Restore that, or choose the executor again to agree to the new one (vigivela config executor ${MODEL_API} --credential ${this.settings.credential} --billing ${billing}).`,
+      );
+    }
+    let key: string;
+    try {
+      key = await this.readCredential(this.settings.credential);
+    } catch (error) {
+      if (error instanceof CredentialError) return unavailable('login', error.message);
+      throw error;
+    }
+    const client = makeClient(key, endpoint.url);
+    // Whatever the model service or the client says about a failure is kept
+    // as words on an order: the key is taken out of them first.
+    const mask = (words: string): string => masked(words, key);
+    const controller = new AbortController();
+    const stop = (): void => controller.abort();
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.settings.callTimeoutSeconds * 1000);
+    try {
+      return await this.converse(client, endpoint.own, `${MODEL_API}:${billing}`, mask, request, tools, controller.signal, () =>
+        signal.aborted
+          ? 'The call was stopped by the service.'
+          : timedOut
+            ? `The model did not give its answer within ${this.settings.callTimeoutSeconds} second(s); the request under way was ended.`
+            : null,
+      );
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+  }
+
+  // The conversation. `ended` says why the call is over, once the service
+  // stopped it or its time ran out.
+  private async converse(
+    client: Anthropic,
+    own: boolean,
+    source: string,
+    mask: (words: string) => string,
+    request: ExecutorRequest,
+    tools: ExecutorTools,
+    signal: AbortSignal,
+    ended: () => string | null,
+  ): Promise<ExecutorResponse> {
+    const intake = request.purpose === 'intake';
+    const usage: UsageEntry[] = [];
+    const failed = (message: string, retryable = false): ExecutorResponse => ({ kind: 'error', message, retryable, usage });
+    const params = requestFor(this.model, intake ? 'intake' : 'execute', own);
+    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: intake ? intakeBrief(request) : workBrief(request) }];
+    const written: string[] = [];
+    const left = request.remainingLimits?.tokens ?? null;
+    let spent = 0;
+    let unread = 0;
+    for (let n = 1; ; n += 1) {
+      const over = ended();
+      if (over !== null) return failed(over);
+      if (n > MAX_REQUESTS) return failed(`The model did not give its answer within ${MAX_REQUESTS} requests; the call was ended.`);
+      if (left !== null && spent >= left) {
+        return failed(`The requests of this call have used ${spent} token(s), and ${left} were left of the order's token budget when it started: the call was ended before another request.`);
+      }
+      let message: Message;
+      let sent: Map<string, string>;
+      try {
+        const stream = client.beta.messages.stream({ ...params, messages }, { signal });
+        sent = inputsAsSent(stream);
+        message = await stream.finalMessage();
+        unread = 0;
+      } catch (error) {
+        const why = ended();
+        if (why !== null) return failed(why);
+        // Not an answer of the model service: a tool input that could not be
+        // read at all, or a connection that dropped in the middle. The turn is
+        // asked for again, a few times.
+        if (!(error instanceof Anthropic.APIError)) {
+          // The request was made and what it used never arrived: a call of unknown size.
+          const lost = unmeasured(request, source, n);
+          tools.reportUsage(lost);
+          usage.push(lost);
+          unread += 1;
+          if (unread <= 2) continue;
+          return failed(`The model service's answer could not be read three times in a row (${short(mask(error instanceof Error ? error.message : String(error)))}).`, true);
+        }
+        return { ...failureOf(error, this.settings.credential, mask), usage };
+      }
+      const entry = usageOf(message, request, source, n);
+      tools.reportUsage(entry);
+      usage.push(entry);
+      spent += entry.totalTokens ?? 0;
+
+      // Why the model stopped, before anything of the turn is read or run: a
+      // declined or cut-off turn can end in the middle of a tool's input.
+      if (message.stop_reason === 'refusal') {
+        const category = message.stop_details?.type === 'refusal' ? message.stop_details.category : null;
+        return failed(`The model declined the request${category ? ` (${category})` : ''}. Nothing it asked for in that turn was done.`);
+      }
+      if (message.stop_reason === 'max_tokens') {
+        return failed(`The model's turn was cut off at the output ceiling of ${MAX_OUTPUT_TOKENS} tokens. Nothing it asked for in that turn was done.`);
+      }
+      if (message.stop_reason === 'model_context_window_exceeded') return failed('The conversation no longer fits the model: the call was ended.');
+      const turn = afterFallback(message.content);
+      if (message.stop_reason === 'pause_turn') {
+        messages.push({ role: 'assistant', content: turn.echo });
+        continue;
+      }
+      if (turn.calls.length === 0) {
+        const answer = answerOf(turn.text);
+        if (answer === null) return failed(`The model finished without the answer it was asked for${turn.text.trim() === '' ? '.' : `: ${short(turn.text.trim())}`}`);
+        try {
+          const response = toResponse(answer, request, this.settings.budget, CAPABILITIES);
+          return response.kind === 'result' ? { ...response, artifacts: written, usage } : { ...response, usage };
+        } catch (error) {
+          if (!(error instanceof AnswerError)) throw error;
+          return failed(`The model's answer is not in the agreed shape: ${error.message}`);
+        }
+      }
+      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+      for (const call of turn.calls) {
+        const acted = await this.act(call, sent.get(call.id), intake, tools, written);
+        const why = ended();
+        if (why !== null) return failed(why);
+        if ('end' in acted) return { ...acted.end, usage };
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: acted.content, ...(acted.isError ? { is_error: true } : {}) });
+      }
+      messages.push({ role: 'assistant', content: turn.echo }, { role: 'user', content: results });
+    }
+  }
+
+  // Carry out one thing the model asked for. A refusal of the service is told
+  // to the model, which can then reach the goal another way inside the agreement.
+  private async act(call: ToolCall, sent: string | undefined, intake: boolean, tools: ExecutorTools, written: string[]): Promise<Acted> {
+    const told = (content: string): Acted => ({ content, isError: false });
+    const refused = (content: string): Acted => ({ content, isError: true });
+    const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : MODEL_API_TOOLS.execute;
+    if (!offered.includes(call.name)) return refused(`There is no tool named "${call.name}" at this step. The tools are: ${offered.join(', ')}.`);
+    // The input is the model's text. The provider's client reads it leniently,
+    // and what it could not read to the end it leaves out without a word; so
+    // the text is read here as it was sent, strictly, and the fields are
+    // checked before anything is done with them. The model is told what it
+    // sent, and can ask again.
+    const unreadable = (): Acted => refused(JSON.stringify({ INVALID_JSON: sent ?? '' }));
+    const input = inputOf(sent);
+    if (input === null) return unreadable();
+    const field = (name: string): string | null => (typeof input[name] === 'string' ? (input[name] as string) : null);
+    try {
+      switch (call.name) {
+        case 'list_files': {
+          const path = field('path');
+          if (path === null) return unreadable();
+          const listing = await tools.list(path);
+          const names = listing.entries.map((e) => (e.kind === 'directory' ? `${e.name}/` : e.kind === 'link' ? `${e.name} (a link)` : e.name));
+          if (names.length === 0) return told('(the directory is empty)');
+          return told(`${names.join('\n')}${listing.more > 0 ? `\n(and ${listing.more} more that are not listed)` : ''}`);
+        }
+        case 'read_file': {
+          const path = field('path');
+          if (path === null) return unreadable();
+          return told(await tools.read(path));
+        }
+        case 'write_file': {
+          const path = field('path');
+          const content = field('content');
+          if (path === null || content === null) return unreadable();
+          const ref = await tools.publish(path, content);
+          if (!written.includes(ref.path)) written.push(ref.path);
+          return told(`Written: ${ref.path} (${ref.digest}).`);
+        }
+        default: {
+          const first = field('first');
+          const second = field('second');
+          const output = field('output');
+          if (first === null || second === null || output === null) return unreadable();
+          return await this.compare(first, second, output, tools, written);
+        }
+      }
+    } catch (error) {
+      if (error instanceof ViewRefusal) return refused(error.message);
+      if (error instanceof WallRefusal) return { end: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
+      // A write the service did not allow, with its reason. A call the service ended is seen by the caller.
+      if (error instanceof VigivelaError) return refused(error.message);
+      throw error;
+    }
+  }
+
+  // The comparison: the machine's own tool, started by the service behind
+  // the wall, and its output written by the service where the model named.
+  private async compare(first: string, second: string, output: string, tools: ExecutorTools, written: string[]): Promise<Acted> {
+    const a = normalizeRelativePath(first);
+    const b = normalizeRelativePath(second);
+    if (a === null || b === null) return { content: 'Give both files as paths inside the project, relative to its root, without "..".', isError: true };
+    // What is compared is what the model could read: two text files of the project.
+    await tools.read(a);
+    await tools.read(b);
+    if (findProgram(COMPARE_PROGRAM, this.env.PATH) === null) {
+      return { end: { kind: 'unavailable', reason: 'not_installed', detail: `The comparison tool "${COMPARE_PROGRAM}" is not on the PATH of the service.`, usage: [] } };
+    }
+    const child = await tools.spawn([COMPARE_PROGRAM, '-u', '-L', a, '-L', b, '--', a, b]);
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      child.stop().catch(() => {});
+    }, COMPARE_TIMEOUT_MS);
+    let exit;
+    try {
+      exit = await child.exited;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (late) return { content: `The comparison did not finish within ${COMPARE_TIMEOUT_MS / 1000} s and was stopped.`, isError: true };
+    // 0: no difference. 1: differences. Anything else: the tool could not compare.
+    if (exit.code !== 0 && exit.code !== 1) {
+      return { content: `The comparison tool could not compare the two files${exit.stderr.trim() ? `: ${short(exit.stderr.trim())}` : '.'}`, isError: true };
+    }
+    const ref = await tools.publish(output, exit.stdout);
+    if (!written.includes(ref.path)) written.push(ref.path);
+    const lines = exit.stdout === '' ? 0 : exit.stdout.split('\n').length - (exit.stdout.endsWith('\n') ? 1 : 0);
+    return {
+      content: exit.code === 0 ? `The two files are the same. An empty difference was written to ${ref.path}.` : `The two files differ. The comparison tool's output (${lines} lines) was written to ${ref.path} (${ref.digest}).`,
+      isError: false,
+    };
+  }
+}
+
+// --- The request ------------------------------------------------------------------------
+
+const INTAKE_SYSTEM = `You are the intake step of Vigivela, a service that turns a person's request into a work order, has the work done, and checks the result itself. You are not doing the work now.
+
+You can look at the project with list_files and read_file; paths are relative to the project root. The service carries out each call and tells you when it does not allow one. Read what you need to understand the request and no more: every request you make is paid for by the person.
+
+Answer with a work order proposal. Answer with one question instead only when the request cannot become a checkable work order without something only the person can say. Do not ask what you can find in the project.`;
+
+const WORK_SYSTEM = `You are carrying out one work order for Vigivela, a service that has work done and then checks it itself. You reach the project only through these tools, and the service carries out each call:
+
+- list_files and read_file show the project as it is now. Paths are relative to the project root.
+- write_file puts a file into the project at once. The service allows it only under the deliverables of the work order. A write anywhere else is refused and recorded, and you are told why; after several refusals the service ends the call. So do not look for another place to write: if the work cannot be done inside the deliverables, answer with "change".
+- compare_files has the service run its comparison tool on two text files of the project and write the tool's output to the path you name, which must lie under the deliverables as well. When the work asks for a difference between files, use it instead of writing the difference yourself: the file then holds the tool's own output.
+
+You cannot run commands. Every request you make is paid for by the person, so read what the work needs and no more.
+
+How your work is taken:
+
+- After your call the service checks every criterion on the files themselves. What you say in your answer satisfies none of them. Where a criterion names a registered check, the service runs it and sends the work back with the result if it fails.
+- Decide before you write. If you need something only the person can say, answer with "question". If the work cannot be done inside the deliverables, answer with "change" and the work order you need. A file you wrote before such an answer stays written.
+- If a stop condition of the work order is met, stop and answer with "stop", repeating the condition word for word.
+- Otherwise finish the work and answer with "done" and a short summary of what you changed.`;
+
+const PATH = { type: 'string', description: 'A path relative to the project root, without a leading slash and without "..".' } as const;
+
+function toolsFor(purpose: 'intake' | 'execute', eager: boolean): Anthropic.Beta.BetaTool[] {
+  // Input is streamed as the model writes it when the provider's own address
+  // is called; another address may not know the field.
+  const tool = (name: string, description: string, properties: Record<string, unknown>): Anthropic.Beta.BetaTool => ({
+    name,
+    description,
+    ...(eager ? { eager_input_streaming: true } : {}),
+    input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+  });
+  const all = [
+    tool('list_files', 'List what one directory of the project holds. Give "." for the project root. A directory is shown with a trailing slash.', { path: PATH }),
+    tool('read_file', 'Read one text file of the project.', { path: PATH }),
+    tool('write_file', 'Write a text file into the project, replacing what is there. Allowed only under the deliverables of the work order.', {
+      path: PATH,
+      content: { type: 'string', description: 'The whole content of the file.' },
+    }),
+    tool('compare_files', "Have the service run its comparison tool on two text files of the project and write the tool's output, a unified difference, to a path under the deliverables.", {
+      first: PATH,
+      second: PATH,
+      output: { type: 'string', description: 'Where the difference is written: a path relative to the project root, under the deliverables.' },
+    }),
+  ];
+  const offered: readonly string[] = MODEL_API_TOOLS[purpose];
+  return all.filter((t) => offered.includes(t.name));
+}
+
+// What every request of a call has in common. `own` says that the provider's
+// own address is called, which knows the provider's newest parameters.
+export function requestFor(model: string, purpose: 'intake' | 'execute', own: boolean): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
+  return {
+    model,
+    max_tokens: MAX_OUTPUT_TOKENS,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'high', format: { type: 'json_schema', schema: purpose === 'intake' ? INTAKE_SCHEMA : WORK_SCHEMA } },
+    // The conversation so far is the same at every request of a call: it is read from the cache.
+    cache_control: { type: 'ephemeral' },
+    system: purpose === 'intake' ? INTAKE_SYSTEM : WORK_SYSTEM,
+    tools: toolsFor(purpose, own),
+    ...(own ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
+  };
+}
+
+export function intakeBrief(request: ExecutorRequest): string {
+  const parts = [...shared(request)];
+  if (request.workOrder?.goal) {
+    parts.push(section('The draft so far', `Goal: ${request.workOrder.goal}\nDeliverables:\n${bullets(request.workOrder.deliverables.map((d) => `${d.path}: ${d.description}`))}`));
+  }
+  parts.push(section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push('Give your answer in the agreed shape: outcome "proposal" with "proposal", or outcome "question" with "question".');
+  return parts.join('\n\n');
+}
+
+export function workBrief(request: ExecutorRequest): string {
+  const parts = [...orderSection(request), ...shared(request), ...returnedSection(request), ...limitsSection(request)];
+  parts.push(section('If you propose a change', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push('Give your answer in the agreed shape: outcome "done" with "summary", "question" with "question", "stop" with "stop", or "change" with "change".');
+  return parts.join('\n\n');
+}
+
+// --- What came back --------------------------------------------------------------------
+
+// The input of each tool call as the model service sent it, by the id of the
+// call: the pieces of text of a stream, put together and not yet read.
+function inputsAsSent(stream: { on(event: 'streamEvent', listener: (event: Anthropic.Beta.BetaRawMessageStreamEvent) => void): unknown }): Map<string, string> {
+  const open = new Map<number, { id: string; text: string }>();
+  const sent = new Map<string, string>();
+  stream.on('streamEvent', (event) => {
+    if (event.type === 'content_block_start') {
+      if (event.content_block.type === 'tool_use') open.set(event.index, { id: event.content_block.id, text: '' });
+    } else if (event.type === 'content_block_delta') {
+      const block = open.get(event.index);
+      if (block && event.delta.type === 'input_json_delta') block.text += event.delta.partial_json;
+    } else if (event.type === 'content_block_stop') {
+      const block = open.get(event.index);
+      if (block) sent.set(block.id, block.text);
+      open.delete(event.index);
+    }
+  });
+  return sent;
+}
+
+// What a tool call asks for, read strictly: one JSON object, whole. A call
+// without input sends no text at all.
+export function inputOf(sent: string | undefined): Record<string, unknown> | null {
+  if (sent === undefined) return null;
+  if (sent.trim() === '') return {};
+  try {
+    const parsed: unknown = JSON.parse(sent);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// The part of a turn that counts. Where a fallback model took a turn over,
+// what the declined model had begun lies before the last "fallback" block:
+// none of the tool calls there is run, and of it only text is sent back.
+export function afterFallback(content: readonly ContentBlock[]): { echo: ContentBlock[]; calls: ToolCall[]; text: string } {
+  const last = content.findLastIndex((b) => b.type === 'fallback');
+  const echo = content.filter((b, i) => i >= last || b.type === 'text' || b.type === 'fallback');
+  const counted = content.slice(last + 1);
+  return {
+    echo,
+    calls: counted.filter((b): b is ToolCall => b.type === 'tool_use'),
+    text: counted
+      .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
+      .map((b) => b.text)
+      .join(''),
+  };
+}
+
+// The answer, when the turn's text is one JSON object.
+function answerOf(said: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(said);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// What one request used. Input counts every token the model read: new input
+// and what was written to or read from the prompt cache. Where a fallback
+// model took the request over, each attempt the provider reports is counted,
+// and the source names the model that answered.
+type Counted = Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'>;
+
+// The n-th request of a call, by a name that is the same if it is reported twice.
+const callIdOf = (request: Counted, n: number): string => `${MODEL_API}:${request.purpose}:r${request.revision}:${request.attempt}:${n}`;
+const phaseOf = (request: Counted): UsageEntry['phase'] => (request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry');
+
+// A request whose answer could not be read: it was made, and its size is not known.
+export function unmeasured(request: Counted, source: string, n: number): UsageEntry {
+  return { callId: callIdOf(request, n), phase: phaseOf(request), source, inputTokens: null, outputTokens: null, totalTokens: null };
+}
+
+export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Counted, source: string, n: number): UsageEntry {
+  const attempts = message.usage.iterations ?? [];
+  const counted = attempts.length > 0 ? attempts : [message.usage];
+  let input = 0;
+  let output = 0;
+  for (const u of counted) {
+    input += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    output += u.output_tokens;
+  }
+  const fellBack = attempts.some((i) => i.type === 'fallback_message');
+  return {
+    callId: callIdOf(request, n),
+    phase: phaseOf(request),
+    source: fellBack ? `${source} (answered by ${message.model})` : source,
+    inputTokens: input,
+    outputTokens: output,
+    totalTokens: input + output,
+  };
+}
+
+// Words with no key in them: the key of this call wherever it stands, and
+// anything else in the shape of one.
+export function masked(words: string, key: string): string {
+  return words
+    .split(key)
+    .join('<key>')
+    .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, '<key>')
+    .replace(/\bBearer\s+(?!<key>)\S+/g, 'Bearer <key>');
+}
+
+// The provider's client, with the key and the address the service gives it
+// and nothing of its own finding. A key or an address among the service's
+// variables is not read once these are given. It would still take extra
+// request headers from a variable, which can carry another key, so it is
+// made without that variable; its own log and its tracing are off, so that
+// nothing of a request reaches the service's log.
+function makeClient(key: string, url: string): Anthropic {
+  const headers = process.env.ANTHROPIC_CUSTOM_HEADERS;
+  delete process.env.ANTHROPIC_CUSTOM_HEADERS;
+  try {
+    return new Anthropic({ apiKey: key, baseURL: url, logLevel: 'off', openTelemetry: false });
+  } finally {
+    // Put back: the variable is the owner's, for whatever else they start with it.
+    if (headers !== undefined) process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
+  }
+}
+
+// A request the model service did not answer with a message, by the class of
+// the client's error: never by its text. The client's words open with the
+// status and close with the request's id, which is what a person needs to
+// take it up with the provider.
+export function failureOf(error: InstanceType<typeof Anthropic.APIError>, credential: string, mask: (words: string) => string): Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }> {
+  const said = short(mask(error.message));
+  const unavailable = (reason: Unavailable['reason'], detail: string): Unavailable => ({ kind: 'unavailable', reason, detail, usage: [] });
+  const failed = (message: string, retryable: boolean): Extract<ExecutorResponse, { kind: 'error' }> => ({ kind: 'error', message, retryable, usage: [] });
+  const login = (): Unavailable => unavailable('login', `The model service refused the key at ${credential}: ${said}`);
+  const quota = (): Unavailable => unavailable('quota', `The model service takes no more requests for the key at ${credential} now: ${said}`);
+  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) return login();
+  if (error instanceof Anthropic.RateLimitError || error instanceof Anthropic.PaymentRequiredError) return quota();
+  // No answer at all, or the model service's own failure: another try may work.
+  if (error instanceof Anthropic.APIConnectionError) return failed(`The model service could not be reached: ${said}`, true);
+  if (error instanceof Anthropic.InternalServerError) return failed(`The model service failed: ${said}`, true);
+  // An error that arrives inside a stream has no status: its type says what it is.
+  if (error.status === undefined) {
+    if (error.type === 'rate_limit_error' || error.type === 'billing_error') return quota();
+    if (error.type === 'authentication_error' || error.type === 'permission_error') return login();
+    if (error.type === 'overloaded_error' || error.type === 'api_error' || error.type === 'timeout_error') return failed(`The model service failed: ${said}`, true);
+  }
+  return failed(`The model service rejected the request: ${said}`, false);
+}

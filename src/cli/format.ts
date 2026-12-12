@@ -395,10 +395,11 @@ export function configView(v: ConfigView): string {
     const e = v.executor;
     lines.push(`Chosen for this project: ${e.executor}, by ${e.chosenBy} at ${e.chosenAt}`);
     lines.push(`  Paid for by: ${e.billingSource}`);
+    if (e.credential !== null) lines.push(`  Key kept at: ${e.credential}`);
     lines.push(`  Model: ${e.model ?? "the executor's default"}`);
     lines.push(`  Limits proposed for each order: ${e.budget.maxAttempts} attempt(s), ${e.budget.maxTokens === null ? 'no token budget' : `${e.budget.maxTokens} token(s)`}; one call may take ${e.callTimeoutSeconds} second(s)`);
     lines.push(`  Tools at intake: ${e.permissions.intake.join(', ')}`);
-    lines.push(`  Tools at work: ${e.permissions.execute.join(', ')} (in a copy of the project)`);
+    lines.push(`  Tools at work: ${e.permissions.execute.join(', ')} (${e.writes === 'mediated' ? 'each carried out by the service, which decides every write as it is asked for' : 'in a copy of the project'})`);
   } else {
     lines.push('No executor is chosen for this project: its orders are saved and wait.');
     const ready = v.connections.find((c) => c.status === 'ready' && c.billingSource !== null);

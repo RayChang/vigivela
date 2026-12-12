@@ -29,6 +29,7 @@ import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE_INHERIT, probeClaudeCode } from '../executor/claude-code.ts';
+import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
@@ -245,7 +246,13 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // What is installed is looked for in the service's own environment, and
   // asked who pays in the one its process is started with: the service's own
   // where no wall is in force, the few variables a wall lets through otherwise.
-  const executors = new ExecutorRegistry(db, loadExecutor(log), () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT })));
+  const executors = new ExecutorRegistry(
+    db,
+    loadExecutor(log),
+    () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT })),
+    credentialReader(process.env),
+    process.env,
+  );
   let engine: Engine;
   try {
     engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: rulesFrom(db) });

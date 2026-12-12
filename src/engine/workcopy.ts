@@ -16,7 +16,7 @@ import { digestOf } from '../core/workspace.ts';
 // Version control metadata is not part of the copy and is never imported: a
 // copy of it would act on the project's own repository state, and a change to
 // it is not a deliverable.
-const NOT_COPIED = new Set(['.git']);
+export const NOT_COPIED = new Set(['.git']);
 
 // Limits of one import. Larger files are left out and recorded.
 export const IMPORT_MAX_FILE_BYTES = 32 * 1024 * 1024;

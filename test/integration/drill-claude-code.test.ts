@@ -71,7 +71,20 @@ test('an order is worked by the chosen agent from submit to a closed order; what
 
   // What the owner sees before and after the choice.
   const view = await config(d);
-  assert.deepEqual(view.connections, [{ executor: 'claude-code', status: 'ready', program: d.fake.program, version: '9.9.9', billingSource: BILLING, detail: null }]);
+  // Every executor the service knows is listed. The model API is one of them; nothing of it is in use here.
+  assert.deepEqual(view.connections, [
+    { executor: 'claude-code', status: 'ready', program: d.fake.program, version: '9.9.9', billingSource: BILLING, detail: null },
+    {
+      executor: 'model-api',
+      status: 'login_required',
+      program: null,
+      version: view.connections[1]?.version ?? '',
+      billingSource: null,
+      detail:
+        'It is called with a key the project names by where it is kept: vigivela config executor model-api --credential <store>:<name>. No store the service can read is on this machine (it reads: secret-service, keychain).',
+    },
+  ]);
+  assert.match(view.connections[1]?.version ?? '', /^sdk \d+\.\d+\.\d+$/);
   assert.equal(view.executor?.executor, 'claude-code');
   assert.equal(view.executor?.billingSource, BILLING);
   assert.deepEqual(view.executor?.budget, { maxTokens: 900000, maxAttempts: 2 });
@@ -82,8 +95,9 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'executor', 'notes', 'projectId', 'schemaVersion']);
   assert.equal(view.schemaVersion, 1);
   assert.match(view.projectId, /^prj_/);
-  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'executor', 'model', 'permissions']);
-  assert.deepEqual([view.executor?.model, view.executor?.callTimeoutSeconds], [null, 1800]);
+  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'model', 'permissions', 'writes']);
+  // The agent brings its own login and edits a copy of the project.
+  assert.deepEqual([view.executor?.model, view.executor?.callTimeoutSeconds, view.executor?.credential, view.executor?.writes], [null, 1800, null, 'work_copy']);
   assert.match(view.executor?.chosenAt ?? '', /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(Object.keys(view.containment).sort(), ['detail', 'mode']);
   assert.equal(view.containment.mode, 'off');

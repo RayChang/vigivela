@@ -33,6 +33,8 @@ export interface ServiceHandle {
   pid: number;
   // Everything the service wrote to stderr so far (its log).
   log(): string;
+  // Everything it wrote to stdout so far: its ready line, and nothing else unless something leaks there.
+  out(): string;
   // Resolves with the exit code (null when killed by a signal) once the process ends.
   exited: Promise<number | null>;
   stop(): Promise<number | null>;
@@ -40,6 +42,11 @@ export interface ServiceHandle {
 }
 
 const cleanups: (() => Promise<void>)[] = [];
+
+// Something a test started that must end with it. Runs before the sandbox is removed.
+export function addCleanup(run: () => Promise<void>): void {
+  cleanups.push(run);
+}
 
 export async function cleanup(): Promise<void> {
   while (cleanups.length > 0) await cleanups.pop()?.();
@@ -195,6 +202,7 @@ export function startService(sandbox: Sandbox): Promise<ServiceHandle> {
       const handle: ServiceHandle = {
         pid: child.pid ?? -1,
         log: () => stderr,
+        out: () => stdout,
         exited,
         stop: async () => {
           if (stopped) return exited;

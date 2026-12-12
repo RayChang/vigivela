@@ -2,6 +2,7 @@
 // in phase 2; Claude Code and the model API in phase 3). An executor interprets
 // a request or carries out one claimed step. It proposes and reports; only the
 // service approves transitions, checks criteria and closes orders.
+import type { ViewListing } from '../engine/projectview.ts';
 import type { ChildExit } from './process.ts';
 import {
   NEEDS_DECISION_CATEGORIES,
@@ -76,6 +77,7 @@ export interface ExecutorRequest {
   checks: OfferedCheck[];
   claim: ExecutorClaim | null;
   permittedTools: string[];
+  // What the agreement still allows when the call starts: `attempts` includes the one under way.
   remainingLimits: { tokens: number | null; attempts: number } | null;
   // Set on rework: the review that returned the previous candidate, and why.
   priorReview: Review | null;
@@ -155,8 +157,16 @@ export interface ExecutorTools {
   // Start an executor process (argv, no shell) in the workspace. The service
   // records it on the attempt, stops its process group when the call is
   // stopped, and stops it on restart if a crash left it running. One process
-  // per call. Throws a WallRefusal when the wall cannot give it `hosts`.
+  // at a time: the next can start once the one before has ended, and what
+  // that one left running is stopped first. Throws a WallRefusal when the
+  // wall cannot give it `hosts`.
   spawn(argv: readonly string[], options?: SpawnOptions): Promise<ExecutorChild>;
+  // Read a text file of the project, or list one of its directories, by
+  // project-relative path: for an executor that has no file access of its
+  // own. What can be seen is what a work copy would hold. Throws a
+  // ViewRefusal, whose message is meant for the executor, for anything else.
+  read(path: string): Promise<string>;
+  list(path: string): Promise<ViewListing>;
 }
 
 export interface ExecutorChild {

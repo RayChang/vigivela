@@ -7,8 +7,8 @@
 // it is still running is the whole question.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanup, queryDb, startService, waitFor } from '../helpers/harness.ts';
 import { decideOk, inState, pendingKind, proposal, script, setup as wallOnSetup, submit, until, type Drill } from '../helpers/orders.ts';
@@ -164,4 +164,52 @@ test('a clean service stop waits until the executor process has ended', async ()
   assert.equal(running(pid), false, 'no executor process outlives a clean stop');
   const row = queryDb<{ process_ended_at: string | null }>(d.sb, "SELECT process_ended_at FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0];
   assert.ok(row?.process_ended_at, 'its end is recorded before the service exits');
+});
+
+// What the executor said at the end of its call.
+function summaryOf(d: Drill, orderId: string): string {
+  const row = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM order_events WHERE order_id = ? AND kind = 'submitted'", orderId)[0];
+  return String((JSON.parse(row?.payload ?? '{}') as { summary?: unknown }).summary ?? '');
+}
+
+test('a call runs one process at a time: a second beside the first is refused, and the first goes on', async () => {
+  const d = await setup(EXECUTE({ respond: 'artifacts', spawn: LATE_WRITER, spawnAlso: ['/bin/sh', '-c', 'echo beside > beside.txt'], files: [{ path: 'result.txt', content: 'done\n' }] }));
+  const orderId = await submit(d, 'Write the process file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const pid = await executorProcess(d, orderId);
+  assert.equal(running(pid), true);
+  await writeFile(join(d.project, 'release'), '');
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.match(summaryOf(d, orderId), /A second process beside the first was refused: An executor call runs one process at a time: the one before has not ended\./);
+  assert.equal(readFileSync(join(d.project, 'late.txt'), 'utf8'), 'late\n', 'the first process went on to its end');
+  assert.equal(existsSync(join(d.project, 'beside.txt')), false, 'the second was never started');
+});
+
+test('a call may run one process after another: what the first left running is stopped before the next starts', async () => {
+  // The first process leaves a background process in its group and exits; the
+  // second looks whether that one is still there.
+  const LOOK = 's=$(awk \'{print $3}\' "/proc/$(cat grandchild.pid)/stat" 2>/dev/null); if [ -z "$s" ] || [ "$s" = Z ]; then echo gone; else echo alive; fi > state.txt';
+  const d = await setup(
+    EXECUTE({
+      respond: 'artifacts',
+      spawn: ['/bin/sh', '-c', 'sleep 30 >/dev/null 2>&1 & echo $! > grandchild.pid'],
+      spawnThen: ['/bin/sh', '-c', LOOK],
+      files: [{ path: 'result.txt', content: 'done\n' }],
+    }),
+  );
+  const orderId = await submit(d, 'Write the process file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  const grandchild = Number((await readFile(join(d.project, 'grandchild.pid'), 'utf8')).trim());
+  leftovers.push(grandchild);
+  assert.equal(readFileSync(join(d.project, 'state.txt'), 'utf8'), 'gone\n', 'the second process found nothing of the first');
+  assert.equal(running(grandchild), false);
+  // The attempt records the process that ran last, and its end.
+  const row = queryDb<{ process: string; process_ended_at: string | null }>(d.sb, "SELECT process, process_ended_at FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0];
+  assert.match(row?.process ?? '', /state\.txt|\/bin\/sh/);
+  assert.ok(row?.process_ended_at);
 });

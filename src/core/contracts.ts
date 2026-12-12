@@ -635,7 +635,8 @@ export interface MachineConnection {
   version: string | null;
   // Who pays for its model calls, as the program reports it, for example
   // `subscription:max` or `api_key:ANTHROPIC_API_KEY`: the name of where a
-  // key comes from, never a key. Null when it is not known.
+  // key comes from, never a key. Null when it is not known. For the model
+  // API it is known once the project names where its key is kept.
   billingSource: string | null;
   detail: string | null;
 }
@@ -648,12 +649,19 @@ export interface ExecutorChoice {
   model: string | null;
   // The billing source the owner saw. A call is not started on another one.
   billingSource: string;
+  // Where the executor's key is kept, as `<store>:<name>`: a reference, never
+  // a key. Null for an executor that brings its own login.
+  credential: string | null;
   // The limits proposed for each order. An executor has no say in them.
   budget: Budget;
   // How long one call may take before the service stops it.
   callTimeoutSeconds: number;
   // The tools the executor is given at each step.
   permissions: { intake: string[]; execute: string[] };
+  // How it writes: in a copy of the project, from which the service brings in
+  // what the agreement allows (work_copy), or one file at a time through the
+  // service, which decides each write as it is asked for (mediated).
+  writes: 'work_copy' | 'mediated';
   chosenBy: string;
   chosenAt: string;
 }

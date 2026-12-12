@@ -4,10 +4,13 @@
 // project. Otherwise each project is worked by the executor its owner chose
 // (`vigivela config executor`), with the settings they agreed to; a project
 // whose owner chose none has no executor and its orders wait where they are.
+import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
 import type { ExecutorChoice, MachineConnection } from '../core/contracts.ts';
 import type { ExecutorSource } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
+import { CREDENTIAL_STORES, CredentialError, storesFound, type CredentialReader } from '../executor/credentials.ts';
+import { MODEL_API, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import type { Database } from '../store/database.ts';
 import { latestExecutorChoice, type ExecutorChoiceRow } from '../store/executors.ts';
 
@@ -19,43 +22,78 @@ export class ExecutorRegistry {
   // The scripted test executor, when the service was started with one.
   readonly fixed: ExecutorAdapter | null;
   private readonly probeClaudeCode: ClaudeCodeProbe;
+  // Reads the key a reference names from its store.
+  readonly readCredential: CredentialReader;
+  // The service's environment: where the model is called, and where the stores' programs are.
+  readonly env: NodeJS.ProcessEnv;
   // One adapter per choice, so that what it learned of the program is kept between calls.
   private readonly made = new Map<string, { choiceId: string; adapter: ExecutorAdapter }>();
 
-  constructor(db: Database, fixed: ExecutorAdapter | null, probeClaudeCode: ClaudeCodeProbe) {
+  constructor(db: Database, fixed: ExecutorAdapter | null, probeClaudeCode: ClaudeCodeProbe, readCredential: CredentialReader, env: NodeJS.ProcessEnv) {
     this.db = db;
     this.fixed = fixed;
     this.probeClaudeCode = probeClaudeCode;
+    this.readCredential = readCredential;
+    this.env = env;
   }
 
   readonly source: ExecutorSource = (projectId) => {
     if (this.fixed) return this.fixed;
     const choice = latestExecutorChoice(this.db, projectId);
-    if (!choice || choice.settings === null || choice.executor !== CLAUDE_CODE) return null;
+    if (!choice || choice.settings === null) return null;
     const known = this.made.get(projectId);
     if (known?.choiceId === choice.choiceId) return known.adapter;
-    const adapter = new ClaudeCodeExecutor(choice.settings, this.probeClaudeCode);
+    let adapter: ExecutorAdapter;
+    if (choice.executor === CLAUDE_CODE) adapter = new ClaudeCodeExecutor(choice.settings, this.probeClaudeCode);
+    else if (choice.executor === MODEL_API && choice.settings.credential !== undefined) {
+      adapter = new ModelApiExecutor({ ...choice.settings, credential: choice.settings.credential }, this.readCredential, this.env);
+    } else return null;
     this.made.set(projectId, { choiceId: choice.choiceId, adapter });
     return adapter;
   };
 
-  // What is on this machine now.
-  async connections(): Promise<{ claudeCode: ClaudeCodeHost; list: MachineConnection[] }> {
-    const claudeCode = await this.probeClaudeCode();
-    return { claudeCode, list: [{ executor: CLAUDE_CODE, ...claudeCode }] };
+  // The model API as it stands for one project: it is ready once the project
+  // names where its key is kept and that key can be read now.
+  private async modelApi(choice: ExecutorChoiceRow | undefined): Promise<MachineConnection> {
+    const base = { executor: MODEL_API, program: null, version: `sdk ${SDK_VERSION}`, billingSource: null };
+    const endpoint = modelEndpoint(this.env);
+    if ('problem' in endpoint) return { ...base, status: 'unavailable', detail: endpoint.problem };
+    const credential = choice?.executor === MODEL_API ? choice.settings?.credential : undefined;
+    if (credential === undefined) {
+      const found = storesFound(this.env);
+      const stores = found.length > 0 ? `Stores the service can read on this machine: ${found.join(', ')}.` : `No store the service can read is on this machine (it reads: ${CREDENTIAL_STORES.join(', ')}).`;
+      return { ...base, status: 'login_required', detail: `It is called with a key the project names by where it is kept: vigivela config executor ${MODEL_API} --credential <store>:<name>. ${stores}` };
+    }
+    try {
+      await this.readCredential(credential);
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      return { ...base, status: 'login_required', detail: error.message };
+    }
+    return { ...base, status: 'ready', billingSource: modelBillingSource(credential, endpoint), detail: null };
+  }
+
+  // What is on this machine now, as it stands for the project.
+  async connections(projectId: string): Promise<{ claudeCode: ClaudeCodeHost; modelApi: MachineConnection; list: MachineConnection[] }> {
+    const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(latestExecutorChoice(this.db, projectId))]);
+    return { claudeCode, modelApi, list: [{ executor: CLAUDE_CODE, ...claudeCode }, modelApi] };
   }
 }
 
 // The choice in force as the owner sees it; null when there is none or it was taken away.
 export function choiceView(row: ExecutorChoiceRow | undefined): ExecutorChoice | null {
   if (!row || row.settings === null) return null;
+  const mediated = row.executor === MODEL_API;
+  const tools = mediated ? MODEL_API_TOOLS : CLAUDE_CODE_TOOLS;
   return {
     executor: row.executor,
     model: row.settings.model,
     billingSource: row.settings.billingSource,
+    credential: row.settings.credential ?? null,
     budget: row.settings.budget,
     callTimeoutSeconds: row.settings.callTimeoutSeconds,
-    permissions: { intake: [...CLAUDE_CODE_TOOLS.intake], execute: [...CLAUDE_CODE_TOOLS.execute] },
+    permissions: { intake: [...tools.intake], execute: [...tools.execute] },
+    writes: mediated ? 'mediated' : 'work_copy',
     chosenBy: row.chosenBy,
     chosenAt: row.chosenAt,
   };
