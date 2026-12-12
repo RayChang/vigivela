@@ -12,8 +12,17 @@
 //   { "failure": { "status": 429, "text": "..." } }      an error result
 //   { "raw": "text", "exit": 1 }                          not the agreed output at all
 //   { "wait": true }                                      runs until it is stopped
+//   { ..., "look": "<path>", "reach": ["<url>"] }       with an answer: writes what the process can
+//                                                       see and reach to <path>, as JSON
 // It is read again on every call, so a test can change it while the service runs.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// With "authWithKey" in the script, the status is that one when ANTHROPIC_API_KEY
+// is among the variables, as the real program's is.
+//
+// Behind a wall the directory is read-only: the calls are then not noted, and
+// every call is the first of its kind.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const dir = process.env.FAKE_CLAUDE_DIR ?? '';
@@ -21,11 +30,16 @@ const args = process.argv.slice(2);
 const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   version?: string;
   auth?: Record<string, unknown>;
+  authWithKey?: Record<string, unknown>;
   scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
 };
 
 function note(record: Record<string, unknown>): void {
-  appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify(record)}\n`);
+  try {
+    appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify(record)}\n`);
+  } catch {
+    // Read-only behind a wall.
+  }
 }
 
 if (args[0] === '--version') {
@@ -35,7 +49,8 @@ if (args[0] === '--version') {
 
 if (args[0] === 'auth' && args[1] === 'status') {
   note({ kind: 'auth' });
-  const auth = script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' };
+  const auth =
+    (process.env.ANTHROPIC_API_KEY !== undefined ? script.authWithKey : undefined) ?? script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' };
   // The real program prints the account too; the service must not carry it anywhere.
   process.stdout.write(`${JSON.stringify({ ...auth, email: 'someone@example.invalid', orgName: 'Example Org' })}\n`);
   process.exit(auth.loggedIn === true ? 0 : 1);
@@ -56,7 +71,11 @@ const scenario = (script.scenarios ?? []).find((s) => asked.includes(s.match));
 // Counted per scenario by its text, so that a test can replace the script without moving the count.
 const counter = join(dir, `count-${Buffer.from(scenario?.match ?? '').toString('hex').slice(0, 80)}-${purpose}`);
 const n = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) + 1 : 1;
-writeFileSync(counter, String(n));
+try {
+  writeFileSync(counter, String(n));
+} catch {
+  // Read-only behind a wall.
+}
 note({ kind: 'print', purpose, n, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
 
 const step = (scenario?.[purpose] ?? [])[n - 1] as Record<string, unknown> | undefined;
@@ -84,6 +103,73 @@ function result(fields: Record<string, unknown>): never {
 
 if (!step) result({ is_error: true, result: `fake claude: no ${purpose} step ${n} for this prompt`, terminal_reason: 'api_error' });
 
+// Ask for a URL through the way out a wall gave (the proxy its variables
+// name), or directly where there is none. By hand: a program's own client
+// may leave the proxy out for an address on the loopback, where a drill's
+// host is. The answer is the status, the wall's own when it refuses.
+function ask(url: string): Promise<string> {
+  const way = process.env.HTTP_PROXY;
+  if (way === undefined) {
+    return fetch(url, { signal: AbortSignal.timeout(10_000) }).then(
+      (response) => String(response.status),
+      (error: unknown) => `failed: ${(error as { code?: string }).code ?? 'error'}`,
+    );
+  }
+  const proxy = new URL(way);
+  return new Promise((resolve) => {
+    const socket = connect(Number(proxy.port), '127.0.0.1');
+    let data = '';
+    const done = (value: string): void => {
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(10_000, () => done('failed: timeout'));
+    socket.on('error', (error) => done(`failed: ${(error as NodeJS.ErrnoException).code ?? 'error'}`));
+    socket.on('connect', () => {
+      const who = Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64');
+      socket.write(`GET ${url} HTTP/1.1\r\nHost: ${new URL(url).host}\r\nProxy-Authorization: Basic ${who}\r\nConnection: close\r\n\r\n`);
+    });
+    socket.on('data', (chunk: Buffer) => {
+      data += chunk.toString('latin1');
+      const status = /^HTTP\/1\.[01] (\d{3})/.exec(data)?.[1];
+      if (status !== undefined) done(status);
+    });
+    socket.on('close', () => done('failed: no answer'));
+  });
+}
+
+// What the process can see and reach, for a drill of a wall. The login is
+// looked for where the real program keeps it; its content is not read out.
+async function look(urls: string[]): Promise<Record<string, unknown>> {
+  const list = (path: string): string[] | string => {
+    try {
+      return readdirSync(path).sort();
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code ?? 'error';
+    }
+  };
+  const own = process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? homedir(), '.claude');
+  const login = join(own, '.credentials.json');
+  let loginWritable = true;
+  try {
+    appendFileSync(login, '');
+  } catch {
+    loginWritable = false;
+  }
+  const reached: Record<string, string> = {};
+  for (const url of urls) reached[url] = await ask(url);
+  return {
+    cwd: process.cwd(),
+    home: list(process.env.HOME ?? ''),
+    own: list(own),
+    loginReadable: existsSync(login) && readFileSync(login).length > 0,
+    loginWritable,
+    variables: Object.keys(process.env).sort(),
+    tmpdir: process.env.TMPDIR ?? null,
+    reached,
+  };
+}
+
 if (step.wait === true) {
   writeFileSync(join(dir, 'waiting'), String(process.pid));
   setInterval(() => {}, 1000);
@@ -103,6 +189,11 @@ if (step.wait === true) {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, edit.content ?? '');
     }
+  }
+  if (typeof step.look === 'string') {
+    const target = join(process.cwd(), step.look);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, `${JSON.stringify(await look(Array.isArray(step.reach) ? step.reach.map(String) : []), null, 2)}\n`);
   }
   result({ result: 'done', ...(step.answer === undefined ? {} : { structured_output: step.answer }) });
 }

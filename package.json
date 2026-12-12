@@ -22,6 +22,7 @@
     "typescript": "~5.9.3"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@langchain/core": "1.5.4",
     "@langchain/langgraph": "1.7.8",
     "@langchain/langgraph-checkpoint": "1.2.3"

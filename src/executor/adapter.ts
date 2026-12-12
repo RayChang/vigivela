@@ -136,6 +136,12 @@ export interface SpawnOptions {
   // Hosts it must reach to do its job at all (a coding agent's model
   // service). A wall that cannot give exactly these refuses to start it.
   hosts?: readonly string[];
+  // Files of the user it must find where they are, read-only (a coding
+  // agent's login). Named by path: neither the adapter nor the service reads them.
+  read?: readonly string[];
+  // Variables of the service's environment it must get behind a wall, besides
+  // the few every process gets.
+  inherit?: readonly string[];
 }
 
 // Service-mediated actions available to the executor during a call.
@@ -150,7 +156,7 @@ export interface ExecutorTools {
   // records it on the attempt, stops its process group when the call is
   // stopped, and stops it on restart if a crash left it running. One process
   // per call. Throws a WallRefusal when the wall cannot give it `hosts`.
-  spawn(argv: readonly string[], options?: SpawnOptions): ExecutorChild;
+  spawn(argv: readonly string[], options?: SpawnOptions): Promise<ExecutorChild>;
 }
 
 export interface ExecutorChild {

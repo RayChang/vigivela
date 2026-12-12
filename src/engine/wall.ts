@@ -13,17 +13,21 @@
 // on the machine. Ending the wall ends every process in it, including one
 // that left its session and process group.
 //
-// The mechanism is bubblewrap (`bwrap`), chosen by the experiment recorded in
+// There are two engines. The first is bubblewrap (`bwrap`), chosen by the
+// experiment recorded in
 // tasks/2026-12-12-isolated-work-and-import/spike/results.md: it needs no
-// root and no daemon. Where it cannot be used the service does not start
-// such a process at all, unless the owner turned the wall off.
+// root and no daemon, and it has no network at all. The second is Anthropic's
+// sandbox runtime (sandbox-runtime.ts), which can let a process reach the
+// hosts it names and nothing else; the owner asks for it with
+// VIGIVELA_WALL=srt. Where the engine asked for cannot be used the service
+// does not start such a process at all, unless the owner turned the wall off.
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { VigivelaError } from '../core/errors.ts';
 
-export type ContainmentMode = 'bwrap' | 'off' | 'unavailable';
+export type ContainmentMode = 'bwrap' | 'srt' | 'off' | 'unavailable';
 
 // What the service reports about its wall (HealthResult.containment).
 export interface Containment {
@@ -49,12 +53,21 @@ export interface WalledCommand {
   env: NodeJS.ProcessEnv;
   // The command's own program, for records: never the wall's.
   label: string;
+  // To be called once the process ended, or was never started: what the wall
+  // set up for this one process (a way out to its hosts) is taken down.
+  release(): void;
 }
 
 // What a process needs from outside the wall to do its job at all.
 export interface WallNeeds {
   // Hosts it must reach over the network, such as its model's service.
   hosts: readonly string[];
+  // Files of the user it must find where they are, read-only: a coding
+  // agent's login. Named by path; the service never reads them.
+  read?: readonly string[];
+  // Variables of the service's environment it must get besides the few every
+  // process gets.
+  inherit?: readonly string[];
 }
 
 export interface Wall {
@@ -63,9 +76,14 @@ export interface Wall {
   // the project's path. Throws when the wall is unavailable, when the
   // program cannot be found, or (a WallRefusal) when the wall cannot give
   // the process what it needs.
-  wrap(argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv, needs?: WallNeeds): WalledCommand;
+  wrap(argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv, needs?: WallNeeds): Promise<WalledCommand>;
   // Why this wall would not start `program` with these needs, without trying; null when it would.
   refuses(program: string, needs: WallNeeds): string | null;
+  // The variables a process gets behind this wall, of those in `env`. A
+  // program asked outside the wall what it would do inside is asked with these.
+  environment(env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv;
+  // When the service stops: what the wall itself keeps running ends.
+  close(): Promise<void>;
 }
 
 // The wall in force cannot give a process what it needs, so the process is
@@ -80,39 +98,43 @@ export class WallRefusal extends Error {
 // What a wall without any network says to a process that needs hosts.
 export function noNetwork(program: string, hosts: readonly string[]): WallRefusal {
   return new WallRefusal(
-    `${program} was not started: it needs the network (${hosts.join(', ')}), and the wall in force gives a process none. Run the service with VIGIVELA_WALL=off to work without confinement; every gate is then a person's.`,
+    `${program} was not started: it needs the network (${hosts.join(', ')}), and the wall in force gives a process none. Run the service with VIGIVELA_WALL=srt for a wall that lets it reach these hosts and nothing else, or with VIGIVELA_WALL=off to work without confinement; every gate is then a person's.`,
   );
 }
 
 export interface WallConfig {
-  // VIGIVELA_WALL: unset or "bwrap" asks for the wall, "off" turns it off.
+  // VIGIVELA_WALL: unset or "bwrap" asks for the bubblewrap wall, "srt" for
+  // the sandbox runtime, "off" turns the wall off.
   mode: string | undefined;
   // VIGIVELA_WALL_READ: more paths to show read-only, separated like PATH.
   read: string | undefined;
   // Directories that are never shown, even inside the project or a listed path.
   hidden: readonly string[];
   path: string | undefined;
+  // Where the sandbox runtime keeps the one helper program it needs on disk
+  // (in the service's state directory). Not used by the bubblewrap wall.
+  helperDir?: string;
   log: (message: string) => void;
 }
 
 // What every process may read: the system, as installed.
-const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc'];
+export const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc'];
 
 // What a walled process inherits from the service's environment: enough to
 // find programs and to speak the user's language. No key or token passes.
 const INHERITED = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LANGUAGE', 'TZ']);
 
-export function walledEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function walledEnvironment(env: NodeJS.ProcessEnv, inherit: readonly string[] = []): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) {
-    if (value !== undefined && (INHERITED.has(name) || name.startsWith('LC_'))) out[name] = value;
+    if (value !== undefined && (INHERITED.has(name) || name.startsWith('LC_') || inherit.includes(name))) out[name] = value;
   }
   // The wall has a /tmp of its own; a directory named outside does not exist in it.
   out.TMPDIR = '/tmp';
   return out;
 }
 
-function within(path: string, dir: string): boolean {
+export function within(path: string, dir: string): boolean {
   return path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
 }
 
@@ -125,7 +147,7 @@ export function realPath(path: string): string {
   }
 }
 
-function isExecutableFile(path: string): boolean {
+export function isExecutableFile(path: string): boolean {
   try {
     if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
@@ -190,20 +212,22 @@ function offWall(): Wall {
     wrap: (argv, view, env) => {
       const [program] = argv;
       if (!program) throw new Error('A process needs a command.');
-      return { argv: [...argv], cwd: view.source, env, label: program };
+      return Promise.resolve({ argv: [...argv], cwd: view.source, env, label: program, release: () => {} });
     },
     refuses: () => null,
+    environment: (env) => env,
+    close: async () => {},
   };
 }
 
-function unavailableWall(detail: string): Wall {
-  const message = `No process can be started: this system cannot confine it (${detail}). Install bubblewrap, or run the service with VIGIVELA_WALL=off to work without confinement.`;
+export function unavailableWall(detail: string, remedy = 'Install bubblewrap'): Wall {
+  const message = `No process can be started: this system cannot confine it (${detail}). ${remedy}, or run the service with VIGIVELA_WALL=off to work without confinement.`;
   return {
     containment: { mode: 'unavailable', detail },
-    wrap: () => {
-      throw new WallRefusal(message);
-    },
+    wrap: () => Promise.reject(new WallRefusal(message)),
     refuses: () => message,
+    environment: (env) => walledEnvironment(env),
+    close: async () => {},
   };
 }
 
@@ -233,7 +257,7 @@ export interface BwrapOptions {
 }
 
 // The bubblewrap command line for one process. Exported for the unit test.
-export function bwrapCommand(options: BwrapOptions, argv: readonly string[], view: WallView): { argv: string[]; label: string } {
+export function bwrapCommand(options: BwrapOptions, argv: readonly string[], view: WallView, read: readonly string[] = []): { argv: string[]; label: string } {
   const [name, ...rest] = argv;
   if (!name) throw new Error('A process needs a command.');
   const program = programFor(name, options, view);
@@ -247,6 +271,8 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
   // A program on the PATH that is installed outside what is shown (under the
   // home directory, say) is shown by itself: that one file, nothing beside it.
   if (program.bind !== null) args.push('--ro-bind', program.bind, program.bind);
+  // What this one process must find of the user's, where it is.
+  for (const file of read) if (existsSync(file)) args.push('--ro-bind', file, file);
   args.push(view.writable ? '--bind' : '--ro-bind', view.source, view.root);
   shown.push([view.root, view.source]);
   // What must never be seen stays hidden even where it lies inside the
@@ -269,16 +295,18 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
 function bwrapWall(options: BwrapOptions): Wall {
   return {
     containment: { mode: 'bwrap', detail: null },
-    wrap: (argv, view, env, needs) => {
+    wrap: async (argv, view, env, needs) => {
       // This wall has no network at all, and letting a process share the
       // host's network would let it reach everything.
       // The program is named without its directory: the message is kept on the order.
       if (needs && needs.hosts.length > 0) throw noNetwork(basename(argv[0] ?? '') || 'The process', needs.hosts);
-      const command = bwrapCommand(options, argv, view);
+      const command = bwrapCommand(options, argv, view, needs?.read);
       // HOME names the empty home directory the wall makes, whatever the service's own environment says.
-      return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env), HOME: options.home }, label: command.label };
+      return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env, needs?.inherit), HOME: options.home }, label: command.label, release: () => {} };
     },
     refuses: (program, needs) => (needs.hosts.length > 0 ? noNetwork(program, needs.hosts).message : null),
+    environment: (env, needs) => ({ ...walledEnvironment(env, needs?.inherit), HOME: options.home }),
+    close: async () => {},
   };
 }
 
@@ -303,13 +331,18 @@ function readPaths(value: string | undefined, hidden: readonly string[], log: (m
   return out;
 }
 
-// Decide the wall once, when the service starts: find bubblewrap and try it.
-export function detectWall(config: WallConfig): Wall {
+// Decide the wall once, when the service starts: find the engine asked for and try it.
+export async function detectWall(config: WallConfig): Promise<Wall> {
   if (config.mode === 'off') return offWall();
-  if (config.mode !== undefined && config.mode !== '' && config.mode !== 'bwrap') {
-    throw new VigivelaError('usage', `VIGIVELA_WALL must be "bwrap" or "off", got "${config.mode}".`);
+  if (config.mode !== undefined && config.mode !== '' && config.mode !== 'bwrap' && config.mode !== 'srt') {
+    throw new VigivelaError('usage', `VIGIVELA_WALL must be "bwrap", "srt" or "off", got "${config.mode}".`);
   }
   const read = readPaths(config.read, config.hidden, config.log);
+  if (config.mode === 'srt') {
+    // Loaded only where it is asked for: every other run of the program does without it.
+    const { sandboxRuntimeWall } = await import('./sandbox-runtime.ts');
+    return sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path: config.path, helperDir: config.helperDir, log: config.log });
+  }
   const bwrap = findProgram('bwrap', config.path);
   if (bwrap === null) return unavailableWall('bwrap is not installed');
   const options: BwrapOptions = { bwrap, home: homedir(), read, hidden: config.hidden, path: config.path };

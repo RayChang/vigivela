@@ -292,7 +292,7 @@ export function serviceStatus(h: HealthResult): string {
     `  socket: ${h.socketPath}`,
     `  state:  ${h.stateDir}`,
     // A service of an earlier version reports none.
-    ...(h.containment ? [`  wall:   ${h.containment.mode === 'bwrap' ? 'in force (bubblewrap)' : `${h.containment.mode}: ${h.containment.detail ?? ''}`}`] : []),
+    ...(h.containment ? [`  wall:   ${h.containment.mode === 'bwrap' ? 'in force (bubblewrap)' : h.containment.mode === 'srt' ? 'in force (sandbox runtime)' : `${h.containment.mode}: ${h.containment.detail ?? ''}`}`] : []),
   ].join('\n');
 }
 

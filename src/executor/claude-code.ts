@@ -12,17 +12,38 @@
 // program who pays (`claude auth status`), and does not start the agent when
 // that is not the billing source the project's owner chose the executor with.
 import { execFile } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, isAbsolute } from 'node:path';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, isAbsolute, join } from 'node:path';
 import type { Budget, Criterion, UsageEntry, WorkOrder } from '../core/contracts.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
+import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, SpawnOptions } from './adapter.ts';
 
 export const CLAUDE_CODE = 'claude-code';
 
 // The host the agent calls its model at. A wall lets it reach this and nothing else.
 export const CLAUDE_CODE_HOSTS: readonly string[] = ['api.anthropic.com'];
+
+// The variable that says where the program keeps its own files, when the
+// user moved them. Behind a wall the program gets it besides the few every process gets.
+export const CLAUDE_CODE_INHERIT: readonly string[] = ['CLAUDE_CONFIG_DIR'];
+
+// What the agent's process needs from outside a wall to work at all: its
+// model's host, its own program, and its login, where the program keeps it.
+// The login is named by its path and shown read-only; neither this adapter
+// nor the service opens it. Behind a wall the agent cannot renew a login
+// that ran out (the host it would ask is not among those it may reach), so
+// it can only use it.
+export function claudeCodeNeeds(env: NodeJS.ProcessEnv, program: string): Required<Pick<SpawnOptions, 'hosts' | 'read' | 'inherit'>> {
+  const own = text(env.CLAUDE_CONFIG_DIR) ?? join(text(env.HOME) ?? homedir(), '.claude');
+  let real = program;
+  try {
+    real = realpathSync(program);
+  } catch {
+    // Left as named: the wall says that it cannot start it.
+  }
+  return { hosts: CLAUDE_CODE_HOSTS, read: [real, join(own, '.credentials.json')], inherit: CLAUDE_CODE_INHERIT };
+}
 
 // The agent's tools. It reads at intake and edits files during work. It runs
 // no commands: where no wall is in force a command would run as the user.
@@ -114,7 +135,10 @@ export function billingSourceOf(status: Record<string, unknown>): string | null 
 
 // Find the program in the service's environment and ask it what it is and who
 // pays. `VIGIVELA_CLAUDE` names the program; without it, `claude` on the PATH.
-export async function probeClaudeCode(env: NodeJS.ProcessEnv): Promise<ClaudeCodeHost> {
+// `asked` is the environment the program is asked in: the one its calls get,
+// which behind a wall holds fewer variables than the service's own. A
+// variable can change who pays, so the answer must come from the same ones.
+export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.ProcessEnv = env): Promise<ClaudeCodeHost> {
   const named = text(env.VIGIVELA_CLAUDE);
   let program: string | null;
   if (named !== null) {
@@ -131,18 +155,18 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv): Promise<ClaudeCod
   const unavailable = (version: string | null, detail: string): ClaudeCodeHost => ({ status: 'unavailable', program, version, billingSource: null, detail });
   // A detail is kept on an order that waits, so it names the program without its directory.
   const name = basename(program);
-  const told = await runBriefly(program, ['--version'], env);
+  const told = await runBriefly(program, ['--version'], asked);
   const version = /^(\d+\.\d+\.\d+[^\s]*)/.exec(told.stdout.trim())?.[1] ?? null;
   if (told.code !== 0 || version === null) return unavailable(null, `"${name} --version" did not answer with a version${told.failed ? ` (${told.failed})` : ''}.`);
-  const asked = await runBriefly(program, ['auth', 'status', '--json'], env);
+  const answer = await runBriefly(program, ['auth', 'status', '--json'], asked);
   let status: unknown;
   try {
-    status = JSON.parse(asked.stdout);
+    status = JSON.parse(answer.stdout);
   } catch {
     status = null;
   }
   // The answer is not repeated in the message: it holds the account's details.
-  if (!isRecord(status)) return unavailable(version, `"${name} auth status --json" did not answer with its status${asked.failed ? ` (${asked.failed})` : ''}.`);
+  if (!isRecord(status)) return unavailable(version, `"${name} auth status --json" did not answer with its status${answer.failed ? ` (${answer.failed})` : ''}.`);
   if (status.loggedIn !== true) {
     return { status: 'login_required', program, version, billingSource: null, detail: 'Claude Code is not logged in for the user the service runs as. Log in with "claude" (/login) as that user.' };
   }
@@ -171,12 +195,15 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   private readonly settings: ClaudeCodeSettings;
   private readonly probe: ClaudeCodeProbe;
   private readonly clock: () => number;
+  private readonly env: NodeJS.ProcessEnv;
   private host: { found: ClaudeCodeHost; at: number } | null = null;
 
-  constructor(settings: ClaudeCodeSettings, probe: ClaudeCodeProbe, clock: () => number = Date.now) {
+  // `env` is the service's environment: it says where the program keeps its login.
+  constructor(settings: ClaudeCodeSettings, probe: ClaudeCodeProbe, clock: () => number = Date.now, env: NodeJS.ProcessEnv = process.env) {
     this.settings = settings;
     this.probe = probe;
     this.clock = clock;
+    this.env = env;
   }
 
   // The version of the program as last found; "unknown" before it was looked for or when it is not installed.
@@ -235,7 +262,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     ];
     let child: ExecutorChild;
     try {
-      child = tools.spawn(argv, { stdin: intake ? intakePrompt(request) : workPrompt(request), hosts: CLAUDE_CODE_HOSTS });
+      child = await tools.spawn(argv, { stdin: intake ? intakePrompt(request) : workPrompt(request), ...claudeCodeNeeds(this.env, host.program) });
     } catch (error) {
       if (error instanceof WallRefusal) return unavailable('confinement', error.message);
       throw error;
@@ -308,7 +335,7 @@ export function readAnswer(
   if (result.is_error === true || result.subtype !== 'success') {
     const status = count(result.api_error_status);
     if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage };
-    if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'}`, usage };
+    if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} A login that ran out is renewed by using "claude" once as the user the service runs as; behind a wall the agent cannot renew it.`, usage };
     const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
     return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
   }

@@ -4,7 +4,8 @@
 // adapter behaves around the process the service starts for it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmod, writeFile } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { chmod, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
@@ -12,6 +13,7 @@ import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type E
 import {
   billingSourceOf,
   CLAUDE_CODE_HOSTS,
+  claudeCodeNeeds,
   ClaudeCodeExecutor,
   INTAKE_SCHEMA,
   intakePrompt,
@@ -134,6 +136,14 @@ test('the program is found, asked its version and who pays; each way it can be m
   const good = await program(dir, `case "$1" in --version) echo "2.1.346 (Claude Code)";; auth) echo '${status}';; esac`);
 
   assert.deepEqual(await probeClaudeCode(env({ VIGIVELA_CLAUDE: good })), { status: 'ready', program: good, version: '2.1.346', billingSource: 'subscription:max', detail: null });
+
+  // The program is asked with the variables its calls get. A key that is
+  // among the service's variables and does not reach a call must not count.
+  const keyed = await program(await makeTempDir('vgv-cc-'), `case "$1" in --version) echo "2.1.346 (Claude Code)";; auth) if [ -n "$ANTHROPIC_API_KEY" ]; then echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","apiKeySource":"ANTHROPIC_API_KEY"}'; else echo '${status}'; fi;; esac`);
+  const withKey = env({ VIGIVELA_CLAUDE: keyed, ANTHROPIC_API_KEY: 'made-up-not-a-key' });
+  assert.equal((await probeClaudeCode(withKey)).billingSource, 'api_key:ANTHROPIC_API_KEY');
+  assert.equal((await probeClaudeCode(withKey, env({}))).billingSource, 'subscription:max');
+  assert.equal((await probeClaudeCode(env({ VIGIVELA_CLAUDE: keyed }), withKey)).billingSource, 'api_key:ANTHROPIC_API_KEY');
   // Without the variable it is looked for on the PATH of the service.
   assert.equal((await probeClaudeCode({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir })).program, good);
 
@@ -271,6 +281,8 @@ test('a used-up limit and a refused login are the executor being unavailable, wi
   for (const status of [401, 403]) {
     const login = read(result({ is_error: true, api_error_status: status, result: 'invalid token' }));
     assert.deepEqual([login.kind, login.kind === 'unavailable' && login.reason], ['unavailable', 'login']);
+    // The remedy is said: behind a wall the agent cannot renew a login that ran out.
+    assert.equal(login.kind === 'unavailable' ? login.detail : '', `Claude Code's login was refused (${status}): invalid token A login that ran out is renewed by using "claude" once as the user the service runs as; behind a wall the agent cannot renew it.`);
   }
 });
 
@@ -349,7 +361,7 @@ function fakeTools(exit: () => Promise<{ code: number | null; signal: string | n
       throw new Error('no publish');
     },
     reportUsage: () => {},
-    spawn: (argv, options) => {
+    spawn: async (argv, options) => {
       if (refuse) throw refuse;
       const record: Started = { argv, options, stopped: 0 };
       started.push(record);
@@ -398,6 +410,9 @@ test('one call starts the program once, with the request on its input, its own c
   assert.equal(flag(call?.argv ?? [], '--model'), 'sonnet');
   assert.deepEqual(JSON.parse(flag(call?.argv ?? [], '--json-schema') ?? ''), INTAKE_SCHEMA);
   assert.deepEqual(call?.options?.hosts, CLAUDE_CODE_HOSTS);
+  // Behind a wall it needs its program, its login where the program keeps it, and the variable that says where that is.
+  assert.deepEqual(call?.options?.read, ['/opt/agent/claude', join(process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? '', '.claude'), '.credentials.json')]);
+  assert.deepEqual(call?.options?.inherit, ['CLAUDE_CONFIG_DIR']);
   assert.equal(call?.options?.stdin, intakePrompt(request()));
   assert.ok(!call?.argv.some((a) => a.includes('Add a changelog entry')), 'the request is not an argument');
 
@@ -406,6 +421,15 @@ test('one call starts the program once, with the request on its input, its own c
   assert.equal(probes, 2);
   assert.equal(flag(started[1]?.argv ?? [], '--tools'), 'Read,Glob,Grep,Edit,Write');
   assert.deepEqual(JSON.parse(flag(started[1]?.argv ?? [], '--json-schema') ?? ''), WORK_SCHEMA);
+});
+
+test('what the agent needs behind a wall is named by path: its program where it really is, and its login where the program keeps it', async () => {
+  const dir = await makeTempDir('vgv-cc-');
+  const real = await program(dir, 'true');
+  await symlink(real, join(dir, 'link'));
+  assert.deepEqual(claudeCodeNeeds({ HOME: '/home/u' }, join(dir, 'link')), { hosts: ['api.anthropic.com'], read: [realpathSync(real), '/home/u/.claude/.credentials.json'], inherit: ['CLAUDE_CONFIG_DIR'] });
+  // The user moved the program's files: the login is there.
+  assert.deepEqual(claudeCodeNeeds({ HOME: '/home/u', CLAUDE_CONFIG_DIR: '/elsewhere/cfg' }, '/no/such/program').read, ['/no/such/program', '/elsewhere/cfg/.credentials.json']);
 });
 
 test('the agent is not started when it is missing, logged out, paid for by another source, or refused by the wall', async () => {
@@ -443,7 +467,7 @@ test('a call that takes too long is stopped, and a call the service stopped says
   });
   const stubborn: ExecutorTools = {
     ...slow.tools,
-    spawn: () => ({
+    spawn: async () => ({
       pid: 4243,
       exited: ended,
       stop: async () => {

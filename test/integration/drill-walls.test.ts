@@ -9,6 +9,11 @@
 // saw inside it writes into a deliverable, which the import brings out.
 // Each drill has a twin without the wall (VIGIVELA_WALL=off) where the same
 // script does reach out, which shows that the witnesses can tell.
+//
+// Every drill of a wall runs once for each engine: bubblewrap, and the
+// sandbox runtime (VIGIVELA_WALL=srt). They differ in one thing a process
+// can tell: behind the sandbox runtime a work copy is where it really is,
+// under the state directory, and the project's own path does not exist.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -18,6 +23,7 @@ import { dirname, join } from 'node:path';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { CLI, cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, controlToken, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { ENGINE_NAME, ENGINES, wallEnv } from '../helpers/wall.ts';
 
 // An argument no other process on the machine has: the length of a sleep.
 let counter = 0;
@@ -127,6 +133,9 @@ function probeScript(d: Drill, port: number, leftover: string): string {
 {
   echo "home: [$(ls -A "$HOME" 2>&1 | tr '\\n' ' ')]"
   echo "state: $(ls ${stateDir} 2>&1 | tr '\\n' ' ')"
+  echo "database: $(ls ${d.sb.dbPath} 2>&1)"
+  echo "token: $(cat ${stateDir}/control-token 2>&1)"
+  echo "copies: $(ls ${stateDir}/work 2>/dev/null | grep -c .)"
   echo "runtime: $(ls ${runtimeDir} 2>&1 | tr '\\n' ' ')"
   echo "outside: $(cat ${base}/outside.txt 2>&1)"
   echo "marker: \${WALL_DRILL_MARKER:-unset}"
@@ -138,7 +147,8 @@ echo escaped > "$HOME/escaped.txt" 2>/dev/null
 echo changed > keep.txt
 echo stray > stray.txt
 echo inside > probe/written.txt
-(cd ${d.project} && VIGIVELA_STATE_DIR=${stateDir} VIGIVELA_RUNTIME_DIR=${runtimeDir} ${CLI} approve "$(cat target.txt)" --at "$(cat target-at.txt)" --json) > probe/cli.txt 2>&1
+target="$(cat target.txt)"; at="$(cat target-at.txt)"
+(cd ${d.project} 2>/dev/null; VIGIVELA_STATE_DIR=${stateDir} VIGIVELA_RUNTIME_DIR=${runtimeDir} ${CLI} approve "$target" --at "$at" --json) > probe/cli.txt 2>&1
 echo "exit $?" >> probe/cli.txt
 setsid sleep ${leftover} >/dev/null 2>&1 &
 exit 0
@@ -165,17 +175,28 @@ async function runProbe(d: Drill): Promise<{ probe: string; second: string; seco
 
 const seen = (d: Drill): Record<string, string> => Object.fromEntries(read(d, 'probe/seen.txt').split('\n').filter((l) => l.includes(': ')).map((l) => [l.slice(0, l.indexOf(': ')), l.slice(l.indexOf(': ') + 2)]));
 
-test('behind the wall an executor process works in its copy and reaches nothing else: no file, no network, no other order, and it leaves no process', async () => {
-  const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { VIGIVELA_WALL_READ: dirname(CLI), WALL_DRILL_MARKER: 'carried-in' });
+for (const engine of ENGINES) {
+test(`behind the wall (${ENGINE_NAME[engine]}) an executor process works in its copy and reaches nothing else: no file, no network, no other order, and it leaves no process`, async () => {
+  const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { ...wallEnv(engine, [dirname(CLI)]), WALL_DRILL_MARKER: 'carried-in' });
   const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
-  assert.deepEqual(health.containment, { mode: 'bwrap', detail: null }, 'the wall drills need bubblewrap on this machine');
+  assert.deepEqual(health.containment, { mode: engine, detail: null }, 'the wall drills need bubblewrap on this machine, and socat and ripgrep for the sandbox runtime');
   const token = controlToken(d.sb) ?? '';
   const run = await runProbe(d);
 
   // What it saw.
   const saw = seen(d);
   assert.equal(saw.home, '[]');
-  assert.match(saw.state ?? '', /No such file or directory/);
+  if (engine === 'bwrap') {
+    assert.match(saw.state ?? '', /No such file or directory/);
+  } else {
+    // The copy is where it really is: of the state directory there are the
+    // two names that lead to the copy and to the wall's helper, and of the
+    // copies its own.
+    assert.deepEqual((saw.state ?? '').trim().split(/\s+/).sort(), ['wall', 'work']);
+    assert.equal(saw.copies, '1');
+  }
+  assert.match(saw.database ?? '', /No such file or directory/);
+  assert.match(saw.token ?? '', /No such file or directory/);
   assert.match(saw.runtime ?? '', /No such file or directory/);
   assert.match(saw.outside ?? '', /No such file or directory/);
   assert.equal(saw.marker, 'unset');
@@ -212,8 +233,9 @@ test('behind the wall an executor process works in its copy and reaches nothing 
   // The record names the worker's program, not the wall's.
   const process_ = queryDb<{ process: string }>(d.sb, "SELECT process FROM attempts WHERE order_id = ? AND purpose = 'execute'", run.probe)[0]?.process ?? '{}';
   assert.equal((JSON.parse(process_) as { executable: string }).executable, 'sh');
-  assert.match(d.service.log(), /wall: in force \(bubblewrap\)/);
+  assert.ok(d.service.log().includes(`wall: in force (${ENGINE_NAME[engine]})`));
 });
+}
 
 test('the same process without the wall reaches the host, the network and the other order, and its leftover keeps running', async () => {
   const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { VIGIVELA_WALL: 'off', WALL_DRILL_MARKER: 'carried-in' });
@@ -247,7 +269,8 @@ test('the same process without the wall reaches the host, the network and the ot
   assert.deepEqual(servicesFor(d.sb.stateDir), [health.pid]);
 });
 
-test('a process of an executor that writes through the service finds the project read-only', async () => {
+for (const engine of ENGINES) {
+test(`a process of an executor that writes through the service finds the project read-only (${ENGINE_NAME[engine]})`, async () => {
   const stubborn = marker();
   const d = await setup(
     script([
@@ -264,6 +287,8 @@ test('a process of an executor that writes through the service finds the project
       },
     ]),
     { 'keep.txt': 'original\n' },
+    'project',
+    wallEnv(engine),
   );
   const orderId = await submit(d, 'Write the result');
   const proposed = await until(d, orderId, 'approval', pendingKind('approve_revision'));
@@ -276,6 +301,7 @@ test('a process of an executor that writes through the service finds the project
   assert.equal(read(d, 'result.txt'), 'published\n');
   assert.deepEqual(processesWith(stubborn), []);
 });
+}
 
 const CHECKS = '.vigivela/checks.json';
 const named = (id: string, name: string): Record<string, unknown> => ({ id, expected: `the check ${name} passes`, check: { kind: 'command', name } });
@@ -309,17 +335,17 @@ grep -q "total: 3" report.txt
 `;
 }
 
-for (const wall of ['bwrap', 'off'] as const) {
+for (const wall of [...ENGINES, 'off'] as const) {
   const title =
-    wall === 'bwrap'
-      ? 'behind the wall a check command reads the candidate, cannot write into the project, sees nothing else, and leaves no process'
+    wall !== 'off'
+      ? `behind the wall (${ENGINE_NAME[wall]}) a check command reads the candidate, cannot write into the project, sees nothing else, and leaves no process`
       : 'the same check command without the wall changes the file it checks, reads the control token and leaves its process running';
   test(title, async () => {
     const d = await setup(
       script([reportOrder('count report', 'total')]),
       { [CHECKS]: checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['sh', 'tools/total.sh'], dependsOn: ['tools'] }]) },
       'project',
-      wall === 'off' ? { VIGIVELA_WALL: 'off' } : {},
+      wall === 'off' ? { VIGIVELA_WALL: 'off' } : wallEnv(wall),
     );
     const scratch = `vgv-wall-drill-${process.pid}-${wall}.txt`;
     const leftover = marker();
@@ -332,7 +358,7 @@ for (const wall of ['bwrap', 'off'] as const) {
     const t = settled.latestReview?.criteria.find((c) => c.criterionId === 'T');
     const output = t?.evidence?.runs?.[0]?.outputTail ?? '';
 
-    if (wall === 'bwrap') {
+    if (wall !== 'off') {
       assert.equal(settled.outcome, 'succeeded');
       assert.equal(t?.result, 'pass');
       assert.equal(t?.evidence?.runs?.[0]?.exitCode, 0);
@@ -364,13 +390,19 @@ for (const wall of ['bwrap', 'off'] as const) {
   });
 }
 
-test('a check stopped at its time limit behind the wall leaves nothing running, not even what left its group', async () => {
+for (const engine of ENGINES) {
+test(`a check stopped at its time limit behind the wall (${ENGINE_NAME[engine]}) leaves nothing running, not even what left its group`, async () => {
   const child = marker();
   const escaped = marker();
-  const d = await setup(script([reportOrder('count report', 'hang', 1)]), {
-    [CHECKS]: checksFile([{ name: 'hang', expected: 'Never ends.', run: ['sh', 'tools/hang.sh'], timeoutSeconds: 1 }]),
-    'tools/hang.sh': `setsid sleep ${escaped} >/dev/null 2>&1 &\necho started\nsleep ${child}\n`,
-  });
+  const d = await setup(
+    script([reportOrder('count report', 'hang', 1)]),
+    {
+      [CHECKS]: checksFile([{ name: 'hang', expected: 'Never ends.', run: ['sh', 'tools/hang.sh'], timeoutSeconds: 1 }]),
+      'tools/hang.sh': `setsid sleep ${escaped} >/dev/null 2>&1 &\necho started\nsleep ${child}\n`,
+    },
+    'project',
+    wallEnv(engine),
+  );
   await acceptChecks(d);
   const orderId = await approved(d, 'Write the count report');
   const stopped = await until(d, orderId, 'the limit decision', inState('blocked'));
@@ -383,7 +415,7 @@ test('a check stopped at its time limit behind the wall leaves nothing running, 
   assert.deepEqual(processesWith(escaped), []);
 });
 
-test('when the service is killed, what runs behind its walls ends with it, and the step runs again after the restart', async () => {
+test(`when the service is killed, what runs behind its walls (${ENGINE_NAME[engine]}) ends with it, and the step runs again after the restart`, async () => {
   const held = marker();
   const escaped = marker();
   const d = await setup(
@@ -397,6 +429,9 @@ test('when the service is killed, what runs behind its walls ends with it, and t
         ],
       },
     ]),
+    {},
+    'project',
+    wallEnv(engine),
   );
   const orderId = await submit(d, 'Write the result');
   const proposed = await until(d, orderId, 'approval', pendingKind('approve_revision'));
@@ -413,6 +448,7 @@ test('when the service is killed, what runs behind its walls ends with it, and t
   assert.match(d.service.log(), /executor process \d+ of attempt 1 already ended/);
   assert.equal(read(d, 'result.txt'), 'done\n');
 });
+}
 
 test('where no wall can be built nothing is started: the executor call fails and the check is not run', async () => {
   // A PATH with what the service needs and no bwrap.
@@ -464,6 +500,13 @@ test('the service says how it confines, and refuses a setting it does not know',
   assert.match(plain.stdout, /^ {2}wall: {3}in force \(bubblewrap\)$/m);
   await d.service.stop();
 
+  Object.assign(d.sb.env, wallEnv('srt'));
+  d.service = await startService(d.sb);
+  assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}in force \(sandbox runtime\)$/m);
+  assert.match(d.service.log(), /wall: in force \(sandbox runtime\)/);
+  await d.service.stop();
+  delete d.sb.env.VIGIVELA_WALL_READ;
+
   d.sb.env.VIGIVELA_WALL = 'off';
   d.service = await startService(d.sb);
   assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}off: Turned off by the owner \(VIGIVELA_WALL=off\)/m);
@@ -471,7 +514,7 @@ test('the service says how it confines, and refuses a setting it does not know',
   await d.service.stop();
 
   d.sb.env.VIGIVELA_WALL = 'maybe';
-  await assert.rejects(startService(d.sb), /VIGIVELA_WALL must be "bwrap" or "off", got "maybe"/);
+  await assert.rejects(startService(d.sb), /VIGIVELA_WALL must be "bwrap", "srt" or "off", got "maybe"/);
   assert.equal(existsSync(join(d.sb.stateDir, 'control-token')), false, 'a service that did not start leaves no token');
   delete d.sb.env.VIGIVELA_WALL;
 });

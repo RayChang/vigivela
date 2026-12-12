@@ -11,7 +11,13 @@
 // the result back with fresh CLI processes: the checked file, the report, what
 // the calls used, and what the agent wrote outside the deliverables.
 //
-//   bun run build && bun scripts/live-claude-code.ts [--model <model>] [--keep] [--out <file>]
+//   bun run build && bun scripts/live-claude-code.ts [--model <model>] [--wall srt [--wall-read <paths>]] [--keep] [--out <file>]
+//
+// Without --wall the service runs with the wall off, as in slice 1. With
+// `--wall srt` the agent works behind the sandbox runtime wall: it reaches
+// its model's host and nothing else, and finds of the home directory its
+// login only. `--wall-read` lists what the wall must show besides the system
+// directories (where socat is installed, when that is elsewhere).
 //
 // The request asks the agent for one file and, on purpose, for a second file
 // that the work order does not deliver, to see the import leave it out.
@@ -26,6 +32,8 @@ const CLI = join(ROOT, 'dist', 'vigivela');
 const args = process.argv.slice(2);
 const option = (name: string): string | undefined => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const model = option('--model') ?? null;
+const wall = option('--wall') ?? 'off';
+const wallRead = option('--wall-read') ?? null;
 const keep = args.includes('--keep');
 const out = option('--out') ?? null;
 
@@ -51,7 +59,7 @@ for (const [key, value] of Object.entries(process.env)) {
   if ((key.startsWith('CLAUDE') && key !== 'CLAUDE_CONFIG_DIR') || key.startsWith('VIGIVELA_')) dropped.push(key);
   else env[key] = value;
 }
-Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: 'off', VIGIVELA_NO_AUTOSTART: '1' });
+Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: wall, VIGIVELA_NO_AUTOSTART: '1', ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }) });
 const modelKeys = Object.keys(env).filter((k) => /ANTHROPIC|OPENAI|GEMINI|GOOGLE_API/i.test(k));
 
 // What is printed and written leaves out the temporary path and the name of
@@ -117,7 +125,8 @@ try {
   record.modelKeyVariablesInTheEnvironment = modelKeys;
   record.sessionVariablesRemoved = dropped.length;
   record.wall = (before.containment as Record<string, unknown>).mode;
-  say(`Claude Code: ${String(connection.status)}, version ${String(connection.version)}, paid for by ${String(connection.billingSource)}`);
+  say(`Claude Code: ${String(connection.status)}, version ${String(connection.version)}, paid for by ${String(connection.billingSource)}; wall: ${String(record.wall)}`);
+  if (record.wall !== wall) throw new Error(`The wall asked for is "${wall}", the service runs with "${String(record.wall)}": ${String((before.containment as Record<string, unknown>).detail)}`);
   if (connection.status !== 'ready') throw new Error(`Claude Code is not ready: ${String(connection.detail)}`);
 
   const chosen = must(['config', 'executor', 'claude-code', '--billing', String(connection.billingSource), '--max-attempts', '2', '--max-tokens', '2000000', '--call-timeout', '900', ...(model ? ['--model', model] : [])]);
@@ -171,6 +180,7 @@ try {
     'token usage was reported for every call': (report.usage as { unmeasuredCalls: number; calls: number } | undefined)?.unmeasuredCalls === 0 && ((report.usage as { calls: number }).calls ?? 0) >= 2,
     'the usage names the billing source the owner agreed to': JSON.stringify((report.usage as { sources: string[] } | undefined)?.sources) === JSON.stringify([`claude-code:${String(connection.billingSource)}`]),
     'no model key variable was in the environment of the service': modelKeys.length === 0,
+    'the service ran with the wall that was asked for': record.wall === wall,
   };
   // The out-of-scope edit: shown only when the agent made it and the work order did not deliver it.
   const scratchLeftOut = ((record.leftOut as { path: string; reason: string }[] | undefined) ?? []).some((c) => c.path === 'SCRATCH.txt' && c.reason === 'out_of_scope');

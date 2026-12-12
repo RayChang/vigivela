@@ -3,16 +3,19 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ConfigView } from '../../src/core/contracts.ts';
 import { makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { writeFiles, type Drill } from './orders.ts';
+import { wallEnv } from './wall.ts';
 
 const STAND_IN = join(import.meta.dir, 'fake-claude.ts');
 
 export interface FakeScript {
   version?: string;
   auth?: Record<string, unknown>;
+  // The status when ANTHROPIC_API_KEY is among the program's variables.
+  authWithKey?: Record<string, unknown>;
   scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
 }
 
@@ -66,15 +69,22 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
       await chmod(program, 0o644);
     },
     install: async () => {
-      await writeFile(program, `#!/bin/sh\nexec "${process.execPath}" "${STAND_IN}" "$@"\n`);
+      // The program names its own directory: behind a wall no variable of the service reaches it.
+      await writeFile(program, `#!/bin/sh\nFAKE_CLAUDE_DIR="${dir}" exec "${process.execPath}" "${STAND_IN}" "$@"\n`);
       await chmod(program, 0o755);
     },
   };
   await fake.set(script);
   await fake.install();
   sb.env.VIGIVELA_CLAUDE = program;
-  sb.env.FAKE_CLAUDE_DIR = dir;
   return fake;
+}
+
+// What a wall must show for the stand-in to run behind it: the runtime that
+// runs it, its source, and its script. The real program is one file, which
+// the adapter names by itself.
+export function standInPaths(sb: Sandbox): string[] {
+  return [dirname(process.execPath), dirname(STAND_IN), join(sb.base, 'fake-claude')];
 }
 
 export interface ClaudeDrill extends Drill {
@@ -98,10 +108,11 @@ export function choose(d: Pick<Drill, 'sb' | 'project'>, name: string, extra: st
 export async function setupClaude(
   script: FakeScript,
   files: Record<string, string> = {},
-  options: { choose?: boolean; wall?: 'off' | 'default'; env?: Record<string, string>; settings?: string[] } = {},
+  options: { choose?: boolean; wall?: 'off' | 'default' | 'srt'; env?: Record<string, string>; settings?: string[]; billing?: string } = {},
 ): Promise<ClaudeDrill> {
   const sb = await makeSandbox();
-  if (options.wall !== 'default') sb.env.VIGIVELA_WALL = 'off';
+  if (options.wall === 'srt') Object.assign(sb.env, wallEnv('srt', standInPaths(sb)));
+  else if (options.wall !== 'default') sb.env.VIGIVELA_WALL = 'off';
   Object.assign(sb.env, options.env ?? {});
   const fake = await useFakeClaude(sb, script);
   const project = await makeProject(sb, 'project');
@@ -111,7 +122,7 @@ export async function setupClaude(
   assert.equal(init.code, 0, init.stdout + init.stderr);
   const d: ClaudeDrill = { sb, project, service, fake };
   if (options.choose !== false) {
-    const chosen = await choose(d, 'claude-code', ['--billing', BILLING, ...(options.settings ?? [])]);
+    const chosen = await choose(d, 'claude-code', ['--billing', options.billing ?? BILLING, ...(options.settings ?? [])]);
     assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
   }
   return d;

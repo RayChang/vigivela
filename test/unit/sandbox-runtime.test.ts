@@ -1,0 +1,190 @@
+// The wall on the sandbox runtime, piece by piece: how the runtime's command
+// is read back and what this wall adds to it, the bridges a killed service
+// leaves, and one wall built for real from the sources (the drills build it
+// from the compiled program).
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { additions, endLeftoverBridges, hardened, sandboxRuntimeWall, shellQuote, shellWords } from '../../src/engine/sandbox-runtime.ts';
+import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
+import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
+import { bridgePrefix } from '../helpers/wall.ts';
+
+const children: number[] = [];
+afterEach(async () => {
+  for (const pid of children.splice(0)) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  await cleanup();
+});
+
+const AWKWARD = ['plain', '', 'two words', "it's", `"double"`, '$HOME', '`id`', 'a\\b', 'line\nbreak', 'tab\there', '--', '*', 'ünï', "''", "'"];
+
+test('a word is quoted the way the runtime quotes, and the words of a command line are read back as they were', () => {
+  assert.equal(shellQuote('plain-1.2/x:y@z+w,v'), 'plain-1.2/x:y@z+w,v');
+  assert.equal(shellQuote(''), "''");
+  assert.equal(shellQuote('two words'), "'two words'");
+  assert.equal(shellQuote("it's"), `'it'"'"'s'`);
+  // A word that starts with "=" is not bare: a shell would take it for something else.
+  assert.equal(shellQuote('=x'), "'=x'");
+  assert.equal(shellQuote('a=b'), 'a=b');
+  assert.deepEqual(shellWords(AWKWARD.map(shellQuote).join(' ')), AWKWARD);
+  assert.deepEqual(shellWords(`bwrap --setenv A 'b c' -- /bin/sh -c 'echo '"'"'x'"'"''`), ['bwrap', '--setenv', 'A', 'b c', '--', '/bin/sh', '-c', "echo 'x'"]);
+  assert.deepEqual(shellWords('  a   b  '), ['a', 'b']);
+  assert.deepEqual(shellWords(''), []);
+});
+
+test('a command line in a form the pinned runtime does not write is refused, not guessed at', () => {
+  for (const line of [`a "b c"`, 'a\\ b', 'a $HOME', 'a `id`', "a 'unterminated", 'a;b', 'a|b', 'a>b', 'a\tb', 'a\nb', 'a "', `a "'x`, 'a ~', 'a (b)', 'a &', 'a #b', 'a *']) {
+    assert.throws(() => shellWords(line), (error: unknown) => error instanceof WallRefusal && /in a form this wall does not know/.test(error.message), JSON.stringify(line));
+  }
+});
+
+test('what this wall adds goes after everything the runtime mounts and before the command it runs', () => {
+  const words = ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--setenv', 'TMPDIR', '/tmp/claude', '--', '/bin/sh', '-c', 'echo -- x'];
+  assert.deepEqual(hardened(words, '/usr/bin/bwrap', ['--tmpfs', '/tmp/claude']), ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--setenv', 'TMPDIR', '/tmp/claude', '--tmpfs', '/tmp/claude', '--', '/bin/sh', '-c', 'echo -- x']);
+  // Not the program this wall told the runtime to use, or no command at all: nothing is started.
+  assert.throws(() => hardened(['/elsewhere/bwrap', '--', 'true'], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
+  assert.throws(() => hardened(['/usr/bin/bwrap', '--ro-bind', '/', '/'], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
+  assert.throws(() => hardened([], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
+});
+
+test('the additions give a process a scratch space and a home of its own, no variable of the service, and cover a directory of the service inside what is shown', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const run = join(base, 'run');
+  const copy = join(state, 'work', 'att_1', 'tree');
+  const helper = join(state, 'wall', 'apply-seccomp-x64');
+  const agent = join(state, 'wall', 'srt-proxy-agent.jar');
+  for (const dir of [copy, join(state, 'wall'), run]) mkdirSync(dir, { recursive: true });
+  const options = { home: join(base, 'home'), hidden: [state, run, join(base, 'not-there')], helper, javaAgent: agent };
+  const always = ['--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try', '--tmpfs', '/tmp/claude', '--setenv', 'TMPDIR', '/tmp', '--dir', join(base, 'home'), '--setenv', 'JAVA_TOOL_OPTIONS', `-javaagent:${agent}`];
+
+  // Nothing of the service lies inside what is shown: nothing to cover.
+  assert.deepEqual(additions(options, ['/usr', copy, helper], { root: join(base, 'project'), source: copy, writable: true }), always);
+
+  // The owner listed the directory around everything: the state and runtime
+  // directories are covered, and what must be seen inside them is put back
+  // afterwards, the copy writable.
+  assert.deepEqual(additions(options, ['/usr', base], { root: join(base, 'project'), source: copy, writable: true }), [
+    ...always,
+    '--tmpfs', state,
+    '--tmpfs', run,
+    '--ro-bind', helper, helper,
+    '--ro-bind', agent, agent,
+    '--bind', copy, copy,
+  ]);
+  // A check reads the project itself, which holds no directory of the service: only the helpers come back.
+  const project = join(base, 'project');
+  mkdirSync(project);
+  assert.deepEqual(additions(options, ['/usr', base], { root: project, source: project, writable: false }).slice(always.length), ['--tmpfs', state, '--tmpfs', run, '--ro-bind', helper, helper, '--ro-bind', agent, agent]);
+  // A copy that is only to be read is put back read-only.
+  assert.deepEqual(additions(options, ['/usr', base], { root: project, source: copy, writable: false }).slice(-3), ['--ro-bind', copy, copy]);
+  // A path with a space is quoted for the Java runtime, which splits the variable on spaces.
+  assert.equal(additions({ ...options, javaAgent: '/a b/agent.jar' }, [], { root: project, source: project, writable: false }).at(always.length - 1), '"-javaagent:/a b/agent.jar"');
+});
+
+// A process that looks like a bridge: one argument starts with UNIX-LISTEN:<socket>,
+function fakeBridge(socket: string): number {
+  const child = spawn('sh', ['-c', 'sleep 300', `UNIX-LISTEN:${socket},fork`], { stdio: 'ignore', detached: true });
+  children.push(child.pid ?? 0);
+  return child.pid ?? 0;
+}
+// Processes on the host that listen on a socket for a wall.
+function listeners(socket: string): number[] {
+  const found: number[] = [];
+  for (const name of readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0').some((arg) => arg.startsWith(`UNIX-LISTEN:${socket},`))) found.push(Number(name));
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return found;
+}
+const alive = (pid: number): boolean => existsSync(`/proc/${pid}`) && !/\) Z /.test(spawnSync('cat', [`/proc/${pid}/stat`], { encoding: 'utf8' }).stdout);
+
+test('the bridges a killed service wrote down are ended by the next one, and nothing else is touched', async () => {
+  const dir = await makeTempDir('vgv-srt-');
+  const mine = join(dir, 'claude-http-0123456789abcdef.sock');
+  const other = join(dir, 'claude-http-fedcba9876543210.sock');
+  const precious = join(dir, 'precious.txt');
+  for (const file of [mine, other, precious]) writeFileSync(file, 'x');
+  const left = fakeBridge(mine);
+  const foreign = fakeBridge(other);
+  await waitFor('the stand-ins to run', async () => (alive(left) && alive(foreign) ? true : undefined));
+  // The record names the socket of this service, and two things a record must never make it delete or end.
+  writeFileSync(join(dir, 'bridges.json'), JSON.stringify({ sockets: [mine, precious, '/etc/hostname', 42] }));
+  const lines: string[] = [];
+  endLeftoverBridges(dir, (m) => void lines.push(m));
+  await waitFor('the bridge to end', async () => (alive(left) ? undefined : true));
+  assert.deepEqual(lines, [`wall: ended a bridge process (${left}) that an earlier run of the service left behind`]);
+  assert.equal(alive(foreign), true, 'a bridge of another program is not this service\'s to end');
+  assert.deepEqual(readdirSync(dir).sort(), ['claude-http-fedcba9876543210.sock', 'precious.txt']);
+  assert.equal(existsSync('/etc/hostname'), true);
+
+  // No record, or one that is not a record: nothing happens.
+  endLeftoverBridges(dir, (m) => void lines.push(m));
+  writeFileSync(join(dir, 'bridges.json'), 'not json');
+  endLeftoverBridges(dir, (m) => void lines.push(m));
+  assert.equal(lines.length, 1);
+  assert.equal(alive(foreign), true);
+});
+
+test('a wall built from the sources confines a process and hands it its arguments as they were', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const project = join(base, 'project');
+  mkdirSync(project);
+  writeFileSync(join(base, 'outside.txt'), 'host only\n');
+  writeFileSync(join(project, 'show.sh'), 'for a in "$@"; do printf "[%s]" "$a"; done; echo; cat ../outside.txt 2>&1; echo "java=$JAVA_TOOL_OPTIONS"\n');
+  const lines: string[] = [];
+  const wall = await detectWall({ mode: 'srt', read: bridgePrefix().join(':') || undefined, hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+  try {
+    assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
+    assert.equal(wall.refuses('a program', { hosts: ['api.anthropic.com'] }), null, 'this wall can give a process hosts');
+    const walled = await wall.wrap(['sh', 'show.sh', ...AWKWARD], { root: project, source: project, writable: false }, { PATH: process.env.PATH, SECRET: 'not passed on', JAVA_TOOL_OPTIONS: '-Dservice=1' });
+    assert.equal(walled.label, 'sh');
+    assert.equal(walled.env.SECRET, undefined);
+    const ran = spawnSync(walled.argv[0] ?? '', walled.argv.slice(1), { cwd: walled.cwd, env: walled.env, encoding: 'utf8', timeout: 20_000 });
+    walled.release();
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.ok(ran.stdout.startsWith(`${AWKWARD.map((a) => `[${a}]`).join('')}\n`), ran.stdout);
+    assert.match(ran.stdout, /outside\.txt: No such file or directory/);
+    assert.match(ran.stdout, new RegExp(`java=-javaagent:${join(state, 'wall', 'srt-proxy-agent.jar').replace(/[.]/g, '\\.')}\n$`), 'the service\'s own option is not passed on');
+    // A program that is not there, one named by a path the wall does not show, and one of the service's own.
+    await assert.rejects(wall.wrap(['no-such-program-anywhere'], { root: project, source: project, writable: false }, {}), /it is not on the PATH/);
+    mkdirSync(join(base, 'elsewhere'));
+    writeFileSync(join(base, 'elsewhere', 'tool.sh'), '#!/bin/sh\ntrue\n');
+    chmodSync(join(base, 'elsewhere', 'tool.sh'), 0o755);
+    await assert.rejects(wall.wrap([join(base, 'elsewhere', 'tool.sh')], { root: project, source: project, writable: false }, {}), /^Error: Cannot start .*tool\.sh: it lies outside what the wall shows\.$/);
+    await assert.rejects(wall.wrap([join(state, 'wall', `apply-seccomp-${process.arch}`)], { root: project, source: project, writable: false }, {}), /it lies outside what the wall shows/);
+    await assert.rejects(wall.wrap([], { root: project, source: project, writable: false }, {}), /A process needs a command/);
+  } finally {
+    // Closing the wall ends its bridges while the service still runs.
+    const sockets = (JSON.parse(readFileSync(join(state, 'wall', 'bridges.json'), 'utf8')) as { sockets: string[] }).sockets;
+    assert.ok(sockets.length > 0 && sockets.every((socket) => listeners(socket).length === 1), 'one bridge listens on each recorded socket');
+    await wall.close();
+    await waitFor('the bridges of the closed wall to end', async () => (sockets.some((socket) => listeners(socket).length > 0) ? undefined : true), 5_000);
+  }
+  assert.equal(existsSync(join(state, 'wall', 'bridges.json')), false, 'a wall that is closed leaves no record of bridges');
+  // The owner listed the directory around the state directory: a program in it is still not started.
+  const around = await detectWall({ mode: 'srt', read: [base, ...bridgePrefix()].join(':'), hidden: [state], path: `${join(state, 'wall')}:${process.env.PATH}`, helperDir: join(state, 'wall'), log: () => {} });
+  try {
+    assert.equal(around.containment.mode, 'srt');
+    await assert.rejects(around.wrap([join(state, 'wall', `apply-seccomp-${process.arch}`)], { root: project, source: project, writable: false }, {}), /it lies in a directory of the service/);
+    // Nor when the service's PATH leads into it.
+    await assert.rejects(around.wrap([`apply-seccomp-${process.arch}`], { root: project, source: project, writable: false }, {}), /it lies in a directory of the service/);
+  } finally {
+    await around.close();
+  }
+  // The same tools, called by name where the owner listed nothing: a wall that cannot work says so.
+  const none = await sandboxRuntimeWall({ home: join(base, 'home'), read: [], hidden: [state], path: join(base, 'empty'), helperDir: join(state, 'wall'), log: () => {} });
+  assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
+  assert.match(none.refuses('x', { hosts: [] }) ?? '', /Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+});
