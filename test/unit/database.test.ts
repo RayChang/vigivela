@@ -122,7 +122,22 @@ test('a version 3 database keeps every review, result and observation when revie
   const db = openDatabase(path);
   assert.equal(userVersion(db), LATEST_MIGRATION);
   assert.ok(LATEST_MIGRATION >= 4);
-  assert.deepEqual(dump(db), expected);
+  // Every row is as it was. A column a later migration added (attempts.import)
+  // holds nothing for a row that existed before it.
+  const after = dump(db);
+  for (const table of tables) {
+    const was = (expected[table] ?? []) as Record<string, unknown>[];
+    const now = (after[table] ?? []) as Record<string, unknown>[];
+    assert.equal(now.length, was.length, table);
+    now.forEach((row, i) => {
+      const before = was[i] ?? {};
+      for (const column of Object.keys(before)) assert.ok(column in row, `${table}.${column} is still there`);
+      for (const [column, value] of Object.entries(row)) {
+        if (column in before) assert.deepEqual(value, before[column], `${table}.${column}`);
+        else assert.equal(value, null, `${table}.${column} was added empty`);
+      }
+    });
+  }
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
   assert.deepEqual(db.query("SELECT name FROM sqlite_schema WHERE name LIKE 'reviews_before%'").all(), [], 'the copy used for the rebuild is gone');
 

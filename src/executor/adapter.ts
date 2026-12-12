@@ -51,6 +51,11 @@ export interface ExecutorRequest {
   projectRoot: string;
   // The directory the executor may write to (through ExecutorTools.publish).
   workspace: string;
+  // For an adapter that writes in a work copy: the copy of the project made
+  // for this call. The executor edits files there and nowhere else; after the
+  // call the service brings the changes the agreement allows into the project.
+  // Null for an adapter whose writes the service mediates, and during intake.
+  workDir: string | null;
   originalRequest: string;
   // The current draft during intake; the approved revision during execution.
   workOrder: WorkOrder | null;
@@ -121,6 +126,10 @@ export interface ExecutorAdapter {
   readonly version: string;
   // Capabilities this adapter can enforce. An order needing anything else is not dispatched.
   readonly capabilities: readonly string[];
+  // How the executor writes project files. mediated (the default): only
+  // through ExecutorTools.publish. work_copy: it edits files itself, so the
+  // service gives each execution call a copy of the project to work in.
+  readonly writes?: 'mediated' | 'work_copy';
   run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse>;
 }
 

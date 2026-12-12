@@ -1,0 +1,225 @@
+// The work copy of an execution attempt: what is copied, and what the service
+// reads back from a directory the executor controlled.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+import { digestOf } from '../../src/core/workspace.ts';
+import { carryExecutable, createWorkCopy, diffWorkCopy, IMPORT_MAX_FILE_BYTES, readManifest, removeWorkCopy, workCopyAt, type WorkCopy } from '../../src/engine/workcopy.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+// A project with plain files, an executable, a link, a directory and version control metadata.
+async function project(): Promise<{ root: string; copy: WorkCopy; outside: string }> {
+  const base = await makeTempDir('vgv-workcopy-');
+  const root = join(base, 'project');
+  mkdirSync(join(root, 'src/deep'), { recursive: true });
+  mkdirSync(join(root, '.git'));
+  writeFileSync(join(root, 'a.txt'), 'a\n');
+  writeFileSync(join(root, 'src/b.txt'), 'b\n');
+  writeFileSync(join(root, 'src/deep/c.txt'), 'c\n');
+  writeFileSync(join(root, 'run.sh'), '#!/bin/sh\n');
+  chmodSync(join(root, 'run.sh'), 0o755);
+  symlinkSync('a.txt', join(root, 'link'));
+  writeFileSync(join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  const outside = join(base, 'outside.txt');
+  writeFileSync(outside, 'kept from the executor\n');
+  return { root, copy: workCopyAt(join(base, 'work'), 'att_1'), outside };
+}
+
+const paths = (entries: { path: string }[]): string[] => entries.map((e) => e.path);
+
+test('the copy holds the files, the executable bit and the links of the project, and no version control metadata', async () => {
+  const { root, copy } = await project();
+  const manifest = createWorkCopy(root, copy);
+  assert.deepEqual(Object.keys(manifest).sort(), ['a.txt', 'link', 'run.sh', 'src/b.txt', 'src/deep/c.txt']);
+  assert.deepEqual(manifest['a.txt'], { kind: 'file', digest: digestOf('a\n'), executable: false });
+  assert.deepEqual(manifest['run.sh'], { kind: 'file', digest: digestOf('#!/bin/sh\n'), executable: true });
+  assert.deepEqual(manifest.link, { kind: 'link', target: 'a.txt' });
+  assert.equal(readFileSync(join(copy.tree, 'src/deep/c.txt'), 'utf8'), 'c\n');
+  assert.equal(readlinkSync(join(copy.tree, 'link')), 'a.txt');
+  assert.ok((statSync(join(copy.tree, 'run.sh')).mode & 0o100) !== 0);
+  assert.equal(existsSync(join(copy.tree, '.git')), false);
+  assert.deepEqual(readManifest(copy), manifest);
+  // The copy is the executor's alone: changing it leaves the project as it was.
+  writeFileSync(join(copy.tree, 'a.txt'), 'changed\n');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'a\n');
+  // Nothing was done yet: an untouched copy shows no change.
+  writeFileSync(join(copy.tree, 'a.txt'), 'a\n');
+  assert.deepEqual(diffWorkCopy(copy, manifest), { changed: [], deleted: [], irregular: [], oversized: [] });
+  removeWorkCopy(copy);
+  assert.equal(existsSync(copy.dir), false);
+  assert.equal(readManifest(copy), null);
+});
+
+test('a second copy for the same attempt starts clean', async () => {
+  const { root, copy } = await project();
+  createWorkCopy(root, copy);
+  writeFileSync(join(copy.tree, 'stray.txt'), 'left by an earlier call\n');
+  const manifest = createWorkCopy(root, copy);
+  assert.equal(existsSync(join(copy.tree, 'stray.txt')), false);
+  assert.deepEqual(diffWorkCopy(copy, manifest).changed, []);
+});
+
+test('what changed is the new files, the edited files and a changed executable bit; what is gone is a deletion', async () => {
+  const { root, copy } = await project();
+  const manifest = createWorkCopy(root, copy);
+  writeFileSync(join(copy.tree, 'a.txt'), 'edited\n');
+  mkdirSync(join(copy.tree, 'new/dir'), { recursive: true });
+  writeFileSync(join(copy.tree, 'new/dir/n.txt'), 'new\n');
+  chmodSync(join(copy.tree, 'src/b.txt'), 0o700);
+  rmSync(join(copy.tree, 'src/deep'), { recursive: true });
+  rmSync(join(copy.tree, 'link'));
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(
+    diff.changed.map((c) => [c.path, new TextDecoder().decode(c.bytes), c.digest, c.executable]),
+    [
+      ['a.txt', 'edited\n', digestOf('edited\n'), false],
+      ['new/dir/n.txt', 'new\n', digestOf('new\n'), false],
+      ['src/b.txt', 'b\n', digestOf('b\n'), true],
+    ],
+  );
+  assert.deepEqual(diff.deleted, ['link', 'src/deep/c.txt']);
+  assert.deepEqual(diff.irregular, []);
+  assert.deepEqual(diff.oversized, []);
+});
+
+test('a file that made way for a directory is a deletion, and the files of the directory are new', async () => {
+  const { root, copy } = await project();
+  const manifest = createWorkCopy(root, copy);
+  rmSync(join(copy.tree, 'a.txt'));
+  mkdirSync(join(copy.tree, 'a.txt'));
+  writeFileSync(join(copy.tree, 'a.txt/inner.txt'), 'inner\n');
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(diff.deleted, ['a.txt']);
+  assert.deepEqual(paths(diff.changed), ['a.txt/inner.txt']);
+});
+
+test('nothing is read through a link, a second name, a pipe or version control metadata', async () => {
+  const { root, copy, outside } = await project();
+  const manifest = createWorkCopy(root, copy);
+  // A link to a file outside, in place of a file and as a new entry.
+  rmSync(join(copy.tree, 'a.txt'));
+  symlinkSync(outside, join(copy.tree, 'a.txt'));
+  symlinkSync(outside, join(copy.tree, 'new-link'));
+  // A link to a directory outside is not entered.
+  symlinkSync(join(outside, '..'), join(copy.tree, 'dir-link'));
+  // A second name for a file outside the copy.
+  linkSync(outside, join(copy.tree, 'hard.txt'));
+  // A pipe: opening it must not block.
+  assert.equal(spawnSync('mkfifo', [join(copy.tree, 'pipe')]).status, 0);
+  mkdirSync(join(copy.tree, '.git'));
+  writeFileSync(join(copy.tree, '.git/config'), '[core]\n');
+  // The link that was copied and not touched is no change.
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(diff.changed, [], 'no content was read');
+  assert.deepEqual(diff.deleted, [], 'a.txt holds something else: it is not a deletion');
+  assert.deepEqual(
+    diff.irregular.map((i) => [i.path, i.detail]),
+    [
+      ['.git', 'it is version control metadata, which is not part of a work copy'],
+      ['a.txt', `it is a link (to ${outside})`],
+      ['dir-link', `it is a link (to ${join(outside, '..')})`],
+      ['hard.txt', 'it has 2 names (a hard link)'],
+      ['new-link', `it is a link (to ${outside})`],
+      ['pipe', 'it is not a plain file'],
+    ],
+  );
+  assert.ok(!JSON.stringify(diff).includes('kept from'), 'the content of the file outside is nowhere in the result');
+});
+
+test('a link that points elsewhere than before is not followed and not a deletion', async () => {
+  const { root, copy, outside } = await project();
+  const manifest = createWorkCopy(root, copy);
+  rmSync(join(copy.tree, 'link'));
+  symlinkSync(outside, join(copy.tree, 'link'));
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(diff.deleted, []);
+  assert.deepEqual(diff.irregular, [{ path: 'link', detail: `it is a link (to ${outside})`, size: null }]);
+});
+
+test('a file over the size limit is left unread; one that was that large before and is untouched is no change', async () => {
+  const { root, copy } = await project();
+  // A sparse file: large in size, small on disk.
+  writeFileSync(join(root, 'big.bin'), '');
+  truncateSync(join(root, 'big.bin'), IMPORT_MAX_FILE_BYTES + 1);
+  const manifest = createWorkCopy(root, copy);
+  assert.equal(manifest['big.bin']?.kind, 'file');
+  assert.deepEqual(diffWorkCopy(copy, manifest).oversized, [], 'untouched: not reported');
+
+  writeFileSync(join(copy.tree, 'grown.bin'), '');
+  truncateSync(join(copy.tree, 'grown.bin'), IMPORT_MAX_FILE_BYTES + 1);
+  const fd = openSync(join(copy.tree, 'big.bin'), 'r+');
+  writeSync(fd, 'x', 0);
+  closeSync(fd);
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(paths(diff.oversized), ['big.bin', 'grown.bin']);
+  assert.equal(diff.oversized[0]?.size, IMPORT_MAX_FILE_BYTES + 1);
+  assert.match(diff.oversized[0]?.detail ?? '', /^it is \d+ bytes; an imported file may be \d+$/);
+  assert.deepEqual(diff.changed, []);
+  assert.deepEqual(diff.deleted, [], 'a file too large to read is still there');
+});
+
+test('an entry the service cannot read, and a special file, are not copied', async () => {
+  const { root, copy } = await project();
+  writeFileSync(join(root, 'locked.txt'), 'x\n');
+  chmodSync(join(root, 'locked.txt'), 0o000);
+  mkdirSync(join(root, 'locked-dir'));
+  writeFileSync(join(root, 'locked-dir/in.txt'), 'x\n');
+  chmodSync(join(root, 'locked-dir'), 0o000);
+  assert.equal(spawnSync('mkfifo', [join(root, 'pipe')]).status, 0);
+  try {
+    const manifest = createWorkCopy(root, copy);
+    if (process.getuid?.() !== 0) {
+      assert.equal('locked.txt' in manifest, false);
+      assert.equal(existsSync(join(copy.tree, 'locked-dir')), false);
+    }
+    assert.equal('pipe' in manifest, false);
+    assert.equal(existsSync(join(copy.tree, 'pipe')), false);
+    assert.equal(manifest['a.txt']?.kind, 'file');
+  } finally {
+    chmodSync(join(root, 'locked-dir'), 0o755);
+  }
+});
+
+test('only the executable bit is carried to a file the service wrote', async () => {
+  const base = await makeTempDir('vgv-mode-');
+  const file = join(base, 'f');
+  const mode = (): number => lstatSync(file).mode & 0o777;
+  writeFileSync(file, '');
+  chmodSync(file, 0o644);
+  carryExecutable(file, true);
+  assert.equal(mode(), 0o755, 'executable for those who may read it');
+  carryExecutable(file, false);
+  assert.equal(mode(), 0o644);
+  chmodSync(file, 0o600);
+  carryExecutable(file, true);
+  assert.equal(mode(), 0o700);
+  chmodSync(file, 0o6755);
+  carryExecutable(file, false);
+  assert.equal(mode(), 0o644);
+});
+
+test('a directory of the copy that cannot be read is left unread, hides no deletion, and is removed with the copy', async () => {
+  if (process.getuid?.() === 0) return; // nothing is unreadable to root
+  const { root, copy } = await project();
+  const manifest = createWorkCopy(root, copy);
+  // The executor locks a directory that held project files, and makes a new locked one.
+  chmodSync(join(copy.tree, 'src'), 0o000);
+  mkdirSync(join(copy.tree, 'locked'));
+  writeFileSync(join(copy.tree, 'locked/in.txt'), 'x\n');
+  chmodSync(join(copy.tree, 'locked'), 0o000);
+  // A directory that can be listed but not entered.
+  mkdirSync(join(copy.tree, 'listed'));
+  writeFileSync(join(copy.tree, 'listed/in.txt'), 'x\n');
+  chmodSync(join(copy.tree, 'listed'), 0o400);
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(diff.changed, []);
+  assert.deepEqual(diff.deleted, [], 'what is under a directory that cannot be read is unknown, not deleted');
+  assert.deepEqual(paths(diff.irregular), ['listed/in.txt', 'locked', 'src']);
+  assert.match(diff.irregular[1]?.detail ?? '', /^it could not be read \(EACCES\)$/);
+  removeWorkCopy(copy);
+  assert.equal(existsSync(copy.dir), false);
+});

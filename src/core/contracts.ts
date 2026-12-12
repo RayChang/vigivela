@@ -415,6 +415,26 @@ export interface CriterionReview {
   reviewer: string;
 }
 
+// Why a change an executor made in its work copy was not brought into the
+// project. out_of_scope: no deliverable of the approved work order covers the
+// path. protected: a check rests on the path, or a standing check applies
+// there that the revision does not carry. not_regular: the entry is a link, a
+// device, a socket, a pipe or a file with a second name (a hard link), whose
+// content could come from outside the work copy. too_large: over the size
+// limit of an import. conflict: the file in the project changed after the
+// work copy was made, so the change was made against another version.
+export type LeftOutReason = 'out_of_scope' | 'protected' | 'not_regular' | 'too_large' | 'conflict';
+
+export interface LeftOutChange {
+  path: string;
+  change: 'write' | 'delete';
+  reason: LeftOutReason;
+  detail: string;
+  // What the work copy held at that path, when it was a file that was read.
+  digest: string | null;
+  size: number | null;
+}
+
 export interface Review {
   reviewId: string;
   revision: number;
@@ -429,6 +449,12 @@ export interface Review {
   passed: number;
   total: number;
   createdAt: string;
+  // What the reviewed candidate changed in its work copy that was not brought
+  // into the project. Empty for an executor whose writes the service mediates.
+  // Absent in a report stored before work copies existed.
+  leftOut?: LeftOutChange[];
+  // The project paths the candidate removed. Absent like `leftOut`.
+  removed?: string[];
 }
 
 export type UsagePhase = 'intake' | 'execution' | 'review' | 'retry';

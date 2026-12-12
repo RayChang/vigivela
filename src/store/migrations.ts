@@ -378,6 +378,15 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX check_runs_by_order ON check_runs (order_id, started_at);
     `,
   },
+  {
+    // What the service brought into the project from the work copy of an
+    // execution attempt, and what it left out: the ImportRecord JSON. NULL for
+    // an attempt that had no work copy, or whose candidate was not imported.
+    version: 6,
+    sql: `
+      ALTER TABLE attempts ADD COLUMN import TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

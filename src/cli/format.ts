@@ -7,6 +7,7 @@ import type {
   DecisionResult,
   InitPreview,
   InitResult,
+  LeftOutChange,
   OrderList,
   OrderStatus,
   ProjectSource,
@@ -106,6 +107,8 @@ export function orderStatus(s: OrderStatus): string {
         ] as [string, string][])
       : []),
     ...(s.latestReview ? ([['last review', reviewLine(s.latestReview)]] as [string, string][]) : []),
+    ...(s.latestReview?.removed?.length ? ([['removed', s.latestReview.removed.join(', ')]] as [string, string][]) : []),
+    ...(s.latestReview?.leftOut?.length ? ([['left out', leftOutLine(s.latestReview.leftOut)]] as [string, string][]) : []),
     ['next action', `${s.nextAction.actor}: ${s.nextAction.description}`],
     ['created', s.createdAt],
     ['updated', s.updatedAt],
@@ -189,6 +192,19 @@ function reviewLine(review: Review): string {
   return `${review.passed}/${review.total} pass (review ${review.attempt}${candidate}: ${results})`;
 }
 
+const LEFT_OUT: Record<LeftOutChange['reason'], string> = {
+  out_of_scope: 'outside the deliverables',
+  protected: 'protected',
+  not_regular: 'not a plain file',
+  too_large: 'too large',
+  conflict: 'the project file changed meanwhile',
+};
+
+// The changes of a candidate that were not brought into the project.
+function leftOutLine(leftOut: readonly LeftOutChange[]): string {
+  return leftOut.map((c) => `${c.path} (${c.change === 'delete' ? 'its removal; ' : ''}${LEFT_OUT[c.reason]})`).join(', ');
+}
+
 function usageLine(usage: UsageSummary): string {
   if (usage.totalTokens !== null) return `${usage.totalTokens} tokens over ${usage.calls} call(s)`;
   return `unknown: ${usage.unmeasuredCalls} of ${usage.calls} call(s) unmeasured; ${usage.knownTokens} tokens known`;
@@ -224,6 +240,9 @@ export function reportView(v: ReportView): string {
       `  timing:         queue ${r.timing.queueMs} ms, execution ${r.timing.executionMs} ms, host wait ${r.timing.hostWaitMs} ms, human wait ${r.timing.humanWaitMs} ms, ${r.timing.retries} retr${r.timing.retries === 1 ? 'y' : 'ies'}`,
       `  artifacts:      ${r.artifacts.map((a) => `${a.path} ${a.digest}`).join(', ') || 'none'}`,
     );
+    // What the last candidate changed beyond its artifacts: files it removed, and changes that stayed in its work copy.
+    if (r.finalReview?.removed?.length) lines.push(`  removed:        ${r.finalReview.removed.join(', ')}`);
+    if (r.finalReview?.leftOut?.length) lines.push(`  left out:       ${leftOutLine(r.finalReview.leftOut)}`);
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
     for (const e of r.exceptions) lines.push(`  exception:      ${e}`);
     if (r.impactStudy) lines.push(`  impact study:   ${impactLine(r.impactStudy)}; follow-up open`);

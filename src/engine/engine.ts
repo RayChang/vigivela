@@ -6,7 +6,7 @@
 // acts, because LangGraph may run a node again on resume; the graph pauses with
 // interrupt() whenever the order waits for a person or an executor, and a
 // decision recorded by a handler resumes it.
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
@@ -16,6 +16,7 @@ import type {
   Criterion,
   CriterionReview,
   DecisionCommand,
+  LeftOutChange,
   OrderState,
   Review,
   WaitingReason,
@@ -52,10 +53,12 @@ import {
   listQuestions,
   markAttemptApplied,
   markAttemptProcessEnded,
+  recordAttemptImport,
   recordAttemptProcess,
   recordUsage,
   saveDraft,
   type AttemptRow,
+  type ImportRecord,
 } from '../store/engine.ts';
 import {
   activeAuthorization,
@@ -80,7 +83,8 @@ import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
-import { checkWarnings, resolveCriteria, stillAccepted, writeRefusal } from './registered.ts';
+import { checkWarnings, resolveCriteria, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
+import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
 import { loadOrder, transition } from './transitions.ts';
 
@@ -91,8 +95,10 @@ export type Logger = (message: string) => void;
 // Test-only fault points, honored only with the scripted test executor.
 // Test switches, honored only together with the scripted test executor:
 // crash_after_publish_write stops the service hard after a write and before it is
-// recorded; race_second_worker makes a second worker contend for every execute claim.
-export const FAULTS = ['crash_after_publish_write', 'race_second_worker'] as const;
+// recorded; race_second_worker makes a second worker contend for every execute claim;
+// import_error breaks an import off after its first file; crash_after_failed_import
+// stops the service hard once such an import is recorded.
+export const FAULTS = ['crash_after_publish_write', 'race_second_worker', 'import_error', 'crash_after_failed_import'] as const;
 export type Fault = (typeof FAULTS)[number];
 
 const GraphState = Annotation.Root({
@@ -146,6 +152,9 @@ export interface EngineOptions {
   log: Logger;
   now: () => string;
   faults?: ReadonlySet<Fault>;
+  // Where the work copies of execution attempts are kept, one directory per
+  // attempt: a directory only the service uses.
+  workBase: string;
 }
 
 export class Engine {
@@ -154,6 +163,7 @@ export class Engine {
   private readonly log: Logger;
   private readonly now: () => string;
   private readonly faults: ReadonlySet<Fault>;
+  private readonly workBase: string;
   private readonly saver: BunSqliteSaver;
   private readonly graph;
   private readonly runners = new Map<string, Promise<void>>();
@@ -169,6 +179,7 @@ export class Engine {
     this.log = options.log;
     this.now = options.now;
     this.faults = options.faults ?? new Set();
+    this.workBase = options.workBase;
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
   }
@@ -218,7 +229,21 @@ export class Engine {
   // After a start or restart: pick up every open order from its checkpoint.
   // The service calls stopLeftoverProcesses() first, before it takes requests.
   recover(): void {
+    this.removeStaleWorkCopies();
     for (const orderId of listOpenOrderIds(this.db)) this.kick(orderId);
+  }
+
+  // A work copy outlives its call only while its changes wait to be brought
+  // in: the attempt of an open order that was not applied yet. Any other is
+  // left over (its attempt is unknown, was applied, or its order closed).
+  private removeStaleWorkCopies(): void {
+    if (!existsSync(this.workBase)) return;
+    const open = new Set(listOpenOrderIds(this.db));
+    for (const name of readdirSync(this.workBase)) {
+      const attempt = getAttempt(this.db, name);
+      if (attempt && !attempt.appliedAt && open.has(attempt.orderId)) continue;
+      if (this.dropWorkCopy(workCopyAt(this.workBase, name))) this.log(`removed the leftover work copy ${name}`);
+    }
   }
 
   // Call once at start, before the socket accepts requests. No call is in
@@ -403,6 +428,7 @@ export class Engine {
     const request: ExecutorRequest = {
       ...this.baseRequest(row, project.root, documents),
       purpose: 'intake',
+      workDir: null,
       attempt: number,
       workOrder: getRevision(this.db, row.orderId, row.revision)?.workOrder ?? null,
       claim: null,
@@ -582,8 +608,7 @@ export class Engine {
           this.log(`order ${row.orderId}: not started: ${outcome.row.waiting?.detail ?? 'blocked'}`);
           return;
         }
-        const attempt = await this.runExecute(outcome, project.root, documents);
-        this.applyExecute(attempt);
+        this.finishExecute(await this.runExecute(outcome, project.root, documents));
       }),
     );
   }
@@ -597,23 +622,46 @@ export class Engine {
       .filter((e) => e.revision === row.revision && (e.kind === 'correction' || e.kind === 'change_rejected'))
       .at(-1);
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
+    // An executor that edits files itself works in a copy of the project made
+    // for this claim. It never writes into the project: after the call the
+    // service brings in what the agreement allows (importCandidate).
+    let workDir: string | null = null;
+    if (this.executor?.writes === 'work_copy') {
+      const copy = workCopyAt(this.workBase, attempt.attemptId);
+      try {
+        createWorkCopy(root, copy);
+      } catch (error) {
+        // Without its work copy the executor is not called: it would have nowhere to write.
+        this.dropWorkCopy(copy);
+        return this.finishUncalled(row.orderId, attempt.attemptId, `The work copy of the project could not be made: ${(error as Error).message}`);
+      }
+      workDir = copy.tree;
+      this.log(`order ${row.orderId}: attempt ${attempt.number} works in a copy of the project`);
+    }
+    const directory = workDir ?? root;
     const request: ExecutorRequest = {
       ...this.baseRequest(row, root, documents),
+      workDir,
       purpose: 'execute',
       attempt: attempt.number,
       workOrder: revision ? { ...revision.workOrder, authorization: grant } : null,
       claim: { claimId: claim.claimId, fence: claim.fence, step: claim.step },
-      permittedTools: ['publish'],
+      permittedTools: workDir === null ? ['publish'] : [],
       remainingLimits: { tokens: limits.tokensLeft, attempts: limits.attemptsLeft },
       priorReview,
       returnReason: returned?.reason ?? null,
     };
     const tools: ExecutorTools = {
-      publish: async (path, content) => this.publish(row, claim, attempt, path, content),
+      publish: async (path, content) => {
+        if (workDir !== null) {
+          throw new VigivelaError('not_authorized', 'This executor works in a copy of the project: it edits files there, and the service brings its changes in after the call.');
+        }
+        return this.publish(row, claim, attempt, path, content);
+      },
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
-      spawn: (argv) => this.spawnFor(row.orderId, attempt.attemptId, root, argv),
+      spawn: (argv) => this.spawnFor(row.orderId, attempt.attemptId, directory, argv),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -628,9 +676,11 @@ export class Engine {
       return;
     }
     if (attempt.response) {
-      this.applyExecute(attempt);
+      this.finishExecute(attempt);
       return;
     }
+    // A call cut short leaves its work copy in an unknown state: it is not a candidate.
+    this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
     if (this.reconcileIntents(row)) return;
     const artifacts = listArtifacts(this.db, row.orderId, attempt.attemptId);
     const now = this.now();
@@ -732,24 +782,18 @@ export class Engine {
   // The mediated write. Record the intent, write the file atomically, then
   // record the artifact. The claim check and the write run without yielding,
   // so a cancellation or revocation either precedes the check or follows the write.
-  private publish(order: OrderRow, claim: ClaimRow, attempt: AttemptRow, path: string, content: string | Uint8Array): ArtifactRef {
+  //
+  // `executable` is given for a file brought in from a work copy: the file
+  // keeps the mode of the one it replaces (a new file is created readable by
+  // all), and of the work copy's mode only the executable bit is carried over.
+  private publish(order: OrderRow, claim: ClaimRow, attempt: AttemptRow, path: string, content: string | Uint8Array, executable?: boolean): ArtifactRef {
     const rel = normalizeRelativePath(path);
     if (rel === null) throw new VigivelaError('not_authorized', `"${path}" is not a path inside the workspace.`);
     const root = this.requireProject(order.projectId).root;
-    let landing: string;
-    try {
-      landing = landingPath(root, rel);
-    } catch (error) {
-      if (error instanceof WorkspacePathError) throw new VigivelaError('not_authorized', error.message);
-      throw error;
-    }
-    // An executor does not write what a check rests on, unless the approved
-    // work order says this order delivers it.
-    const agreement = getRevision(this.db, order.orderId, order.revision)?.workOrder;
-    const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables: agreement?.deliverables ?? [] });
-    if (refusal) {
-      this.log(`order ${order.orderId}: refused a write of ${rel} by attempt ${attempt.number}: ${refusal}`);
-      throw new VigivelaError('not_authorized', refusal);
+    const decision = this.writeDecision(order, rel);
+    if (!decision.ok) {
+      this.log(`order ${order.orderId}: refused a write of ${rel} by attempt ${attempt.number}: ${decision.detail}`);
+      throw new VigivelaError('not_authorized', decision.detail);
     }
     const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
     const digest = digestOf(bytes);
@@ -775,10 +819,31 @@ export class Engine {
       this.log(`order ${order.orderId}: refused a write of ${rel} by claim ${claim.claimId} (fence ${claim.fence}): ${(error as Error).message}`);
       throw error;
     }
-    const target = resolveForWrite(root, rel);
-    const temp = join(dirname(target), `.${basename(target)}.${newId('tmp')}`);
-    writeFileSync(temp, bytes);
-    renameSync(temp, target);
+    try {
+      const target = resolveForWrite(root, rel);
+      const temp = join(dirname(target), `.${basename(target)}.${newId('tmp')}`);
+      writeFileSync(temp, bytes);
+      try {
+        if (executable !== undefined) {
+          const replaced = existsSync(target) ? lstatSync(target) : null;
+          chmodSync(temp, replaced?.isFile() ? replaced.mode & 0o777 : 0o644);
+          carryExecutable(temp, executable);
+        }
+        renameSync(temp, target);
+      } catch (error) {
+        try {
+          unlinkSync(temp);
+        } catch {
+          // Nothing to clean up.
+        }
+        throw error;
+      }
+    } catch (error) {
+      // The file system refused the write: the file is as it was, and the
+      // intent says so, so that no later start takes it for an open question.
+      transaction(this.db, () => resolveIntent(this.db, operationKey, 'absent', `The write failed: ${(error as Error).message}`, this.now()));
+      throw error;
+    }
     if (this.faults.has('crash_after_publish_write')) {
       this.log(`test fault: stopping hard after writing ${rel}, before recording it`);
       process.kill(process.pid, 'SIGKILL');
@@ -801,6 +866,210 @@ export class Engine {
     return ref;
   }
 
+  // Whether an executor's write to `rel` is allowed under the approved
+  // revision, and why not. The rules are the same for a mediated write and for
+  // a change brought in from a work copy: the path stays inside the project; a
+  // file a check rests on is written only when the work order lists it, and a
+  // path under a standing check only when the revision carries that check; and
+  // the write lands inside what the work order delivers.
+  private writeDecision(order: OrderRow, rel: string): { ok: true } | { ok: false; reason: 'out_of_scope' | 'protected'; detail: string } {
+    const root = this.requireProject(order.projectId).root;
+    let landing: string;
+    try {
+      landing = landingPath(root, rel);
+    } catch (error) {
+      if (error instanceof WorkspacePathError) return { ok: false, reason: 'out_of_scope', detail: error.message };
+      throw error;
+    }
+    const agreement = getRevision(this.db, order.orderId, order.revision)?.workOrder;
+    const deliverables = agreement?.deliverables ?? [];
+    const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables });
+    if (refusal) return { ok: false, reason: 'protected', detail: refusal };
+    if (!withinDeliverables(landing, this.reach(order.projectId, deliverables))) {
+      const list = deliverables.map((d) => d.path).join(', ') || 'none';
+      return {
+        ok: false,
+        reason: 'out_of_scope',
+        detail: `${rel} is not among the deliverables of the approved work order (${list}). An executor writes only what the work order lists: propose a change that lists this path.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  // What the project holds at a path: null (nothing), the digest of a plain
+  // file, "link:<target>" for a link, or "other".
+  private onDisk(root: string, rel: string): string | null {
+    let file: string;
+    try {
+      file = resolveForRead(root, rel);
+    } catch (error) {
+      if (error instanceof WorkspacePathError) return 'other';
+      throw error;
+    }
+    try {
+      const stat = lstatSync(file);
+      if (stat.isSymbolicLink()) return `link:${readlinkSync(file)}`;
+      return stat.isFile() ? digestOf(readFileSync(file)) : 'other';
+    } catch (error) {
+      // Nothing there, or something the service cannot read: that is not a version it knows.
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'other';
+    }
+  }
+
+  // Remove a work copy, and say so in the log when it cannot be removed.
+  private dropWorkCopy(copy: WorkCopy): boolean {
+    const gone = removeWorkCopy(copy);
+    if (!gone) this.log(`the work copy at ${copy.dir} could not be removed`);
+    return gone;
+  }
+
+  // A finished execution call: bring in its candidate, then apply its result.
+  private finishExecute(attempt: AttemptRow): void {
+    if (this.importCandidate(attempt)) this.applyExecute(attempt);
+  }
+
+  // The import broke off on something the service did not foresee. What it
+  // brought in is on record, the rest is not in the project, and whether that
+  // is a usable candidate is not the service's to guess: a person decides.
+  // Call inside the transaction that records the import, so that a service
+  // stopped right after it cannot take the partial candidate for a whole one.
+  private blockAfterFailedImport(attempt: AttemptRow, failure: string, now: string): void {
+    const row = loadOrder(this.db, attempt.orderId);
+    const claim = attempt.claimId ? getClaim(this.db, attempt.claimId) : undefined;
+    if (row.state === 'running' && row.revision === attempt.revision && claim?.status === 'active') {
+      blockOrder(
+        this.db,
+        row,
+        {
+          kind: 'ambiguous_effect',
+          reason: `The changes of attempt ${attempt.number} could not all be brought into the project (${failure}). Inspect the project, then retry, fail or cancel.`,
+          step: 'execute',
+          commands: ['retry', 'fail', 'cancel'],
+          payload: { attemptId: attempt.attemptId },
+        },
+        now,
+      );
+    }
+    markAttemptApplied(this.db, attempt.attemptId, now);
+  }
+
+  // After the execution call of an executor that works in a copy: bring its
+  // changes into the project as far as the agreement allows, and record what
+  // was brought in and what was left out. It runs before the result is
+  // applied, so the review reads the project as the import left it. Running
+  // it again after a restart repeats nothing: a change that is already in
+  // place is found in place. Returns whether the result may now be applied:
+  // false when the import broke off part of the way, and the order was
+  // stopped for a person in the same write that recorded what was brought in.
+  // It does not throw for anything a work copy can hold.
+  private importCandidate(attempt: AttemptRow): boolean {
+    const copy = workCopyAt(this.workBase, attempt.attemptId);
+    if (!existsSync(copy.dir)) return true;
+    const row = loadOrder(this.db, attempt.orderId);
+    const claim = attempt.claimId ? getClaim(this.db, attempt.claimId) : undefined;
+    const response = attempt.response;
+    const manifest = readManifest(copy);
+    const inForce = row.state === 'running' && row.revision === attempt.revision && claim?.status === 'active';
+    // Nothing is brought in from a call that returned no candidate, whose claim
+    // ended, or that proposes another agreement: such a candidate is not reviewed.
+    if (!response || response.kind !== 'result' || !claim || !inForce || !manifest || (response.proposal && this.readProposal(row, attempt, response.proposal).changed.length > 0)) {
+      this.dropWorkCopy(copy);
+      return true;
+    }
+    const record: ImportRecord = { imported: [], removed: [], leftOut: [], at: this.now() };
+    let failure: string | null = null;
+    try {
+      this.importWorkCopy(row, claim, attempt, copy, manifest, record);
+    } catch (error) {
+      if (error instanceof VigivelaError) {
+        // The claim ended while files were brought in (a cancellation, a revoked
+        // grant). Each file already written has its own record; the rest is dropped.
+        this.dropWorkCopy(copy);
+        this.log(`order ${row.orderId}: stopped bringing in the changes of attempt ${attempt.number}: ${error.message}`);
+        return true;
+      }
+      failure = (error as Error).message;
+    }
+    const broke = failure;
+    transaction(this.db, () => {
+      recordAttemptImport(this.db, attempt.attemptId, record);
+      if (broke !== null) this.blockAfterFailedImport(attempt, broke, this.now());
+    });
+    if (broke !== null && this.faults.has('crash_after_failed_import')) {
+      this.log('test fault: stopping hard after an import broke off');
+      process.kill(process.pid, 'SIGKILL');
+    }
+    this.dropWorkCopy(copy);
+    this.log(`order ${row.orderId}: attempt ${attempt.number}: brought in ${record.imported.length} file(s), removed ${record.removed.length}, left out ${record.leftOut.length}`);
+    for (const change of record.leftOut) this.log(`order ${row.orderId}: attempt ${attempt.number}: left out ${change.path} (${change.reason}): ${change.detail}`);
+    if (broke !== null) this.log(`order ${row.orderId}: attempt ${attempt.number}: the import broke off: ${broke}`);
+    return broke === null;
+  }
+
+  // Fills `record` as it goes, so that what was done is known even when it breaks off.
+  private importWorkCopy(row: OrderRow, claim: ClaimRow, attempt: AttemptRow, copy: WorkCopy, manifest: Manifest, record: ImportRecord): void {
+    const root = this.requireProject(row.projectId).root;
+    const diff = diffWorkCopy(copy, manifest);
+    const { imported, removed, leftOut } = record;
+    for (const entry of diff.irregular) {
+      leftOut.push({ path: entry.path, change: 'write', reason: 'not_regular', detail: `${entry.path} was not read: ${entry.detail}.`, digest: null, size: entry.size });
+    }
+    for (const entry of diff.oversized) {
+      leftOut.push({ path: entry.path, change: 'write', reason: 'too_large', detail: `${entry.path} was not read: ${entry.detail}.`, digest: null, size: entry.size });
+    }
+    const was = (path: string): string | null => {
+      const before = manifest[path];
+      return before === undefined ? null : before.kind === 'file' ? before.digest : `link:${before.target}`;
+    };
+    // Removals first: a file may have made way for a directory of its name.
+    for (const path of diff.deleted) {
+      const base = { path, change: 'delete' as const, digest: null, size: null };
+      const decision = this.writeDecision(row, path);
+      if (!decision.ok) {
+        leftOut.push({ ...base, reason: decision.reason, detail: decision.detail });
+        continue;
+      }
+      const found = this.onDisk(root, path);
+      if (found === null) {
+        removed.push(path); // already gone: an earlier run of this import removed it
+        continue;
+      }
+      if (found !== was(path)) {
+        leftOut.push({ ...base, reason: 'conflict', detail: `The project holds another version of ${path} than the work copy was made from; it was not removed.` });
+        continue;
+      }
+      transaction(this.db, () => checkWriteClaim(this.db, claim.claimId));
+      try {
+        unlinkSync(resolveForRead(root, path));
+      } catch (error) {
+        leftOut.push({ ...base, reason: 'conflict', detail: `${path} could not be removed from the project: ${(error as Error).message}` });
+        continue;
+      }
+      removed.push(path);
+    }
+    for (const file of diff.changed) {
+      const base = { path: file.path, change: 'write' as const, digest: file.digest, size: file.bytes.length };
+      const decision = this.writeDecision(row, file.path);
+      if (!decision.ok) {
+        leftOut.push({ ...base, reason: decision.reason, detail: decision.detail });
+        continue;
+      }
+      // The change was made against the version the copy was taken from.
+      const found = this.onDisk(root, file.path);
+      if (found !== file.digest && found !== was(file.path)) {
+        leftOut.push({ ...base, reason: 'conflict', detail: `The project holds another version of ${file.path} than the work copy was made from; the executor's version was not written over it.` });
+        continue;
+      }
+      try {
+        imported.push(this.publish(row, claim, attempt, file.path, file.bytes, file.executable));
+      } catch (error) {
+        if (error instanceof VigivelaError) throw error;
+        leftOut.push({ ...base, reason: 'conflict', detail: `${file.path} could not be written into the project: ${(error as Error).message}` });
+      }
+      if (this.faults.has('import_error') && imported.length === 1) throw new Error(`test fault: the import failed after ${file.path}`);
+    }
+  }
+
   private applyExecute(attempt: AttemptRow): void {
     const now = this.now();
     transaction(this.db, () => {
@@ -820,18 +1089,7 @@ export class Engine {
           // A proposal during execution that alters the agreement pauses for a
           // new decision; the candidate, if any, is not reviewed under the old terms.
           if (response.proposal) {
-            const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
-            const resolved = resolveCriteria(
-              response.proposal.criteria,
-              latestCheckSet(this.db, row.projectId),
-              response.proposal.deliverables,
-              this.reach(row.projectId, response.proposal.deliverables),
-            );
-            const proposed = this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions, row.revision + 1);
-            const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
-            // A criterion that could not be resolved was left out of `proposed`,
-            // so the criteria may look unchanged: it is a change all the same.
-            if (resolved.problems.length > 0 && !changed.includes('criteria')) changed.push('criteria');
+            const { proposed, changed, resolved } = this.readProposal(row, attempt, response.proposal);
             if (changed.length > 0) {
               endActiveClaim(this.db, row.orderId, 'released', now);
               this.proposeChange(row, attempt, proposed, changed, response.summary, now, resolved.problems, resolved.notes);
@@ -873,6 +1131,19 @@ export class Engine {
       }
       markAttemptApplied(this.db, attempt.attemptId, now);
     });
+  }
+
+  // The agreement an execution result proposes, and the fields in which it
+  // differs from the one in force (none: the proposal restates the agreement).
+  private readProposal(row: OrderRow, attempt: AttemptRow, proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
+    const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables));
+    const proposed = this.workOrderFrom(row, proposal, resolved.criteria, attempt.contextVersions, row.revision + 1);
+    const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
+    // A criterion that could not be resolved was left out of `proposed`,
+    // so the criteria may look unchanged: it is a change all the same.
+    if (resolved.problems.length > 0 && !changed.includes('criteria')) changed.push('criteria');
+    return { proposed, changed, resolved };
   }
 
   // Save the proposed change as the next revision's draft and pause. The
@@ -1014,7 +1285,9 @@ export class Engine {
       } else if (!grant) {
         blockOrder(this.db, current, { kind: 'not_authorized', reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'], payload }, now);
       } else if (failed.length > 0) {
-        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(c)})`).join('; ')}`;
+        // A change that was left out may be why a criterion fails: the executor is told.
+        const leftOut = attempt.import?.leftOut ?? [];
+        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(c)})`).join('; ')}${leftOutNote(leftOut)}`;
         const limits = remainingLimits(this.db, row.orderId, grant);
         if (limits.exhausted) {
           blockOrder(
@@ -1241,6 +1514,16 @@ export class Engine {
   // Run one executor call and record its validated response and usage. A call
   // cut short by shutdown is not recorded: the attempt stays open and is
   // recovered after the next start.
+  // Record an attempt whose executor was never called as a failed call.
+  private finishUncalled(orderId: string, attemptId: string, message: string): AttemptRow {
+    const response: ExecutorResponse = { kind: 'error', message, retryable: false, usage: [] };
+    transaction(this.db, () => finishAttempt(this.db, attemptId, response.kind, response, this.now()));
+    this.log(`order ${orderId}: ${message}`);
+    const attempt = getAttempt(this.db, attemptId);
+    if (!attempt) throw new Error(`Attempt ${attemptId} vanished.`);
+    return attempt;
+  }
+
   private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, tools: ExecutorTools): Promise<AttemptRow> {
     const executor = this.requireExecutor();
     const controller = new AbortController();
@@ -1363,6 +1646,23 @@ const FAILURE_OUTPUT_CHARS = 800;
 // What a failed criterion says to the executor that must correct the work. A
 // failed command adds the end of its output: the exit status alone does not
 // say what to fix.
+// What the candidate changed that was not brought into the project, as a
+// sentence for the executor; empty when nothing was left out.
+function leftOutNote(leftOut: readonly LeftOutChange[]): string {
+  if (leftOut.length === 0) return '';
+  const shown = leftOut.slice(0, 20).map((c) => `${c.path} (${c.change === 'delete' ? 'its removal: ' : ''}${LEFT_OUT_WORDS[c.reason]})`);
+  const more = leftOut.length > shown.length ? ` and ${leftOut.length - shown.length} more` : '';
+  return `. Not brought into the project from the work copy: ${shown.join('; ')}${more}`;
+}
+
+const LEFT_OUT_WORDS: Record<LeftOutChange['reason'], string> = {
+  out_of_scope: 'outside the deliverables',
+  protected: 'protected',
+  not_regular: 'not a plain file',
+  too_large: 'too large',
+  conflict: 'the project file changed meanwhile',
+};
+
 function failureDetail(c: CriterionReview): string {
   const observed = c.evidence?.observed ?? 'no evidence';
   const output = c.evidence?.runs?.at(-1)?.outputTail.trim() ?? '';

@@ -178,6 +178,14 @@ function restingChecks(set: CheckSet | undefined, criteria: readonly Criterion[]
   }));
 }
 
+// Whether a write that lands on `landing` is inside what the agreement
+// delivers. `reach` is where its deliverables deliver to (reachOf): each path,
+// a directory standing for everything under it, and the place a link in it
+// leads to; "" is the project root. An executor writes only there.
+export function withinDeliverables(landing: string, reach: readonly string[]): boolean {
+  return reach.some((path) => path === '' || coversFolded(path, landing));
+}
+
 // Why `path` is protected, or null: it is vigivela's configuration in the
 // project, a check depends on it, or a check's command names it as a file
 // (the script a check runs is protected even when nobody listed it).

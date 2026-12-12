@@ -215,12 +215,10 @@ test('an executor cannot write what a check rests on unless the approved work or
   assert.equal(existsSync(join(d.project, '.vigivela/notes.md')), false);
   assert.equal(existsSync(join(d.project, 'src/c.txt')), false);
 
-  // A path no check rests on is written as before, deliverable or not.
-  const free = await submit(d, 'write elsewhere');
-  await approveDraft(d, free);
-  assert.equal((await until(d, free, 'closure', inState('closed'))).outcome, 'succeeded');
-  assert.equal(read(d, 'notes/free.txt'), 'fine\n');
-  assert.doesNotMatch(d.service.log(), new RegExp(`order ${free}: refused`));
+  // Strict scope: a path no check rests on is refused as well when the work order does not list it.
+  await refusedWrite('write elsewhere', 'notes/free.txt', /notes\/free\.txt is not among the deliverables of the approved work order \(docs\/h\.md\)\. An executor writes only what the work order lists/);
+  assert.equal(existsSync(join(d.project, 'notes/free.txt')), false);
+  assert.equal(read(d, 'docs/h.md'), 'done\n', 'the deliverable itself was written');
 });
 
 test('a work order that lists a protected file may change it, and the person is told before approving', async () => {
