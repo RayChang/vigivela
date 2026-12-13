@@ -14,13 +14,18 @@
 //   { "wait": true, "edits": [...] }                      makes the edits, then runs until it is stopped
 //   { ..., "look": "<path>", "reach": ["<url>"] }       with an answer: writes what the process can
 //                                                       see and reach to <path>, as JSON
+//   { ..., "peek": ["<path>"], "peekInto": "<path>" }   with an answer: what the process finds at each
+//                                                       path before it edits anything (the names in a
+//                                                       directory, the text of a file, or the error's
+//                                                       code) takes the place of {{peeked}} in the
+//                                                       answer, and is written to peekInto as JSON
 // It is read again on every call, so a test can change it while the service runs.
 // With "authWithKey" in the script, the status is that one when ANTHROPIC_API_KEY
 // is among the variables, as the real program's is.
 //
 // Behind a wall the directory is read-only: the calls are then not noted, and
 // every call is the first of its kind.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -170,6 +175,19 @@ async function look(urls: string[]): Promise<Record<string, unknown>> {
   };
 }
 
+// What the process finds at the given paths, from its working directory.
+function peek(paths: string[]): Record<string, string[] | string> {
+  const found: Record<string, string[] | string> = {};
+  for (const path of paths) {
+    try {
+      found[path] = statSync(path).isDirectory() ? readdirSync(path).sort() : readFileSync(path, 'utf8');
+    } catch (error) {
+      found[path] = `(${(error as NodeJS.ErrnoException).code ?? 'error'})`;
+    }
+  }
+  return found;
+}
+
 if (step.wait === true) {
   // What it had written when it stopped answering: left in the working directory.
   for (const edit of Array.isArray(step.edits) ? (step.edits as { path: string; content?: string }[]) : []) {
@@ -185,6 +203,7 @@ if (step.wait === true) {
   const failure = step.failure as { status?: number; text?: string; subtype?: string };
   result({ is_error: true, subtype: failure.subtype ?? 'success', result: failure.text ?? 'failed', api_error_status: failure.status ?? null, terminal_reason: 'api_error' });
 } else {
+  const peeked = Array.isArray(step.peek) ? peek(step.peek.map(String)) : null;
   // Edits are made the way an agent with file tools makes them: in the working directory, with no check.
   for (const edit of Array.isArray(step.edits) ? (step.edits as { path: string; content?: string; remove?: boolean }[]) : []) {
     const target = join(process.cwd(), edit.path);
@@ -200,5 +219,13 @@ if (step.wait === true) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, `${JSON.stringify(await look(Array.isArray(step.reach) ? step.reach.map(String) : []), null, 2)}\n`);
   }
-  result({ result: 'done', ...(step.answer === undefined ? {} : { structured_output: step.answer }) });
+  if (peeked !== null && typeof step.peekInto === 'string') {
+    const target = join(process.cwd(), step.peekInto);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, `${JSON.stringify(peeked, null, 2)}\n`);
+  }
+  // Inside a text of the answer: the JSON of what was found, as text.
+  const answer =
+    step.answer === undefined || peeked === null ? step.answer : (JSON.parse(JSON.stringify(step.answer).split('{{peeked}}').join(JSON.stringify(JSON.stringify(peeked)).slice(1, -1))) as unknown);
+  result({ result: 'done', ...(answer === undefined ? {} : { structured_output: answer }) });
 }

@@ -7,6 +7,7 @@ import type { CheckSet, ChecksFile, CommandCheck, Criterion, Deliverable, Regist
 import { normalizeRelativePath } from '../core/workspace.ts';
 import type { ProposedCriterion } from '../executor/adapter.ts';
 import { covers } from '../project/checks-file.ts';
+import { SECRETS_DIR } from '../project/secrets.ts';
 
 // Criterion IDs that start with this belong to the service: it gives them to
 // the standing checks it attaches. A proposal cannot use them.
@@ -202,6 +203,7 @@ export function protectedReason(path: string, set: CheckSet | undefined, criteri
 // Why an executor may not write `paths` (one file: the path it asked for and
 // the path the write lands on) under an agreement, or null when it may.
 //
+// Nothing in the secrets directory is written, whatever the work order lists.
 // A protected file can be written only when the approved work order lists it,
 // or a directory above it, as a deliverable: then a person approved that this
 // order changes what a check rests on. A file under a path where a standing
@@ -213,6 +215,7 @@ export function writeRefusal(
   agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] },
 ): string | null {
   for (const path of paths) {
+    if (coversFolded(SECRETS_DIR, path)) return secretsRefusal(path);
     const reason = protectedReason(path, set, agreement.criteria);
     if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path))) {
       return `${path} is protected: ${reason}. An executor may write it only when the approved work order lists it as a deliverable.`;
@@ -226,6 +229,11 @@ export function writeRefusal(
   }
   return null;
 }
+
+// Why no executor writes `path`, whatever the agreement lists. The secrets
+// directory is nobody's deliverable: a person approving a work order does not
+// hand over the place where the keys are kept.
+export const secretsRefusal = (path: string): string => `${path} lies in the project's secrets directory (${SECRETS_DIR}), which no executor writes and no work order can list.`;
 
 // The deliverables of an agreement that a check rests on, each with the
 // reason: the order is allowed to write them, so the person approving is told.

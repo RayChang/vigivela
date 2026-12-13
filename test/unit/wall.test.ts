@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bwrapCommand, detectWall, findProgram, walledEnvironment, WallRefusal, type BwrapOptions, type WallView } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
+import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -268,4 +269,32 @@ test('a process that needs hosts is started only by a wall that can give them; n
   const none = await detectWall({ ...config, mode: undefined, path: join(p.base, 'empty') });
   assert.match(none.refuses('Claude Code', needs) ?? '', /^No process can be started: this system cannot confine it/);
   await assert.rejects(none.wrap(['mytool'], view, {}, needs), (error: unknown) => error instanceof WallRefusal);
+});
+
+test('the secrets directory a view names is covered wherever it is shown, and a program in it is not started', async () => {
+  const p = await place();
+  const secrets = secretsDirOf(p.root);
+  mkdirSync(secrets, { recursive: true });
+  writeFileSync(join(secrets, 'keys.env'), 'TEAM=sk-made-up-key-0123\n');
+  // Another project beside it, with a directory of its own.
+  const other = join(p.base, 'other');
+  mkdirSync(secretsDirOf(other), { recursive: true });
+  const hidden = [secrets, secretsDirOf(other), secretsDirOf(join(p.base, 'never-initialized'))];
+  // A process that is shown the project itself: an empty directory takes the place of its secrets.
+  const direct = mounts(bwrapCommand(p.options, ['sh'], { root: p.root, source: p.root, writable: false, hidden }).argv);
+  assert.ok(direct.indexOf(`--tmpfs ${secrets}`) > direct.indexOf(`--ro-bind ${p.root} ${p.root}`), direct.join('\n'));
+  assert.equal(direct.filter((m) => m.startsWith('--tmpfs') && m.includes('.vigivela')).length, 1, 'what is not shown, and what does not exist, needs nothing in its place');
+  // Without the view's word for it the directory is one of the project's: the wall alone does not know it.
+  assert.equal(mounts(bwrapCommand(p.options, ['sh'], { root: p.root, source: p.root, writable: false }).argv).some((m) => m.includes('.vigivela')), false);
+  // A path the owner listed that holds both projects: both are covered, and the service's own directories still are.
+  const listed = mounts(bwrapCommand({ ...p.options, read: [p.base] }, ['sh'], { root: p.root, source: p.root, writable: false, hidden }).argv);
+  for (const dir of [secrets, secretsDirOf(other), p.state]) assert.ok(listed.includes(`--tmpfs ${dir}`), `${dir}\n${listed.join('\n')}`);
+  // A work copy mounted at the project's path holds no such directory: nothing is covered there.
+  const copied = mounts(bwrapCommand(p.options, ['sh'], { root: p.root, source: p.tree, writable: true, hidden }).argv);
+  assert.equal(copied.some((m) => m.startsWith('--tmpfs') && m.includes('.vigivela')), false);
+  // A program that lies in it is refused however it is named.
+  writeFileSync(join(secrets, 'tool'), '#!/bin/sh\ntrue\n');
+  chmodSync(join(secrets, 'tool'), 0o755);
+  assert.throws(() => bwrapCommand(p.options, ['.vigivela/secrets/tool'], { root: p.root, source: p.root, writable: false, hidden }), /it lies in a directory of the service/);
+  assert.throws(() => bwrapCommand({ ...p.options, path: `${secrets}:/usr/bin` }, ['tool'], { root: p.root, source: p.root, writable: false, hidden }), /it lies in a directory of the service/);
 });

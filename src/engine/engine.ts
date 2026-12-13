@@ -46,6 +46,7 @@ import {
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
 import { inspectFile } from '../project/discovery.ts';
+import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
 import {
   finishAttempt,
@@ -92,7 +93,7 @@ import {
 import { endCheckRun, insertCheckRun, latestCheckSet, listOpenCheckRuns } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { countAllowed, insertSystemDecision, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
-import { getProjectById, getSources } from '../store/projects.ts';
+import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
@@ -102,8 +103,8 @@ import { admissionVerdict, changeVerdict, type DraftFacts, type GateVerdict, typ
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile } from './projectview.ts';
-import type { Wall, WallView } from './wall.ts';
-import { checkWarnings, draftProblems, resolveCriteria, restedOn, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
+import { realPath, within, type Wall, type WallView } from './wall.ts';
+import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
 import { summarizeUsage } from './usage.ts';
@@ -227,7 +228,8 @@ export class Engine {
   private readonly faults: ReadonlySet<Fault>;
   private readonly workBase: string;
   private readonly wall: Wall;
-  private readonly hidden: readonly string[];
+  // The service's own directories, which no executor is given.
+  private readonly serviceDirs: readonly string[];
   private readonly rules: RulesSource;
   private readonly saver: BunSqliteSaver;
   private readonly graph;
@@ -254,7 +256,7 @@ export class Engine {
     this.faults = options.faults ?? new Set();
     this.workBase = options.workBase;
     this.wall = options.wall;
-    this.hidden = options.hidden ?? [];
+    this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
@@ -387,6 +389,26 @@ export class Engine {
   // attempt before it can matter, and stop its group when the call is stopped.
   // `view` is what the process finds at the project's path: a work copy it may
   // change, or the project itself, read-only.
+  // The secrets directory of every registered project. Every one, not only
+  // that of the project worked on: a path the owner listed for reading, or a
+  // project that lies inside another, may hold one that is not its own. Each
+  // by its name and by where it really lies: a walk of the project's files
+  // meets it at the second, where a link leads to it.
+  private secretsDirs(): string[] {
+    return [...new Set(projectRoots(this.db).flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
+  }
+
+  // What no executor is given, wherever it lies: not in a work copy, and not read or listed for a model.
+  private kept(): readonly string[] {
+    return [...this.serviceDirs, ...this.secretsDirs()];
+  }
+
+  // What a process is shown as the project. The wall knows the service's
+  // directories itself; the view adds the secrets directories.
+  private view(root: string, source: string, writable: boolean): WallView {
+    return { root, source, writable, hidden: this.secretsDirs() };
+  }
+
   private async spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): Promise<ExecutorChild> {
     const before = this.calls.get(orderId);
     if (!before || before.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
@@ -601,9 +623,9 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
-      spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, { root: project.root, source: project.root, writable: false }, argv, options),
-      read: async (path) => readProjectFile(project.root, path, this.hidden),
-      list: async (path) => listProjectDir(project.root, path, this.hidden),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false), argv, options),
+      read: async (path) => readProjectFile(project.root, path, this.kept()),
+      list: async (path) => listProjectDir(project.root, path, this.kept()),
     };
     const attempt = await this.invoke(row.orderId, attemptId, request, tools);
     this.applyIntake(attempt);
@@ -828,7 +850,7 @@ export class Engine {
     if (this.executorFor(row.projectId)?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        createWorkCopy(root, copy, this.hidden);
+        createWorkCopy(root, copy, this.kept());
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         this.dropWorkCopy(copy);
@@ -861,9 +883,9 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
-      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, { root, source: directory, writable: workDir !== null }, argv, options),
-      read: async (path) => readProjectFile(directory, path, this.hidden),
-      list: async (path) => listProjectDir(directory, path, this.hidden),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null), argv, options),
+      read: async (path) => readProjectFile(directory, path, this.kept()),
+      list: async (path) => listProjectDir(directory, path, this.kept()),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -1149,7 +1171,8 @@ export class Engine {
 
   // Whether an executor's write to `rel` is allowed under the approved
   // revision, and why not. The rules are the same for a mediated write and for
-  // a change brought in from a work copy: the path stays inside the project; a
+  // a change brought in from a work copy: the path stays inside the project;
+  // nothing lands in a secrets directory, whatever the work order lists; a
   // file a check rests on is written only when the work order lists it, and a
   // path under a standing check only when the revision carries that check; and
   // the write lands inside what the work order delivers.
@@ -1162,6 +1185,9 @@ export class Engine {
       if (error instanceof WorkspacePathError) return { ok: false, reason: 'out_of_scope', detail: error.message };
       throw error;
     }
+    // By where the write really lands: a secrets directory of any registered project, by whatever name it is reached.
+    const at = join(realPath(root), landing);
+    if (this.secretsDirs().some((dir) => within(at, realPath(dir)))) return { ok: false, reason: 'protected', detail: secretsRefusal(rel) };
     const agreement = getRevision(this.db, order.orderId, order.revision)?.workOrder;
     const deliverables = agreement?.deliverables ?? [];
     const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables });
@@ -1970,7 +1996,7 @@ export class Engine {
           // candidate and writes only to its own scratch space.
           let walled;
           try {
-            walled = await this.wall.wrap(check.run, { root, source: root, writable: false }, checkEnvironment(process.env));
+            walled = await this.wall.wrap(check.run, this.view(root, root, false), checkEnvironment(process.env));
           } catch (error) {
             problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
             break;

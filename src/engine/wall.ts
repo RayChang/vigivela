@@ -44,6 +44,9 @@ export interface WallView {
   source: string;
   // A work copy may be changed; the project itself is read-only.
   writable: boolean;
+  // Directories this process is not shown, beyond the service's own: the
+  // secrets directories of the projects (src/project/secrets.ts).
+  hidden?: readonly string[];
 }
 
 export interface WalledCommand {
@@ -167,6 +170,12 @@ export function findProgram(name: string, path: string | undefined): string | nu
   return null;
 }
 
+// Everything one process is not shown: the directories of the service, and
+// what its view names.
+export function keptFrom(options: { hidden: readonly string[] }, view: WallView): readonly string[] {
+  return view.hidden === undefined || view.hidden.length === 0 ? options.hidden : [...options.hidden, ...view.hidden];
+}
+
 // The program to start behind the wall, as an absolute path there, and the
 // one file to show for it, if any. Throws when the program cannot start, so
 // that this is told apart from a command that ran and failed.
@@ -184,7 +193,7 @@ function programFor(name: string, options: BwrapOptions, view: WallView): { insi
   const source = realPath(view.source);
   const ofService = (file: string): boolean => {
     const real = realPath(file);
-    return options.hidden.some((dir) => {
+    return keptFrom(options, view).some((dir) => {
       const hidden = realPath(dir);
       return within(real, hidden) && !(within(source, hidden) && within(real, source));
     });
@@ -280,12 +289,16 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
   // lies is judged by real location, so a path through a link hides nothing
   // from this. A work copy never holds such a directory (createWorkCopy
   // leaves it out), so nothing is found under it.
-  for (const dir of options.hidden) {
+  const covered = new Set<string>();
+  for (const dir of keptFrom(options, view)) {
     if (!existsSync(dir)) continue;
     const hidden = realPath(dir);
     for (const [name, source] of shown) {
       const real = realPath(source);
-      if (within(hidden, real)) args.push('--tmpfs', join(name, relative(real, hidden)));
+      const at = join(name, relative(real, hidden));
+      if (!within(hidden, real) || covered.has(at)) continue;
+      covered.add(at);
+      args.push('--tmpfs', at);
     }
   }
   args.push('--chdir', view.root, '--', program.inside, ...rest);

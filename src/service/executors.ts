@@ -9,10 +9,11 @@ import type { ExecutorChoice, MachineConnection } from '../core/contracts.ts';
 import type { ExecutorSource } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
-import { CREDENTIAL_STORES, CredentialError, storesFound, type CredentialReader } from '../executor/credentials.ts';
+import { CredentialError, KEY_FILE_HINT, storesFound, type CredentialReader } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import type { Database } from '../store/database.ts';
 import { latestExecutorChoice, type ExecutorChoiceRow } from '../store/executors.ts';
+import { getProjectById } from '../store/projects.ts';
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1800;
@@ -54,18 +55,22 @@ export class ExecutorRegistry {
 
   // The model API as it stands for one project: it is ready once the project
   // names where its key is kept and that key can be read now.
-  private async modelApi(choice: ExecutorChoiceRow | undefined): Promise<MachineConnection> {
+  private async modelApi(projectId: string, choice: ExecutorChoiceRow | undefined): Promise<MachineConnection> {
     const base = { executor: MODEL_API, program: null, version: `sdk ${SDK_VERSION}`, billingSource: null };
     const endpoint = modelEndpoint(this.env);
     if ('problem' in endpoint) return { ...base, status: 'unavailable', detail: endpoint.problem };
     const credential = choice?.executor === MODEL_API ? choice.settings?.credential : undefined;
     if (credential === undefined) {
-      const found = storesFound(this.env);
-      const stores = found.length > 0 ? `Stores the service can read on this machine: ${found.join(', ')}.` : `No store the service can read is on this machine (it reads: ${CREDENTIAL_STORES.join(', ')}).`;
-      return { ...base, status: 'login_required', detail: `It is called with a key the project names by where it is kept: vigivela config executor ${MODEL_API} --credential <store>:<name>. ${stores}` };
+      return {
+        ...base,
+        status: 'login_required',
+        detail: `It is called with a key the project names by where it is kept: vigivela config executor ${MODEL_API} --credential <store>:<name>. Stores the service can read on this machine: ${storesFound(this.env).join(', ')}. ${KEY_FILE_HINT}`,
+      };
     }
+    const root = getProjectById(this.db, projectId)?.root;
+    if (root === undefined) return { ...base, status: 'unavailable', detail: 'The project is not registered.' };
     try {
-      await this.readCredential(credential);
+      await this.readCredential(credential, root);
     } catch (error) {
       if (!(error instanceof CredentialError)) throw error;
       return { ...base, status: 'login_required', detail: error.message };
@@ -75,7 +80,7 @@ export class ExecutorRegistry {
 
   // What is on this machine now, as it stands for the project.
   async connections(projectId: string): Promise<{ claudeCode: ClaudeCodeHost; modelApi: MachineConnection; list: MachineConnection[] }> {
-    const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(latestExecutorChoice(this.db, projectId))]);
+    const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(projectId, latestExecutorChoice(this.db, projectId))]);
     return { claudeCode, modelApi, list: [{ executor: CLAUDE_CODE, ...claudeCode }, modelApi] };
   }
 }

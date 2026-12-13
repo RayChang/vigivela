@@ -68,6 +68,11 @@ export function initResult(r: InitResult): string {
   const sources = numberedSources(r);
   if (sources.length === 0) lines.push('  sources: none');
   for (const source of sources) lines.push(`  ${sourceLine(source)}`);
+  const k = r.keyFile;
+  lines.push(`  key file: ${k.path} (${k.created ? 'made now; it holds no key yet' : 'left as it is'})`);
+  if (k.gitignore === 'added') lines.push('  .gitignore: a line was added that keeps the key file out of git');
+  else if (k.gitignore === 'present') lines.push('  .gitignore: already keeps the key file out of git');
+  if (k.detail !== null) lines.push(`  ${k.detail}`);
   return lines.join('\n');
 }
 

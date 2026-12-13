@@ -80,10 +80,14 @@ test('an order is worked by the chosen agent from submit to a closed order; what
       program: null,
       version: view.connections[1]?.version ?? '',
       billingSource: null,
-      detail:
-        'It is called with a key the project names by where it is kept: vigivela config executor model-api --credential <store>:<name>. No store the service can read is on this machine (it reads: secret-service, keychain).',
+      // The three stores that need nothing installed are always there; a store of the operating system is, where this machine has one.
+      detail: view.connections[1]?.detail ?? '',
     },
   ]);
+  assert.match(
+    view.connections[1]?.detail ?? '',
+    /^It is called with a key the project names by where it is kept: vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: file, env, command(, secret-service)?(, keychain)?\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/,
+  );
   assert.match(view.connections[1]?.version ?? '', /^sdk \d+\.\d+\.\d+$/);
   assert.equal(view.executor?.executor, 'claude-code');
   assert.equal(view.executor?.billingSource, BILLING);

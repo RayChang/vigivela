@@ -5,6 +5,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'no
 import { join } from 'node:path';
 import type { ContextSource, SkillSource, SkippedSource, SourceSet } from '../core/contracts.ts';
 import { isWithin } from './resolve.ts';
+import { secretsDirOf } from './secrets.ts';
 
 export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'] as const;
 export const SKILL_DIRS = ['.agents/skills', '.claude/skills'] as const;
@@ -19,6 +20,14 @@ export type Inspection =
   | { status: 'missing' }
   | { status: 'skipped'; reason: string }
   | { status: 'ok'; realPath: string; digest: string; content: string };
+
+function realOr(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
 
 // Look at one project-relative file: it must exist, resolve inside the root, be a
 // regular file and stay under the size limit.
@@ -36,6 +45,10 @@ export function inspectFile(root: string, relPath: string): Inspection {
     return { status: 'skipped', reason: 'broken symbolic link' };
   }
   if (!isWithin(root, realPath)) return { status: 'skipped', reason: 'resolves outside the project root' };
+  // A key is never a document an executor is given, by the path asked for or by where it leads.
+  if (isWithin(secretsDirOf(root), abs) || isWithin(realOr(secretsDirOf(root)), realPath)) {
+    return { status: 'skipped', reason: "lies in the project's secrets directory, which no executor is given" };
+  }
   const stat = statSync(realPath);
   if (!stat.isFile()) return { status: 'skipped', reason: 'not a regular file' };
   if (stat.size > MAX_SOURCE_BYTES) return { status: 'skipped', reason: 'larger than 5 MiB' };

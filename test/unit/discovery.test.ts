@@ -2,7 +2,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { discoverSources, skillName } from '../../src/project/discovery.ts';
+import { discoverSources, inspectFile, skillName } from '../../src/project/discovery.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -45,4 +45,17 @@ test('a digest changes with the content', async () => {
   await writeFile(join(root, 'AGENTS.md'), 'two');
   const after = discoverSources(root).contextSources[0]?.digest;
   assert.ok(before && after && before !== after);
+});
+
+test('a file of the secrets directory is never a context document, by its path or through a link', async () => {
+  const root = await makeTempDir('vgv-unit-');
+  await mkdir(join(root, '.vigivela/secrets'), { recursive: true });
+  await writeFile(join(root, '.vigivela/secrets/keys.env'), 'TEAM=sk-made-up-key-0123\n');
+  await writeFile(join(root, '.vigivela/policy.json'), '{}\n');
+  await symlink('.vigivela/secrets/keys.env', join(root, 'NOTES.md'));
+  await symlink('secrets', join(root, '.vigivela/handy'));
+  const kept = { status: 'skipped', reason: "lies in the project's secrets directory, which no executor is given" };
+  for (const path of ['.vigivela/secrets/keys.env', 'NOTES.md', '.vigivela/handy/keys.env']) assert.deepEqual(inspectFile(root, path), kept, path);
+  assert.equal(inspectFile(root, '.vigivela/policy.json').status, 'ok');
+  assert.equal(inspectFile(root, '.vigivela/secrets/absent').status, 'missing');
 });

@@ -29,6 +29,7 @@ import type { ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
+import { prepareKeyFile } from '../project/secrets.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
@@ -52,7 +53,7 @@ import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
-import { CREDENTIAL_STORES, CredentialError, parseCredentialReference } from '../executor/credentials.ts';
+import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../store/executors.ts';
 import { choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, type ExecutorRegistry } from './executors.ts';
@@ -202,7 +203,7 @@ export function handleInit(ctx: ServiceContext, params: InitParams): InitResult 
   }
 
   const now = ctx.now();
-  return transaction(db, () => {
+  const registered = transaction(db, () => {
     const current = findProjectByRoot(db, root);
     const projectId = current?.projectId ?? newProjectId();
     if (current) touchProject(db, projectId, now);
@@ -212,6 +213,9 @@ export function handleInit(ctx: ServiceContext, params: InitParams): InitResult 
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
     return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined };
   });
+  // The place for the project's keys, made once the project is registered:
+  // from then on every executor is kept out of it. It holds no key.
+  return { ...registered, keyFile: prepareKeyFile(root) };
 }
 
 export function requireProject(db: Database, cwd: string): ProjectRow {
@@ -698,14 +702,14 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
     // The owner names where the key is kept, and agrees to who pays: the key
     // at that reference, sent to the address the service calls.
     if (params.credential === null) {
-      throw new VigivelaError('invalid_request', `Say where the key of the model API is kept: --credential <store>:<name>. The stores the service can read: ${CREDENTIAL_STORES.join(', ')}.`);
+      throw new VigivelaError('invalid_request', `Say where the key of the model API is kept: --credential <store>:<name>. The stores the service can read: ${CREDENTIAL_STORES.join(', ')}. ${KEY_FILE_HINT}`);
     }
     const endpoint = modelEndpoint(ctx.executors.env);
     if ('problem' in endpoint) throw new VigivelaError('executor_unavailable', `The model API cannot be chosen: ${endpoint.problem}`, { executor: params.executor });
     try {
       parseCredentialReference(params.credential);
       // Read now, and dropped at once: a reference nothing can be read from is not a choice.
-      await ctx.executors.readCredential(params.credential);
+      await ctx.executors.readCredential(params.credential, project.root);
     } catch (error) {
       if (!(error instanceof CredentialError)) throw error;
       throw new VigivelaError('executor_unavailable', `The model API cannot be chosen: ${error.message}`, { executor: params.executor, credential: params.credential });

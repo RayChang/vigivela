@@ -56,6 +56,11 @@ export function findEnclosingProject(db: Database, dir: string): ProjectRow | un
   return undefined;
 }
 
+// The root of every registered project.
+export function projectRoots(db: Database): string[] {
+  return db.query<{ root: string }, []>('SELECT root FROM projects ORDER BY root').all().map((row) => row.root);
+}
+
 export function getProjectById(db: Database, projectId: string): ProjectRow | undefined {
   const row = db.query<RawProjectRow, [string]>('SELECT * FROM projects WHERE project_id = ?').get(projectId);
   return row ? toProject(row) : undefined;

@@ -36,6 +36,9 @@ Usage:
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
       --accept-discovered. Returns the project ID; repeating init keeps it.
+      It also makes the project's key file, .vigivela/secrets/keys.env,
+      without a key in it, and in a git project adds the directory to
+      .gitignore. No executor is ever given that directory.
   vigivela checks [--json]
       Show the checks that run a command: the ones you accepted, and the
       project's checks file (.vigivela/checks.json) as it is now.
@@ -74,6 +77,11 @@ Usage:
       --credential: where its key is kept, as <store>:<name>. The service
       reads the key from that store for each call and keeps only the
       reference; the billing source is then api_key:<store>:<name>.
+      The stores: file (the line NAME=value of the project's key file),
+      env (a variable of the environment the service was started with),
+      command (what your own program vigivela-key-<name> prints: the way
+      to use a password manager), secret-service and keychain (the store
+      of a Linux desktop or of macOS).
   vigivela submit "<request>" [--request-id <id>] [--json]
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.

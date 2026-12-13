@@ -7,6 +7,7 @@ import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, openS
 import { join } from 'node:path';
 import { digestOf } from '../../src/core/workspace.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, IMPORT_MAX_FILE_BYTES, readManifest, removeWorkCopy, workCopyAt, type WorkCopy } from '../../src/engine/workcopy.ts';
+import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -222,4 +223,27 @@ test('a directory of the copy that cannot be read is left unread, hides no delet
   assert.match(diff.irregular[1]?.detail ?? '', /^it could not be read \(EACCES\)$/);
   removeWorkCopy(copy);
   assert.equal(existsSync(copy.dir), false);
+});
+
+test('a secrets directory is not part of the copy, of this project or of one inside it, and one an executor makes is a change like any other', async () => {
+  const { root, copy } = await project();
+  const nested = join(root, 'src/deep');
+  for (const dir of [root, nested]) {
+    mkdirSync(secretsDirOf(dir), { recursive: true });
+    writeFileSync(join(secretsDirOf(dir), 'keys.env'), 'TEAM=sk-made-up-key-0123\n');
+    writeFileSync(join(secretsDirOf(dir), '.keys.env.swp'), 'TEAM=sk-made-up-key-0123\n');
+  }
+  writeFileSync(join(root, '.vigivela/policy.json'), '{}\n');
+  const manifest = createWorkCopy(root, copy, [secretsDirOf(root), secretsDirOf(nested)]);
+  assert.equal(Object.keys(manifest).some((path) => path.includes('secrets')), false, Object.keys(manifest).join(' '));
+  assert.ok(manifest['.vigivela/policy.json'], "the rest of the project's configuration is copied");
+  assert.equal(existsSync(join(copy.tree, '.vigivela/secrets')), false);
+  assert.equal(existsSync(join(copy.tree, 'src/deep/.vigivela/secrets')), false);
+  assert.equal(spawnSync('grep', ['-r', 'sk-made-up-key-0123', copy.dir]).status, 1, 'the value is nowhere in the work copy');
+  // Nothing was there, so nothing reads as deleted; what the executor puts there is reported, for the import to refuse.
+  mkdirSync(join(copy.tree, '.vigivela/secrets'), { recursive: true });
+  writeFileSync(join(copy.tree, '.vigivela/secrets/keys.env'), 'TEAM=sk-made-up-other-456\n');
+  const diff = diffWorkCopy(copy, manifest);
+  assert.deepEqual(paths(diff.changed), ['.vigivela/secrets/keys.env']);
+  assert.deepEqual(diff.deleted, []);
 });

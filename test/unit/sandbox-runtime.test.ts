@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { additions, endLeftoverBridges, hardened, sandboxRuntimeWall, shellQuote, shellWords } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
+import { secretsDirOf } from '../../src/project/secrets.ts';
 import { bridgePrefix } from '../helpers/wall.ts';
 
 const children: number[] = [];
@@ -187,4 +188,29 @@ test('a wall built from the sources confines a process and hands it its argument
   const none = await sandboxRuntimeWall({ home: join(base, 'home'), read: [], hidden: [state], path: join(base, 'empty'), helperDir: join(state, 'wall'), log: () => {} });
   assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
   assert.match(none.refuses('x', { hosts: [] }) ?? '', /Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+});
+
+test('the additions cover the secrets directory a view names, where it lies inside what the process is shown', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const helper = join(state, 'wall', 'apply-seccomp-x64');
+  const agent = join(state, 'wall', 'srt-proxy-agent.jar');
+  const project = join(base, 'project');
+  const other = join(base, 'other');
+  const copy = join(state, 'work', 'att_1', 'tree');
+  for (const dir of [join(state, 'wall'), copy, secretsDirOf(project), secretsDirOf(other)]) mkdirSync(dir, { recursive: true });
+  const options = { home: join(base, 'home'), hidden: [state], helper, javaAgent: agent };
+  const hidden = [secretsDirOf(project), secretsDirOf(other), secretsDirOf(join(base, 'never-initialized'))];
+  const covered = (shown: string[], source: string): string[] => {
+    const extra = additions(options, shown, { root: project, source, writable: source === copy, hidden });
+    return extra.flatMap((flag, i) => (flag === '--tmpfs' && extra[i + 1] !== '/tmp/claude' ? [extra[i + 1] ?? ''] : []));
+  };
+  // A process that is shown the project itself.
+  assert.deepEqual(covered(['/usr', project, helper, agent], project), [secretsDirOf(project)]);
+  // One that works in a copy: the copy holds none, and the project is not shown.
+  assert.deepEqual(covered(['/usr', copy, helper, agent], copy), []);
+  // The owner listed the directory around everything: the service's own and both projects'.
+  assert.deepEqual(covered(['/usr', base], project), [state, secretsDirOf(project), secretsDirOf(other)]);
+  // Without the view's word for it nothing of the project is covered.
+  assert.equal(additions(options, ['/usr', project], { root: project, source: project, writable: false }).includes(secretsDirOf(project)), false);
 });
