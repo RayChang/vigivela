@@ -1,6 +1,6 @@
 ---
 title: The model API as a project's executor
-summary: The service calls the model itself, outside the wall, and carries out each thing the model asks for through its own checks; the key is a reference read from the credential store at each call, who pays includes the address the service calls, and an authorization does not carry over from one executor to another.
+summary: The service calls the model itself, outside the wall, and carries out each thing the model asks for through its own checks; the key is a reference read at each call from where its owner keeps it, who pays includes the address the service calls, and an authorization does not carry over from one executor to another.
 category: decisions
 tags: [decisions, executors, billing, containment, secrets]
 status: seedling
@@ -25,7 +25,7 @@ The model reads the project through the service, which shows what a work copy wo
 
 ## The key is a reference
 
-The key is named `<store>:<name>` and read from the store's own program at each call. The value is held in memory for the call and reaches the model service in one header; it is in no record, log, message, argument or variable of a process. The provider's client is given the key and the address explicitly and is kept apart from the variables it would otherwise read, because one of them replaces the key and another logs every request ([[lessons/real-executors]]).
+The key is named `<store>:<name>` and read at each call from where its owner keeps it ([[decisions/key-stores]]). The value is held in memory for the call and reaches the model service in one header; it is in no record, log, message, argument or variable of a process. The provider's client is given the key and the address explicitly and is kept apart from the variables it would otherwise read, because one of them replaces the key and another logs every request ([[lessons/real-executors]]).
 
 Who pays is `api_key:<reference>`, with `@<host>` when the service is told to call another address than the provider's own. Where the key is sent is part of who pays. The owner agrees to that source when choosing, and each call compares, as for the coding agent. Rejected: falling back to a key, a token or a login found in the environment, which is the silent fallback the plan forbids.
 
@@ -45,10 +45,11 @@ A call that a restart finds cut short is recorded as one call of unknown size. T
 
 ## Not decided here
 
-Where the key is kept on a machine without an OS credential store is the owner's decision; until then the route is drilled against stand-ins and its live check is pending.
+Where the key is kept was decided afterwards: [[decisions/key-stores]]. The live check of the route spends on the owner's key and waits for the owner's word.
 
 ## See also
 
 - [[decisions/claude-code-executor]]
 - [[decisions/sandbox-runtime-wall]]
+- [[decisions/key-stores]]
 - [[lessons/real-executors]]

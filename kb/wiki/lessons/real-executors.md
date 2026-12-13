@@ -1,12 +1,12 @@
 ---
 title: Real executor lessons
-summary: Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out (autonomous delivery stage 4, slices 1 to 4). Each entry names the signal that caught it and the tripwire against a repeat.
+summary: Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out (autonomous delivery stage 4, slices 1 to 5). Each entry names the signal that caught it and the tripwire against a repeat.
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Real executor lessons
@@ -157,11 +157,48 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The verifier's own report, which said what it had not read. It was asked to read those parts, and then found an assertion that was missing: an order approved after the change of executor was shown to be authorized for the new one only by its closing.
 - **Tripwire.** A verifier brief asks, for each criterion, for the `path:line` of the assertion that proves it, and for a line-by-line reading of every fix. A report without them is sent back before its verdict is recorded. See also "A verifier brief pre-accepted the deviations" on [[lessons/phase-2]].
 
+## A vendor's tool was recommended as the product's default
+
+- **Failure mode.** Asked where the model API's key should be kept, the answer was the password manager this server happens to use. It answered "where does this machine keep its key" and presented it as "where does the product keep keys". The product is open source: a default that needs one vendor's tool is a default most people cannot use. The slice before had the same shape in the code, with the two stores of an operating system as the only ones.
+- **Signal.** The user: not everyone has that tool, and the project is open source.
+- **Tripwire.** `test/unit/credentials.test.ts` expects `file`, `env` and `command` among the stores the service can read on any machine, and the drills of `test/integration/drill-key-file.test.ts` run each of them with nothing installed. When recommending where something is kept or which tool is used, say the product's default and this machine's own setup as two separate things; a default works with nothing installed. See [[decisions/key-stores]].
+
+## A guard that an approved work order lifts would have let an order write the key file
+
+- **Failure mode.** The task file said the configuration directory "was already protected from every import and can never be a deliverable", and the key file was put inside it on that word. The rule is another one: a protected path is written when the approved work order lists it or a directory above it. An order whose proposal listed `.vigivela`, approved by a person who read "the configuration", could have replaced the key file.
+- **Signal.** Writing the drill for "nothing an executor does changes the directory" and reading the write rule to find the text it would be refused with.
+- **Tripwire.** `test/unit/protected-paths.test.ts` ("nothing in the secrets directory is written, whatever the work order lists") and the model drill in `test/integration/drill-key-file.test.ts`, whose approved work order lists `.vigivela`. Before resting a new protection on an existing guard, read the guard's exceptions, not its name.
+
+## A kept directory was compared by name where a link led to it
+
+- **Failure mode.** The list of what no executor is given has several readers. The walls and the file tools compare it with real locations; the work copy compares it with the path it walks. With the configuration directory a link to another directory of the project, the copy met the secrets at their real place, which was not on the list, and would have copied the key file.
+- **Signal.** Reading the readers of the list side by side while planning the drills; no test had a linked configuration directory.
+- **Tripwire.** The drill "a secrets directory reached through a linked configuration directory is not copied for an executor either" in `test/integration/drill-key-file.test.ts`; the engine lists each directory by name and by real location, and the key file is refused when a step to it is a link. A list of protected places means what each of its readers compares it with: check every reader when something new goes on the list.
+
+## Two guards for one thing, and the drill wrote where both refuse
+
+- **Failure mode.** A write into a secrets directory is refused twice: by the path's name, and by where the write really lands (another project's directory inside this one, a linked configuration directory). The drill wrote to `.vigivela/secrets/` of its own project, which both refuse, so the second guard could be removed with every test still passing. The cases only it covers, replacing the key file of a project that lies inside the one worked on, were unproven.
+- **Signal.** The mutation checks, which remove one guard at a time. Removing both was noticed; removing the second alone was not.
+- **Tripwire.** In `test/integration/drill-key-file.test.ts` the per-wall drills deliver the directory of the project inside and expect the files put into its secrets directory to be left out as `protected`, and the linked drill does the same for where a linked configuration directory really lies. When two guards overlap, drill a case that only each of them covers, and check it by removing them one at a time.
+
+## A message kept a promise for the line and broke it for a part of the line
+
+- **Failure mode.** The key file's reader promises never to repeat a line that is not `NAME=value`, because it may be a key somebody pasted by itself. The message for a name that stands twice did repeat the name. A key that holds a `=` (padded base64), pasted by itself, is read as a name followed by a value, so pasted twice its first part would have gone into a message, a log and an order's wait reason.
+- **Signal.** The independent verifier's line-by-line reading of the reader, as a remark beside a passing verdict. No test had a value with a `=` in it, and the unit test's helper only looked for the whole made-up value in a message.
+- **Tripwire.** `test/unit/secrets.test.ts` pastes a value that ends in `=` by itself on two lines and expects a message with line numbers only. No message about the key file carries anything read from it: a line is named by its number, and the only name in a message is the one of the owner's own reference. A rule about what a message may repeat is checked against every part the parser cuts the input into, not only against the whole.
+
+## The brief forbade a wait by process name, and the checker did it again
+
+- **Failure mode.** The verifier's brief said to run the acceptance commands in the foreground and never to wait by looking for a process name ([[lessons/isolated-work-import]] has the first case). It still started `until … && ! pgrep -f "bun run test"; do sleep 5; done` in the background. The pattern matched the loop's own command line, so the loop never ended. Its first report came through; the report of the follow-up check was held back, because an agent with background work still running hands back one report only. The same loop of a verifier of stage 3 had been running for a day, and was the cause of a completion notice that kept coming back.
+- **Signal.** A notice that the agent "stopped with background work of its own still running", twice, and a follow-up report that did not arrive. `ps` showed two shells of this session sleeping in such a loop.
+- **Tripwire.** A sentence in a brief does not stop it. After every verifier's report the main session lists its own session's shells that hold `pgrep -f` or a `sleep` loop (`ps -eo pid,ppid,etimes,cmd`), stops a stuck one by its process id, and only then sends a follow-up. A notice about background work still running after a report is the same signal: look before asking again.
+
 ## See also
 
 - [[decisions/claude-code-executor]]
 - [[decisions/sandbox-runtime-wall]]
 - [[decisions/model-api-executor]]
+- [[decisions/key-stores]]
 - [[lessons/isolated-work-import]]
 - [[lessons/policy-and-rules]]
 - [[lessons/phase-2]]
