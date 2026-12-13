@@ -50,7 +50,7 @@ Slice 5, where a key is kept (Open item 1, decided by the user on 2026-12-13):
 - [x] `AGENTS.md` (the Secrets rule, with the user's agreement), spec and plan
 - [x] Drills, mutation checks, independent verification, KB capture, Results
 - [x] The script for the live check (`scripts/live-model-api.ts`), run against the stand-in in the suite
-- [ ] Live check of the model API with a real key: after the user has put a key in the file and says to go (it spends on that key)
+- [x] Live check of the model API with a real key: run on 2026-12-14, after the user had put a key into a key file (Results, "The live check of the model API")
 
 Every slice (slices 1 to 4: done on 2026-12-13, see Results; slices 3 and 4 were verified together):
 
@@ -59,7 +59,7 @@ Every slice (slices 1 to 4: done on 2026-12-13, see Results; slices 3 and 4 were
 - [x] KB capture, KB lint
 - [x] Results
 
-Not done in this stage, each with its reason in Results: the live check of the model API (Open item 1), and the Mac round of the new wall (needs the user's Mac).
+Not done in this stage, with its reason in Results: the Mac round of the new wall (needs the user's Mac). The live check of the model API was run on 2026-12-14 (Results, "The live check of the model API").
 
 ## Acceptance criteria
 
@@ -265,7 +265,7 @@ Decided while building slice 4:
 
 For the user:
 
-1. **Where the model API key is kept**: decided by the user on 2026-12-13. To the recommendation of 1Password: "金鑰不能只支援放在 1password 這是個開源項目，不是所有的人都有用 1password". After the discussion of a `.env` in the project (it is copied for the agent and readable for the model): "可以不使用專案的 .env"; "讓 Vigivela 有個專屬的檔案用來放 API KEY 而且在 init 的時候就可以先建立並且同時更新專案裡的 .gitignore（如果是 git 專案）"; 1Password through a program the owner names, with an example in the documents ("採用你的建議"); and "同意修改「憑證放在作業系統的憑證庫」" for the Secrets rule of `AGENTS.md`. Built as slice 5 (S57 to S66). Still the user's: putting a key into a key file and saying when the live check may spend on it (criterion 49; the command is under "Pending" in the Results of slice 5).
+1. **Where the model API key is kept**: decided by the user on 2026-12-13. To the recommendation of 1Password: "金鑰不能只支援放在 1password 這是個開源項目，不是所有的人都有用 1password". After the discussion of a `.env` in the project (it is copied for the agent and readable for the model): "可以不使用專案的 .env"; "讓 Vigivela 有個專屬的檔案用來放 API KEY 而且在 init 的時候就可以先建立並且同時更新專案裡的 .gitignore（如果是 git 專案）"; 1Password through a program the owner names, with an example in the documents ("採用你的建議"); and "同意修改「憑證放在作業系統的憑證庫」" for the Secrets rule of `AGENTS.md`. Built as slice 5 (S57 to S66). The user put a key into a key file on 2026-12-14 and the live check was run (criterion 49; Results, "The live check of the model API").
 
 2. **The agent's login behind the wall runs out** (S28). Behind the wall the agent can use its login and cannot renew it, so on a machine where nobody uses Claude Code for some hours an order may wait for a person. Three ways: (a) as built: the order waits, using the program once outside renews the login; (b) let the agent renew it behind the wall: the login file writable there and the login host reachable; (c) a long-lived token made once with the program's own command and kept by reference, with the model API key of item 1. Recommended: (a) now, (c) with slice 3. No answer is needed to go on.
 3. **Commands for the agent behind the wall** (S27). The agent edits files and runs no commands; the service runs the checks. Letting it run commands needs an inner wall first. Recommended: leave it as built until that inner wall is designed. No answer is needed to go on.
@@ -588,7 +588,7 @@ The drill that proves each criterion (`test/integration/drill-key-file.test.ts` 
 - 46: "a key named by a variable of the service's environment is used from there, and a process the service starts behind a wall is given neither the variable nor its value"; the refusals in `test/unit/credentials.test.ts`, "env:<NAME> is that variable of the service's own environment, and only when a reference names it".
 - 47: "a key a program of the owner's prints is used: the service runs "vigivela-key-<name>" for each call and keeps nothing of what it prints" (asked four times, each without an argument and in the service's temporary directory; a failing program whose error text holds the key, a program that prints two words, one that prints nothing); `test/unit/credentials.test.ts`, "command:<name> is what the owner's program vigivela-key-<name> prints, run without arguments in the service's environment".
 - 48: the three commands above; the documents under "What changed in `docs/`".
-- 49: pending, see below.
+- 49: the live run of 2026-12-14, under "The live check of the model API" below; its record is `tasks/2026-12-12-real-executors/live/model-api-1.json`.
 
 The public record that changed: `InitResult` gained `keyFile` (`path`, `created`, `gitignore`, `detail`), additively. Its shape is pinned in `test/integration/init.test.ts` (the keys of the record and of `keyFile`, and each of the four values of `gitignore` in one of the two drills). No migration: the database is unchanged.
 
@@ -616,7 +616,7 @@ Deviation from what the user asked for, with the reason: the user asked for "a f
 
 Pending, each with the reason:
 
-- Criterion 49, the live check of the model API. It spends on the user's key, so it waits for the user to put a key into a key file and to say that it may run. Nothing falls back to another credential until then: no key of another service on this machine and no key found in the environment is used. To run it: `bun run build`, then `bun scripts/live-model-api.ts --project <dir>` (it makes `<dir>` and the key file and stops with exit 2), the owner adds the line `ANTHROPIC_API_KEY=<the key>` to `<dir>/.vigivela/secrets/keys.env` in an editor, then `bun scripts/live-model-api.ts --project <dir> --out tasks/2026-12-12-real-executors/live-model-api.json`.
+- Criterion 49 was pending when this section was written and when the slice was verified; it was run afterwards, see "The live check of the model API".
 - The wall on a Mac: unchanged, see slice 2. It now also has to hide the secrets directories before `file` counts as protected there.
 - A key file of another user is refused: tested by making the service believe it runs as someone else (`process.getuid` replaced in the unit test), not with a file that really belongs to another user, which needs a second account.
 
@@ -655,3 +655,38 @@ The follow-up check. Notes 1 and 2 changed the tree after the verdict (one messa
 The follow-up report first did not arrive. The wait loop of note 10 never ended, since its pattern matched the loop's own command line, and an agent with background work still running hands back one report only. A loop of the same kind, left by a verifier of stage 3, had been running for a day. Both were stopped by process id, and the report was asked for again.
 
 The lessons of this verification are on `kb/wiki/lessons/real-executors.md` ("A message kept a promise for the line and broke it for a part of the line", "The brief forbade a wait by process name, and the checker did it again"). KB lint after them: 0 errors, 0 warnings.
+
+### The live check of the model API (2026-12-14)
+
+The user's word, with the approval to push and merge: "金鑰也按照你的說明放在 ~/vigivela-live-test/.vigivela/secrets/keys.env". The steps the user followed end with "say that it may start, or run the same command again", so this was read as the word to go; that reading is this session's. The user had run the script once before that: the delivered file was already in the scratch project, written four minutes earlier. That run's output was not seen and is not recorded here.
+
+Commands and what they showed:
+
+- `bun run build` → `dist/vigivela` compiled, exit 0.
+- `bun scripts/live-model-api.ts --project <the user's scratch project> --out tasks/2026-12-12-real-executors/live/model-api-1.json` → exit 0, 7 of 7 checks `ok`:
+  - the order closed as succeeded;
+  - `out/changes.diff` is in the project and is the comparison tool's output, byte for byte (82 bytes);
+  - the report lists it as an artifact;
+  - every call was made by `model-api`;
+  - token usage was reported for every request;
+  - the usage names the billing source the owner agreed to;
+  - the key file is still in the project, and no copy of it is among what was delivered.
+
+What the record holds:
+
+- The reference `file:ANTHROPIC_API_KEY`, read by the service from the key file of the scratch project; who pays: `api_key:file:ANTHROPIC_API_KEY` (the provider's own address). `init` found the key file there (`created: false`, `gitignore: not_git`).
+- The wall: bubblewrap, the default. The service called the model outside the wall; the comparison ran behind it, without network.
+- 16 variables of the coding-agent session this was started from were kept out of the service's environment.
+- The model the service asks by default answered every request (`claude-opus-5-5`, SDK 1.20.0).
+- The proposal: one deliverable (`out/changes.diff`), six criteria, each a tool check, approved from the CLI as a person would. All six passed; nothing was left out; one attempt at intake and one at the work.
+- Usage: 7 requests (3 at intake, 4 at the work), all measured: 23,878 input and 1,818 output tokens, 25,696 in all, against a limit of 400,000. Every one is recorded from the source that was agreed to. At the provider's list price that is about 0.13 USD (an estimate; the service records tokens, not money).
+
+That the file is this run's: its modification time moved from the earlier run's to a time inside this run, and the report of this run's own state lists it with its digest.
+
+The key. This session did not open the key file. It looked at its mode (0600), owner and size before and after the run (the same size) and at nothing else. The record, the script's output and the outgoing change hold no key (searched). The temporary state directory of the drill was removed by the script; no service process and no bridge process was left.
+
+Not shown by this run, each drilled against the stand-in only: a refused key, a used-up quota or spend limit at the real service; the `env` and `command` stores and the two stores of an operating system with the real service (the path is the same once the value is read); another address than the provider's own; the provider's fallback for a declined request.
+
+The scratch project stays where the user made it, with the key in its key file. It is the user's to keep or remove.
+
+With this run both real paths of the gate of the plan's phase 3 have completed a small authorized order on this machine: the coding agent (slices 1 and 2) and the model API. In `docs/vigivela-implementation-plan.md` the two sentences that said this live check was pending now say when it was run.
