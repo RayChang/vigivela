@@ -558,7 +558,7 @@ Still the user's to decide, and not settled by the merge: Open items 1 to 5. The
 
 ### Slice 5 (2026-12-13 and 2026-12-14)
 
-Starting commit: `b29b8d4` (`develop`, the merge of slices 1 to 4). Branch `feature/connect-real-executors`. Not pushed and not merged: that needs the user's word again.
+Starting commit: `b29b8d4` (`develop`, the merge of slices 1 to 4). Branch `feature/connect-real-executors`. Not pushed and not merged when this section was written; merged on 2026-12-14 (see "Merge of slice 5").
 
 Commands and what they showed, on the final tree:
 
@@ -690,3 +690,11 @@ Not shown by this run, each drilled against the stand-in only: a refused key, a 
 The scratch project stays where the user made it, with the key in its key file. It is the user's to keep or remove.
 
 With this run both real paths of the gate of the plan's phase 3 have completed a small authorized order on this machine: the coding agent (slices 1 and 2) and the model API. In `docs/vigivela-implementation-plan.md` the two sentences that said this live check was pending now say when it was run.
+
+### Merge of slice 5
+
+On 2026-12-14 the user asked for the push and the merge ("好，請推送並合併到開發主線"), which is also their agreement to the changes in `docs/` and in the Secrets rule of `AGENTS.md` listed under slice 5. Before the push the repository was checked to be public still, with no open pull request, and the whole outgoing change (6 commits against `develop`, `b29b8d4..bcb376e`; 42 files, 2,820 added lines) and the 6 commit messages were searched for private details on plain git output saved to files. The search found the made-up path of `test/unit/wall.test.ts` (which shows that it works) and nothing else but four key-shaped strings of the tests that all read `made-up`; the messages hold only the session trailer every commit of this work carries. No key and no path of this machine is in the change; the record of the live check was searched for both by itself as well.
+
+The push was a fast-forward of `develop` from `b29b8d4` to `bcb376e` (`git push origin feature/connect-real-executors:develop`), and the local `develop` was brought to the same commit. Source and tests were the same as in the last whole run (361 pass) and in the verifier's follow-up check; the one commit after those holds documents and the record of the live check.
+
+Still the user's to decide, and not settled by the merge: Open items 2 to 6. Still to build in stage 4: the Mac round of the new wall, which needs the user's Mac.
