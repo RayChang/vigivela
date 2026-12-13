@@ -1,0 +1,237 @@
+{
+  "drill": "live-model-api",
+  "startedAt": "2026-12-13T23:33:04.694Z",
+  "request": "Compare old.txt with new.txt using the comparison tool, and deliver its output as the file out/changes.diff.",
+  "modelAsked": null,
+  "credential": "file:ANTHROPIC_API_KEY",
+  "keyFile": {
+    "path": ".vigivela/secrets/keys.env",
+    "created": false,
+    "gitignore": "not_git",
+    "detail": null
+  },
+  "billingSource": "api_key:file:ANTHROPIC_API_KEY",
+  "limits": {
+    "maxTokens": 400000,
+    "maxAttempts": 2
+  },
+  "wall": "bwrap",
+  "sessionVariablesRemoved": 16,
+  "proposal": {
+    "goal": "out/changes.diff holds the output of the standard `diff` comparison tool, run on old.txt against new.txt in unified format (`diff -u old.txt new.txt`). It shows that the line \"beta\" was changed to \"beta, changed\" and that \"delta\" was added.",
+    "deliverables": [
+      "out/changes.diff"
+    ],
+    "criteria": [
+      {
+        "id": "A",
+        "expected": "out/changes.diff exists",
+        "check": {
+          "kind": "tool",
+          "tool": "file_exists",
+          "path": "out/changes.diff"
+        }
+      },
+      {
+        "id": "B",
+        "expected": "The diff has the header for the old file",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "out/changes.diff",
+          "text": "--- old.txt"
+        }
+      },
+      {
+        "id": "C",
+        "expected": "The diff has the header for the new file",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "out/changes.diff",
+          "text": "+++ new.txt"
+        }
+      },
+      {
+        "id": "D",
+        "expected": "The diff shows the line \"beta\" as removed",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "out/changes.diff",
+          "text": "-beta\n"
+        }
+      },
+      {
+        "id": "E",
+        "expected": "The diff shows the line \"beta, changed\" as added",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "out/changes.diff",
+          "text": "+beta, changed"
+        }
+      },
+      {
+        "id": "F",
+        "expected": "The diff shows the line \"delta\" as added",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "out/changes.diff",
+          "text": "+delta"
+        }
+      }
+    ],
+    "stopConditions": [
+      "No diff (comparison) tool is available in the environment where the work runs.",
+      "old.txt or new.txt is missing or different from what was seen at intake (old: alpha/beta/gamma; new: alpha/beta, changed/gamma/delta)."
+    ],
+    "budget": {
+      "maxTokens": 400000,
+      "maxAttempts": 2
+    }
+  },
+  "outcome": "succeeded",
+  "artifacts": [
+    {
+      "path": "out/changes.diff",
+      "digest": "sha256:93dbc9eb12f7b8206270b7a28c12374a6a19389999fecf2172a3680525f90a46"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "A",
+      "result": "pass"
+    },
+    {
+      "id": "B",
+      "result": "pass"
+    },
+    {
+      "id": "C",
+      "result": "pass"
+    },
+    {
+      "id": "D",
+      "result": "pass"
+    },
+    {
+      "id": "E",
+      "result": "pass"
+    },
+    {
+      "id": "F",
+      "result": "pass"
+    }
+  ],
+  "leftOut": [],
+  "usage": {
+    "totalTokens": 25696,
+    "knownTokens": 25696,
+    "calls": 7,
+    "unmeasuredCalls": 0,
+    "byPhase": {
+      "intake": {
+        "calls": 3,
+        "measuredCalls": 3,
+        "knownTokens": 8294
+      },
+      "execution": {
+        "calls": 4,
+        "measuredCalls": 4,
+        "knownTokens": 17402
+      },
+      "review": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "retry": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      }
+    },
+    "sources": [
+      "model-api:api_key:file:ANTHROPIC_API_KEY"
+    ]
+  },
+  "attempts": [
+    {
+      "purpose": "intake",
+      "number": 1,
+      "executor": "model-api",
+      "version": "claude-opus-5-5 (sdk 1.20.0)",
+      "outcome": "result"
+    },
+    {
+      "purpose": "execute",
+      "number": 1,
+      "executor": "model-api",
+      "version": "claude-opus-5-5 (sdk 1.20.0)",
+      "outcome": "result"
+    }
+  ],
+  "calls": [
+    {
+      "phase": "intake",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 2222,
+      "output": 66,
+      "total": 2288
+    },
+    {
+      "phase": "intake",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 2309,
+      "output": 203,
+      "total": 2512
+    },
+    {
+      "phase": "intake",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 2596,
+      "output": 898,
+      "total": 3494
+    },
+    {
+      "phase": "execution",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 3884,
+      "output": 146,
+      "total": 4030
+    },
+    {
+      "phase": "execution",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 4114,
+      "output": 102,
+      "total": 4216
+    },
+    {
+      "phase": "execution",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 4297,
+      "output": 98,
+      "total": 4395
+    },
+    {
+      "phase": "execution",
+      "source": "model-api:api_key:file:ANTHROPIC_API_KEY",
+      "input": 4456,
+      "output": 305,
+      "total": 4761
+    }
+  ],
+  "checks": {
+    "the order closed as succeeded": true,
+    "out/changes.diff is in the project and is the comparison tool's output, byte for byte": true,
+    "the report lists out/changes.diff as an artifact": true,
+    "every call was made by model-api": true,
+    "token usage was reported for every request": true,
+    "the usage names the billing source the owner agreed to": true,
+    "the key file is still in the project, and no copy of it is among what was delivered": true
+  },
+  "endedAt": "2026-12-13T23:33:37.422Z"
+}

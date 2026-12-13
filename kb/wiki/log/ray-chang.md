@@ -9,6 +9,15 @@
 - Pages scanned: 33
 - Issues found: 0
 
+## [2026-12-14] capture | Stage 4 slice 5: the live check of the model API
+- decisions/model-api-executor: the live check was run with a key in the owner's key file.
+- Pages created/updated: [[decisions/model-api-executor]]
+
+## [2026-12-14] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 33
+- Issues found: 0
+
 ## [2026-12-14] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 33

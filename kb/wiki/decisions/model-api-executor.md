@@ -6,7 +6,7 @@ tags: [decisions, executors, billing, containment, secrets]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # The model API as a project's executor
@@ -45,7 +45,7 @@ A call that a restart finds cut short is recorded as one call of unknown size. T
 
 ## Not decided here
 
-Where the key is kept was decided afterwards: [[decisions/key-stores]]. The live check of the route spends on the owner's key and waits for the owner's word.
+Where the key is kept was decided afterwards: [[decisions/key-stores]]. The live check of the route spends on the owner's key. It was run on 2026-12-14 with a key the owner had put into a key file: one small order to a closed order, 7 requests, all measured (`tasks/2026-12-12-real-executors/todo.md`, "The live check of the model API").
 
 ## See also
 
