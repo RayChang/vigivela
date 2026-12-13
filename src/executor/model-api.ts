@@ -155,7 +155,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
     }
     let key: string;
     try {
-      key = await this.readCredential(this.settings.credential);
+      key = await this.readCredential(this.settings.credential, request.projectRoot);
     } catch (error) {
       if (error instanceof CredentialError) return unavailable('login', error.message);
       throw error;

@@ -130,7 +130,8 @@ test('scenario A: in a directory without Git, an order is worked through the mod
   assert.deepEqual((work?.body.tools as { name: string }[]).map((t) => t.name), ['list_files', 'read_file', 'write_file', 'compare_files']);
   // What the model was told of the project and of the order.
   assert.match(intake?.brief ?? '', /Compare old\.txt with new\.txt/);
-  assert.deepEqual(told(d.model.requests[1] as Seen), [{ content: 'new.txt\nold.txt', isError: false }]);
+  // What init made is the project's too: its configuration directory, without the secrets in it.
+  assert.deepEqual(told(d.model.requests[1] as Seen), [{ content: '.vigivela/\nnew.txt\nold.txt', isError: false }]);
   assert.deepEqual(told(d.model.requests[2] as Seen), [{ content: OLD, isError: false }]);
   assert.match(work?.brief ?? '', /out\/changes\.diff: The difference, as the comparison tool gives it\./);
   assert.match(work?.brief ?? '', /\[B\] it shows the added line \(the service checks that out\/changes\.diff contains "\+delta"\)/);
@@ -255,7 +256,10 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
     ['model-api', 'login_required'],
   ]);
   const listed = before.connections[1];
-  assert.match(listed?.detail ?? '', /vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: secret-service\./);
+  assert.match(
+    listed?.detail ?? '',
+    /vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: file, env, command, secret-service(, keychain)?\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/,
+  );
   assert.deepEqual([listed?.program, listed?.billingSource], [null, null]);
   assert.match(listed?.version ?? '', /^sdk \d+\.\d+\.\d+$/);
 
@@ -268,7 +272,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
     assert.equal((await config(d)).executor, null, 'nothing was chosen');
     return record;
   };
-  await failed(['--billing', d.billing], null, 2, 'invalid_request', /Say where the key of the model API is kept: --credential <store>:<name>\. The stores the service can read: secret-service, keychain\./);
+  await failed(['--billing', d.billing], null, 2, 'invalid_request', /Say where the key of the model API is kept: --credential <store>:<name>\. The stores the service can read: file, env, command, secret-service, keychain\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/);
   // Who pays must be said, and must be the key at the reference, sent where the service sends it.
   const silent = await runCli(d.sb, d.project, ['config', 'executor', 'model-api', '--credential', CREDENTIAL, '--json']);
   assert.equal(silent.code, 2, silent.stdout);
@@ -582,7 +586,7 @@ test('a directory of the service that lies inside the project is neither listed 
   const afterLook = [d.model.requests.filter((seen) => seen.purpose === 'intake')[1], d.model.requests.filter((seen) => seen.purpose === 'execute')[1]];
   for (const seen of afterLook) {
     assert.deepEqual(told(seen as Seen), [
-      { content: 'docs/', isError: false },
+      { content: '.vigivela/\ndocs/', isError: false },
       { content: 'service-state/vigivela.db lies in a directory of the service, which an executor does not read.', isError: true },
       { content: 'service-state lies in a directory of the service, which an executor does not read.', isError: true },
       { content: 'The guide.\n', isError: false },

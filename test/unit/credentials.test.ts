@@ -2,7 +2,8 @@
 // that store's own program when it is needed.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CREDENTIAL_STORES, CredentialError, credentialReader, parseCredentialReference, storesFound } from '../../src/executor/credentials.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -12,12 +13,12 @@ afterEach(cleanup);
 const VALUE = 'made-up-not-a-key';
 
 // A directory with stand-ins for the stores' programs. Each records its
-// arguments and its variables, and answers as its script says.
+// arguments, its variables and where it was run, and answers as its script says.
 async function stores(programs: Record<string, string>): Promise<{ dir: string; env: NodeJS.ProcessEnv; seen: (program: string) => string }> {
   const dir = await makeTempDir('vgv-cred-');
   mkdirSync(join(dir, 'bin'));
   for (const [name, body] of Object.entries(programs)) {
-    writeFileSync(join(dir, 'bin', name), `#!/bin/sh\n{ printf '%s\\n' "$*"; env; } >> "${dir}/${name}.seen"\n${body}\n`);
+    writeFileSync(join(dir, 'bin', name), `#!/bin/sh\n{ printf '%s\\n' "$*"; env; echo "RUN_IN=$(pwd -P)"; } >> "${dir}/${name}.seen"\n${body}\n`);
     chmodSync(join(dir, 'bin', name), 0o755);
   }
   return {
@@ -26,6 +27,13 @@ async function stores(programs: Record<string, string>): Promise<{ dir: string; 
     seen: (program) => (existsSync(join(dir, `${program}.seen`)) ? readFileSync(join(dir, `${program}.seen`), 'utf8') : ''),
   };
 }
+
+// The reader as the stores that are not a file of the project see it: the
+// project named is one that does not exist.
+const readerOf = (env: NodeJS.ProcessEnv, root = '/nonexistent/project'): ((reference: string) => Promise<string>) => {
+  const read = credentialReader(env);
+  return (reference) => read(reference, root);
+};
 
 const rejects = async (run: Promise<unknown>, message: RegExp): Promise<CredentialError> => {
   try {
@@ -40,15 +48,20 @@ const rejects = async (run: Promise<unknown>, message: RegExp): Promise<Credenti
 };
 
 test('a reference is <store>:<name>, with a store the service can read and a plain name', () => {
-  assert.deepEqual(CREDENTIAL_STORES, ['secret-service', 'keychain']);
+  assert.deepEqual(CREDENTIAL_STORES, ['file', 'env', 'command', 'secret-service', 'keychain']);
   assert.deepEqual(parseCredentialReference('secret-service:anthropic'), { store: 'secret-service', name: 'anthropic' });
   assert.deepEqual(parseCredentialReference('keychain:team.key_2-b'), { store: 'keychain', name: 'team.key_2-b' });
   const refused = (reference: string, message: RegExp): void => {
     assert.throws(() => parseCredentialReference(reference), (error: unknown) => error instanceof CredentialError && message.test(error.message), reference);
   };
-  refused('anthropic', /is not a credential reference\. Give <store>:<name>, with one of these stores: secret-service, keychain\./);
-  refused('vault:anthropic', /names the store "vault", which the service cannot read\. The stores it can read: secret-service, keychain\./);
-  refused('env:ANTHROPIC_API_KEY', /names the store "env", which the service cannot read/);
+  refused('anthropic', /is not a credential reference\. Give <store>:<name>, with one of these stores: file, env, command, secret-service, keychain\./);
+  refused('vault:anthropic', /names the store "vault", which the service cannot read\. The stores it can read: file, env, command, secret-service, keychain\./);
+  // The three stores that need nothing installed.
+  assert.deepEqual(parseCredentialReference('file:ANTHROPIC_API_KEY'), { store: 'file', name: 'ANTHROPIC_API_KEY' });
+  assert.deepEqual(parseCredentialReference('env:ANTHROPIC_API_KEY'), { store: 'env', name: 'ANTHROPIC_API_KEY' });
+  assert.deepEqual(parseCredentialReference('command:team-key'), { store: 'command', name: 'team-key' });
+  // A variable has a variable's name.
+  for (const name of ['9KEY', 'MY-KEY', 'my.key']) refused(`env:${name}`, /cannot be used: a variable of the environment is named with letters, digits and "_", and does not start with a digit\.$/);
   // A name is one word: it becomes an argument of the store's program.
   for (const name of ['', '-w', 'a b', 'a;b', '$(id)', 'a/b', '../x', 'x'.repeat(65), 'a\nb']) refused(`secret-service:${name}`, /is not a credential reference/);
   refused('constructor:x', /names the store "constructor", which the service cannot read/);
@@ -56,8 +69,8 @@ test('a reference is <store>:<name>, with a store the service can read and a pla
 
 test('the value is what the store\'s program prints for the entry filed under vigivela, asked in the service\'s environment', async () => {
   const s = await stores({ 'secret-tool': `printf '%s\\n' '${VALUE}'`, security: `printf '%s' 'other-made-up-value'` });
-  const read = credentialReader(s.env);
-  assert.deepEqual(storesFound(s.env), ['secret-service', 'keychain']);
+  const read = readerOf(s.env);
+  assert.deepEqual(storesFound(s.env), ['file', 'env', 'command', 'secret-service', 'keychain']);
   assert.equal(await read('secret-service:team'), VALUE);
   assert.match(s.seen('secret-tool'), /^lookup service vigivela account team\n/);
   assert.match(s.seen('secret-tool'), /^MARKER=from-the-service$/m, 'a store is reached through the session the service runs in');
@@ -70,14 +83,14 @@ test('the value is what the store\'s program prints for the entry filed under vi
 
 test('a reference that cannot be read is refused with the reference, the store and how to fill it, never with what the program printed', async () => {
   const s = await stores({ 'secret-tool': `printf '%s\\n' '${VALUE}' >&2; printf '%s\\n' '${VALUE}'; exit 1` });
-  const read = credentialReader(s.env);
+  const read = readerOf(s.env);
   const missing = await rejects(
     read('secret-service:team'),
     /^The key at secret-service:team cannot be read: the Secret Service of this desktop session gave no entry for it\. To put it there: secret-tool store --label "Vigivela team" service vigivela account team$/,
   );
   assert.equal(missing.message.includes(s.dir), false);
   // The other store's program is not on this machine.
-  assert.deepEqual(storesFound(s.env), ['secret-service']);
+  assert.deepEqual(storesFound(s.env), ['file', 'env', 'command', 'secret-service']);
   await rejects(read('keychain:team'), /^The key at keychain:team cannot be read: the macOS Keychain is not on this machine \(the program "security" is not on the PATH of the service\)\.$/);
   await rejects(read('vault:team'), /names the store "vault"/);
   await rejects(read('nonsense'), /is not a credential reference/);
@@ -93,11 +106,57 @@ test('what a store holds is a key only if it is one line of printable characters
   ];
   for (const [body, message] of cases) {
     const s = await stores({ 'secret-tool': body });
-    await rejects(credentialReader(s.env)('secret-service:team'), message);
+    await rejects(readerOf(s.env)('secret-service:team'), message);
   }
   // One line break at the end is the program's, not the key's.
   for (const body of [`printf '%s' '${VALUE}'`, `printf '%s\\n' '${VALUE}'`, `printf '%s\\r\\n' '${VALUE}'`]) {
     const s = await stores({ 'secret-tool': body });
-    assert.equal(await credentialReader(s.env)('secret-service:team'), VALUE);
+    assert.equal(await readerOf(s.env)('secret-service:team'), VALUE);
   }
+});
+
+test('env:<NAME> is that variable of the service\'s own environment, and only when a reference names it', async () => {
+  const env = { PATH: '/usr/bin:/bin', TEAM_KEY: VALUE, EMPTY: '', SPACED: `${VALUE} with a space`, ANTHROPIC_API_KEY: 'made-up-other-key' };
+  const read = readerOf(env);
+  assert.equal(await read('env:TEAM_KEY'), VALUE);
+  await rejects(
+    read('env:MISSING'),
+    /^The key at env:MISSING cannot be read: the environment of the service has no variable MISSING\. The service keeps the environment it was started with: stop it \(vigivela service stop\) and start it where the variable is set\.$/,
+  );
+  await rejects(read('env:EMPTY'), /has no variable EMPTY/);
+  await rejects(read('env:SPACED'), /^The key at env:SPACED cannot be used: the variable SPACED is not one line of printable characters\.$/);
+  // A reference to another store reads nothing of the environment.
+  await rejects(read('command:team'), /cannot be read/);
+});
+
+test('command:<name> is what the owner\'s program vigivela-key-<name> prints, run without arguments in the service\'s environment', async () => {
+  const s = await stores({ 'vigivela-key-team': `printf '%s\\n' '${VALUE}'`, 'vigivela-key-broken': `printf '%s\\n' '${VALUE}'; exit 3`, 'vigivela-key-chatty': `printf 'The key is %s\\n' '${VALUE}'` });
+  const read = readerOf(s.env);
+  assert.equal(await read('command:team'), VALUE);
+  assert.match(s.seen('vigivela-key-team'), /^\n/, 'the program gets no argument');
+  assert.match(s.seen('vigivela-key-team'), /^MARKER=from-the-service$/m);
+  // Not where the service was started, which may be a project: in the temporary directory.
+  const ranIn = /^RUN_IN=(.*)$/m.exec(s.seen('vigivela-key-team'))?.[1];
+  assert.equal(ranIn, realpathSync(tmpdir()));
+  assert.notEqual(realpathSync(process.cwd()), realpathSync(tmpdir()), 'the test itself does not run there');
+  await rejects(
+    read('command:absent'),
+    /^The key at command:absent cannot be read: it is what a program of yours named "vigivela-key-absent" prints, and there is none \(the program "vigivela-key-absent" is not on the PATH of the service\)\.$/,
+  );
+  await rejects(
+    read('command:broken'),
+    /^The key at command:broken cannot be read: the program "vigivela-key-broken" gave no entry for it\. The program "vigivela-key-broken" prints the key and nothing else, and ends without an error\.$/,
+  );
+  await rejects(read('command:chatty'), /^The key at command:chatty cannot be used: what the program "vigivela-key-chatty" holds for it is not one line of printable characters\.$/);
+});
+
+test('file:<NAME> is the line NAME=value of the key file of the project the reference is read for', async () => {
+  const s = await stores({});
+  const project = join(s.dir, 'project');
+  mkdirSync(join(project, '.vigivela', 'secrets'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(project, '.vigivela', 'secrets', 'keys.env'), `# the team's\nTEAM_KEY=${VALUE}\n`, { mode: 0o600 });
+  assert.equal(await readerOf(s.env, project)('file:TEAM_KEY'), VALUE);
+  await rejects(readerOf(s.env, project)('file:OTHER'), /^The key at file:OTHER cannot be read: \.vigivela\/secrets\/keys\.env has no line for OTHER\. Add one: OTHER=<the key>\.$/);
+  // Another project has its own file, or none.
+  await rejects(readerOf(s.env, join(s.dir, 'elsewhere'))('file:TEAM_KEY'), /^The key at file:TEAM_KEY cannot be read: \.vigivela\/secrets\/keys\.env does not exist in the project\. Run "vigivela init" there to make it\.$/);
 });

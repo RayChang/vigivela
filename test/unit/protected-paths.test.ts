@@ -143,6 +143,24 @@ test('a protected file may be written only as a listed deliverable; where a stan
   assert.equal(writeRefusal(['src/a.ts'], undefined, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }), null);
 });
 
+test('nothing in the secrets directory is written, whatever the work order lists', () => {
+  const told = /^\.vigivela\/secrets\/keys\.env lies in the project's secrets directory \(\.vigivela\/secrets\), which no executor writes and no work order can list\.$/;
+  // Listed by itself, by the directory, by the configuration directory, by the project as a whole.
+  for (const listed of ['.vigivela/secrets/keys.env', '.vigivela/secrets', '.vigivela', 'docs/a.md']) {
+    assert.match(writeRefusal(['.vigivela/secrets/keys.env'], set, { criteria: [fileCriterion], deliverables: deliver(listed) }) ?? '', told, listed);
+    assert.match(writeRefusal(['.vigivela/secrets/keys.env'], undefined, { criteria: [], deliverables: deliver(listed) }) ?? '', told, listed);
+  }
+  // The directory itself, a file beside the key file, one below it; by the path asked for or the path the write lands on; in any case of letters.
+  for (const path of ['.vigivela/secrets', '.vigivela/secrets/keys.env~', '.vigivela/secrets/deep/a.txt', '.VIGIVELA/Secrets/keys.env']) {
+    assert.match(writeRefusal([path], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }) ?? '', /which no executor writes and no work order can list\.$/, path);
+  }
+  assert.match(writeRefusal(['alias/keys.env', '.vigivela/secrets/keys.env'], set, { criteria: [fileCriterion], deliverables: deliver('alias') }) ?? '', told);
+  // The rest of the configuration is as it was: written when the approved work order lists it.
+  assert.equal(writeRefusal(['.vigivela/policy.json'], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }), null);
+  assert.match(writeRefusal(['.vigivela/policy.json'], set, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }) ?? '', /is protected: it is part of the vigivela configuration/);
+  assert.equal(writeRefusal(['.vigivela/secretsx/a.txt'], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }), null, 'a name that only begins like it is another directory');
+});
+
 test('a draft warns when its deliverables touch what a check rests on, or when the checks file is not the accepted one', () => {
   const same: ChecksFile = { status: 'ok', digest: set.digest, checks: set.checks };
   const warn = (paths: string[], file: ChecksFile = same): string[] => checkWarnings({ criteria: [fileCriterion], deliverables: deliver(...paths) }, set, file);

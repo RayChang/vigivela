@@ -3,11 +3,13 @@
 // A coding agent reads a copy of the project. A model that is called by the
 // service reads through the service instead, and gets what such a copy would
 // hold: files inside the project, not version control metadata, not a
-// directory of the service, and never through a link that leaves the project.
+// directory of the service, not a project's secrets directory, and never
+// through a link that leaves the project.
 // A file is text and has a size the service is willing to send on.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
+import { isSecretsDir } from '../project/secrets.ts';
 import { realPath, within } from './wall.ts';
 import { NOT_COPIED } from './workcopy.ts';
 
@@ -48,7 +50,10 @@ function locate(root: string, path: string, hidden: readonly string[]): string {
   if (!within(real, realRoot)) throw new ViewRefusal(`${rel} leads outside the project, so it is not read.`);
   const first = relative(realRoot, real).split(sep)[0] ?? '';
   if (NOT_COPIED.has(first)) throw new ViewRefusal(`${rel} is version control metadata, which an executor does not read.`);
-  if (hidden.some((dir) => within(real, realPath(dir)))) throw new ViewRefusal(`${rel} lies in a directory of the service, which an executor does not read.`);
+  const kept = hidden.find((dir) => within(real, realPath(dir)));
+  if (kept !== undefined) {
+    throw new ViewRefusal(isSecretsDir(kept) ? `${rel} lies in a project's secrets directory, which no executor reads.` : `${rel} lies in a directory of the service, which an executor does not read.`);
+  }
   return real;
 }
 

@@ -61,8 +61,23 @@ export interface ProjectRecord extends SourceSet {
   updatedAt: string;
 }
 
+// What `vigivela init` did about the project's key file (.vigivela/secrets/keys.env).
+export interface KeyFileSetup {
+  // The key file, relative to the project root.
+  path: string;
+  // This init made the file. An existing one is never touched.
+  created: boolean;
+  // What was done about git: the directory's line was added to .gitignore, a
+  // line already leaves it out, the project is not under git, or .gitignore
+  // was left as it is because it could not be changed safely.
+  gitignore: 'added' | 'present' | 'not_git' | 'left';
+  // Why something was left undone, for a person; null when nothing was.
+  detail: string | null;
+}
+
 export interface InitResult extends ProjectRecord {
   created: boolean;
+  keyFile: KeyFileSetup;
 }
 
 export interface InitPreview {

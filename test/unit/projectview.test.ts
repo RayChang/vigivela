@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listProjectDir, readProjectFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, ViewRefusal } from '../../src/engine/projectview.ts';
+import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -121,4 +122,29 @@ test('a directory is listed by name and kind, in order, up to a cap', async () =
   assert.equal(many.entries.length, VIEW_MAX_ENTRIES);
   assert.equal(many.more, 3);
   assert.equal(many.entries[0]?.name, 'f0000');
+});
+
+test('a secrets directory is neither read nor listed, by its own path or through a link, in this project or one inside it', async () => {
+  const { root } = await project();
+  const nested = join(root, 'src/deep');
+  for (const dir of [root, nested]) {
+    mkdirSync(secretsDirOf(dir), { recursive: true });
+    writeFileSync(join(secretsDirOf(dir), 'keys.env'), 'TEAM=sk-made-up-key-0123\n');
+    writeFileSync(join(secretsDirOf(dir), 'keys.env~'), 'TEAM=sk-made-up-key-0123\n');
+  }
+  writeFileSync(join(root, '.vigivela/policy.json'), '{}\n');
+  symlinkSync('.vigivela/secrets/keys.env', join(root, 'handy-link'));
+  symlinkSync('.vigivela/secrets', join(root, 'handy-dir'));
+  const hidden = [join(root, '.vigivela-state'), secretsDirOf(root), secretsDirOf(nested)];
+  const kept = /lies in a project's secrets directory, which no executor reads\.$/;
+  for (const path of ['.vigivela/secrets/keys.env', '.vigivela/secrets/keys.env~', 'handy-link', 'handy-dir/keys.env', 'src/deep/.vigivela/secrets/keys.env', 'up/project/.vigivela/secrets/keys.env']) {
+    refusal(() => readProjectFile(root, path, hidden), kept);
+  }
+  for (const path of ['.vigivela/secrets', '.vigivela/secrets/', 'handy-dir', 'src/deep/.vigivela/secrets']) refusal(() => listProjectDir(root, path, hidden), kept);
+  // The rest of the project's configuration is the project's: only the secrets are left out of it.
+  assert.deepEqual(listProjectDir(root, '.vigivela', hidden).entries.map((e) => e.name), ['policy.json']);
+  assert.deepEqual(listProjectDir(root, 'src/deep/.vigivela', hidden).entries, []);
+  assert.equal(readProjectFile(root, '.vigivela/policy.json', hidden), '{}\n');
+  // A directory of the service keeps its own words.
+  refusal(() => readProjectFile(root, '.vigivela-state/vigivela.db', hidden), /lies in a directory of the service, which an executor does not read\.$/);
 });

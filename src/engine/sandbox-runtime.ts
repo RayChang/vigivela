@@ -29,7 +29,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { findProgram, isExecutableFile, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
+import { findProgram, isExecutableFile, keptFrom, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
 export interface SandboxRuntimeConfigForWall {
   home: string;
@@ -126,7 +126,7 @@ function programAt(name: string, options: Options, view: WallView, needed: reado
   const shown = [...options.shown, source, ...needed];
   const ofService = (file: string): boolean => {
     const real = realPath(file);
-    return options.hidden.some((dir) => {
+    return keptFrom(options, view).some((dir) => {
       const hidden = realPath(dir);
       return within(real, hidden) && !(within(source, hidden) && within(real, source));
     });
@@ -165,10 +165,10 @@ export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 
   // by an empty one. What must be seen inside it is put back afterwards.
   const source = realPath(view.source);
   const masks: string[] = [];
-  for (const dir of options.hidden) {
+  for (const dir of keptFrom(options, view)) {
     if (!existsSync(dir)) continue;
     const hidden = realPath(dir);
-    if (shown.some((s) => within(hidden, s))) masks.push(hidden);
+    if (shown.some((s) => within(hidden, s)) && !masks.includes(hidden)) masks.push(hidden);
   }
   for (const mask of masks) extra.push('--tmpfs', mask);
   for (const file of [options.helper, options.javaAgent]) if (masks.some((mask) => within(file, mask))) extra.push('--ro-bind', file, file);

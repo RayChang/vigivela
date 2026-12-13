@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFile, chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, test } from 'bun:test';
 import type { ErrorRecord, InitPreview, InitResult } from '../../src/core/contracts.ts';
@@ -180,4 +180,120 @@ test('init <path> registers exactly that directory, and the nearest root wins', 
     await runCli(sb, join(project, 'packages'), ['init', '--preview', '--json'])
   ).json<InitPreview>();
   assert.equal(fromPackages.projectId, outer.projectId);
+});
+
+const modeOf = (path: string): number => lstatSync(path).mode & 0o777;
+const KEY_FILE = '.vigivela/secrets/keys.env';
+
+test('init makes the place for the project\'s keys: a closed directory and a key file without a key; a preview makes nothing, and a second init leaves what is there', async () => {
+  const sb = await makeSandbox();
+  const project = await makeProject(sb, 'project');
+  await startService(sb);
+
+  const preview = await runCli(sb, project, ['init', '--preview', '--json']);
+  assert.equal(preview.code, 0, preview.stderr);
+  assert.deepEqual(readdirSync(project), [], 'a preview writes nothing into the project');
+
+  const first = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.equal(first.code, 0, first.stderr);
+  // Not under git: no .gitignore is made.
+  assert.deepEqual(first.json<InitResult>().keyFile, { path: KEY_FILE, created: true, gitignore: 'not_git', detail: null });
+  // The shape of the record: the project's record, whether this init registered it, and what was done about the key file.
+  assert.deepEqual(Object.keys(first.json<InitResult>()).sort(), [
+    'allowedCapabilities',
+    'budget',
+    'contextSources',
+    'created',
+    'createdAt',
+    'executor',
+    'keyFile',
+    'projectId',
+    'root',
+    'schemaVersion',
+    'skills',
+    'updatedAt',
+  ]);
+  assert.deepEqual(Object.keys(first.json<InitResult>().keyFile).sort(), ['created', 'detail', 'gitignore', 'path']);
+  assert.equal(first.json<InitResult>().schemaVersion, 1);
+  assert.deepEqual(readdirSync(project), ['.vigivela']);
+  assert.deepEqual(readdirSync(join(project, '.vigivela')), ['secrets']);
+  assert.deepEqual(readdirSync(join(project, '.vigivela/secrets')), ['keys.env']);
+  assert.equal(modeOf(join(project, '.vigivela/secrets')), 0o700);
+  assert.equal(modeOf(join(project, KEY_FILE)), 0o600);
+  const template = readFileSync(join(project, KEY_FILE), 'utf8');
+  assert.deepEqual(template.split('\n').filter((line) => line !== '' && !line.startsWith('#')), [], 'every line is a comment: the file holds no key');
+  assert.match(template, /--credential file:ANTHROPIC_API_KEY/);
+
+  // The owner puts a key there. A second init, and a preview, leave the file as it is.
+  await appendFile(join(project, KEY_FILE), 'TEAM=sk-made-up-key-0123\n');
+  const before = readFileSync(join(project, KEY_FILE), 'utf8');
+  const again = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(again.json<InitResult>().created, false);
+  assert.deepEqual(again.json<InitResult>().keyFile, { path: KEY_FILE, created: false, gitignore: 'not_git', detail: null });
+  assert.equal((await runCli(sb, project, ['init', '--preview', '--json'])).code, 0);
+  assert.equal(readFileSync(join(project, KEY_FILE), 'utf8'), before);
+  assert.equal(modeOf(join(project, KEY_FILE)), 0o600);
+  // Nothing of the file is in what init prints or in what the service keeps.
+  assert.equal((first.stdout + again.stdout).includes('sk-made-up-key-0123'), false);
+
+  // In words.
+  const other = await makeProject(sb, 'other');
+  const words = await runCli(sb, other, ['init', '--accept-discovered']);
+  assert.equal(words.code, 0, words.stderr);
+  assert.match(words.stdout, /^ {2}key file: \.vigivela\/secrets\/keys\.env \(made now; it holds no key yet\)$/m);
+  assert.doesNotMatch(words.stdout, /gitignore/);
+  assert.match((await runCli(sb, other, ['init', '--accept-discovered'])).stdout, /^ {2}key file: \.vigivela\/secrets\/keys\.env \(left as it is\)$/m);
+});
+
+test('in a git project init adds the secrets directory to .gitignore once; the key file is never a context source', async () => {
+  const sb = await makeSandbox();
+  const project = await makeProject(sb, 'project');
+  // A work tree, as far as init looks: the directory holds .git.
+  await mkdir(join(project, '.git'));
+  await writeFile(join(project, '.gitignore'), 'node_modules/\ndist');
+  await writeFile(join(project, 'AGENTS.md'), '# Rules\n');
+  await startService(sb);
+
+  const first = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.equal(first.code, 0, first.stderr);
+  assert.deepEqual(first.json<InitResult>().keyFile, { path: KEY_FILE, created: true, gitignore: 'added', detail: null });
+  const ignored = readFileSync(join(project, '.gitignore'), 'utf8');
+  assert.equal(ignored, 'node_modules/\ndist\n# The keys Vigivela uses for this project stay on this machine.\n/.vigivela/secrets/\n');
+  const again = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.deepEqual(again.json<InitResult>().keyFile, { path: KEY_FILE, created: false, gitignore: 'present', detail: null });
+  assert.equal(readFileSync(join(project, '.gitignore'), 'utf8'), ignored, 'the line is added once');
+  const words = (await runCli(sb, project, ['init', '--accept-discovered'])).stdout;
+  assert.match(words, /^ {2}key file: \.vigivela\/secrets\/keys\.env \(left as it is\)$/m);
+  assert.match(words, /^ {2}\.gitignore: already keeps the key file out of git$/m);
+  // A project in a directory of a repository, with a .gitignore that cannot be changed safely: said, and left.
+  const inner = join(project, 'packages/inner');
+  await mkdir(inner, { recursive: true });
+  const fresh = (await runCli(sb, inner, ['init', inner, '--accept-discovered'])).stdout;
+  assert.match(fresh, /^ {2}key file: \.vigivela\/secrets\/keys\.env \(made now; it holds no key yet\)$/m);
+  assert.match(fresh, /^ {2}\.gitignore: a line was added that keeps the key file out of git$/m);
+  assert.equal(readFileSync(join(inner, '.gitignore'), 'utf8'), '# The keys Vigivela uses for this project stay on this machine.\n/.vigivela/secrets/\n');
+  const linked = join(project, 'packages/linked');
+  await mkdir(linked, { recursive: true });
+  await symlink('../inner/.gitignore', join(linked, '.gitignore'));
+  const left = await runCli(sb, linked, ['init', linked, '--accept-discovered', '--json']);
+  assert.deepEqual(left.json<InitResult>().keyFile, {
+    path: KEY_FILE,
+    created: true,
+    gitignore: 'left',
+    detail: '.gitignore is not a plain file, so it was left as it is. Add this line to it: /.vigivela/secrets/',
+  });
+  assert.match((await runCli(sb, linked, ['init', linked, '--accept-discovered'])).stdout, /^ {2}\.gitignore is not a plain file, so it was left as it is\. Add this line to it: \/\.vigivela\/secrets\/$/m);
+
+  // The key file cannot be made a context source, by its path or through a link, and is not among what is saved.
+  await appendFile(join(project, KEY_FILE), 'TEAM=sk-made-up-key-0123\n');
+  await symlink(KEY_FILE, join(project, 'NOTES.md'));
+  for (const path of [KEY_FILE, 'NOTES.md']) {
+    const refused = await runCli(sb, project, ['init', '--accept-discovered', '--add', path, '--json']);
+    assert.equal(refused.code, EXIT.usage, `${path} -> ${refused.stdout}`);
+    assert.match(refused.json<ErrorRecord>().error.message, /lies in the project's secrets directory, which no executor is given/);
+    assert.equal(refused.stdout.includes('sk-made-up-key-0123'), false);
+  }
+  const saved = (await runCli(sb, project, ['init', '--preview', '--json'])).json<InitPreview>();
+  assert.deepEqual(saved.saved?.contextSources.map((source) => source.path), ['AGENTS.md']);
 });
