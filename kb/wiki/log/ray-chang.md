@@ -4,6 +4,31 @@
 
 ---
 
+## [2026-12-14] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 33
+- Issues found: 0
+
+## [2026-12-14] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 33
+- Issues found: 0
+
+## [2026-12-14] capture | Stage 4 slice 5: the verification
+- lessons/real-executors: two entries (a message that kept a promise for the line and broke it for a part of the line; a checker that waited by process name although its brief forbade it).
+- Pages created/updated: [[lessons/real-executors]]
+
+## [2026-12-14] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 33
+- Issues found: 0
+
+## [2026-12-13] capture | Stage 4 slice 5: where a key is kept
+- decisions/key-stores: new page (no store required over another; a key file made for Vigivela; its directory kept from every executor; limits).
+- decisions/model-api-executor: the key is read from where its owner keeps it; the open question is answered.
+- lessons/real-executors: four entries (a vendor's tool as the product's default; a guard an approved work order lifts; a kept directory compared by name; two guards for one thing).
+- Pages created/updated: [[decisions/key-stores]], [[decisions/model-api-executor]], [[lessons/real-executors]]
+
 ## [2026-12-13] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 32

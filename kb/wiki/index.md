@@ -34,6 +34,7 @@
 - [[decisions/sandbox-runtime-wall|The wall with a way out (sandbox runtime)]] — A second wall engine, chosen with `VIGIVELA_WALL=srt`: it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands.
 - [[decisions/claude-code-executor|Claude Code as a project's executor]] — Chosen per project with an agreed billing source, started once per call with its own customizations off, and never behind a wall that cannot give it its hosts.
 - [[decisions/model-api-executor|The model API as a project's executor]] — The service calls the model outside the wall and carries out what it asks for through its own checks; the key is a reference read at each call, who pays includes the address called, and an authorization does not carry over to another executor.
+- [[decisions/key-stores|Where a key is kept]] — A key stays where its owner keeps it and the service holds a reference: no store is required over another, and the directory of the project's key file is kept from every executor.
 
 ## lessons
 
