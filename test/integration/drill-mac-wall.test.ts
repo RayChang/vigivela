@@ -12,14 +12,14 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { hostname, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { cleanup, makeTempDir, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, script, setup, submit, until, type Drill } from '../helpers/orders.ts';
 import { config, proposalAnswer, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
-import { MAC, macProcessesWith, wallEnv } from '../helpers/wall.ts';
+import { COUNT_PROCESSES, MAC, macProcessesWith, wallEnv } from '../helpers/wall.ts';
 
 const markers: string[] = [];
 let counter = 0;
@@ -251,6 +251,43 @@ test.skipIf(!MAC)("on a Mac a process's scratch space is its own: what it writes
   assert.notEqual(two.tmpdir, one.tmpdir, 'the next process has a scratch space of its own');
   assert.deepEqual([two['earlier tmp'], two['earlier home']], ['No such file or directory', 'No such file or directory']);
   assert.deepEqual(readdirSync(scratch), []);
+});
+
+// --- What names the machine -----------------------------------------------------------
+
+test.skipIf(!MAC)('on a Mac a walled process learns nothing that names the machine: no host name, address, route, hardware identity or process list, no shared memory, and no file of the home through the data volume', async () => {
+  // A file of the user's home, and the path that names it through the data volume.
+  const d0 = await setup(script([]), {}, 'probe');
+  const planted = join(d0.sb.env.HOME ?? '', 'planted.txt');
+  const token = `planted-${randomBytes(8).toString('hex')}`;
+  writeFileSync(planted, `${token}\n`);
+  const throughData = `/System/Volumes/Data${realpathSync(planted)}`;
+  assert.equal(readFileSync(throughData, 'utf8').trim(), token, 'outside the wall the data volume names the file');
+  const shm = `const { dlopen } = require('bun:ffi'); const c = dlopen('/usr/lib/libSystem.B.dylib', { shm_open: { args: ['cstring', 'i32', 'i32'], returns: 'i32' }, shm_unlink: { args: ['cstring'], returns: 'i32' } }); const name = Buffer.from('/vgv-drill-${process.pid}\\0'); const fd = c.symbols.shm_open(name, 0x200 | 2, 0o600); if (fd >= 0) c.symbols.shm_unlink(name); console.log(fd >= 0 ? 'opened' : 'refused');`;
+  const look = `mkdir -p out
+{
+  echo "hostname: $(hostname 2>/dev/null)"
+  echo "uname: $(uname -n 2>/dev/null)"
+  echo "addresses: $(ifconfig 2>/dev/null | grep -c 'inet ')"
+  echo "routes: $(netstat -rn 2>/dev/null | grep -c -E '^(default|[0-9])')"
+  echo "hardware: $(ioreg -l 2>/dev/null | grep -c -E 'IOPlatformSerialNumber|IOPlatformUUID')"
+  echo "processes: ${COUNT_PROCESSES}"
+  echo "data volume: $(cat ${throughData} 2>&1 | sed 's/^.*: //')"
+  echo "shared memory: $(${process.execPath} -e "${shm.replaceAll('"', '\\"')}" 2>&1 | tail -1)"
+  echo "system: $(uname -s)"
+} > out/seen.txt 2>&1
+`;
+  const d = await setup(workCopy([order('machine', 'out', ['sh', 'tools/look.sh'])]), { 'tools/look.sh': look }, 'project', wallEnv('srt', [dirname(process.execPath)]));
+  await worked(d, 'Look at the machine');
+  const saw = seen(d, 'out/seen.txt');
+  assert.equal(saw.system, 'Darwin', 'the probe ran');
+  assert.deepEqual(
+    { hostname: saw.hostname ?? '', uname: saw.uname ?? '', addresses: saw.addresses, routes: saw.routes, hardware: saw.hardware, processes: saw.processes, data: saw['data volume'], shm: saw['shared memory'] },
+    { hostname: '', uname: '', addresses: '0', routes: '0', hardware: '0', processes: '0', data: 'No such file or directory', shm: 'refused' },
+  );
+  const text = read(d, 'out/seen.txt');
+  assert.equal(text.includes(token), false);
+  assert.equal(text.includes(hostname()), false, 'the host name is nowhere in what it saw');
 });
 
 // --- The real agent's login ----------------------------------------------------------
