@@ -4,6 +4,11 @@
 
 ---
 
+## [2026-12-14] capture | The sandbox runtime wall by default
+- Decision: the sandbox runtime is the wall on Linux and on a Mac unless the owner names another; no fallback to bubblewrap where it cannot be built.
+- Proposed and open: the agent's login stays outside the wall, behind a door to the model in the service.
+- Pages updated: [[decisions/sandbox-runtime-wall]], [[decisions/autonomous-delivery]]
+
 ## [2026-12-14] capture | Two flaky tests and the Linux check of the Mac round
 - Decision: the single-instance lock takes `BEGIN IMMEDIATE`, so that exactly one of the services that start together wins.
 - Lessons:

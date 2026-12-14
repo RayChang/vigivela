@@ -1,0 +1,86 @@
+# The sandbox runtime wall by default, and the agent's login behind it
+
+Started 2026-12-14 on the project's Linux machine, on branch `feature/default-sandbox-runtime-wall` from `develop` at `d651898`. The user, 2026-12-14: "把新沙盒改成預設，並且來解決 Mac sandbox 的登入問題" (make the new sandbox the default, and solve the login on a Mac).
+
+## Checklist
+
+Part 1, the default:
+
+- [x] `detectWall`: the sandbox runtime where `VIGIVELA_WALL` is unset or empty; bubblewrap only where it is named
+- [x] The remedies no longer send an owner to the wall that is not the default
+- [x] A `socat` the wall shows is preferred to one it does not show
+- [x] Drills: every drill that names no wall runs behind the default one; the bubblewrap drills name it
+- [x] `docs/` (spec, plan), the KB and the live script of the model API say what the default is (the live script of Claude Code keeps naming its wall)
+- [x] `bun run build`, `bun run typecheck`, `bun run test` on Linux
+- [x] Independent verification (`dispatch-verifier`, fresh context)
+- [ ] On a Mac: the suite once, with no `VIGIVELA_WALL` set by the harness
+
+Part 2, the agent's login:
+
+- [x] What others do, from primary sources (Working notes)
+- [x] A trial without a real credential: does the agent take a made-up token and another address for its model (Working notes)
+- [ ] The user decides the way (Open item 1)
+
+## Acceptance criteria
+
+1. With no `VIGIVELA_WALL`, `vigivela service status` prints `wall: in force (sandbox runtime)` on Linux and on a Mac.
+2. `VIGIVELA_WALL=bwrap` gives the bubblewrap wall on Linux, as before, and `srt` and `off` mean what they meant.
+3. Where the default wall cannot be built nothing is started, and the reason names what is missing. The service does not fall back to another wall.
+4. With two `socat` programs on the `PATH`, the first of them outside what the wall shows, the wall is in force with the second.
+5. `bun run build`, `bun run typecheck` and `bun run test` pass on Linux.
+
+## Working notes
+
+### Decisions
+
+1. **No fallback to bubblewrap.** Where the default wall cannot be built the service says what is missing and starts nothing. Reason: a fallback would make what an order can do depend on which tools a machine happens to have, and the owner would learn of it only when an agent is refused its network. Cost: a Linux machine with `bwrap` alone needs `socat` and `rg` as well, or `VIGIVELA_WALL=bwrap`.
+2. **Bubblewrap stays, by name.** Its drills run as before. It is the wall for an owner who wants no way out at all.
+3. **The first `socat` the wall shows is taken.** The bridge runs inside the wall, so a package manager's own `socat` that comes first on the `PATH` made the wall unavailable although the system's was there too. With the wall being the default, more machines meet this.
+
+### What others do about an agent's login
+
+Read on 2026-12-14, from the makers' own pages:
+
+- Anthropic, "Securely deploying AI agents" (code.claude.com/docs/en/agent-sdk/secure-deployment): "The recommended approach is to run a proxy outside the agent's security boundary that injects credentials into outgoing requests." `ANTHROPIC_BASE_URL` is named as the simple way for model calls. The sandbox runtime is listed as good isolation for one developer's machine and for CI, with three limits: the shared kernel, no look inside encrypted traffic, and credentials for an allowed host.
+- Anthropic, "Agent containment best practices" (support.claude.com/en/articles/17316105): the model's credential stays out of the agent's environment and disk. For a subscription the proxy holds a token made with `claude setup-token`, and the agent gets a placeholder `CLAUDE_CODE_OAUTH_TOKEN`.
+- Anthropic, "How we contain Claude" (anthropic.com/engineering/how-we-contain-claude): an allowed `api.anthropic.com` was enough to take files out, with an attacker's key and the Files API: "The sandbox worked perfectly, and yet the data was exfiltrated." Their fix passes only requests that carry the session's own token. The same gap is open item 3 of `tasks/2026-12-12-real-executors/todo.md` and the reason the agent runs no commands here.
+- OpenAI, "Inside the Codex sandbox" (openai.com/index/inside-the-codex-sandbox): only the commands are confined, by the same system facilities (`sandbox-exec` on a Mac), with no network unless a proxy with a list of domains allows it. The page says nothing of where the login is.
+- Claude Code's own page on authentication: `claude setup-token` makes a token for one year, for "CI pipelines, scripts, or other environments where interactive browser login isn't available"; it is paid for by the subscription.
+
+### The trial, without a real credential
+
+A throwaway script ran the installed Claude Code (2.1.346) against a stand-in for the model's service on the loopback, with an empty profile, no login and the made-up token `placeholder-not-a-token`. Nothing of the user's login was named or read, and nothing left the machine.
+
+- `claude auth status` says `loggedIn: true`, `authMethod: "oauth_token"`, and names no plan. Who pays would so be a name of its own, which the owner agrees to.
+- Without a wall, with `ANTHROPIC_BASE_URL` at the stand-in, a call ends well. The stand-in got `POST /v1/messages` with `Authorization: Bearer placeholder-not-a-token`.
+- Behind the default wall on Linux, with the stand-in's `127.0.0.1:<port>` as the only host, the same call ends well. It needs `NO_PROXY` empty: the runtime keeps the loopback from its proxy, and behind the wall there is nothing on the loopback.
+- Not tried: a real token, a real answer of the model, a long order, a Mac.
+
+### The way proposed for the login (Open item 1)
+
+A door to the model in the service, outside the wall:
+
+1. The owner makes a token once with `claude setup-token` and keeps it where the keys are kept (`file:`, `env:`, `command:` or a system store). The service keeps the reference.
+2. For each call the service opens a door on the loopback for that one process. The agent finds the door's address and a placeholder; no login file is shown to it.
+3. The door passes only the model calls (`POST /v1/messages` and what the agent needs beside it), takes away every credential that came with the request, puts in the token, and sends it to the model's service. The process can no longer reach that service by itself.
+
+What it gives: the same way on Linux and on a Mac, no keychain, no login that runs out after hours, and a closed way out through the model's host (the agent cannot use another account). What it costs: the service reads a token the owner made for it, where the spec now says the adapter "never reads, copies or passes on the login". The owner's own login stays untouched, and that sentence would say so.
+
+The other ways, and why not: a login file in a configuration directory of its own rests on the keychain refusing a write, holds a login that has to be renewed, and puts that login inside the wall; opening the keychain shows the agent every item of it.
+
+## Open items
+
+1. **The agent's login behind the wall.** Recommended: the door above, with a token from `claude setup-token`. It changes a rule the user agreed to ("never reads, copies or passes on the login"), so the user decides. It replaces the live check of a login file that the Mac round left for this one.
+
+## Results
+
+Part 1, on Linux, 2026-12-14, from `d651898`:
+
+- With only the default changed and the tests as they were, `bun test --timeout 30000 test/` → 367 pass, 22 skip, 5 fail. The five named the old default: `wall.test.ts` (one), `drill-claude-code` (the wall without a way out), `drill-key-file` (a key named by a variable), `drill-walls` (what the service says of its wall) and `live-script`. Every other drill that names no wall passed behind the new default as it was.
+- The two new unit tests fail without the change (the default put back, the preference for a shown `socat` taken out) and pass with it.
+- `bun run typecheck` → exit 0. `bun run test` → exit 0: 374 pass, 22 skip, 0 fail, 396 tests, 592 s; the checkpointer conformance as before.
+- `dispatch-verifier`, fresh context, typecheck and the six changed test files → `VERDICT: PASS`, no defects.
+
+Not run: anything on a Mac. The harness no longer names a wall there, so the whole suite runs behind the default one. To run on a Mac: `bun install && bun run test`.
+
+On a machine where `socat` comes only from a package manager's own prefix the default wall is unavailable until the owner lists that prefix in `VIGIVELA_WALL_READ` or installs the system's `socat`. The service says so.
