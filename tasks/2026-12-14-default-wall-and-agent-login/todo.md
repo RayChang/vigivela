@@ -13,7 +13,8 @@ Part 1, the default:
 - [x] `docs/` (spec, plan), the KB and the live script of the model API say what the default is (the live script of Claude Code keeps naming its wall)
 - [x] `bun run build`, `bun run typecheck`, `bun run test` on Linux
 - [x] Independent verification (`dispatch-verifier`, fresh context)
-- [ ] On a Mac: the suite once, with no `VIGIVELA_WALL` set by the harness
+- [x] On a Mac: the suite once, with no `VIGIVELA_WALL` set by the harness (one failure, in a test's own assumption; fixed, see Results)
+- [ ] On a Mac: `test/unit/wall.test.ts` again with the fix, and the checkpointer conformance, which the failure kept from running
 
 Part 2, the agent's login:
 
@@ -96,6 +97,12 @@ Part 1, on Linux, 2026-12-14, from `d651898`:
 - `bun run typecheck` → exit 0. `bun run test` → exit 0: 374 pass, 22 skip, 0 fail, 396 tests, 592 s; the checkpointer conformance as before.
 - `dispatch-verifier`, fresh context, typecheck and the six changed test files → `VERDICT: PASS`, no defects.
 
-Not run: anything on a Mac. The harness no longer names a wall there, so the whole suite runs behind the default one. To run on a Mac: `bun install && bun run test`.
+On a Mac, 2026-12-14, `6eb9b26`, reported by the user:
+
+- `bun run test` → exit 1: 381 pass, 14 skip, 1 fail, 396 tests, about 310 s. The harness names no wall there, so the suite ran behind the default one, and every drill of the wall passed.
+- The failure was `test/unit/wall.test.ts`, an assertion added by `0ab20b1`: it looked for `/usr/bin/sh`, which a Mac does not have (its `sh` is `/bin/sh`). `findProgram` did what it should. The assertion now uses two directories of the test's own. On Linux the file passes (10 pass), and it fails when `findProgram` ignores its `accept` condition. No other test names a system program by a path that only Linux has.
+- The run listed no names for the 14 skips; their reasons are taken from the conditions in the test files, not from the output.
+
+Not run on a Mac: the fixed test file, and the checkpointer conformance, which comes after the tests and so did not start. To run both: `bun run build && bun test --timeout 30000 test/unit/wall.test.ts && bun run test:conformance`.
 
 On a machine where `socat` comes only from a package manager's own prefix the default wall is unavailable until the owner lists that prefix in `VIGIVELA_WALL_READ` or installs the system's `socat`. The service says so.

@@ -5,14 +5,14 @@ category: lessons
 tags: [lessons, wall, macos, testing]
 aliases: ["Mac round lessons", "sandbox-exec lessons"]
 status: seedling
-sources: [tasks/2026-12-14-mac-wall-engine/todo.md]
+sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
 created: 2026-12-14
 updated: 2026-12-14
 ---
 
 # Mac wall lessons
 
-Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-14-mac-wall-engine/todo.md`. The design is on [[decisions/sandbox-runtime-wall]].
+Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-14-mac-wall-engine/todo.md`; the last entry comes from `tasks/2026-12-14-default-wall-and-agent-login/todo.md`. The design is on [[decisions/sandbox-runtime-wall]].
 
 ## A deny for a wildcard does not beat an allow for a named operation
 
@@ -103,6 +103,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The round promised that nothing a test asserts on Linux would change, and listed by hand each shared file it touched. The list missed one: a wall test that now sets `JAVA_TOOL_OPTIONS` for the service on Linux too. Three listed changes also loosened or widened a Linux test (two listings compared sorted, one `mkdir` made recursive). The suite passed on Linux all the same, because a passing suite does not show whether an assertion still checks as much as before.
 - **Signal.** On the Linux machine, the lines removed from existing tests that do not come back unchanged among the added lines of the same file (indentation ignored) were listed from the diff: 51 of 75. A verifier with a fresh context read each against what replaced it on the Linux path.
 - **Tripwire.** When a round must leave another system's tests alone, make that list from the diff, not from memory, and have each line on it read on the other system's path before the merge. Compare two runs of the suite test by test (a report per test, by file and name), not by their totals.
+
+## A test named a system program by the path it has on Linux
+
+- **Failure mode.** A new assertion on the lookup of a program expected `/usr/bin/sh`. On Ubuntu `/bin` and `/usr/bin` are one directory; on a Mac `sh` is only in `/bin`. The test ran on both systems and was written and checked on Linux alone.
+- **Signal.** The first run of the suite on a Mac after the change: one failure in 396, in the test and not in the program.
+- **Tripwire.** A test of a lookup makes its own directories and its own programs. `grep -rn "/usr/bin/" test` lists each place that names a system program; each must be a string that is only compared, or a program both systems have there.
 
 ## See Also
 - [[decisions/sandbox-runtime-wall]]

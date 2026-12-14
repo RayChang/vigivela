@@ -4,6 +4,11 @@
 
 ---
 
+## [2026-12-14] capture | The default wall's check on a Mac
+- The suite passed behind the default wall on a Mac but for one test, which named a program by its Linux path.
+- Lesson: a test of a lookup makes its own directories and programs.
+- Pages updated: [[lessons/mac-wall]]
+
 ## [2026-12-14] capture | The sandbox runtime wall by default
 - Decision: the sandbox runtime is the wall on Linux and on a Mac unless the owner names another; no fallback to bubblewrap where it cannot be built.
 - Proposed and withdrawn: a door in the service that holds a subscription's token. The provider's terms forbid it; the login on a Mac stays open.

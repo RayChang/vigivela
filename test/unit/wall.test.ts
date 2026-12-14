@@ -252,7 +252,13 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   ]);
   assert.equal(findProgram('mytool', `relative:${p.tools}`), join(p.tools, 'mytool'));
   assert.equal(findProgram('mytool', undefined), null);
-  assert.equal(findProgram('sh', `${p.tools}:/bin:/usr/bin`, (file) => file.startsWith('/usr/')), '/usr/bin/sh', 'the first that is accepted, not the first there is');
+  // Both are the test's own: which system programs lie in which directory differs between Linux and a Mac.
+  const second = join(p.tools, 'second');
+  mkdirSync(second);
+  writeFileSync(join(second, 'mytool'), '#!/bin/sh\n');
+  chmodSync(join(second, 'mytool'), 0o755);
+  assert.equal(findProgram('mytool', `${p.tools}:${second}`), join(p.tools, 'mytool'));
+  assert.equal(findProgram('mytool', `${p.tools}:${second}`, (file) => file.startsWith(second)), join(second, 'mytool'), 'the first that is accepted, not the first there is');
   assert.equal(findProgram('mytool', p.tools, () => false), null);
 });
 
