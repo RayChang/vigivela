@@ -18,7 +18,7 @@ import type { HealthResult } from '../../src/core/protocol.ts';
 import { findProgram } from '../../src/engine/wall.ts';
 import { cleanup, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { decideOk, inState, pendingKind, proposal, script, setup, submit, until, type Drill } from '../helpers/orders.ts';
-import { wallEnv } from '../helpers/wall.ts';
+import { MAC, wallEnv } from '../helpers/wall.ts';
 
 const servers: Server[] = [];
 const hostFiles: string[] = [];
@@ -131,13 +131,34 @@ test('behind the sandbox runtime a process has a scratch space of its own: what 
   echo "files: $(ls -A /tmp /tmp/claude 2>/dev/null | grep -c vgv-srt-drill)"
 } > looked/seen.txt 2>&1
 `;
-  const d = await setup(workCopy([order('leave', 'left', ['sh', 'tools/leave.sh']), order('look', 'looked', ['sh', 'tools/look.sh'])]), { 'tools/leave.sh': leave, 'tools/look.sh': look }, 'project', wallEnv('srt'));
+  // darwin: /tmp and /tmp/claude take nothing; the process's own TMPDIR is under the service's state directory and ends with the process.
+  const leaveMac = `mkdir -p left
+{
+  echo "tmpdir: $TMPDIR"
+  (echo left > /tmp/${name}) 2>/dev/null && echo "tmp: written" || echo "tmp: refused"
+  (echo left > /tmp/claude/${name}) 2>/dev/null && echo "shared: written" || echo "shared: refused"
+  echo left > "$TMPDIR/${name}.own" && echo "own: written"
+} > left/seen.txt 2>&1
+`;
+  const lookMac = `${look}echo "own: $(cat "$1/${name}.own" 2>&1)" >> looked/seen.txt
+`;
+  const d = await setup(workCopy([order('leave', 'left', ['sh', 'tools/leave.sh']), order('look', 'looked', ['sh', 'tools/look.sh'])]), { 'tools/leave.sh': MAC ? leaveMac : leave, 'tools/look.sh': MAC ? lookMac : look }, 'project', wallEnv('srt'));
   await worked(d, 'Please leave something');
-  assert.deepEqual(seen(d, 'left/seen.txt'), { tmpdir: '/tmp', tmp: 'written', shared: 'written', own: 'written' });
+  const left = seen(d, 'left/seen.txt');
+  if (MAC) {
+    const own = left.tmpdir ?? '';
+    assert.match(own, new RegExp(`^${join(d.sb.stateDir, 'wall', 'scratch').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^/]+/tmp$`), 'its TMPDIR is its own, in the service\'s scratch area');
+    assert.deepEqual({ tmp: left.tmp, shared: left.shared, own: left.own }, { tmp: 'refused', shared: 'refused', own: 'written' });
+    assert.equal(existsSync(join(own, `${name}.own`)), false, 'what it left in its scratch space is gone when the process ends');
+    assert.equal(existsSync(own), false, 'its scratch directory is gone');
+  } else {
+    assert.deepEqual(left, { tmpdir: '/tmp', tmp: 'written', shared: 'written', own: 'written' });
+  }
   assert.equal(existsSync(join('/tmp', name)), false, 'its /tmp is its own');
   assert.equal(existsSync(shared), false, 'the directory the runtime shares is not shared');
   await worked(d, 'Please look for it');
   const looked = seen(d, 'looked/seen.txt');
+  if (MAC) assert.match(looked.own ?? '', /No such file or directory/, 'the next process has none of it');
   assert.match(looked.tmp ?? '', /No such file or directory/);
   assert.match(looked.shared ?? '', /No such file or directory/);
   assert.equal(looked.files, '0');
@@ -173,11 +194,19 @@ test('behind the sandbox runtime a directory of the service stays hidden where t
   const saw = seen(d, 'around/seen.txt');
   assert.equal(saw.listed, 'listed by the owner', 'what the owner listed is shown');
   // Of the state directory: the names that lead to the copy and to the wall's helper, as without the listing.
-  assert.equal(saw.state, '[wall work ]');
-  assert.equal(saw.helpers, '[apply-seccomp-x64 srt-proxy-agent.jar ]'.replace('x64', process.arch));
+  if (MAC) {
+    // darwin: a directory that only leads to something shown cannot be listed, so the Mac shows no names where Linux shows `wall` and `work`.
+    assert.match(saw.state ?? '', /^\[ls: .*: No such file or directory \]$/);
+    assert.match(saw.helpers ?? '', /^\[ls: .*: No such file or directory \]$/);
+  } else {
+    assert.equal(saw.state, '[wall work ]');
+    assert.equal(saw.helpers, '[apply-seccomp-x64 srt-proxy-agent.jar ]'.replace('x64', process.arch));
+  }
   assert.match(saw.token ?? '', /No such file or directory/);
   assert.match(saw.database ?? '', /No such file or directory/);
-  assert.equal(saw.runtime, '[]');
+  // darwin: a hidden directory answers "No such file or directory" where Linux shows it empty.
+  if (MAC) assert.match(saw.runtime ?? '', /^\[ls: .*: No such file or directory \]$/);
+  else assert.equal(saw.runtime, '[]');
   assert.ok((saw.copy ?? '').startsWith(join(stateDir, 'work')), 'the process worked in its copy');
 });
 
@@ -197,7 +226,8 @@ function bridgesOf(pid: number): number[] {
 }
 const alive = (pid: number): boolean => existsSync(`/proc/${pid}`);
 
-test('a service that is killed leaves its bridges behind; the next one ends them, and a service that stops leaves none', async () => {
+// Skipped on darwin: the Mac engine starts no bridge process of its own (decision 8 of the Mac round's task file), so a service leaves none.
+test.skipIf(MAC)('a service that is killed leaves its bridges behind; the next one ends them, and a service that stops leaves none', async () => {
   const d = await setup(script([]), {}, 'project', wallEnv('srt'));
   const first = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
   assert.equal(first.containment.mode, 'srt');
@@ -232,7 +262,8 @@ test('a service that is killed leaves its bridges behind; the next one ends them
   assert.equal(existsSync(join(d.sb.stateDir, 'wall', 'bridges.json')), false);
 });
 
-test('where the sandbox runtime cannot work nothing is started, and the service says what is missing without naming a directory', async () => {
+// Skipped on darwin: the "socat is not installed" paths belong to the bridges, which the Mac engine does not have (decision 8); it needs no socat.
+test.skipIf(MAC)('where the sandbox runtime cannot work nothing is started, and the service says what is missing without naming a directory', async () => {
   const d = await setup(
     script([{ match: 'process', intake: [{ respond: 'proposal', proposal: proposal() }], execute: [{ respond: 'artifacts', spawn: ['sh', '-c', 'echo ran > executor-ran.txt'], files: [{ path: 'result.txt', content: 'x\n' }] }] }]),
     {},
