@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { OrderStatus } from '../../src/core/contracts.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
-import { acceptPolicy, decide, decideOk, inState, pendingKind, policy, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { acceptPolicy, decide, decideOk, inState, pendingKind, policy, proposal, report, script, serviceRpc, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -840,4 +840,75 @@ test('a person cannot decide the change while the arbiter is being asked', async
   assert.notEqual(result.code, 0);
   assert.equal((await status(d, orderId)).state, 'running');
   await decideOk(d, 'cancel', orderId, running.stateVersion, 'Enough.');
+});
+
+// --- 9. The rules are read again when the answer is applied -------------------------------------------------------
+
+// An arbiter call held open; the owner accepts `changed` rules; the service is
+// stopped and the answer is recorded as if the arbiter had given it just then,
+// so that the restart applies it under the rules as they stand.
+async function answerAfterNewRules(match: string, changed: Record<string, unknown>, answer: Record<string, unknown>): Promise<{ d: Drill; orderId: string }> {
+  const d = await setup(script([scenario(match, [{ respond: 'wait' }])]), rules());
+  const orderId = await submit(d, `Please change the rules: ${match}`);
+  await until(d, orderId, 'the arbiter call', callIsOpen(d, orderId));
+  // Accepting a policy is not refused while the call is open.
+  await acceptPolicy(d, changed);
+  await d.service.kill();
+  onDatabase(d, (db) =>
+    db.query("UPDATE role_calls SET outcome = 'decision', ended_at = '2026-12-14T00:00:00.000Z', response = ? WHERE order_id = ? AND applied_at IS NULL").run(JSON.stringify(answer), orderId),
+  );
+  d.service = await startService(d.sb);
+  return { d, orderId };
+}
+
+test('an allow the arbiter gave is not applied when the rules, as accepted since, no longer allow the change: a person is asked', async () => {
+  const narrower = rules({ extra: { change: { widenWithin: ['src'], maxWidenings: 2, maxRequests: 3, arbiter: true } } });
+  const { d, orderId } = await answerAfterNewRules('narrowed', narrower, { kind: 'decision', verdict: 'allow', rules: ['change.widenWithin'], reason: 'LATE-ALLOW the arbiter allowed it.', usage: [] });
+  const waiting = await waitingOnPerson(d, orderId);
+  assert.equal(kindsOf(d, orderId).includes('change_admitted'), false);
+  assert.equal(waiting.revision, 1);
+  assert.deepEqual(
+    arbiterCalls(d, orderId).map((c) => [c.outcome, c.applied_at !== null]),
+    [['decision', true]],
+  );
+  const rows = concluded(d, orderId);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0]?.decider, rows[0]?.verdict, rows[0]?.call_id], ['rule', 'escalate', null]);
+  assert.equal(JSON.stringify(rows).includes('LATE-ALLOW'), false);
+  assert.equal(JSON.stringify(waiting).includes('LATE-ALLOW'), false);
+});
+
+test('a deny the arbiter gave is not applied when the owner has since turned the arbiter off: the rules alone admit the change', async () => {
+  const { d, orderId } = await answerAfterNewRules('switched off', rules({ arbiter: false }), { kind: 'decision', verdict: 'deny', rules: [], reason: 'LATE-DENY the arbiter denied it.', usage: [] });
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.revision, 2);
+  assert.equal(kindsOf(d, orderId).includes('change_admitted'), true);
+  assert.equal(kindsOf(d, orderId).includes('change_denied'), false);
+  assert.equal(JSON.stringify(events(d, orderId)).includes('LATE-DENY'), false);
+  const rows = concluded(d, orderId);
+  assert.deepEqual(rows.map((c) => [c.decider, c.verdict, c.call_id]), [['rule', 'allow', null]]);
+  assert.deepEqual(
+    arbiterCalls(d, orderId).map((c) => c.applied_at !== null),
+    [true],
+  );
+});
+
+test('a grant revoked during the arbiter call blocks the order as revoked, and the arbiter is not heard: the denial with no grant cannot be reached', async () => {
+  const d = await setup(script([scenario('revoked', [{ respond: 'wait' }])]), rules());
+  const orderId = await submit(d, 'Please revoke the grant: revoked');
+  const running = await until(d, orderId, 'the arbiter call', callIsOpen(d, orderId));
+  const revoked = await serviceRpc<{ state: string }>(d.sb, 'order.revoke', { cwd: d.project, orderId, at: running.stateVersion, text: 'Withdrawn.', requestId: 'revoke-arb', requester: 'owner' });
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+  assert.equal(revoked.body.state, 'blocked');
+  await until(d, orderId, 'the end of the call', () => arbiterCalls(d, orderId)[0]?.applied_at !== null);
+  const blocked = await status(d, orderId);
+  assert.equal(blocked.state, 'blocked');
+  assert.equal(blocked.waiting?.cause, 'authorization_revoked');
+  assert.deepEqual(blocked.pendingDecision?.commands, ['fail', 'cancel']);
+  const kinds = kindsOf(d, orderId);
+  assert.equal(kinds.includes('change_denied'), false);
+  assert.equal(kinds.includes('change_admitted'), false);
+  assert.equal(events(d, orderId).some((e) => e.reason?.includes('The grant was revoked.')), false);
+  assert.deepEqual(concluded(d, orderId), []);
+  await decideOk(d, 'fail', orderId, blocked.stateVersion, 'Done with it.');
 });
