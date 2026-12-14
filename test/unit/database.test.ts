@@ -30,6 +30,7 @@ test('a new database is migrated to the latest version, and reopening changes no
     [
       'artifacts',
       'attempts',
+      'audits',
       'authorizations',
       'blocks',
       'canary_cases',

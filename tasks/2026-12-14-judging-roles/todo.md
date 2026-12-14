@@ -16,7 +16,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 4: the contract before work. `negotiate` in `draft`: objections, rounds, the procedure frozen with the revision, the mark "needs a person"; admission names the agreement
 - [x] Slice 5: the arbiter at `change`. A second lock on a change the rules allow: allow, deny, escalate; out of shape or unavailable reaches a person
 - [x] Slice 6: holdout checks. `hidden` paths of a registered check: absent from the work copy and from what a model may read; a failure tells the worker the name and what passing shows
-- [ ] Slice 7 (7a, canaries: done; 7b, the sampled audit: open): canaries and the sampled audit. Known-bad cases kept by the service, their steering variants, `vigivela canaries`; `accept` in `auto` only after a clean run; a miss holds the gate at `person`; `acceptance.auditSample`, `vigivela audits`
+- [x] Slice 7: canaries and the sampled audit. Known-bad cases kept by the service, their steering variants, `vigivela canaries`; `accept` in `auto` only after a clean run; a miss holds the gate at `person`; `acceptance.auditSample`, `vigivela audits`
 - [ ] Slice 8: the `clarify` gate. The resolver answers a question about the project or a choice inside the agreement; the answer is an assumption in the report
 - [ ] Slice 9: the roles of the real executors (model API, Claude Code), with stand-ins. Decided when slice 8 is done (see Open items)
 - [ ] Slice 10: output (`status`, `report`, `policy`), spec and plan text, contract tests of every new shape
@@ -410,17 +410,18 @@ Added to the same drill file or `test/integration/drill-audit.test.ts`.
 
 **Policy.** `acceptance.auditSample`: a number from 0 to 1, default 0.
 
-**Marking** (J14). When an order closes as succeeded and no person judged a criterion of its final review, it is counted for its project; with `n` such orders including this one, it is marked when `floor(n × auditSample)` is greater than `floor((n − 1) × auditSample)`. A pure function with a unit test. Record: table `audits` (order, project, marked at, looked at, finding), in the migration of slice 7a if that is not committed yet, else in one more.
+**Marking** (J14). When an order closes as succeeded and no person judged a criterion of its final review, it is counted for its project; with `n` such orders including this one, it is marked when `floor(n × auditSample)` is greater than `floor((n − 1) × auditSample)`. The count is exact: the share is taken in ten-thousandths and the two floors are whole-number arithmetic, so no share is off by one through binary fractions. A policy whose `auditSample` is not a whole number of ten-thousandths (more than four decimals) is refused ("acceptance.auditSample has at most four decimals"), so a small share is never rounded to none without a word. A pure function with a unit test. The mark is made inside the transaction that closes the order. Record: table `audits` (order, project, the count `n` it was marked at, marked at, looked at, finding: `nothing`, `missed_defect` or `false_rejection`, or null while nobody looked), in one more migration (14; slice 7a's is committed). The record a command prints carries `schemaVersion` and gets a contract test.
 
-**Looking.** `vigivela audits [--project P]` lists the marked orders nobody looked at. `vigivela audits done ORDER` records a look that found nothing. An observation of kind `missed_defect` or `false_rejection` on a marked order (`vigivela observe`, as today) records the look with that finding.
+**Looking.** `vigivela audits [--project P]` lists the marked orders nobody looked at (order, project, when it closed, how it was accepted: by the evaluator or with no criterion a person or the evaluator judges). `vigivela audits done ORDER` records a look that found nothing; it is refused for an order that is not marked ("ORDER is not marked for an audit.") and for one already looked at ("ORDER was already looked at: FINDING."). An observation of kind `missed_defect` or `false_rejection` on a marked order (`vigivela observe`, as today) records the look with that finding, inside the transaction of the observation; a later observation does not change a finding that is not `nothing`, and one after `audits done` replaces `nothing`.
 
-**A missed defect holds the gate.** An observation `missed_defect` on an order that the evaluator accepted (a conclusion at `accept`, mode `auto`, verdict `allow`) holds the `accept` gate of the project, as a canary miss does.
+**A missed defect holds the gate.** An observation `missed_defect` on an order that the evaluator accepted (a conclusion at `accept`, mode `auto`, verdict `allow`) holds the `accept` gate of the project, as a canary miss does (`gate_holds`, the order named as the cause, inside the transaction of the observation), whether or not the order was marked. `vigivela policy` and `vigivela canaries` show the hold with its reason; accepting a policy again lifts it, and a clean run is then needed again.
 
 **Behaviours the drill shows:**
 
 1. With `auditSample` 0.2, of five orders that close with no person judging, the fifth is marked and the first four are not; an order a person judged is not counted.
 2. `vigivela audits` lists it; `audits done` and an observation each take it off the list with their finding.
-3. A missed defect on an order the evaluator accepted holds `accept` at `person`; on an order a person accepted it holds nothing.
+3. A missed defect on an order the evaluator accepted holds `accept` at `person`: the next order's counted pass waits for a person, `vigivela policy` names the order, and accepting a policy again lifts the hold. On an order a person accepted, and on an order accepted in `shadow`, it holds nothing.
+4. `audits done` is refused for an order that is not marked and for one already looked at; with `auditSample` 0 nothing is ever marked; a policy with `auditSample` outside 0 to 1, or with more than four decimals, is refused.
 
 #### Slice 8: the `clarify` gate
 
@@ -547,6 +548,12 @@ Slice 7a (canaries), each must turn a named test of `test/integration/drill-cana
 - `evaluatorStanding` in `src/engine/canaries.ts`: `missed` only when the candidate is `accepted` → behaviour 10; `undecided` treated as `not_asked` → behaviour 12.
 - `replayVariant`: `call` other than 1, or a tree named apart from an attempt's → behaviour 9.
 
+Slice 7b (the sampled audit); the implementer showed the two of `handleObserve` red (a look recorded for `impact_measurement`; the `=== 'missed_defect'` condition of the hold dropped):
+
+- `isMarkedForAudit` in `src/engine/audit.ts`: `>` turned into `>=` → `test/unit/audit.test.ts`.
+- `markForAudit` in `src/engine/engine.ts`: the call removed → behaviour 1 of `test/integration/drill-audit.test.ts`; `countUnjudgedOrders` without the `person:` condition → behaviour 1 (the person's order).
+- `handleAuditsDone`: the refusal for an order already looked at removed → behaviour 4.
+
 Slice 6 (holdout checks), each must turn a named test red:
 
 - `judgeTools` in `src/engine/engine.ts`: the evaluator's `run` given a view without the holdout → the per-engine test of the evaluator's `run` in `test/integration/drill-holdout.test.ts` (shown red once by the implementer).
@@ -557,6 +564,9 @@ Slice 6 (holdout checks), each must turn a named test red:
 - `workerCriterion`: the output of a failed hidden check kept → the worker's-copy tests of `test/unit/holdout.test.ts` and the return-reason test of the drill.
 
 ### Follow-ups
+
+- `src/service/handlers.ts` (`handleObserve`): each `missed_defect` on an order the evaluator accepted writes its own hold, so two observations on one order show two holds in `vigivela policy`. Harmless (one acceptance of a policy lifts them all); left as written, each names its observation.
+- `src/store/audits.ts` (`countUnjudgedOrders`): the count is taken from the orders on each closure, so it includes orders that closed before a share was set, and a change of share takes effect on the running count. Exact for a share that does not change; a readable rule for a share that does, not a promise of `floor(N × s)` across the change.
 
 - `src/engine/engine.ts` (`runCanaries`): a run that breaks off for a reason other than the service stopping is ended as `inconclusive` with "The run broke off: MESSAGE". No test brings it about (a failure of the executor is caught inside the replay of a variant). Left as a guard; a fault hook for it would be test machinery in product code.
 - `src/store/canaries.ts`: the JSON of a case and of a run is read back with a cast, as the other stores do. Only the service writes it. Left alone with them; validating stored JSON is one change for all stores.

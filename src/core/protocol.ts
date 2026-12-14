@@ -26,6 +26,8 @@ export const RPC_METHODS = [
   'canaries.show',
   'canaries.run',
   'canaries.remove',
+  'audits.show',
+  'audits.done',
   'config.show',
   'config.executor',
   'doctor.show',
@@ -41,7 +43,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'config.show', 'doctor.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'order.list', 'order.status', 'order.report'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -119,6 +121,15 @@ export interface PolicyAcceptParams {
 export interface CanariesParams {
   cwd: string;
   project: string | null;
+}
+
+// Show the marked orders of a project nobody looked at: the same project
+// choice as the canaries.
+export type AuditsParams = CanariesParams;
+
+// Record a look at a marked order that found nothing.
+export interface AuditsDoneParams extends AuditsParams {
+  orderId: string;
 }
 
 // Remove one case of a project, with its files.
@@ -297,6 +308,11 @@ export function parseCanariesRemoveParams(raw: unknown): CanariesRemoveParams {
   const caseId = str(obj, 'caseId');
   if (!isClientIdShape(caseId)) throw invalid('"caseId" must be the ID of a case (1-128 letters, digits, "_", ".", ":" or "-").');
   return { ...parseCanariesParams(raw), caseId };
+}
+
+export function parseAuditsDoneParams(raw: unknown): AuditsDoneParams {
+  const obj = asObject(raw);
+  return { ...parseCanariesParams(raw), orderId: clientId(obj, 'orderId') };
 }
 
 export function parseCanariesParams(raw: unknown): CanariesParams {

@@ -146,7 +146,7 @@ test('a policy that puts the accept gate in shadow or auto without acceptance.ev
   const needsJudge = (await policy(d)).file;
   assert.match(needsJudge.status === 'invalid' ? needsJudge.reason : '', /acceptance\.evaluatorMayRun needs acceptance\.evaluatorMayJudge/);
   const accepted = await acceptPolicy(d, { acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true }, gates: { accept: 'auto' } });
-  assert.deepEqual(accepted.accepted?.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true });
+  assert.deepEqual(accepted.accepted?.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
   assert.equal(accepted.accepted?.rules.gates.accept, 'auto');
 });
 
