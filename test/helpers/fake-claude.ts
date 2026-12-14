@@ -83,6 +83,7 @@ try {
 }
 note({ kind: 'print', purpose, n, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
 
+
 const step = (scenario?.[purpose] ?? [])[n - 1] as Record<string, unknown> | undefined;
 const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 };
 
@@ -166,6 +167,8 @@ async function look(urls: string[]): Promise<Record<string, unknown>> {
   return {
     cwd: process.cwd(),
     home: list(process.env.HOME ?? ''),
+    // Everything under the home's Library, as paths below it.
+    library: existsSync(join(process.env.HOME ?? '', 'Library')) ? (readdirSync(join(process.env.HOME ?? '', 'Library'), { recursive: true, encoding: 'utf8' }) as string[]).sort() : [],
     own: list(own),
     loginReadable: existsSync(login) && readFileSync(login).length > 0,
     loginWritable,
