@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { additions, endLeftoverBridges, hardened, macCommandParts, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
-import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
+import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { bridgePrefix, MAC } from '../helpers/wall.ts';
@@ -141,6 +141,28 @@ test.skipIf(MAC)('the bridges a killed service wrote down are ended by the next 
   endLeftoverBridges(dir, (m) => void lines.push(m));
   assert.equal(lines.length, 1);
   assert.equal(alive(foreign), true);
+});
+
+// Skipped on darwin: the Mac engine has no bridge and needs no socat.
+test.skipIf(MAC)('of two bridge programs on the PATH the wall takes the one it shows, whichever comes first', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const first = join(base, 'first');
+  mkdirSync(first);
+  writeFileSync(join(first, 'socat'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(first, 'socat'), 0o755);
+  const lines: string[] = [];
+  const config = { home: join(base, 'home'), hidden: [state], helperDir: join(state, 'wall'), log: (m: string) => void lines.push(m) };
+  const wall = await sandboxRuntimeWall({ ...config, read: bridgePrefix(), path: `${first}:${process.env.PATH}` });
+  await wall.close();
+  assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
+  // Where none of them is shown the reason is the same as before, and nothing is started.
+  const only = join(base, 'only');
+  mkdirSync(only);
+  for (const tool of ['bwrap', 'rg']) symlinkSync(findProgram(tool, process.env.PATH) ?? `/usr/bin/${tool}`, join(only, tool));
+  const none = await sandboxRuntimeWall({ ...config, read: [], path: `${first}:${only}` });
+  await none.close();
+  assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'socat is installed outside what the wall shows' });
 });
 
 test('a wall built from the sources confines a process and hands it its arguments as they were', async () => {

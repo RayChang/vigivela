@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, test } from 'bun:test';
 import { addCleanup, cleanup, makeProject, makeSandbox } from '../helpers/harness.ts';
 import { scripted, startFakeModel, type Scenario } from '../helpers/model.ts';
-import { MAC } from '../helpers/wall.ts';
+import { bridgePrefix } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -83,7 +83,8 @@ test('the live script of the model API stops before any request while the key fi
 
   // The owner puts the key in; the script never opens the file.
   appendFileSync(keyFile, `ANTHROPIC_API_KEY=${KEY}\n`);
-  const second = await run(['--out', record, ...(MAC ? ['--wall', 'srt'] : [])]); // the script sets the wall from this option alone, and a Mac's default wall is unavailable
+  // The script passes on no VIGIVELA_ variable of this shell: what the default wall needs shown on this machine is named to it.
+  const second = await run(['--out', record, ...(bridgePrefix().length > 0 ? ['--wall-read', bridgePrefix().join(':')] : [])]);
   assert.equal(second.code, 0, second.out);
   assert.equal(second.out.includes('FAIL'), false, second.out);
   assert.equal(second.out.split('\n').filter((line) => line.startsWith('ok  ')).length, 7, second.out);

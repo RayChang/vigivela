@@ -496,7 +496,7 @@ test('where no wall can be built nothing is started: the executor call fails and
   await acceptChecks(d);
   await d.service.stop();
   d.sb.env.PATH = await sbPath(d);
-  // darwin: the harness runs the sandbox runtime, which a PATH cannot take away; the wall that cannot be built there is the bubblewrap one, asked for by name.
+  // darwin: the default wall needs nothing that a PATH could take away; the wall that cannot be built there is the bubblewrap one, asked for by name.
   const missing = MAC ? 'the bubblewrap wall is built for Linux, and this system is darwin' : 'bwrap is not installed';
   const remedy = MAC ? 'Run the service with VIGIVELA_WALL=srt for the wall this system has' : 'Install bubblewrap';
   if (MAC) d.sb.env.VIGIVELA_WALL = 'bwrap';
@@ -525,15 +525,19 @@ test('where no wall can be built nothing is started: the executor call fails and
 test('the service says how it confines, and refuses a setting it does not know', async () => {
   const d = await setup(script([]));
   const plain = await runCli(d.sb, d.project, ['service', 'status']);
-  // darwin: the harness's default is the sandbox runtime, the one wall that system has; bubblewrap, asked for by name, says it cannot work there.
-  assert.match(plain.stdout, MAC ? /^ {2}wall: {3}in force \(sandbox runtime\)$/m : /^ {2}wall: {3}in force \(bubblewrap\)$/m);
+  // No wall is named: the default is the sandbox runtime, on both systems.
+  assert.equal(d.sb.env.VIGIVELA_WALL, undefined);
+  assert.match(plain.stdout, /^ {2}wall: {3}in force \(sandbox runtime\)$/m);
   await d.service.stop();
-  if (MAC) {
-    d.sb.env.VIGIVELA_WALL = 'bwrap';
-    d.service = await startService(d.sb);
-    assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}unavailable: the bubblewrap wall is built for Linux, and this system is darwin$/m);
-    await d.service.stop();
-  }
+
+  // darwin: bubblewrap, asked for by name, says it cannot work there.
+  Object.assign(d.sb.env, wallEnv('bwrap'));
+  d.service = await startService(d.sb);
+  assert.match(
+    (await runCli(d.sb, d.project, ['service', 'status'])).stdout,
+    MAC ? /^ {2}wall: {3}unavailable: the bubblewrap wall is built for Linux, and this system is darwin$/m : /^ {2}wall: {3}in force \(bubblewrap\)$/m,
+  );
+  await d.service.stop();
 
   Object.assign(d.sb.env, wallEnv('srt'));
   d.service = await startService(d.sb);

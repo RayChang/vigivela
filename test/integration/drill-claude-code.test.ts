@@ -333,11 +333,11 @@ test('a billing source other than the one the owner agreed to starts no agent; t
   );
 });
 
-// The default wall is bubblewrap, a program of Linux: a Mac's default is the sandbox runtime, which gives the agent a way out.
+// Bubblewrap by itself is the wall without a way out, and a program of Linux.
 test.skipIf(engineMissing('bwrap'))('behind a wall that gives no network the agent is not started, and the order says why', async () => {
-  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'default' });
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'bwrap' });
   const view = await config(d);
-  assert.notEqual(view.containment.mode, 'off');
+  assert.equal(view.containment.mode, 'bwrap', 'this drill needs bubblewrap on this machine');
   assert.match(view.notes.join(' '), /^Orders wait: /);
   const orderId = await submit(d, 'Write a greeting file');
   const waited = await until(d, orderId, 'the wait', inState('waiting_for_executor'));
