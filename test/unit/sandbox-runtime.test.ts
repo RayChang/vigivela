@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, macCommandParts, sandboxRuntimeWall, shellQuote, shellWords } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, macCommandParts, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
@@ -295,4 +295,17 @@ test.skipIf(!MAC)('on a Mac the wall starts and confines when the state director
   } finally {
     await wall.close();
   }
+});
+
+test("a run's processes are the sandboxed ones that may read its directory and not the directory beside it", () => {
+  // 11: a process of the run. 12: a process of another run. 13: not in a
+  // sandbox. 14: a sandboxed helper of the system that may read most files.
+  const reads: Record<number, string[]> = { 11: ['/s/run'], 12: ['/s/other'], 13: ['/s/run', '/s/elsewhere'], 14: ['/s/run', '/s/other', '/s/elsewhere'] };
+  const query: SandboxQuery = {
+    pids: () => [11, 12, 13, 14],
+    sandboxed: (pid) => pid !== 13,
+    mayRead: (pid, path) => (reads[pid] ?? []).includes(path),
+  };
+  assert.deepEqual(runProcesses(query, '/s/run', '/s/elsewhere'), [11]);
+  assert.deepEqual(runProcesses(query, '/s/other', '/s/elsewhere'), [12]);
 });
