@@ -1,0 +1,72 @@
+# Two flaky tests: the service lock's race and the stand-in bridge
+
+Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-service-bridge-tests` from `develop` at `3547a62`. Both come from the Mac round (`tasks/2026-12-14-mac-wall-engine/todo.md`, open items 4 and 5), which the user decided to fix in a branch of their own.
+
+## Checklist
+
+- [x] The cause of each, with a probe that shows it (Working notes)
+- [ ] T1: the bridge test waits until one process carries each socket's argument; the test in a loop under load, before and after
+- [ ] T2: a unit test of the lock that is red with `BEGIN EXCLUSIVE`; then the lock takes `BEGIN IMMEDIATE`; the service tests pass
+- [ ] Independent verification after each (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+- [ ] The KB page of the single instance says what the lock is now; the lesson is captured
+- [ ] `bun run build`, `bun run typecheck`, `bun run test` on Linux
+- [ ] On a Mac: `bun run build`, then `service.test.ts` in a loop (the race shows there, not on Linux). Pending until someone runs it on the Mac; the commands are in Results.
+
+## Acceptance criteria
+
+1. `test/unit/lock.test.ts` holds a test in which another process has only a shared lock on the lock file (a contender part of the way) and `acquireServiceLock` still takes the lock. It fails against `BEGIN EXCLUSIVE` and passes after the change.
+2. While one process holds the lock, a second `acquireServiceLock` throws `service_already_running`, whichever of the two statements the holder used (a service of the build before this change is still kept out, and keeps a new one out).
+3. A holder that is killed leaves no lock: the next `acquireServiceLock` takes it.
+4. `bun test --timeout 30000 test/integration/service.test.ts` → 5 pass, 0 fail, on Linux; on a Mac, 20 runs of it in a row → 0 fail.
+5. `test/unit/sandbox-runtime.test.ts` "the bridges a killed service wrote down …" calls `endLeftoverBridges` only when exactly one process carries each socket's argument. 150 runs of that test in a row under CPU load → 0 fail.
+6. `bun run build`, `bun run typecheck` and `bun run test` pass on Linux. No test other than the two named changes what it asserts.
+
+## Working notes
+
+### Invariants
+
+- One service per state directory, at every moment. No change may let two services hold the lock.
+- A service that dies leaves no stale lock: the lock stays a lock the kernel releases.
+- A second service still fails fast with exit code 7 (`service unit` keeps `RestartPreventExitStatus=7`). No waiting and no retry is added.
+- No new dependency.
+
+### The lock's race (open item 4 of the Mac round)
+
+- `src/service/lock.ts` runs `PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;` with `busy_timeout = 0`. SQLite takes the lock in steps: a shared lock first, then the exclusive one, which it gets only when nobody else holds a shared lock. Several services that start at once each take the shared lock, each then finds the others' shared locks, and each gives up. Nobody holds the lock, every service exits with code 7, and every client waits 10 s and fails with `service_unavailable`.
+- A probe on Linux (a throwaway script, two processes on one lock file; errno 5 is `SQLITE_BUSY`):
+
+| Another process holds | The contender runs | Result |
+|---|---|---|
+| a shared lock only | `BEGIN EXCLUSIVE` | refused (errno 5): the race |
+| a shared lock only | `BEGIN IMMEDIATE` | taken |
+| `BEGIN IMMEDIATE` | `BEGIN IMMEDIATE` | refused (errno 5) |
+| `BEGIN IMMEDIATE` | `BEGIN EXCLUSIVE` | refused (errno 5) |
+| `BEGIN EXCLUSIVE` | `BEGIN IMMEDIATE` | refused (errno 5) |
+| `BEGIN EXCLUSIVE` | `BEGIN EXCLUSIVE` | refused (errno 5) |
+
+  In each row, once the holder was killed the contender took the lock.
+- By timing alone the race does not show on this Linux machine: eight processes started at once, 40 rounds with each statement, and one process held the lock in all 40. `service.test.ts` passed 14 times of 14 here (the Mac round's Linux check). On the Mac it failed about half the time. So the red test here is the first row of the table, and the Mac confirms the race itself.
+
+### The stand-in bridge (open item 5 of the Mac round)
+
+- `fakeBridge` in `test/unit/sandbox-runtime.test.ts` starts `sh -c 'sleep 300' UNIX-LISTEN:<socket>,fork`. The shell forks before it runs `sleep`, and until the child calls exec it carries the shell's arguments. The test calls `endLeftoverBridges` as soon as the two shells exist. If the process table is read in that moment, two processes carry the argument, both are ended, and the test sees two log lines where it expects one.
+- A probe: the same command line started 300 times, the shell's pid and the five after it read at once; in 218 of the 300 two processes carried the argument at the same moment.
+- `endLeftoverBridges` is right to end every process that carries the argument: a real bridge forks a process per connection.
+
+### Decisions
+
+1. **The lock takes `BEGIN IMMEDIATE`.** It asks for the one lock that only one process can hold, in one step that the kernel decides, and it does not need the others to let go of anything first. So among contenders that start at once exactly one wins and the others are refused at once. Rejected: retrying the lock for a short time (a second service would then no longer fail fast, and the length of the wait would be a guess), and having the client start a service again after the losers exit (it hides the race and makes the client's start slower in the common case).
+2. **`PRAGMA locking_mode = EXCLUSIVE` and `busy_timeout = 0` stay.** They are not the cause, and the change stays as small as the fix needs.
+3. **A build before this change and a build after it keep each other out** (rows 4 and 5 of the table), so an upgrade while a service runs cannot give two services.
+4. **The lock test uses a second process**, not a second connection in the test's own process: the lock is the kernel's, between processes, and that is what the service relies on. The helper process is waited for by a file it writes when it holds its lock, with a timeout.
+5. **The bridge test waits for a condition, not for time**: exactly one process carries each socket's argument (the file's own `listeners` counts them), then it calls `endLeftoverBridges`. `fakeBridge` and what the test asserts stay as they are.
+
+## Open items
+
+None.
+
+## Results
+
+Starting commit: `3547a62` (`develop`).
+
+(To be filled as each item is done.)
