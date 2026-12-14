@@ -8,17 +8,18 @@
 //
 // Where a key may be kept:
 //   file            the project's own key file (src/project/secrets.ts)
+//   machine         the machine's key file, kept once for every project (secrets/keys.env in the state directory)
 //   env             a variable of the environment the service was started with
 //   command         a program of the owner's, `vigivela-key-<name>` on the PATH
 //   secret-service  the Secret Service of a Linux desktop session
 //   keychain        the macOS Keychain
-// The first three need nothing installed. `command` is how a password
+// The first four need nothing installed. `command` is how a password
 // manager is used: the owner's program asks it, and the service does not have
 // to know which one it is.
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { findProgram } from '../engine/wall.ts';
-import { KEY_FILE, KeyFileProblem, readKey } from '../project/secrets.ts';
+import { KEY_FILE, KeyFileProblem, readKey, readMachineKey } from '../project/secrets.ts';
 
 // What a store is asked with.
 interface Lookup {
@@ -27,6 +28,8 @@ interface Lookup {
   env: NodeJS.ProcessEnv;
   // The project whose executor names the reference.
   projectRoot: string;
+  // The state directory of the service: where the machine's key file lies.
+  stateDir: string;
 }
 
 interface Store {
@@ -99,6 +102,17 @@ const STORES: Record<string, Store> = {
     read: async ({ reference, name, env, projectRoot }) => {
       try {
         return await readKey(projectRoot, name, env);
+      } catch (error) {
+        if (error instanceof KeyFileProblem) throw new CredentialError(`The key at ${reference} cannot be read: ${error.message}.`);
+        throw error;
+      }
+    },
+  },
+  machine: {
+    found: () => true,
+    read: async ({ reference, name, env, stateDir }) => {
+      try {
+        return await readMachineKey(stateDir, name, env);
       } catch (error) {
         if (error instanceof KeyFileProblem) throw new CredentialError(`The key at ${reference} cannot be read: ${error.message}.`);
         throw error;
@@ -185,11 +199,11 @@ export function storesFound(env: NodeJS.ProcessEnv): string[] {
 // Reads the value a reference names for a project. Rejects with a CredentialError.
 export type CredentialReader = (reference: string, projectRoot: string) => Promise<string>;
 
-export function credentialReader(env: NodeJS.ProcessEnv): CredentialReader {
+export function credentialReader(env: NodeJS.ProcessEnv, stateDir: string): CredentialReader {
   return async (reference, projectRoot) => {
     const { store, name } = parseCredentialReference(reference);
     const entry = STORES[store];
     if (!entry) throw new CredentialError(`The credential reference ${reference} names a store the service cannot read.`);
-    return entry.read({ reference, name, env, projectRoot });
+    return entry.read({ reference, name, env, projectRoot, stateDir });
   };
 }

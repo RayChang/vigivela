@@ -1,4 +1,4 @@
-// The secrets directory of a project.
+// The secrets directory of a project, and the reading rules for the machine's key file too.
 //
 // A project may keep the keys the service uses for it in a file of its own,
 // `.vigivela/secrets/keys.env`: lines of `NAME=value`, named by a credential
@@ -33,11 +33,15 @@ export const isSecretsDir = (dir: string): boolean => samePath(basename(dir), 's
 // never a value, and ends up on an order that waits.
 export class KeyFileProblem extends Error {}
 
+// There is no key file (or no directory for it) yet. A reader refuses it; the
+// writer of the machine's key file makes it.
+export class KeyFileMissing extends KeyFileProblem {}
+
 // A name is a plain word: it is also the name part of a credential reference.
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A key is one run of printable characters.
-const VALUE = /^[\x21-\x7e]{1,4096}$/;
-const MAX_BYTES = 64 * 1024;
+export const VALUE = /^[\x21-\x7e]{1,4096}$/;
+export const MAX_BYTES = 64 * 1024;
 const GIT_TIMEOUT_MS = 15_000;
 
 const TEMPLATE = `# Keys Vigivela may use for this project. One per line: NAME=value
@@ -52,9 +56,77 @@ const TEMPLATE = `# Keys Vigivela may use for this project. One per line: NAME=v
 # ANTHROPIC_API_KEY=
 `;
 
+// A place a key file lies in, with the words a message uses for it. One set of
+// rules reads every place (readKeyText, parseKeyFile, readKeyAt); a place only
+// says where the file is and how it is called.
+export interface KeyPlace {
+  // How a message calls the file. It names no directory of the machine for the machine's file.
+  label: string;
+  dir: string;
+  file: string;
+  // A directory above the secrets directory that must be no link, with the message when it is one.
+  above: { path: string; link: string } | null;
+  // The message when the secrets directory is a link or not a directory.
+  dirNot: (isLink: boolean) => string;
+  // The message when the file is a link.
+  fileLink: string;
+  missing: string;
+  noLine: (name: string) => string;
+  close: (mode: string) => string;
+  tracked: string;
+  // Where git is asked: the directory and the file in it.
+  gitRoot: string;
+  gitFile: string;
+}
+
+const projectDirNot = (isLink: boolean): string => `${SECRETS_DIR} is ${isLink ? 'a link' : 'not a directory'}: the keys of a project are kept in a directory of the project itself`;
+
+export function projectPlace(root: string): KeyPlace {
+  return {
+    label: KEY_FILE,
+    dir: secretsDirOf(root),
+    file: keyFileOf(root),
+    above: { path: join(root, CONFIG_DIR), link: `${CONFIG_DIR} is a link: the keys of a project are kept in a directory of the project itself` },
+    dirNot: projectDirNot,
+    fileLink: `${KEY_FILE} is a link: the service reads a key from a plain file of the project itself`,
+    missing: `${KEY_FILE} does not exist in the project. Run "vigivela init" there to make it`,
+    noLine: (name) => `${KEY_FILE} has no line for ${name}. Add one: ${name}=<the key>`,
+    close: (mode) => `${KEY_FILE} can be read or changed by others than its owner (mode ${mode}). Close it: chmod 600 ${KEY_FILE}`,
+    tracked: `${KEY_FILE} is tracked by git, so the key goes wherever the repository goes. Take the file out of the repository (git rm --cached ${KEY_FILE}) and replace the key: it is in the history`,
+    gitRoot: root,
+    gitFile: KEY_FILE,
+  };
+}
+
+// The machine's key file: `secrets/keys.env` in the service's state directory,
+// which `vigivela service status` shows. No message names the directory itself.
+export const MACHINE_KEY_FILE = 'secrets/keys.env';
+export const machineSecretsDirOf = (stateDir: string): string => join(stateDir, 'secrets');
+export const machineKeyFileOf = (stateDir: string): string => join(machineSecretsDirOf(stateDir), 'keys.env');
+const MACHINE_LABEL = "the machine's key file";
+const MACHINE_WHERE = `the file is ${MACHINE_KEY_FILE} in the state directory that "vigivela service status" shows`;
+
+export function machinePlace(stateDir: string): KeyPlace {
+  return {
+    label: MACHINE_LABEL,
+    dir: machineSecretsDirOf(stateDir),
+    file: machineKeyFileOf(stateDir),
+    above: null,
+    dirNot: (isLink) => `the directory of ${MACHINE_LABEL} is ${isLink ? 'a link' : 'not a directory'}: the keys of a machine are kept in a directory of the service itself (${MACHINE_WHERE})`,
+    fileLink: `${MACHINE_LABEL} is a link: the service reads a key from a plain file of its own (${MACHINE_WHERE})`,
+    missing: `${MACHINE_LABEL} does not exist yet. Add a line to it: NAME=<the key> (${MACHINE_WHERE})`,
+    noLine: (name) => `${MACHINE_LABEL} has no line for ${name}. Add one: ${name}=<the key> (${MACHINE_WHERE})`,
+    close: (mode) => `${MACHINE_LABEL} can be read or changed by others than its owner (mode ${mode}). Close it: chmod 600 on it (${MACHINE_WHERE})`,
+    tracked: `${MACHINE_LABEL} is tracked by git, so the key goes wherever the repository goes. Take the file out of the repository and replace the key: it is in the history (${MACHINE_WHERE})`,
+    gitRoot: stateDir,
+    gitFile: MACHINE_KEY_FILE,
+  };
+}
+
 // The lines of a key file, by name. A name without a value is kept as an
-// empty one: it is a line somebody has yet to fill in.
-export function parseKeyFile(text: string): Map<string, string> {
+// empty one: it is a line somebody has yet to fill in. `label` is how a
+// message calls the file.
+export function parseKeyFile(text: string, label: string = KEY_FILE): Map<string, string> {
   const entries = new Map<string, string>();
   const at = new Map<string, number>();
   text.split(/\r?\n/).forEach((raw, i) => {
@@ -63,58 +135,53 @@ export function parseKeyFile(text: string): Map<string, string> {
     if (line === '' || line.startsWith('#')) return;
     const match = /^(?:export\s+)?([^=\s]+)\s*=\s*(.*)$/.exec(line);
     // The line is never repeated: it may be a key somebody pasted by itself.
-    if (!match) throw new KeyFileProblem(`line ${n} of ${KEY_FILE} is not NAME=value`);
+    if (!match) throw new KeyFileProblem(`line ${n} of ${label} is not NAME=value`);
     const name = match[1] ?? '';
-    if (!NAME.test(name)) throw new KeyFileProblem(`line ${n} of ${KEY_FILE} has a name that is not a plain word (letters, digits, ".", "_" and "-")`);
+    if (!NAME.test(name)) throw new KeyFileProblem(`line ${n} of ${label} has a name that is not a plain word (letters, digits, ".", "_" and "-")`);
     let value = (match[2] ?? '').trim();
     const quote = value[0];
     if (value.length >= 2 && (quote === '"' || quote === "'") && value.endsWith(quote)) value = value.slice(1, -1);
     if (value !== '' && !VALUE.test(value)) {
-      throw new KeyFileProblem(`line ${n} of ${KEY_FILE} has a value that is not one run of printable characters (a comment goes on a line of its own)`);
+      throw new KeyFileProblem(`line ${n} of ${label} has a value that is not one run of printable characters (a comment goes on a line of its own)`);
     }
     const first = at.get(name);
     // The name is not repeated either: of a key pasted by itself, what stands before a "=" is read as one.
-    if (first !== undefined) throw new KeyFileProblem(`${KEY_FILE} has the same name on lines ${first} and ${n}`);
+    if (first !== undefined) throw new KeyFileProblem(`${label} has the same name on lines ${first} and ${n}`);
     at.set(name, n);
     entries.set(name, value);
   });
   return entries;
 }
 
-const missing = (): KeyFileProblem => new KeyFileProblem(`${KEY_FILE} does not exist in the project. Run "vigivela init" there to make it`);
-
-// The text of the key file, once it is seen to be a file the service may
+// The text of a key file, once it is seen to be a file the service may
 // trust with a key. Nothing is followed and nothing is waited for.
-function readKeyText(root: string): string {
-  const dir = secretsDirOf(root);
+export function readKeyText(place: KeyPlace): string {
   let dirStat;
   try {
-    // Every step from the project root to the file is the project's own: no link on the way.
-    if (lstatSync(join(root, CONFIG_DIR)).isSymbolicLink()) throw new KeyFileProblem(`${CONFIG_DIR} is a link: the keys of a project are kept in a directory of the project itself`);
-    dirStat = lstatSync(dir);
+    // Every step the service owns is no link: the secrets directory and the file.
+    if (place.above !== null && lstatSync(place.above.path).isSymbolicLink()) throw new KeyFileProblem(place.above.link);
+    dirStat = lstatSync(place.dir);
   } catch (error) {
     if (error instanceof KeyFileProblem) throw error;
-    throw missing();
+    throw new KeyFileMissing(place.missing);
   }
-  if (!dirStat.isDirectory()) throw new KeyFileProblem(`${SECRETS_DIR} is ${dirStat.isSymbolicLink() ? 'a link' : 'not a directory'}: the keys of a project are kept in a directory of the project itself`);
+  if (!dirStat.isDirectory()) throw new KeyFileProblem(place.dirNot(dirStat.isSymbolicLink()));
   let fd: number;
   try {
-    fd = openSync(keyFileOf(root), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(place.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') throw missing();
-    if (code === 'ELOOP' || code === 'EMLINK') throw new KeyFileProblem(`${KEY_FILE} is a link: the service reads a key from a plain file of the project itself`);
-    throw new KeyFileProblem(`${KEY_FILE} cannot be opened by the service (${code ?? 'error'})`);
+    if (code === 'ENOENT') throw new KeyFileMissing(place.missing);
+    if (code === 'ELOOP' || code === 'EMLINK') throw new KeyFileProblem(place.fileLink);
+    throw new KeyFileProblem(`${place.label} cannot be opened by the service (${code ?? 'error'})`);
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile()) throw new KeyFileProblem(`${KEY_FILE} is not a plain file`);
+    if (!stat.isFile()) throw new KeyFileProblem(`${place.label} is not a plain file`);
     const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    if (uid !== null && stat.uid !== uid) throw new KeyFileProblem(`${KEY_FILE} belongs to another user than the one the service runs as`);
-    if ((stat.mode & 0o077) !== 0) {
-      throw new KeyFileProblem(`${KEY_FILE} can be read or changed by others than its owner (mode ${(stat.mode & 0o777).toString(8).padStart(3, '0')}). Close it: chmod 600 ${KEY_FILE}`);
-    }
-    if (stat.size > MAX_BYTES) throw new KeyFileProblem(`${KEY_FILE} has ${stat.size} bytes; a key file of more than ${MAX_BYTES} is not read`);
+    if (uid !== null && stat.uid !== uid) throw new KeyFileProblem(`${place.label} belongs to another user than the one the service runs as`);
+    if ((stat.mode & 0o077) !== 0) throw new KeyFileProblem(place.close((stat.mode & 0o777).toString(8).padStart(3, '0')));
+    if (stat.size > MAX_BYTES) throw new KeyFileProblem(`${place.label} has ${stat.size} bytes; a key file of more than ${MAX_BYTES} is not read`);
     const bytes = new Uint8Array(stat.size);
     let read = 0;
     while (read < bytes.length) {
@@ -125,40 +192,64 @@ function readKeyText(root: string): string {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, read));
     } catch {
-      throw new KeyFileProblem(`${KEY_FILE} is not a text file`);
+      throw new KeyFileProblem(`${place.label} is not a text file`);
     }
   } finally {
     closeSync(fd);
   }
 }
 
-// Whether git tracks the key file. Git is asked when it is installed; only
+// Whether git tracks a key file. Git is asked when it is installed; only
 // its plain "yes" counts. Anything else (no git, no repository, a repository
 // git will not open) is not a commit of the file.
-export function trackedByGit(root: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+function trackedAt(gitRoot: string, gitFile: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   const git = findProgram('git', env.PATH);
   if (git === null) return Promise.resolve(false);
   return new Promise((resolve) => {
     execFile(
       git,
-      ['-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '--error-unmatch', '--', KEY_FILE],
+      ['-c', 'core.fsmonitor=false', '-C', gitRoot, 'ls-files', '--error-unmatch', '--', gitFile],
       { env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 },
       (error) => resolve(error === null),
     );
   });
 }
 
-// The value of one name in the project's key file. Rejects with a
-// KeyFileProblem that says what to put right.
-export async function readKey(root: string, name: string, env: NodeJS.ProcessEnv): Promise<string> {
-  const value = parseKeyFile(readKeyText(root)).get(name);
-  if (value === undefined) throw new KeyFileProblem(`${KEY_FILE} has no line for ${name}. Add one: ${name}=<the key>`);
-  if (value === '') throw new KeyFileProblem(`the line for ${name} in ${KEY_FILE} has nothing after the "="`);
-  if (await trackedByGit(root, env)) {
-    throw new KeyFileProblem(`${KEY_FILE} is tracked by git, so the key goes wherever the repository goes. Take the file out of the repository (git rm --cached ${KEY_FILE}) and replace the key: it is in the history`);
+export const trackedByGit = (root: string, env: NodeJS.ProcessEnv): Promise<boolean> => trackedAt(root, KEY_FILE, env);
+
+// Whether git tracks the key file of a place.
+export const placeTrackedByGit = (place: KeyPlace, env: NodeJS.ProcessEnv): Promise<boolean> => trackedAt(place.gitRoot, place.gitFile, env);
+
+// The text of a key file that is fit to be written to: what the reader would
+// refuse, this refuses, git included. Null where there is no file yet.
+export async function checkedKeyText(place: KeyPlace, env: NodeJS.ProcessEnv): Promise<string | null> {
+  let text: string;
+  try {
+    text = readKeyText(place);
+  } catch (error) {
+    if (error instanceof KeyFileMissing) return null;
+    throw error;
   }
+  parseKeyFile(text, place.label);
+  if (await placeTrackedByGit(place, env)) throw new KeyFileProblem(place.tracked);
+  return text;
+}
+
+// The value of one name in a key file. Rejects with a KeyFileProblem that says
+// what to put right.
+export async function readKeyAt(place: KeyPlace, name: string, env: NodeJS.ProcessEnv): Promise<string> {
+  const value = parseKeyFile(readKeyText(place), place.label).get(name);
+  if (value === undefined) throw new KeyFileProblem(place.noLine(name));
+  if (value === '') throw new KeyFileProblem(`the line for ${name} in ${place.label} has nothing after the "="`);
+  if (await placeTrackedByGit(place, env)) throw new KeyFileProblem(place.tracked);
   return value;
 }
+
+// The value of one name in the project's key file.
+export const readKey = (root: string, name: string, env: NodeJS.ProcessEnv): Promise<string> => readKeyAt(projectPlace(root), name, env);
+
+// The value of one name in the machine's key file.
+export const readMachineKey = (stateDir: string, name: string, env: NodeJS.ProcessEnv): Promise<string> => readKeyAt(machinePlace(stateDir), name, env);
 
 // Whether the directory is inside a git work tree: it or a directory above
 // it holds `.git`.

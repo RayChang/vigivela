@@ -258,7 +258,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
   const listed = before.connections[1];
   assert.match(
     listed?.detail ?? '',
-    /vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: file, env, command, secret-service(, keychain)?\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/,
+    /vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: file, machine, env, command, secret-service(, keychain)?\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/,
   );
   assert.deepEqual([listed?.program, listed?.billingSource], [null, null]);
   assert.match(listed?.version ?? '', /^sdk \d+\.\d+\.\d+$/);
@@ -272,7 +272,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
     assert.equal((await config(d)).executor, null, 'nothing was chosen');
     return record;
   };
-  await failed(['--billing', d.billing], null, 2, 'invalid_request', /Say where the key of the model API is kept: --credential <store>:<name>\. The stores the service can read: file, env, command, secret-service, keychain\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/);
+  await failed(['--billing', d.billing], null, 2, 'invalid_request', /Say where the key of the model API is kept: --credential <store>:<name>\. The stores the service can read: file, machine, env, command, secret-service, keychain\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/);
   // Who pays must be said, and must be the key at the reference, sent where the service sends it.
   const silent = await runCli(d.sb, d.project, ['config', 'executor', 'model-api', '--credential', CREDENTIAL, '--json']);
   assert.equal(silent.code, 2, silent.stdout);
