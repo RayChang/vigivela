@@ -235,7 +235,7 @@ Tools: `reportUsage`, `read` and `list` (the project with the service's director
 
 Write the judgment so that slice 7 can replay it with no order: the request, the tools and the mapping of verdicts are functions of the tree to read, the contract, and a recorder of runs. At a review the recorder writes `check_runs`.
 
-A review cut short (cancel, stop of the service) records nothing, as today; after a restart the review runs again from its start and the cut-short call is finished as `interrupted` with a usage record of unknown size.
+A review cut short (cancel, stop of the service) records nothing, as today; after a restart the review runs again from its start and the cut-short call is finished as `interrupted` with a usage record of unknown size. An answer a restart finds recorded and not applied is marked applied and not used: its review was never recorded, so the review is made afresh, with a new call.
 
 **What a verdict becomes** (a pure function in `src/engine/checks.ts` or a new `src/engine/judging.ts`, with unit tests). The response must give exactly one verdict for each criterion asked and none for another; else it is out of shape. Per criterion, in `auto`:
 
