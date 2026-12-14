@@ -30,7 +30,7 @@ Vigivela is a CLI tool for managing work within a project. Users can also operat
 | Operator or reviewer | Investigate blocked work, verify results, and take over or cancel when needed. | The last successful step, the outcome of external actions, and what can happen next. |
 | Integration developer | Add a source, model, tool, or host. | Public contracts for submitting or claiming work and a common format for orders and reports. |
 
-On first use, run `vigivela init` in the project directory, confirm the project context, and choose how the service will run work. Submit a request through the CLI or plugin. Keep the order ID to answer questions or retrieve the report later from either interface.
+On a new machine, run `vigivela setup` once: it checks the sandbox, lets the user choose which AI does the work and who pays, and tries it. Then run `vigivela init` in the project directory, confirm the project context, and confirm how the service will run work. Submit a request through the CLI or plugin. Keep the order ID to answer questions or retrieve the report later from either interface.
 
 ## 3. Installation, projects, and interfaces
 
@@ -60,8 +60,8 @@ Skills describe how to carry out work. The project knowledge base supplies rules
 | Configuration or condition | Required behavior |
 |---|---|
 | Project specifies an executor | Use the project preference. If a per-order override is allowed, display and record its authorization. |
-| No executor specified and an API connection is available | Use the selected default API provider. Each additional provider must pass the same contract tests. |
-| No API key and one available local agent | Show the choice during setup. Subsequent orders may use it automatically. |
+| No executor specified and the machine has a default | Propose the machine's default when the project is initialized, with who pays. Once confirmed it is the project's own choice: a later change of the machine's default affects new projects only. Each additional provider must pass the same contract tests. |
+| No API key and one available local agent | Show the choice during setup and have it confirmed. Subsequent orders of a project that confirmed it use it automatically. |
 | No API key and several available agents | Select and save a preference during setup. Wait for a choice if none exists. |
 | Executor offline, login required, quota exhausted, or capability missing | Save the state, cause, next action, and available alternatives. Switching billing methods requires authorization and budget. |
 

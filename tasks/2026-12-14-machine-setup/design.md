@@ -1,6 +1,6 @@
 # Setting up a machine: `vigivela setup` and `vigivela doctor`
 
-Status: proposed on 2026-12-14, waits for the user. Nothing is built. The user asked for a setup flow designed from the experience of professional software teams, after seeing that Vigivela has no such step.
+Status: agreed by the user on 2026-12-14. Nothing is built. The user asked for a setup flow designed from the experience of professional software teams, after seeing that Vigivela has no such step.
 
 ## What is there today
 
@@ -137,14 +137,15 @@ The checks run in the service, because its environment counts and not the shell'
 
 ## Slices
 
-Each is usable by itself.
+In the order of `dispatch.md`. Each is usable by itself.
 
 1. `vigivela doctor`, with the checks in the service. No new table.
-2. Machine settings, `vigivela setup` steps 1, 2 and 4 for an AI that is ready or a key that has a place, and the question in `init`.
-3. The machine key file and the prompt without echo.
+2. The machine's key file as a store (`machine:<NAME>`) and the prompt without echo. No new table.
+3. Machine settings, and the wall looked for again without a restart.
 4. The try-out call.
+5. `vigivela setup`, and the question in `init`.
 
-The table in slice 2 needs the next free migration number. The branch that builds the judging roles has taken 11 and 12 and plans more, so slice 2 starts after that branch is merged.
+The table in slice 3 needs the next free migration number. The branch that builds the judging roles has taken 11 and 12, plans more and is changing the wall's files, so slices 3 to 5 start after that branch is merged.
 
 ## Acceptance criteria
 
@@ -160,5 +161,4 @@ The table in slice 2 needs the next free migration number. The branch that build
 
 ## Open items
 
-1. The user agrees to the flow, or changes it. `docs/` (specification, PRD) is changed only after that.
-2. Whether a project follows the machine's default later on, or keeps what it was given. Recommended: it keeps it, as above. The PRD's table in R05 can be read the other way ("Use the selected default API provider").
+None. Decided by the user on 2026-12-14: the flow as above, and a project keeps the choice it confirmed when the machine's default changes. The PRD's table in R05 says so now.
