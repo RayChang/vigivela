@@ -633,7 +633,7 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
   assert.match(shown.basic.digest, /^sha256:[0-9a-f]{64}$/);
   assert.deepEqual(shown.basic.rules.gates, { clarify: 'person', start: 'shadow', change: 'auto', accept: 'person', unblock: 'person', resume: 'auto' });
   assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 400_000, maxAttempts: 4 }]);
-  assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6 });
+  assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: false });
   assert.deepEqual(shown.basic.rules.ceilings, { orderTokens: 600_000, dailyTokens: 3_000_000, ordersPerDay: 20 });
   const text = (await runCli(d.sb, d.project, ['policy'])).stdout;
   assert.match(text, /No policy is accepted: every gate is a person's\./);

@@ -51,7 +51,7 @@ export const DEFAULT_LIMITS: PolicyLimits = {
 
 export const DEFAULT_ACCEPTANCE: AcceptanceRules = { evaluatorMayJudge: false, evaluatorMayRun: false };
 
-export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 };
+export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false };
 
 export class PolicyFileError extends Error {}
 
@@ -145,7 +145,7 @@ function parseAdmission(value: unknown): AdmissionRule[] {
   return rules;
 }
 
-const CHANGE_KEYS = ['widenWithin', 'widenBeside', 'maxWidenings', 'maxRequests'] as const;
+const CHANGE_KEYS = ['widenWithin', 'widenBeside', 'maxWidenings', 'maxRequests', 'arbiter'] as const;
 
 function parseChange(value: unknown): ChangeRules {
   if (value === undefined) return { ...NO_CHANGE };
@@ -153,6 +153,8 @@ function parseChange(value: unknown): ChangeRules {
   onlyKeys(value, CHANGE_KEYS, 'change');
   const widenBeside = value.widenBeside ?? false;
   if (typeof widenBeside !== 'boolean') bad('change.widenBeside must be true or false');
+  const arbiter = value.arbiter === undefined ? false : value.arbiter;
+  if (typeof arbiter !== 'boolean') bad('change.arbiter must be true or false');
   const maxWidenings = value.maxWidenings === undefined ? 0 : whole(value.maxWidenings, 'change.maxWidenings', 0);
   return {
     widenWithin: value.widenWithin === undefined ? [] : paths(value.widenWithin, 'change.widenWithin'),
@@ -160,6 +162,7 @@ function parseChange(value: unknown): ChangeRules {
     maxWidenings,
     // With no cap of its own, an order may ask as often as the system may widen.
     maxRequests: value.maxRequests === undefined ? maxWidenings : whole(value.maxRequests, 'change.maxRequests', 0),
+    arbiter,
   };
 }
 
@@ -239,7 +242,7 @@ function parseLimits(value: unknown): PolicyLimits {
 // Rules stored by an earlier version lack the fields added since: they are
 // read with the defaults, so every reader sees whole rules.
 export function completeRules(rules: PolicyRules): PolicyRules {
-  return { ...rules, acceptance: { ...DEFAULT_ACCEPTANCE, ...rules.acceptance }, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
+  return { ...rules, acceptance: { ...DEFAULT_ACCEPTANCE, ...rules.acceptance }, change: { ...NO_CHANGE, ...rules.change }, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
 }
 
 // The rules a parsed policy file states. Throws PolicyFileError with the first problem.

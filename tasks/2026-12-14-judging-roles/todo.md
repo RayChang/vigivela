@@ -14,7 +14,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 2: the resolver at `unblock`. Rung 2 for `no_progress` and `rounds`; `priorResolution`; `resolutionRuns`, `resolutionShare`; a proposed change goes to the `change` gate; `impossible` reaches a person with the options; the budget extension by rule; `shadow`
 - [x] Slice 3: the evaluator judges at `accept`. The procedure, the runs it causes behind the wall, `pass` without a recorded run stored as `pending`; `acceptance.*`; `shadow`
 - [x] Slice 4: the contract before work. `negotiate` in `draft`: objections, rounds, the procedure frozen with the revision, the mark "needs a person"; admission names the agreement
-- [ ] Slice 5: the arbiter at `change`. A second lock on a change the rules allow: allow, deny, escalate; out of shape or unavailable reaches a person
+- [x] Slice 5: the arbiter at `change`. A second lock on a change the rules allow: allow, deny, escalate; out of shape or unavailable reaches a person
 - [ ] Slice 6: holdout checks. `hidden` paths of a registered check: absent from the work copy and from what a model may read; a failure tells the worker the name and what passing shows
 - [ ] Slice 7: canaries and the sampled audit. Known-bad cases kept by the service, their steering variants, `vigivela canaries`; `accept` in `auto` only after a clean run; a miss holds the gate at `person`; `acceptance.auditSample`, `vigivela audits`
 - [ ] Slice 8: the `clarify` gate. The resolver answers a question about the project or a choice inside the agreement; the answer is an assumption in the report
@@ -111,6 +111,8 @@ Each is a drill in `bun run test` with the scripted executor, behind the wall, u
 **J23. The resolver answers questions asked during work only.** A question asked at intake reaches a person as before: no agreement is in force yet, so there is nothing for an answer to stay inside of, and the person is about to read the draft anyway.
 
 **J24. While a person has not decided, the policy view does not say what the service concluded.** The counts of `vigivela policy` for a gate in `shadow` count a conclusion a person has not decided yet as "not decided yet" whatever its verdict (`waiting`), and count "the rules gave to a person" (`escalated`) only once the person has decided. Reason: the split between the two told the person, while they were deciding, whether the service would have decided by itself; the spec says the person is not shown the conclusion. Found by the verifier of slice 3; it held for every gate since stage 4. The shape of the record is unchanged.
+
+**J25. In `shadow`, that the arbiter was asked can be seen.** The arbiter is asked only about a change the rules allow (J7), and asking is an event of the order (`arbitration_requested`) and a step that `status` shows while the call runs. A person who reads the events of an order at a `change` gate in `shadow` can therefore tell that the rules allowed the change. What stays hidden until they decide is what the system would have done: the arbiter's verdict and its reason. Hiding the asking too would mean asking the arbiter about every change in `shadow`, which spends tokens on changes it may never decide, or filtering the event log by the reader, which nothing else does. Accepted as it is; the rules are the owner's own and `vigivela policy` shows them. Noted by the verifier of slice 5.
 
 ### Slice notes
 
@@ -544,6 +546,7 @@ For the user. None blocks this stage.
 4. **The general checks that ship with Vigivela** (U11). Not designed yet: what such a check can be for any project. Recommended: its own task after this stage.
 5. **Thresholds of acceptance** (proposed with the blind-judge experiment: 1 wrong in 10 audited, 1 in 5 sent back). They belong to the dial of stage 6. This stage holds the gate at the first miss.
 6. **The arbiter's residual channel** (J8): paths and IDs are chosen by the worker. Accepted with the design; the `shadow` record at `change` is where it would show.
+7. **Other model providers.** Decided by the user on 2026-12-14: Vigivela supports at least OpenAI, Gemini and Ollama's cloud beside Anthropic. How is open: the user proposed the Vercel AI SDK (the `ai` package with one provider package per service; Ollama through a community provider or the OpenAI-compatible one). Recommended: its own task after this stage, opened by a trial that the SDK runs inside the compiled executable (the dependency rule) and that each provider reports tool calls and token usage as the service needs them; the adapter written with Anthropic's own SDK stays as it is until then. Slice 9a puts the roles on the one conversation loop of the model-API executor, so they follow when the layer below it changes.
 
 ## Results
 
