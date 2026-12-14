@@ -28,7 +28,8 @@ import { SandboxManager, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox
 import javaAgent from '@anthropic-ai/sandbox-runtime/vendor/java-proxy-agent/srt-proxy-agent.jar' with { type: 'file' };
 import applySeccompArm64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/arm64/apply-seccomp' with { type: 'file' };
 import applySeccompX64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp' with { type: 'file' };
-import { spawnSync } from 'node:child_process';
+import { dlopen, FFIType, ptr } from 'bun:ffi';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -533,6 +534,8 @@ interface MacOptions {
   path: string | undefined;
   // Where each process gets its own scratch directory and its lifeline.
   scratch: string;
+  // A directory beside them that no process is shown (see `endRun`).
+  elsewhere: string;
   javaAgent: string;
 }
 
@@ -546,6 +549,100 @@ function linkNeeded(home: string, own: string, files: readonly string[]): void {
     const link = join(own, relative(home, file));
     mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
     symlinkSync(realPath(file), link);
+  }
+}
+
+// What a run left running, ended from outside its sandbox. A walled program
+// can end its reaper and the reaper's watcher (they share its sandbox), and
+// a process it left can leave its group and session, lose its parent, and
+// change its name and environment. It cannot leave its sandbox, and only its
+// run's sandbox may read that run's scratch directory. So a process of this
+// user that is sandboxed, may read the run's directory, and may not read a
+// directory beside it that no run is shown, is one of the run's: the second
+// test keeps out the system's own sandboxed helpers that may read most files.
+// The question is the system's `sandbox_check`. It takes variable arguments,
+// which on arm64 go on the stack: there the path is the ninth argument, after
+// five unused registers.
+export interface SandboxQuery {
+  pids: () => number[];
+  sandboxed: (pid: number) => boolean;
+  mayRead: (pid: number, path: string) => boolean;
+}
+
+const SANDBOX_FILTER_PATH = 1;
+const SANDBOX_CHECK_NO_REPORT = 0x40000000;
+let sandboxQuery: SandboxQuery | null | undefined;
+
+function querySandboxes(): SandboxQuery | null {
+  if (sandboxQuery !== undefined) return sandboxQuery;
+  sandboxQuery = null;
+  if (process.platform !== 'darwin') return sandboxQuery;
+  try {
+    const listing = dlopen('/usr/lib/libSystem.B.dylib', { proc_listallpids: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 } });
+    const cString = (text: string): Buffer => Buffer.from(`${text}\0`);
+    const readData = cString('file-read-data');
+    let check: (pid: number, operation: Buffer | null, type: number, path: Buffer | null) => number;
+    if (process.arch === 'arm64') {
+      const lib = dlopen('/usr/lib/libSystem.B.dylib', {
+        sandbox_check: { args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
+      });
+      check = (pid, operation, type, path) => lib.symbols.sandbox_check(pid, operation === null ? null : ptr(operation), type, 0, 0, 0, 0, 0, path === null ? null : ptr(path));
+    } else {
+      const lib = dlopen('/usr/lib/libSystem.B.dylib', { sandbox_check: { args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
+      check = (pid, operation, type, path) => lib.symbols.sandbox_check(pid, operation === null ? null : ptr(operation), type, path === null ? null : ptr(path));
+    }
+    sandboxQuery = {
+      pids: () => {
+        const count = listing.symbols.proc_listallpids(null, 0);
+        if (count <= 0) return [];
+        const found = new Int32Array(count + 256);
+        const listed = listing.symbols.proc_listallpids(ptr(found), found.byteLength);
+        return [...found.subarray(0, Math.max(0, listed))].filter((pid) => pid > 1 && pid !== process.pid);
+      },
+      sandboxed: (pid) => check(pid, null, 0, null) === 1,
+      mayRead: (pid, path) => check(pid, readData, SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT, cString(path)) === 0,
+    };
+  } catch {
+    sandboxQuery = null;
+  }
+  return sandboxQuery;
+}
+
+// The processes of the run whose scratch directory is `run`.
+export function runProcesses(query: SandboxQuery, run: string, elsewhere: string): number[] {
+  return query.pids().filter((pid) => query.sandboxed(pid) && query.mayRead(pid, run) && !query.mayRead(pid, elsewhere));
+}
+
+// End them, and what they start meanwhile. A process still listed after its
+// SIGKILL is one its parent has not yet collected.
+function endRun(run: string, elsewhere: string): void {
+  const query = querySandboxes();
+  if (query === null || !existsSync(run) || !existsSync(elsewhere)) return;
+  let signalled = new Set<number>();
+  for (let pass = 0; pass < 50; pass++) {
+    const found = runProcesses(query, run, elsewhere);
+    if (found.every((pid) => signalled.has(pid))) return;
+    for (const pid of found) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+    signalled = new Set(found);
+    Bun.sleepSync(10);
+  }
+}
+
+// Every run a service left (a service that was killed released none of them).
+function endLeftRuns(scratch: string, elsewhere: string): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(scratch);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const run = join(scratch, entry);
+    if (!entry.endsWith('.life')) endRun(run, elsewhere);
   }
 }
 
@@ -615,8 +712,10 @@ function macWallOf(options: MacOptions): Wall {
           if (released) return;
           released = true;
           SandboxManager.unregisterCommandNetworkLists(commandId);
-          // Its end: a reaper that still runs ends what is left.
+          // Its end: a reaper that still runs ends what is left, and what
+          // outlived its reaper is ended from here.
           if (lifeline !== null) closeSync(lifeline);
+          endRun(scratch, options.elsewhere);
           cleanUp();
         },
       };
@@ -625,6 +724,7 @@ function macWallOf(options: MacOptions): Wall {
     environment,
     close: async () => {
       await SandboxManager.reset();
+      endLeftRuns(options.scratch, options.elsewhere);
       rmSync(options.scratch, { recursive: true, force: true });
     },
   };
@@ -653,10 +753,14 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
   }
   const helperDir = realPath(config.helperDir);
   const scratch = join(helperDir, 'scratch');
+  const elsewhere = join(helperDir, 'elsewhere');
   let agent: string;
   try {
     agent = materialize(javaAgent, helperDir, 'srt-proxy-agent.jar', 0o644);
-    // What processes of an earlier run of the service left: they ended with it.
+    // What processes of an earlier run of the service left: those that
+    // outlived their reaper are ended here, the others ended with it.
+    mkdirSync(elsewhere, { recursive: true, mode: 0o700 });
+    endLeftRuns(scratch, elsewhere);
     rmSync(scratch, { recursive: true, force: true });
     mkdirSync(scratch, { recursive: true, mode: 0o700 });
     await SandboxManager.reset();
@@ -664,7 +768,7 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
   } catch (error) {
     return failed('the sandbox runtime could not be started', (error as Error).message);
   }
-  const wall = macWallOf({ home: config.home, shown, hidden: config.hidden, path: config.path, scratch, javaAgent: agent });
+  const wall = macWallOf({ home: config.home, shown, hidden: config.hidden, path: config.path, scratch, elsewhere, javaAgent: agent });
   // One trial run: the profile must be one this system accepts.
   try {
     const trial = await wall.wrap(['/usr/bin/true'], { root: '/usr/bin', source: '/usr/bin', writable: false }, process.env);
@@ -679,6 +783,31 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
   } catch (error) {
     await wall.close();
     return failed('a trial run behind the sandbox runtime wall failed', (error as Error).message);
+  }
+  // A second: the processes of a run are found from outside its sandbox, or
+  // what outlives a reaper could not be ended.
+  const findable = 'the wall could not find the processes of a trial run from outside their sandbox';
+  try {
+    const probe = await wall.wrap(['/bin/sleep', '30'], { root: '/usr/bin', source: '/usr/bin', writable: false }, process.env);
+    const run = dirname(probe.env.TMPDIR ?? '');
+    const child = spawn(probe.argv[0] ?? '/bin/sh', probe.argv.slice(1), { cwd: probe.cwd, env: probe.env, stdio: 'ignore' });
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    const query = querySandboxes();
+    let found = false;
+    for (let tries = 0; query !== null && !found && tries < 100; tries++) {
+      found = runProcesses(query, run, elsewhere).length > 0;
+      if (!found) await Bun.sleep(20);
+    }
+    probe.release();
+    if (!found) child.kill('SIGKILL');
+    await Promise.race([exited, Bun.sleep(5_000)]);
+    if (!found) {
+      await wall.close();
+      return failed(findable, query === null ? 'the system did not answer which sandbox a process is in' : 'no process of the trial run was found');
+    }
+  } catch (error) {
+    await wall.close();
+    return failed(findable, (error as Error).message);
   }
   return wall;
 }
