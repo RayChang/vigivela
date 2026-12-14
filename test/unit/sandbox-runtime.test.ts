@@ -313,6 +313,20 @@ test('on a Mac a process is pointed at its own temporary directory and its own h
   });
 });
 
+test('a directory named in a roundabout way ends in the process\'s own home or is left as it is, never beside that home', () => {
+  const own = '/state/wall/scratch/run/home';
+  const moved = (value: string): string | undefined => macEnvironment({ CFG: value }, { inherit: ['CFG'] }, '/Users/u', '/state/wall/scratch/run').CFG;
+  assert.equal(moved('/Users/u/a/../b/'), `${own}/b`);
+  assert.equal(moved('/Users/u/a/../../x'), '/Users/u/a/../../x', 'it is outside the home');
+  assert.equal(moved('/Users/u/../../etc'), '/Users/u/../../etc');
+  assert.equal(moved('/Users/u'), '/Users/u');
+  assert.equal(moved('/Users/u/'), '/Users/u/');
+  assert.equal(moved('/Users/under/a'), '/Users/under/a');
+  assert.equal(moved('a/b'), 'a/b');
+  // A Mac's file system takes both for the same directory; elsewhere they are two.
+  assert.equal(moved('/users/U/a/b'), MAC ? `${own}/a/b` : '/users/U/a/b');
+});
+
 test.skipIf(!MAC)('on a Mac the wall starts and confines when the state directory is reached through a link', async () => {
   // A Mac's sandbox judges a path where it really is, so the wall's own files
   // must be shown there, not under the link the service was given.
