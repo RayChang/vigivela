@@ -59,3 +59,17 @@ test('a file of the secrets directory is never a context document, by its path o
   assert.equal(inspectFile(root, '.vigivela/policy.json').status, 'ok');
   assert.equal(inspectFile(root, '.vigivela/secrets/absent').status, 'missing');
 });
+
+// A file system that ignores case: the directory is the same one whatever case it is named in.
+test.skipIf(process.platform !== 'darwin')('a file of the secrets directory is never a context document, named in another case or kept under another case on disk', async () => {
+  const kept = { status: 'skipped', reason: "lies in the project's secrets directory, which no executor is given" };
+  const shouting = await makeTempDir('vgv-unit-');
+  await mkdir(join(shouting, '.vigivela/secrets'), { recursive: true });
+  await writeFile(join(shouting, '.vigivela/secrets/keys.env'), 'TEAM=sk-made-up-key-0123\n');
+  for (const path of ['.VIGIVELA/SECRETS/keys.env', '.Vigivela/secrets/keys.env', '.vigivela/Secrets/KEYS.ENV']) assert.deepEqual(inspectFile(shouting, path), kept, path);
+  // The directory is named in capitals on disk, and asked for by its usual name.
+  const disk = await makeTempDir('vgv-unit-');
+  await mkdir(join(disk, '.Vigivela/Secrets'), { recursive: true });
+  await writeFile(join(disk, '.Vigivela/Secrets/keys.env'), 'TEAM=sk-made-up-key-0123\n');
+  for (const path of ['.vigivela/secrets/keys.env', '.Vigivela/Secrets/keys.env', '.VIGIVELA/SECRETS/keys.env']) assert.deepEqual(inspectFile(disk, path), kept, path);
+});

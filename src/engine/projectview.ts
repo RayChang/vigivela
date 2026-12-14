@@ -10,7 +10,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join, relative, sep } from 'node:path';
 import { normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 import { isSecretsDir } from '../project/secrets.ts';
-import { realPath, within } from './wall.ts';
+import { realPath, samePath, within } from './wall.ts';
 import { NOT_COPIED } from './workcopy.ts';
 
 export const VIEW_MAX_FILE_BYTES = 256 * 1024;
@@ -116,7 +116,7 @@ export function listProjectDir(root: string, path: string, hidden: readonly stri
   for (const name of names) {
     if (top && NOT_COPIED.has(name)) continue;
     const file = join(real, name);
-    if (hiddenReal.includes(file)) continue;
+    if (hiddenReal.some((dir) => samePath(dir, file))) continue;
     let kind: ViewEntry['kind'] = 'other';
     try {
       const stat = lstatSync(file);

@@ -5,6 +5,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'no
 import { join } from 'node:path';
 import type { ContextSource, SkillSource, SkippedSource, SourceSet } from '../core/contracts.ts';
 import { isWithin } from './resolve.ts';
+import { foldPath } from '../engine/wall.ts';
 import { secretsDirOf } from './secrets.ts';
 
 export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'] as const;
@@ -46,7 +47,8 @@ export function inspectFile(root: string, relPath: string): Inspection {
   }
   if (!isWithin(root, realPath)) return { status: 'skipped', reason: 'resolves outside the project root' };
   // A key is never a document an executor is given, by the path asked for or by where it leads.
-  if (isWithin(secretsDirOf(root), abs) || isWithin(realOr(secretsDirOf(root)), realPath)) {
+  // Folded on a Mac, whose file system ignores case; elsewhere `foldPath` leaves a path as it is.
+  if (isWithin(foldPath(secretsDirOf(root)), foldPath(abs)) || isWithin(foldPath(realOr(secretsDirOf(root))), foldPath(realPath))) {
     return { status: 'skipped', reason: "lies in the project's secrets directory, which no executor is given" };
   }
   const stat = statSync(realPath);

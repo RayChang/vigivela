@@ -247,3 +247,14 @@ test('a secrets directory is not part of the copy, of this project or of one ins
   assert.deepEqual(paths(diff.changed), ['.vigivela/secrets/keys.env']);
   assert.deepEqual(diff.deleted, []);
 });
+
+// A file system that ignores case: the directory is the same one whatever case it is named in.
+test.skipIf(process.platform !== 'darwin')('the copy holds no secrets directory that is kept under another case on disk', async () => {
+  const { root, copy } = await project();
+  mkdirSync(join(root, '.Vigivela/Secrets'), { recursive: true });
+  writeFileSync(join(root, '.Vigivela/Secrets/keys.env'), 'TEAM=sk-made-up-key-0123\n');
+  writeFileSync(join(root, '.Vigivela/policy.json'), '{}\n');
+  const manifest = createWorkCopy(root, copy, [secretsDirOf(root)]);
+  assert.deepEqual(Object.keys(manifest).filter((p) => p.toLowerCase().includes('secrets')), []);
+  assert.equal(manifest['.Vigivela/policy.json']?.kind, 'file');
+});

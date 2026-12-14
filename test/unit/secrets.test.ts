@@ -271,3 +271,13 @@ test('a key file that git tracks is refused; git is asked about that file and no
     assert.equal(await readKey(root, 'TEAM', env), VALUE);
   }
 });
+
+test.skipIf(process.platform !== 'darwin')('a directory is some project\'s secrets directory in any case of letters, where the file system ignores case', () => {
+  for (const dir of ['/p/.vigivela/secrets', '/p/.VIGIVELA/SECRETS', '/p/.Vigivela/Secrets']) assert.equal(isSecretsDir(dir), true, dir);
+  assert.equal(isSecretsDir('/p/.vigivela/other'), false);
+});
+
+test.skipIf(process.platform === 'darwin')('elsewhere a directory is the secrets directory by its exact name only', () => {
+  assert.equal(isSecretsDir('/p/.VIGIVELA/SECRETS'), false);
+  assert.equal(isSecretsDir('/p/.vigivela/secrets'), true);
+});

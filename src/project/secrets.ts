@@ -15,7 +15,7 @@ import { execFile } from 'node:child_process';
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { KeyFileSetup } from '../core/contracts.ts';
-import { findProgram } from '../engine/wall.ts';
+import { findProgram, samePath } from '../engine/wall.ts';
 
 const CONFIG_DIR = '.vigivela';
 export const SECRETS_DIR = `${CONFIG_DIR}/secrets`;
@@ -27,7 +27,7 @@ export const secretsDirOf = (root: string): string => join(root, CONFIG_DIR, 'se
 export const keyFileOf = (root: string): string => join(secretsDirOf(root), 'keys.env');
 
 // Whether a directory is some project's secrets directory, by its name.
-export const isSecretsDir = (dir: string): boolean => basename(dir) === 'secrets' && basename(dirname(dir)) === CONFIG_DIR;
+export const isSecretsDir = (dir: string): boolean => samePath(basename(dir), 'secrets') && samePath(basename(dirname(dir)), CONFIG_DIR);
 
 // The key file cannot be used. The message names the file and the reason,
 // never a value, and ends up on an order that waits.
