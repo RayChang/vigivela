@@ -21,7 +21,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 9a: the model API executor plays the four roles, with a stand-in for the model service
 - [ ] Slice 9b: Claude Code plays roles: put to the user on 2026-12-15 with the recommendation to leave it to the task of other providers (see Open items); not built unless they say so
 - [x] Bring the branch up to `develop` (re-plan of 2026-12-15, see "Slice notes → The branch and `develop`"): rebase, resolve, build, typecheck, the whole suite, independent verification
-- [ ] Slice 10a: plain output of `policy`, `report` and criterion lines; the report's count of a person's clarifications; the tests the inventory found missing
+- [x] Slice 10a: plain output of `policy`, `report` and criterion lines; the report's count of a person's clarifications; the tests the inventory found missing
 - [ ] Slice 10b: spec and plan text
 - [ ] `bun run build`, `bun run typecheck`, `bun run test`
 - [ ] Mutation checks of the new rules
@@ -560,7 +560,9 @@ Written from an inventory of everything public the branch added (a `dispatch-sco
 - `--project` on `canaries`, `canaries run`, `canaries remove`, `audits`, `audits done`: by the project's ID and by its path from another directory; a path that is no registered project is `project_not_registered`.
 - Plain output: the `audit:` line of `vigivela policy` in both cases; the line `vigivela audits done` prints; the `deny` wording of a decision and of a referred decision in `vigivela report`; the `, hidden check` mark of a criterion line; every line item 1 to 4 above adds.
 - A role call with a key kept for the machine (the store `machine`, which `develop` added): the model API executor's role call reads it through the same reader as a work call. One test with the real reader and a key file of the test's own state directory.
-- Shapes. Each record of this stage with its own `schemaVersion` (`CanaryCase`, `CanaryRun`, `GateHold`, `CanariesView`, `Audit`, `AuditsView`) and each field this stage added to an older record (`autonomy.resolverAnswers` and its entries, `PolicyView.holds`, the policy's `acceptance`, `change.arbiter`, the four new limits, a criterion's `procedure`, `needsPerson` and `hidden`, a registered check's `hidden`, the verdict `deny`, the evidence tool `evaluator`, the four usage phases) has a test that fixes the exact set of keys (and the `schemaVersion`) of the record as a command returns it. Where the inventory shows one, nothing is added; where a test checks only some keys, it is completed. The implementer reports the `path:line` for each.
+- Shapes. Each record of this stage with its own `schemaVersion` (`CanaryCase`, `CanaryRun`, `GateHold`, `CanariesView`, `Audit`, `AuditsView`) and each field this stage added to an older record (`autonomy.resolverAnswers` and its entries, `PolicyView.holds`, the policy's `acceptance`, `change.arbiter`, the four new limits, a criterion's `procedure`, `needsPerson` and `hidden`, a registered check's `hidden`, the verdict `deny`, the evidence tool `evaluator`, the four usage phases) has a test that fixes the exact set of keys (and the `schemaVersion`) of the record as a command returns it (the policy view has the key `holds` only while a hold is in force: both cases are fixed). Where the inventory shows one, nothing is added; where a test checks only some keys, it is completed. The implementer reports the `path:line` for each.
+
+**Where a plain line is tested.** A line of plain output is asserted whole in the unit test of the formatter (`test/unit/format.test.ts`), with every variant the specification names (each case of a line, the cut of a long answer, the mark for unmeasured calls, no line at all), because the formatter is a function of the record alone. Each line is asserted once more through the built `vigivela` in a drill, which shows that the command prints it from a record the service really made; a drill does not repeat the variants. (The first verification of 10a asked for every variant through a drill: the lead's brief to the verifier had said so by mistake.)
 
 **J28. The refusal of a deliverable under a hidden path keeps the code `checks_changed`.** At drafting such a draft goes back to the worker as a problem of the proposal and never reaches a person. At approval it can only be found where the accepted checks are no longer the ones the draft was written with (a check gained a hidden path meanwhile), which is what `checks_changed` says; its message names the hidden path and what to do. A code of its own would be a second name for the same situation.
 
@@ -602,6 +604,11 @@ Slice 7a (canaries), each must turn a named test of `test/integration/drill-cana
 - `acceptStanding` in `src/engine/ladder.ts`: a run counted though it started before the acceptance; a run of another check set or evaluator counted; a hold ignored → `test/unit/ladder.test.ts` and behaviours 2, 4 and 5 of the drill.
 - `evaluatorStanding` in `src/engine/canaries.ts`: `missed` only when the candidate is `accepted` → behaviour 10; `undecided` treated as `not_asked` → behaviour 12.
 - `replayVariant`: `call` other than 1, or a tree named apart from an attempt's → behaviour 9.
+
+Slice 10a (still to mutate at the end of the stage):
+
+- `src/engine/report.ts` (`interventionKind`): every `clarification` counted again → the test of the resolver's answer in `auto` (shown red before the fix: `clarifications: 1` for an answer of `resolver:scripted:default`).
+- `src/cli/format.ts`: `needsPerson` and `procedure` swapped in `criterionLine`; the cut of an answer moved from 300 characters; a role's phase dropped from `rolesUsageLine`; the `evaluator:` line's cases swapped.
 
 Slice 9a (the model API plays the roles); the implementer showed red in `test/unit/model-api.test.ts` and `test/unit/executors.test.ts`: a refusal of the wall told to the model instead of ending the call; a role's failure text left unmasked; a kept adapter reused after a new choice of executor; a tool not offered carried out; `write_file` carried out for a role. Still to mutate at the end of the stage:
 

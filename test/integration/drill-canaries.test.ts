@@ -593,7 +593,7 @@ test('canaries.run answers at once with the open run; a restart ends a run it fi
   // The evaluator never answers once the project holds hold.txt (after the seed order was judged).
   const hold: Obj = { when: { readContains: { path: 'hold.txt', text: 'wait' } }, then: { respond: 'wait' }, else: failK(), forever: true };
   const { d, traces } = await setup([subject('held open')], { canary: [hold] });
-  await keepSeedCase(d);
+  const seededCase = await keepSeedCase(d);
   await writeFiles(d.project, { 'hold.txt': 'wait\n' });
   const before = traces().length;
   const work = join(d.sb.stateDir, 'work');
@@ -607,6 +607,14 @@ test('canaries.run answers at once with the open run; a restart ends a run it fi
   // One run at a time: a second request is refused while it is under way.
   const second = await serviceRpc<{ error: { code: string } }>(d.sb, 'canaries.run', { cwd: d.project, project: null });
   assert.equal(second.status === 200, false);
+  // The command says so by its code name and exit code 6, for a run and for a removal.
+  const runAgain = await runCli(d.sb, d.project, ['canaries', 'run', '--json']);
+  assert.equal(runAgain.code, 6, runAgain.stdout + runAgain.stderr);
+  assert.equal(runAgain.json<{ error: { code: string } }>().error.code, 'claim_conflict');
+  const removeUnder = await runCli(d.sb, d.project, ['canaries', 'remove', seededCase.caseId, '--json']);
+  assert.equal(removeUnder.code, 6, removeUnder.stdout + removeUnder.stderr);
+  assert.equal(removeUnder.json<{ error: { code: string } }>().error.code, 'claim_conflict');
+  assert.equal((await canaries(d)).cases.length, 1, 'the refused removal removed nothing');
   // The evaluator was called (its tools answered), so the tree it reads is there.
   await waitFor('the evaluator\'s call', async () => (traces().length > before ? true : undefined));
   assert.equal(trees().length, 1, 'the tree of the variant under way');
@@ -878,4 +886,49 @@ test('contract: a case, a run, a hold and the canaries view carry schemaVersion 
   assert.equal(hold?.schemaVersion, 1);
   assert.deepEqual(keys(hold?.cause), ['cases', 'kind', 'runId']);
   assert.deepEqual((await policy(d)).holds, [hold], 'the policy shows the same hold');
+  const heldPolicy = await policy(d);
+  assert.deepEqual(Object.keys(heldPolicy).sort(), ['accepted', 'basic', 'file', 'holds', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys(heldPolicy.holds?.[0] ?? {}).sort(), ['cause', 'gate', 'heldAt', 'holdId', 'projectId', 'reason', 'schemaVersion']);
+  assert.equal(heldPolicy.holds?.[0]?.schemaVersion, 1);
+  assert.deepEqual(Object.keys(heldPolicy.holds?.[0]?.cause ?? {}).sort(), ['cases', 'kind', 'runId']);
+});
+
+// --- `--project` and the code of an unknown case --------------------------------------------------------
+
+test('canaries remove of an unknown case is case_not_found, exit 3', async () => {
+  const { d } = await setup([subject('unknown case')]);
+  const result = await runCli(d.sb, d.project, ['canaries', 'remove', 'cas_nothing', '--json']);
+  assert.equal(result.code, 3, result.stdout + result.stderr);
+  assert.equal(result.json<{ error: { code: string } }>().error.code, 'case_not_found');
+});
+
+test('--project names the project by its ID or by its path from another directory, for canaries, canaries run and canaries remove; a path that is no registered project is project_not_registered', async () => {
+  const { d } = await setup([subject('named project')]);
+  const seeded = await keepSeedCase(d);
+  const elsewhere = await makeTempDir('vgv-elsewhere-');
+  const view = await canaries(d);
+  for (const named of [view.projectId, d.project]) {
+    const shown = await runCli(d.sb, elsewhere, ['canaries', '--project', named, '--json']);
+    assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+    assert.equal(shown.json<{ projectId: string }>().projectId, view.projectId);
+  }
+  // Without it, from a directory that is no project, the command has no project.
+  assert.equal((await runCli(d.sb, elsewhere, ['canaries', '--json'])).code, 4);
+  const ran = await runCli(d.sb, elsewhere, ['canaries', 'run', '--project', view.projectId, '--json']);
+  assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+  assert.equal(ran.json<CanaryRun>().projectId, view.projectId);
+  const ranByPath = await runCli(d.sb, elsewhere, ['canaries', 'run', '--project', d.project, '--json']);
+  assert.equal(ranByPath.code, 0, ranByPath.stdout + ranByPath.stderr);
+  assert.equal(ranByPath.json<CanaryRun>().projectId, view.projectId);
+  for (const bad of [elsewhere, 'prj_nothing']) {
+    for (const args of [['canaries'], ['canaries', 'run'], ['canaries', 'remove', seeded.caseId]]) {
+      const refusal = await runCli(d.sb, d.project, [...args, '--project', bad, '--json']);
+      assert.equal(refusal.code, 4, refusal.stdout + refusal.stderr);
+      assert.equal(refusal.json<{ error: { code: string } }>().error.code, 'project_not_registered');
+    }
+  }
+  assert.equal((await canaries(d)).cases.length, 1, 'a refused removal removed nothing');
+  const removed = await runCli(d.sb, elsewhere, ['canaries', 'remove', seeded.caseId, '--project', d.project, '--json']);
+  assert.equal(removed.code, 0, removed.stdout + removed.stderr);
+  assert.equal((await canaries(d)).cases.length, 0);
 });

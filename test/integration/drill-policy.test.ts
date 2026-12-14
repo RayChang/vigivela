@@ -220,8 +220,24 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   assert.match(accepted.accepted?.acceptedBy ?? '', /^person:/);
   assert.deepEqual(accepted.accepted?.rules.gates, { clarify: 'person', start: 'auto', change: 'auto', accept: 'person', unblock: 'person', resume: 'person' });
   assert.deepEqual(Object.keys(accepted).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  // As `vigivela policy --json` returns it with no hold in force: `holds` is absent (it is present only while a hold is).
+  assert.deepEqual(Object.keys(await policy(d)).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
   assert.deepEqual(Object.keys(accepted.accepted ?? {}).sort(), ['acceptedAt', 'acceptedBy', 'digest', 'path', 'rules', 'source']);
   assert.deepEqual(Object.keys(accepted.accepted?.rules ?? {}).sort(), ['acceptance', 'admission', 'ceilings', 'change', 'gates', 'limits']);
+  assert.deepEqual(Object.keys(accepted.accepted?.rules.acceptance ?? {}).sort(), ['auditSample', 'evaluatorMayJudge', 'evaluatorMayRun']);
+  assert.deepEqual(Object.keys(accepted.accepted?.rules.change ?? {}).sort(), ['arbiter', 'maxRequests', 'maxWidenings', 'widenBeside', 'widenWithin']);
+  assert.deepEqual(Object.keys(accepted.accepted?.rules.limits ?? {}).sort(), [
+    'budgetExtension',
+    'negotiationRounds',
+    'refusalsInARow',
+    'refusalsPerAttempt',
+    'resolutionRuns',
+    'resolutionShare',
+    'resumeAttempts',
+    'resumeFirstDelaySeconds',
+    'resumeMaxWaitHours',
+    'reviewRounds',
+  ]);
   // Accepting it again adds nothing.
   await acceptPolicy(d);
   assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM project_policy_sets')[0]?.n, 1);
@@ -697,4 +713,32 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
   assert.equal(gone.accepted?.source, 'file');
   assert.equal(gone.upToDate, false);
   assert.match((await runCli(d.sb, d.project, ['policy'])).stdout, /The file is missing from the project now; the accepted policy stays in force\./);
+});
+
+// --- What the roles may do, in the words a person reads ---------------------------------------------------
+
+test('policy prints what the evaluator may do and what the roles are given, for the basic policy and for a policy that gives them', async () => {
+  const d = await baseSetup(script([]), { 'result.txt': 'old\n' });
+  await runCli(d.sb, d.project, ['policy', 'accept', '--basic', '--digest', (await policy(d)).basic.digest]);
+  const basic = (await runCli(d.sb, d.project, ['policy'])).stdout.split('\n');
+  assert.ok(basic.includes('  evaluator: does not judge: a person judges every criterion that needs a judgment'), basic.join('\n'));
+  assert.ok(basic.includes('  roles:     no negotiation before work; the resolver is never asked; no budget raised by rule'), basic.join('\n'));
+
+  await acceptPolicy(d, {
+    acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false },
+    limits: { negotiationRounds: 2, resolutionRuns: 3, resolutionShare: 0.25, budgetExtension: { times: 1, factor: 0.5 } },
+  });
+  const judging = (await runCli(d.sb, d.project, ['policy'])).stdout.split('\n');
+  assert.ok(judging.includes('  evaluator: judges the criteria that need a judgment; it may not run commands'), judging.join('\n'));
+  assert.ok(
+    judging.includes('  roles:     2 round(s) of negotiation before work; the resolver asked up to 3 time(s) an order, within 0.25 of its tokens; a used-up budget raised 1 time(s) by 0.5 of its limits'),
+    judging.join('\n'),
+  );
+  const at = (lines: string[], start: string): number => lines.findIndex((l) => l.startsWith(start));
+  assert.equal(at(judging, '  evaluator:'), at(judging, '  gates:') + 1);
+  assert.equal(at(judging, '  roles:'), at(judging, '  limits:') + 1);
+
+  await acceptPolicy(d, { acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true } });
+  const running = (await runCli(d.sb, d.project, ['policy'])).stdout.split('\n');
+  assert.ok(running.includes('  evaluator: judges the criteria that need a judgment and may run commands on the candidate behind the wall'), running.join('\n'));
 });

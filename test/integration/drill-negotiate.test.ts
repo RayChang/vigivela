@@ -10,8 +10,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
-import { cleanup, makeTempDir, queryDb, startService } from '../helpers/harness.ts';
-import { acceptPolicy, decideOk, inState, pendingKind, policy, proposal, report, script, setup as baseSetup, submit, until, type Drill } from '../helpers/orders.ts';
+import { cleanup, makeTempDir, queryDb, runCli, startService } from '../helpers/harness.ts';
+import { acceptPolicy, decideOk, inState, pendingKind, policy, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -231,7 +231,28 @@ test('a mark the worker set stays and gets no procedure; a mark the evaluator se
   assert.deepEqual(checkOf(d, orderId, 'E'), { kind: 'human', instructions: 'Look at E.', needsPerson: { by: 'evaluator', reason: 'It is a matter of taste.' } });
   assert.deepEqual(checkOf(d, orderId, 'P'), { kind: 'human', instructions: 'Look at P.', procedure: 'Read P.' });
   assert.deepEqual(checkOf(d, orderId, 'N'), { kind: 'human', instructions: 'Look at N.' });
+  // The same criteria as `vigivela status --json` returns them: the exact keys of each criterion and of its check.
+  const shown = new Map((await status(d, orderId)).workOrder?.criteria.map((c) => [c.id, c]));
+  const shownKeys = (id: string): string[] => Object.keys(shown.get(id) ?? {}).sort();
+  const shownCheckKeys = (id: string): string[] => Object.keys(shown.get(id)?.check ?? {}).sort();
+  for (const id of ['W', 'E', 'P', 'N']) assert.deepEqual(shownKeys(id), ['check', 'expected', 'id'], id);
+  assert.deepEqual(shownCheckKeys('W'), ['instructions', 'kind', 'needsPerson']);
+  assert.deepEqual(shownCheckKeys('E'), ['instructions', 'kind', 'needsPerson']);
+  assert.deepEqual(shownCheckKeys('P'), ['instructions', 'kind', 'procedure']);
+  assert.deepEqual(shownCheckKeys('N'), ['instructions', 'kind']);
+  for (const id of ['W', 'E']) {
+    const check = shown.get(id)?.check;
+    assert.deepEqual(Object.keys(check?.kind === 'human' ? (check.needsPerson ?? {}) : {}).sort(), ['by', 'reason'], id);
+  }
   assert.deepEqual(checkOf(d, orderId, 'A'), { kind: 'tool', tool: 'text_contains', path: 'result.txt', text: 'alpha' });
+  // What the person who approves reads about each of them.
+  const plain = (await runCli(d.sb, d.project, ['status', orderId])).stdout;
+  assert.ok(
+    plain.includes(
+      "W: W reads well [a person judges it, by the worker's word: The worker said a person must judge it.]; E: E reads well [a person judges it, by the evaluator's word: It is a matter of taste.]; P: P reads well [the evaluator's procedure: Read P.]; N: N reads well",
+    ),
+    plain,
+  );
 });
 
 // --- 4. Failures -----------------------------------------------------------------------
