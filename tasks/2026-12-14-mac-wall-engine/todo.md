@@ -113,6 +113,17 @@ Each waits for the user's decision; the round passes only when each is decided.
    - (a) Record it as a residual (recommended for this round). It needs a process that sets out to do it; the drills cover every process that does not.
    - (b) Try a second sandbox around the program inside the first, so that the program cannot signal the reaper. Whether `sandbox-exec` can be nested, and whether the reaper can still end what is in the inner one, is not tried.
    - (c) Have the service find the leftovers itself (by a mark in each process's environment or arguments). A process can drop such a mark, so this narrows the gap but does not close it.
+   - (d) *The user's proposal: the service tears down at the end of each run, and after a restart for every run its records say was under way, finding a run's processes by the sandbox they cannot leave.*
+     - The service is outside the sandbox, so no walled process can stop it.
+     - A trial on this Mac (macOS 27.2) used a small C program calling `sandbox_check(pid, "file-read-data", SANDBOX_FILTER_PATH, <path>)`. Two sandboxes each showed only their own mark directory. In each, a process forked, called `setsid` and was left behind: its parent became launchd and it led its own session. Asked from outside about A's mark directory:
+       - A's process answered "sandboxed, allowed";
+       - B's process answered "sandboxed, not allowed";
+       - an ordinary process answered "not sandboxed".
+     - The run's scratch directory is shown to that run alone, so it can serve as the mark.
+     - What is not settled:
+       - `sandbox_check` is not a documented API.
+       - It takes variable arguments, which `bun:ffi` does not call directly. It would need a trial in the compiled program, or a small helper built with the system's compiler.
+       - A drill must show a process that ends the reaper and escapes being ended at normal end, at a time limit, and after a killed service.
 3. **What a process can still learn about the machine.** The user's name (`id -un`; on Linux `/etc/passwd` gives the same); the kind, version and architecture of the system (`uname -s -r -m`, `sw_vers`); the local time zone; the names in `/` (listing `/` cannot be refused without breaking every program); that the directories leading to what is shown exist; the time and its own process ID. Closed: the host and computer names, network interfaces, addresses and routes, the serial number and hardware identity, the model, the process table, the user list, the home directories, and whether any other file or directory exists. Options: (a) accept the list as what a walled process may know; (b) close more of it, such as the user name, by giving the process a made-up user database, or `sw_vers` by hiding its file, at the cost of programs that need them; (c) leave the decision for the Linux and Mac walls together. Recommended: (a). Linux shows the same kind of facts, and the drill "names the machine" fails the day any of the closed ones opens.
 
 4. **Concurrent autostarts can leave no service (pre-existing, shared code).** `src/service/lock.ts` takes the lock with `BEGIN EXCLUSIVE` and `busy_timeout = 0`. When three services start at once, each can see the others' shared lock and give up, so no service runs and every client fails after 10 s with `service_unavailable`. On this Mac this happened 5 of 6 times with the wall off. `service.test.ts` "concurrent clients autostart one service" fails when it happens.
