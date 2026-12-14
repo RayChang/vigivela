@@ -420,6 +420,7 @@ test('one call starts the program once, with the request on its input, its own c
   // Behind a wall it needs its program, its login where the program keeps it, and the variable that says where that is.
   assert.deepEqual(call?.options?.read, ['/opt/agent/claude', join(process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? '', '.claude'), '.credentials.json')]);
   assert.deepEqual(call?.options?.inherit, ['CLAUDE_CONFIG_DIR']);
+  assert.deepEqual(call?.options?.temp, ['CLAUDE_CODE_TMPDIR'], 'on a Mac it does not go by TMPDIR');
   assert.equal(call?.options?.stdin, intakePrompt(request()));
   assert.ok(!call?.argv.some((a) => a.includes('Add a changelog entry')), 'the request is not an argument');
 
@@ -434,7 +435,7 @@ test('what the agent needs behind a wall is named by path: its program where it 
   const dir = await makeTempDir('vgv-cc-');
   const real = await program(dir, 'true');
   await symlink(real, join(dir, 'link'));
-  assert.deepEqual(claudeCodeNeeds({ HOME: '/home/u' }, join(dir, 'link')), { hosts: ['api.anthropic.com'], read: [realpathSync(real), '/home/u/.claude/.credentials.json'], inherit: ['CLAUDE_CONFIG_DIR'] });
+  assert.deepEqual(claudeCodeNeeds({ HOME: '/home/u' }, join(dir, 'link')), { hosts: ['api.anthropic.com'], read: [realpathSync(real), '/home/u/.claude/.credentials.json'], inherit: ['CLAUDE_CONFIG_DIR'], temp: ['CLAUDE_CODE_TMPDIR'] });
   // The user moved the program's files: the login is there.
   assert.deepEqual(claudeCodeNeeds({ HOME: '/home/u', CLAUDE_CONFIG_DIR: '/elsewhere/cfg' }, '/no/such/program').read, ['/no/such/program', '/elsewhere/cfg/.credentials.json']);
 });

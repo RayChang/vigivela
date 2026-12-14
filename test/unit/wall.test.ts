@@ -183,6 +183,8 @@ test("the service's own directories stay hidden even inside the project or a lis
 test('the environment behind the wall carries no variable of the service but the few it needs', () => {
   const env = walledEnvironment({ PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/var/tmp/x', ANTHROPIC_API_KEY: 'k', VIGIVELA_STATE_DIR: '/s', SSH_AUTH_SOCK: '/a', XDG_RUNTIME_DIR: '/run/user/1' });
   assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/tmp' });
+  // A program that does not go by TMPDIR is told by its own variable: the wall's directory, not the service's.
+  assert.deepEqual(walledEnvironment({ MY_TMP: '/var/tmp/x' }, { temp: ['MY_TMP'] }), { TMPDIR: '/tmp', MY_TMP: '/tmp' });
 });
 
 test('the wall is the sandbox runtime unless the owner names another, and no other engine takes its place', async () => {

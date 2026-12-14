@@ -417,6 +417,7 @@ export class Engine {
       hosts: options.hosts ?? [],
       ...(options.read === undefined ? {} : { read: options.read }),
       ...(options.inherit === undefined ? {} : { inherit: options.inherit }),
+      ...(options.temp === undefined ? {} : { temp: options.temp }),
     });
     // Building a wall takes time: the call may have been stopped meanwhile,
     // or have started another process. From here to the record of the

@@ -182,7 +182,7 @@ export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 
 }
 
 function wallOf(options: Options): Wall {
-  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs?.inherit), HOME: options.home });
+  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs), HOME: options.home });
   return {
     containment: { mode: 'srt', detail: null },
     wrap: async (argv, view, env, needs) => {
@@ -549,11 +549,31 @@ interface MacOptions {
 // what the link leads to is shown read-only.
 function linkNeeded(home: string, own: string, files: readonly string[]): void {
   for (const file of files) {
-    if (!within(file, home) || file === home) continue;
-    const link = join(own, relative(home, file));
+    const link = inOwnHome(home, own, file);
+    if (link === null) continue;
     mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
     symlinkSync(realPath(file), link);
   }
+}
+
+// Where a path of the user's home is in the process's own home; null for a path elsewhere.
+function inOwnHome(home: string, own: string, path: string): string | null {
+  return isAbsolute(path) && within(path, home) && path !== home ? join(own, relative(home, path)) : null;
+}
+
+// The variables of one process on a Mac, which has no mounts: the process's
+// home and temporary directory are its own by name. A variable it inherits
+// that names a directory of the user's home (where a coding agent keeps its
+// files, when the owner moved them) names that directory in the process's own
+// home: the files it needs are linked there, and it may write beside them.
+export function macEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp'> | undefined, home: string, scratch: string): NodeJS.ProcessEnv {
+  const own = join(scratch, 'home');
+  const out = walledEnvironment(env, needs, join(scratch, 'tmp'));
+  for (const name of needs?.inherit ?? []) {
+    const moved = inOwnHome(home, own, out[name] ?? '');
+    if (moved !== null) out[name] = moved;
+  }
+  return { ...out, HOME: own };
 }
 
 // What a run left running, ended from outside its sandbox. A walled program
@@ -651,7 +671,7 @@ function endLeftRuns(scratch: string, elsewhere: string): void {
 }
 
 function macWallOf(options: MacOptions): Wall {
-  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs?.inherit), HOME: options.home });
+  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs), HOME: options.home });
   const agent = `-javaagent:${options.javaAgent}`;
   return {
     containment: { mode: 'srt', detail: null },
@@ -710,7 +730,7 @@ function macWallOf(options: MacOptions): Wall {
       return {
         argv: ['/bin/sh', '-c', MAC_SUPERVISOR, 'vigivela-wall', life, profile, MAC_REAPER, program.exec, ...rest],
         cwd: source,
-        env: { ...walledEnvironment(env, needs?.inherit), ...ways, ...javaOptions, HOME: join(scratch, 'home'), TMPDIR: join(scratch, 'tmp') },
+        env: { ...ways, ...javaOptions, ...macEnvironment(env, needs, options.home, scratch) },
         label: name,
         release: () => {
           if (released) return;
