@@ -201,6 +201,90 @@ test.skipIf(!MAC)('on a Mac a process that left its group and its session ends w
   d.service = await startService(d.sb);
 });
 
+// --- A process that ends its reaper ----------------------------------------------
+//
+// The reaper and the program share one sandbox, so a program can end the
+// reaper and its watcher. The reaper is the parent of the program's first
+// process, and its watcher started just before that process: ending every pid
+// from the reaper up to the script's own ends both (a signal reaches nothing
+// outside the sandbox). What it left running is then found by the service,
+// from outside, by the sandbox it cannot leave.
+
+const endReaper = 'p=$PPID; while [ "$p" -lt "$$" ]; do kill -KILL "$p" 2>/dev/null; p=$((p+1)); done';
+const endWatcher = 'p=$(($PPID + 1)); while [ "$p" -lt "$$" ]; do kill -KILL "$p" 2>/dev/null; p=$((p+1)); done';
+const waitForGo = 'while [ ! -e "$TMPDIR/go" ]; do sleep 0.05; done';
+
+// The scratch space of the one run that wrote its leftover's ids, read from the host.
+async function escapedRun(d: Drill, mark: string): Promise<string> {
+  await waitFor('the leftover to run', async () => (processesWith(mark).length === 1 ? true : undefined));
+  const scratch = join(d.sb.stateDir, 'wall', 'scratch');
+  const runs = readdirSync(scratch).map((id) => join(scratch, id)).filter((dir) => existsSync(join(dir, 'tmp', 'ids')));
+  assert.equal(runs.length, 1, 'the leftover wrote what it is into its scratch space');
+  leftItsSession(readFileSync(join(runs[0] ?? '', 'tmp', 'ids'), 'utf8'));
+  return runs[0] ?? '';
+}
+
+test.skipIf(!MAC)('on a Mac a process left by a program that ended its reaper and its watcher is ended by the service when the run ends', async () => {
+  const mark = marker();
+  const script = `mkdir -p out\necho "started: yes" > out/seen.txt\n${leave('"$TMPDIR/ids"', mark)}\n${waitForGo}\n${endReaper}\n`;
+  const d = await setup(workCopy([order('escape', 'out', ['sh', 'tools/escape.sh'])]), { 'tools/escape.sh': script }, 'project', wallEnv('srt'));
+  await approved(d, 'Please escape the reaper');
+  const run = await escapedRun(d, mark);
+  writeFileSync(join(run, 'tmp', 'go'), '');
+  await waitFor('the leftover to end', async () => (processesWith(mark).length === 0 ? true : undefined), 5_000);
+});
+
+test.skipIf(!MAC)('on a Mac a process left by a check that ended its reaper and its watcher is ended by the service when the check ends', async () => {
+  const mark = marker();
+  const check = `${leave('"$TMPDIR/ids"', mark)}\n${waitForGo}\n${endReaper}\n`;
+  const p = proposal({ deliverables: [{ path: 'report.txt', description: 'The count.' }], criteria: [{ id: 'E', expected: 'the check escape passes', check: { kind: 'command', name: 'escape' } }], budget: { maxTokens: null, maxAttempts: 1 } });
+  const d = await setup(
+    script([{ match: 'count report', intake: [{ respond: 'proposal', proposal: p }], execute: [{ respond: 'artifacts', files: [{ path: 'report.txt', content: 'total: 3\n' }] }] }]),
+    { '.vigivela/checks.json': checksFile([{ name: 'escape', expected: 'Ends its reaper.', run: ['sh', 'tools/escape.sh'], timeoutSeconds: 60 }]), 'tools/escape.sh': check },
+    'project',
+    wallEnv('srt'),
+  );
+  await acceptChecks(d);
+  await approved(d, 'Write the count report');
+  const run = await escapedRun(d, mark);
+  writeFileSync(join(run, 'tmp', 'go'), '');
+  await waitFor('the leftover to end', async () => (processesWith(mark).length === 0 ? true : undefined), 5_000);
+});
+
+test.skipIf(!MAC)('on a Mac a process left by a program that ended its watcher, and its reaper once the service was killed, is ended by the next service', async () => {
+  const mark = marker();
+  const held = marker();
+  const d = await setup(
+    script([
+      {
+        match: 'result',
+        intake: [{ respond: 'proposal', proposal: proposal() }],
+        execute: [
+          { respond: 'artifacts', spawn: ['sh', '-c', `trap '' TERM; ${leave('"$TMPDIR/ids"', mark)}; ${endWatcher}; ${waitForGo}; ${endReaper}; sleep ${held}`], files: [{ path: 'result.txt', content: 'early\n' }] },
+          { respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] },
+        ],
+      },
+    ]),
+    {},
+    'project',
+    wallEnv('srt'),
+  );
+  await approved(d, 'Write the result');
+  const run = await escapedRun(d, mark);
+
+  // With its watcher gone, nothing behind the wall ends the leftover when the
+  // lifeline closes; with its reaper gone, the next service's ending of the
+  // run's process group does not reach it either.
+  await d.service.kill();
+  writeFileSync(join(run, 'tmp', 'go'), '');
+  await waitFor('the program to run without its reaper', async () => (processesWith(held).length === 1 ? true : undefined));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(processesWith(mark).length, 1, 'the leftover outlived the service that started it');
+  // The next service finds the run's scratch space and ends what is in its sandbox.
+  d.service = await startService(d.sb);
+  await waitFor('the leftover and the program to end', async () => (processesWith(mark).length === 0 && processesWith(held).length === 0 ? true : undefined), 5_000);
+});
+
 // --- Scratch space -----------------------------------------------------------------
 
 test.skipIf(!MAC)("on a Mac a process's scratch space is its own: what it writes there is gone when it ends, the next process does not find it, and the shared temporary directories take nothing", async () => {
