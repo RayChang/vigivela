@@ -1,0 +1,74 @@
+---
+title: Mac wall lessons
+summary: Pitfalls found while building the sandbox runtime wall for macOS (stage 1b, the Mac round), each with the signal that caught it and the tripwire against a repeat.
+category: lessons
+tags: [lessons, wall, macos, testing]
+aliases: ["Mac round lessons", "sandbox-exec lessons"]
+status: seedling
+sources: [tasks/2026-12-14-mac-wall-engine/todo.md]
+created: 2026-12-14
+updated: 2026-12-14
+---
+
+# Mac wall lessons
+
+Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The source is the task file `tasks/2026-12-14-mac-wall-engine/todo.md`. The design is on [[decisions/sandbox-runtime-wall]].
+
+## A deny for a wildcard does not beat an allow for a named operation
+
+- **Failure mode.** The wall appended `(deny file-read* file-write* ...)` for the runtime's shared scratch directory, trusting that the last rule wins. In a `sandbox-exec` profile a rule that names an operation beats a rule for a wildcard that covers it, whatever their order. The runtime allows `file-write-create` there by name, so a process could still create files in the shared directory, and could `stat` any directory through the runtime's `(allow file-read-metadata (vnode-type DIRECTORY))`.
+- **Signal.** A trial deny with `(with errno 2)` changed `cat` but not `touch` or `stat`; reading the runtime's profile showed the named operations.
+- **Tripwire.** Every deny in `macAdditions` names `file-read-data`, `file-read-metadata`, `file-write-create`, `file-write-unlink` and `file-write-data` besides the wildcards. The scratch drill in `test/integration/drill-mac-wall.test.ts` asserts that a write to `/tmp/claude` is refused.
+
+## Allowing `/System` shows the home directories
+
+- **Failure mode.** `/System` looked like a safe system directory to show. `/System/Volumes/Data` is where the data volume is mounted, and the profile matches paths as they are named, so `/System/Volumes/Data/Users/<user>/<file>` became readable.
+- **Signal.** A trial that read a file of the home through that path.
+- **Tripwire.** `MAC_SYSTEM_DIRS` lists `/System/Library` and never `/System`; the comment above it says why.
+
+## `kill -KILL -1` inside a sandbox also ends the caller
+
+- **Failure mode.** The first reaper ended the processes of its sandbox with `kill -KILL -1` and then could not report the program's status: on macOS the signal reaches the caller too.
+- **Signal.** The prototype's supervisor saw the reaper end by `SIGKILL` every time; a trap on `SIGURG` confirmed it.
+- **Tripwire.** The reaper writes the status to the supervisor, which runs outside the sandbox, before it sweeps. The three leftover drills fail when the sweep or the lifeline is removed (todo.md, "New drills").
+
+## A witness written from behind the wall into a read-only directory proves nothing
+
+- **Failure mode.** A worker's darwin branch had the stand-in's wrapper write what the agent's home held into the stand-in's own directory. That directory is read-only behind the wall, the write failed silently, and the drill asserted that the record was empty, which it always was. The verifier passed it.
+- **Signal.** The main session read the wrapper before building on it.
+- **Tripwire.** What a process behind the wall saw travels in a deliverable (`seen.json`), never in a file written beside the program. Before trusting an assertion that something is empty, ask where the witness was written and whether it could be.
+
+## The host's process table joins arguments with spaces
+
+- **Failure mode.** A drill looked for its marker among the words of each process's command line. The wall's supervisor carries the program's whole script as one argument, so it matched too, and "exactly one process" never held.
+- **Signal.** A drill timed out waiting for one process while the service log showed it running.
+- **Tripwire.** `macProcessesWith` in `test/helpers/wall.ts` matches a whole command line `sleep <marker>`.
+
+## The service's own event loop carries the walled process's network
+
+- **Failure mode.** A trial ran a walled process with `spawnSync` from the process that held the runtime's proxy. The proxy could not answer while the event loop was blocked, and the process's request hung until the time limit.
+- **Signal.** A trial that ended by `SIGTERM` after 20 s with no output.
+- **Tripwire.** Run a walled process that may use the network with `spawn`, never `spawnSync`, from the process that holds the proxy. The wall's own trial run in `macWall` runs `/usr/bin/true` with no hosts.
+
+## A name in another case is the same file, also for `existsSync`
+
+- **Failure mode.** A drill's last check, `existsSync(join(project, 'TEST'))`, answered true on the Mac, and it was taken for a write that got past a protection. On a file system that ignores case, `TEST` exists because `test` does; the write had been refused.
+- **Signal.** Reading the drill: the assertion before it, that the write was refused, had passed.
+- **Tripwire.** On darwin, a drill that asks whether a name in another case was made compares the names `readdirSync` gives.
+
+## A report of a live call was a stand-in
+
+- **Failure mode.** A scout reported that a test had reached the model API with the key of a key file. The test talks to its own stand-in model on the loopback, with a key it writes itself.
+- **Signal.** Reading the test's output before passing the report on.
+- **Tripwire.** Check a scout's claim at its cited `path:line` before acting on it or reporting it, as the dispatch procedure asks.
+
+## A check of the keychain search list was compared through two different means
+
+- **Failure mode.** A trial compared the search list it had saved with `$(...)` against the program's output through a pipe. They differ by the last newline, so the check always said "changed", and a "restore" that writes to the user's search list ran.
+- **Signal.** The search list afterwards was the system's default, with no preference file. That is very likely as it was, but it is not certain, and the user was asked to confirm.
+- **Tripwire.** Compare captured output with captured output, captured the same way and compared byte for byte, as the keychain drill does; never write to the user's search list to repair it. The drill gives the keychain program a home of its own (`CFFIXED_USER_HOME`), whose search list is empty.
+
+## See Also
+- [[decisions/sandbox-runtime-wall]]
+- [[lessons/real-executors]]
+- [[lessons/isolated-work-import]]

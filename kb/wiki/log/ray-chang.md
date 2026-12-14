@@ -4,6 +4,11 @@
 
 ---
 
+## [2026-12-14] capture | Stage 1b, the Mac round: the wall's engine on macOS
+- Lessons from building the Mac wall: profile rule precedence, `/System`, `kill -1`, witnesses behind a read-only wall, the process table, the proxy's event loop, case-insensitive names, a scout's report, the keychain search list
+- The decision page gains "On a Mac"
+- Pages created/updated: [[lessons/mac-wall]], [[decisions/sandbox-runtime-wall]], [[index]]
+
 ## [2026-12-14] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 33

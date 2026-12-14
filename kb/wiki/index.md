@@ -46,6 +46,7 @@
 - [[lessons/blind-judge|Blind judge experiment lessons]] — Pitfalls found while testing a reading-only judge on known-bad cases, each with its signal and a tripwire.
 - [[lessons/policy-and-rules|Policy and rules lessons]] — Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode, each with its signal and a tripwire.
 - [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out, each with its signal and a tripwire.
+- [[lessons/mac-wall|Mac wall lessons]] — Pitfalls found while building the sandbox runtime wall for macOS, each with its signal and a tripwire.
 
 ## Sources (4)
 
