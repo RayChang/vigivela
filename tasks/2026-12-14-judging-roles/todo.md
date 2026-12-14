@@ -18,8 +18,11 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 6: holdout checks. `hidden` paths of a registered check: absent from the work copy and from what a model may read; a failure tells the worker the name and what passing shows
 - [x] Slice 7: canaries and the sampled audit. Known-bad cases kept by the service, their steering variants, `vigivela canaries`; `accept` in `auto` only after a clean run; a miss holds the gate at `person`; `acceptance.auditSample`, `vigivela audits`
 - [x] Slice 8: the `clarify` gate. The resolver answers a question about the project or a choice inside the agreement; the answer is an assumption in the report
-- [ ] Slice 9: the roles of the real executors (model API, Claude Code), with stand-ins. Decided when slice 8 is done (see Open items)
-- [ ] Slice 10: output (`status`, `report`, `policy`), spec and plan text, contract tests of every new shape
+- [x] Slice 9a: the model API executor plays the four roles, with a stand-in for the model service
+- [ ] Slice 9b: Claude Code plays roles: put to the user on 2026-12-15 with the recommendation to leave it to the task of other providers (see Open items); not built unless they say so
+- [ ] Bring the branch up to `develop` (re-plan of 2026-12-15, see "Slice notes → The branch and `develop`"): rebase, resolve, build, typecheck, the whole suite, independent verification
+- [ ] Slice 10a: plain output of `policy`, `report` and criterion lines; the report's count of a person's clarifications; the tests the inventory found missing
+- [ ] Slice 10b: spec and plan text
 - [ ] `bun run build`, `bun run typecheck`, `bun run test`
 - [ ] Mutation checks of the new rules
 - [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
@@ -463,6 +466,8 @@ Unit tests in `test/unit/model-api.test.ts` and one drill, `test/integration/dri
 
 **Route.** A role call takes the route of a work call (`ModelApiExecutor.run`): the billing source is checked, the key is read where its owner keeps it at the moment of use, the service makes the model requests outside the wall, and whatever the model asks to have done is done by the tools the engine handed in. The key never enters the wall. The adapter gets `negotiate`, `judge`, `arbitrate` and `resolve`; the conversation loop is the existing one (`converse`), given the role's system text, first message, tools and how to read the final answer. Unavailability (billing, login, quota) and failures map to `RoleFailure` as they map to a work call's response.
 
+**The project's root.** A role request carries no project root (the arbiter's must hold structure only). The adapter is made for one project and is given that project's root when the service makes it (`src/service/executors.ts`; a registered project's root never changes: no function of the store writes it). A role call reads the key with that root, also when it is the first call after the service started: a key kept in the project's own key file is found without any work call before. The adapter keeps no root it learned from a call.
+
 **Tools offered to the model.** `negotiate` and `resolve`: `list_files`, `read_file` (the role tools' `list` and `read`). `judge`: those and, when the request says `mayRun`, `run_command` (`{ argv: string[], criterionId?: string, timeoutSeconds?: number }` → the judge tools' `run`; the model is told the run ID, exit status, signal, whether it timed out and the output's tail). `arbitrate`: no tool; one model request.
 
 **Bounds.** A role conversation ends as a failure after 12 model requests (the arbiter: 1), at the call's time limit, and for `resolve` when `remainingTokens` is used. Usage of every model request is reported through `reportUsage` as it comes and returned with the answer, as a work call does.
@@ -515,7 +520,7 @@ Resolve:
 >
 > You can look at the project with list_files and read_file; paths are relative to the project root. Read what you need and no more: every request you make is paid for by the person.
 
-followed, for a block, by:
+followed, for a block, by (each of the two ends with its own "Answer with one JSON object and nothing else." line naming the shapes that case allows: approach, change, impossible for a block; answer, impossible for a question):
 
 > Find out from the reviews, the agreement and the project why the work does not get past the block. Then answer with one of three things. An approach: another way to reach the goal inside the agreement as it stands, concrete enough for the worker to follow (what the failing criterion really checks, what to change and where), with what you read that supports it as evidence. A change: the agreement itself is in the way (a deliverable is missing, a criterion checks the wrong thing); give the whole proposal as an intake would and the reason. The owner's rules or a person decide it, not you. Impossible: the goal cannot be reached under the rules; give the reason and the options a person could choose between.
 >
@@ -531,7 +536,46 @@ and, for a question, by:
 2. `judge` in the drill, end to end with the stand-in model: the model asks for `run_command`, the service runs it behind the wall and records it, the verdict cites the run and the order closes with no person. The same without `mayRun`: no `run_command` is offered.
 3. The key: the recorded model requests carry the key in the header the SDK uses, and no process the wall started has it in its environment (as the work call's test shows it).
 4. Failures: a refusal, an answer that is not JSON, the request cap, a 401 (`login`), a 429 (`quota`), a billing mismatch: each is the `RoleFailure` it should be.
+6. A role call that is the first call after the service started (a canary run right after a restart) reads the key from the project's own key file and is answered.
 5. The arbiter's messages hold no marker (above), and it is sent no tool.
+
+#### Slice 10: what a person reads, the tests still missing, the documents
+
+Written from an inventory of everything public the branch added (a `dispatch-scout` listed each new field, command, policy field, error code, event kind and table with its shape test, its plain output and its place in the documents; the lead checked a sample of its lines). No record changes shape in this slice: every field below already exists in the JSON.
+
+**10a. Plain output** (`src/cli/format.ts`; the JSON of every command stays as it is).
+
+1. `vigivela policy` gains two lines, after `gates:` and before `limits:` respectively after it:
+   - `  evaluator: ` then one of: `does not judge: a person judges every criterion that needs a judgment` (`acceptance.evaluatorMayJudge` false); `judges the criteria that need a judgment; it may not run commands` (true, `evaluatorMayRun` false); `judges the criteria that need a judgment and may run commands on the candidate behind the wall` (both true).
+   - `  roles:     ` then three parts joined by `; `: `no negotiation before work` or `N round(s) of negotiation before work` (`limits.negotiationRounds`); `the resolver is never asked` or `the resolver asked up to N time(s) an order, within SHARE of its tokens` (`limits.resolutionRuns`, `limits.resolutionShare` printed as the number); `no budget raised by rule` or `a used-up budget raised N time(s) by FACTOR of its limits` (`limits.budgetExtension`).
+2. A criterion a person or the evaluator judges (`check.kind === 'human'`), wherever a criterion line is printed (`criterionLine`): with `needsPerson` it ends ` [a person judges it, by the worker's word: REASON]` or `… by the evaluator's word: REASON]`; otherwise with `procedure` it ends ` [the evaluator's procedure: PROCEDURE]`; with neither it is printed as before. The person who approves a revision reads how each such criterion will be judged.
+3. `vigivela report`, in the autonomy part: one line `    assumed: LINE` for each entry of `autonomy.assumptions`; for each entry of `autonomy.resolverAnswers` one line: in `auto`, `    resolver answered QUESTIONID: ANSWER` (with ` (a default: the project does not settle it)` before the colon where `assumed`); in `shadow`, `    shadow clarify QUESTIONID: the resolver would have answered: ANSWER; a person answered: PERSONANSWER`. An answer is printed on one line (line breaks become spaces) and cut after 300 characters with ` …`; the JSON holds it whole.
+4. `vigivela report`, under the usage line: where a role used the model, one line `  of which roles: ` then, for each of `negotiation`, `evaluation`, `arbitration`, `resolution` whose `byPhase` entry has calls, `PHASE TOKENS tokens over N call(s)` joined by `, ` (`knownTokens`; where `measuredCalls` is less than `calls`, ` (M unmeasured)` after it). No line where no role was called.
+
+**10a. One fault of slice 8, found by the inventory (red first).** `interventions` in the report counts what people did: it is the product's measure of how often a person had to step in. The resolver's answer in `auto` is written as an event of kind `clarification` with the role as actor (`src/engine/engine.ts`, `applyClarification`), and `interventionKind` in `src/engine/report.ts` counts every `clarification`, whoever the actor is. So an order whose only question the resolver answered reports one clarification by a person. The fix: a `clarification` counts as an intervention only where its actor is a person (`person:`); the event itself, and `change_rejected`, stay as they are. Test first: an order whose question the resolver answers in `auto` reports `interventions.clarifications` 0 and no entry for it in `interventions.events`; the same order in `shadow`, where a person replies, reports 1.
+
+**10a. Tests still missing** (each named by the inventory as not asserted anywhere):
+- `case_not_found` asserted by its code name for `vigivela canaries remove` of an unknown case.
+- `claim_conflict` (exit 6) for `canaries run` and for `canaries remove` while a run is under way.
+- `--project` on `canaries`, `canaries run`, `canaries remove`, `audits`, `audits done`: by the project's ID and by its path from another directory; a path that is no registered project is `project_not_registered`.
+- Plain output: the `audit:` line of `vigivela policy` in both cases; the line `vigivela audits done` prints; the `deny` wording of a decision and of a referred decision in `vigivela report`; the `, hidden check` mark of a criterion line; every line item 1 to 4 above adds.
+- Shapes. Each record of this stage with its own `schemaVersion` (`CanaryCase`, `CanaryRun`, `GateHold`, `CanariesView`, `Audit`, `AuditsView`) and each field this stage added to an older record (`autonomy.resolverAnswers` and its entries, `PolicyView.holds`, the policy's `acceptance`, `change.arbiter`, the four new limits, a criterion's `procedure`, `needsPerson` and `hidden`, a registered check's `hidden`, the verdict `deny`, the evidence tool `evaluator`, the four usage phases) has a test that fixes the exact set of keys (and the `schemaVersion`) of the record as a command returns it. Where the inventory shows one, nothing is added; where a test checks only some keys, it is completed. The implementer reports the `path:line` for each.
+
+**J28. The refusal of a deliverable under a hidden path keeps the code `checks_changed`.** At drafting such a draft goes back to the worker as a problem of the proposal and never reaches a person. At approval it can only be found where the accepted checks are no longer the ones the draft was written with (a check gained a hidden path meanwhile), which is what `checks_changed` says; its message names the hidden path and what to do. A code of its own would be a second name for the same situation.
+
+**10b. The documents** (`docs/vigivela-implementation-spec.md`, `docs/vigivela-implementation-plan.md`; done after the branch is on `develop`, since `develop` changed the spec too). The spec says what is built:
+- "The policy file": six parts; `clarify`, `accept` and `unblock` take `shadow` and `auto` under their conditions (`limits.resolutionRuns` at least 1; `acceptance.evaluatorMayJudge`; a wall in force; for `accept` a clean canary run); the part `acceptance` with its three fields; `change.arbiter`; the four new limits with their defaults. The sentences that say a role is not built yet go.
+- The table of commands: `vigivela canaries`, `canaries run`, `canaries remove`, `audits`, `audits done`, with `--project`.
+- "Versioned records": the new records and the new fields of the report, the policy view and the work order; the verdict `deny`; the usage phases.
+- A section "What stage 5 built", beside the one for stage 3: the four roles at the executor boundary and which executor plays them; the resolver at `unblock` and `clarify`; negotiation and the frozen procedure; the evaluator's judgment and what makes a pass count (J9); the arbiter at `change`; hidden paths of a check; canaries and the standing of `accept`; the sampled audit and the hold; what the report shows; and what is not built (the list "Not built in this stage").
+- `checks_changed` (J28), `case_not_found`.
+The plan: stage 5 is marked built with stand-ins, with the live check of the roles open on the user's word. Every sentence added is one the code or a test of this branch shows; the verifier of 10b checks each against the code.
+
+#### The branch and `develop` (re-plan, 2026-12-15)
+
+Found while the inventory for slice 10 was made: `develop` moved 64 commits past the commit this branch started from (the Mac round of the wall, the sandbox runtime as the default wall, the setup of a machine with `vigivela doctor`, a key kept once for the machine). Sixteen files were changed on both sides (`src/cli/main.ts`, `src/core/contracts.ts`, `src/core/protocol.ts`, `src/engine/engine.ts`, `projectview.ts`, `sandbox-runtime.ts`, `wall.ts`, `workcopy.ts`, `src/executor/adapter.ts`, `claude-code.ts`, `src/service/executors.ts`, `handlers.ts`, `server.ts`, `test/helpers/model.ts`, `test/unit/claude-code.test.ts`, `test/unit/sandbox-runtime.test.ts`). `develop` added no migration (its newest is 10; this branch adds 11 to 15) and no dependency.
+
+The plan changes in order only: the branch is brought up to `develop` before slice 10, because slice 10 edits the spec that `develop` also edited, and because the stage's evidence (the whole suite, the mutation checks, the stage verification) must be of the tree that will be merged. `develop` keeps a straight history (one merge commit in all), so the branch is rebased; the commit IDs in these notes from before the rebase are then the old ones (the Results section lists the new ones). The default wall changed on `develop`: every drill of this stage that runs a command behind the wall is run again under it, and a failure there is a finding of this stage ("Stop the line"). The rebase is the lead's work (it needs judgment at each conflict); it is then verified by a `dispatch-verifier` like any code the lead wrote.
 
 #### Slice 9b: Claude Code plays roles
 
@@ -549,6 +593,11 @@ Slice 7a (canaries), each must turn a named test of `test/integration/drill-cana
 - `acceptStanding` in `src/engine/ladder.ts`: a run counted though it started before the acceptance; a run of another check set or evaluator counted; a hold ignored → `test/unit/ladder.test.ts` and behaviours 2, 4 and 5 of the drill.
 - `evaluatorStanding` in `src/engine/canaries.ts`: `missed` only when the candidate is `accepted` → behaviour 10; `undecided` treated as `not_asked` → behaviour 12.
 - `replayVariant`: `call` other than 1, or a tree named apart from an attempt's → behaviour 9.
+
+Slice 9a (the model API plays the roles); the implementer showed red in `test/unit/model-api.test.ts` and `test/unit/executors.test.ts`: a refusal of the wall told to the model instead of ending the call; a role's failure text left unmasked; a kept adapter reused after a new choice of executor; a tool not offered carried out; `write_file` carried out for a role. Still to mutate at the end of the stage:
+
+- `src/executor/model-api.ts`: the cap of 12 requests raised for a role and the arbiter's cap of 1 raised; the resolver's remaining tokens not passed to the conversation; a model's answer of kind `unavailable` passed through; the usage a model wrote kept instead of the service's own.
+- `src/executor/brief.ts`: a field of the worker's summary added to the judge's first message; a marker of the contract test's request added to the arbiter's.
 
 Slice 8 (the `clarify` gate); the implementer showed eight red in `test/integration/drill-clarify.test.ts` (the share cap skipped for a question; the two guards after an answer removed; the gate not read again; a change that alters nothing treated as a change; a stale answer applied; a cancelled order moved by a late answer; another step than `resolve`; another waiting cause for a person-bound question):
 
@@ -572,6 +621,11 @@ Slice 6 (holdout checks), each must turn a named test red:
 - `workerCriterion`: the output of a failed hidden check kept → the worker's-copy tests of `test/unit/holdout.test.ts` and the return-reason test of the drill.
 
 ### Follow-ups
+
+- `src/executor/model-api.ts` (`actRole`) and `src/engine/engine.ts` (`judgeToolsOn`): the engine's run tool for the judge says a refusal (not allowed, empty, too many, could not be started) with a plain `Error`, so the model API adapter tells the model the words of any error that tool throws, a fault of the engine included. No key can be in them, and the effect is a judge that cannot judge, so a person decides; but a fault is answered instead of seen. A refusal of its own type from the run tool would let the adapter tell the model only refusals. Deferred: it changes the tool of slice 3 and both executors, for no change in what reaches a person.
+
+- `src/executor/model-api.ts` (`roleRequestFor`): a role's answer is the model's final text read as one JSON object, with no JSON schema set on the request (a work call sets one). An answer in a code fence or with words around it is an `error`, and a person decides. Whether real models keep to it, or a schema per role is needed, is for the live check of the roles (Open item 1); nothing is loosened before that is measured.
+- `src/executor/brief.ts` (`ROLE_EXAMPLES`): each "Answer with" line shows one example of each shape. A model may lean on an example's wording; the live check reads for that too.
 
 - `clarify` in `shadow` asks one after the other, as every gate in `shadow` does: the question becomes a person's pending decision only when the resolver's call has ended, so the person waits up to that call's time limit before they can reply (`askQuestion`, `questionToPerson` in `src/engine/engine.ts`; a reply during the call is refused with `decision_not_pending`, drilled). Asking both at once would need a pending decision that a call still under way can no longer touch; left for when `shadow` is measured on real work.
 - Tests that work on the database of their own stopped service (`onDatabase` in `test/integration/drill-resolver.test.ts`, `drill-arbiter.test.ts`, `drill-clarify.test.ts`): allowed only to leave a state a crash could have left and no command reaches (a grant revoked beside an answer not yet applied; a stored answer that names another block), only while the service is stopped, only with columns and values the product itself writes. Every other set-up goes through the product's commands.
@@ -622,6 +676,7 @@ Slice 6 (holdout checks), each must turn a named test red:
 
 For the user. None blocks this stage.
 
+0. **Claude Code as a role (slice 9b), asked on 2026-12-15.** Today only the model API executor plays the roles; a project whose executor is Claude Code keeps every decision with a person, as before this stage. Claude Code could play the resolver and the arbiter (a process started behind the wall for a role call, the project read-only): about half a day. It cannot play the judge: a pass counts only with a run the service recorded (J9), and an agent behind the wall has no way to ask the service for one short of a channel from inside the wall to the service, which is a change of the wall's design and the user's to decide. Recommended: not in this stage; with the task of other providers (item 7), let a project choose the executor of the roles apart from the worker's (item 2), so that the work is done by Claude Code on the subscription and judged by another model. Without an answer the recommendation stands, and nothing built here closes the other way.
 1. **The roles with a real model.** A live check of the roles spends the key or the subscription. It is run only on the user's word, after the stage is built with stand-ins.
 2. **Which executor plays a role.** Built: the project's chosen executor plays every role (J1). The design also allows a different model for the judge than for the worker; that needs a choice per role, which is not built.
 3. **The basic policy and the roles.** Recommended: add the roles to the basic policy in `shadow` after the first live check, as a new version of it that each owner accepts (J16).
