@@ -1,12 +1,12 @@
 ---
 title: Where a key is kept
-summary: A key stays where its owner keeps it and the service holds a reference; the product requires no store over another (a file of the project that init makes, a variable, a program of the owner's, or an OS store), and the key file's directory is kept from every executor by the means that keep the service's own directories from them.
+summary: A key stays where its owner keeps it and the service holds a reference; the product requires no store over another (a file of the project that init makes, a file of the machine, a variable, a program of the owner's, or an OS store), and the key file's directory is kept from every executor by the means that keep the service's own directories from them.
 category: decisions
 tags: [decisions, secrets, executors, containment, open-source]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-machine-setup/design.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Where a key is kept
@@ -15,7 +15,7 @@ The third slice of stage 4 read the key of the model API from the credential sto
 
 ## No store is required over another
 
-Vigivela is open source, and its user decided on 2026-12-13 that the product must not rest on a store only some people have. A reference `<store>:<name>` names one of five places: `file` (the project's key file), `env` (a variable of the service's environment), `command` (a program of the owner's), `secret-service` and `keychain`. The first three need nothing installed.
+Vigivela is open source, and its user decided on 2026-12-13 that the product must not rest on a store only some people have. A reference `<store>:<name>` names one of six places: `file` (the project's key file), `machine` (the machine's), `env` (a variable of the service's environment), `command` (a program of the owner's), `secret-service` and `keychain`. The first four need nothing installed.
 
 `command:<name>` runs `vigivela-key-<name>` from the service's `PATH`, the convention of the credential helpers of Git and Docker. It is how a password manager is used: the owner's two-line program asks it, and the service does not have to know which one it is.
 
@@ -28,6 +28,15 @@ The key file is `.vigivela/secrets/keys.env`, made by `vigivela init` without a 
 A file of its own lets the service be strict. It is used only while it cannot give the key away: a plain file reached without a link, readable by its owner alone, and not tracked by git. Otherwise the order waits with what to do. The mistakes that leak such a file stop the service instead of passing unseen.
 
 It is a directory and not one file because what an editor leaves beside a file while it is edited holds the key too.
+
+## A key kept once for the machine
+
+`machine:<NAME>` names a line of `secrets/keys.env` in the service's state directory. Setting up a machine asks for a key once, before there is any project to keep it in, and any project may name it afterwards. Decided on 2026-12-14 with the design of `vigivela setup`.
+
+- The same reader takes both files, so the machine's file is refused for the same reasons: a link, another owner, readable by others, tracked by git, a damaged line. `src/project/secrets.ts` describes a place (`KeyPlace`); the rules are written once.
+- It lies in the state directory, which no walled process is shown, so it needed no new protection. A drill points a check's command at the file behind each wall, and its twin without a wall reads it.
+- No message names the directory. It says "the machine's key file" and where `vigivela service status` shows the state directory.
+- A project still names the key itself. A key on the machine is not a default that a project falls back to: the reference and who pays are part of what the owner agreed to.
 
 ## The directory is kept from every executor
 

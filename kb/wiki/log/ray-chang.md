@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-14] capture | A key kept once for the machine
+- Decision: the store `machine` reads `secrets/keys.env` in the service's state directory by the rules of a project's key file; a project names it, and nothing falls back to it.
+- Pages updated: [[decisions/key-stores]]
+
 ## [2026-12-14] capture | The default wall's check on a Mac
 - The suite passed behind the default wall on a Mac but for one test, which named a program by its Linux path.
 - Lesson: a test of a lookup makes its own directories and programs.

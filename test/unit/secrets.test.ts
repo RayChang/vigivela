@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { IGNORE_LINE, isSecretsDir, KEY_FILE, KeyFileProblem, keyFileOf, parseKeyFile, prepareKeyFile, readKey, secretsDirOf, SECRETS_DIR, trackedByGit } from '../../src/project/secrets.ts';
+import { IGNORE_LINE, isSecretsDir, KEY_FILE, KeyFileProblem, keyFileOf, machineKeyFileOf, machineSecretsDirOf, parseKeyFile, prepareKeyFile, readKey, readMachineKey, secretsDirOf, SECRETS_DIR, trackedByGit } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
 const VALUE = 'sk-made-up-key-0123';
+const MACHINE = "the machine's key file";
 const modeOf = (path: string): number => lstatSync(path).mode & 0o777;
 
 // A project directory, and an environment whose PATH holds no git unless one is put there.
@@ -280,4 +281,108 @@ test.skipIf(process.platform !== 'darwin')('a directory is some project\'s secre
 test.skipIf(process.platform === 'darwin')('elsewhere a directory is the secrets directory by its exact name only', () => {
   assert.equal(isSecretsDir('/p/.VIGIVELA/SECRETS'), false);
   assert.equal(isSecretsDir('/p/.vigivela/secrets'), true);
+});
+
+// --- The machine's key file: the same rules, in a place of its own -------------------
+
+// A state directory whose `secrets` directory is made as the writer would make it.
+async function machine(text: string | null, mode = 0o600): Promise<{ state: string; file: string; env: NodeJS.ProcessEnv; bin: string; base: string }> {
+  const { root, env, bin } = await project();
+  const state = join(dirname(root), 'state');
+  mkdirSync(state);
+  const file = machineKeyFileOf(state);
+  if (text !== null) {
+    mkdirSync(machineSecretsDirOf(state), { mode: 0o700 });
+    writeFileSync(file, text, { mode });
+    chmodSync(file, mode);
+  }
+  return { state, file, env, bin, base: dirname(root) };
+}
+
+test('the machine\'s key file is secrets/keys.env in the state directory, and is read as a project\'s is', async () => {
+  assert.equal(machineSecretsDirOf('/s'), '/s/secrets');
+  assert.equal(machineKeyFileOf('/s'), '/s/secrets/keys.env');
+  const m = await machine(`# keys\nTEAM=${VALUE}\nexport OTHER = "${VALUE}-2"\nLATER=\n`);
+  assert.equal(await readMachineKey(m.state, 'TEAM', m.env), VALUE);
+  assert.equal(await readMachineKey(m.state, 'OTHER', m.env), `${VALUE}-2`);
+  await refused(readMachineKey(m.state, 'LATER', m.env), /^the line for LATER in the machine's key file has nothing after the "="$/);
+  const none = await machine(null);
+  await refused(readMachineKey(none.state, 'TEAM', none.env), /^the machine's key file does not exist yet\. Add a line to it: NAME=<the key> \(the file is secrets\/keys\.env in the state directory that "vigivela service status" shows\)$/);
+});
+
+test('one damaged file is refused in the project\'s place and in the machine\'s, with the words of each place', async () => {
+  const cases: { what: string; text: string; mode?: number; project: RegExp; machine: RegExp }[] = [
+    { what: 'a line that is no NAME=value', text: `${VALUE}\n`, project: /^line 1 of \.vigivela\/secrets\/keys\.env is not NAME=value$/, machine: /^line 1 of the machine's key file is not NAME=value$/ },
+    { what: 'a bad name', text: `-w=${VALUE}\n`, project: /^line 1 of \.vigivela.* has a name that is not a plain word/, machine: /^line 1 of the machine's key file has a name that is not a plain word/ },
+    { what: 'a bad value', text: `TEAM=${VALUE} # no\n`, project: /^line 1 of \.vigivela.* has a value that is not one run of printable characters/, machine: /^line 1 of the machine's key file has a value that is not one run/ },
+    { what: 'the same name twice', text: `TEAM=${VALUE}\nTEAM=${VALUE}\n`, project: /^\.vigivela\/secrets\/keys\.env has the same name on lines 1 and 2$/, machine: /^the machine's key file has the same name on lines 1 and 2$/ },
+    { what: 'others can read it', text: `TEAM=${VALUE}\n`, mode: 0o644, project: /^\.vigivela\/secrets\/keys\.env can be read or changed by others than its owner \(mode 644\)\. Close it: chmod 600 \.vigivela\/secrets\/keys\.env$/, machine: /^the machine's key file can be read or changed by others than its owner \(mode 644\)\. Close it: chmod 600 on it \(/ },
+    { what: 'it is not text', text: '\u00ff\u00fe', project: /is not a text file$/, machine: /^the machine's key file is not a text file$/ },
+  ];
+  for (const c of cases) {
+    const p = await project();
+    keys(p.root, c.text, c.mode);
+    if (c.what === 'it is not text') writeFileSync(keyFileOf(p.root), Buffer.from([0x54, 0x3d, 0xff, 0xfe]));
+    const m = await machine(c.text, c.mode);
+    if (c.what === 'it is not text') writeFileSync(m.file, Buffer.from([0x54, 0x3d, 0xff, 0xfe]));
+    await refused(readKey(p.root, 'TEAM', p.env), c.project);
+    await refused(readMachineKey(m.state, 'TEAM', m.env), c.machine);
+  }
+  // Too large.
+  const big = await machine(`TEAM=${VALUE}\n${'#'.repeat(64 * 1024)}\n`);
+  await refused(readMachineKey(big.state, 'TEAM', big.env), /^the machine's key file has \d+ bytes; a key file of more than 65536 is not read$/);
+  // Of another user.
+  const other = await machine(`TEAM=${VALUE}\n`);
+  const getuid = process.getuid;
+  process.getuid = () => (getuid?.() ?? 0) + 1;
+  try {
+    await refused(readMachineKey(other.state, 'TEAM', other.env), /^the machine's key file belongs to another user than the one the service runs as$/);
+  } finally {
+    process.getuid = getuid;
+  }
+});
+
+test('the machine\'s key file is no link, nor is its directory, and a pipe is not waited on', async () => {
+  const m = await machine(`TEAM=${VALUE}\n`);
+  const real = join(m.base, 'real-keys.env');
+  renameSync(m.file, real);
+  symlinkSync(real, m.file);
+  await refused(readMachineKey(m.state, 'TEAM', m.env), /^the machine's key file is a link: the service reads a key from a plain file of its own \(/);
+  renameSync(m.file, `${m.file}.link`);
+  assert.equal(spawnSync('mkfifo', ['-m', '600', m.file]).status, 0);
+  const started = Date.now();
+  await refused(readMachineKey(m.state, 'TEAM', m.env), /^the machine's key file is not a plain file$/);
+  assert.ok(Date.now() - started < 2000, 'the pipe was not waited on');
+  // The directory is a link, or a file.
+  const linked = await machine(null);
+  const kept = join(linked.base, 'kept');
+  mkdirSync(kept, { mode: 0o700 });
+  writeFileSync(join(kept, 'keys.env'), `TEAM=${VALUE}\n`, { mode: 0o600 });
+  symlinkSync(kept, machineSecretsDirOf(linked.state));
+  await refused(readMachineKey(linked.state, 'TEAM', linked.env), /^the directory of the machine's key file is a link: the keys of a machine are kept in a directory of the service itself \(/);
+  const plain = await machine(null);
+  writeFileSync(machineSecretsDirOf(plain.state), '');
+  await refused(readMachineKey(plain.state, 'TEAM', plain.env), /^the directory of the machine's key file is not a directory: /);
+});
+
+test('git is asked about the machine\'s key file in the state directory, and only its yes refuses it', async () => {
+  const m = await machine(`TEAM=${VALUE}\n`);
+  assert.equal(await readMachineKey(m.state, 'TEAM', m.env), VALUE);
+  const log = fakeGit(m.bin, 0);
+  await refused(readMachineKey(m.state, 'TEAM', m.env), /^the machine's key file is tracked by git, so the key goes wherever the repository goes\. Take the file out of the repository and replace the key: it is in the history \(/);
+  assert.deepEqual([...new Set(readFileSync(log, 'utf8').trim().split('\n'))], [`-c core.fsmonitor=false -C ${m.state} ls-files --error-unmatch -- secrets/keys.env`]);
+  for (const exit of [1, 128]) {
+    fakeGit(m.bin, exit);
+    assert.equal(await readMachineKey(m.state, 'TEAM', m.env), VALUE, String(exit));
+  }
+  // No message names a directory of the machine.
+  for (const text of ['NO LINE', '']) {
+    const x = await machine(text);
+    try {
+      await readMachineKey(x.state, 'TEAM', x.env);
+    } catch (error) {
+      assert.equal((error as Error).message.includes(x.base), false);
+      assert.equal((error as Error).message.includes(MACHINE), true);
+    }
+  }
 });

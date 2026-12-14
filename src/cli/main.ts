@@ -78,6 +78,8 @@ Usage:
       reads the key from that store for each call and keeps only the
       reference; the billing source is then api_key:<store>:<name>.
       The stores: file (the line NAME=value of the project's key file),
+      machine (the same in the key file every project of this machine can
+      name: secrets/keys.env in the state directory of the service),
       env (a variable of the environment the service was started with),
       command (what your own program vigivela-key-<name> prints: the way
       to use a password manager), secret-service and keychain (the store

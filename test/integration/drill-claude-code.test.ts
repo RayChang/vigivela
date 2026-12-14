@@ -87,7 +87,7 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   ]);
   assert.match(
     view.connections[1]?.detail ?? '',
-    /^It is called with a key the project names by where it is kept: vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: file, env, command(, secret-service)?(, keychain)?\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/,
+    /^It is called with a key the project names by where it is kept: vigivela config executor model-api --credential <store>:<name>\. Stores the service can read on this machine: file, machine, env, command(, secret-service)?(, keychain)?\. A key in the project's key file \(\.vigivela\/secrets\/keys\.env\) is file:<NAME>\.$/,
   );
   assert.match(view.connections[1]?.version ?? '', /^sdk \d+\.\d+\.\d+$/);
   assert.equal(view.executor?.executor, 'claude-code');
