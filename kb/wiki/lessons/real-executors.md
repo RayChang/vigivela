@@ -4,7 +4,7 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
 created: 2026-12-13
 updated: 2026-12-14
 ---
@@ -198,6 +198,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The test of the bridges a killed service left behind used `sh -c 'sleep 300' UNIX-LISTEN:<socket>,fork` as a bridge. The shell forks before it runs `sleep`, and until the child calls exec it carries the shell's arguments. The test called `endLeftoverBridges` as soon as the shell existed. When the process table was read in that moment, two processes carried the argument, both were ended, and the test saw two log lines where it expects one. The code under test was right: a real bridge forks a process for each connection.
 - **Signal.** One failure in four full runs on Linux, with two pids two apart in the assertion, on a branch that had not changed the code under test. A probe then started the same command line 300 times and found two processes carrying the argument in 218 of them.
 - **Fix and tripwire.** The test waits until exactly one process carries each socket's argument before it acts. A test that finds processes by their arguments waits for that count to settle, not for a pid to exist. A flaky test is run in a loop with every core kept busy, before and after its fix, and both counts go into the task file.
+
+## A way to handle a login was proposed before its provider's terms were read
+
+- **Failure mode.** The user was asked to agree to a door in the service that holds a Claude subscription's token and puts it into the agent's requests. It worked in a trial, and Anthropic publishes a setup like it for organizations that run agents for themselves. Anthropic's terms forbid a developer to "collect, store, or intermediate" such a token. The user had agreed before this was known.
+- **Signal.** The user asked whether the same way works for GPT and Gemini. Comparing the providers led to their pages on terms.
+- **Tripwire.** Before proposing that Vigivela handles a credential, read the provider's page on terms and quote the sentence that allows it in the task file. A published technique shows that it works, not that a product may do it. Subscription logins and API keys have different rules.
 
 ## See also
 

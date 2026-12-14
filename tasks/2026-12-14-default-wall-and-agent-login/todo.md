@@ -19,7 +19,8 @@ Part 2, the agent's login:
 
 - [x] What others do, from primary sources (Working notes)
 - [x] A trial without a real credential: does the agent take a made-up token and another address for its model (Working notes)
-- [ ] The user decides the way (Open item 1)
+- [x] What each provider's terms allow (Working notes); the door is withdrawn for a subscription
+- [ ] The user decides the way again (Open item 1)
 
 ## Acceptance criteria
 
@@ -42,7 +43,7 @@ Part 2, the agent's login:
 Read on 2026-12-14, from the makers' own pages:
 
 - Anthropic, "Securely deploying AI agents" (code.claude.com/docs/en/agent-sdk/secure-deployment): "The recommended approach is to run a proxy outside the agent's security boundary that injects credentials into outgoing requests." `ANTHROPIC_BASE_URL` is named as the simple way for model calls. The sandbox runtime is listed as good isolation for one developer's machine and for CI, with three limits: the shared kernel, no look inside encrypted traffic, and credentials for an allowed host.
-- Anthropic, "Agent containment best practices" (support.claude.com/en/articles/17316105): the model's credential stays out of the agent's environment and disk. For a subscription the proxy holds a token made with `claude setup-token`, and the agent gets a placeholder `CLAUDE_CODE_OAUTH_TOKEN`.
+- Anthropic, "Agent containment best practices" (support.claude.com/en/articles/17316105): the model's credential stays out of the agent's environment and disk. One of its routes is a proxy that holds a token made with `claude setup-token`, while the agent gets a placeholder `CLAUDE_CODE_OAUTH_TOKEN`. The page is for organizations in Anthropic's Cyber Verification Program that run agents for themselves. It does not speak of products for others, nor of subscription plans.
 - Anthropic, "How we contain Claude" (anthropic.com/engineering/how-we-contain-claude): an allowed `api.anthropic.com` was enough to take files out, with an attacker's key and the Files API: "The sandbox worked perfectly, and yet the data was exfiltrated." Their fix passes only requests that carry the session's own token. The same gap is open item 3 of `tasks/2026-12-12-real-executors/todo.md` and the reason the agent runs no commands here.
 - OpenAI, "Inside the Codex sandbox" (openai.com/index/inside-the-codex-sandbox): only the commands are confined, by the same system facilities (`sandbox-exec` on a Mac), with no network unless a proxy with a list of domains allows it. The page says nothing of where the login is.
 - Claude Code's own page on authentication: `claude setup-token` makes a token for one year, for "CI pipelines, scripts, or other environments where interactive browser login isn't available"; it is paid for by the subscription.
@@ -56,7 +57,18 @@ A throwaway script ran the installed Claude Code (2.1.346) against a stand-in fo
 - Behind the default wall on Linux, with the stand-in's `127.0.0.1:<port>` as the only host, the same call ends well. It needs `NO_PROXY` empty: the runtime keeps the loopback from its proxy, and behind the wall there is nothing on the loopback.
 - Not tried: a real token, a real answer of the model, a long order, a Mac.
 
-### The way proposed for the login (Open item 1)
+### What the providers' terms allow
+
+Read on 2026-12-14, after the door below was proposed. It should have been read before.
+
+- **Claude.** "Legal and compliance" (code.claude.com/docs/en/legal-and-compliance): "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow", and no routing of "requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users". Allowed on the same page: "an end user ... signing in to the unmodified Claude Code binary with their own Claude subscription", and an API key of the owner's, kept and managed by the owner.
+- **GPT (Codex CLI).** Signs in with a ChatGPT plan or an API key. `cli_auth_credentials_store = "file"` keeps the login in a file on every system, a Mac too. Codex renews it when it is older than about 8 days and writes it back, so a login shown read-only would not be renewed. "The right way to authenticate automation is with an API key." Access tokens for automation exist for Business and Enterprise workspaces only.
+- **Gemini.** Personal plans moved from Gemini CLI to Antigravity CLI on 2026-06-18. That program keeps its login in the system's keychain, and its page names an API key for "headless and CI runs". The terms page of Gemini CLI calls it a violation to access its services directly "using third-party software, tools, or services" with its login. The terms of Antigravity were not read.
+- **Ollama.** The local server asks for no credential. Cloud models take an API key, or `ollama signin` on the local server. It has an interface like Anthropic's ("a subset"); Vigivela was not tried with it.
+
+Vigivela has two executors that use a model today, Claude Code and the Claude API. None of the others is built.
+
+### The door to the model (proposed first, withdrawn for a subscription)
 
 A door to the model in the service, outside the wall:
 
@@ -70,7 +82,10 @@ The other ways, and why not: a login file in a configuration directory of its ow
 
 ## Open items
 
-1. **The agent's login behind the wall.** Recommended: the door above, with a token from `claude setup-token`. It changes a rule the user agreed to ("never reads, copies or passes on the login"), so the user decides. It replaces the live check of a login file that the Mac round left for this one.
+1. **The agent's login behind the wall.** The user agreed to the door with a token from `claude setup-token` on 2026-12-14. Nothing of it was built: the terms above were read afterwards, and a door that holds a subscription's token and puts it into requests is what they forbid a developer. The agreement rested on a proposal that left this out, so the question goes back to the user. Recommended instead, for every provider:
+   - *A subscription*: the provider's own unmodified program signs in by its own flow and calls its provider itself. Vigivela never holds, reads or replaces that login. The rule "never reads, copies or passes on the login" stays as it is. On a Mac this is option (d) of the Mac round: a configuration directory for Vigivela, to which the owner signs in with Claude Code's own command, with the login in a file. Not tried: whether the login becomes a file at all, and what happens when it is renewed. It needs a trial on the user's Mac with their login, so their consent.
+   - *An API key*: the door, or the call made by the service as the model API executor does it now. The key stays outside the wall.
+   - What stays open with a login file: it is inside the wall, it runs out, and the allowed host serves every account. The agent therefore keeps having no command tool.
 
 ## Results
 

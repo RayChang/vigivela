@@ -63,7 +63,7 @@ The runtime builds a `sandbox-exec` profile instead of a bubblewrap command line
   - a process that ends the reaper is ended by the service;
   - what a walled process may still learn is accepted;
   - the service lock's race goes to its own branch.
-- The agent's login: a door to the model in the service, outside the wall, with a token the owner makes for it, is proposed and waits for the user (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, Open item 1). It would serve both systems and end the renewal.
+- The agent's login on a Mac. A door in the service that holds a subscription's token was proposed and withdrawn: Anthropic's terms forbid a developer to "collect, store, or intermediate" such credentials. A subscription's login stays with the provider's own program; a door is for API keys (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, Open item 1).
 - Commands for the agent behind an inner wall.
 - A stop that arrives while a wall is being built is handled in code and has no drill: the window is a few milliseconds.
 
