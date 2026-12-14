@@ -382,6 +382,8 @@ The drill (`drill-mac-wall`, "an agent whose login is in the keychain is not sta
 
 During the trials, a keychain was made in the session's scratch directory with `security create-keychain`, with `CFFIXED_USER_HOME` set, to see whether that changes the user's search list. The check that followed was wrong. It compared `printf %s "$saved"` with the program's output through a pipe; the two differ by the last newline, so it always said "changed". It then ran a "restore" (`security list-keychains -d user -s ...` through `eval`), which may or may not have changed the list. Afterwards the user's search list held the login keychain only, which is the system's default. No preference file of the keychain program exists, and the domain `com.apple.security` is not found, so the list is very likely as it was. The user is asked to confirm it in Keychain Access. The trial keychain file was left in the scratch directory and has been removed (it was never in the user's search list). Lesson and tripwire: compare captured output with captured output, through the same means, byte for byte (the keychain drill does), and never write to the search list to repair it.
 
+The user looked at their keychains in Keychain Access on 2026-12-14 and found the list as they expect. The incident is closed.
+
 ## Brief
 
 # Brief: the Mac round of stage 1b (the wall's engine on macOS)
