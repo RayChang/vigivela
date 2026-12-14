@@ -356,6 +356,8 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
     const { sandboxRuntimeWall } = await import('./sandbox-runtime.ts');
     return sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path: config.path, helperDir: config.helperDir, log: config.log });
   }
+  // bubblewrap is a program of Linux: on a Mac the remedy is the wall that system has, not a Linux tool.
+  if (process.platform === 'darwin') return unavailableWall('the bubblewrap wall is built for Linux, and this system is darwin', 'Run the service with VIGIVELA_WALL=srt for the wall this system has');
   const bwrap = findProgram('bwrap', config.path);
   if (bwrap === null) return unavailableWall('bwrap is not installed');
   const options: BwrapOptions = { bwrap, home: homedir(), read, hidden: config.hidden, path: config.path };

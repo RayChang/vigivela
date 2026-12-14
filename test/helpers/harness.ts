@@ -95,6 +95,10 @@ export async function makeSandbox(): Promise<Sandbox> {
       LANG: 'C.UTF-8',
       VIGIVELA_STATE_DIR: join(base, 'state'),
       VIGIVELA_RUNTIME_DIR: join(base, 'run'),
+      // The service's own default wall is bubblewrap, which a Mac does not
+      // have: there a drill runs behind the wall the Mac has unless it asks
+      // for another.
+      ...(process.platform === 'darwin' ? { VIGIVELA_WALL: 'srt' } : {}),
     },
   };
   // Runs before the directory is removed (cleanups run in reverse order).
@@ -157,11 +161,28 @@ export function runCli(
   return collect(child);
 }
 
-export const hasScript = spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0;
+// A Mac has the BSD script(1), which takes the command after the file and
+// has no --version.
+const BSD_SCRIPT = process.platform === 'darwin';
+export const hasScript = BSD_SCRIPT
+  ? spawnSync('script', ['-q', '/dev/null', 'true'], { stdio: 'ignore' }).status === 0
+  : spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0;
 
 // Run the CLI inside a pseudo-terminal (util-linux script(1)) so it takes its
 // interactive path, with `input` typed ahead in one piece.
 export function runInTerminal(sandbox: Sandbox, cwd: string, args: string[], input: string): Promise<CliResult> {
+  if (BSD_SCRIPT) {
+    const child = spawn('script', ['-q', '/dev/null', CLI, ...args], {
+      cwd,
+      env: { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    // The BSD script(1) types the end of its input before what it read
+    // ahead of it, so the input stays open until the CLI has ended.
+    child.stdin.write(input);
+    child.once('exit', () => child.stdin.end());
+    return collect(child);
+  }
   const quote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
   const command = [CLI, ...args].map(quote).join(' ');
   const child = spawn('script', ['-qec', command, '/dev/null'], {
