@@ -5,7 +5,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { additions, endLeftoverBridges, hardened, macCommandParts, sandboxRuntimeWall, shellQuote, shellWords } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
@@ -268,5 +268,31 @@ test('a command of the runtime in any other form is refused', () => {
   };
   for (const [what, argv] of Object.entries(bad)) {
     assert.throws(() => macCommandParts(argv, COMMAND), (error) => error instanceof WallRefusal && /in a form this wall does not know/.test(error.message), what);
+  }
+});
+
+test.skipIf(!MAC)('on a Mac the wall starts and confines when the state directory is reached through a link', async () => {
+  // A Mac's sandbox judges a path where it really is, so the wall's own files
+  // must be shown there, not under the link the service was given.
+  const base = await makeTempDir('vgv-srt-link-');
+  mkdirSync(join(base, 'real'));
+  symlinkSync(join(base, 'real'), join(base, 'link'));
+  const state = join(base, 'link', 'state');
+  const project = join(base, 'project');
+  mkdirSync(project);
+  writeFileSync(join(project, 'hello.sh'), 'echo hello from behind the wall\n');
+  const lines: string[] = [];
+  const wall = await detectWall({ mode: 'srt', read: undefined, hidden: [join(base, 'real', 'state')], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+  try {
+    assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, lines.join('; '));
+    const walled = await wall.wrap(['sh', 'hello.sh'], { root: project, source: project, writable: false }, { PATH: process.env.PATH });
+    try {
+      const ran = spawnSync(walled.argv[0] ?? '', walled.argv.slice(1), { cwd: walled.cwd, env: walled.env, encoding: 'utf8', timeout: 20_000 });
+      assert.equal(ran.stdout, 'hello from behind the wall\n', `status ${ran.status}, signal ${ran.signal}, stderr ${ran.stderr}`);
+    } finally {
+      walled.release();
+    }
+  } finally {
+    await wall.close();
   }
 });

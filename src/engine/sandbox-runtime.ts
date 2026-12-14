@@ -644,10 +644,18 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
   // the owner lists is shown where it really is.
   const all = [...MAC_SYSTEM_DIRS.filter((dir) => existsSync(dir)), ...config.read.map(realPath)];
   const shown = [...new Set(all)].filter((dir) => !all.some((other) => other !== dir && within(dir, other)));
-  const scratch = join(config.helperDir, 'scratch');
+  // A Mac's sandbox judges a path where it really is: the wall's own files are
+  // shown there, not under a link the service was given.
+  try {
+    mkdirSync(config.helperDir, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    return failed('the sandbox runtime could not be started', (error as Error).message);
+  }
+  const helperDir = realPath(config.helperDir);
+  const scratch = join(helperDir, 'scratch');
   let agent: string;
   try {
-    agent = materialize(javaAgent, config.helperDir, 'srt-proxy-agent.jar', 0o644);
+    agent = materialize(javaAgent, helperDir, 'srt-proxy-agent.jar', 0o644);
     // What processes of an earlier run of the service left: they ended with it.
     rmSync(scratch, { recursive: true, force: true });
     mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -665,7 +673,8 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
     if (ran.error || ran.status !== 0) {
       const why = ran.error?.message ?? (ran.stderr ?? '').trim().split('\n').at(-1) ?? '';
       await wall.close();
-      return failed('a trial run behind the sandbox runtime wall failed', why === '' ? `it exited with ${ran.status}` : why);
+      const how = ran.signal === null ? `it exited with ${ran.status}` : `it was ended by ${ran.signal}`;
+      return failed('a trial run behind the sandbox runtime wall failed', why === '' ? how : why);
     }
   } catch (error) {
     await wall.close();
