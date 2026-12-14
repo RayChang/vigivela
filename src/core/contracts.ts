@@ -203,6 +203,11 @@ export type ToolCheck =
 export interface HumanCheck {
   kind: 'human';
   instructions: string;
+  // How the evaluator will judge it: written by the evaluator at negotiation
+  // and frozen with the revision.
+  procedure?: string;
+  // A person must judge it, by the worker's word or the evaluator's.
+  needsPerson?: { by: 'worker' | 'evaluator'; reason: string };
 }
 
 // A check that runs a command. The command never comes from an executor: a
@@ -559,6 +564,8 @@ export interface PolicyLimits {
   resumeMaxWaitHours: number;
   // The wait before the first retry; each later wait is twice the one before.
   resumeFirstDelaySeconds: number;
+  // Rounds of review the evaluator may make of a draft contract before work starts (0: none).
+  negotiationRounds: number;
   // Times a resolver may be asked for one order (0: never), and the share of the
   // order's token limit all its calls may use.
   resolutionRuns: number;

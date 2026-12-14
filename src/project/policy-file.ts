@@ -42,6 +42,7 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   resumeAttempts: 6,
   resumeMaxWaitHours: 24,
   resumeFirstDelaySeconds: 30,
+  negotiationRounds: 0,
   resolutionRuns: 0,
   resolutionShare: 0.2,
   budgetExtension: null,
@@ -189,6 +190,10 @@ function parseLimits(value: unknown): PolicyLimits {
   const counts = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts'];
   const numbers = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts', 'resumeMaxWaitHours', 'resumeFirstDelaySeconds'] as const;
   for (const [name, given] of Object.entries(value)) {
+    if (name === 'negotiationRounds') {
+      limits.negotiationRounds = whole(given, 'limits.negotiationRounds', 0);
+      continue;
+    }
     if (name === 'resolutionRuns') {
       limits.resolutionRuns = whole(given, 'limits.resolutionRuns', 0);
       continue;
