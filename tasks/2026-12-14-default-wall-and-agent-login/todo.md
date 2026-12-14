@@ -116,9 +116,15 @@ Checks of the fix, on Linux, 2026-12-14:
 - `dispatch-verifier` on the first version → `VERDICT: FAIL`: a path with `..` in it, or written in another case on a Mac, was placed beside the process's own home. Corrected with a test that failed first; `dispatch-verifier` again, fresh context → `VERDICT: PASS`.
 - `bun run typecheck` → exit 0. `bun run test` → exit 0: 423 pass, 22 skip, 0 fail, 445 tests; checkpointer conformance: the same results as MemorySaver.
 
-Not run: the fix on a Mac, and the real agent behind the Mac wall. The specification does not name the variable for temporary files yet; that waits for the end of the trial and the user's agreement to the change of `docs/`.
+On a Mac, 2026-12-14, `7002424`, Claude Code 2.1.346, reported by the user:
 
-Both are fixed on `bugfix/mac-agent-temp-dir`. The stand-in now makes the directory the real program makes, and a drill moves the configuration directory. Steps 3 to 6 wait for the fix on the Mac; the login made there is kept.
+- **Step 3 works.** `scripts/live-claude-code.ts --wall srt` with the directory of the login → exit 0, eight checks of eight: the first order the real agent worked behind the Mac wall, on a subscription, with its login as a file. The file it wrote outside the deliverables was left out.
+- **Step 4.** The login file was the same before and after the order, in size and time. (Its time had moved from 17:39 to 17:50 before this run, most likely by the third sign-in of step 1; the user was asked.)
+- `bun run test` → exit 0: 430 pass, 15 skip, 0 fail, 445 tests, about 311 s; checkpointer conformance: the same results as MemorySaver.
+
+Open: step 5, the next day. Its extra call with the keychain closed may bring up the dialog of step 1, so it is not made before that is prevented. The specification does not name the variable for temporary files yet; that waits for the end of the trial and the user's agreement to the change of `docs/`.
+
+Both are fixed on `bugfix/mac-agent-temp-dir`. The stand-in now makes the directory the real program makes, and a drill moves the configuration directory. The login made on the Mac is kept for steps 5 and 6.
 
 Before step 1 may become part of `setup`: it must not be able to bring up that dialog, nor leave the reset anything to rename. To try: close the authorization service as well, and refuse writes to `~/Library/Keychains`; or sign in where no window can open.
 
