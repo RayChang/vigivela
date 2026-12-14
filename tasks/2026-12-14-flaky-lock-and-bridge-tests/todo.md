@@ -6,10 +6,10 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 
 - [x] The cause of each, with a probe that shows it (Working notes)
 - [x] T1: the bridge test waits until one process carries each socket's argument; the test in a loop under load, before and after
-- [ ] T2: a unit test of the lock that is red with `BEGIN EXCLUSIVE`; then the lock takes `BEGIN IMMEDIATE`; the service tests pass
-- [ ] Independent verification after each (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
-- [ ] The KB page of the single instance says what the lock is now; the lesson is captured
-- [ ] `bun run build`, `bun run typecheck`, `bun run test` on Linux
+- [x] T2: a unit test of the lock that is red with `BEGIN EXCLUSIVE`; then the lock takes `BEGIN IMMEDIATE`; the service tests pass
+- [x] Independent verification after each (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+- [x] The KB page of the single instance says what the lock is now; the lessons are captured (`kb/wiki/decisions/runtime-and-service.md`, `kb/wiki/lessons/phase-1.md`, `real-executors.md`, `mac-wall.md`)
+- [x] `bun run build`, `bun run typecheck`, `bun run test` on Linux
 - [ ] On a Mac: `bun run build`, then `service.test.ts` in a loop (the race shows there, not on Linux). Pending until someone runs it on the Mac; the commands are in Results.
 
 ## Acceptance criteria
@@ -63,7 +63,7 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 
 ## Open items
 
-None.
+1. **The check on a Mac.** The commands are in Results, "Pending: the check on a Mac". The branch must be on the remote first, which waits for the user's word. The merge into `develop` comes after that check.
 
 ## Results
 
@@ -76,3 +76,33 @@ Starting commit: `3547a62` (`develop`). Linux, x64, Bun 1.3.11. `bun install` �
 - After the change: 150 pass, 0 fail (the implementer's run), and 150 pass, 0 fail again (the verifier's run).
 - `bun test --timeout 30000 test/unit/sandbox-runtime.test.ts` → 10 pass, 1 skip, 0 fail. `bun run typecheck` → exit 0.
 - The verifier read the change: one hunk, the wait alone. It needs both stand-ins alive and exactly one process for each socket, which is the shell the test started. A shell that runs `sleep` without forking passes the wait at once. A stand-in that dies makes the wait time out, so it cannot pass wrongly.
+
+### T2: the lock (`0943824`, `8762877`), seen red first — dispatch-verifier: VERDICT: PASS
+
+- Red: with the new test file in place and `src/service/lock.ts` untouched, `bun test --timeout 30000 test/unit/lock.test.ts` → 6 pass, 1 fail. The failing test was "a service takes the lock although another process holds only a shared lock on it", refused with `service_already_running`.
+- After the change: the same command → 7 pass, 0 fail. `bun run build` → exit 0. `bun run typecheck` → exit 0. `bun test --timeout 30000 test/integration/service.test.ts` → 5 pass, 0 fail.
+- Mutation pair by the main session: `BEGIN EXCLUSIVE` put back once → 6 pass, 1 fail (the same test); restored → 7 pass, 0 fail.
+- The verifier ran the four commands again with the same results, found only the three files changed and no helper process left, and read the tests:
+  - Each of the five behaviours is tested between two processes.
+  - The only wait is `waitFor` with a timeout. `afterEach` releases the locks and ends every helper, and a helper ends by itself when its standard input closes.
+  - The helper checks its arguments. There is no `any` and no new dependency.
+  - The comment in `lock.ts` says what the code does.
+
+### The full suite on Linux (at `815ff32`; source and tests as of `8762877`)
+
+- `bun run test` → exit 0: 372 pass, 22 skip, 0 fail, 394 tests in 56 files, 563 s. Conformance: same results as MemorySaver. `develop` had 365 pass, 22 skip, 0 fail, 387 tests in 55 files; the seven more are the lock tests, in one new file. The 22 skips are the Mac-only tests.
+- `bun run typecheck` → exit 0.
+- `bun test --timeout 30000 test/integration/service.test.ts`, 20 runs in a row → 20 pass, 0 fail.
+- Nothing was left running afterwards: no service and no lock holder.
+- Another session ran tests on the machine when the suite started.
+
+### Pending: the check on a Mac
+
+The lock's race shows on a Mac and never showed on this Linux machine, so the fix is proven here by its mechanism (the red test) and not by the race itself. Acceptance criterion 4 waits for a Mac. On the Mac, after `git fetch` and a checkout of `bugfix/flaky-service-bridge-tests`:
+
+- `bun install`, `bun run build`, `bun run typecheck` → each exits 0.
+- `bun test --timeout 30000 test/unit/lock.test.ts` → 7 pass, 0 fail.
+- `for i in $(seq 20); do bun test --timeout 30000 test/integration/service.test.ts || echo FAILED; done` → no `FAILED`. On `develop` before this branch the same test failed about half the time on the Mac.
+- `bun run test` → 0 fail.
+
+The bridge test (T1) is skipped on a Mac, which has no bridges, so it needs no check there.
