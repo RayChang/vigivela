@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addCleanup, makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
+import { installFakeSecurity, type FakeSecurity } from './fake-security.ts';
 import { writeFiles, type Drill } from './orders.ts';
 import { wallEnv } from './wall.ts';
 
@@ -266,6 +267,8 @@ cat "${dir}/entries/$5"
 export interface ModelDrill extends Drill {
   model: FakeModel;
   store: FakeStore;
+  // On a Mac, the stand-in `security` first on the PATH of the service: no drill reaches a keychain. Null elsewhere.
+  security: FakeSecurity | null;
   // The billing source the owner agrees to: the key at the reference, sent to the stand-in.
   billing: string;
 }
@@ -296,13 +299,15 @@ export async function setupModel(
   sb.env.VIGIVELA_MODEL_API_URL = model.url;
   Object.assign(sb.env, options.env ?? {});
   const store = await useFakeStore(sb);
+  const security = process.platform === 'darwin' ? installFakeSecurity(join(sb.base, 'fake-security')) : null;
+  if (security !== null) sb.env.PATH = `${security.bin}:${sb.env.PATH ?? ''}`;
   await options.prepare?.(sb);
   const project = await makeProject(sb, 'project');
   await writeFiles(project, files);
   const service = await startService(sb);
   const init = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
   assert.equal(init.code, 0, init.stdout + init.stderr);
-  const d: ModelDrill = { sb, project, service, model, store, billing: `api_key:${CREDENTIAL}@${model.host}` };
+  const d: ModelDrill = { sb, project, service, model, store, security, billing: `api_key:${CREDENTIAL}@${model.host}` };
   if (options.choose !== false) {
     const chosen = await chooseModel(d, options.settings ?? []);
     assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);

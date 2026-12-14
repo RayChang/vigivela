@@ -6,11 +6,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CREDENTIAL_STORES, CredentialError, credentialReader, parseCredentialReference, storesFound } from '../../src/executor/credentials.ts';
+import { installFakeSecurity } from '../helpers/fake-security.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
 const VALUE = 'made-up-not-a-key';
+const fakeSecurity = new Map<string, ReturnType<typeof installFakeSecurity>>();
 
 // A directory with stand-ins for the stores' programs. Each records its
 // arguments, its variables and where it was run, and answers as its script says.
@@ -21,9 +23,11 @@ async function stores(programs: Record<string, string>): Promise<{ dir: string; 
     writeFileSync(join(dir, 'bin', name), `#!/bin/sh\n{ printf '%s\\n' "$*"; env; echo "RUN_IN=$(pwd -P)"; } >> "${dir}/${name}.seen"\n${body}\n`);
     chmodSync(join(dir, 'bin', name), 0o755);
   }
+  // On a Mac the real `security` is on /usr/bin: a stand-in comes first, so no test reaches a keychain.
+  if (process.platform === 'darwin' && !('security' in programs)) fakeSecurity.set(dir, installFakeSecurity(join(dir, 'fake-security')));
   return {
     dir,
-    env: { PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, MARKER: 'from-the-service' },
+    env: { PATH: `${process.platform === 'darwin' && !('security' in programs) ? `${join(dir, 'fake-security', 'bin')}:` : ''}${join(dir, 'bin')}:/usr/bin:/bin`, MARKER: 'from-the-service' },
     seen: (program) => (existsSync(join(dir, `${program}.seen`)) ? readFileSync(join(dir, `${program}.seen`), 'utf8') : ''),
   };
 }
@@ -89,9 +93,16 @@ test('a reference that cannot be read is refused with the reference, the store a
     /^The key at secret-service:team cannot be read: the Secret Service of this desktop session gave no entry for it\. To put it there: secret-tool store --label "Vigivela team" service vigivela account team$/,
   );
   assert.equal(missing.message.includes(s.dir), false);
-  // The other store's program is not on this machine.
-  assert.deepEqual(storesFound(s.env), ['file', 'env', 'command', 'secret-service']);
-  await rejects(read('keychain:team'), /^The key at keychain:team cannot be read: the macOS Keychain is not on this machine \(the program "security" is not on the PATH of the service\)\.$/);
+  if (process.platform === 'darwin') {
+    // The stand-in `security` is first on the PATH and answers "no entry".
+    assert.deepEqual(storesFound(s.env), ['file', 'env', 'command', 'secret-service', 'keychain']);
+    await rejects(read('keychain:team'), /^The key at keychain:team cannot be read: the macOS Keychain gave no entry for it\. To put it there: security add-generic-password -s vigivela -a team -w$/);
+    assert.deepEqual(fakeSecurity.get(s.dir)?.calls(), [['find-generic-password', '-s', 'vigivela', '-a', 'team', '-w']], 'the stand-in answered');
+  } else {
+    // The other store's program is not on this machine.
+    assert.deepEqual(storesFound(s.env), ['file', 'env', 'command', 'secret-service']);
+    await rejects(read('keychain:team'), /^The key at keychain:team cannot be read: the macOS Keychain is not on this machine \(the program "security" is not on the PATH of the service\)\.$/);
+  }
   await rejects(read('vault:team'), /names the store "vault"/);
   await rejects(read('nonsense'), /is not a credential reference/);
 });

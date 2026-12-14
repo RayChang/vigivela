@@ -282,7 +282,12 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
   await failed(['--billing', 'subscription:max'], CREDENTIAL, 1, 'executor_unavailable', /not subscription:max/);
   // A reference nothing can be read from, a store the service does not read, something that is no reference.
   await failed([], 'secret-service:absent', 1, 'executor_unavailable', /^The model API cannot be chosen: The key at secret-service:absent cannot be read: the Secret Service of this desktop session gave no entry for it\./);
-  await failed([], 'keychain:test-key', 1, 'executor_unavailable', /The key at keychain:test-key cannot be read: the macOS Keychain is not on this machine/);
+  if (d.security === null) {
+    await failed([], 'keychain:test-key', 1, 'executor_unavailable', /The key at keychain:test-key cannot be read: the macOS Keychain is not on this machine/);
+  } else {
+    await failed([], 'keychain:test-key', 1, 'executor_unavailable', /The key at keychain:test-key cannot be read: the macOS Keychain gave no entry for it/);
+    assert.deepEqual(d.security.calls(), [['find-generic-password', '-s', 'vigivela', '-a', 'test-key', '-w']], 'the stand-in answered');
+  }
   await failed([], 'vault:test-key', 1, 'executor_unavailable', /names the store "vault", which the service cannot read/);
   await failed([], 'sk-made-up-pasted-key', 1, 'executor_unavailable', /is not a credential reference/);
   await failed([], 'secret-service:a b', 2, 'invalid_request', /"credential" must be a credential reference/);
