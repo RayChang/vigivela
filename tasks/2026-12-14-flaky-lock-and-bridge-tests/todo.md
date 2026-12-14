@@ -63,7 +63,7 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 
 ## Open items
 
-1. **The check on a Mac.** The commands are in Results, "Pending: the check on a Mac". The branch must be on the remote first, which waits for the user's word. The merge into `develop` comes after that check.
+1. **The check on a Mac.** The commands are in Results, "Pending: the check on a Mac". The branch is on the remote under its own name since 2026-12-14, at the user's word. The merge into `develop` comes after that check, and waits for the user's word too.
 
 ## Results
 
