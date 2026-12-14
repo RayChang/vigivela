@@ -19,3 +19,16 @@ Re-planned on 2026-12-14 at the user's request to delegate as much as possible. 
 - Splitting: yes. T1 and T2 are independent of each other and of the wall. T3a to T3c are separate files. Batches that edit `src/` run alone, because an edit to `src/` makes `dist/vigivela` older than `src/`, and then the integration tests of the other workers refuse to run.
 - Workers in a batch run no `bun run build`. The main session builds before the batch and edits nothing in `src/` while the batch runs. No worker changes what a drill asserts on Linux; a failure caused by the wall comes back as `STATUS: BLOCKED` with its evidence.
 - No task is proposed for `dispatch-expert`. The wall's design, the residuals and the new drills stay in the main session, because they need judgment about what a Mac may show.
+
+## Linux check (2026-12-14, on the Linux machine)
+
+| # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
+|---|---|---|---|---|---|---|---|
+| L1 | `bun install`, `bun run build`, `bun run typecheck` on the branch and on develop | main session | lead / Fable 5.2 | session | main | none | each exits 0 |
+| L2 | `bun run test` on the branch, then on develop, with the output kept in files | main session | lead / Fable 5.2 | session | main | none | the branch exits 0 |
+| L3 | Compare the two runs test by test (a script over the reports) | main session | lead / Fable 5.2 | session | main | none | no test that passes on develop fails or is skipped on the branch |
+| L4 | Read the output of a failure, if any | `dispatch-scout` | Haiku 5.5 | — | after L2 | none | report |
+| L5 | Record the results in `todo.md` | main session | lead / Fable 5.2 | session | main | `tasks/2026-12-14-mac-wall-engine/todo.md`, this file | — |
+
+- Splitting: no. The tasks are one chain, and no row goes to a worker that edits files. The suites run from scripts whose output goes to files, so the main session reads only the totals and the comparison.
+- L4 was not needed as a worker: the one failure printed a single assertion, which the main session read and traced (todo.md, Results, "Linux check").

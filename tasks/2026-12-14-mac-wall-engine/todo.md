@@ -15,6 +15,7 @@ Started 2026-12-14 on a Mac, on branch `feature/mac-wall-engine` from `origin/de
 - [x] `bun run build`, `bun run typecheck`, `bun run test` on this Mac
 - [x] What should change in `docs/` (written here, not done), KB capture, Results
 - [x] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+- [x] Linux check on the project's Linux machine: build, typecheck and the suite on the branch and on develop, compared test by test (Results, "Linux check")
 
 ## Acceptance criteria
 
@@ -150,6 +151,13 @@ Each waits for the user's decision; the round passes only when each is decided.
      - (b) Fix it in this round. It touches shared code that Linux runs, so Linux behavior changes.
      - (c) Leave it and accept a flaky test.
    - Recommendation: (a). It is not part of the Mac wall, and the brief keeps shared code identical on Linux.
+
+5. **A stand-in bridge can be counted twice (pre-existing, Linux test code).** *Waits for the user's decision.* Found by the Linux check (Results, "Linux check"). In `test/unit/sandbox-runtime.test.ts`, the test "the bridges a killed service wrote down are ended by the next one, and nothing else is touched" calls `endLeftoverBridges` as soon as the stand-in's shell exists. For a moment the shell's child carries the same arguments, so two processes can be ended where the test expects one. It failed once in four full runs on Linux, on develop. The code under test is right to end both.
+   - Options:
+     - (a) Fix it in the bugfix branch of item 4: before calling `endLeftoverBridges`, the test waits until exactly one process carries each socket's argument (the file's own `listeners` helper counts them).
+     - (b) Fix it in this round. It is test code only, but this round changes nothing a Linux test does.
+     - (c) Leave it and accept a flaky test.
+   - Recommendation: (a). It does not come from the Mac wall, and it sits beside the other flaky test.
 
 ## Results
 
@@ -383,6 +391,33 @@ The drill (`drill-mac-wall`, "an agent whose login is in the keychain is not sta
 During the trials, a keychain was made in the session's scratch directory with `security create-keychain`, with `CFFIXED_USER_HOME` set, to see whether that changes the user's search list. The check that followed was wrong. It compared `printf %s "$saved"` with the program's output through a pipe; the two differ by the last newline, so it always said "changed". It then ran a "restore" (`security list-keychains -d user -s ...` through `eval`), which may or may not have changed the list. Afterwards the user's search list held the login keychain only, which is the system's default. No preference file of the keychain program exists, and the domain `com.apple.security` is not found, so the list is very likely as it was. The user is asked to confirm it in Keychain Access. The trial keychain file was left in the scratch directory and has been removed (it was never in the user's search list). Lesson and tripwire: compare captured output with captured output, through the same means, byte for byte (the keychain drill does), and never write to the search list to repair it.
 
 The user looked at their keychains in Keychain Access on 2026-12-14 and found the list as they expect. The incident is closed.
+
+### Linux check (2026-12-14, on the project's Linux machine)
+
+- Checked: the branch at `847ef10` against `origin/develop` at `43eacb5`, each in a worktree of its own. Ubuntu 22.04, x64, Bun 1.3.11, with `bwrap`, `socat` and `rg` on the PATH.
+- On the branch: `bun install` → exit 0 (102 packages). `bun run build` → exit 0. `bun run typecheck` → exit 0. The same three on develop → exit 0.
+- `bun run test`, once in each tree:
+  - branch → exit 0: 365 pass, 22 skip, 0 fail, 387 tests in 55 files, 545 s. Conformance: same results as MemorySaver.
+  - develop → exit 0: 361 pass, 0 skip, 0 fail, 361 tests in 53 files, 546 s. Conformance: the same.
+- Test by test. Bun prints only the totals when an agent runs it, so the suite ran a second time in each tree with a report per test (`bun test --timeout 30000 test/ --reporter=junit --reporter-outfile=<file>`), and the two reports were compared by file and test name:
+  - branch → exit 0: 365 pass, 22 skip, 0 fail. develop → exit 1: 360 pass, 0 skip, 1 fail (see below).
+  - Each of develop's 361 tests is in the branch under the same name. None of them is skipped there and none fails.
+  - The branch has 26 more tests. 22 are skipped, each behind a darwin-only condition: `drill-mac-wall` 13, `drill-case-names` 4, and one each in `unit/discovery`, `unit/projectview`, `unit/sandbox-runtime` ("reached through a link"), `unit/secrets` ("in any case of letters") and `unit/workcopy`. The skips are develop's 0 plus these 22.
+  - The other 4 run on Linux and pass: `unit/sandbox-runtime` "the runtime's command on a Mac is taken apart …", "a command of the runtime in any other form is refused" and "a run's processes are the sandboxed ones that may read its directory and not the directory beside it"; `unit/secrets` "elsewhere a directory is the secrets directory by its exact name only".
+- The lock race (open item 4) was not seen on this machine: `service.test.ts` "concurrent clients autostart one service" passed in the four full runs (two in each tree), and alone on the branch 10 times of 10 (`bun test --timeout 30000 test/integration/service.test.ts -t 'concurrent clients autostart one service'`).
+- One failure, on develop only, which this round did not cause. In the second run on develop, `unit/sandbox-runtime` "the bridges a killed service wrote down are ended by the next one, and nothing else is touched" failed at its first assertion: two "ended a bridge process" lines where it expects one, for pids two apart.
+  - Cause: the stand-in `fakeBridge` starts `sh -c 'sleep 300' UNIX-LISTEN:<socket>,fork`. The shell (dash on this machine) forks before it runs `sleep`, and until the child calls exec it carries the shell's arguments. When `endLeftoverBridges` reads the process table in that moment, it finds two processes with the argument and ends both. The test waits only for the two shells to exist.
+  - Shown by a probe: the same command line started 300 times, with the shell's pid and the five after it read at once. In 218 of the 300, two processes carried the argument at the same moment.
+  - `fakeBridge` is the same on develop and on the branch, the test differs only by `test.skipIf(MAC)`, and `endLeftoverBridges` is unchanged. It failed once in four full runs. → Open item 5.
+- Another session ran its own tests on the machine during parts of these runs (seen during both runs on the branch; not watched during the runs on develop), which makes a run slower and a race more likely. No test timed out.
+- Read against "Shared code changed", the diff of `src/` outside the Mac section:
+  - `foldPath` returns its argument off darwin, so `within`, `samePath`, `isSecretsDir` and the three comparisons through them are the comparisons they were.
+  - `detectWall` and `sandboxRuntimeWall` return early on darwin only.
+  - `probeClaudeCode` is given `loginAsFile: false` on Linux.
+  - `dlopen` (`bun:ffi`) is called only inside `querySandboxes`, which only the Mac wall reaches. Importing the module loads no library.
+  - `engineMissing` is false on Linux for both engines, so it skips no Linux drill.
+- Nothing was left running afterwards: no service of either tree, and no stand-in.
+- Result: criterion 9 holds on Linux in these runs. Every test that passes on develop passes on the branch, and the only skips are the Mac-only tests.
 
 ## Brief
 
