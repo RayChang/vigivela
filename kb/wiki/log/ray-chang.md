@@ -4,6 +4,11 @@
 
 ---
 
+## [2026-12-14] capture | A client for OpenAI's Responses API
+- Built, not used by the product yet: `tasks/2026-12-14-openai-executor/todo.md`.
+- Lesson: a test that cut a stream into pieces cut nothing.
+- Pages updated: [[lessons/real-executors]]
+
 ## [2026-12-14] capture | The first day of the login trial on a Mac
 - Found: the real agent could not start behind the Mac wall, which gave it no place for its temporary files.
 - Lessons:
