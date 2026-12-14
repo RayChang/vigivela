@@ -4,6 +4,22 @@
 
 ---
 
+## [2026-12-14] capture | The Mac round: the service's teardown, the decisions and five more lessons
+- Lessons:
+  - the sandbox judges a path after resolving links;
+  - a failure in shared code was first taken for the wall's;
+  - a test of membership needs a mark only the members lack;
+  - a path that does not exist answers "no" for everyone;
+  - a timer left running kept every service alive for five seconds.
+- The lesson about `/System` was corrected: it held only against an early profile.
+- The decision page gains the service's teardown and the owner's four decisions:
+  - the agent's keychain login is an honest stop now, with a live check next round;
+  - the teardown is built;
+  - what a walled process may know is accepted;
+  - the lock race goes to its own branch.
+  - It also says that the default engine is the owner's to decide.
+- Pages updated: [[lessons/mac-wall]], [[decisions/sandbox-runtime-wall]]
+
 ## [2026-12-14] capture | Stage 1b, the Mac round: the wall's engine on macOS
 - Lessons from building the Mac wall: profile rule precedence, `/System`, `kill -1`, witnesses behind a read-only wall, the process table, the proxy's event loop, case-insensitive names, a scout's report, the keychain search list
 - The decision page gains "On a Mac"

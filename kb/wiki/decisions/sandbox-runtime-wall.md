@@ -15,7 +15,7 @@ The bubblewrap wall of stage 1 gives a process no network, so a coding agent tha
 
 ## Chosen by the owner, not yet the default
 
-`VIGIVELA_WALL=srt` selects it. The bubblewrap wall stays the default; on a Mac it reports itself unavailable and names `VIGIVELA_WALL=srt` as the remedy. Every wall drill of stage 1 runs once for each engine (on a Mac, the bubblewrap runs are skipped with that reason).
+`VIGIVELA_WALL=srt` selects it. The bubblewrap wall stays the default; on a Mac it reports itself unavailable and names `VIGIVELA_WALL=srt` as the remedy. The sandbox runtime wall has now passed the wall drills on a Mac too (the Mac round, 2026-12-14). Whether it becomes the default, on a Mac or everywhere, is the owner's decision, and the specification still says bubblewrap. Every wall drill of stage 1 runs once for each engine (on a Mac, the bubblewrap runs are skipped with that reason).
 > **Status: Outdated** (2026-12-14) — was "the engine answers `unavailable` on a Mac"; now it confines there (see "On a Mac").
 
 ## It shows what the old wall shows, and no more
@@ -54,7 +54,7 @@ The runtime builds a `sandbox-exec` profile instead of a bubblewrap command line
 - **Scratch space of its own.** Each process gets a home and a temporary directory in the service's state directory, shown to it alone and removed when it ends. A link in that home leads to a file its adapter needs (the agent's login).
 - **What it leaves running ends with it.** A supervisor outside the sandbox starts a reaper inside, and the reaper starts the program. In a sandbox `kill -KILL -1` reaches every process of that sandbox and no other. The reaper sweeps at the program's end and when it is stopped. Its watcher sweeps when the lifeline ends: a FIFO only the service holds open for writing. A program can end its reaper, because both are in one sandbox. What it left is then ended by the service from outside. The service asks the system which processes are sandboxed and may read the run's scratch directory but not a directory beside it, and ends them when the run is released, and after a restart for every run left on disk.
 - **No bridges.** The runtime's proxies run inside the service's process, so the engine starts no process of its own.
-- **The agent's login.** Claude Code keeps its login in the keychain on a Mac, and the wall closes the keychain. Such an agent is reported as needing its login, with the reason, and is not started. What to do beyond that is open (todo.md, Open items).
+- **The agent's login.** Claude Code keeps its login in the keychain on a Mac, and the wall closes the keychain. Such an agent is reported as needing its login, with the reason, and is not started. The owner decided to keep this stop for now. The next round checks live whether a configuration directory of the agent's own, set with `CLAUDE_CONFIG_DIR`, can hold its login as a file, logged in once while the keychain refuses the write. The wall could then show that file read-only, as on Linux.
 
 ## What stays open
 
