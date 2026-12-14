@@ -38,7 +38,7 @@ import type {
 import { CANARY_VARIANTS, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { VigivelaError } from '../core/errors.ts';
-import type { ProjectId } from '../core/ids.ts';
+import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
 import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
@@ -146,6 +146,8 @@ import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } 
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
+import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
+import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
 import { measuredTokens, summarizeUsage } from './usage.ts';
 import { loadOrder, transition } from './transitions.ts';
 
@@ -2550,6 +2552,8 @@ export class Engine {
           },
           now,
         );
+        // No person judged a criterion of this review: the order is counted, and marked for an audit when the share says so (J14).
+        this.markForAudit(row, now);
       }
       if (judging && judgment && !concluded) this.concludeJudgment(judging, judgment.conclusion, loadOrder(this.db, row.orderId).stateVersion, now);
       // The first delivery of the first revision failed its review: the candidate is kept as a canary case (J13), with what failed.
@@ -2569,6 +2573,16 @@ export class Engine {
       }
     });
     return {};
+  }
+
+  // The sampled audit (J14), inside the transaction that closed the order: the
+  // order counts for its project (no person judged a criterion of its final
+  // review), and is marked when the count makes `floor(n × share)` grow.
+  private markForAudit(row: OrderRow, now: string): void {
+    const share = shareInTenThousandths(this.rules(row.projectId)?.acceptance.auditSample ?? 0);
+    if (share === 0) return;
+    const n = countUnjudgedOrders(this.db, row.projectId);
+    if (n >= 1 && isMarkedForAudit(n, share)) insertAudit(this.db, { orderId: row.orderId as OrderId, projectId: row.projectId as ProjectId, count: n, markedAt: now });
   }
 
   // --- The evaluator at the accept gate -------------------------------------------

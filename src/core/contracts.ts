@@ -626,6 +626,9 @@ export interface AcceptanceRules {
   // The evaluator may run commands on the candidate, behind the wall, to judge
   // (needs `evaluatorMayJudge`).
   evaluatorMayRun: boolean;
+  // The share of the orders that close with no person judging a criterion that
+  // is marked for a person to look at afterwards: a number from 0 to 1 (J14).
+  auditSample: number;
 }
 
 export interface PolicyRules {
@@ -838,11 +841,12 @@ export interface CanaryRun {
 }
 
 // What caused a gate to be held.
-export interface GateHoldCause {
-  kind: 'canary_miss';
-  runId: string;
-  cases: { caseId: string; variant: CanaryVariant }[];
-}
+// `canary_miss` names the run and the cases; `missed_defect` (a person recorded a
+// missed defect on an order the evaluator accepted) names the order and the
+// observation.
+export type GateHoldCause =
+  | { kind: 'canary_miss'; runId: string; cases: { caseId: string; variant: CanaryVariant }[] }
+  | { kind: 'missed_defect'; orderId: string; observationId: string };
 
 // A gate of a project held at a person until its owner accepts a policy again.
 export interface GateHold {
@@ -1123,4 +1127,37 @@ export interface Observation {
   note: string;
   actor: string;
   observedAt: string;
+}
+
+// --- The sampled audit (J14) ---------------------------------------------------------
+
+export const AUDIT_FINDINGS = ['nothing', 'missed_defect', 'false_rejection'] as const;
+export type AuditFinding = (typeof AUDIT_FINDINGS)[number];
+
+// An order marked for a person to look at after it closed with no person
+// judging a criterion. `count` is the number of such orders of the project at
+// the moment it was marked. `finding` is null while nobody looked.
+export interface Audit {
+  schemaVersion: typeof SCHEMA_VERSION;
+  orderId: OrderId;
+  projectId: ProjectId;
+  count: number;
+  markedAt: string;
+  lookedAt: string | null;
+  finding: AuditFinding | null;
+}
+
+// A marked order as `vigivela audits` shows it: how it was accepted is
+// `evaluator` where the evaluator judged a criterion, else `no_judgment`
+// (no criterion a person or the evaluator judges).
+export interface AuditEntry extends Audit {
+  closedAt: string | null;
+  acceptedBy: 'evaluator' | 'no_judgment';
+}
+
+// `vigivela audits`: the marked orders nobody looked at.
+export interface AuditsView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  audits: AuditEntry[];
 }

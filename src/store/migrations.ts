@@ -677,6 +677,26 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX gate_holds_by_project ON gate_holds (project_id, gate, held_at);
     `,
   },
+  {
+    // Stage 5, slice 7b: the sampled audit (J14). An order that closed with no
+    // person judging a criterion may be marked for a person to look at
+    // afterwards. Additive: no table that existed changes.
+    version: 14,
+    sql: `
+      CREATE TABLE audits (
+        order_id TEXT PRIMARY KEY REFERENCES orders(order_id),
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        -- The number of such orders of the project when it was marked, itself included.
+        count INTEGER NOT NULL CHECK (count >= 1),
+        marked_at TEXT NOT NULL,
+        -- NULL while nobody looked.
+        looked_at TEXT,
+        finding TEXT CHECK (finding IN ('nothing', 'missed_defect', 'false_rejection'))
+      );
+
+      CREATE INDEX audits_by_project ON audits (project_id, marked_at);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

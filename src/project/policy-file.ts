@@ -49,7 +49,7 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   budgetExtension: null,
 };
 
-export const DEFAULT_ACCEPTANCE: AcceptanceRules = { evaluatorMayJudge: false, evaluatorMayRun: false };
+export const DEFAULT_ACCEPTANCE: AcceptanceRules = { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 };
 
 export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false };
 
@@ -179,18 +179,22 @@ function parseCeilings(value: unknown): Ceilings | null {
   };
 }
 
-const ACCEPTANCE_KEYS = ['evaluatorMayJudge', 'evaluatorMayRun'] as const;
+const ACCEPTANCE_KEYS = ['evaluatorMayJudge', 'evaluatorMayRun', 'auditSample'] as const;
 
 function parseAcceptance(value: unknown): AcceptanceRules {
   if (value === undefined) return { ...DEFAULT_ACCEPTANCE };
   if (!isRecord(value)) bad('"acceptance" must be an object');
   onlyKeys(value, ACCEPTANCE_KEYS, 'acceptance');
-  const flag = (name: (typeof ACCEPTANCE_KEYS)[number]): boolean => {
+  const flag = (name: 'evaluatorMayJudge' | 'evaluatorMayRun'): boolean => {
     const given = value[name] ?? false;
     if (typeof given !== 'boolean') bad(`acceptance.${name} must be true or false`);
     return given;
   };
-  const acceptance = { evaluatorMayJudge: flag('evaluatorMayJudge'), evaluatorMayRun: flag('evaluatorMayRun') };
+  const sample = value.auditSample === undefined ? 0 : value.auditSample;
+  if (typeof sample !== 'number' || !Number.isFinite(sample) || sample < 0 || sample > 1) bad('acceptance.auditSample must be a number from 0 to 1');
+  // A whole number of ten-thousandths, give or take the binary error of a decimal fraction.
+  if (Math.abs(sample * 10_000 - Math.round(sample * 10_000)) > 1e-9) bad('acceptance.auditSample has at most four decimals');
+  const acceptance = { evaluatorMayJudge: flag('evaluatorMayJudge'), evaluatorMayRun: flag('evaluatorMayRun'), auditSample: sample };
   if (acceptance.evaluatorMayRun && !acceptance.evaluatorMayJudge) bad('acceptance.evaluatorMayRun needs acceptance.evaluatorMayJudge: an evaluator that may not judge has nothing to run commands for');
   return acceptance;
 }

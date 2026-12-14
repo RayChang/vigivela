@@ -6,6 +6,7 @@ import type {
   Baseline,
   BlockRecord,
   Brief,
+  AuditsView,
   CanariesView,
   CanaryRun,
   ChecksView,
@@ -233,6 +234,11 @@ function policyLines(rules: PolicyRules): string[] {
       `  admission: ${rule.id}: writes in ${where(rule.writes)}; capabilities ${rule.capabilities.join(', ') || 'none'}; up to ${rule.maxTokens} tokens and ${rule.maxAttempts} attempt(s)`,
     );
   }
+  lines.push(
+    rules.acceptance.auditSample > 0
+      ? `  audit:     ${rules.acceptance.auditSample} of the orders that close with no person judging a criterion are marked for a person to look at afterwards (vigivela audits)`
+      : '  audit:     none (no order is marked for a look afterwards)',
+  );
   const c = rules.change;
   const room = [...(c.widenWithin.length > 0 ? [`within ${where(c.widenWithin)}`] : []), ...(c.widenBeside ? ['beside what the order already delivers'] : [])];
   lines.push(
@@ -325,6 +331,16 @@ export function canariesView(v: CanariesView): string {
   if (v.latestRun) lines.push(...runLines(v.latestRun).map((l) => `  ${l}`));
   for (const hold of v.holds) lines.push(`The ${hold.gate} gate is held at person since ${hold.heldAt}: ${hold.reason} Accepting a policy again lifts it.`);
   lines.push(`The accept gate acts as ${v.accept.mode}: ${v.accept.reason}`);
+  return lines.join('\n');
+}
+
+export function auditsView(v: AuditsView): string {
+  const lines = [`Audits of project ${v.projectId}`];
+  if (v.audits.length === 0) lines.push('No marked order is waiting for a look.');
+  for (const a of v.audits) {
+    const how = a.acceptedBy === 'evaluator' ? 'accepted by the evaluator' : 'accepted with no criterion a person or the evaluator judges';
+    lines.push(`Order ${a.orderId}: closed ${a.closedAt ?? 'at an unknown time'}, ${how}; marked at ${a.markedAt} (count ${a.count}). When you have looked: vigivela audits done ${a.orderId}`);
+  }
   return lines.join('\n');
 }
 

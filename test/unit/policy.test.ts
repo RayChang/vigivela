@@ -39,7 +39,7 @@ test('a policy file with nothing but its version gives the system nothing: every
   const rules = parsePolicy('{ "schemaVersion": 1 }');
   assert.deepEqual(rules, {
     gates: { clarify: 'person', start: 'person', change: 'person', accept: 'person', unblock: 'person', resume: 'person' },
-    acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false },
+    acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 },
     admission: [],
     change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false },
     ceilings: null,
@@ -742,12 +742,12 @@ test('after negotiation an allow stands only with the evaluator\'s agreement; a 
 
 test('acceptance: both flags are off by default, take true or false, accept no other key, and the run flag needs the judge flag', () => {
   const acceptance = (value: unknown) => parsePolicyValue({ schemaVersion: 1, acceptance: value }).acceptance;
-  assert.deepEqual(parsePolicyValue({ schemaVersion: 1 }).acceptance, { evaluatorMayJudge: false, evaluatorMayRun: false });
-  assert.deepEqual(DEFAULT_ACCEPTANCE, { evaluatorMayJudge: false, evaluatorMayRun: false });
-  assert.deepEqual(acceptance({}), { evaluatorMayJudge: false, evaluatorMayRun: false });
-  assert.deepEqual(acceptance({ evaluatorMayJudge: true }), { evaluatorMayJudge: true, evaluatorMayRun: false });
-  assert.deepEqual(acceptance({ evaluatorMayJudge: true, evaluatorMayRun: true }), { evaluatorMayJudge: true, evaluatorMayRun: true });
-  assert.deepEqual(acceptance({ evaluatorMayJudge: false, evaluatorMayRun: false }), { evaluatorMayJudge: false, evaluatorMayRun: false });
+  assert.deepEqual(parsePolicyValue({ schemaVersion: 1 }).acceptance, { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
+  assert.deepEqual(DEFAULT_ACCEPTANCE, { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
+  assert.deepEqual(acceptance({}), { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: true }), { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: true, evaluatorMayRun: true }), { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: false, evaluatorMayRun: false }), { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
   for (const [value, message] of [
     [[], /"acceptance" must be an object/],
     ['yes', /"acceptance" must be an object/],
@@ -760,6 +760,10 @@ test('acceptance: both flags are off by default, take true or false, accept no o
     assert.throws(() => acceptance(value), (error: unknown) => error instanceof PolicyFileError && message.test(error.message), JSON.stringify(value));
   }
   assert.deepEqual(BASIC_POLICY.rules.acceptance, DEFAULT_ACCEPTANCE);
+  for (const sample of [0.00004, 0.33333, 0.12345]) {
+    assert.throws(() => acceptance({ auditSample: sample }), (error: unknown) => error instanceof PolicyFileError && /acceptance\.auditSample has at most four decimals/.test(error.message), String(sample));
+  }
+  for (const sample of [0, 0.57, 0.07, 0.0001, 0.3333, 0.2, 1]) assert.equal(acceptance({ auditSample: sample }).auditSample, sample);
 });
 
 test('gates.accept is shadow or auto only with acceptance.evaluatorMayJudge; clarify stays a person\'s; an auto gate needs ceilings', () => {
@@ -795,7 +799,7 @@ test('rules stored by an earlier version have no acceptance and are read with th
   transaction(db, () => insertPolicySet(db, 'set_old2', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old2', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
   assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.acceptance, DEFAULT_ACCEPTANCE);
   assert.deepEqual(completeRules(old).acceptance, DEFAULT_ACCEPTANCE);
-  assert.deepEqual(completeRules({ ...old, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false } }).acceptance, { evaluatorMayJudge: true, evaluatorMayRun: false });
+  assert.deepEqual(completeRules({ ...old, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 } }).acceptance, { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 });
 });
 
 test('a person\'s approve agrees with a shadow allow at accept and return with a shadow deny; an escalate is neither, and a deny is not agreed with by approve', () => {

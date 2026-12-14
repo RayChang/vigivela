@@ -5,6 +5,9 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
+  type Audit,
+  type AuditEntry,
+  type AuditsView,
   type CanariesView,
   type CanaryRun,
   type ChecksView,
@@ -27,7 +30,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId } from '../core/ids.ts';
-import type { CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -37,7 +40,9 @@ import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.ts';
-import { latestRun, listCases, listHolds } from '../store/canaries.ts';
+import { insertHold, latestRun, listCases, listHolds } from '../store/canaries.ts';
+import { getAudit, listOpenAudits, recordLook } from '../store/audits.ts';
+import { listSystemDecisions } from '../store/policy.ts';
 import { getOrder, insertOrder, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
 import {
   findEnclosingProject,
@@ -648,8 +653,52 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
       observedAt: now,
     };
     insertObservation(db, observation);
+    if (params.kind !== 'impact_measurement') {
+      // The look at a marked order: a finding replaces `nothing` and nothing else.
+      recordLook(db, row.orderId, params.kind, now, true);
+      // A defect on an order the evaluator accepted holds the accept gate, marked or not (J14).
+      if (params.kind === 'missed_defect' && listSystemDecisions(db, row.orderId).some((d) => d.gate === 'accept' && d.mode === 'auto' && d.verdict === 'allow')) {
+        insertHold(db, {
+          schemaVersion: SCHEMA_VERSION,
+          holdId: newId('hld'),
+          projectId: row.projectId,
+          gate: 'accept',
+          reason: `A person recorded a missed defect on order ${row.orderId}, which the evaluator accepted.`,
+          cause: { kind: 'missed_defect', orderId: row.orderId, observationId: observation.observationId },
+          heldAt: now,
+        });
+      }
+    }
     recordRequest(db, project.projectId, params.requestId, 'order.observe', paramsDigest, JSON.stringify(observation), now);
     return observation;
+  });
+}
+
+// --- The sampled audit ----------------------------------------------------------------
+
+function auditEntry(ctx: ServiceContext, audit: Audit): AuditEntry {
+  const row = getOrder(ctx.db, audit.projectId, audit.orderId);
+  const final = getReport(ctx.db, audit.orderId)?.finalReview ?? null;
+  return { ...audit, closedAt: row?.closedAt ?? null, acceptedBy: final?.criteria.some((c) => c.reviewer.startsWith('evaluator:')) ? 'evaluator' : 'no_judgment' };
+}
+
+export function handleAuditsShow(ctx: ServiceContext, params: CanariesParams): AuditsView {
+  const project = canaryProject(ctx.db, params);
+  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, audits: listOpenAudits(ctx.db, project.projectId).map((a) => auditEntry(ctx, a)) };
+}
+
+// A person looked at a marked order and found nothing.
+export function handleAuditsDone(ctx: ServiceContext, params: AuditsDoneParams): AuditEntry {
+  const project = canaryProject(ctx.db, params);
+  return transaction(ctx.db, () => {
+    if (!getOrder(ctx.db, project.projectId, params.orderId)) throw new VigivelaError('order_not_found', `No order ${params.orderId} in this project.`, { projectId: project.projectId });
+    const audit = getAudit(ctx.db, params.orderId);
+    if (!audit) throw new VigivelaError('invalid_request', `${params.orderId} is not marked for an audit.`, { orderId: params.orderId });
+    if (audit.finding !== null) throw new VigivelaError('invalid_request', `${params.orderId} was already looked at: ${audit.finding}.`, { orderId: params.orderId, finding: audit.finding });
+    recordLook(ctx.db, params.orderId, 'nothing', ctx.now(), false);
+    const done = getAudit(ctx.db, params.orderId);
+    if (!done) throw new Error(`The audit of ${params.orderId} is gone.`);
+    return auditEntry(ctx, done);
   });
 }
 

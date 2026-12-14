@@ -7,6 +7,7 @@ import {
   DECISION_METHODS,
   isRpcMethod,
   MAX_BODY_BYTES,
+  parseAuditsDoneParams,
   parseCanariesParams,
   parseCanariesRemoveParams,
   parseChecksAcceptParams,
@@ -39,6 +40,8 @@ import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
 import { latestPolicySet } from '../store/policy.ts';
 import {
+  handleAuditsDone,
+  handleAuditsShow,
   handleCanariesRemove,
   handleCanariesRun,
   handleCanariesShow,
@@ -95,6 +98,10 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleCanariesRun(ctx, parseCanariesParams(body));
     case 'canaries.remove':
       return handleCanariesRemove(ctx, parseCanariesRemoveParams(body));
+    case 'audits.show':
+      return handleAuditsShow(ctx, parseCanariesParams(body));
+    case 'audits.done':
+      return handleAuditsDone(ctx, parseAuditsDoneParams(body));
     case 'config.show':
       return handleConfigShow(ctx, parseListParams(body));
     case 'doctor.show':

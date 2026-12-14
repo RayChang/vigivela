@@ -8,6 +8,8 @@ import { parseArgs } from 'node:util';
 import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
   SCHEMA_VERSION,
+  type AuditEntry,
+  type AuditsView,
   type CanariesView,
   type CanaryRun,
   type ChecksView,
@@ -78,6 +80,14 @@ Usage:
       Remove a case and its files: one whose failure the project no longer
       shows, or one kept by mistake. A hold stays until you accept a policy
       again.
+  vigivela audits [--project <id|path>] [--json]
+      List the orders marked for a look (acceptance.auditSample of the policy):
+      orders that closed with no person judging a criterion and that the
+      share picks, which nobody looked at yet. A defect you find is recorded
+      as an observation (missed_defect or false_rejection) of the order.
+  vigivela audits done <order> [--project <id|path>] [--json]
+      Record that you looked at a marked order and found nothing. Refused for
+      an order that is not marked and for one already looked at.
   vigivela config [--json]
       Show the executors found on this machine (installed, logged in, who
       pays) and the one chosen for the current project, with the limits
@@ -268,6 +278,25 @@ async function cmdChecks(args: string[]): Promise<number> {
   }
   const result = await call<ChecksView>('checks.accept', { cwd: process.cwd(), digest, requester: currentUser() });
   emit(json, result, () => format.checksView(result));
+  return EXIT.ok;
+}
+
+async function cmdAudits(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, project: { type: 'string' } } }),
+  );
+  const json = values.json ?? false;
+  const [sub, ...extra] = positionals;
+  const base = { cwd: process.cwd(), project: values.project ?? null };
+  if (sub === undefined) {
+    const view = await call<AuditsView>('audits.show', base);
+    emit(json, view, () => format.auditsView(view));
+    return EXIT.ok;
+  }
+  const [orderId, ...more] = extra;
+  if (sub !== 'done' || orderId === undefined || more.length > 0) throw new VigivelaError('usage', 'Usage: vigivela audits [done <order>] [--project <id|path>].');
+  const entry = await call<AuditEntry>('audits.done', { ...base, orderId });
+  emit(json, entry, () => `Recorded: you looked at order ${entry.orderId} and found ${entry.finding}.`);
   return EXIT.ok;
 }
 
@@ -644,6 +673,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdPolicy(rest);
     case 'canaries':
       return cmdCanaries(rest);
+    case 'audits':
+      return cmdAudits(rest);
     case 'config':
       return cmdConfig(rest);
     case 'doctor':

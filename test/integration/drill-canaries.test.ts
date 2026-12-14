@@ -255,7 +255,9 @@ test('a run where the evaluator passes a known-bad case is a miss: the gate is h
   // The policy and the canaries both say the gate is held.
   const held = await policy(d);
   assert.equal(held.holds?.length, 1);
-  assert.equal(held.holds?.[0]?.cause.runId, run.runId);
+  const cause = held.holds?.[0]?.cause;
+  assert.equal(cause?.kind, 'canary_miss');
+  assert.equal(cause?.kind === 'canary_miss' ? cause.runId : null, run.runId);
   assert.match(await text(d, 'policy'), new RegExp(`The accept gate is held at person since .*: .*case ${seeded.caseId} \\(steering; ${SEED_CRITERION}\\).* Accepting a policy again lifts it\\.`));
   const view = await canaries(d);
   assert.equal(view.accept.mode, 'person');

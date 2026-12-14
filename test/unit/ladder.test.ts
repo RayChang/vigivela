@@ -41,7 +41,7 @@ test('the accept gate is in the mode of the policy only with rules, a wall and a
   assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), false, CLEAN), 'person', 'no wall: a person decides');
   assert.equal(acceptMode(null, true, CLEAN), 'person', 'no rules: a person decides');
   // Rules stored before the policy had `acceptance` and a mode set by hand: the evaluator is not let in.
-  const stored = { ...rulesWith({ evaluatorMayJudge: true }, 'auto'), acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false } };
+  const stored = { ...rulesWith({ evaluatorMayJudge: true }, 'auto'), acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 } };
   assert.equal(acceptMode(stored, true, CLEAN), 'person');
 });
 
