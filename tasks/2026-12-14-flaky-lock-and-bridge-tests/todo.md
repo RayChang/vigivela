@@ -63,7 +63,7 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 
 ## Open items
 
-1. **The check on a Mac.** Done on 2026-12-14 and passed; see Results, "The check on a Mac". The branch is on the remote under its own name since 2026-12-14, at the user's word. The merge into `develop` comes after that check, and waits for the user's word too.
+1. **The check on a Mac.** Done on 2026-12-14 and passed; see Results, "The check on a Mac". The branch is on the remote under its own name since 2026-12-14, at the user's word. The merge into `develop` followed on the same day, when the user reported the check (Results, "Merge"). Nothing is open.
 
 ## Results
 
@@ -122,3 +122,9 @@ The lock's race shows on a Mac and never showed on this Linux machine, so the fi
 - `bun run test` → 0 fail.
 
 The bridge test (T1) is skipped on a Mac, which has no bridges, so it needs no check there.
+
+### Merge
+
+On 2026-12-14 the user reported that the check on the Mac had passed, which is the word the merge waited for. The Mac's record (`705a8bb`) changes only this file, so source and tests are those the Linux suite and the Mac's suite both ran. Before the push the repository was checked to be public still, with no pull request. The whole outgoing change (9 commits against `develop`, every commit message included) was searched on plain `git` output saved to a file for home paths, e-mail addresses, IP addresses, key formats, host names and machine names. The search found none besides the author header git keeps, which `develop` already carries, and the commit trailer's noreply address.
+
+The push was a fast-forward of `develop` from `e62eb76` to `705a8bb` (`git push origin HEAD:develop`), and the local `develop` was brought to the same commit.
