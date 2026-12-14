@@ -96,6 +96,80 @@ Each is a drill in `bun run test` with the scripted executor, behind the wall, u
 
 **J16. The basic policy is unchanged.** It keeps its digest. Turning the roles on in it, even in `shadow`, makes every project that accepts it spend on calls it did not ask for; that is the user's to decide (Open items).
 
+**J17. The resolver sees what the worker sees.** What a resolver writes (an approach, a proposed change) is handed to the worker, so the resolver is given the project as the worker is: with the service's directories, every secrets directory and, from slice 6, the hidden paths of holdout checks left out. It reads; it has no tool that writes or runs.
+
+**J18. The budget is extended only where the `change` gate is `auto`.** The extension is a change to the agreement made by a rule (design 8.4), so the `change` gate governs it. In `shadow` nothing is concluded or recorded for it: at a used-up budget a person has only `fail` and `cancel`, no command that would do what the rule would, so there is nothing to compare.
+
+**J19. A role's failure reaches a person at once.** A role that is unavailable, raises, or answers out of shape is not retried by the `resume` gate: the order goes to a person with the reason, and the conclusion `escalate` is recorded. Reason: the ladder's next rung after a role is a person, and a second automatic line of retries for calls that are themselves a fallback would be hard to bound. A call cut short by a restart is the one exception: it is recorded as a call of unknown size and made again, as an attempt is.
+
+**J20. Work delegated to workers from slice 2 on.** The user asked on 2026-12-14 to delegate as much as possible, to spend fewer tokens in the main session. From slice 2 the main session writes the specification of each slice here ("Slice notes"), a worker implements it, and another verifies it (`dispatch.md`). The slices still form one chain and share one working tree and one built executable, so one worker edits at a time.
+
+### Slice notes
+
+The specification a worker implements. Sentences in quotes are recorded text that drills assert: keep them word for word.
+
+#### Slice 2: the resolver at `unblock`, and the budget extension
+
+Acceptance drill, already written: `test/integration/drill-resolver.test.ts`. It is the reference for every recorded sentence, event kind and record below. Change it only where it contradicts these notes, and say so in the report.
+
+**Policy** (`src/project/policy-file.ts`, `PolicyLimits` in `src/core/contracts.ts`):
+
+- `limits.resolutionRuns`: whole number of at least 0, default 0. `limits.resolutionShare`: a number above 0 and at most 1, default 0.2. `limits.budgetExtension`: absent (stored as `null`) or `{ "times": whole number of at least 1, "factor": number above 0 and at most 1 }`, no other key.
+- `gates.unblock` may be `shadow` or `auto` only when `limits.resolutionRuns` is at least 1; otherwise the file is refused with a message that names `limits.resolutionRuns`. `gates.clarify` and `gates.accept` stay `person` only until their slices. The rule "a gate in `auto` needs ceilings" applies to `unblock` as to the others.
+- A rule set stored by an earlier version lacks the new fields. `latestPolicySet` (`src/store/policy.ts`) returns it completed with the defaults (a helper exported from `policy-file.ts`), so every reader sees whole rules. The basic policy's text and digest do not change.
+- Unit tests in `test/unit/policy.test.ts`: the defaults, each accepted value, each refusal with its message, a stored set without the fields.
+
+**When the resolver is asked** (`reviewNode` in `src/engine/engine.ts`, the branch where a failed review stops the work loop with `no_progress` or `rounds` and the limits are not used up). In this order; the first that holds decides, and its sentence is the `what` of the one rung 4 step of the block (the order is blocked for a person exactly as today, with the same kind, reason, commands and payload):
+
+1. The gate is a person's. No wall: "The unblock gate is a person's here: no wall is in force. A person decides." Policy leaves it at `person`: "The unblock gate is a person's under the accepted policy. A person decides."
+2. The chosen executor has no `resolve` method: "The executor chosen for the project (NAME) does not play the resolver. A person decides."
+3. Runs used up. Count the `resolve` rows of `role_calls` of the order whose outcome is not `interrupted`; at `limits.resolutionRuns` or above: "The resolver was asked N time(s) for this order, which is the cap (limits.resolutionRuns). A person decides."
+4. Share used up, only where the grant has a token limit. Share = `floor(maxTokens × resolutionShare)`; used = known tokens of the order's usage in phase `resolution`; at the share or above: "The resolver used U token(s); its share of the order's M is S (limits.resolutionShare F). A person decides."
+
+Put the two caps in a pure function in `src/engine/ladder.ts` with unit tests in `test/unit/ladder.test.ts`.
+
+Otherwise the resolver is asked, in `auto` and in `shadow` alike: the block (kind `no_progress` or `rounds`, step `execute`) is opened at rung 2 without blocking the order, and the order goes `review → running` with `step: 'resolve'`, event kind `resolution_requested`, actor the reviewer, the same reason the block for a person would carry, and a payload that holds the block's ID and what the later block for a person needs (review ID, passed, total, failed criteria). First step of the block, `auto`: "A resolver is asked for another way (run N of M)." `shadow`: "A resolver is asked beside the person (the unblock gate is in shadow, run N of M). What it concludes is recorded and shown once a person decided."
+
+**The call** (`executeNode` branches on `row.step === 'resolve'` before `recoverExecution`). No claim is held. Write the part every role needs as one helper, since slices 3 to 8 reuse it:
+
+- Number the call (rows of that purpose for the order, plus 1), build the request, insert the `role_calls` row with the digest of the request (`sha256:` over its JSON), subject = the block's ID, the executor's name, version and `model`.
+- Run it with an `AbortController` in `this.calls`, so `abortOrder` and `stop()` end it. Tools of the resolver: `reportUsage`, `read` and `list` on the project root with `this.kept()` left out, as the worker's read tools. No `publish`, no `spawn`, no `run`.
+- Validate with the parser of `src/executor/roles.ts`. An answer out of shape is stored as `{ kind: 'error', message: <the parser's message>, retryable: false, usage: [] }` with outcome `invalid_response`; a call that raises as an error whose message is "The role failed: MESSAGE" with outcome `error`; otherwise the outcome is the kind of the response. If the service is stopping, record nothing: the row stays open.
+- Usage, from the response and from `reportUsage`, is recorded with the phase the service names (`resolution`) and the call's ID in `role_call_id`.
+- Before a call, rows of that purpose that a restart left without a response are finished as `interrupted`, marked applied, and one usage record of unknown size is written for each (as `recordCutShort` does for an attempt). A row with a response that was not applied is applied, not called again.
+- Nothing is called while the order's grant names another executor than the one chosen (`authorizedElsewhere`): the order stays where it is.
+
+The request (`ResolveRequest`): the agreement in force with its grant, the block (kind, attempt, facts, steps), `question: null`, every review of the order across its revisions, the answered questions, context documents and offered checks as the worker gets them, and `remainingTokens` = the lesser of the order's tokens left and the share left (null where the agreement has no token limit).
+
+**Applying the answer**, in one transaction, only if the order is still `running` at step `resolve` at the state version the call started from; otherwise the row is marked applied and nothing else happens (a person decided meanwhile). The gate is read again at this moment. Decider of every conclusion: `roleActor('resolve', executor, model)`; every conclusion is a `system_decisions` row of gate `unblock` with the call's ID and input digest (`insertSystemDecision` gains the two columns).
+
+In `auto`:
+
+- `approach`: block step (rung 2) "The resolver gave an approach inside the agreement; the next attempt is handed it." Conclusion `allow`, reason "The resolver gave an approach inside the agreement: APPROACH" (the first 300 characters of it). Then as a person's `retry` would: no grant → blocked `not_authorized`; limits used up → the limits block; else `running → queued`, event kind `resolved`, actor the decider, step `execute`, the reason of the `resolution_requested` event (so the worker is told why the work came back: add both kinds to `RETURN_KINDS` as needed).
+- `change`: read it as a worker's proposal (`readProposal`). No field changed: treated as a failure, sentence "The resolver proposed a change that alters nothing of the agreement. A person decides." Otherwise block step (rung 2) "The resolver proposed a change to the agreement (FIELDS): REASON", then `proposeChange` with the resolver's reason as the summary: the `change` gate decides it like any other change and records its own conclusion; none is recorded at `unblock`. `proposeChange` today takes the attempt that proposed; give it what it needs from the candidate's attempt and the resolver as actor.
+- `impossible`: block step (rung 2) "The resolver found no way inside the agreement: REASON Options it sees: (1) FIRST (2) SECOND" (no options: the sentence ends after the reason), then the order is blocked for a person as in case 1 with the rung 4 step "A person decides." Conclusion `escalate` with the same sentence as reason, and `stateVersion` = the blocked order's, so the person's command is written beside it.
+- `answer` (no question was asked: the parser refuses it), `unavailable`, `error`: blocked for a person with one rung 4 step. Unavailable: "The resolver could not be asked (REASON: DETAIL). A person decides." Any other: "The resolver gave no usable answer (MESSAGE). A person decides." Conclusion `escalate`.
+
+In `shadow`, whatever the answer: the order is blocked for a person as in case 1, with the rung 4 step "A person decides." The conclusion is recorded with mode `shadow` and the blocked order's state version: `allow` for an approach (same reason as in `auto`), `escalate` for everything else. Nothing of the answer goes into the block, the event or the pending decision: a person sees it in the report after they decided. `AGREES.unblock` becomes `retry`. The approach is not handed on (J11).
+
+If the gate is a person's by the time the answer is applied (the owner accepted another policy, the wall is gone): blocked for a person as in case 1 with the sentence of case 1, and no conclusion.
+
+**Handing the approach on.** `ExecutorRequest` gains `priorResolution: { approach: string; evidence: string[] } | null`. `runExecute` sets it from the latest `resolved` event of the order when no review was recorded after that event; null otherwise and during intake. `returnedSection` in `src/executor/brief.ts` adds it to the worker's brief as another approach found by a separate look at the block, with its evidence, to be tried inside the agreement. The scripted executor gains the condition `resolutionContains` (true when `priorResolution.approach` contains the text). The contract tests of the real executors' requests are updated for the new field.
+
+**Blocks.** A review that fails nothing ends as `recovered` the open blocks of kind `no_progress`, `rounds` and `limits` below rung 4, as it ends the work loop's today. Sentences that say a resolver "is not built" are replaced by the ones above; where a drill of an earlier stage asserts the old sentence, update the assertion and list the drill in the report. The block after the cap on refused writes keeps going to a person: "The service ended the call at the cap. A resolver is asked only when the work loop stops at a review: a person decides."
+
+**The budget extension** (the branch of `reviewNode` where a failed review finds the limits used up; a pure rule in `src/engine/policy.ts` with unit tests in `test/unit/policy.test.ts`). The rule answers allow or a reason, in this order:
+
+1. No rules in force: "The budget of the agreement is used up. No rules are in force that could extend it. A person decides." The `change` gate is not `auto` (J18): "The budget of the agreement is used up. The change gate is a person's under the accepted policy. A person decides." (no wall: "… is a person's here: no wall is in force. …"). No `limits.budgetExtension`: "The budget of the agreement is used up. The accepted policy has no rule to extend it (limits.budgetExtension). A person decides."
+2. Extensions made for the order (events of kind `budget_extended`) at `times` or above: "The budget was extended N time(s) for this order, which is the cap (limits.budgetExtension.times). A person decides."
+3. No gain: the last review passes no criterion that the review before it, of the same order, did not pass (for the first review: that did not pass at the baseline of the revision): "The budget is not extended by the rule: review N passed no criterion that the review before it did not. A person decides."
+4. The floor, as at the other gates (`floor()` with the draft facts): its reason, then " A person decides."
+5. No token limit, or the new limit would not rise because the order is at `ceilings.orderTokens` while tokens are what ran out, or the day's ceiling would be passed (`usedToday + committed + (new limit − spent)` above `ceilings.dailyTokens`): a sentence that names the number and the ceiling, then " A person decides."
+
+New budget: `maxTokens` = the lesser of `ceil(maxTokens × (1 + factor))` and `ceilings.orderTokens`; `maxAttempts` = `maxAttempts + max(1, ceil(maxAttempts × factor))`. Allowed: the next revision is the agreement in force with only the budget changed, authorized by rule as an autonomous change is (`grantByRule`, the earlier revision superseded), event kind `budget_extended` (`review → queued`, step `execute`, the reason of the failed review, so the next attempt is told what failed: add the kind to `RETURN_KINDS`), a block of kind `limits` opened at rung 3 with the reason below as its step, and a conclusion of gate `change`, mode `auto`, decider `rule`, verdict `allow`, reason "The budget is extended (N of TIMES): review R gained IDS, and the attempt limit of A is used up. From T tokens and A attempt(s) to T2 and A2, inside the ceiling for one order (CEILING)." (tokens ran out: "and the token budget of T is used up"). Not allowed: the limits block for a person as today, with the rule's sentence as its step. An extension is not a widening and not a change request: count widenings from `change_admitted` events, so that `change.maxWidenings` is unaffected.
+
+**Not in this slice:** the resolver for a question (`clarify`, slice 8), for a block after the cap on refused writes, and for `unverified`; a role played by the real executors (slice 9); `status`, `report` and CLI output beyond what the drill reads (slice 10).
+
 ### Deviations from the design
 
 | Design | Built | Why |
@@ -111,6 +185,7 @@ Each is a drill in `bun run test` with the scripted executor, behind the wall, u
 - "Review again once" by rule for an `unverified` block (section 8.3). It still reaches a person.
 - A rule of the policy that marks a criterion as needing a person: the design's policy shape has no field for it. The worker and the evaluator can set the mark.
 - Canaries on a schedule; the audit share that moves with the results. Both belong to the dial (stage 6).
+- The resolver for a block after the cap on refused writes (`out_of_scope`, `protected`: the design sends them to rung 2 next). It still reaches a person. The resolver is asked where the work loop stops at a review (`no_progress`, `rounds`) and, from slice 8, for a question.
 - The general checks Vigivela would run on any project (U11, P13 of stage 3). See Open items.
 
 ### What changed in `docs/`
