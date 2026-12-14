@@ -5,7 +5,7 @@
 // order lists that file as a deliverable.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ErrorRecord } from '../../src/core/contracts.ts';
@@ -216,7 +216,9 @@ test('an executor cannot write what a check rests on unless the approved work or
   assert.equal(read(d, 'test/unit.sh'), UNIT_SH);
   assert.equal(read(d, 'tools/lint.sh'), 'exit 0\n');
   assert.equal(read(d, CHECKS), REGISTERED);
-  assert.equal(existsSync(join(d.project, 'TEST')), false);
+  // A file system that ignores case answers "yes" for TEST because test/ exists: look at the names it holds instead.
+  if (process.platform === 'darwin') assert.equal(readdirSync(d.project).includes('TEST'), false);
+  else assert.equal(existsSync(join(d.project, 'TEST')), false);
   assert.equal(existsSync(join(d.project, '.vigivela/notes.md')), false);
   assert.equal(existsSync(join(d.project, 'src/c.txt')), false);
 
