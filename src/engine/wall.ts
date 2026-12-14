@@ -162,6 +162,14 @@ export function realPath(path: string): string {
   }
 }
 
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function isExecutableFile(path: string): boolean {
   try {
     if (!statSync(path).isFile()) return false;
@@ -311,7 +319,8 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
       const at = join(name, relative(real, hidden));
       if (!within(hidden, real) || covered.has(at)) continue;
       covered.add(at);
-      args.push('--tmpfs', at);
+      // A file (a hidden path of a holdout check may be one) is replaced by an empty file: a tmpfs mounts on a directory only.
+      args.push(...(isFile(hidden) ? ['--ro-bind', '/dev/null', at] : ['--tmpfs', at]));
     }
   }
   args.push('--chdir', view.root, '--', program.inside, ...rest);

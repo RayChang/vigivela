@@ -24,6 +24,7 @@ test('a deliverable is read by a check that names it or a file under it, and by 
       deliverables: [deliverable('docs/a.md'), deliverable('docs'), deliverable('doc'), deliverable('report.txt'), deliverable('report'), deliverable('docs/a.md/extra')],
     },
     NOW,
+    [],
   );
   assert.deepEqual(baseline.uncheckedDeliverables, ['doc', 'report', 'docs/a.md/extra']);
   assert.deepEqual(
@@ -39,7 +40,7 @@ test('a deliverable is read by a check that names it or a file under it, and by 
 
 test('an agreement without tool criteria has an empty baseline that still names every deliverable', async () => {
   const root = await makeTempDir('vgv-baseline-');
-  const baseline = takeBaseline(root, { criteria: [{ id: 'H', expected: 'reads well', check: { kind: 'human', instructions: 'Read it.' } }], deliverables: [deliverable('note.md')] }, NOW);
+  const baseline = takeBaseline(root, { criteria: [{ id: 'H', expected: 'reads well', check: { kind: 'human', instructions: 'Read it.' } }], deliverables: [deliverable('note.md')] }, NOW, []);
   assert.deepEqual(baseline, { checkedAt: NOW, criteria: [], alreadyPassing: [], uncheckedDeliverables: ['note.md'] });
   // Nothing passes, so the "every tool criterion" sentence must not appear.
   assert.deepEqual(baselineWarnings(baseline), ['No tool check reads: note.md.']);

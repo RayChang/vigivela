@@ -1,11 +1,18 @@
 // The contract before work: what the evaluator's agreement writes into a draft,
 // and what a change during work keeps of it.
-import { test } from 'bun:test';
+import { afterAll, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Criterion, WorkOrder } from '../../src/core/contracts.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from '../../src/engine/negotiation.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';
 import { resolveCriteria } from '../../src/engine/registered.ts';
+
+// A project with nothing in it: no criterion here reads a file.
+const EMPTY = mkdtempSync(join(tmpdir(), 'vgv-empty-'));
+afterAll(() => rmSync(EMPTY, { recursive: true, force: true }));
 
 const human = (id: string, instructions = `Look at ${id}.`, extra: Record<string, unknown> = {}): Criterion => ({ id, expected: `${id} reads well`, check: { kind: 'human', instructions, ...extra } }) as Criterion;
 const tool: Criterion = { id: 'T', expected: 'a.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'a.txt' } };
@@ -67,6 +74,8 @@ test('a proposal may mark a human criterion as a person\'s; the service stores w
     ],
     undefined,
     [],
+    undefined,
+    EMPTY,
   );
   assert.deepEqual(
     resolved.criteria.map((c) => c.check),

@@ -194,9 +194,21 @@ export function getRevision(db: Database, orderId: string, revision: number): Re
     revision: row.revision,
     status: row.status as RevisionStatus,
     // A work order stored before baselines existed has no such field.
-    workOrder: { baseline: null, ...(JSON.parse(row.work_order) as Omit<WorkOrder, 'baseline'> & { baseline?: WorkOrder['baseline'] }) },
+    workOrder: withHidden({ baseline: null, ...(JSON.parse(row.work_order) as Omit<WorkOrder, 'baseline'> & { baseline?: WorkOrder['baseline'] }) }),
     createdAt: row.created_at,
     approvedAt: row.approved_at,
+  };
+}
+
+// A command check frozen before holdout checks has no `hidden`: it hides nothing.
+function withHidden(workOrder: WorkOrder): WorkOrder {
+  return {
+    ...workOrder,
+    criteria: workOrder.criteria.map((c) => {
+      if (c.check.kind !== 'command') return c;
+      const hidden = (c.check as { hidden?: string[] }).hidden;
+      return { ...c, check: { ...c.check, hidden: hidden ?? [] } };
+    }),
   };
 }
 

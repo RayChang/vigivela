@@ -20,7 +20,8 @@ export function latestCheckSet(db: Database, projectId: ProjectId | string): Che
     .query<RawCheckSet, [string]>('SELECT path, digest, checks, accepted_by, accepted_at FROM project_check_sets WHERE project_id = ? ORDER BY rowid DESC LIMIT 1')
     .get(projectId);
   if (!row) return undefined;
-  return { path: row.path, digest: row.digest, checks: JSON.parse(row.checks) as RegisteredCheck[], acceptedBy: row.accepted_by, acceptedAt: row.accepted_at };
+  return { path: row.path, digest: row.digest, // A set accepted before holdout checks has no `hidden`.
+    checks: (JSON.parse(row.checks) as (Omit<RegisteredCheck, 'hidden'> & { hidden?: string[] })[]).map((c) => ({ ...c, hidden: c.hidden ?? [] })), acceptedBy: row.accepted_by, acceptedAt: row.accepted_at };
 }
 
 export function insertCheckSet(db: Database, setId: string, projectId: ProjectId, set: CheckSet): void {

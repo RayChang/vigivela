@@ -49,7 +49,20 @@ function paths(value: unknown, where: string): string[] {
   return out;
 }
 
-const CHECK_KEYS = ['name', 'expected', 'run', 'timeoutSeconds', 'unstable', 'appliesTo', 'dependsOn'] as const;
+// The project's directory of vigivela's own files (the checks file, the policy,
+// the secrets directory): no executor is given it, so no check hides it.
+const CONFIG_DIRECTORY = '.vigivela';
+
+// The hidden paths of a check: project paths as `dependsOn` has them, none in the vigivela directory.
+function hiddenPaths(value: unknown, where: string): string[] {
+  const list = paths(value, where);
+  for (const [i, path] of list.entries()) {
+    if (covers(CONFIG_DIRECTORY, path.toLowerCase())) bad(`${where}[${i}] must not lie in ${CONFIG_DIRECTORY}: the service's own directory and the secrets directory are kept from every executor already`);
+  }
+  return list;
+}
+
+const CHECK_KEYS = ['name', 'expected', 'run', 'timeoutSeconds', 'unstable', 'appliesTo', 'dependsOn', 'hidden'] as const;
 
 function parseCheck(value: unknown, where: string): RegisteredCheck {
   if (!isRecord(value)) bad(`${where} must be an object`);
@@ -85,6 +98,7 @@ function parseCheck(value: unknown, where: string): RegisteredCheck {
     unstable,
     appliesTo: paths(value.appliesTo, `${where}.appliesTo`),
     dependsOn: paths(value.dependsOn, `${where}.dependsOn`),
+    hidden: hiddenPaths(value.hidden, `${where}.hidden`),
   };
 }
 

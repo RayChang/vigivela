@@ -9,10 +9,10 @@ const one = (overrides: Record<string, unknown>): string => file([{ name: 'unit'
 
 test('a check gets its defaults, and its paths are normalized', () => {
   assert.deepEqual(parseChecksFile(one({})), [
-    { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 300, unstable: false, appliesTo: [], dependsOn: [] },
+    { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 300, unstable: false, appliesTo: [], dependsOn: [], hidden: [] },
   ]);
   assert.deepEqual(parseChecksFile(one({ timeoutSeconds: 20, unstable: true, appliesTo: ['./src/', 'src'], dependsOn: ['test', 'package.json'] })), [
-    { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 20, unstable: true, appliesTo: ['src'], dependsOn: ['test', 'package.json'] },
+    { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 20, unstable: true, appliesTo: ['src'], dependsOn: ['test', 'package.json'], hidden: [] },
   ]);
   assert.deepEqual(parseChecksFile(file([])), []);
 });
@@ -41,6 +41,14 @@ test('a file with a mistake is refused, and the problem is named', () => {
     [one({ appliesTo: 'src' }), /appliesTo must be a list/],
     [one({ appliesTo: ['../outside'] }), /appliesTo\[0\] must be a project-relative path/],
     [one({ dependsOn: ['/etc/passwd'] }), /dependsOn\[0\] must be a project-relative path/],
+    [one({ hidden: 'test/holdout' }), /hidden must be a list/],
+    [one({ hidden: ['/etc/passwd'] }), /hidden\[0\] must be a project-relative path/],
+    [one({ hidden: ['ok', '../outside'] }), /hidden\[1\] must be a project-relative path/],
+    [one({ hidden: [3] }), /hidden\[0\] must be a project-relative path/],
+    [one({ hidden: ['.'] }), /hidden\[0\] must be a project-relative path/],
+    [one({ hidden: ['.vigivela/secrets'] }), /hidden\[0\] must not lie in \.vigivela/],
+    [one({ hidden: ['./.vigivela/checks.json'] }), /hidden\[0\] must not lie in \.vigivela/],
+    [one({ hidden: Array.from({ length: 65 }, (_, i) => `p${i}`) }), /hidden must be a list of at most 64/],
     [one({ env: { TOKEN: 'x' } }), /checks\[0\] has unknown field "env"/],
     [one({ shell: true }), /checks\[0\] has unknown field "shell"/],
     [file([{ name: 'a', expected: 'x', run: ['true'] }, { name: 'a', expected: 'y', run: ['false'] }]), /the check name "a" is used twice/],
@@ -49,6 +57,12 @@ test('a file with a mistake is refused, and the problem is named', () => {
   for (const [content, problem] of refused) {
     assert.throws(() => parseChecksFile(content), (error) => error instanceof ChecksFileError && problem.test(error.message), `${content.slice(0, 80)} must be refused with ${problem}`);
   }
+});
+
+test('`hidden` is a list of project paths, normalized as `dependsOn` is; absent means none', () => {
+  assert.deepEqual(parseChecksFile(one({ hidden: ['./test/holdout/', 'test/holdout', 'keys/a.key'] }))[0]?.hidden, ['test/holdout', 'keys/a.key']);
+  assert.deepEqual(parseChecksFile(one({}))[0]?.hidden, []);
+  assert.deepEqual(parseChecksFile(one({ hidden: [] }))[0]?.hidden, []);
 });
 
 test('a path covers itself and what lies under it, and nothing that only starts with the same letters', () => {

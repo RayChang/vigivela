@@ -19,6 +19,7 @@ import type {
 } from '../core/contracts.ts';
 import { digestOf, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 import { overlaps } from '../project/checks-file.ts';
+import { hiddenAt, hiddenUnread, type HiddenPath } from './holdout.ts';
 
 export const REVIEWER = 'reviewer:vigivela';
 
@@ -123,8 +124,11 @@ export function reviewCriteria(
   root: string,
   criteria: readonly Criterion[],
   now: string,
-  commands: ReadonlyMap<string, CommandVerdict> = new Map(),
-  commandVersion: string | null = null,
+  commands: ReadonlyMap<string, CommandVerdict>,
+  commandVersion: string | null,
+  // The hidden paths of the project's accepted checks: required, so that no
+  // caller hides nothing by leaving them out.
+  hidden: readonly HiddenPath[],
 ): CheckOutcome {
   const results: CriterionReview[] = [];
   const unverifiable: CheckOutcome['unverifiable'] = [];
@@ -141,6 +145,21 @@ export function reviewCriteria(
         result: verdict.unverifiable ? 'unverified' : verdict.evidence.passed ? 'pass' : 'fail',
         testedVersion: commandVersion,
         evidence: verdict.evidence,
+        reviewer: REVIEWER,
+      });
+      continue;
+    }
+    // A file that really lies under a hidden path is not read, whatever the criterion's path looks like:
+    // a link may have appeared since the draft was approved.
+    const kept = hiddenAt(root, criterion.check.path, hidden);
+    if (kept) {
+      const reason = hiddenUnread(kept, criterion.check.path);
+      unverifiable.push({ criterionId: criterion.id, reason });
+      results.push({
+        criterionId: criterion.id,
+        result: 'unverified',
+        testedVersion: null,
+        evidence: { tool: criterion.check.tool, args: argsOf(criterion.check), passed: false, observed: reason, testedDigest: null, checkedAt: now },
         reviewer: REVIEWER,
       });
       continue;
@@ -183,9 +202,9 @@ export function versionsOnDisk(root: string, submitted: readonly ArtifactRef[]):
 // check names it or a file under it, or when a command check applies to it.
 // Command checks are not run for the baseline: a command can take minutes, and
 // the baseline is taken inside the decision that approves the revision.
-export function takeBaseline(root: string, agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] }, now: string): Baseline {
+export function takeBaseline(root: string, agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] }, now: string, hidden: readonly HiddenPath[]): Baseline {
   const tool = agreement.criteria.filter((c) => c.check.kind === 'tool');
-  const criteria = reviewCriteria(root, tool, now).criteria;
+  const criteria = reviewCriteria(root, tool, now, new Map(), null, hidden).criteria;
   const read = tool.flatMap((c) => (c.check.kind === 'tool' ? [c.check.path] : []));
   const applied = agreement.criteria.flatMap((c) => (c.check.kind === 'command' ? c.check.appliesTo : []));
   return {

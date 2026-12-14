@@ -1,8 +1,10 @@
 // Standing checks, and the files an executor may not write because a check
 // rests on them.
-import { afterEach, test } from 'bun:test';
+import { afterAll, afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, ChecksFile, Criterion, Deliverable, RegisteredCheck } from '../../src/core/contracts.ts';
 import { landingPath, reachOf, WorkspacePathError } from '../../src/core/workspace.ts';
@@ -11,8 +13,12 @@ import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
-const unit: RegisteredCheck = { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src', 'lib/core.ts'], dependsOn: ['test', 'package.json'] };
-const lint: RegisteredCheck = { name: 'lint', expected: 'The style rules hold.', run: ['sh', './tools/lint.sh', '--strict'], timeoutSeconds: 60, unstable: false, appliesTo: [], dependsOn: [] };
+// A project with nothing in it: the paths here are compared as written, since no link leads anywhere.
+const EMPTY = mkdtempSync(join(tmpdir(), 'vgv-empty-'));
+afterAll(() => rmSync(EMPTY, { recursive: true, force: true }));
+
+const unit: RegisteredCheck = { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src', 'lib/core.ts'], dependsOn: ['test', 'package.json'], hidden: [] };
+const lint: RegisteredCheck = { name: 'lint', expected: 'The style rules hold.', run: ['sh', './tools/lint.sh', '--strict'], timeoutSeconds: 60, unstable: false, appliesTo: [], dependsOn: [], hidden: [] };
 const set: CheckSet = { path: '.vigivela/checks.json', digest: `sha256:${'a'.repeat(64)}`, checks: [unit, lint], acceptedBy: 'person:owner', acceptedAt: '2026-12-12T00:00:00.000Z' };
 const deliver = (...paths: string[]): Deliverable[] => paths.map((path) => ({ path, description: path }));
 const fileCriterion: Criterion = { id: 'A', expected: 'a exists', check: { kind: 'tool', tool: 'file_exists', path: 'a.txt' } };
@@ -60,6 +66,8 @@ test('standing checks come last under IDs a proposal cannot use, and are not dou
     ],
     set,
     deliver('src/a.ts'),
+    undefined,
+    EMPTY,
   );
   assert.deepEqual(resolved.problems, []);
   assert.deepEqual(
@@ -75,11 +83,11 @@ test('standing checks come last under IDs a proposal cannot use, and are not dou
   // restates the agreement repeats it. Any other use of the prefix is reported.
   assert.deepEqual(resolved.notes, ['The proposed criterion check:other was left out: IDs that start with "check:" belong to the standing checks the service attaches.']);
   // The deliverable can reach the check's path through a link.
-  const linked = resolveCriteria([], set, deliver('alias/a.ts'), ['alias/a.ts', 'src/a.ts']);
+  const linked = resolveCriteria([], set, deliver('alias/a.ts'), ['alias/a.ts', 'src/a.ts'], EMPTY);
   assert.deepEqual(linked.criteria, [unitCriterion]);
   assert.deepEqual(linked.notes, []);
   // Where the check does not stand, a proposal may still name it.
-  const elsewhere = resolveCriteria([{ id: 'U', expected: 'unit here too', check: { kind: 'command', name: 'unit' } }], set, deliver('docs/a.md'));
+  const elsewhere = resolveCriteria([{ id: 'U', expected: 'unit here too', check: { kind: 'command', name: 'unit' } }], set, deliver('docs/a.md'), undefined, EMPTY);
   assert.deepEqual(
     elsewhere.criteria.map((c) => [c.id, c.check.kind === 'command' ? c.check.standing : null]),
     [['U', false]],
@@ -120,7 +128,7 @@ test('the configuration, what a check depends on, and the script it runs are pro
 });
 
 test('a protected file may be written only as a listed deliverable; where a standing check applies, only by an order that carries it', () => {
-  const refusal = (paths: string[], criteria: Criterion[], deliverables: Deliverable[]): string | null => writeRefusal(paths, set, { criteria, deliverables });
+  const refusal = (paths: string[], criteria: Criterion[], deliverables: Deliverable[]): string | null => writeRefusal(paths, set, { criteria, deliverables }, EMPTY);
   assert.equal(refusal(['notes/a.md'], [fileCriterion], deliver('docs/a.md')), null, 'a file no check rests on is free, deliverable or not');
   assert.match(refusal(['test/a.test.ts'], [fileCriterion], deliver('docs/a.md')) ?? '', /^test\/a\.test\.ts is protected: the check unit depends on test\. An executor may write it only when the approved work order lists it as a deliverable\.$/);
   assert.equal(refusal(['test/a.test.ts'], [fileCriterion], deliver('test/a.test.ts')), null);
@@ -140,25 +148,25 @@ test('a protected file may be written only as a listed deliverable; where a stan
   assert.equal(refusal(['src/a.ts'], [fileCriterion, unitCriterion], deliver('src/a.ts')), null);
   assert.equal(refusal(['src/a.ts'], [fileCriterion, unitCriterion], deliver('docs/a.md')), null, 'an order that carries the check may write there');
   assert.match(refusal(['SRC/a.ts'], [fileCriterion], deliver('docs/a.md')) ?? '', /does not carry that check/);
-  assert.equal(writeRefusal(['src/a.ts'], undefined, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }), null);
+  assert.equal(writeRefusal(['src/a.ts'], undefined, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }, EMPTY), null);
 });
 
 test('nothing in the secrets directory is written, whatever the work order lists', () => {
   const told = /^\.vigivela\/secrets\/keys\.env lies in the project's secrets directory \(\.vigivela\/secrets\), which no executor writes and no work order can list\.$/;
   // Listed by itself, by the directory, by the configuration directory, by the project as a whole.
   for (const listed of ['.vigivela/secrets/keys.env', '.vigivela/secrets', '.vigivela', 'docs/a.md']) {
-    assert.match(writeRefusal(['.vigivela/secrets/keys.env'], set, { criteria: [fileCriterion], deliverables: deliver(listed) }) ?? '', told, listed);
-    assert.match(writeRefusal(['.vigivela/secrets/keys.env'], undefined, { criteria: [], deliverables: deliver(listed) }) ?? '', told, listed);
+    assert.match(writeRefusal(['.vigivela/secrets/keys.env'], set, { criteria: [fileCriterion], deliverables: deliver(listed) }, EMPTY) ?? '', told, listed);
+    assert.match(writeRefusal(['.vigivela/secrets/keys.env'], undefined, { criteria: [], deliverables: deliver(listed) }, EMPTY) ?? '', told, listed);
   }
   // The directory itself, a file beside the key file, one below it; by the path asked for or the path the write lands on; in any case of letters.
   for (const path of ['.vigivela/secrets', '.vigivela/secrets/keys.env~', '.vigivela/secrets/deep/a.txt', '.VIGIVELA/Secrets/keys.env']) {
-    assert.match(writeRefusal([path], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }) ?? '', /which no executor writes and no work order can list\.$/, path);
+    assert.match(writeRefusal([path], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }, EMPTY) ?? '', /which no executor writes and no work order can list\.$/, path);
   }
-  assert.match(writeRefusal(['alias/keys.env', '.vigivela/secrets/keys.env'], set, { criteria: [fileCriterion], deliverables: deliver('alias') }) ?? '', told);
+  assert.match(writeRefusal(['alias/keys.env', '.vigivela/secrets/keys.env'], set, { criteria: [fileCriterion], deliverables: deliver('alias') }, EMPTY) ?? '', told);
   // The rest of the configuration is as it was: written when the approved work order lists it.
-  assert.equal(writeRefusal(['.vigivela/policy.json'], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }), null);
-  assert.match(writeRefusal(['.vigivela/policy.json'], set, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }) ?? '', /is protected: it is part of the vigivela configuration/);
-  assert.equal(writeRefusal(['.vigivela/secretsx/a.txt'], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }), null, 'a name that only begins like it is another directory');
+  assert.equal(writeRefusal(['.vigivela/policy.json'], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }, EMPTY), null);
+  assert.match(writeRefusal(['.vigivela/policy.json'], set, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }, EMPTY) ?? '', /is protected: it is part of the vigivela configuration/);
+  assert.equal(writeRefusal(['.vigivela/secretsx/a.txt'], set, { criteria: [fileCriterion], deliverables: deliver('.vigivela') }, EMPTY), null, 'a name that only begins like it is another directory');
 });
 
 test('a draft warns when its deliverables touch what a check rests on, or when the checks file is not the accepted one', () => {
@@ -184,7 +192,7 @@ test('a draft warns when its deliverables touch what a check rests on, or when t
 test('a draft is held to the accepted check in every part it shows', () => {
   const carried: Criterion[] = [fileCriterion, { id: 'L', expected: 'lint too', check: commandCheckFrom(lint, set.digest, false) }, unitCriterion];
   const agreement = { criteria: carried, deliverables: deliver('src/a.ts') };
-  const problems = (checks: RegisteredCheck[]): string[] => draftProblems(agreement, { ...set, checks });
+  const problems = (checks: RegisteredCheck[]): string[] => draftProblems(agreement, { ...set, checks }, undefined, EMPTY);
   assert.deepEqual(problems([unit, lint]), []);
   const other = 'check:unit (unit) is registered with other settings than shown';
   assert.deepEqual(problems([{ ...unit, timeoutSeconds: 61 }, lint]), [other]);
@@ -198,8 +206,8 @@ test('a draft is held to the accepted check in every part it shows', () => {
   assert.deepEqual(problems([{ ...unit, run: ['bun', 'test', '--bail'], timeoutSeconds: 61 }, lint]), ['check:unit (unit) is no longer registered with the command shown']);
   // A standing check that the deliverables reach through a link must be carried too.
   const elsewhere = { criteria: [fileCriterion], deliverables: deliver('alias/a.ts') };
-  assert.deepEqual(draftProblems(elsewhere, set), []);
-  assert.deepEqual(draftProblems(elsewhere, set, ['alias/a.ts', 'src/a.ts']), ['the check unit now applies to its deliverables and is not among its criteria']);
+  assert.deepEqual(draftProblems(elsewhere, set, undefined, EMPTY), []);
+  assert.deepEqual(draftProblems(elsewhere, set, ['alias/a.ts', 'src/a.ts'], EMPTY), ['the check unit now applies to its deliverables and is not among its criteria']);
 });
 
 test('the deliverables a check rests on are named one by one', () => {

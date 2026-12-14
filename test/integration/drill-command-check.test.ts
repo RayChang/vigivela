@@ -98,7 +98,7 @@ test('a registered check decides by its exit status: failing sends the work back
   assert.deepEqual(Object.keys(accepted).sort(), ['accepted', 'file', 'path', 'projectId', 'schemaVersion', 'upToDate']);
   assert.deepEqual([accepted.schemaVersion, accepted.path], [1, CHECKS]);
   assert.deepEqual(Object.keys(accepted.accepted ?? {}).sort(), ['acceptedAt', 'acceptedBy', 'checks', 'digest', 'path']);
-  assert.deepEqual(Object.keys(accepted.accepted?.checks[0] ?? {}).sort(), ['appliesTo', 'dependsOn', 'expected', 'name', 'run', 'timeoutSeconds', 'unstable']);
+  assert.deepEqual(Object.keys(accepted.accepted?.checks[0] ?? {}).sort(), ['appliesTo', 'dependsOn', 'expected', 'hidden', 'name', 'run', 'timeoutSeconds', 'unstable']);
   assert.deepEqual(Object.keys(accepted.file).sort(), ['checks', 'digest', 'status']);
   const orderId = await submit(d, 'Write the count report');
   const proposed = await until(d, orderId, 'the approval decision', pendingKind('approve_revision'));
@@ -113,6 +113,7 @@ test('a registered check decides by its exit status: failing sends the work back
     unstable: false,
     appliesTo: [],
     dependsOn: ['tools'],
+    hidden: [],
     registration: accepted.accepted?.digest,
     standing: false,
   } as CommandCheck);
