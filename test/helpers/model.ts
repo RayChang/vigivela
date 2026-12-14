@@ -39,11 +39,27 @@ export type Turn =
   // Content blocks and a stop reason as given.
   | { blocks: Record<string, unknown>[]; stop: string; usage?: Counts; iterations?: Record<string, unknown>[]; model?: string };
 
+export type Purpose = 'intake' | 'execute' | 'negotiate' | 'judge' | 'arbitrate' | 'resolve';
+
+// The purpose of a call, read from the opening of its system text.
+function purposeOf(system: string): Purpose {
+  if (system.includes('intake step')) return 'intake';
+  if (system.startsWith('You are the evaluator of Vigivela, a service that turns')) return 'negotiate';
+  if (system.startsWith('You are the evaluator of Vigivela, a service that has work done')) return 'judge';
+  if (system.startsWith('You are the arbiter of Vigivela')) return 'arbitrate';
+  if (system.startsWith('You are the resolver of Vigivela')) return 'resolve';
+  return 'execute';
+}
+
 // What the stand-in saw of one request.
 export interface Seen {
   // The n-th request it got, from 1.
   n: number;
-  purpose: 'intake' | 'execute';
+  // What the call is for, from the system text it was given: the work calls and the four judging roles.
+  purpose: Purpose;
+  // The system text and the names of the tools the request offers.
+  system: string;
+  tools: string[];
   // Turns the model had already taken in this conversation.
   turn: number;
   // The first message of the conversation: the service's brief.
@@ -155,7 +171,9 @@ export function startFakeModel(): FakeModel {
       const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
       const seen: Seen = {
         n: requests.length + 1,
-        purpose: text(body.system).includes('intake step') ? 'intake' : 'execute',
+        purpose: purposeOf(text(body.system)),
+        system: text(body.system),
+        tools: Array.isArray(body.tools) ? (body.tools as { name: string }[]).map((t) => t.name) : [],
         turn: messages.filter((m) => m.role === 'assistant').length,
         brief: text(messages[0]?.content),
         path: `${url.pathname}${url.search}`,
@@ -206,6 +224,11 @@ export interface Scenario {
   match: string;
   intake?: Turn[] | ((seen: Seen) => Turn);
   execute?: Turn[] | ((seen: Seen) => Turn);
+  // The turns of a judging role's call, by role.
+  negotiate?: Turn[] | ((seen: Seen) => Turn);
+  judge?: Turn[] | ((seen: Seen) => Turn);
+  arbitrate?: Turn[] | ((seen: Seen) => Turn);
+  resolve?: Turn[] | ((seen: Seen) => Turn);
 }
 
 export function scripted(scenarios: Scenario[]): (seen: Seen) => Turn {
@@ -341,4 +364,17 @@ export function filesHolding(sb: Sandbox, value: string): string[] {
   };
   walk(sb.base);
   return found;
+}
+
+// Every tool result the model was told so far in a conversation, in order.
+export function toldAll(seen: Seen): { content: string; isError: boolean }[] {
+  const messages = Array.isArray(seen.body.messages) ? (seen.body.messages as { role?: unknown; content?: unknown }[]) : [];
+  return messages
+    .filter((m) => m.role === 'user' && Array.isArray(m.content))
+    .flatMap((m) => (m.content as { type?: unknown; content?: unknown; is_error?: unknown }[]).filter((b) => b.type === 'tool_result').map((b) => ({ content: text(b.content), isError: b.is_error === true })));
+}
+
+// The IDs of the runs the service told the model of in a conversation (the `run_command` results).
+export function runIdsToldTo(seen: Seen): string[] {
+  return toldAll(seen).flatMap((r) => (r.isError ? [] : [...r.content.matchAll(/^Run (run_\w+)$/gm)].map((m) => String(m[1]))));
 }

@@ -109,7 +109,10 @@ export class ExecutorRegistry {
     let adapter: ExecutorAdapter;
     if (choice.executor === CLAUDE_CODE) adapter = new ClaudeCodeExecutor(choice.settings, this.probeClaudeCode);
     else if (choice.executor === MODEL_API && choice.settings.credential !== undefined) {
-      adapter = new ModelApiExecutor({ ...choice.settings, credential: choice.settings.credential }, this.readCredential, this.env);
+      // A role call reads the key from the project's own files: the adapter is made for this project and given its root, which never changes.
+      const root = getProjectById(this.db, projectId)?.root;
+      if (root === undefined) return null;
+      adapter = new ModelApiExecutor({ ...choice.settings, credential: choice.settings.credential }, root, this.readCredential, this.env);
     } else return null;
     this.made.set(projectId, { choiceId: choice.choiceId, adapter });
     return adapter;

@@ -21,15 +21,20 @@ import { findProgram, WallRefusal } from '../engine/wall.ts';
 import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
 import {
   AnswerError,
+  arbitrateBrief,
   checksSection,
   contextSection,
   INTAKE_SCHEMA,
   isRecord,
+  judgeBrief,
   limitsSection,
+  negotiateBrief,
   objectionsSection,
   orderSection,
   PROPOSAL_RULES,
+  resolveBrief,
   returnedSection,
+  roleSystem,
   section,
   shared,
   text,
@@ -37,6 +42,22 @@ import {
   WORK_SCHEMA,
   bullets,
 } from './brief.ts';
+import {
+  PHASE_OF,
+  type ArbiterTools,
+  type ArbitrateRequest,
+  type ArbitrateResponse,
+  type JudgeRequest,
+  type JudgeResponse,
+  type JudgeTools,
+  type NegotiateRequest,
+  type NegotiateResponse,
+  type ResolveRequest,
+  type ResolveResponse,
+  type RoleRequest,
+  type RoleResponse,
+  type RoleTools,
+} from './roles.ts';
 import { CredentialError, type CredentialReader } from './credentials.ts';
 
 type Message = Anthropic.Beta.BetaMessage;
@@ -51,6 +72,18 @@ export const MODEL_API_TOOLS = {
   intake: ['list_files', 'read_file'],
   execute: ['list_files', 'read_file', 'write_file', 'compare_files'],
 } as const;
+
+// What a judging role is offered. The evaluator runs commands only where the
+// owner's rules let it (`mayRun`); the arbiter has no tool.
+export const MODEL_API_ROLE_TOOLS = {
+  negotiate: ['list_files', 'read_file'],
+  judge: ['list_files', 'read_file', 'run_command'],
+  arbitrate: [],
+  resolve: ['list_files', 'read_file'],
+} as const;
+
+// The most requests one call of a role may make. The arbiter makes one.
+export const MAX_ROLE_REQUESTS = 12;
 
 const CAPABILITIES = ['workspace.write'] as const;
 const PROVIDER_URL = 'https://api.anthropic.com';
@@ -112,20 +145,53 @@ export interface ModelApiSettings {
 }
 
 type Unavailable = Extract<ExecutorResponse, { kind: 'unavailable' }>;
+// A call that came to no answer. A work call and a role's end this way in the same shape.
+type Failed = Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }>;
+
+const failure = (message: string, usage: UsageEntry[], retryable = false): Failed => ({ kind: 'error', message, retryable, usage });
+
+// What a call is run with once the service has seen who pays and read the key.
+interface Context {
+  client: Anthropic;
+  own: boolean;
+  source: string;
+  mask: (words: string) => string;
+  signal: AbortSignal;
+  // Why the call is over, once the service stopped it or its time ran out.
+  ended: () => string | null;
+}
+
+// What differs between the calls the one conversation loop carries.
+interface Plan<R> {
+  // What names the call's usage records.
+  counted: Counted;
+  params: Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'>;
+  first: string;
+  maxRequests: number;
+  // The tokens the call may use, or null where nothing limits it.
+  tokensLeft: number | null;
+  // The usage of a request, told to the service as it comes.
+  report: (entry: UsageEntry) => void;
+  act: (call: ToolCall, sent: string | undefined) => Promise<Acted>;
+  // The final text of the model, read.
+  answer: (said: string, usage: UsageEntry[]) => R | Failed;
+}
 
 // What a tool call came to: something to tell the model, or the end of the call.
-type Acted = { content: string; isError: boolean } | { end: ExecutorResponse };
+type Acted = { content: string; isError: boolean } | { end: Unavailable };
 
 export class ModelApiExecutor implements ExecutorAdapter {
   readonly name = MODEL_API;
   readonly capabilities: readonly string[] = CAPABILITIES;
   readonly writes = 'mediated' as const;
   private readonly settings: ModelApiSettings;
+  private readonly projectRoot: string;
   private readonly readCredential: CredentialReader;
   private readonly env: NodeJS.ProcessEnv;
 
-  constructor(settings: ModelApiSettings, readCredential: CredentialReader, env: NodeJS.ProcessEnv = process.env) {
+  constructor(settings: ModelApiSettings, projectRoot: string, readCredential: CredentialReader, env: NodeJS.ProcessEnv = process.env) {
     this.settings = settings;
+    this.projectRoot = projectRoot;
     this.readCredential = readCredential;
     this.env = env;
   }
@@ -144,7 +210,88 @@ export class ModelApiExecutor implements ExecutorAdapter {
   }
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
-    const unavailable = (reason: Unavailable['reason'], detail: string): ExecutorResponse => ({ kind: 'unavailable', reason, detail, usage: [] });
+    return this.call(request.projectRoot, signal, (c) => {
+      const intake = request.purpose === 'intake';
+      const written: string[] = [];
+      const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : MODEL_API_TOOLS.execute;
+      const plan: Plan<ExecutorResponse> = {
+        counted: request,
+        params: requestFor(this.model, intake ? 'intake' : 'execute', c.own),
+        first: intake ? intakeBrief(request) : workBrief(request),
+        maxRequests: MAX_REQUESTS,
+        tokensLeft: request.remainingLimits?.tokens ?? null,
+        report: (entry) => tools.reportUsage(entry),
+        act: (call, sent) => this.act(call, sent, offered, tools, written),
+        answer: (said, usage) => {
+          const answer = answerOf(said);
+          if (answer === null) return failure(`The model finished without the answer it was asked for${said.trim() === '' ? '.' : `: ${short(said.trim())}`}`, usage);
+          try {
+            const response = toResponse(answer, request, this.settings.budget, CAPABILITIES);
+            return response.kind === 'result' ? { ...response, artifacts: written, usage } : { ...response, usage };
+          } catch (error) {
+            if (!(error instanceof AnswerError)) throw error;
+            return failure(`The model's answer is not in the agreed shape: ${error.message}`, usage);
+          }
+        },
+      };
+      return this.converse(c, plan);
+    });
+  }
+
+  // The four judging roles. Each is a call of its own with its own tools, on the
+  // route of a work call: the same checks of who pays, the key read at the
+  // moment of use, the same conversation, the same time limit.
+  negotiate(request: NegotiateRequest, tools: RoleTools, signal: AbortSignal): Promise<NegotiateResponse> {
+    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, null) as Promise<NegotiateResponse>;
+  }
+
+  judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
+    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, null) as Promise<JudgeResponse>;
+  }
+
+  // The arbiter is asked once and reads and runs nothing.
+  arbitrate(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse> {
+    return this.play(request, tools, signal, 1, null) as Promise<ArbitrateResponse>;
+  }
+
+  // The resolver may use what is left of the order's tokens, and no more.
+  resolve(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse> {
+    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, request.remainingTokens) as Promise<ResolveResponse>;
+  }
+
+  // The answer of a role is returned as the model gave it, with the usage of
+  // the call, and not validated: the engine's parser of the role does that.
+  // The `as` of the four methods above says which role was asked; what the
+  // answer is, the parser decides.
+  private play(request: RoleRequest, tools: RoleTools | JudgeTools | ArbiterTools, signal: AbortSignal, maxRequests: number, tokensLeft: number | null): Promise<RoleResponse> {
+    return this.call(this.projectRoot, signal, (c) => {
+      const offered = roleToolNames(request);
+      const plan: Plan<RoleResponse> = {
+        counted: request,
+        params: roleRequestFor(this.model, request, c.own),
+        first: roleBrief(request),
+        maxRequests,
+        tokensLeft,
+        report: (entry) => tools.reportUsage(entry),
+        act: (call, sent) => this.actRole(call, sent, offered, tools),
+        answer: (said, usage) => {
+          const answer = answerOf(said);
+          if (answer === null) return failure(`The model finished without the answer it was asked for${said.trim() === '' ? '.' : `: ${short(said.trim())}`}`, usage);
+          // Failures are the service's to name: a model that writes one would put an order to wait on a login or a quota it never met.
+          if (answer.kind === 'unavailable' || answer.kind === 'error') return failure(`The model's answer names a kind only the service gives: ${short(String(answer.kind))}.`, usage);
+          // Unvalidated by design: the shape is the parser's to check. The usage is the service's, whatever the model wrote.
+          return { ...answer, usage } as unknown as RoleResponse;
+        },
+      };
+      return this.converse(c, plan);
+    });
+  }
+
+  // One call: who pays is checked, the key is read, and the model is asked until
+  // `go` is done, in the time the call may take. Nothing is asked before the
+  // owner's agreement on who pays is seen to hold.
+  private async call<R>(projectRoot: string, signal: AbortSignal, go: (c: Context) => Promise<R | Failed>): Promise<R | Failed> {
+    const unavailable = (reason: Unavailable['reason'], detail: string): Failed => ({ kind: 'unavailable', reason, detail, usage: [] });
     const endpoint = modelEndpoint(this.env);
     if ('problem' in endpoint) return unavailable('other', endpoint.problem);
     const billing = modelBillingSource(this.settings.credential, endpoint);
@@ -156,7 +303,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
     }
     let key: string;
     try {
-      key = await this.readCredential(this.settings.credential, request.projectRoot);
+      key = await this.readCredential(this.settings.credential, projectRoot);
     } catch (error) {
       if (error instanceof CredentialError) return unavailable('login', error.message);
       throw error;
@@ -175,51 +322,47 @@ export class ModelApiExecutor implements ExecutorAdapter {
       controller.abort();
     }, this.settings.callTimeoutSeconds * 1000);
     try {
-      return await this.converse(client, endpoint.own, `${MODEL_API}:${billing}`, mask, request, tools, controller.signal, () =>
-        signal.aborted
-          ? 'The call was stopped by the service.'
-          : timedOut
-            ? `The model did not give its answer within ${this.settings.callTimeoutSeconds} second(s); the request under way was ended.`
-            : null,
-      );
+      return await go({
+        client,
+        own: endpoint.own,
+        source: `${MODEL_API}:${billing}`,
+        mask,
+        signal: controller.signal,
+        ended: () =>
+          signal.aborted
+            ? 'The call was stopped by the service.'
+            : timedOut
+              ? `The model did not give its answer within ${this.settings.callTimeoutSeconds} second(s); the request under way was ended.`
+              : null,
+      });
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
     }
   }
 
-  // The conversation. `ended` says why the call is over, once the service
-  // stopped it or its time ran out.
-  private async converse(
-    client: Anthropic,
-    own: boolean,
-    source: string,
-    mask: (words: string) => string,
-    request: ExecutorRequest,
-    tools: ExecutorTools,
-    signal: AbortSignal,
-    ended: () => string | null,
-  ): Promise<ExecutorResponse> {
-    const intake = request.purpose === 'intake';
+  // The conversation: one loop for a work call and a role's. The plan gives
+  // what differs: the first message, the tools and what they do, how many
+  // requests the call may make, and how its final text is read.
+  private async converse<R>(c: Context, plan: Plan<R>): Promise<R | Failed> {
+    const { client, own, source, mask, signal, ended } = c;
     const usage: UsageEntry[] = [];
-    const failed = (message: string, retryable = false): ExecutorResponse => ({ kind: 'error', message, retryable, usage });
-    const params = requestFor(this.model, intake ? 'intake' : 'execute', own);
-    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: intake ? intakeBrief(request) : workBrief(request) }];
-    const written: string[] = [];
-    const left = request.remainingLimits?.tokens ?? null;
+    const failed = (message: string, retryable = false): Failed => ({ kind: 'error', message, retryable, usage });
+    const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: plan.first }];
+    const left = plan.tokensLeft;
     let spent = 0;
     let unread = 0;
     for (let n = 1; ; n += 1) {
       const over = ended();
       if (over !== null) return failed(over);
-      if (n > MAX_REQUESTS) return failed(`The model did not give its answer within ${MAX_REQUESTS} requests; the call was ended.`);
+      if (n > plan.maxRequests) return failed(`The model did not give its answer within ${plan.maxRequests} request${plan.maxRequests === 1 ? '' : 's'}; the call was ended.`);
       if (left !== null && spent >= left) {
         return failed(`The requests of this call have used ${spent} token(s), and ${left} were left of the order's token budget when it started: the call was ended before another request.`);
       }
       let message: Message;
       let sent: Map<string, string>;
       try {
-        const stream = client.beta.messages.stream({ ...params, messages }, { signal });
+        const stream = client.beta.messages.stream({ ...plan.params, messages }, { signal });
         sent = inputsAsSent(stream);
         message = await stream.finalMessage();
         unread = 0;
@@ -231,8 +374,8 @@ export class ModelApiExecutor implements ExecutorAdapter {
         // asked for again, a few times.
         if (!(error instanceof Anthropic.APIError)) {
           // The request was made and what it used never arrived: a call of unknown size.
-          const lost = unmeasured(request, source, n);
-          tools.reportUsage(lost);
+          const lost = unmeasured(plan.counted, source, n);
+          plan.report(lost);
           usage.push(lost);
           unread += 1;
           if (unread <= 2) continue;
@@ -240,8 +383,8 @@ export class ModelApiExecutor implements ExecutorAdapter {
         }
         return { ...failureOf(error, this.settings.credential, mask), usage };
       }
-      const entry = usageOf(message, request, source, n);
-      tools.reportUsage(entry);
+      const entry = usageOf(message, plan.counted, source, n);
+      plan.report(entry);
       usage.push(entry);
       spent += entry.totalTokens ?? 0;
 
@@ -260,20 +403,10 @@ export class ModelApiExecutor implements ExecutorAdapter {
         messages.push({ role: 'assistant', content: turn.echo });
         continue;
       }
-      if (turn.calls.length === 0) {
-        const answer = answerOf(turn.text);
-        if (answer === null) return failed(`The model finished without the answer it was asked for${turn.text.trim() === '' ? '.' : `: ${short(turn.text.trim())}`}`);
-        try {
-          const response = toResponse(answer, request, this.settings.budget, CAPABILITIES);
-          return response.kind === 'result' ? { ...response, artifacts: written, usage } : { ...response, usage };
-        } catch (error) {
-          if (!(error instanceof AnswerError)) throw error;
-          return failed(`The model's answer is not in the agreed shape: ${error.message}`);
-        }
-      }
+      if (turn.calls.length === 0) return plan.answer(turn.text, usage);
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
       for (const call of turn.calls) {
-        const acted = await this.act(call, sent.get(call.id), intake, tools, written);
+        const acted = await plan.act(call, sent.get(call.id));
         const why = ended();
         if (why !== null) return failed(why);
         if ('end' in acted) return { ...acted.end, usage };
@@ -285,39 +418,22 @@ export class ModelApiExecutor implements ExecutorAdapter {
 
   // Carry out one thing the model asked for. A refusal of the service is told
   // to the model, which can then reach the goal another way inside the agreement.
-  private async act(call: ToolCall, sent: string | undefined, intake: boolean, tools: ExecutorTools, written: string[]): Promise<Acted> {
+  private async act(call: ToolCall, sent: string | undefined, offered: readonly string[], tools: ExecutorTools, written: string[]): Promise<Acted> {
     const told = (content: string): Acted => ({ content, isError: false });
     const refused = (content: string): Acted => ({ content, isError: true });
-    const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : MODEL_API_TOOLS.execute;
     if (!offered.includes(call.name)) return refused(`There is no tool named "${call.name}" at this step. The tools are: ${offered.join(', ')}.`);
-    // The input is the model's text. The provider's client reads it leniently,
-    // and what it could not read to the end it leaves out without a word; so
-    // the text is read here as it was sent, strictly, and the fields are
-    // checked before anything is done with them. The model is told what it
-    // sent, and can ask again.
-    const unreadable = (): Acted => refused(JSON.stringify({ INVALID_JSON: sent ?? '' }));
     const input = inputOf(sent);
-    if (input === null) return unreadable();
+    if (input === null) return unreadable(sent);
     const field = (name: string): string | null => (typeof input[name] === 'string' ? (input[name] as string) : null);
     try {
       switch (call.name) {
-        case 'list_files': {
-          const path = field('path');
-          if (path === null) return unreadable();
-          const listing = await tools.list(path);
-          const names = listing.entries.map((e) => (e.kind === 'directory' ? `${e.name}/` : e.kind === 'link' ? `${e.name} (a link)` : e.name));
-          if (names.length === 0) return told('(the directory is empty)');
-          return told(`${names.join('\n')}${listing.more > 0 ? `\n(and ${listing.more} more that are not listed)` : ''}`);
-        }
-        case 'read_file': {
-          const path = field('path');
-          if (path === null) return unreadable();
-          return told(await tools.read(path));
-        }
+        case 'list_files':
+        case 'read_file':
+          return (await look(call.name, field('path'), tools)) ?? unreadable(sent);
         case 'write_file': {
           const path = field('path');
           const content = field('content');
-          if (path === null || content === null) return unreadable();
+          if (path === null || content === null) return unreadable(sent);
           const ref = await tools.publish(path, content);
           if (!written.includes(ref.path)) written.push(ref.path);
           return told(`Written: ${ref.path} (${ref.digest}).`);
@@ -326,16 +442,44 @@ export class ModelApiExecutor implements ExecutorAdapter {
           const first = field('first');
           const second = field('second');
           const output = field('output');
-          if (first === null || second === null || output === null) return unreadable();
+          if (first === null || second === null || output === null) return unreadable(sent);
           return await this.compare(first, second, output, tools, written);
         }
       }
     } catch (error) {
-      if (error instanceof ViewRefusal) return refused(error.message);
-      if (error instanceof WallRefusal) return { end: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
-      // A write the service did not allow, with its reason. A call the service ended is seen by the caller.
-      if (error instanceof VigivelaError) return refused(error.message);
-      throw error;
+      return refusal(error);
+    }
+  }
+
+  // The same for a role: it reads, lists and, when it may, runs a command. It writes nothing.
+  private async actRole(call: ToolCall, sent: string | undefined, offered: readonly string[], tools: RoleTools | JudgeTools | ArbiterTools): Promise<Acted> {
+    if (!offered.includes(call.name)) return { content: `There is no tool named "${call.name}" at this step. ${offered.length === 0 ? 'There are no tools.' : `The tools are: ${offered.join(', ')}.`}`, isError: true };
+    const input = inputOf(sent);
+    if (input === null) return unreadable(sent);
+    try {
+      if (call.name === 'run_command') {
+        const run = (tools as JudgeTools).run;
+        const argv = input.argv;
+        if (!Array.isArray(argv) || !argv.every((a): a is string => typeof a === 'string')) return unreadable(sent);
+        const criterionId = input.criterionId;
+        const timeout = input.timeoutSeconds;
+        if ((criterionId !== undefined && typeof criterionId !== 'string') || (timeout !== undefined && (typeof timeout !== 'number' || !Number.isFinite(timeout)))) return unreadable(sent);
+        try {
+          const ran = await run(argv, { ...(criterionId === undefined ? {} : { criterionId }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) });
+          return {
+            content: `Run ${ran.runId}\nexit status: ${ran.exitCode === null ? '(none)' : ran.exitCode}\nsignal: ${ran.signal ?? '(none)'}\ntimed out: ${ran.timedOut ? 'yes' : 'no'}\nthe end of the output:\n${ran.outputTail}`,
+            isError: false,
+          };
+        } catch (error) {
+          // The service refuses a command with a reason the evaluator can act on (not allowed, empty, too many); a stop is seen by the caller.
+          if (error instanceof Error && !(error instanceof ViewRefusal) && !(error instanceof WallRefusal)) return { content: error.message, isError: true };
+          throw error;
+        }
+      }
+      const path = typeof input.path === 'string' ? input.path : null;
+      return (await look(call.name, path, tools as RoleTools)) ?? unreadable(sent);
+    } catch (error) {
+      return refusal(error);
     }
   }
 
@@ -403,14 +547,14 @@ How your work is taken:
 
 const PATH = { type: 'string', description: 'A path relative to the project root, without a leading slash and without "..".' } as const;
 
-function toolsFor(purpose: 'intake' | 'execute', eager: boolean): Anthropic.Beta.BetaTool[] {
+function toolsFor(offered: readonly string[], eager: boolean): Anthropic.Beta.BetaTool[] {
   // Input is streamed as the model writes it when the provider's own address
   // is called; another address may not know the field.
-  const tool = (name: string, description: string, properties: Record<string, unknown>): Anthropic.Beta.BetaTool => ({
+  const tool = (name: string, description: string, properties: Record<string, unknown>, optional: readonly string[] = []): Anthropic.Beta.BetaTool => ({
     name,
     description,
     ...(eager ? { eager_input_streaming: true } : {}),
-    input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+    input_schema: { type: 'object', properties, required: Object.keys(properties).filter((k) => !optional.includes(k)), additionalProperties: false },
   });
   const all = [
     tool('list_files', 'List what one directory of the project holds. Give "." for the project root. A directory is shown with a trailing slash.', { path: PATH }),
@@ -424,8 +568,17 @@ function toolsFor(purpose: 'intake' | 'execute', eager: boolean): Anthropic.Beta
       second: PATH,
       output: { type: 'string', description: 'Where the difference is written: a path relative to the project root, under the deliverables.' },
     }),
+    tool(
+      'run_command',
+      'Have the service run a command on the result and tell you the run ID, the exit status, the signal, whether it timed out and the end of its output. Give the program and its arguments, with no shell. The project is read-only for it and there is no network.',
+      {
+        argv: { type: 'array', items: { type: 'string' }, description: 'The program, then its arguments.' },
+        criterionId: { type: 'string', description: 'The criterion the command is for, if one.' },
+        timeoutSeconds: { type: 'number', description: 'How long the command may run, in seconds.' },
+      },
+      ['criterionId', 'timeoutSeconds'],
+    ),
   ];
-  const offered: readonly string[] = MODEL_API_TOOLS[purpose];
   return all.filter((t) => offered.includes(t.name));
 }
 
@@ -440,9 +593,47 @@ export function requestFor(model: string, purpose: 'intake' | 'execute', own: bo
     // The conversation so far is the same at every request of a call: it is read from the cache.
     cache_control: { type: 'ephemeral' },
     system: purpose === 'intake' ? INTAKE_SYSTEM : WORK_SYSTEM,
-    tools: toolsFor(purpose, own),
+    tools: toolsFor(MODEL_API_TOOLS[purpose], own),
     ...(own ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
   };
+}
+
+// What every request of a role's call has in common, as a work call's: the
+// answer is the model's final text, one JSON object the service reads. No tool
+// is forced and the assistant's turn is not begun for it. A role with no tool
+// is sent none.
+export function roleRequestFor(model: string, request: RoleRequest, own: boolean): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
+  const tools = toolsFor(roleToolNames(request), own);
+  return {
+    model,
+    max_tokens: MAX_OUTPUT_TOKENS,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'high' },
+    cache_control: { type: 'ephemeral' },
+    system: roleSystem(request),
+    ...(tools.length > 0 ? { tools } : {}),
+    ...(own ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
+  };
+}
+
+// The tools a role's call is offered: the judge's `run_command` only where the request says it may run.
+export function roleToolNames(request: RoleRequest): readonly string[] {
+  const names: readonly string[] = MODEL_API_ROLE_TOOLS[request.purpose];
+  return request.purpose === 'judge' && !request.mayRun ? names.filter((n) => n !== 'run_command') : names;
+}
+
+// The first message of a role's call: its request, field by field.
+export function roleBrief(request: RoleRequest): string {
+  switch (request.purpose) {
+    case 'negotiate':
+      return negotiateBrief(request);
+    case 'judge':
+      return judgeBrief(request);
+    case 'arbitrate':
+      return arbitrateBrief(request);
+    case 'resolve':
+      return resolveBrief(request);
+  }
 }
 
 export function intakeBrief(request: ExecutorRequest): string {
@@ -497,6 +688,33 @@ export function inputOf(sent: string | undefined): Record<string, unknown> | nul
   }
 }
 
+// A tool call whose input could not be read: the model is told what it sent, and can ask again.
+function unreadable(sent: string | undefined): Acted {
+  return { content: JSON.stringify({ INVALID_JSON: sent ?? '' }), isError: true };
+}
+
+// The two things every conversation of the service lets the model do: list a
+// directory and read a file. Null when `path` is not a string.
+async function look(name: string, path: string | null, tools: Pick<RoleTools, 'read' | 'list'>): Promise<Acted | null> {
+  if (path === null) return null;
+  if (name === 'list_files') {
+    const listing = await tools.list(path);
+    const names = listing.entries.map((e) => (e.kind === 'directory' ? `${e.name}/` : e.kind === 'link' ? `${e.name} (a link)` : e.name));
+    if (names.length === 0) return { content: '(the directory is empty)', isError: false };
+    return { content: `${names.join('\n')}${listing.more > 0 ? `\n(and ${listing.more} more that are not listed)` : ''}`, isError: false };
+  }
+  return { content: await tools.read(path), isError: false };
+}
+
+// What a tool's failure comes to: a refusal the model is told, the end of the call, or a fault.
+function refusal(error: unknown): Acted {
+  if (error instanceof ViewRefusal) return { content: error.message, isError: true };
+  if (error instanceof WallRefusal) return { end: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
+  // A write the service did not allow, with its reason. A call the service ended is seen by the caller.
+  if (error instanceof VigivelaError) return { content: error.message, isError: true };
+  throw error;
+}
+
 // The part of a turn that counts. Where a fallback model took a turn over,
 // what the declined model had begun lies before the last "fallback" block:
 // none of the tool calls there is run, and of it only text is sent back.
@@ -528,11 +746,13 @@ function answerOf(said: string): Record<string, unknown> | null {
 // and what was written to or read from the prompt cache. Where a fallback
 // model took the request over, each attempt the provider reports is counted,
 // and the source names the model that answered.
-type Counted = Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'>;
+// A role's call is named by its purpose, the revision and its number.
+type Counted = Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'> | Pick<RoleRequest, 'purpose' | 'revision' | 'call'>;
 
 // The n-th request of a call, by a name that is the same if it is reported twice.
-const callIdOf = (request: Counted, n: number): string => `${MODEL_API}:${request.purpose}:r${request.revision}:${request.attempt}:${n}`;
-const phaseOf = (request: Counted): UsageEntry['phase'] => (request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry');
+const callIdOf = (request: Counted, n: number): string => `${MODEL_API}:${request.purpose}:r${request.revision}:${'call' in request ? request.call : request.attempt}:${n}`;
+const phaseOf = (request: Counted): UsageEntry['phase'] =>
+  'call' in request ? PHASE_OF[request.purpose] : request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry';
 
 // A request whose answer could not be read: it was made, and its size is not known.
 export function unmeasured(request: Counted, source: string, n: number): UsageEntry {
