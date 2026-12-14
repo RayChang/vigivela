@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { addCleanup, makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { installFakeSecurity, type FakeSecurity } from './fake-security.ts';
 import { writeFiles, type Drill } from './orders.ts';
-import { wallEnv } from './wall.ts';
+import { wallEnv, type Engine } from './wall.ts';
 
 // A made-up value in the shape of nothing in particular: it is what the store "holds".
 export const STORED_KEY = 'made-up-not-a-key-7f3a';
@@ -286,11 +286,11 @@ export function chooseModel(d: Pick<ModelDrill, 'sb' | 'project' | 'billing'>, e
 export async function setupModel(
   answers: (seen: Seen) => Turn,
   files: Record<string, string> = {},
-  options: { choose?: boolean; wall?: 'off' | 'default' | 'srt'; env?: Record<string, string>; settings?: string[]; prepare?: (sb: Sandbox) => Promise<void> } = {},
+  options: { choose?: boolean; wall?: 'off' | Engine; env?: Record<string, string>; settings?: string[]; prepare?: (sb: Sandbox) => Promise<void> } = {},
 ): Promise<ModelDrill> {
   const sb = await makeSandbox();
-  if (options.wall === 'srt') Object.assign(sb.env, wallEnv('srt'));
-  else if (options.wall === 'off') sb.env.VIGIVELA_WALL = 'off';
+  if (options.wall === 'off') sb.env.VIGIVELA_WALL = 'off';
+  else if (options.wall !== undefined) Object.assign(sb.env, wallEnv(options.wall));
   // No coding agent is to be found, whatever this machine has installed.
   sb.env.VIGIVELA_CLAUDE = join(sb.base, 'no-claude');
   const model = startFakeModel();

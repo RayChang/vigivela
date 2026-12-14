@@ -1,5 +1,6 @@
 // The wall built on Anthropic's sandbox runtime (@anthropic-ai/sandbox-runtime,
-// at a pinned version): the second engine behind the wall interface.
+// at a pinned version): the engine the service uses unless its owner names
+// another.
 //
 // It confines a process as the bubblewrap wall does and, unlike it, can let
 // a process reach the hosts it names through a filtering proxy that runs in
@@ -65,7 +66,7 @@ interface Options {
 const SHARED_SCRATCH = '/tmp/claude';
 
 // What the owner can do when this wall cannot be built for a reason of its own.
-const OTHER_WALL = 'Leave VIGIVELA_WALL unset to use the bubblewrap wall';
+const OTHER_WALL = 'Run the service with VIGIVELA_WALL=bwrap for the bubblewrap wall, which gives no process a network';
 const PACKAGE: Record<'bwrap' | 'socat' | 'rg', string> = { bwrap: 'bubblewrap', socat: 'socat', rg: 'ripgrep' };
 
 // One argument, quoted for a POSIX shell.
@@ -284,21 +285,24 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
     return unavailableWall(`${what}; the service log says why`, OTHER_WALL);
   };
   if (process.platform === 'darwin') return macWall(config);
-  if (process.platform !== 'linux') return unavailableWall(`the sandbox runtime wall is built for Linux and macOS, and this system is ${process.platform}`, OTHER_WALL);
+  if (process.platform !== 'linux') return unavailableWall(`the sandbox runtime wall is built for Linux and macOS, and this system is ${process.platform}`, 'Run the service on Linux or macOS');
   if (process.arch !== 'x64' && process.arch !== 'arm64') return unavailableWall(`the sandbox runtime has no helper for ${process.arch}`, OTHER_WALL);
   if (config.helperDir === undefined) return unavailableWall('the service gave the wall no directory for its helper', OTHER_WALL);
   const tools: Record<'bwrap' | 'socat' | 'rg', string> = { bwrap: '', socat: '', rg: '' };
-  for (const name of ['bwrap', 'socat', 'rg'] as const) {
-    const found = findProgram(name, config.path);
-    if (found === null) return unavailableWall(`${name} is not installed`, `Install ${PACKAGE[name]}`);
-    tools[name] = found;
-  }
   // Each directory once, where it really is, and none inside another.
   const all = [...SYSTEM_DIRS.filter((dir) => existsSync(dir)), ...config.read].map(realPath);
   const shown = [...new Set(all)].filter((dir) => !all.some((other) => other !== dir && within(dir, other)));
   // The bridge runs inside the wall too, so it must be among what is shown.
+  // A machine can have two of it, the system's and a package manager's own:
+  // the first on the PATH that is shown is taken.
+  const isShown = (file: string): boolean => shown.some((dir) => within(realPath(file), dir));
+  for (const name of ['bwrap', 'socat', 'rg'] as const) {
+    const found = (name === 'socat' ? findProgram(name, config.path, isShown) : null) ?? findProgram(name, config.path);
+    if (found === null) return unavailableWall(`${name} is not installed`, `Install ${PACKAGE[name]}`);
+    tools[name] = found;
+  }
   const socat = realPath(tools.socat);
-  if (!shown.some((dir) => within(socat, dir))) {
+  if (!isShown(socat)) {
     config.log(`wall: socat is installed in ${dirname(socat)}, which the wall does not show`);
     return unavailableWall('socat is installed outside what the wall shows', 'List the directory it is installed under in VIGIVELA_WALL_READ (the service log names it)');
   }

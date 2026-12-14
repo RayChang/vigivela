@@ -12,11 +12,14 @@
 //   bun run build
 //   bun scripts/live-model-api.ts --project <dir>      # makes <dir> and the key file, then stops
 //   $EDITOR <dir>/.vigivela/secrets/keys.env           # add the line  ANTHROPIC_API_KEY=<the key>
-//   bun scripts/live-model-api.ts --project <dir> [--name <NAME>] [--model <model>] [--wall <mode>] [--url <address>] [--out <file>]
+//   bun scripts/live-model-api.ts --project <dir> [--name <NAME>] [--model <model>] [--wall <mode>] [--wall-read <paths>] [--url <address>] [--out <file>]
 //
 // `--name` is the name of the line in the key file (ANTHROPIC_API_KEY when it
 // is left out). `--url` makes the service call another address than the
-// provider's own (a gateway); who pays then names that host.
+// provider's own (a gateway); who pays then names that host. Without
+// `--wall` the service has its default wall; `--wall-read` lists what the wall
+// must show besides the system directories (where socat is installed, when
+// that is elsewhere).
 //
 // The service of the drill keeps its state in a temporary directory, which is
 // removed afterwards. The project directory stays, with the key file in it:
@@ -40,6 +43,7 @@ const projectArg = option('--project');
 const name = option('--name') ?? 'ANTHROPIC_API_KEY';
 const model = option('--model') ?? null;
 const wall = option('--wall') ?? null;
+const wallRead = option('--wall-read') ?? null;
 const url = option('--url') ?? null;
 const out = option('--out') ?? null;
 
@@ -74,6 +78,7 @@ Object.assign(env, {
   VIGIVELA_RUNTIME_DIR: join(base, 'run'),
   VIGIVELA_NO_AUTOSTART: '1',
   ...(wall === null ? {} : { VIGIVELA_WALL: wall }),
+  ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }),
   ...(url === null ? {} : { VIGIVELA_MODEL_API_URL: url }),
 });
 

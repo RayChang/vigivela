@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import type { ConfigView } from '../../src/core/contracts.ts';
 import { makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { writeFiles, type Drill } from './orders.ts';
-import { MAC, wallEnv } from './wall.ts';
+import { MAC, wallEnv, type Engine } from './wall.ts';
 
 const STAND_IN = join(import.meta.dir, 'fake-claude.ts');
 
@@ -121,11 +121,12 @@ export function choose(d: Pick<Drill, 'sb' | 'project'>, name: string, extra: st
 export async function setupClaude(
   script: FakeScript,
   files: Record<string, string> = {},
-  options: { choose?: boolean; wall?: 'off' | 'default' | 'srt'; env?: Record<string, string>; settings?: string[]; billing?: string } = {},
+  options: { choose?: boolean; wall?: 'off' | Engine; env?: Record<string, string>; settings?: string[]; billing?: string } = {},
 ): Promise<ClaudeDrill> {
   const sb = await makeSandbox();
   if (options.wall === 'srt') Object.assign(sb.env, wallEnv('srt', standInPaths(sb)));
-  else if (options.wall !== 'default') sb.env.VIGIVELA_WALL = 'off';
+  else if (options.wall === 'bwrap') Object.assign(sb.env, wallEnv('bwrap'));
+  else sb.env.VIGIVELA_WALL = 'off';
   Object.assign(sb.env, options.env ?? {});
   const fake = await useFakeClaude(sb, script);
   const project = await makeProject(sb, 'project');

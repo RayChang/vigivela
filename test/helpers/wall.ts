@@ -29,10 +29,10 @@ export function bridgePrefix(path: string | undefined = process.env.PATH): strin
   return [cellar > 0 ? real.slice(0, cellar) : dirname(dirname(real))];
 }
 
-// The service's variables for a wall engine. `read` lists more paths to show.
+// The service's variables for a wall engine, named. `read` lists more paths
+// to show. The list is always set: it takes the place of the harness's own.
 export function wallEnv(engine: Engine, read: readonly string[] = []): Record<string, string> {
-  const list = engine === 'srt' ? [...read, ...bridgePrefix()] : [...read];
-  return { ...(engine === 'srt' ? { VIGIVELA_WALL: 'srt' } : {}), ...(list.length > 0 ? { VIGIVELA_WALL_READ: list.join(':') } : {}) };
+  return { VIGIVELA_WALL: engine, VIGIVELA_WALL_READ: (engine === 'srt' ? [...read, ...bridgePrefix()] : read).join(':') };
 }
 
 // --- The Mac: what a drill's scripts and witnesses use in place of Linux's ---

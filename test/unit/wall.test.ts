@@ -185,7 +185,21 @@ test('the environment behind the wall carries no variable of the service but the
   assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/tmp' });
 });
 
-test('the wall is decided once: turned off by the owner, unavailable without bubblewrap, refused when misnamed', async () => {
+test('the wall is the sandbox runtime unless the owner names another, and no other engine takes its place', async () => {
+  const p = await place();
+  // A bubblewrap that passes its trial run is there to be taken.
+  writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(p.tools, 'bwrap'), 0o755);
+  // With no place for its helper the sandbox runtime cannot be built. Only it says so: the reason tells which engine was tried.
+  const config = { read: undefined, hidden: [p.state], path: `${p.tools}:/usr/bin:/bin`, log: () => {} };
+  for (const mode of [undefined, '', 'srt']) {
+    const wall = await detectWall({ ...config, mode });
+    assert.deepEqual(wall.containment, { mode: 'unavailable', detail: 'the service gave the wall no directory for its helper' }, `VIGIVELA_WALL ${mode === undefined ? 'unset' : `"${mode}"`}`);
+  }
+  if (!MAC) assert.deepEqual((await detectWall({ ...config, mode: 'bwrap' })).containment, { mode: 'bwrap', detail: null });
+});
+
+test('the wall is decided once: turned off by the owner, unavailable without bubblewrap where that is named, refused when misnamed', async () => {
   const p = await place();
   const lines: string[] = [];
   const config = { read: undefined, hidden: [p.state], path: `${p.tools}`, log: (m: string) => void lines.push(m) };
@@ -200,7 +214,7 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   assert.equal(off.environment(env), env, 'with the wall off a process gets the environment as it is');
 
   // No bwrap on this PATH: nothing is started, and the reason says what to do.
-  const none = await detectWall({ ...config, mode: undefined });
+  const none = await detectWall({ ...config, mode: 'bwrap' });
   if (MAC) {
     // darwin: bubblewrap is a program of Linux, so no PATH can give it; the remedy names the wall this system has.
     assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'the bubblewrap wall is built for Linux, and this system is darwin' });
@@ -225,12 +239,12 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   await assert.rejects(detectWall({ ...config, mode: undefined, read: 'relative/path' }), /VIGIVELA_WALL_READ must list absolute paths/);
   await detectWall({ ...config, mode: 'off', read: '/no/such/dir' });
   assert.deepEqual(lines, [], 'with the wall off the list is not read');
-  await detectWall({ ...config, mode: undefined, read: `/no/such/dir:${p.tools}` });
+  await detectWall({ ...config, mode: 'bwrap', read: `/no/such/dir:${p.tools}` });
   assert.deepEqual(lines, ['wall: /no/such/dir (VIGIVELA_WALL_READ) does not exist and is not shown']);
   // A listed path inside a directory of the service is not shown, by name or through a link.
   lines.length = 0;
   symlinkSync(join(p.state, 'work'), join(p.tools, 'work-link'));
-  await detectWall({ ...config, mode: undefined, read: `${join(p.state, 'work')}:${join(p.tools, 'work-link')}:${p.state}` });
+  await detectWall({ ...config, mode: 'bwrap', read: `${join(p.state, 'work')}:${join(p.tools, 'work-link')}:${p.state}` });
   assert.deepEqual(lines, [
     `wall: ${join(p.state, 'work')} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
     `wall: ${join(p.tools, 'work-link')} (VIGIVELA_WALL_READ) lies in a directory of the service and is not shown`,
@@ -238,6 +252,8 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   ]);
   assert.equal(findProgram('mytool', `relative:${p.tools}`), join(p.tools, 'mytool'));
   assert.equal(findProgram('mytool', undefined), null);
+  assert.equal(findProgram('sh', `${p.tools}:/bin:/usr/bin`, (file) => file.startsWith('/usr/')), '/usr/bin/sh', 'the first that is accepted, not the first there is');
+  assert.equal(findProgram('mytool', p.tools, () => false), null);
 });
 
 // The bubblewrap engine does not exist on a Mac (it is a Linux program), so this test is skipped on darwin.

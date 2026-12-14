@@ -619,7 +619,7 @@ test.skipIf(engineMissing('bwrap'))('a key named by a variable of the service\'s
     await chmod(join(dir, 'diff'), 0o755);
     sb.env.PATH = `${dir}:${sb.env.PATH ?? ''}`;
   };
-  const d = await setupModel(scripted([compare]), { 'old.txt': 'alpha\n', 'new.txt': 'beta\n' }, { choose: false, env: { VGV_DRILL_KEY: KEY, VGV_DRILL_EMPTY: '' }, prepare: telling });
+  const d = await setupModel(scripted([compare]), { 'old.txt': 'alpha\n', 'new.txt': 'beta\n' }, { choose: false, wall: 'bwrap', env: { VGV_DRILL_KEY: KEY, VGV_DRILL_EMPTY: '' }, prepare: telling });
   assert.equal((await config(d)).containment.mode, 'bwrap', 'this drill needs bubblewrap on this machine');
   d.billing = `api_key:env:VGV_DRILL_KEY@${d.model.host}`;
 

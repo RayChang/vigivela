@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ancestors } from '../../src/project/resolve.ts';
+import { bridgePrefix } from './wall.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
 export const CLI = join(ROOT, 'dist', 'vigivela');
@@ -95,10 +96,10 @@ export async function makeSandbox(): Promise<Sandbox> {
       LANG: 'C.UTF-8',
       VIGIVELA_STATE_DIR: join(base, 'state'),
       VIGIVELA_RUNTIME_DIR: join(base, 'run'),
-      // The service's own default wall is bubblewrap, which a Mac does not
-      // have: there a drill runs behind the wall the Mac has unless it asks
-      // for another.
-      ...(process.platform === 'darwin' ? { VIGIVELA_WALL: 'srt' } : {}),
+      // No wall is named: a drill runs behind the service's default one
+      // unless it asks for another. What that wall needs shown on this
+      // machine is listed, as its owner would.
+      VIGIVELA_WALL_READ: bridgePrefix().join(':'),
     },
   };
   // Runs before the directory is removed (cleanups run in reverse order).

@@ -13,14 +13,13 @@
 // on the machine. Ending the wall ends every process in it, including one
 // that left its session and process group.
 //
-// There are two engines. The first is bubblewrap (`bwrap`), chosen by the
-// experiment recorded in
-// tasks/2026-12-12-isolated-work-and-import/spike/results.md: it needs no
-// root and no daemon, and it has no network at all. The second is Anthropic's
-// sandbox runtime (sandbox-runtime.ts), which can let a process reach the
-// hosts it names and nothing else; the owner asks for it with
-// VIGIVELA_WALL=srt. Where the engine asked for cannot be used the service
-// does not start such a process at all, unless the owner turned the wall off.
+// There are two engines. The default is Anthropic's sandbox runtime
+// (sandbox-runtime.ts), on Linux and on a Mac: it can let a process reach the
+// hosts it names and nothing else. The other is bubblewrap (`bwrap`) by
+// itself, on Linux only, which has no network at all; the owner asks for it
+// with VIGIVELA_WALL=bwrap. Where the engine in question cannot be used the
+// service does not start such a process at all, and never takes the other
+// engine instead, unless the owner turned the wall off.
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -106,8 +105,8 @@ export function noNetwork(program: string, hosts: readonly string[]): WallRefusa
 }
 
 export interface WallConfig {
-  // VIGIVELA_WALL: unset or "bwrap" asks for the bubblewrap wall, "srt" for
-  // the sandbox runtime, "off" turns the wall off.
+  // VIGIVELA_WALL: unset or "srt" asks for the sandbox runtime, "bwrap" for
+  // the bubblewrap wall, "off" turns the wall off.
   mode: string | undefined;
   // VIGIVELA_WALL_READ: more paths to show read-only, separated like PATH.
   read: string | undefined;
@@ -169,12 +168,13 @@ export function isExecutableFile(path: string): boolean {
   }
 }
 
-// The file a bare program name stands for, found as the system would find it.
-export function findProgram(name: string, path: string | undefined): string | null {
+// The file a bare program name stands for, found as the system would find
+// it: the first on the PATH, or the first that `accept` takes.
+export function findProgram(name: string, path: string | undefined, accept: (file: string) => boolean = () => true): string | null {
   for (const dir of (path ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     const candidate = join(dir, name);
-    if (isExecutableFile(candidate)) return candidate;
+    if (isExecutableFile(candidate) && accept(candidate)) return candidate;
   }
   return null;
 }
@@ -360,8 +360,8 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
     throw new VigivelaError('usage', `VIGIVELA_WALL must be "bwrap", "srt" or "off", got "${config.mode}".`);
   }
   const read = readPaths(config.read, config.hidden, config.log);
-  if (config.mode === 'srt') {
-    // Loaded only where it is asked for: every other run of the program does without it.
+  if (config.mode !== 'bwrap') {
+    // Loaded only here: a service with another wall, or none, and every client do without it.
     const { sandboxRuntimeWall } = await import('./sandbox-runtime.ts');
     return sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path: config.path, helperDir: config.helperDir, log: config.log });
   }
