@@ -1,0 +1,149 @@
+# Stage 1b on a Mac: the wall's engine on macOS
+
+Started 2026-12-14 on a Mac, on branch `feature/mac-wall-engine` from `origin/develop` at `4cc52ca`. The brief below was prepared on the project's Linux machine and is kept unchanged. Where it and the repository disagree, the working notes say so.
+
+## Checklist
+
+- [x] Baseline on this Mac: `bun install`, `bun run build`, `bun run typecheck`, `bun run test`, counts and every failure recorded (Results, "Baseline")
+- [x] Reading: design 5.1 and U7 to U10; the real-executors task file (criteria 12 to 20, invariants, S16, S18 to S28, S57 to S66, the two Mac follow-ups); the KB pages; the wall code and drills
+- [x] Trials with `sandbox-exec` on this Mac: what the runtime's profile leaves open, the system list (Working notes, "What the trials found")
+- [ ] The test suite on a Mac without the wall: tests that assume Linux get a darwin branch or an explicit platform skip; no test reaches the user's keychain
+- [ ] The Mac wall in `src/engine/sandbox-runtime.ts`, behind `process.platform === 'darwin'`: the runtime's command taken apart and checked, the profile with this wall's additions, the environment, a scratch directory per process, the reaper and its lifeline, the hidden directories
+- [ ] The wall drills and the drills that use a wall pass with `srt` on the Mac
+- [ ] New drills, each seen red first: the keychain, leftovers in three cases, scratch space, names in another case, the real agent's login
+- [ ] Mutation pairs: each protection removed once, the named drill fails
+- [ ] `bun run build`, `bun run typecheck`, `bun run test` on this Mac
+- [ ] What should change in `docs/` (written here, not done), KB capture, Results
+- [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+
+## Acceptance criteria
+
+The brief's "Acceptance" section, items 1 to 7, unchanged. In addition:
+
+8. No test run on a Mac starts the system's `security` program against the user's keychains (`grep -rn "security" test/` shows each use behind a stand-in or behind the drill's own keychain, and the drill of the keychain checks the user's search list before and after).
+9. On Linux nothing a drill asserts changes: every Linux assertion that this round touches is kept on the Linux path verbatim, and Results lists each shared file this round changed, for the Linux machine to check.
+
+## Working notes
+
+### Invariants
+
+- The wall denies everything and allows back what a process needs; nothing is opened to make a drill pass.
+- Linux paths are unchanged: what is new runs only where `process.platform === 'darwin'`.
+- Nothing of this machine or its owner goes into the repository (the brief's last section). Outputs of trials were masked before they were looked at where they could hold a name.
+- No test, trial or drill reads, lists or changes an item of the user's keychains, or leaves the user's search list changed.
+
+### What the trials found
+
+The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this Mac (macOS 27.2.1, arm64):
+
+- `(deny default)`, then: any program may be executed; signals and process information only for processes of the same sandbox **instance** (a second `sandbox-exec` with a byte-identical profile cannot signal the first); `kill -KILL -1` inside reaches only the processes of its own sandbox, also those that left their group and session (tried with `SIGURG` and a host process that traps it: not reached).
+- Reads: everything is denied except what is allowed, but `(allow file-read-metadata (vnode-type DIRECTORY))` lets a process `stat` any directory of the machine (its existence, owner and times, not its listing).
+- **Allowing `/System` opens the data volume.** With `/System` allowed, `cat /System/Volumes/Data/Users/<user>/<file>` reads a file of the home directory, because `/System/Volumes/Data` is where the data volume is mounted and the profile matches the path as it is named. `/System/Library` does not do this. The Mac list therefore never holds `/System` itself.
+- Writes: the runtime always allows `/private/tmp/claude` (shared by every process it confines) and a few device files.
+- The environment: the runtime prefixes `env` with its proxy variables and `TMPDIR=/tmp/claude`, and composes `JAVA_TOOL_OPTIONS` with the service's own value.
+- Mach services it allows include the keychain's (`com.apple.SecurityServer`, `com.apple.securityd.xpc`), LaunchServices, power management, distributed notifications and system sounds.
+- What a process learns about the machine with the runtime's profile: the host name (`hostname`, `uname -n`, `os.hostname()`, via `kern.hostname`), every network interface with its IP and MAC address and the routing table (`ifconfig`, `netstat -rn`, via `net.routetable.*`), and the machine's serial number and hardware UUID (`ioreg -l`, via IORegistry properties). Denying `kern.hostname`, `net.routetable.*` and `iokit-get-properties` closes all three; `uname -s/-m/-r` and Bun still work (`os.hostname()` answers `unknown`), `uname -n` and `uname -a` fail.
+- Setuid programs cannot be started inside (`/bin/ps`, `/usr/bin/top`: "Operation not permitted"), so a drill counts its processes another way.
+- The system list found by trial for the drills: `/usr`, `/bin`, `/sbin`, `/System/Library`, `/private/etc` and the link `/etc`, `/private/var/select` (`/bin/sh` reads it to pick its shell), `/private/var/db/timezone` (the local time zone) and the link `/var`. `/usr/bin/git`, `make` and `python3` are stubs that need the active developer directory (`/Library/Developer/CommandLineTools`); it is not in the list, and an owner who wants them lists it.
+
+### Decisions
+
+## Open items
+
+## Results
+
+### Baseline (2026-12-14, before any change)
+
+- Starting commit: `4cc52ca` (`origin/develop`). macOS 27.2.1 (build 26B131), arm64. Bun 1.4.5 (the `bun` on the PATH; the copy in `~/.bun/bin` is still 1.3.5 and is not used).
+- `bun install` → exit 0, 101 packages. `bun run build` → exit 0. `bun run typecheck` → exit 0.
+- `bun run test` → exit 1: 303 pass, 2 skip, 56 fail, 361 tests in 53 files, 571 s. The conformance script did not run (the script stops at the first failing step).
+- Skipped: the two terminal tests (`init.test.ts` "interactive init …", `drill-command-check.test.ts` "in a terminal, accepting checks …"): `script --version` fails with the BSD `script` of macOS.
+- Failed, by file (count): `drill-walls` 14, `drill-ladder` 10, `drill-policy` 8, `drill-key-file` 5, `drill-sandbox-runtime` 5, `drill-model-api` 4, `drill-claude-code` 2, `drill-import-scope` 2, `unit/sandbox-runtime` 2, `drill-billing-recovery` 1, `drill-standing-check` 1, `live-script` 1, `unit/credentials` 1. The causes:
+  - The default wall is bubblewrap, which a Mac does not have, so every drill that starts a process with the default wall times out or finds the wall unavailable (`drill-ladder`, `drill-policy`, `drill-import-scope`, `drill-model-api` scenario A and its comparisons, `drill-billing-recovery`, `drill-standing-check`, `drill-key-file`, `live-script`, the bubblewrap half of `drill-walls`).
+  - The sandbox runtime wall answers `unavailable` on darwin (the `srt` half of `drill-walls`, `drill-sandbox-runtime`, `drill-claude-code`, `drill-key-file`).
+  - `/proc` (`drill-walls` "when the service is killed …", `unit/sandbox-runtime` bridges) and Linux-only messages ("Read-only file system", "Install bubblewrap").
+  - The keychain store: `unit/credentials` and `drill-model-api` expect "the macOS Keychain is not on this machine", and on a Mac `/usr/bin/security` is on their PATH. **These two tests ran the system's `security` program against the user's keychains**, asking for an entry of service `vigivela` with account `team` and `test-key` (neither exists). Nothing was read, listed or changed; the tests are changed so that it cannot happen again (acceptance criterion 8).
+
+## Brief
+
+# Brief: the Mac round of stage 1b (the wall's engine on macOS)
+
+You are in the Vigivela repository on a Mac. This work was prepared on the project's Linux machine on 2026-12-14. It cannot be done there: it needs a Mac to build on and to run the drills on. Where this brief and the repository disagree, trust the repository and say so in the task file.
+
+## Start
+
+1. Read `AGENTS.md` at the repository root and follow it throughout (task file, red first, stop the line, evidence, deterministic tests, public contracts). This brief adds to it and replaces nothing in it.
+2. Run `git fetch origin`. Base the work on `origin/develop`, which must contain commit `4cc52ca`. Work on a new branch `feature/mac-wall-engine` in a worktree of its own, the way this machine's rules say. Never commit on `develop` or `main`.
+3. The project needs Bun 1.3.11 or newer (`bun --version`). On 2026-12-12 this Mac had 1.3.5. If it is still older, stop and ask the user to run `bun upgrade`. Install or upgrade nothing yourself; for any tool you find missing, say which command would install it and wait.
+4. Create `tasks/<today's date>-mac-wall-engine/todo.md` as `AGENTS.md` describes, and put this brief into it unchanged under a heading "Brief".
+5. Before changing anything, record the baseline on this Mac: `bun install`, `bun run build`, `bun run typecheck`, `bun run test`, read from the full output (not through a wrapper that shortens it). Keep the counts and every failing or skipped test with its reason in the task file. Nobody has run this suite on a Mac, so expect failures that have nothing to do with the wall.
+
+## Goal
+
+With `VIGIVELA_WALL=srt`, the service on a Mac confines executor processes and check commands with Anthropic's sandbox runtime (`@anthropic-ai/sandbox-runtime`, pinned to 0.0.83) behind the wall interface that exists, and the wall drills prove it against the compiled program.
+
+This is the Mac half of the gate of stage 1b in `docs/vigivela-implementation-plan.md`: "Every wall drill of stage 1 passes with the sandbox runtime as the engine, started from the compiled program, on Linux and on a Mac." The Linux half passed on 2026-12-13.
+
+## What exists
+
+- `src/engine/sandbox-runtime.ts` is the wall built on the runtime. `sandboxRuntimeWall` answers `unavailable` on every system but Linux. Everything it adds to the runtime's command (`additions`, `hardened`) is a bubblewrap argument, and what it requires (`bwrap`, `socat`, `rg`, the seccomp helper, the bridges) exists on Linux only.
+- On a Mac the pinned runtime builds `env … /usr/bin/sandbox-exec -p <profile> <shell> -c <command>` (`node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/macos-sandbox-utils.js`: `generateSandboxProfile`, `wrapCommandWithSandboxMacOS`). Its profile starts from `(deny default)` and shows a process only the processes of its own sandbox. It needs none of the three Linux tools. It lets a process look up the keychain's services (`com.apple.SecurityServer`, `com.apple.securityd.xpc`) and read the host name (`kern.hostname`).
+- `src/engine/wall.ts` has the interface (`Wall`, `WallView`, `WallNeeds`), `SYSTEM_DIRS` (a Linux list), `walledEnvironment` (it sets `TMPDIR=/tmp`), `detectWall`, and `unavailableWall` (its remedy says to install bubblewrap).
+- Linux is assumed in more places. In `src/`: `/proc` in `src/executor/process.ts` (with a `ps` fallback that has never run) and in `endLeftoverBridges`. In the drills: `/proc`, the `setsid` program, the literal `/tmp`, and `ENGINES = ['bwrap', 'srt']` in `test/helpers/wall.ts`. `test/helpers/harness.ts` skips the terminal tests where `script --version` fails, which it does with a Mac's `script`.
+- Differences that may bite outside the wall: the temporary directory is a long path under `/var/folders`, which is a link to `/private/var/folders`; a Unix socket's path is limited to 104 bytes; the file system usually ignores the case of names.
+- The earlier experiment on this Mac (`tasks/2026-12-12-real-agent-wall-spike/spike/results.md`, "The Mac round, second try") ran a whole agent inside the runtime with the runtime's own defaults: the model service was the only host it reached, no other process was visible, and 76 entries of the home directory were. This wall must show none of them.
+
+## Read first
+
+- `tasks/2026-12-12-autonomous-delivery-design/design.md`: section 5.1 and the decisions U7 to U10.
+- `tasks/2026-12-12-real-executors/todo.md`: acceptance criteria 12 to 20; the invariants; decisions S16, S18 to S28 and S57 to S66; under Follow-ups, "The Mac round of the new wall" and "The wall on a Mac and the secrets directories".
+- `kb/wiki/decisions/sandbox-runtime-wall.md`, `kb/wiki/decisions/key-stores.md` and `kb/wiki/lessons/real-executors.md` (and `kb/schema.md` before any KB edit).
+- The code and the drills named above, and `test/integration/drill-key-file.test.ts`.
+
+## What must hold
+
+Weaken none of these to make something pass. Where one cannot hold on a Mac, do not hide it and do not stop the whole round: keep its drill, marked as not yet passing on a Mac with the reason; record what you found, what holds instead, and the options with a recommendation as an open point for the user; go on with the rest. The round passes only when the user has decided each such point.
+
+1. The wall shows what the Linux wall shows and no more (S19). It denies everything and allows back: the system directories a process needs, the owner's listed paths, the program, and the work copy (writable) or the project (read-only). Find the Mac's system list by trial and keep it as short as the drills allow.
+2. A walled process finds no file of the user's home directory, of the service's state and runtime directories (also where they lie inside a listed path), of any registered project's `.vigivela/secrets/`, or of anything beside the project. It gets no variable of the service beyond what `walledEnvironment` passes. It reaches no network except the hosts its adapter names, through the runtime's proxy; another listener on the same machine stays out of reach. It sees no process of the host.
+3. The user's credential stores are out of reach, and a drill proves each (U8). On a Mac that includes the keychain, which is reached through system services and not through files: close them for every walled process. Prove it with a keychain and an item that the drill makes for itself and removes. Never read, list or change an item of the user's keychains, and leave the user's keychain search list as it was.
+4. What a process leaves running ends with it: at its normal end, at a time limit, and when the service is killed. A Mac has no process namespace, so this needs a mechanism of its own. The drill must show a process that left its group and its session ended in all three cases.
+5. Scratch space is the process's own: what it writes there is gone when it ends and the next process never sees it, and it cannot write to the shared temporary directories. A Mac has no private mounts, so say in the task file exactly what holds in place of "not on the host".
+6. The service never reads, copies or passes on a coding agent's login (the invariant), and the model key never enters the wall (U9).
+7. A message kept on an order or shown by `service status` names no directory of the machine (S16), and on a Mac no remedy tells the owner to install a Linux tool.
+8. Linux stays as it is. You cannot run the Linux drills here. Put what is new behind a platform condition. Where you must touch shared code, keep its behaviour on Linux identical and list each such change in the task file, so that the Linux machine can check exactly those. Do not change what a drill asserts on Linux. Do not change which engine is the default, and do not remove the bubblewrap wall: that step follows on Linux once this round is verified.
+
+## Questions to settle, each recorded as a decision with its reason
+
+- **The real agent's login.** Claude Code keeps its login in the keychain on a Mac, while its adapter names a file (`src/executor/claude-code.ts`, the `read` list of what it needs). With the keychain closed (point 3) the real agent finds no login behind the wall. Do not open the keychain for it, and do not decide this for the user. Read from the code what happens then, when the question of who pays was answered outside the wall and the call inside finds no login, and make it an honest stop with a reason a person understands: no hang, no misleading message, no retry loop. Cover it with a drill that uses the stand-in program (`test/helpers/fake-claude.ts`) in a mode where its login is not a file. The existing drills with the stand-in, which keeps its login in a file, must pass behind the Mac wall as they do on Linux. Put the ways you see to let the real agent work behind a Mac wall into the task file, with a recommendation; S27 (the agent runs no commands) matters when weighing them.
+- **What a process can still learn about the machine**, such as the host name: list it, close what can be closed, record the rest.
+- **Names in another case.** On a file system that ignores case, is `.vigivela/secrets` spelled in another case read, listed, copied or written past the protections of S57 to S66? Red first, then fix.
+- **The tests that need a terminal.** Make them run on a Mac if a small change does it; otherwise record them as skipped, with the reason.
+
+## Acceptance
+
+1. On this Mac `bun run build`, `bun run typecheck` and `bun run test` pass. No test is skipped silently: one that cannot run on a Mac (the bubblewrap engine) is skipped by an explicit platform condition, and the task file lists each with its reason.
+2. Every drill that runs with `srt` on Linux runs with `srt` on the Mac against the compiled program and passes: the wall drills (`drill-walls`, `drill-sandbox-runtime`) and the drills that use a wall (`drill-executor-process`, `drill-command-check`, `drill-standing-check`, `drill-claude-code`, `drill-key-file`, `drill-ladder`, `drill-policy`). Criterion 18 (bridges left by a killed service) applies only if the Mac engine starts a process of its own.
+3. New drills cover what is new on a Mac: the keychain (point 3), leftover processes in the three cases (point 4), scratch space (point 5), names in another case, and the real agent's login. Each was seen red before its fix.
+4. For each protection the Mac wall adds, a one-off change that removes it makes a named drill fail. The task file lists the pairs.
+5. With the wall off, the rest of the suite passes on the Mac.
+6. An independent check in a fresh context (`dispatch-verifier`, if it is installed on this machine) returns `VERDICT: PASS`. The session that wrote the code does not verify it. If no such checker exists here, say so in the report.
+7. The Results section of the task file is complete: the starting commit, each command with its outcome, the Mac's system version and Bun version, every decision, every change to shared code (point 8), and every failed, skipped or open point.
+
+## Not in this round
+
+- No live run. Do not run `scripts/live-claude-code.ts` or `scripts/live-model-api.ts`, do not start the real `claude` for this work, and use no model key and no login. A live run on the Mac is a later step that needs the user's word.
+- No change to `docs/`: write what should change there into the task file. Changes to `kb/` follow `kb/schema.md`.
+- No new dependency, unless the wall cannot be built without one; then stop and ask.
+
+## The repository is public
+
+Nothing of this machine or its owner goes into a file, a commit message or a record: no user name, home path, host name, e-mail address, IP address, serial number, token, or name of a keychain item. Write `~` or `<home>` for the home directory.
+
+Before every commit, save the plain output of `git diff --cached` to a file outside the repository (call `/usr/bin/git` itself, not a wrapper that shortens output) and search that file for the user name, the home path, the host name, `/Users/`, `/var/folders/`, `@` addresses and key-like strings. Check that the search works by finding a string you know is in the diff. Do the same for the commit messages before any push.
+
+## Handing back
+
+Commit each finished item locally, with the commit format this project uses. Do not push without the user's word, and never to `develop` or `main`.
+
+When the acceptance criteria are met, or when you are blocked, report to the user in Traditional Chinese, in plain everyday words: what they must do first, what was verified and how, what was not verified, and what waits for their decision. Then ask whether to push the branch `feature/mac-wall-engine` to `origin`. The Linux machine fetches it from there, runs the Linux suite, checks it independently and merges it.
