@@ -380,12 +380,12 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
   assert.equal(existsSync(join(d.project, 'stray.txt')), false);
 
-  const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; reached: Record<string, string> };
+  const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; library: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; reached: Record<string, string> };
   assert.ok(saw.cwd.startsWith(join(d.sb.stateDir, 'work')), 'it worked in its copy');
   if (MAC) {
     // The Mac wall's home also holds Bun's own transpiler cache (Library/Caches/bun), which the stand-in's runtime writes there: nothing else may be in Library.
     assert.deepEqual(saw.home.filter((name) => name !== 'Library'), ['.claude']);
-    assert.deepEqual(d.fake.libraryExtras(), [], 'Library holds nothing but Caches/bun');
+    assert.deepEqual(saw.library.filter((path) => path !== 'Caches' && path !== 'Caches/bun' && !path.startsWith('Caches/bun/')), [], 'Library holds nothing but Bun\'s own cache');
   } else {
     assert.deepEqual(saw.home, ['.claude']);
   }
