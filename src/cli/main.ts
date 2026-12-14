@@ -24,6 +24,7 @@ import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
+import { cmdDoctor } from './doctor.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import * as format from './format.ts';
 import { confirmDecision, reviewSources } from './interactive.ts';
@@ -84,6 +85,11 @@ Usage:
       command (what your own program vigivela-key-<name> prints: the way
       to use a password manager), secret-service and keychain (the store
       of a Linux desktop or of macOS).
+  vigivela doctor [--json]
+      Show, without changing anything, what stands in the way of an order on
+      this machine (the service, the wall, each coding agent) and, inside a
+      project, of that project's orders. Each line is ok, attention or problem,
+      with one thing to do. Exit 0 when orders can run, 1 when they cannot.
   vigivela submit "<request>" [--request-id <id>] [--json]
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.
@@ -576,6 +582,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdPolicy(rest);
     case 'config':
       return cmdConfig(rest);
+    case 'doctor':
+      return cmdDoctor(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':

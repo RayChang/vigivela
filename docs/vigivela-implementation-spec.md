@@ -29,7 +29,7 @@ A skill describes a way to do work. Project knowledge supplies rules and context
 | CLI command | Observable result |
 |---|---|
 | `vigivela init` | Confirm root and context sources, then return the project ID. For scripts, `--preview --json` lists discoveries and `--accept-discovered --json` confirms the displayed defaults. An empty directory can be registered with no sources. It makes the project's key file, without a key in it, and in a git project keeps it out of the repository. |
-| `vigivela config` | Show the executors found on this machine (installed, logged in, who pays for their model calls) and the one chosen for the current project, with the limits proposed for each order and the tools it is given. `vigivela config executor <name> --billing <source>` chooses the executor that works the project's orders: `--billing` is the billing source the owner saw and agrees to, and a choice made on another one is refused; `--model`, `--max-attempts`, `--max-tokens` and `--call-timeout` set the rest. The model API is chosen with `vigivela config executor model-api --credential <store>:<name>`: `--credential` names where its key is kept, the billing source is then `api_key:<store>:<name>`, and a reference the service cannot read cannot be chosen. `vigivela config executor none` takes the executor away. In a terminal, leaving out `--billing` shows the source and asks first. The stores are `file` (the project's key file), `env`, `command`, `secret-service` and `keychain`; `vigivela config` lists the ones the service can read on the machine. Display the credential reference and billing source, never the key. |
+| `vigivela config` | Show the executors found on this machine (installed, logged in, who pays for their model calls) and the one chosen for the current project, with the limits proposed for each order and the tools it is given. `vigivela config executor <name> --billing <source>` chooses the executor that works the project's orders: `--billing` is the billing source the owner saw and agrees to, and a choice made on another one is refused; `--model`, `--max-attempts`, `--max-tokens` and `--call-timeout` set the rest. The model API is chosen with `vigivela config executor model-api --credential <store>:<name>`: `--credential` names where its key is kept, the billing source is then `api_key:<store>:<name>`, and a reference the service cannot read cannot be chosen. `vigivela config executor none` takes the executor away. In a terminal, leaving out `--billing` shows the source and asks first. The stores are `file` (the project's key file), `machine` (the machine's), `env`, `command`, `secret-service` and `keychain`; `vigivela config` lists the ones the service can read on the machine. Display the credential reference and billing source, never the key. |
 | `vigivela submit "<request>"` | Save the original request and return an order ID immediately, including while inference is unavailable. |
 | `vigivela list` / `vigivela status <id>` | Show the current project's orders or a single order with revision, state version, waiting reason, outstanding question and next action. |
 | `vigivela reply <id> "<answer>"` / `vigivela approve <id>` | Answer the pending question or authorize the displayed revision. Approval for a human acceptance criterion records the judgment on its tested artifact. When a file the review read has changed since, or is gone, the approval is refused with `artifacts_changed` and records nothing: the person restores the reviewed version, has the files reviewed again as they are now (`retry`) or returns the work. The service exposes which decision is pending. |
@@ -45,14 +45,14 @@ Revoking an authorization (`order.revoke`) and recording a later observation on 
 
 ### Setting up a machine
 
-*Agreed with the user on 2026-12-14 and not built yet. Until a part is built, the rest of this specification describes what the program does. The reasons and the sources are in `tasks/2026-12-14-machine-setup/design.md`.*
+*Agreed with the user on 2026-12-14. Built so far: `vigivela doctor` and the machine's key file as a store. Until the rest is built, the other sections describe what the program does. The reasons and the sources are in `tasks/2026-12-14-machine-setup/design.md`.*
 
 What is true of a machine is settled once; a project then needs one confirmation.
 
 | CLI command | Observable result |
 |---|---|
 | `vigivela setup` | Set up the machine, or change what was set: the sandbox, the executor proposed to new projects with the payer the owner agrees to, and a try-out. It ends with "ready", "set, not tried" or "not ready", and changes no project. |
-| `vigivela doctor` | Show what stands in the way of an order, each finding with one thing to do: the service, the wall, each executor and, in a project, the project's choice, its key reference, its checks and its policy. It changes nothing. Exit 0 when orders can run. |
+| `vigivela doctor` | Show what stands in the way of an order, each finding (`ok`, `attention` or `problem`) with one thing to do: the service, the wall, each executor and, in a project, the project's choice, its key reference, its checks and its policy. It changes nothing. Exit 0 when the machine, or the project it is run in, is ready: a wall is in force or was turned off by its owner, and the project's executor can be used on the payer agreed to (outside a project: Claude Code can be used). |
 
 **Steps of `setup`.** It runs the checks of `doctor` in the service, whose environment is the one that counts, and asks two questions.
 
@@ -138,11 +138,12 @@ A refused key or permission (401, 403) is `login`; a rate limit, a spend limit o
 
 #### Where a key is kept
 
-A key stays where its owner keeps it. The product requires no store over another, and three of the five need nothing installed.
+A key stays where its owner keeps it. The product requires no store over another, and four of the six need nothing installed.
 
 | Reference | The value is | Needs |
 |---|---|---|
 | `file:<NAME>` | the line `NAME=value` of the project's key file, `.vigivela/secrets/keys.env` | nothing |
+| `machine:<NAME>` | the line `NAME=value` of the machine's key file, `secrets/keys.env` in the service's state directory, for any project | nothing |
 | `env:<NAME>` | the variable `NAME` of the environment the service was started with | nothing |
 | `command:<name>` | what the owner's program `vigivela-key-<name>`, found on the service's `PATH`, prints | that program |
 | `secret-service:<name>` | the entry `service vigivela account <name>` of the desktop's Secret Service, read with `secret-tool` | a Linux desktop session |

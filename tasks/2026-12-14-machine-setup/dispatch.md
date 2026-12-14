@@ -16,3 +16,4 @@ Approved by the user on 2026-12-14, batch 1 to start at once. The design is `des
 - **`dispatch-expert`:** none proposed. Task 3 has a migration, but of one new table that changes no other.
 - **Waits:** tasks 3 to 5 for the judging roles, which add migrations 11 and 12 and are changing `src/engine/wall.ts` now. Task 1 changes `contracts.ts` and `handlers.ts`, which that branch changes too; whoever merges second resolves it.
 - **Cannot be done here:** the drills on a Mac, and one run of `setup` with a real executor. Both are the user's.
+- **Changed after the start:** task 1 also adds two lines to `src/service/server.ts` (the import and the `case` of `doctor.show`), where requests are routed; the table had missed that. Task 2 changes one other line of that file.

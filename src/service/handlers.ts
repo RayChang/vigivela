@@ -52,11 +52,10 @@ import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
-import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
 import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../store/executors.ts';
-import { choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, type ExecutorRegistry } from './executors.ts';
+import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, type Connections, type ExecutorRegistry } from './executors.ts';
 
 export interface ServiceContext {
   db: Database;
@@ -84,7 +83,7 @@ function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): Proje
 
 // The owner's rules: the policy they accepted, the file in the project now,
 // and the basic policy of this version. Reading changes nothing.
-function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView {
+export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView {
   const accepted = latestPolicySet(ctx.db, project.projectId) ?? null;
   const file = readPolicyFile(project.root);
   let upToDate: boolean;
@@ -237,7 +236,7 @@ export function digest(value: unknown): string {
 
 // The registered checks: what the owner accepted, and the file in the project
 // now. Reading the file runs nothing and changes nothing.
-function checksView(db: Database, project: ProjectRow): ChecksView {
+export function checksView(db: Database, project: ProjectRow): ChecksView {
   const accepted = latestCheckSet(db, project.projectId) ?? null;
   const file = readChecksFile(project.root);
   return {
@@ -647,33 +646,12 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
 // --- Executors ------------------------------------------------------------------------
 
 // What stands between the chosen executor and the project's orders, in words.
-function configView(ctx: ServiceContext, project: ProjectRow, connections: Awaited<ReturnType<ExecutorRegistry['connections']>>): ConfigView {
+function configView(ctx: ServiceContext, project: ProjectRow, connections: Connections): ConfigView {
   const choice = choiceView(latestExecutorChoice(ctx.db, project.projectId));
   const notes: string[] = [];
   const fixed = ctx.executors.fixed;
   if (fixed) notes.push(`The service runs with the test executor "${fixed.name}", which works the orders of every project; a chosen executor is not used.`);
-  if (choice?.executor === CLAUDE_CODE) {
-    const host = connections.claudeCode;
-    if (host.status !== 'ready') {
-      notes.push(`Claude Code cannot be used now, so orders wait: ${host.detail ?? host.status}`);
-    } else if (host.billingSource !== choice.billingSource) {
-      notes.push(
-        `Claude Code would now be paid for by ${host.billingSource}; it was chosen with ${choice.billingSource}. Orders wait until that billing source is back, or until you choose the executor again with the new one.`,
-      );
-    }
-    const refused = ctx.engine.wallRefuses('Claude Code', CLAUDE_CODE_HOSTS);
-    if (refused !== null) notes.push(`Orders wait: ${refused}`);
-  }
-  if (choice?.executor === MODEL_API) {
-    const found = connections.modelApi;
-    if (found.status !== 'ready') {
-      notes.push(`The model API cannot be used now, so orders wait: ${found.detail ?? found.status}`);
-    } else if (found.billingSource !== choice.billingSource) {
-      notes.push(
-        `The model API would now be paid for by ${found.billingSource}; it was chosen with ${choice.billingSource}. Orders wait until that is back, or until you choose the executor again with the new one.`,
-      );
-    }
-  }
+  notes.push(...choiceProblems(ctx.engine, choice, connections).map((p) => p.note));
   return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, containment: ctx.health.containment, notes };
 }
 
