@@ -1,0 +1,49 @@
+# OpenAI as a model provider
+
+The next model provider after Claude, agreed with the user on 2026-12-14 ("好"): OpenAI with an API key first. The sign-in with a ChatGPT plan is a slice of its own and waits for the user's answer. What OpenAI allows and the limits of each way are in `tasks/2026-12-14-default-wall-and-agent-login/todo.md`, "What the providers' terms allow".
+
+## Slices
+
+1. **The client** (this slice): one request to the Responses API and what came back, in new files only. Not reachable from the product.
+2. The executor: the conversation loop, the choice of the provider (`vigivela config executor`), who pays, the key stores, `doctor`, the shared contract suite, the text of the spec. Waits for `feature/judging-roles`, which changes `src/executor/model-api.ts`, `adapter.ts` and `brief.ts` and gives the model four more roles.
+3. A live check with a real key. Needs the user's word and their key.
+4. Sign in with ChatGPT. Needs the user's decision that the service may keep and renew a login of its own (the Secrets rule of `AGENTS.md` does not foresee it).
+
+Slice 1 alone gives the user nothing to use. It is built ahead of slice 2 because the files of slice 2 are being changed elsewhere; the rule of thin vertical slices is bent for that reason and no other.
+
+## Checklist for slice 1
+
+- [ ] `test/helpers/openai.ts`: a stand-in for the Responses API on the loopback
+- [ ] `test/unit/openai-responses.test.ts`, seen to fail first
+- [ ] `src/executor/openai-responses.ts`
+- [ ] Mutation checks
+- [ ] `bun run build`, `bun run typecheck`, `bun run test`
+- [ ] `dispatch-verifier` → `VERDICT: PASS`
+- [ ] Results
+
+## Acceptance criteria for slice 1
+
+1. A request carries the key in one header and nowhere else, goes to the address it was given and to no other (a redirect is not followed), and asks the provider to store nothing (`store: false`).
+2. A conversation of two requests works against the stand-in: what the model said, its reasoning included, is sent back unchanged with the result of each tool call.
+3. Nothing of a turn can be acted on unless the provider said that the turn is complete: a stream that stops, a turn cut off at the ceiling, a filtered one and a declined one give no tool call.
+4. The input of a tool call is handed on as the text the model wrote, unread.
+5. What a request used is a count, "nothing" or "not known", and never a guess.
+6. A refused key, a limit of money or rate, a failure of the provider and a fault of the request are told apart by status and code, not by their words. No message holds the key.
+7. Both answer schemas of `src/executor/brief.ts` are put into the provider's strict form, and an answer in that form reads back as the answer the other adapters give.
+
+## Working notes
+
+- **No client library.** The provider's own (`openai` 7.74.0) is 25 MB unpacked, and what is needed is one POST and the reading of an event stream. The library of the first provider took headers and a log level from the environment, which had to be worked around (`kb/wiki/lessons/real-executors.md`). Bun's `fetch` does the request.
+- **Strict schemas.** Every property must be required, and an optional one allows null (developers.openai.com/api/docs/guides/function-calling, "Strict mode"). The schemas of `brief.ts` have optional properties, so they are converted, and the nulls are taken out of the answer.
+- **The conversation is sent whole.** With `store: false` the reasoning items carry their content encrypted and go back with the rest; `phase` of a message is kept (guide "Reasoning"). Text in the phase `commentary` is not the answer.
+- **Tries.** The client asks again, twice at most, when the provider answers that it is busy (429 for rate, 500, 502, 503, 504), and waits as long as `Retry-After` says, up to 30 s. A limit of money is not tried again. A connection that broke after the request was sent is not tried again here: what it used is not known, and the caller records that.
+- **A tool call that failed.** This interface has no mark for it, so the words say it: "Not done: …".
+
+## Open items
+
+1. Not tried against the real service: whether it takes both schemas as converted, and `type: ["object", "null"]` in them.
+2. The default model and the name of the executor are decided in slice 2.
+
+## Results
+
+Starting commit: `fafaff1`.
