@@ -48,4 +48,6 @@ On a Mac, 2026-12-14, `ebdd571`, reported by the user:
 - `bun run test` → exit 0: 427 pass, 15 skip, 0 fail, 442 tests, about 334 s; checkpointer conformance: the same results as MemorySaver. The run listed no names for the skips.
 - `vigivela doctor` in a throwaway state, outside a project: the service `ok`, the wall `ok` (sandbox runtime), Claude Code a `problem` (its login is in the keychain, which no walled process reaches; use the model API with a key), the model API `attention` (no key), "Not ready". No account and no directory in it. Its exit code was not captured.
 
+Merged: the user said so on 2026-12-14, after the check on the Mac. `develop` went from `36c9a3d` to `107144d` by a fast-forward, with the default wall, its fix and this batch. Since `ebdd571`, which both systems tested, only task files changed.
+
 Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped once because the table lacked `src/service/server.ts`; task 2 stopped at three assertions outside its files, which the main session changed. The main session corrected the texts of `doctor` after its review.
