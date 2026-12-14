@@ -138,8 +138,17 @@ export function walledEnvironment(env: NodeJS.ProcessEnv, inherit: readonly stri
 }
 
 export function within(path: string, dir: string): boolean {
-  return path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);
+  const [p, d] = [foldPath(path), foldPath(dir)];
+  return p === d || p.startsWith(d.endsWith(sep) ? d : `${d}${sep}`);
 }
+
+// A path as compared with another: on a Mac, whose file system ignores case
+// and Unicode form, "Secrets" is "secrets"; elsewhere the path is as it is.
+export function foldPath(path: string): string {
+  return process.platform === 'darwin' ? path.normalize('NFC').toLowerCase() : path;
+}
+
+export const samePath = (a: string, b: string): boolean => foldPath(a) === foldPath(b);
 
 // Where a path really is, links resolved; the path itself when that cannot be told.
 export function realPath(path: string): string {

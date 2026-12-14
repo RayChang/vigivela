@@ -148,3 +148,19 @@ test('a secrets directory is neither read nor listed, by its own path or through
   // A directory of the service keeps its own words.
   refusal(() => readProjectFile(root, '.vigivela-state/vigivela.db', hidden), /lies in a directory of the service, which an executor does not read\.$/);
 });
+
+// A file system that ignores case: the directory is the same one whatever case it is named in.
+test.skipIf(process.platform !== 'darwin')('a secrets directory is neither read nor listed when it is named in another case, or kept under another case on disk', async () => {
+  const { root } = await project();
+  const disk = join(root, '.Vigivela/Secrets');
+  mkdirSync(disk, { recursive: true });
+  writeFileSync(join(disk, 'keys.env'), 'TEAM=sk-made-up-key-0123\n');
+  writeFileSync(join(root, '.Vigivela/policy.json'), '{}\n');
+  const hidden = [secretsDirOf(root)];
+  const kept = /lies in a project's secrets directory, which no executor reads\.$/;
+  for (const path of ['.vigivela/secrets/keys.env', '.VIGIVELA/SECRETS/keys.env', '.Vigivela/Secrets/keys.env']) refusal(() => readProjectFile(root, path, hidden), kept);
+  for (const path of ['.vigivela/secrets', '.VIGIVELA/SECRETS', '.Vigivela/Secrets/']) refusal(() => listProjectDir(root, path, hidden), kept);
+  // Listed: the directory is left out whatever its name on disk.
+  assert.deepEqual(listProjectDir(root, '.vigivela', hidden).entries.map((e) => e.name), ['policy.json']);
+  assert.deepEqual(listProjectDir(root, '.VIGIVELA', hidden).entries.map((e) => e.name), ['policy.json']);
+});

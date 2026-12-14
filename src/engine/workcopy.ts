@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digestOf } from '../core/workspace.ts';
+import { samePath } from './wall.ts';
 
 // Version control metadata is not part of the copy and is never imported: a
 // copy of it would act on the project's own repository state, and a change to
@@ -83,7 +84,7 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
       if (rel === '' && NOT_COPIED.has(name)) continue;
       const source = join(from, name);
       // Nor the copy itself, should it lie inside the project: it would be copied without end.
-      if (hidden.includes(source) || source === copy.dir) continue;
+      if (hidden.some((dir) => samePath(dir, source)) || source === copy.dir) continue;
       const target = join(to, name);
       const path = rel === '' ? name : `${rel}/${name}`;
       try {
