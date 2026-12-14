@@ -369,7 +369,7 @@ test('behind the wall with a way out the agent works an order to its end: it fin
 
   // The user's home: the login where the program keeps it, and what is nobody else's business.
   const home = d.sb.env.HOME ?? '';
-  await mkdir(join(home, '.claude'));
+  await mkdir(join(home, '.claude'), { recursive: true });
   await writeFile(join(home, '.claude', '.credentials.json'), '{"made-up":"not a login"}\n');
   await writeFile(join(home, '.claude', 'history.jsonl'), 'what the user asked before\n');
   await writeFile(join(home, 'secret.txt'), 'in the home directory\n');

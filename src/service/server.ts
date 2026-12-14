@@ -249,7 +249,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const executors = new ExecutorRegistry(
     db,
     loadExecutor(log),
-    () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT })),
+    // The Mac wall closes the keychain, where Claude Code keeps its login on a Mac: behind it the login must be a file.
+    () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
     credentialReader(process.env),
     process.env,
   );

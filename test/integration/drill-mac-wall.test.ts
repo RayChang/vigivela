@@ -13,11 +13,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cleanup, makeTempDir, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, script, setup, submit, until, type Drill } from '../helpers/orders.ts';
+import { config, proposalAnswer, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
 import { MAC, macProcessesWith, wallEnv } from '../helpers/wall.ts';
 
 const markers: string[] = [];
@@ -250,4 +251,36 @@ test.skipIf(!MAC)("on a Mac a process's scratch space is its own: what it writes
   assert.notEqual(two.tmpdir, one.tmpdir, 'the next process has a scratch space of its own');
   assert.deepEqual([two['earlier tmp'], two['earlier home']], ['No such file or directory', 'No such file or directory']);
   assert.deepEqual(readdirSync(scratch), []);
+});
+
+// --- The real agent's login ----------------------------------------------------------
+
+test.skipIf(!MAC)('on a Mac an agent whose login is in the keychain is not started behind the wall: the executor and the order say why, and nobody is asked to install anything', async () => {
+  const scenarios = [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [] }];
+  // Chosen while its login was a file; then the login moves into the keychain.
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios }, {}, { wall: 'srt' });
+  await rm(join(d.sb.env.HOME ?? '', '.claude', '.credentials.json'));
+  await d.fake.set({ auth: SUBSCRIPTION, login: 'keychain', scenarios });
+  // The program still says it is logged in: outside the wall it reaches its keychain.
+  const view = await config(d);
+  const connection = view.connections.find((c) => c.executor === 'claude-code');
+  assert.equal(connection?.status, 'login_required');
+  const why = connection?.detail ?? '';
+  assert.match(why, /keeps its login in the macOS keychain, which no process behind the wall can reach/);
+  assert.match(why, /VIGIVELA_WALL=off/);
+  assert.match(why, /model-api/);
+
+  const orderId = await submit(d, 'Write a greeting file');
+  const waited = await until(d, orderId, 'the wait', inState('waiting_for_executor'));
+  assert.equal(waited.waiting?.cause, 'executor_login');
+  assert.equal(waited.nextAction.actor, 'person', 'it waits for the owner, not for a retry');
+  const detail = waited.waiting?.detail ?? '';
+  assert.match(detail, /keychain/);
+  // It names no directory of the machine and no tool to install.
+  for (const message of [why, detail]) {
+    assert.doesNotMatch(message, /\//);
+    assert.doesNotMatch(message, /install|bubblewrap|bwrap|socat/i);
+  }
+  // The agent was never started.
+  assert.doesNotMatch(d.service.log(), /started executor process/);
 });
