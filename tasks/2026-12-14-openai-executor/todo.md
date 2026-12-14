@@ -13,12 +13,12 @@ Slice 1 alone gives the user nothing to use. It is built ahead of slice 2 becaus
 
 ## Checklist for slice 1
 
-- [ ] `test/helpers/openai.ts`: a stand-in for the Responses API on the loopback
-- [ ] `test/unit/openai-responses.test.ts`, seen to fail first
-- [ ] `src/executor/openai-responses.ts`
-- [ ] Mutation checks
+- [x] `test/helpers/openai.ts`: a stand-in for the Responses API on the loopback
+- [x] `test/unit/openai-responses.test.ts`, seen to fail first
+- [x] `src/executor/openai-responses.ts`
+- [x] Mutation checks
 - [ ] `bun run build`, `bun run typecheck`, `bun run test`
-- [ ] `dispatch-verifier` → `VERDICT: PASS`
+- [x] `dispatch-verifier` → `VERDICT: PASS`
 - [ ] Results
 
 ## Acceptance criteria for slice 1
@@ -46,4 +46,13 @@ Slice 1 alone gives the user nothing to use. It is built ahead of slice 2 becaus
 
 ## Results
 
-Starting commit: `efa7570`.
+Starting commit: `efa7570`. Branch `feature/openai-responses-adapter`, on the server only.
+
+- The tests were written first and failed (no module). With it: 19 pass.
+- Mutations: 24, three of which survived the first run: half a count read as a count, a choice without null, and a stream cut inside a character. The last test had not cut anything, because the listener's server joins small pieces; the reader is now given the pieces itself. All are noticed since.
+- `bun run typecheck` → exit 0; `bun run test` on the first commit → exit 0: 442 pass, 22 skip, 0 fail, 464 tests; checkpointer conformance: the same results as MemorySaver.
+- `dispatch-verifier` on the first commit, fresh context → `VERDICT: PASS`, with two low defects and remarks. Corrected with four tests that failed first: the parts of a turn are put in the provider's order; a key that no header can carry is a matter of the key and not a failed connection; a limit of money named by the type of the error alone is not asked about again; of a refusal's text 256 KB are read at most. With them 23 tests and 27 mutations, all noticed.
+
+Not tried: the real service (Open item 1). Nothing in the product calls the module.
+
+For slice 2: `act`, `compare`, the two system texts and `inputOf` of `src/executor/model-api.ts` are needed by both providers and belong in a file they share; `masked` as well, which the new module takes from there today.
