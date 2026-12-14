@@ -10,7 +10,7 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 - [x] Independent verification after each (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
 - [x] The KB page of the single instance says what the lock is now; the lessons are captured (`kb/wiki/decisions/runtime-and-service.md`, `kb/wiki/lessons/phase-1.md`, `real-executors.md`, `mac-wall.md`)
 - [x] `bun run build`, `bun run typecheck`, `bun run test` on Linux
-- [ ] On a Mac: `bun run build`, then `service.test.ts` in a loop (the race shows there, not on Linux). Pending until someone runs it on the Mac; the commands are in Results.
+- [x] On a Mac: `bun run build`, then `service.test.ts` in a loop (the race shows there, not on Linux). Done on 2026-12-14; see Results, "The check on a Mac".
 
 ## Acceptance criteria
 
@@ -63,7 +63,7 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 
 ## Open items
 
-1. **The check on a Mac.** The commands are in Results, "Pending: the check on a Mac". The branch is on the remote under its own name since 2026-12-14, at the user's word. The merge into `develop` comes after that check, and waits for the user's word too.
+1. **The check on a Mac.** Done on 2026-12-14 and passed; see Results, "The check on a Mac". The branch is on the remote under its own name since 2026-12-14, at the user's word. The merge into `develop` comes after that check, and waits for the user's word too.
 
 ## Results
 
@@ -96,9 +96,25 @@ Starting commit: `e62eb76` (`develop`). Linux, x64, Bun 1.3.11. `bun install` �
 - Nothing was left running afterwards: no service and no lock holder.
 - Another session ran tests on the machine when the suite started.
 
-### Pending: the check on a Mac
+### The check on a Mac (2026-12-14, at `1df5028`)
 
-The lock's race shows on a Mac and never showed on this Linux machine, so the fix is proven here by its mechanism (the red test) and not by the race itself. Acceptance criterion 4 waits for a Mac. On the Mac, after `git fetch` and a checkout of `bugfix/flaky-service-bridge-tests`:
+Run on the Mac of the Mac round (macOS 27.2.1, arm64, Bun 1.4.5), in its own worktree of `bugfix/flaky-service-bridge-tests`, made from `origin/bugfix/flaky-service-bridge-tests` after `git fetch`.
+
+- `bun install` → exit 0. `bun run build` → exit 0. `bun run typecheck` → exit 0.
+- `bun test --timeout 30000 test/unit/lock.test.ts` → 7 pass, 0 fail.
+- `for i in $(seq 20); do bun test --timeout 30000 test/integration/service.test.ts || echo FAILED; done` → no `FAILED`; all 20 runs had 5 pass.
+- `bun run test` → exit 0: 381 pass, 13 skip, 0 fail, 394 tests in 56 files, 297 s. Conformance: same results as MemorySaver. No service or `sandbox-exec` process was left afterwards.
+  - The 13 skips are the Linux-only tests that the Mac round lists. The bridge test of T1 is among them.
+- A mutation pair on the Mac. `BEGIN IMMEDIATE` was put back to `BEGIN EXCLUSIVE` in `src/service/lock.ts`, and only that changed. After `bun run build`:
+  - the same 20-run loop → 10 `FAILED`, each one "concurrent clients autostart one service";
+  - `test/unit/lock.test.ts` → 6 pass, 1 fail.
+  - Then `git checkout -- src/service/lock.ts` and `bun run build`; `git status --short` was empty.
+  - So on this Mac the race shows with the old statement about half the time, and not once with the new one.
+
+Acceptance criterion 4 holds. The commands as they were handed over:
+
+
+The lock's race shows on a Mac and never showed on this Linux machine, so the fix is proven here by its mechanism (the red test) and not by the race itself. Acceptance criterion 4 waited for a Mac (done; results above). On the Mac, after `git fetch` and a checkout of `bugfix/flaky-service-bridge-tests`:
 
 - `bun install`, `bun run build`, `bun run typecheck` → each exits 0.
 - `bun test --timeout 30000 test/unit/lock.test.ts` → 7 pass, 0 fail.
