@@ -119,7 +119,12 @@ test.skipIf(MAC)('the bridges a killed service wrote down are ended by the next 
   for (const file of [mine, other, precious]) writeFileSync(file, 'x');
   const left = fakeBridge(mine);
   const foreign = fakeBridge(other);
-  await waitFor('the stand-ins to run', async () => (alive(left) && alive(foreign) ? true : undefined));
+  // The shell's forked child carries the shell's arguments until it calls exec, so wait until only the shell carries them.
+  await waitFor('one process to carry each stand-in\'s socket', async () => {
+    const mineNow = listeners(mine);
+    const otherNow = listeners(other);
+    return alive(left) && alive(foreign) && mineNow.length === 1 && mineNow[0] === left && otherNow.length === 1 && otherNow[0] === foreign ? true : undefined;
+  });
   // The record names the socket of this service, and two things a record must never make it delete or end.
   writeFileSync(join(dir, 'bridges.json'), JSON.stringify({ sockets: [mine, precious, '/etc/hostname', 42] }));
   const lines: string[] = [];
