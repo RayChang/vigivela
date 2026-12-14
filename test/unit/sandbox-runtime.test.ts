@@ -5,7 +5,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { additions, endLeftoverBridges, hardened, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
@@ -364,4 +364,39 @@ test("a run's processes are the sandboxed ones that may read its directory and n
   };
   assert.deepEqual(runProcesses(query, '/s/run', '/s/elsewhere'), [11]);
   assert.deepEqual(runProcesses(query, '/s/other', '/s/elsewhere'), [12]);
+});
+
+test('the additions cover a hidden file with an empty file and a hidden directory with an empty directory, found by where they really lie; with no hidden path they are what they were', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const helper = join(state, 'wall', 'apply-seccomp-x64');
+  const agent = join(state, 'wall', 'srt-proxy-agent.jar');
+  const project = join(base, 'project');
+  const outside = join(base, 'outside');
+  for (const dir of [join(state, 'wall'), join(project, 'test/holdout'), outside]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(project, 'test/holdout/expect.txt'), 'SECRET\n');
+  writeFileSync(join(project, 'holdout.key'), 'KEY\n');
+  writeFileSync(join(outside, 'other.key'), 'KEY\n');
+  symlinkSync('test/holdout', join(project, 'dirlink'));
+  symlinkSync('holdout.key', join(project, 'keylink'));
+  const real = realpathSync(project);
+  const options = { home: join(base, 'home'), hidden: [state], helper, javaAgent: agent };
+  const shown = ['/usr', project, helper, agent];
+  const view = { root: project, source: project, writable: false };
+  // What every process gets, whatever is hidden (what the configuration was before a hidden path of a holdout check was a thing).
+  const fixed = ['--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try', '--tmpfs', '/tmp/claude', '--setenv', 'TMPDIR', '/tmp', '--dir', join(base, 'home'), '--setenv', 'JAVA_TOOL_OPTIONS', `-javaagent:${agent}`];
+  assert.deepEqual(additions(options, shown, view), fixed);
+  assert.deepEqual(additions(options, shown, { ...view, hidden: [] }), fixed, 'an empty list hides nothing');
+  // A hidden directory is covered by an empty one, a hidden file by an empty file (a tmpfs mounts on a directory only).
+  assert.deepEqual(additions(options, shown, { ...view, hidden: [join(project, 'test/holdout')] }), [...fixed, '--tmpfs', join(real, 'test/holdout')]);
+  assert.deepEqual(additions(options, shown, { ...view, hidden: [join(project, 'holdout.key')] }), [...fixed, '--ro-bind', '/dev/null', join(real, 'holdout.key')]);
+  assert.deepEqual(additions(options, shown, { ...view, hidden: [join(project, 'test/holdout'), join(project, 'holdout.key')] }), [...fixed, '--tmpfs', join(real, 'test/holdout'), '--ro-bind', '/dev/null', join(real, 'holdout.key')]);
+  // Found by where it really lies: a hidden path named through a link is the same path, and is covered once.
+  assert.deepEqual(additions(options, shown, { ...view, hidden: [join(project, 'dirlink'), join(project, 'test/holdout'), join(project, 'keylink')] }), [...fixed, '--tmpfs', join(real, 'test/holdout'), '--ro-bind', '/dev/null', join(real, 'holdout.key')]);
+  // A hidden path that is not there, or not inside what the process is shown, adds nothing.
+  assert.deepEqual(additions(options, shown, { ...view, hidden: [join(project, 'later/secret'), join(outside, 'other.key')] }), fixed);
+  // A copy that holds none of the project's hidden paths needs none of them covered.
+  const copy = join(state, 'work', 'att_1', 'tree');
+  mkdirSync(copy, { recursive: true });
+  assert.deepEqual(additions(options, ['/usr', copy, helper, agent], { root: project, source: copy, writable: true, hidden: [join(project, 'test/holdout'), join(project, 'holdout.key')] }), fixed);
 });

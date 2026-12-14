@@ -1,7 +1,8 @@
 // From runs to a verdict, and from a proposal to the criteria of a draft.
-import { afterEach, test } from 'bun:test';
+import { afterAll, afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, CommandCheck, CommandRun, Criterion, RegisteredCheck } from '../../src/core/contracts.ts';
 import { commandVerdict, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
@@ -11,8 +12,12 @@ import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
+// A project with nothing in it: the paths here are compared as written, since no link leads anywhere.
+const EMPTY = mkdtempSync(join(tmpdir(), 'vgv-empty-'));
+afterAll(() => rmSync(EMPTY, { recursive: true, force: true }));
+
 const NOW = '2026-12-12T00:00:00.000Z';
-const registered: RegisteredCheck = { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src'], dependsOn: ['test'] };
+const registered: RegisteredCheck = { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src'], dependsOn: ['test'], hidden: [] };
 const set: CheckSet = { path: '.vigivela/checks.json', digest: `sha256:${'a'.repeat(64)}`, checks: [registered], acceptedBy: 'person:owner', acceptedAt: NOW };
 const check: CommandCheck = commandCheckFrom(registered, set.digest, false);
 const run = (exitCode: number | null, overrides: Partial<CommandRun> = {}): CommandRun => ({
@@ -66,7 +71,7 @@ test('a review never passes a command criterion it has no verdict for', async ()
     { id: 'U', expected: 'unit passes', check },
     { id: 'H', expected: 'reads well', check: { kind: 'human', instructions: 'Read it.' } },
   ];
-  const without = reviewCriteria(root, criteria, NOW);
+  const without = reviewCriteria(root, criteria, NOW, new Map(), null, []);
   assert.deepEqual(
     without.criteria.map((c) => [c.criterionId, c.result]),
     [
@@ -80,11 +85,11 @@ test('a review never passes a command criterion it has no verdict for', async ()
   const label = versionLabel([{ path: 'a.txt', digest: 'sha256:1' }, { path: 'b.txt', digest: 'sha256:2' }]);
   assert.equal(label, 'a.txt@sha256:1, b.txt@sha256:2');
   assert.equal(versionLabel([]), null);
-  const withVerdict = reviewCriteria(root, criteria, NOW, new Map([['U', commandVerdict(check, [run(0)], null, NOW)]]), label);
+  const withVerdict = reviewCriteria(root, criteria, NOW, new Map([['U', commandVerdict(check, [run(0)], null, NOW)]]), label, []);
   const u = withVerdict.criteria.find((c) => c.criterionId === 'U');
   assert.deepEqual([u?.result, u?.testedVersion, u?.reviewer], ['pass', label, 'reviewer:vigivela']);
   assert.deepEqual(withVerdict.unverifiable, []);
-  const failing = reviewCriteria(root, criteria, NOW, new Map([['U', commandVerdict(check, [run(1)], null, NOW)]]), label);
+  const failing = reviewCriteria(root, criteria, NOW, new Map([['U', commandVerdict(check, [run(1)], null, NOW)]]), label, []);
   assert.equal(failing.criteria.find((c) => c.criterionId === 'U')?.result, 'fail');
 });
 
@@ -100,6 +105,7 @@ test('the baseline runs no command, and a deliverable a command applies to count
       ],
     },
     NOW,
+    [],
   );
   assert.deepEqual(baseline.criteria, []);
   assert.deepEqual(baseline.alreadyPassing, []);
@@ -112,18 +118,18 @@ test('a proposal can only name a registered check; the definition comes from the
     { id: 'U', expected: 'the executor says: unit passes', check: { kind: 'command', name: 'unit' } },
     { id: 'X', expected: 'made up', check: { kind: 'command', name: 'made-up' } },
   ];
-  const resolved = resolveCriteria(proposed, set, []);
+  const resolved = resolveCriteria(proposed, set, [], undefined, EMPTY);
   assert.deepEqual(resolved.criteria, [
     { id: 'A', expected: 'a.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'a.txt' } },
     {
       id: 'U',
       expected: 'the executor says: unit passes',
-      check: { kind: 'command', name: 'unit', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src'], dependsOn: ['test'], registration: set.digest, standing: false },
+      check: { kind: 'command', name: 'unit', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src'], dependsOn: ['test'], hidden: [], registration: set.digest, standing: false },
     },
   ]);
   assert.deepEqual(resolved.problems, ['criterion X names the check "made-up", which is not registered for this project (registered: unit)']);
   // With nothing accepted, no command criterion resolves.
-  const none = resolveCriteria(proposed, undefined, []);
+  const none = resolveCriteria(proposed, undefined, [], undefined, EMPTY);
   assert.deepEqual(
     none.criteria.map((c) => c.id),
     ['A'],
@@ -144,13 +150,13 @@ test('a frozen command stays usable only while the accepted checks carry the sam
     { id: 'U', expected: 'unit passes', check },
     { id: 'A', expected: 'a.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'a.txt' } },
   ];
-  assert.deepEqual(draftProblems({ criteria, deliverables: [] }, set), []);
-  assert.deepEqual(draftProblems({ criteria, deliverables: [] }, undefined), ['U (unit) is no longer registered with the command shown']);
+  assert.deepEqual(draftProblems({ criteria, deliverables: [] }, set, undefined, EMPTY), []);
+  assert.deepEqual(draftProblems({ criteria, deliverables: [] }, undefined, undefined, EMPTY), ['U (unit) is no longer registered with the command shown']);
   // A standing check that applies to the deliverables must be among the criteria.
   const fileOnly = criteria.filter((c) => c.id === 'A');
-  assert.deepEqual(draftProblems({ criteria: fileOnly, deliverables: [{ path: 'docs/a.md', description: '' }] }, set), []);
-  assert.deepEqual(draftProblems({ criteria: fileOnly, deliverables: [{ path: 'src/a.ts', description: '' }] }, set), [
+  assert.deepEqual(draftProblems({ criteria: fileOnly, deliverables: [{ path: 'docs/a.md', description: '' }] }, set, undefined, EMPTY), []);
+  assert.deepEqual(draftProblems({ criteria: fileOnly, deliverables: [{ path: 'src/a.ts', description: '' }] }, set, undefined, EMPTY), [
     'the check unit now applies to its deliverables and is not among its criteria',
   ]);
-  assert.deepEqual(draftProblems({ criteria, deliverables: [{ path: 'src/a.ts', description: '' }] }, set), []);
+  assert.deepEqual(draftProblems({ criteria, deliverables: [{ path: 'src/a.ts', description: '' }] }, set, undefined, EMPTY), []);
 });

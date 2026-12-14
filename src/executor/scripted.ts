@@ -22,11 +22,14 @@
 //   { "respond": "question", "question", "expectedDecision", "evidence"?, "category"?, "usage"? }
 //   { "respond": "stop", "condition", "evidence"?, "usage"? }
 //                             -- a stop condition of the agreement is met: `stopConditionMet`
-//   { "respond": "proposal", "proposal": WorkOrderProposal, "usage"? }
+//   { "respond": "proposal", "proposal": WorkOrderProposal, "usage"?, "read"?, "list"? }  -- read, list and spawn as in "artifacts"
 //   { "respond": "change", "proposal": WorkOrderProposal, "reason", "usage"? }
 //                             -- during execution: a `result` proposing a new agreement
 //   { "respond": "artifacts", "files": [{ "path", "content" }], "summary"?, "usage"?, "usageCallbacks"?,
 //     "afterAbort"?: true,          -- act only once the service aborts the call (an obsolete worker)
+//     "read"?: [path, ...], "list"?: [path, ...],
+//                                   -- first read and list these through the executor's own tools; what the
+//                                    tools answered (or the refusal) is added to the summary
 //     "spawn"?: [argv...],          -- first run this process through the service and wait for it;
 //                                    when stopped, return at once, or with "spawnWaits": true keep
 //                                    waiting until the process exits
@@ -146,6 +149,28 @@ function applyEdit(workDir: string, edit: Record<string, unknown>): void {
     writeFileSync(file, String(edit.content ?? ''));
     if (edit.executable === true) chmodSync(file, 0o755);
   }
+}
+
+// What the executor's own read and list tools answered for the paths a step
+// names, in words: a test reads it from the summary.
+async function lookAt(step: Step, tools: ExecutorTools): Promise<string[]> {
+  const seen: string[] = [];
+  for (const path of Array.isArray(step.read) ? step.read : []) {
+    try {
+      seen.push(`read ${String(path)}: ${(await tools.read(String(path))).trim()}`);
+    } catch (error) {
+      seen.push(`could not read ${String(path)}: ${(error as Error).message}`);
+    }
+  }
+  for (const path of Array.isArray(step.list) ? step.list : []) {
+    try {
+      const listing = await tools.list(String(path));
+      seen.push(`listed ${String(path)}: ${listing.entries.map((e) => e.name).join(',')}`);
+    } catch (error) {
+      seen.push(`could not list ${String(path)}: ${(error as Error).message}`);
+    }
+  }
+  return seen;
 }
 
 export class ScriptedExecutor implements ExecutorAdapter {
@@ -268,6 +293,16 @@ export class ScriptedExecutor implements ExecutorAdapter {
         }
       }
     }
+    if (Array.isArray(step.list)) {
+      for (const path of step.list) {
+        try {
+          const listing = await (tools.list?.(String(path)) ?? Promise.reject(new Error('this role has no list tool')));
+          seen.push(`listed ${String(path)}: ${listing.entries.map((e) => e.name).join(',')}`);
+        } catch (error) {
+          seen.push(`could not list ${String(path)}: ${(error as Error).message}`);
+        }
+      }
+    }
     const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
     switch (step.respond) {
       case 'raw':
@@ -282,7 +317,13 @@ export class ScriptedExecutor implements ExecutorAdapter {
       case 'error':
         return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
       case 'agree':
-        return { kind: 'agree', procedures: list(step.procedures), needsPerson: list(step.needsPerson), usage };
+        // What the tools answered is added to each procedure, which is frozen with the revision.
+        return {
+          kind: 'agree',
+          procedures: list(step.procedures).map((p) => (isRecord(p) && seen.length > 0 ? { ...p, procedure: `${String(p.procedure)} | ${seen.join(' | ')}` } : p)),
+          needsPerson: list(step.needsPerson),
+          usage,
+        };
       case 'object':
         return { kind: 'object', objections: list(step.objections), usage };
       case 'verdicts':
@@ -355,8 +396,14 @@ export class ScriptedExecutor implements ExecutorAdapter {
         };
       case 'stop':
         return { kind: 'stopConditionMet', condition: String(step.condition), evidence: Array.isArray(step.evidence) ? step.evidence.map(String) : [], usage };
-      case 'proposal':
-        return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: null, usage };
+      case 'proposal': {
+        const seen = await lookAt(step, tools);
+        if (Array.isArray(step.spawn)) {
+          const exit = await (await tools.spawn(step.spawn.map(String))).exited;
+          if (exit.code !== 0) return { kind: 'error', message: `The executor process ended with ${exit.code ?? exit.signal}.`, retryable: false, usage };
+        }
+        return { kind: 'result', proposal: step.proposal as never, artifacts: [], summary: seen.length > 0 ? seen.join(' | ') : null, usage };
+      }
       case 'change':
         // An executor may have worked in its copy before it found the agreement too narrow.
         if (Array.isArray(step.edits) && request.workDir !== null) for (const edit of step.edits) if (isRecord(edit)) applyEdit(request.workDir, edit);
@@ -364,6 +411,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
       case 'artifacts': {
         if (step.afterAbort === true) await waitForAbort(signal);
         let also = '';
+        const seen = await lookAt(step, tools);
+        if (seen.length > 0) also = ` ${seen.join(' | ')}`;
         if (Array.isArray(step.spawn)) {
           // Like an adapter that returns as soon as it is stopped, without waiting
           // for its process: ending the process is the service's job.
@@ -372,9 +421,9 @@ export class ScriptedExecutor implements ExecutorAdapter {
           if (Array.isArray(step.spawnAlso)) {
             try {
               await tools.spawn(step.spawnAlso.map(String));
-              also = ' A second process was started beside the first.';
+              also += ' A second process was started beside the first.';
             } catch (error) {
-              also = ` A second process beside the first was refused: ${error instanceof Error ? error.message : String(error)}`;
+              also += ` A second process beside the first was refused: ${error instanceof Error ? error.message : String(error)}`;
             }
           }
           const exit = step.spawnWaits === true ? await child.exited : await Promise.race([child.exited, waitForAbort(signal).then(() => null)]);

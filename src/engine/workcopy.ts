@@ -113,7 +113,8 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
       }
     }
   };
-  walk(root, copy.tree, '');
+  // A hidden path that leads at the project's root itself (a link to ".") keeps all of it.
+  if (!hidden.includes(root)) walk(root, copy.tree, '');
   writeFileSync(join(copy.dir, MANIFEST), JSON.stringify(manifest), { mode: 0o600 });
   return manifest;
 }

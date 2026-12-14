@@ -34,7 +34,7 @@ export interface ViewListing {
 const isRoot = (path: string): boolean => path === '' || path === '.' || path === './';
 
 // Where the path really is, after the checks that it may be seen.
-function locate(root: string, path: string, hidden: readonly string[]): string {
+function locate(root: string, path: string, hidden: readonly string[], holdout: readonly string[]): string {
   const realRoot = realpathSync(root);
   if (isRoot(path)) return realRoot;
   const rel = normalizeRelativePath(path.endsWith('/') ? path.slice(0, -1) : path);
@@ -54,13 +54,16 @@ function locate(root: string, path: string, hidden: readonly string[]): string {
   if (kept !== undefined) {
     throw new ViewRefusal(isSecretsDir(kept) ? `${rel} lies in a project's secrets directory, which no executor reads.` : `${rel} lies in a directory of the service, which an executor does not read.`);
   }
+  // What a holdout check keeps from this reader, by where it really lies.
+  if (holdout.some((h) => within(real, realPath(h)))) throw new ViewRefusal(`${rel} is kept from you: a check keeps it hidden.`);
   return real;
 }
 
 // The text of one file of the project.
-export function readProjectFile(root: string, path: string, hidden: readonly string[] = []): string {
+// `holdout` lists the absolute paths a check keeps hidden from this reader.
+export function readProjectFile(root: string, path: string, hidden: readonly string[] = [], holdout: readonly string[] = []): string {
   if (isRoot(path)) throw new ViewRefusal('The project root is a directory: list it instead.');
-  const real = locate(root, path, hidden);
+  const real = locate(root, path, hidden, holdout);
   // Only a plain file is opened: opening a pipe would wait for a writer that
   // never comes, and the service with it. Opened without waiting all the
   // same, for an entry that is swapped between the look and the opening.
@@ -100,8 +103,8 @@ export function readProjectFile(root: string, path: string, hidden: readonly str
 }
 
 // What one directory of the project holds, by name.
-export function listProjectDir(root: string, path: string, hidden: readonly string[] = []): ViewListing {
-  const real = locate(root, path, hidden);
+export function listProjectDir(root: string, path: string, hidden: readonly string[] = [], holdout: readonly string[] = []): ViewListing {
+  const real = locate(root, path, hidden, holdout);
   const top = real === realpathSync(root);
   let names: string[];
   try {
@@ -111,7 +114,8 @@ export function listProjectDir(root: string, path: string, hidden: readonly stri
     if (error instanceof ViewRefusal) throw error;
     throw new ViewRefusal(`${path} cannot be read by the service.`);
   }
-  const hiddenReal = hidden.map(realPath);
+  // Left out by where an entry really lies, and a hidden path that is a link by its own name too.
+  const hiddenReal = [...hidden.map(realPath), ...holdout.map(realPath), ...holdout];
   const entries: ViewEntry[] = [];
   for (const name of names) {
     if (top && NOT_COPIED.has(name)) continue;

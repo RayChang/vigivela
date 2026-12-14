@@ -16,6 +16,7 @@ import { reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
 import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
+import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { transition } from '../engine/transitions.ts';
@@ -103,6 +104,7 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
       root,
       revision.workOrder.deliverables.map((d) => d.path),
     ),
+    root,
   );
   // A work order may write what a check rests on when it lists it, because the
   // person approving was told. Told means: it stood in the request they saw.
@@ -110,9 +112,16 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   const unseen = restedOn(revision.workOrder, accepted).filter((item) => !shown.includes(item));
   if (unseen.length > 0) problems.push(`its deliverables now include what a check rests on, which the request for approval did not say: ${unseen.join('; ')}`);
   if (problems.length > 0) {
+    // A draft that delivers into a hidden path is not one the checks changed under: it was never allowed, so it is told apart.
+    const hiddenOnes = hiddenDeliverableProblems(revision.workOrder.deliverables, hiddenPathsOf(accepted), root);
+    const others = problems.filter((p) => !hiddenOnes.includes(p));
+    const parts = [
+      ...(others.length > 0 ? [`the accepted checks changed after it was written: ${others.join('; ')}. See "vigivela checks". Accept the checks the draft was written with again, or have a new draft written`] : []),
+      ...(hiddenOnes.length > 0 ? [`its deliverables reach a path a check keeps hidden: ${hiddenOnes.join('; ')}. Have a new draft written that does not deliver there`] : []),
+    ];
     throw new VigivelaError(
       'checks_changed',
-      `Revision ${number} cannot be approved: the accepted checks changed after it was written: ${problems.join('; ')}. See "vigivela checks". Accept the checks the draft was written with again, or have a new draft written: cancel the order and submit it again, or return a proposed change.`,
+      `Revision ${number} cannot be approved: ${parts.join('. Also, ')}: cancel the order and submit it again, or return a proposed change.`,
       { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, problems },
     );
   }
@@ -134,7 +143,7 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   // Take the baseline again: the project may have changed while the revision
   // waited, and this is the last moment before work starts. It is saved with
   // the draft, which the approval then freezes.
-  saveDraft(ctx.db, row.orderId, number, { ...revision.workOrder, baseline: takeBaseline(root, revision.workOrder, now) }, now);
+  saveDraft(ctx.db, row.orderId, number, { ...revision.workOrder, baseline: takeBaseline(root, revision.workOrder, now, hiddenPathsOf(latestCheckSet(ctx.db, row.projectId))) }, now);
   approveRevision(ctx.db, row.orderId, number, now);
   return grant;
 }

@@ -231,6 +231,9 @@ export interface CommandCheck {
   // Project paths the check reads to reach its verdict (tests, configuration).
   // An executor may write there only when the order lists the path as a deliverable.
   dependsOn: string[];
+  // Project paths only the check and the judges may see: kept from the worker
+  // and the resolver, and protected from writes. Empty when the check hides nothing.
+  hidden: string[];
   // The digest of the accepted checks file the definition was copied from.
   registration: string;
   // True when the service attached the check because of the order's
@@ -251,6 +254,8 @@ export interface RegisteredCheck {
   unstable: boolean;
   appliesTo: string[];
   dependsOn: string[];
+  // Project paths only the check and the judges may see (a file, or a directory with everything under it).
+  hidden: string[];
 }
 
 // The registered checks in force: the content of the checks file as the owner

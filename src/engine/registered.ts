@@ -5,6 +5,7 @@
 // and where it is frozen with the revision.
 import type { CheckSet, ChecksFile, CommandCheck, Criterion, Deliverable, RegisteredCheck } from '../core/contracts.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
+import { hiddenDeliverableProblems, hiddenPathsOf, hiddenToolProblems, hiddenWriteRefusal } from './holdout.ts';
 import { WORKER_MARK } from './negotiation.ts';
 import type { ProposedCriterion } from '../executor/adapter.ts';
 import { covers } from '../project/checks-file.ts';
@@ -26,6 +27,7 @@ export function commandCheckFrom(check: RegisteredCheck, registration: string, s
     unstable: check.unstable,
     appliesTo: [...check.appliesTo],
     dependsOn: [...check.dependsOn],
+    hidden: [...check.hidden],
     registration,
     standing,
   };
@@ -74,6 +76,8 @@ export function resolveCriteria(
   set: CheckSet | undefined,
   deliverables: readonly Deliverable[],
   reach: readonly string[] = written(deliverables),
+  // The project's: a tool criterion is held against where its file really lies.
+  root: string,
 ): ResolvedCriteria {
   const criteria: Criterion[] = [];
   const problems: string[] = [];
@@ -114,6 +118,7 @@ export function resolveCriteria(
   if (set) {
     for (const check of standing) criteria.push({ id: `${STANDING_PREFIX}${check.name}`, expected: check.expected, check: commandCheckFrom(check, set.digest, true) });
   }
+  problems.push(...hiddenToolProblems(criteria, hiddenPathsOf(set), root));
   return { criteria, problems, notes };
 }
 
@@ -138,6 +143,8 @@ export function draftProblems(
   agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] },
   set: CheckSet | undefined,
   reach: readonly string[] = written(agreement.deliverables),
+  // The project's: deliverables and tool criteria are held against where their files really lie.
+  root: string,
 ): string[] {
   const stale = agreement.criteria.flatMap((c) => {
     const check = c.check;
@@ -150,13 +157,15 @@ export function draftProblems(
       current.unstable === check.unstable &&
       same(current.appliesTo, check.appliesTo) &&
       same(current.dependsOn, check.dependsOn) &&
+      same(current.hidden, check.hidden) &&
       (!check.standing || current.expected === c.expected);
     return asShown ? [] : [`${c.id} (${check.name}) is registered with other settings than shown`];
   });
   const missing = standingChecks(set, agreement.deliverables, reach)
     .filter((standing) => !agreement.criteria.some((c) => c.check.kind === 'command' && c.check.name === standing.name))
     .map((standing) => `the check ${standing.name} now applies to its deliverables and is not among its criteria`);
-  return [...stale, ...missing];
+  // A hidden path is no order's deliverable, whatever the draft says.
+  return [...stale, ...missing, ...hiddenDeliverableProblems(agreement.deliverables, hiddenPathsOf(set), root), ...hiddenToolProblems(agreement.criteria, hiddenPathsOf(set), root)];
 }
 
 // --- Files a check rests on -------------------------------------------------------
@@ -209,6 +218,10 @@ export function protectedReason(path: string, set: CheckSet | undefined, criteri
 
 // Why an executor may not write `paths` (one file: the path it asked for and
 // the path the write lands on) under an agreement, or null when it may.
+// `root` is the project's: a hidden path is refused by where the file really
+// lies, links followed on both sides (holdout.ts, hiddenPlaces), so a link to
+// a hidden file, a path through a directory link above one, and the place a
+// hidden link leads to are all refused.
 //
 // Nothing in the secrets directory is written, whatever the work order lists.
 // A protected file can be written only when the approved work order lists it,
@@ -220,9 +233,13 @@ export function writeRefusal(
   paths: readonly string[],
   set: CheckSet | undefined,
   agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] },
+  root: string,
 ): string | null {
   for (const path of paths) {
     if (coversFolded(SECRETS_DIR, path)) return secretsRefusal(path);
+    // A hidden path is never opened by listing it as a deliverable.
+    const hiddenReason = hiddenWriteRefusal(path, hiddenPathsOf(set), root);
+    if (hiddenReason) return hiddenReason;
     const reason = protectedReason(path, set, agreement.criteria);
     if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path))) {
       return `${path} is protected: ${reason}. An executor may write it only when the approved work order lists it as a deliverable.`;

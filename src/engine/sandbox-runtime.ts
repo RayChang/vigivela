@@ -32,7 +32,7 @@ import applySeccompX64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/ap
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { findProgram, isExecutableFile, keptFrom, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
@@ -175,7 +175,7 @@ export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 
     const hidden = realPath(dir);
     if (shown.some((s) => within(hidden, s)) && !masks.includes(hidden)) masks.push(hidden);
   }
-  for (const mask of masks) extra.push('--tmpfs', mask);
+  for (const mask of masks) extra.push(...(statSync(mask).isFile() ? ['--ro-bind', '/dev/null', mask] : ['--tmpfs', mask]));
   for (const file of [options.helper, options.javaAgent]) if (masks.some((mask) => within(file, mask))) extra.push('--ro-bind', file, file);
   if (masks.some((mask) => within(source, mask))) extra.push(view.writable ? '--bind' : '--ro-bind', source, source);
   return extra;

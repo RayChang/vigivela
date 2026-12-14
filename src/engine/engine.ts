@@ -134,6 +134,7 @@ import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile } from './projectview.ts';
 import { realPath, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
+import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
 import { summarizeUsage } from './usage.ts';
@@ -470,15 +471,31 @@ export class Engine {
     return [...new Set(projectRoots(this.db).flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
   }
 
-  // What no executor is given, wherever it lies: not in a work copy, and not read or listed for a model.
-  private kept(): readonly string[] {
-    return [...this.serviceDirs, ...this.secretsDirs()];
+  // What a reader is kept from: `dirs` are what no executor is given,
+  // wherever they lie (the service's directories and every secrets directory:
+  // not in a work copy, and not read or listed for a model); `holdout` are the
+  // hidden paths of the project's holdout checks, which every role that reads
+  // is kept from at every root it reads (the worker, the resolver and the
+  // evaluator); only a check's own command is not.
+  private kept(projectId: ProjectId, ...roots: string[]): { dirs: readonly string[]; holdout: readonly string[] } {
+    return { dirs: [...this.serviceDirs, ...this.secretsDirs()], holdout: this.holdoutAt(projectId, roots) };
+  }
+
+  // The places the hidden paths of the project's accepted checks cover, at
+  // each of `roots` (the project, or a work copy of it), each by the name it
+  // is given and by where it really lies: a hidden path as written and the
+  // place a link in it leads to (hiddenPlaces). Decided anew at every call, so
+  // a link made since is followed.
+  private holdoutAt(projectId: ProjectId, roots: readonly string[]): string[] {
+    const places = hiddenPlaces(this.requireProject(projectId).root, hiddenPathsOf(latestCheckSet(this.db, projectId))).flatMap((h) => h.places);
+    return [...new Set(roots.flatMap((root) => [root, realPath(root)]).flatMap((root) => places.map((place) => join(root, place))))];
   }
 
   // What a process is shown as the project. The wall knows the service's
-  // directories itself; the view adds the secrets directories.
-  private view(root: string, source: string, writable: boolean): WallView {
-    return { root, source, writable, hidden: this.secretsDirs() };
+  // directories itself; the view adds the secrets directories and, for a
+  // process of the worker, the hidden paths of holdout checks.
+  private view(root: string, source: string, writable: boolean, holdout: readonly string[] = []): WallView {
+    return { root, source, writable, hidden: [...this.secretsDirs(), ...holdout] };
   }
 
   private async spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): Promise<ExecutorChild> {
@@ -697,6 +714,7 @@ export class Engine {
       objections: this.objectionsOf(row),
       overriddenStopConditions: [],
     };
+    const intakeKept = this.kept(row.projectId, project.root);
     const tools: ExecutorTools = {
       publish: async () => {
         throw new VigivelaError('not_authorized', 'Intake cannot write files: writing needs a claimed execution step.');
@@ -704,9 +722,9 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
-      spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false), argv, options),
-      read: async (path) => readProjectFile(project.root, path, this.kept()),
-      list: async (path) => listProjectDir(project.root, path, this.kept()),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false, this.holdoutAt(row.projectId, [project.root])), argv, options),
+      read: async (path) => readProjectFile(project.root, path, intakeKept.dirs, intakeKept.holdout),
+      list: async (path) => listProjectDir(project.root, path, intakeKept.dirs, intakeKept.holdout),
     };
     const attempt = await this.invoke(row.orderId, attemptId, request, tools);
     this.applyIntake(attempt);
@@ -742,7 +760,7 @@ export class Engine {
   // The draft with its baseline: the tool criteria run on the project as it
   // is now, before any work under this revision.
   private withBaseline(row: OrderRow, workOrder: WorkOrder, now: string): WorkOrder {
-    return { ...workOrder, baseline: takeBaseline(this.requireProject(row.projectId).root, workOrder, now) };
+    return { ...workOrder, baseline: takeBaseline(this.requireProject(row.projectId).root, workOrder, now, hiddenPathsOf(latestCheckSet(this.db, row.projectId))) };
   }
 
   // Dispatch needs a goal, deliverables, checkable criteria, a budget and
@@ -785,7 +803,7 @@ export class Engine {
             break;
           }
           const accepted = latestCheckSet(this.db, row.projectId);
-          const resolved = resolveCriteria(response.proposal.criteria, accepted, response.proposal.deliverables, this.reach(row.projectId, response.proposal.deliverables));
+          const resolved = resolveCriteria(response.proposal.criteria, accepted, response.proposal.deliverables, this.reach(row.projectId, response.proposal.deliverables), this.requireProject(row.projectId).root);
           const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
@@ -994,6 +1012,7 @@ export class Engine {
     const project = this.requireProject(row.projectId);
     const { documents } = this.contextFor(row.projectId);
     const base = this.baseRequest(row, project.root, documents);
+    const negotiationKept = this.kept(row.projectId, project.root);
     const round = this.answeredNegotiations(row).length + 1;
     const call = await this.callRole({
       row,
@@ -1017,8 +1036,8 @@ export class Engine {
         reportUsage: (entry) => {
           recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
         },
-        read: async (path) => readProjectFile(project.root, path, this.kept()),
-        list: async (path) => listProjectDir(project.root, path, this.kept()),
+        read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
+        list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
       }),
       invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools as RoleTools, signal),
       parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
@@ -1036,7 +1055,7 @@ export class Engine {
       .map((a) => a.response)
       .filter((r): r is Extract<ExecutorResponse, { kind: 'result' }> => r?.kind === 'result' && r.proposal !== null)
       .at(-1)?.proposal;
-    return proposal ? resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables)).notes : [];
+    return proposal ? resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables), this.requireProject(row.projectId).root).notes : [];
   }
 
   // Act on what the evaluator answered, once. Only an order that is still a
@@ -1170,7 +1189,9 @@ export class Engine {
   private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, documents: ContextDocument[]): Promise<AttemptRow> {
     const { row, claim, attempt, grant, limits } = claimed;
     const revision = getRevision(this.db, row.orderId, row.revision);
-    const priorReview: Review | null = listReviews(this.db, row.orderId, row.revision).at(-1) ?? null;
+    // The worker's copy of the review: no output of a hidden check.
+    const lastReview = listReviews(this.db, row.orderId, row.revision).at(-1);
+    const priorReview: Review | null = lastReview && revision ? workerReview(lastReview, revision.workOrder.criteria) : (lastReview ?? null);
     // Why the person sent the work back: a returned candidate or a returned change proposal.
     const returned = listEvents(this.db, row.orderId)
       .filter((e) => e.revision === row.revision && RETURN_KINDS.includes(e.kind))
@@ -1183,7 +1204,7 @@ export class Engine {
     if (this.executorFor(row.projectId)?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        createWorkCopy(root, copy, this.kept());
+        createWorkCopy(root, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [root])]);
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         this.dropWorkCopy(copy);
@@ -1193,6 +1214,7 @@ export class Engine {
       this.log(`order ${row.orderId}: attempt ${attempt.number} works in a copy of the project`);
     }
     const directory = workDir ?? root;
+    const workKept = this.kept(row.projectId, root, directory);
     const request: ExecutorRequest = {
       ...this.baseRequest(row, root, documents),
       workDir,
@@ -1218,9 +1240,9 @@ export class Engine {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
-      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null), argv, options),
-      read: async (path) => readProjectFile(directory, path, this.kept()),
-      list: async (path) => listProjectDir(directory, path, this.kept()),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null, this.holdoutAt(row.projectId, [root])), argv, options),
+      read: async (path) => readProjectFile(directory, path, workKept.dirs, workKept.holdout),
+      list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
   }
@@ -1525,7 +1547,7 @@ export class Engine {
     if (this.secretsDirs().some((dir) => within(at, realPath(dir)))) return { ok: false, reason: 'protected', detail: secretsRefusal(rel) };
     const agreement = getRevision(this.db, order.orderId, order.revision)?.workOrder;
     const deliverables = agreement?.deliverables ?? [];
-    const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables });
+    const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables }, root);
     if (refusal) return { ok: false, reason: 'protected', detail: refusal };
     if (!withinDeliverables(landing, this.reach(order.projectId, deliverables))) {
       const list = deliverables.map((d) => d.path).join(', ') || 'none';
@@ -1853,7 +1875,7 @@ export class Engine {
   // differs from the one in force (none: the proposal restates the agreement).
   private readProposal(row: OrderRow, contextVersions: ContextVersion[], proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
-    const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables));
+    const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables), this.requireProject(row.projectId).root);
     // A judgment criterion that did not change keeps its procedure and its mark.
     const proposed = this.workOrderFrom(row, proposal, current ? carryOver(current.criteria, resolved.criteria) : resolved.criteria, contextVersions, row.revision + 1);
     const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
@@ -2073,7 +2095,7 @@ export class Engine {
     const file = readChecksFile(this.requireProject(row.projectId).root);
     return {
       restsOn: restedOn(draft, accepted),
-      problems: draftProblems(draft, accepted, this.reach(row.projectId, draft.deliverables)),
+      problems: draftProblems(draft, accepted, this.reach(row.projectId, draft.deliverables), this.requireProject(row.projectId).root),
       checksFileDiffers: accepted ? !(file.status === 'ok' && file.digest === accepted.digest) : file.status !== 'missing',
     };
   }
@@ -2213,7 +2235,7 @@ export class Engine {
       }
     }
     // The checks read the files themselves; nothing the executor said is used.
-    const checks = reviewCriteria(root, revision.workOrder.criteria, now, verdicts, versionLabel(artifacts));
+    const checks = reviewCriteria(root, revision.workOrder.criteria, now, verdicts, versionLabel(artifacts), hiddenPathsOf(latestCheckSet(this.db, row.projectId)));
     for (const ref of submitted) {
       const tested = artifacts.find((a) => a.path === ref.path);
       if (tested?.digest !== ref.digest) {
@@ -2311,7 +2333,7 @@ export class Engine {
       } else if (failed.length > 0) {
         // A change that was left out may be why a criterion fails: the executor is told.
         const leftOut = attempt.import?.leftOut ?? [];
-        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(c)})`).join('; ')}${leftOutNote(leftOut)}`;
+        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(workerCriterion(c, revision.workOrder.criteria.find((x) => x.id === c.criterionId)))})`).join('; ')}${leftOutNote(leftOut)}`;
         const limits = remainingLimits(this.db, row.orderId, grant);
         // With rules in force the work loop has caps of its own: so many
         // reviews of one order, and two in a row that fail the same criteria.
@@ -2556,7 +2578,7 @@ export class Engine {
           workOrder: { ...workOrder, authorization: grant },
           criteria: asked,
           artifacts,
-          evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)),
+          evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
           mayRun,
           context: documents,
         }),
@@ -2621,12 +2643,13 @@ export class Engine {
   // The tools of one judge call: the project to read, and `run`.
   private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean): JudgeTools {
     let started = 0;
+    const judgeKept = this.kept(row.projectId, projectRoot);
     return {
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
       },
-      read: async (path) => readProjectFile(projectRoot, path, this.kept()),
-      list: async (path) => listProjectDir(projectRoot, path, this.kept()),
+      read: async (path) => readProjectFile(projectRoot, path, judgeKept.dirs, judgeKept.holdout),
+      list: async (path) => listProjectDir(projectRoot, path, judgeKept.dirs, judgeKept.holdout),
       run: async (argv, options): Promise<RoleRun> => {
         if (!mayRun) throw new Error(RUN_NOT_ALLOWED);
         if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
@@ -2637,7 +2660,7 @@ export class Engine {
         // As a check's command: behind the wall, the project read-only, the environment of a check.
         let walled;
         try {
-          walled = await this.wall.wrap(argv, this.view(root, root, false), checkEnvironment(process.env));
+          walled = await this.wall.wrap(argv, this.view(root, root, false, this.holdoutAt(row.projectId, [root])), checkEnvironment(process.env));
         } catch (error) {
           throw new Error(`The command could not be started: ${(error as Error).message}`);
         }
@@ -2830,6 +2853,7 @@ export class Engine {
     const project = this.requireProject(row.projectId);
     const { documents } = this.contextFor(row.projectId);
     const base = this.baseRequest(row, project.root, documents);
+    const resolverKept = this.kept(row.projectId, project.root);
     const limits = remainingLimits(this.db, row.orderId, grant);
     const gate = this.gate(row.projectId, 'unblock');
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
@@ -2850,7 +2874,7 @@ export class Engine {
         workOrder: { ...revision.workOrder, authorization: grant },
         block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
         question: null,
-        reviews: listReviews(this.db, row.orderId),
+        reviews: listReviews(this.db, row.orderId).map((r) => workerReview(r, getRevision(this.db, row.orderId, r.revision)?.workOrder.criteria ?? [])),
         answers: base.answers,
         context: base.context,
         checks: base.checks,
@@ -2860,8 +2884,8 @@ export class Engine {
         reportUsage: (entry) => {
           recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
         },
-        read: async (path) => readProjectFile(project.root, path, this.kept()),
-        list: async (path) => listProjectDir(project.root, path, this.kept()),
+        read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout),
+        list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
       }),
       invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
       parse: (raw) => parseResolveResponse(raw, false),
@@ -3459,14 +3483,22 @@ export class Engine {
     return project;
   }
 
+  // A document under a hidden path of a holdout check is left out: no role that reads is given it.
   private contextFor(projectId: ProjectId): { documents: ContextDocument[]; versions: ContextVersion[] } {
     const project = this.requireProject(projectId);
+    const hidden = hiddenPathsOf(latestCheckSet(this.db, projectId));
     const sources = getSources(this.db, projectId);
     const documents: ContextDocument[] = [];
     for (const source of [...sources.contextSources, ...sources.skills]) {
-      let inspection = inspectFile(project.root, source.path);
-      if (inspection.status === 'skipped' && source.kind === 'skill') inspection = inspectFile(project.root, `${source.path}/SKILL.md`);
+      let file = source.path;
+      let inspection = inspectFile(project.root, file);
+      if (inspection.status === 'skipped' && source.kind === 'skill') {
+        file = `${source.path}/SKILL.md`;
+        inspection = inspectFile(project.root, file);
+      }
       if (inspection.status !== 'ok') continue;
+      // By where the file really lies: a link to a hidden file, or a path through a link to a hidden directory, is hidden.
+      if (hiddenAt(project.root, file, hidden) !== null) continue;
       documents.push({ kind: source.kind, path: source.path, digest: inspection.digest, content: inspection.content });
     }
     return { documents, versions: documents.map((d) => ({ path: d.path, digest: d.digest })) };
