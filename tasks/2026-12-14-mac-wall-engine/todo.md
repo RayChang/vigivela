@@ -53,7 +53,7 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 - The user's name stays readable (`id -un`, `whoami`, `logname`) through Open Directory, as on Linux through `/etc/passwd`. `dscl`, `scutil --get ComputerName`, `sysctl hw.model`, `sysctl kern.uuid` and `who` give nothing with this wall's additions.
 
 - Bun writes its transpiler cache into the home directory it is given (`~/Library/Caches/bun/@t@/…` on a Mac) when it runs a source file. Behind this wall that home is the process's own scratch home, so a drill that lists the home sees `Library` the process made itself, not anything of the user's.
-- S1 (the scout's run of the drills, 2026-12-14): 27 failures from Linux-only test mechanics (`/proc`, the bubblewrap engine, Linux messages, `Read-only file system`), 2 from the Mac's answer for the state directory (listing refused instead of two names), 3 others (listing order, the Bun cache above, a drill that relied on the default wall). One protection failed: on the case-insensitive file system an executor wrote into `TEST/` what a check rests on in `test/` (drill-standing-check:219), which is open item "names in another case" (task T4).
+- S1 (the scout's run of the drills, 2026-12-14): 27 failures from Linux-only test mechanics (`/proc`, the bubblewrap engine, Linux messages, `Read-only file system`), 2 from the Mac's answer for the state directory (listing refused instead of two names), 3 others (listing order, the Bun cache above, a drill that relied on the default wall). drill-standing-check:219 looked like a protection that failed, and is not: the write to `TEST/unit.sh` was refused (the assertion before it passed, and `test/unit.sh` kept its content); the drill's last check, `existsSync(join(project, 'TEST'))`, answers true on a case-insensitive file system because `test/` exists. Corrected on 2026-12-14 after reading the drill; it goes to T4 as a darwin branch that compares the names `readdirSync` gives.
 
 ### Decisions
 
@@ -69,12 +69,19 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 10. **Tests on a Mac.** The harness sets `VIGIVELA_WALL=srt` on darwin (a drill that asks for another wall still gets it); the bubblewrap engine's drills are skipped on darwin by `engineMissing` with this file as the reason; Linux-only mechanics get darwin branches from `test/helpers/wall.ts` (`SETSID`, `COUNT_PROCESSES`, `macProcesses`); the terminal tests use the BSD `script`. Reason: no silent skips, Linux assertions unchanged.
 11. **Delegation.** The remaining work is split per `dispatch.md` (re-planned at the user's request).
 
+12. **The real agent's login on a Mac: an honest stop now, the rest the user's.** Behind the Mac wall, a Claude Code that says it is logged in while it has no login file is reported as `login_required` with a message that says its login is in the keychain, which no walled process reaches, and names what the owner can do (the model API with a key, or `VIGIVELA_WALL=off`). The agent is not started, the order waits for a person (`executor_login`), and no message names a directory or a tool to install. Before this, the agent was started and the order was blocked with `executor_error: Claude Code ended with success: Not logged in · Please run /login`, which tells a logged-in owner to log in. Reason: the brief asks for an honest stop and not to decide for the user; the options for going further are open item 1.
+13. **"The existing stand-in drills must pass behind the Mac wall"** is read as: the drills that run the stand-in behind a wall. They pass (drill-claude-code's walled drill, drill-key-file's, and on a Mac every drill that keeps the default wall). Forcing every drill of drill-claude-code behind the wall gave 3 pass and 8 fail, all from the drills' design and not from the Mac: some assert that there is no wall (`off`), and the others read the stand-in's record of its calls, which it writes into its own directory, read-only behind any wall (on Linux too). Falsified by: a drill of drill-claude-code that fails behind the Mac wall for a reason the Linux wall would not give.
+
 ### Shared code changed (for the Linux machine to check)
 
 - `src/engine/wall.ts`, `detectWall`'s bubblewrap branch: a darwin-only early return before `findProgram('bwrap')`. Linux: unchanged path.
 - `src/engine/sandbox-runtime.ts`, `sandboxRuntimeWall`: a darwin branch before the platform check; the message for other systems now says "built for Linux and macOS". `programAt` takes only the options it reads (type change, same behaviour). Linux: same path, same messages.
 - `test/helpers/harness.ts`: `VIGIVELA_WALL=srt` added to the sandbox env on darwin only; a BSD `script` branch on darwin only.
 - `test/helpers/wall.ts`: `bridgePrefix` returns `[]` on darwin; new Mac helpers. Linux: same values.
+
+- `src/executor/claude-code.ts`, `probeClaudeCode`: a third parameter `{ loginAsFile }`, false by default. `src/service/server.ts` passes `loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt'`. Linux: always false, same path.
+- `test/helpers/claude.ts`: on darwin a made-up `.claude/.credentials.json` in the drill's home unless the script says `login: 'keychain'`. `test/helpers/fake-claude.ts`: a `login: 'keychain'` mode (only behind the runtime's wall) and a `library` field in what it saw (empty on Linux unless a home holds `Library`). `test/integration/drill-claude-code.test.ts`: `mkdir(..., { recursive: true })` for the login's directory.
+- `test/integration/drill-key-file.test.ts`: two listing comparisons sorted on both systems, same expected values.
 
 ## Open items
 
@@ -104,6 +111,40 @@ Each waits for the user's decision; the round passes only when each is decided.
   - The sandbox runtime wall answers `unavailable` on darwin (the `srt` half of `drill-walls`, `drill-sandbox-runtime`, `drill-claude-code`, `drill-key-file`).
   - `/proc` (`drill-walls` "when the service is killed …", `unit/sandbox-runtime` bridges) and Linux-only messages ("Read-only file system", "Install bubblewrap").
   - The keychain store: `unit/credentials` and `drill-model-api` expect "the macOS Keychain is not on this machine", and on a Mac `/usr/bin/security` is on their PATH. **These two tests ran the system's `security` program against the user's keychains**, asking for an entry of service `vigivela` with account `team` and `test-key` (neither exists). Nothing was read, listed or changed; the tests are changed so that it cannot happen again (acceptance criterion 8).
+
+### Batch 1 (T1, T2) — dispatch-verifier: VERDICT: PASS
+
+- T1 (`ca4962a`): the BSD `script` refuses the socket pair Bun gives as standard input ("tcgetattr/ioctl: Operation not supported on socket"); the darwin branch feeds it through a real pipe that stays open until the CLI ends. `bun test test/integration/init.test.ts test/integration/drill-command-check.test.ts -t terminal` → 2 pass, 0 skip.
+- T2 (`5414276`): a stand-in `security` (`test/helpers/fake-security.ts`) first on the PATH on darwin; `bun test test/unit/credentials.test.ts` → 7 pass; `bun test test/integration/drill-model-api.test.ts` → 11 pass; `grep -rn /usr/bin/security test` → only the Mac drills' own keychain.
+
+### New drills (`00387a3`, `test/integration/drill-mac-wall.test.ts`), each seen red first
+
+Each was run against a build with its protection removed (`src/engine/sandbox-runtime.ts` changed, `bun run build`, the drill run, the file restored with `git checkout`), then against the restored build: 5 pass.
+
+| Drill | Protection removed | Result with it removed |
+|---|---|---|
+| the keychain | `com.apple.SecurityServer` and `com.apple.securityd.xpc` taken out of `MAC_CLOSED_SERVICES` | fail: the walled process read the item |
+| leftovers, normal end | the reaper's final sweep **and** its lifeline watcher (either alone is enough: `release` closes the lifeline right after the end) | fail: the leftover outlived its run |
+| leftovers, time limit | the reaper's `trap sweep TERM INT HUP` | fail |
+| leftovers, service killed | the lifeline watcher | fail |
+| scratch space | `release` keeps the scratch directory | fail: the scratch area was not empty |
+| scratch space | `TMPDIR` left at the runtime's shared `/tmp/claude` | fail |
+
+The keychain drill makes its keychain with `CFFIXED_USER_HOME` and `HOME` set to a directory of its own (the keychain program's search list is then that home's, empty), reads its item outside the wall as a control, deletes the keychain in `finally`, and compares the user's search list (`security list-keychains -d user`, captured the same way before and after) byte for byte.
+
+### Batch 2 (T3a, T3c) — dispatch-verifier: VERDICT: PASS
+
+- T3a (`6b2d357`): drill-walls, drill-sandbox-runtime, unit/sandbox-runtime, unit/wall → 27 pass, 9 skip (bubblewrap engine, bridges, socat, a stand-in bwrap; each with its reason), 0 fail.
+- T3c (`7541e03`): drill-claude-code, drill-key-file, live-script → 22 pass, 3 skip (bubblewrap), 0 fail.
+- Found afterwards by the main session, missed by the worker and the verifier: T3c's wrapper wrote what the home's Library held into the stand-in's directory, read-only behind the wall, so its record was always empty and the check proved nothing. Fixed in `0407f37` (the stand-in lists Library in what it delivers).
+
+### The real agent's login (`167c640`), seen red first
+
+The drill (`drill-mac-wall`, "an agent whose login is in the keychain is not started behind the wall") was run against the build before the change: it failed at its first assertion (the executor was `ready`). A throwaway run of the old build showed the order blocked with `executor_error: Claude Code ended with success: Not logged in · Please run /login` after the agent was started. With the change: drill-mac-wall 6 pass; every drill that uses the stand-in (drill-key-file, contract-executors, drill-billing-recovery, drill-claude-code, drill-mac-wall) → 39 pass, 3 skip, 0 fail; unit/claude-code passes.
+
+### Incident: a trial with a keychain before the drill existed
+
+During the trials, a keychain was made in the session's scratch directory with `security create-keychain`, with `CFFIXED_USER_HOME` set, to see whether that changes the user's search list. The check that followed was wrong. It compared `printf %s "$saved"` with the program's output through a pipe; the two differ by the last newline, so it always said "changed". It then ran a "restore" (`security list-keychains -d user -s ...` through `eval`), which may or may not have changed the list. Afterwards the user's search list held the login keychain only, which is the system's default. No preference file of the keychain program exists, and the domain `com.apple.security` is not found, so the list is very likely as it was. The user is asked to confirm it in Keychain Access. The trial keychain file was left in the scratch directory and has been removed (it was never in the user's search list). Lesson and tripwire: compare captured output with captured output, through the same means, byte for byte (the keychain drill does), and never write to the search list to repair it.
 
 ## Brief
 
