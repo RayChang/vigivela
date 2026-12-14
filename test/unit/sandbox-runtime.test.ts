@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, sandboxRuntimeWall, shellQuote, shellWords } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, macCommandParts, sandboxRuntimeWall, shellQuote, shellWords } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
@@ -145,6 +145,9 @@ test('a wall built from the sources confines a process and hands it its argument
   mkdirSync(project);
   writeFileSync(join(base, 'outside.txt'), 'host only\n');
   writeFileSync(join(project, 'show.sh'), 'for a in "$@"; do printf "[%s]" "$a"; done; echo; cat ../outside.txt 2>&1; echo "java=$JAVA_TOOL_OPTIONS"\n');
+  // The runtime reads the service's own option from process.env when it builds its command.
+  const javaBefore = process.env.JAVA_TOOL_OPTIONS;
+  process.env.JAVA_TOOL_OPTIONS = '-Dservice=1';
   const lines: string[] = [];
   const wall = await detectWall({ mode: 'srt', read: bridgePrefix().join(':') || undefined, hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
   try {
@@ -173,6 +176,8 @@ test('a wall built from the sources confines a process and hands it its argument
     await assert.rejects(wall.wrap([join(state, 'wall', `apply-seccomp-${process.arch}`)], { root: project, source: project, writable: false }, {}), /it lies outside what the wall shows/);
     await assert.rejects(wall.wrap([], { root: project, source: project, writable: false }, {}), /A process needs a command/);
   } finally {
+    if (javaBefore === undefined) delete process.env.JAVA_TOOL_OPTIONS;
+    else process.env.JAVA_TOOL_OPTIONS = javaBefore;
     if (MAC) {
       // darwin: the Mac engine starts no bridge (decision 8), so closing the wall has none to end.
       await wall.close();
@@ -237,4 +242,31 @@ test('the additions cover the secrets directory a view names, where it lies insi
   assert.deepEqual(covered(['/usr', base], project), [state, secretsDirOf(project), secretsDirOf(other)]);
   // Without the view's word for it nothing of the project is covered.
   assert.equal(additions(options, ['/usr', project], { root: project, source: project, writable: false }).includes(secretsDirOf(project)), false);
+});
+
+// --- The runtime's command on a Mac, taken apart ---------------------------------------
+
+const COMMAND = 'echo reaper';
+const GOOD = `env A=1 B='two words' /usr/bin/sandbox-exec -p '(version 1)' /bin/sh -c '${COMMAND}'`;
+const form = (inner: string): string[] => ['/bin/sh', '-c', inner];
+
+test('the runtime\'s command on a Mac is taken apart into its variables and its profile', () => {
+  assert.deepEqual(macCommandParts(form(GOOD), COMMAND), { assignments: { A: '1', B: 'two words' }, profile: '(version 1)' });
+});
+
+test('a command of the runtime in any other form is refused', () => {
+  const bad: Record<string, string[]> = {
+    'wrong length': ['/bin/sh', '-c', GOOD, 'extra'],
+    'another shell': ['/bin/bash', '-c', GOOD],
+    'not -c': ['/bin/sh', '-x', GOOD],
+    'no env': form(GOOD.replace(/^env /, 'echo ')),
+    'no -p': form(GOOD.replace(' -p ', ' -q ')),
+    'another program': form(GOOD.replace('/usr/bin/sandbox-exec', '/usr/bin/other-exec')),
+    'another command word': form(GOOD.replace(COMMAND, 'echo other')),
+    'trailing words': form(`${GOOD} extra`),
+    'a word that is no assignment': form(GOOD.replace('A=1', 'A')),
+  };
+  for (const [what, argv] of Object.entries(bad)) {
+    assert.throws(() => macCommandParts(argv, COMMAND), (error) => error instanceof WallRefusal && /in a form this wall does not know/.test(error.message), what);
+  }
 });
