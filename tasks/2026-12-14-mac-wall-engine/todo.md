@@ -104,6 +104,7 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 - `test/integration/drill-sandbox-runtime.test.ts`, `drill-walls.test.ts`, `drill-key-file.test.ts`, `drill-claude-code.test.ts`, `unit/sandbox-runtime.test.ts`, `unit/wall.test.ts` (T3a, T3c, T5b):
   - On Mac they take darwin branches, or skips with a reason.
   - The Linux strings and assertions stay on the side that is not darwin, as the final verifier checked line by line.
+- `test/unit/sandbox-runtime.test.ts`, the wall test (added by the Linux check, which found it unlisted): it sets `JAVA_TOOL_OPTIONS=-Dservice=1` for the service on Linux too and restores it afterwards, and it closes the `none` wall at its end. The Linux assertion is unchanged and now proves more (Results, "Linux check").
 
 ## Open items
 
@@ -152,7 +153,7 @@ Each waits for the user's decision; the round passes only when each is decided.
      - (c) Leave it and accept a flaky test.
    - Recommendation: (a). It is not part of the Mac wall, and the brief keeps shared code identical on Linux.
 
-5. **A stand-in bridge can be counted twice (pre-existing, Linux test code).** *Waits for the user's decision.* Found by the Linux check (Results, "Linux check"). In `test/unit/sandbox-runtime.test.ts`, the test "the bridges a killed service wrote down are ended by the next one, and nothing else is touched" calls `endLeftoverBridges` as soon as the stand-in's shell exists. For a moment the shell's child carries the same arguments, so two processes can be ended where the test expects one. It failed once in four full runs on Linux, on develop. The code under test is right to end both.
+5. **A stand-in bridge can be counted twice (pre-existing, Linux test code).** *Decided by the user (2026-12-14): option (a), in the bugfix branch of item 4, after this round. Follow-up: `test/unit/sandbox-runtime.test.ts`, the test named below and its `fakeBridge` stand-in.* Found by the Linux check (Results, "Linux check"). In `test/unit/sandbox-runtime.test.ts`, the test "the bridges a killed service wrote down are ended by the next one, and nothing else is touched" calls `endLeftoverBridges` as soon as the stand-in's shell exists. For a moment the shell's child carries the same arguments, so two processes can be ended where the test expects one. It failed once in four full runs on Linux, on develop. The code under test is right to end both.
    - Options:
      - (a) Fix it in the bugfix branch of item 4: before calling `endLeftoverBridges`, the test waits until exactly one process carries each socket's argument (the file's own `listeners` helper counts them).
      - (b) Fix it in this round. It is test code only, but this round changes nothing a Linux test does.
@@ -416,8 +417,16 @@ The user looked at their keychains in Keychain Access on 2026-12-14 and found th
   - `probeClaudeCode` is given `loginAsFile: false` on Linux.
   - `dlopen` (`bun:ffi`) is called only inside `querySandboxes`, which only the Mac wall reaches. Importing the module loads no library.
   - `engineMissing` is false on Linux for both engines, so it skips no Linux drill.
+- Independent reading of the test diff (`dispatch-verifier`, fresh context, read-only). A passing suite does not show that an assertion still checks as much as before, so the changed lines were read. This round removed 75 lines from existing tests; 24 come back unchanged, and the verifier read the other 51 against what replaced them on the Linux path. Its brief counted any difference, and its verdict was `VERDICT: FAIL`:
+  - `bun run typecheck` → pass. `bun test --timeout 30000 test/unit/wall.test.ts test/unit/sandbox-runtime.test.ts test/unit/credentials.test.ts test/unit/secrets.test.ts` → 36 pass, 2 skip, 0 fail.
+  - 48 of the 51 are the same on Linux. Every darwin condition is false, `SETSID` is `setsid`, `COUNT_PROCESSES` is the old line, the "bwrap is not installed" patterns are the old ones character for character, and each `skipIf` condition is false with the title and body unchanged.
+  - Different on Linux, all in test code:
+    - `drill-key-file.test.ts:298` and `:301`: the two listings are compared sorted, so their order is no longer asserted (listed under "Shared code changed").
+    - `drill-claude-code.test.ts:372`: `mkdir` with `recursive: true`, so the test no longer fails if the directory is there already (listed).
+    - `unit/sandbox-runtime.test.ts:150` (not listed until this check): the test sets `JAVA_TOOL_OPTIONS=-Dservice=1` for the service on Linux too, and restores it. The Linux assertion is unchanged, and it now shows that the service's own option is not passed on, which the test did not exercise before. `await none.close()` was added at the end of the same test.
+  - The main session's judgment, not the verifier's: accepted. None of the four changes what the product does on Linux. The order of a directory listing is the file system's, not the product's. The last one makes a Linux test stricter, and it passes. Changing any of them back is the user's to ask for.
 - Nothing was left running afterwards: no service of either tree, and no stand-in.
-- Result: criterion 9 holds on Linux in these runs. Every test that passes on develop passes on the branch, and the only skips are the Mac-only tests.
+- Result: every test that passes on develop passes on the branch, and the only skips are the Mac-only tests. Criterion 9 holds on Linux with the four exceptions named above, which are in what tests check and not in what the product does.
 
 ## Brief
 
