@@ -18,7 +18,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The wall appended `(deny file-read* file-write* ...)` for the runtime's shared scratch directory, trusting that the last rule wins. In a `sandbox-exec` profile a rule that names an operation beats a rule for a wildcard that covers it, whatever their order. The runtime allows `file-write-create` there by name, so a process could still create files in the shared directory, and could `stat` any directory through the runtime's `(allow file-read-metadata (vnode-type DIRECTORY))`.
 - **Signal.** A trial deny with `(with errno 2)` changed `cat` but not `touch` or `stat`; reading the runtime's profile showed the named operations.
-- **Tripwire.** Every deny in `macAdditions` names `file-read-data`, `file-read-metadata`, `file-write-create`, `file-write-unlink` and `file-write-data` besides the wildcards. The scratch drill in `test/integration/drill-mac-wall.test.ts` asserts that a write to `/tmp/claude` is refused.
+- **Tripwire.** Every deny in `macAdditions` names `file-read-data`, `file-read-metadata`, `file-write-create`, `file-write-unlink` and `file-write-data` besides the wildcards. The drill "shared scratch directory" in `test/integration/drill-mac-wall.test.ts` shows `/private/tmp` and asserts that creating a file in `/private/tmp/claude` is refused. It fails when the deny keeps only the wildcards.
 
 ## A trial against one profile was kept as a rule for another
 
@@ -67,6 +67,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** A trial compared the search list it had saved with `$(...)` against the program's output through a pipe. They differ by the last newline, so the check always said "changed", and a "restore" that writes to the user's search list ran.
 - **Signal.** The search list afterwards was the system's default, with no preference file. That is very likely as it was, but it is not certain, and the user was asked to confirm.
 - **Tripwire.** Compare captured output with captured output, captured the same way and compared byte for byte, as the keychain drill does; never write to the user's search list to repair it. The drill gives the keychain program a home of its own (`CFFIXED_USER_HOME`), whose search list is empty.
+
+## The sandbox judges a path after resolving links
+
+- **Failure mode.** The wall showed its lifeline and scratch space under the state directory as the service was given it. A state directory reached through a link, such as `/var/folders`, which is `/private/var/folders`, was shown under the link. The sandbox judges the resolved path, so the reaper could not open its lifeline, swept at once, and the trial run failed. The service then reported the wall unavailable. The drills never saw it, because the test harness resolves its temporary directories.
+- **Signal.** A loop of autostarts in a temporary directory that was not resolved, run while diagnosing another failure, logged "a trial run … failed: it exited with null".
+- **Tripwire.** `macWall` resolves its helper directory before using it. The unit test "reached through a link" in `test/unit/sandbox-runtime.test.ts` starts the wall with a state directory behind a link. A failed trial names the signal that ended it.
+
+## A failure in shared code was first taken for the wall's
+
+- **Failure mode.** The full suite failed once, in "concurrent clients autostart one service", and the Mac wall was the first suspect. The cause was the service lock, which this round did not touch: three services starting at once can all lose it.
+- **Signal.** The same loop with the wall off: all three services lost the lock 5 times out of 6.
+- **Tripwire.** Before blaming a change for a failure, run the failing case without it (here `VIGIVELA_WALL=off`), and check `git diff origin/develop -- <file>` for the code that fails.
 
 ## See Also
 - [[decisions/sandbox-runtime-wall]]

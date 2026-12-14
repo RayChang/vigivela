@@ -7,13 +7,13 @@ Started 2026-12-14 on a Mac, on branch `feature/mac-wall-engine` from `origin/de
 - [x] Baseline on this Mac: `bun install`, `bun run build`, `bun run typecheck`, `bun run test`, counts and every failure recorded (Results, "Baseline")
 - [x] Reading: design 5.1 and U7 to U10; the real-executors task file (criteria 12 to 20, invariants, S16, S18 to S28, S57 to S66, the two Mac follow-ups); the KB pages; the wall code and drills
 - [x] Trials with `sandbox-exec` on this Mac: what the runtime's profile leaves open, the system list (Working notes, "What the trials found")
-- [ ] The test suite on a Mac without the wall: tests that assume Linux get a darwin branch or an explicit platform skip; no test reaches the user's keychain
-- [ ] The Mac wall in `src/engine/sandbox-runtime.ts`, behind `process.platform === 'darwin'`: the runtime's command taken apart and checked, the profile with this wall's additions, the environment, a scratch directory per process, the reaper and its lifeline, the hidden directories
-- [ ] The wall drills and the drills that use a wall pass with `srt` on the Mac
-- [ ] New drills, each seen red first: the keychain, leftovers in three cases, scratch space, names in another case, the real agent's login
-- [ ] Mutation pairs: each protection removed once, the named drill fails
-- [ ] `bun run build`, `bun run typecheck`, `bun run test` on this Mac
-- [ ] What should change in `docs/` (written here, not done), KB capture, Results
+- [x] The test suite on a Mac without the wall: tests that assume Linux get a darwin branch or an explicit platform skip; no test reaches the user's keychain
+- [x] The Mac wall in `src/engine/sandbox-runtime.ts`, behind `process.platform === 'darwin'`: the runtime's command taken apart and checked, the profile with this wall's additions, the environment, a scratch directory per process, the reaper and its lifeline, the hidden directories
+- [x] The wall drills and the drills that use a wall pass with `srt` on the Mac
+- [x] New drills, each seen red first: the keychain, leftovers in three cases, scratch space, names in another case, the real agent's login
+- [x] Mutation pairs: each protection removed once, the named drill fails
+- [x] `bun run build`, `bun run typecheck`, `bun run test` on this Mac
+- [x] What should change in `docs/` (written here, not done), KB capture, Results
 - [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
 
 ## Acceptance criteria
@@ -102,6 +102,13 @@ Each waits for the user's decision; the round passes only when each is decided.
    - (c) Have the service find the leftovers itself (by a mark in each process's environment or arguments). A process can drop such a mark, so this narrows the gap but does not close it.
 3. **What a process can still learn about the machine.** The user's name (`id -un`; on Linux `/etc/passwd` gives the same); the kind, version and architecture of the system (`uname -s -r -m`, `sw_vers`); the local time zone; the names in `/` (listing `/` cannot be refused without breaking every program); that the directories leading to what is shown exist; the time and its own process ID. Closed: the host and computer names, network interfaces, addresses and routes, the serial number and hardware identity, the model, the process table, the user list, the home directories, and whether any other file or directory exists. Recommended: record this list as what a walled process may know, and accept it.
 
+4. **Concurrent autostarts can leave no service (pre-existing, shared code).** `src/service/lock.ts` takes the lock with `BEGIN EXCLUSIVE` and `busy_timeout = 0`. When three services start at once, each can see the others' shared lock and give up, so no service runs and every client fails after 10 s with `service_unavailable`. On this Mac this happened 5 of 6 times with the wall off. `service.test.ts` "concurrent clients autostart one service" fails when it happens.
+   - Options:
+     - (a) A separate bugfix branch: retry the lock for a short time, or have a client that finds no service after the losers exited start one again. The test then passes deterministically.
+     - (b) Fix it in this round. It touches shared code that Linux runs, so Linux behavior changes.
+     - (c) Leave it and accept a flaky test.
+   - Recommendation: (a). It is not part of the Mac wall, and the brief keeps shared code identical on Linux.
+
 ## Results
 
 ### Baseline (2026-12-14, before any change)
@@ -184,6 +191,57 @@ Each mutation was applied once (its pattern matched once), built, run, then rest
 | 15 | `foldPath` the identity on darwin | unit/workcopy | fail | pass |
 
 The six mutations of "New drills" above (keychain services, the trap, the watcher, scratch kept, shared TMPDIR, final sweep with the watcher) complete the list.
+
+### T5b: four protections no test caught (`4c42db8`)
+
+Each new test was seen to fail with its protection removed, and to pass restored (`m2.sh` in the scratchpad: mutate once, build, run, restore, rebuild, run).
+
+| Protection removed | Test | With the mutation | Restored |
+|---|---|---|---|
+| the write deny outside what is shown | drill-mac-wall "write outside" | fail ("Operation not permitted" where "No such file or directory" was expected) | pass |
+| named operations in the shared scratch deny | drill-mac-wall "shared scratch directory" (run with `/private/tmp` shown) | fail (the file was created) | pass |
+| `macCommandParts` checks | unit/sandbox-runtime "any other form" (nine malformed commands) | fail | pass |
+| `JAVA_TOOL_OPTIONS` rebuilt | unit/sandbox-runtime "confines a process" (now sets the variable in `process.env`, where the runtime reads it) | fail | pass |
+
+The shared scratch drill must name `/private/tmp/claude/...`. A process cannot read the link `/tmp`, so `/tmp/claude/x` answers "No such file" with or without the protection. `/private/tmp/claude` already existed on the host. The drill writes one name of its own there and removes only that name.
+
+### The full suite on this Mac
+
+- First run (`bun run build`, `bun run typecheck`, `bun run test`): build → exit 0. typecheck → exit 0. test → exit 1: 367 pass, 13 skip, 1 fail.
+  - The failure was `service.test.ts` "concurrent clients autostart one service". Alone it failed 2 of 3 times.
+  - Diagnosis: all three services lost the lock (`service.log` holds three "already holds" lines), so no service started and the clients waited 10 s.
+  - It happens with `VIGIVELA_WALL=off` as well: in a loop of six runs of three concurrent `init` with autostart, all three services lost the lock 5 of 6 times with the wall off and 2 of 6 with `srt`.
+  - `src/service/lock.ts` is unchanged on this branch (`git diff --stat origin/develop -- src/service/lock.ts src/cli` is empty). Its `BEGIN EXCLUSIVE` with `busy_timeout = 0` lets every contender lose.
+  - Not caused by this round: open item 4.
+- The same diagnosis found a bug of the Mac wall, fixed in `fdf1563`, seen red first:
+  - A state directory reached through a link (`/var/folders` is `/private/var/folders`) made the trial run fail, and the service reported the wall unavailable.
+  - The sandbox judges the resolved path, so the reaper could not open its lifeline and swept at once.
+  - The red test is unit/sandbox-runtime "reached through a link": `mode: 'unavailable'`, "it exited with null".
+  - A failed trial now names the signal that ended it.
+- After the first run, one service of the suite was still running, from `drill-policy` (its state directory said so). Its wall was unavailable after a failed trial.
+  - I ended it (it was started by my own run). `drill-policy` alone, twice, left nothing (9 pass each).
+  - The cause is not established. The link bug is one way to reach that state.
+  - A trial ruled out another: `kill -KILL -1` in one sandbox does not reach a second sandbox, whether its profile is the same or different.
+- Second run, after `fdf1563`:
+  - `bun run typecheck` → exit 0.
+  - `bun run test` → exit 0: 369 pass, 13 skip, 0 fail, 382 tests in 55 files, 273 s. Then `checkpointer conformance: same results as MemorySaver`.
+  - No service or `sandbox-exec` process was left afterwards.
+- With the wall off (acceptance 5). This was a one-off run: the harness's default on darwin was changed from `srt` to `off`, not committed, and restored with `git checkout -- test/helpers/harness.ts` afterwards. A drill that names its wall keeps it.
+  - Command: `bun test --timeout 30000 test/` → exit 1: 347 pass, 13 skip, 22 fail, 395 s. No service was left afterwards.
+  - Every failure is a drill that needs a wall in force, or the lock race:
+    - `drill-ladder` 10: retries by the service, which only a wall allows; with the wall off every gate is a person's.
+    - `drill-policy` 8: the rules start an order only behind a wall.
+    - `drill-walls` 1: it asserts "wall: in force (sandbox runtime)".
+    - `drill-model-api` 2: they assert that the comparison ran behind a wall.
+    - `service.test.ts` 1: the lock race of open item 4.
+  - Everything else passes with the wall off.
+
+- The 13 skips on a Mac, each with its reason (none is silent; each runs on Linux):
+  - `drill-walls` 188, 289, 418, 442 and the `bwrap` case of 360; `drill-key-file` the `bwrap` case of 348, and 606; `drill-claude-code` 337. These are the bubblewrap engine, which a Mac does not have (`engineMissing('bwrap')`).
+  - `drill-sandbox-runtime` 230 and `unit/sandbox-runtime` 114: the bridges, which exist only on Linux.
+  - `drill-sandbox-runtime` 266: what the Linux runtime needs (`bwrap`, `socat`, `rg`).
+  - `unit/wall` 244: a wall that gives no hosts, which is the bubblewrap wall.
+  - `unit/secrets` 280: exact-case names on a file system that respects case.
 
 ### The real agent's login (`22ce6f4`), seen red first
 
