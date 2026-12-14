@@ -100,6 +100,20 @@ The steps, each by the user or by a session on the Mac that never opens the logi
 
 Open until step 5 is seen: who renews the file. Behind the wall the agent cannot (it reaches the model's host only, and the file is read-only). If step 5 needs the extra call, the service would have to start the provider's own program for it, outside the order's wall and with the keychain closed, which is a design question of its own.
 
+#### What the first day showed
+
+Reported by the user on 2026-12-14, Claude Code 2.1.346, Vigivela `4a8dc71`:
+
+- **Step 1 works, and is not a step to give an owner as it is.** With the keychain's services closed, macOS showed a dialog of its own: the keychain "login" was not found, with "Cancel" and "Reset To Defaults". The instructions did not warn of it, and the reset was pressed at the first attempt, which ended with "Couldn't save your login". At the second attempt the dialog went away by itself, at the third it was cancelled. After them the login was there as a file (mode 0600); which of the two saved it is not certain.
+- **The keychain was not harmed.** Afterwards the directory held `login.keychain-db` at a size no new keychain has and no renamed file, the default keychain and the search list were the login keychain, as before, and Claude Code started without asking for a login. In Apple's source (`StorageManager::makeLoginAuthUI` and `resetKeychain`, Security) the reset clears the search list, renames the login keychain (`login_renamed_N`) and makes a new one. The rename needs only the file system, which step 1 had left open, so the reset could have gone half way. Why it did not is not known.
+- **Step 2 works.** Outside the wall `claude auth status` with the directory says logged in, `claude.ai`, with an end date about four weeks away.
+- **Step 3 failed, for a reason of the wall's own.** The agent ended at its start: `ENOENT: no such file or directory, mkdir '/tmp/claude-501'`. On a Mac Claude Code keeps temporary files in `/tmp` unless `CLAUDE_CODE_TMPDIR` names another place ("Default: `/tmp` on macOS, `os.tmpdir()` on Linux and Windows", code.claude.com/docs/en/env-vars). The wall set `TMPDIR` only. No stand-in had shown this, because the stand-in did not make such a directory.
+- Found while fixing it: with `CLAUDE_CONFIG_DIR` inside the home, the variable named the user's directory, where the walled program finds its login and cannot write. On Linux the same path lies in the wall's own home and can be written.
+
+Both are fixed on `bugfix/mac-agent-temp-dir`. The stand-in now makes the directory the real program makes, and a drill moves the configuration directory. Steps 3 to 6 wait for the fix on the Mac; the login made there is kept.
+
+Before step 1 may become part of `setup`: it must not be able to bring up that dialog, nor leave the reset anything to rename. To try: close the authorization service as well, and refuse writes to `~/Library/Keychains`; or sign in where no window can open.
+
 ## Open items
 
 1. **The agent's login behind the wall.** The user agreed to the door with a token from `claude setup-token` on 2026-12-14. Nothing of it was built: the terms above were read afterwards, and a door that holds a subscription's token and puts it into requests is what they forbid a developer. The agreement rested on a proposal that left this out, so the question goes back to the user. Recommended instead, for every provider:

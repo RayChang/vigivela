@@ -4,6 +4,13 @@
 
 ---
 
+## [2026-12-14] capture | The first day of the login trial on a Mac
+- Found: the real agent could not start behind the Mac wall, which gave it no place for its temporary files.
+- Lessons:
+  - a command given to the user brought up a dialog that could have reset their keychain;
+  - the stand-in did not make the directory the real program makes.
+- Pages updated: [[lessons/mac-wall]]
+
 ## [2026-12-14] capture | A key kept once for the machine
 - Decision: the store `machine` reads `secrets/keys.env` in the service's state directory by the rules of a project's key file; a project names it, and nothing falls back to it.
 - Pages updated: [[decisions/key-stores]]

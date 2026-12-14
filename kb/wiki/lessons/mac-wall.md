@@ -110,6 +110,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The first run of the suite on a Mac after the change: one failure in 396, in the test and not in the program.
 - **Tripwire.** A test of a lookup makes its own directories and its own programs. `grep -rn "/usr/bin/" test` lists each place that names a system program; each must be a string that is only compared, or a program both systems have there.
 
+## A step on the user's own machine brought up a dialog that could have reset their keychain
+
+- **Failure mode.** The user was given a command that signs in to Claude Code with the keychain's services closed, so that the login becomes a file. macOS took the keychain for missing and offered "Reset To Defaults" as the marked button. The instructions did not mention a dialog, and the user pressed it. The command closed the services and left the keychain's files writable, so the reset was able to move the real keychain aside. It had not, as the directory showed afterwards.
+- **Signal.** The user sent a picture of the dialog.
+- **Tripwire.** Before a command that takes a system service away from a program in the user's own session, ask what the system shows the user when that service is missing. Say in the instructions which windows may open and which button to press, and close the files behind the service too, so that the worst answer changes nothing. What cannot be foreseen is tried on an account that is nobody's.
+
+## The stand-in did not make the directory the real program makes
+
+- **Failure mode.** Every drill of the Mac wall passed, and the real Claude Code ended at its start: it makes `/tmp/claude-<uid>` on a Mac whatever `TMPDIR` says. The stand-in wrote down `TMPDIR` and never used a temporary directory the way the program does.
+- **Signal.** The first run of the real agent behind the Mac wall.
+- **Tripwire.** `test/helpers/fake-claude.ts` makes that directory at its start behind a wall and ends when it cannot. For a program the wall is to run, read its documented variables for every place it writes to, per system, before calling the wall ready for it.
+
 ## See Also
 - [[decisions/sandbox-runtime-wall]]
 - [[lessons/real-executors]]
