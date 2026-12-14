@@ -1,6 +1,7 @@
 // Storage for accepted policies and for what the service concluded at a gate.
 import type { Budget, DecisionCommand, Gate, PolicyRules, PolicySet, ShadowCount } from '../core/contracts.ts';
 import type { ProjectId } from '../core/ids.ts';
+import { completeRules } from '../project/policy-file.ts';
 import type { Database } from './database.ts';
 
 // --- Accepted policies -------------------------------------------------------------
@@ -24,7 +25,7 @@ export function latestPolicySet(db: Database, projectId: ProjectId | string): Po
     source: row.source === 'basic' ? 'basic' : 'file',
     path: row.path,
     digest: row.digest,
-    rules: JSON.parse(row.rules) as PolicyRules,
+    rules: completeRules(JSON.parse(row.rules) as PolicyRules),
     acceptedBy: row.accepted_by,
     acceptedAt: row.accepted_at,
   };
@@ -112,15 +113,20 @@ function toDecision(r: RawSystemDecision): SystemDecisionRow {
   };
 }
 
-export function insertSystemDecision(db: Database, d: Omit<SystemDecisionRow, 'personCommand' | 'personActor' | 'personAt' | 'agreed'>): void {
+// `callId` and `inputDigest` name the call of a role and the request it was
+// given, for a conclusion a role reached.
+export function insertSystemDecision(
+  db: Database,
+  d: Omit<SystemDecisionRow, 'personCommand' | 'personActor' | 'personAt' | 'agreed'> & { callId?: string | null; inputDigest?: string | null },
+): void {
   db.query(
-    `INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, rule_id, state_version, decided_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(d.decisionId, d.projectId, d.orderId, d.revision, d.gate, d.mode, d.decider, d.verdict, d.reason, d.policyDigest, d.ruleId, d.stateVersion, d.decidedAt);
+    `INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, rule_id, state_version, decided_at, call_id, input_digest)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(d.decisionId, d.projectId, d.orderId, d.revision, d.gate, d.mode, d.decider, d.verdict, d.reason, d.policyDigest, d.ruleId, d.stateVersion, d.decidedAt, d.callId ?? null, d.inputDigest ?? null);
 }
 
 // The command by which a person decides a gate the way the service would have.
-const AGREES: Record<Gate, DecisionCommand | null> = { start: 'approve', change: 'approve', resume: 'retry', clarify: null, accept: null, unblock: null };
+const AGREES: Record<Gate, DecisionCommand | null> = { start: 'approve', change: 'approve', resume: 'retry', clarify: null, accept: null, unblock: 'retry' };
 
 // A person decided an order that waited at `stateVersion`. Where the service
 // had concluded on that gate too, their command is written beside it. Only a

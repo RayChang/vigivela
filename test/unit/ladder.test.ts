@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
-import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
 import { parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -277,4 +277,24 @@ test('a brief says what stopped the order, what was tried, each command, and wha
   assert.equal(answer.recommended, 'reply');
   assert.equal(answer.options[0]?.run, 'vigivela reply ord_test "<answer>" --at 9');
   assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, question, null, []).summary, 'Which file?');
+});
+
+test('the resolver is asked while runs and its share of the tokens are left, and each cap says its number', () => {
+  const limits = { ...DEFAULT_LIMITS, resolutionRuns: 2, resolutionShare: 0.2 };
+  assert.deepEqual(resolverCaps(limits, 0, 0, null), { ask: { run: 1, of: 2 } });
+  assert.deepEqual(resolverCaps(limits, 1, 0, 1000), { ask: { run: 2, of: 2 } });
+  // The runs first: at the cap the next block reaches a person.
+  assert.deepEqual(resolverCaps(limits, 2, 0, null), {
+    stop: 'The resolver was asked 2 time(s) for this order, which is the cap (limits.resolutionRuns). A person decides.',
+  });
+  // Off by default: no run is allowed.
+  assert.ok('stop' in resolverCaps(DEFAULT_LIMITS, 0, 0, null));
+  // The share is a whole number of tokens, rounded down, and used up when it is reached.
+  assert.deepEqual(resolverCaps(limits, 1, 199, 1000), { ask: { run: 2, of: 2 } });
+  assert.deepEqual(resolverCaps(limits, 1, 200, 1000), {
+    stop: "The resolver used 200 token(s); its share of the order's 1000 is 200 (limits.resolutionShare 0.2). A person decides.",
+  });
+  assert.ok('stop' in resolverCaps(limits, 0, 0, 4), 'a share below one token is no share');
+  // Without a token limit only the runs cap it.
+  assert.deepEqual(resolverCaps(limits, 1, 1_000_000, null), { ask: { run: 2, of: 2 } });
 });

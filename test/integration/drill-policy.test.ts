@@ -172,7 +172,7 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
     [{ acceptance: { tiers: {} } }, /the file has unknown field "acceptance"/],
     [{ gates: { accept: 'auto' } }, /gates\.accept must be "person": this version of Vigivela cannot decide that gate, so "auto" would be a rule it does not apply/],
     [{ gates: { clarify: 'shadow' } }, /gates\.clarify must be "person"/],
-    [{ gates: { unblock: 'auto' } }, /gates\.unblock must be "person"/],
+    [{ gates: { unblock: 'auto' } }, /gates\.unblock is "auto", so limits\.resolutionRuns must be at least 1/],
     [{ gates: { start: 'always' } }, /gates\.start must be one of person, shadow, auto/],
     [{ gates: { restart: 'auto' } }, /gates has the unknown gate "restart"/],
     [{ admission: [{ id: 'cfg', writes: ['.vigivela'], maxTokens: 1, maxAttempts: 1 }] }, /admission\[0\]\.writes\[0\] lies in \.vigivela/],

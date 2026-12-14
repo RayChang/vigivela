@@ -62,16 +62,16 @@ export function remainingLimits(db: Database, orderId: string, grant: Authorizat
 }
 
 // The block record of an order stopped because the attempts or tokens of its
-// agreement are used up. Raising them by rule (one extension inside a ceiling)
-// is not built, so the block is a person's at once.
-export function limitsBlock(limits: Limits, criteria: string[] = []): BlockInput {
+// agreement are used up. `what` is the one step of the rung it is on: a person's
+// unless the caller says why it is not (see the extension of a budget by rule).
+export function limitsBlock(limits: Limits, criteria: string[] = [], what = 'The budget of the agreement is used up. A person decides.'): BlockInput {
   return {
     kind: 'limits',
     attempt: null,
     step: 'execute',
     facts: facts(limits.exhausted ?? 'The limits of the agreement are used up.', { cause: limits.attemptsLeft === 0 ? 'attempts' : 'tokens', criteria }),
     rung: 4,
-    what: 'The budget of the agreement is used up. Extending it by rule is not built: a person decides.',
+    what,
   };
 }
 

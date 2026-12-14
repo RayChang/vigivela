@@ -579,7 +579,7 @@ test('the cap on reviews stops the work loop; a person\'s retry grants one round
   const brief = briefOf(first);
   assert.equal(brief.kind, 'rounds');
   assert.equal(brief.recommended, null);
-  assert.match(brief.tried.at(-1)?.what ?? '', /A resolver that could look for another approach is not built: a person decides\./);
+  assert.match(brief.tried.at(-1)?.what ?? '', /The unblock gate is a person's under the accepted policy\. A person decides\./);
 
   // One round: one attempt and its review. It fails, so the person is asked again at once.
   await decideOk(d, 'retry', orderId, first.stateVersion);

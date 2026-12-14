@@ -47,7 +47,9 @@
 //   { "respond": "error", "message", "retryable" }
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
-//               "returnReasonContains"?: text, "overriddenStopContains"?: text }, "then": Step, "else": Step }
+//               "returnReasonContains"?: text, "overriddenStopContains"?: text,
+//               "resolutionContains"?: text }, "then": Step, "else": Step }
+//                             -- "resolutionContains": the approach a resolver found, handed on with the request
 //
 // The n-th call of a judging role for an order (all its revisions) uses step n
 // of that role. RoleStep is one of:
@@ -323,7 +325,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
         (typeof when.answerContains !== 'string' || answers.includes(when.answerContains)) &&
         (typeof when.revision !== 'number' || request.revision === when.revision) &&
         (typeof when.returnReasonContains !== 'string' || (request.returnReason ?? '').includes(when.returnReasonContains)) &&
-        (typeof when.overriddenStopContains !== 'string' || request.overriddenStopConditions.some((c) => c.includes(String(when.overriddenStopContains))));
+        (typeof when.overriddenStopContains !== 'string' || request.overriddenStopConditions.some((c) => c.includes(String(when.overriddenStopContains)))) &&
+        (typeof when.resolutionContains !== 'string' || (request.priorResolution?.approach ?? '').includes(when.resolutionContains));
       step = holds ? step.then : step.else;
     }
     if (!isRecord(step)) return `step ${request.attempt} resolves to nothing`;

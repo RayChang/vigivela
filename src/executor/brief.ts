@@ -262,14 +262,21 @@ export function orderSection(request: ExecutorRequest): string[] {
 
 // Why the previous result came back, when it did.
 export function returnedSection(request: ExecutorRequest): string[] {
-  if (request.returnReason === null && request.priorReview === null) return [];
+  if (request.returnReason === null && request.priorReview === null && request.priorResolution === null) return [];
   const lines: string[] = [];
   if (request.returnReason !== null) lines.push(request.returnReason);
   for (const c of request.priorReview?.criteria ?? []) {
     if (c.result !== 'pass') lines.push(`Criterion ${c.criterionId} was ${c.result}${c.evidence ? `: ${c.evidence.observed}` : '.'}`);
   }
   for (const left of request.priorReview?.leftOut ?? []) lines.push(`Your change to ${left.path} was left out (${left.reason}): ${left.detail}`);
-  return lines.length > 0 ? [section('Why the previous result was sent back', lines.join('\n'))] : [];
+  const parts = lines.length > 0 ? [section('Why the previous result was sent back', lines.join('\n'))] : [];
+  // What a separate look at the block found: another way, to be tried inside the agreement.
+  const found = request.priorResolution;
+  if (found) {
+    const evidence = found.evidence.length > 0 ? `\nWhat it found:\n${bullets(found.evidence)}` : '';
+    parts.push(section('Another approach, found by a separate look at why the work stopped', `Try this inside the agreement; it does not change what was agreed.\n${found.approach}${evidence}`));
+  }
+  return parts;
 }
 
 // What the order's limits leave. The attempts the service counts as left
