@@ -13,7 +13,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, test } from 'bun:test';
 import { cleanup, queryDb, startService } from '../helpers/harness.ts';
-import { cleanRun, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST } from '../helpers/canaries.ts';
+import { canaries, cleanRun, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST } from '../helpers/canaries.ts';
 import { chooseModel, filesHolding, runIdsToldTo, scripted, setupModel, STORED_KEY, told, toldAll, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
 import { acceptPolicy, inState, pendingKind, report, submit, until } from '../helpers/orders.ts';
 
@@ -240,4 +240,19 @@ test('the key kept in the project\'s own key file is found by a role call that i
   const asked = d.model.requests.slice(before);
   assert.equal(asked.length > 0 && asked.every((r) => r.purpose === 'judge'), true, asked.map((r) => r.purpose).join(','));
   for (const seen of asked) assert.deepEqual(Object.entries(seen.headers).filter(([, value]) => value.includes(STORED_KEY)), [['authorization', `Bearer ${STORED_KEY}`]]);
+});
+
+test('a clean canary run stops counting when the owner chooses another model for the evaluator: the accept gate goes back to shadow and says the evaluator changed', async () => {
+  const d = await setupModel(scripted([SEED]), FILES, { settings: SETTINGS });
+  await acceptPolicy(d, rules('auto'));
+  const clean = await cleanRun(d);
+  const before = (await canaries(d)).accept;
+  assert.equal(before.mode, 'auto', before.reason);
+  assert.match(before.reason, /clean with the accepted checks and this evaluator/);
+  // The same project, the same checks and the same policy: only the model that plays the evaluator is another.
+  const chosen = await chooseModel(d, [...SETTINGS, '--model', 'another-model']);
+  assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
+  const after = (await canaries(d)).accept;
+  assert.equal(after.mode, 'shadow', after.reason);
+  assert.ok(after.reason.includes(`The evaluator changed since the newest clean run (${clean.runId})`), after.reason);
 });
