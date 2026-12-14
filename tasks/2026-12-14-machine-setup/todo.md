@@ -10,11 +10,11 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] The user agrees to the flow (2026-12-14)
 - [x] The specification, the plan, the PRD and the product definition say it
 - [x] Dispatch table (`dispatch.md`)
-- [ ] The user approves the dispatch table
+- [x] The user approves the dispatch table (2026-12-14)
 - [ ] Batch 1: `doctor`, the machine's key file
 - [ ] Machine settings and the try-out (after the judging roles are merged)
 - [ ] `setup` and the question in `init`
-- [ ] The nine acceptance criteria of `design.md`, on Linux
+- [ ] The ten acceptance criteria of `design.md`, on Linux
 - [ ] The same on a Mac
 
 ## Results
