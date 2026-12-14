@@ -14,7 +14,7 @@ Started 2026-12-14 on a Mac, on branch `feature/mac-wall-engine` from `origin/de
 - [x] Mutation pairs: each protection removed once, the named drill fails
 - [x] `bun run build`, `bun run typecheck`, `bun run test` on this Mac
 - [x] What should change in `docs/` (written here, not done), KB capture, Results
-- [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+- [x] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
 
 ## Acceptance criteria
 
@@ -86,6 +86,14 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 - `src/project/secrets.ts` (`isSecretsDir`), `src/engine/workcopy.ts` (the skip of a hidden directory), `src/engine/projectview.ts` (the listing filter) and `src/project/discovery.ts` (`inspectFile`, still `isWithin`, with both arguments folded): each compares through `foldPath`/`samePath`. Linux: the same comparison.
 - `test/integration/drill-standing-check.test.ts:219`: a darwin branch. The Linux assertion is unchanged.
 - `test/unit/secrets.test.ts`: a new test, on systems other than darwin, that `isSecretsDir` matches the exact case only.
+- `test/unit/credentials.test.ts`, `test/integration/drill-model-api.test.ts`, `test/helpers/model.ts` (T2):
+  - On darwin, a stand-in `security` comes first on the PATH, and the keychain assertions take a darwin branch.
+  - The Linux assertions ("the macOS Keychain is not on this machine", and `storesFound` without `keychain`) moved unchanged into the `else` branch.
+  - On Linux the PATH prefix is empty, and `ModelDrill.security` is `null`.
+- `test/integration/live-script.test.ts`: `--wall srt` is added on darwin only.
+- `test/integration/drill-sandbox-runtime.test.ts`, `drill-walls.test.ts`, `drill-key-file.test.ts`, `drill-claude-code.test.ts`, `unit/sandbox-runtime.test.ts`, `unit/wall.test.ts` (T3a, T3c, T5b):
+  - On Mac they take darwin branches, or skips with a reason.
+  - The Linux strings and assertions stay on the side that is not darwin, as the final verifier checked line by line.
 
 ## Open items
 
@@ -100,7 +108,7 @@ Each waits for the user's decision; the round passes only when each is decided.
    - (a) Record it as a residual (recommended for this round). It needs a process that sets out to do it; the drills cover every process that does not.
    - (b) Try a second sandbox around the program inside the first, so that the program cannot signal the reaper. Whether `sandbox-exec` can be nested, and whether the reaper can still end what is in the inner one, is not tried.
    - (c) Have the service find the leftovers itself (by a mark in each process's environment or arguments). A process can drop such a mark, so this narrows the gap but does not close it.
-3. **What a process can still learn about the machine.** The user's name (`id -un`; on Linux `/etc/passwd` gives the same); the kind, version and architecture of the system (`uname -s -r -m`, `sw_vers`); the local time zone; the names in `/` (listing `/` cannot be refused without breaking every program); that the directories leading to what is shown exist; the time and its own process ID. Closed: the host and computer names, network interfaces, addresses and routes, the serial number and hardware identity, the model, the process table, the user list, the home directories, and whether any other file or directory exists. Recommended: record this list as what a walled process may know, and accept it.
+3. **What a process can still learn about the machine.** The user's name (`id -un`; on Linux `/etc/passwd` gives the same); the kind, version and architecture of the system (`uname -s -r -m`, `sw_vers`); the local time zone; the names in `/` (listing `/` cannot be refused without breaking every program); that the directories leading to what is shown exist; the time and its own process ID. Closed: the host and computer names, network interfaces, addresses and routes, the serial number and hardware identity, the model, the process table, the user list, the home directories, and whether any other file or directory exists. Options: (a) accept the list as what a walled process may know; (b) close more of it, such as the user name, by giving the process a made-up user database, or `sw_vers` by hiding its file, at the cost of programs that need them; (c) leave the decision for the Linux and Mac walls together. Recommended: (a). Linux shows the same kind of facts, and the drill "names the machine" fails the day any of the closed ones opens.
 
 4. **Concurrent autostarts can leave no service (pre-existing, shared code).** `src/service/lock.ts` takes the lock with `BEGIN EXCLUSIVE` and `busy_timeout = 0`. When three services start at once, each can see the others' shared lock and give up, so no service runs and every client fails after 10 s with `service_unavailable`. On this Mac this happened 5 of 6 times with the wall off. `service.test.ts` "concurrent clients autostart one service" fails when it happens.
    - Options:
@@ -242,6 +250,22 @@ The shared scratch drill must name `/private/tmp/claude/...`. A process cannot r
   - `drill-sandbox-runtime` 266: what the Linux runtime needs (`bwrap`, `socat`, `rg`).
   - `unit/wall` 244: a wall that gives no hosts, which is the bubblewrap wall.
   - `unit/secrets` 280: exact-case names on a file system that respects case.
+
+### Final verification — dispatch-verifier: VERDICT: PASS
+
+- `bun run build` → exit 0. `bun run typecheck` → exit 0.
+- `bun run test` → 368 pass, 13 skip, 1 fail. The failure was the lock race of open item 4. `bun test test/integration/service.test.ts` on rerun → 5 pass, 0 fail.
+  - `git diff 43eacb5..HEAD -- src/service/lock.ts src/cli` is empty.
+- Checked:
+  - The 13 skips match the list above.
+  - Every change to `src/` is behind darwin or `foldPath`, or is listed under "Shared code changed".
+  - No Linux assertion changed. The verifier found that T2's test files were missing from that list; they are listed now.
+  - The default engine is unchanged, and bubblewrap is kept.
+  - The new drills are present. Two mutation claims were checked against the code.
+  - The Mac remedies name no directory or Linux tool.
+  - The login is linked read-only, and no key enters the wall.
+  - `git log -p` holds no home path, host name, user name, address or key. The only e-mail is the commit trailer's noreply, besides the author metadata git keeps.
+- The round passes only when the user decides open items 1 to 4.
 
 ### The real agent's login (`167c640`), seen red first
 
