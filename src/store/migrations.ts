@@ -502,6 +502,108 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX project_executor_choices_by_project ON project_executor_choices (project_id);
     `,
   },
+  {
+    // Stage 5, the judging roles. role_calls holds every call of a role (the
+    // evaluator at negotiation and at acceptance, the arbiter, the resolver):
+    // one row per call, numbered within its order and purpose. response holds
+    // the validated answer once the call returned, and applied_at marks that
+    // the service acted on it, as for an attempt. input_digest is the digest
+    // of the request the role was given.
+    //
+    // Two tables are rebuilt, because SQLite cannot widen a CHECK: usage_records
+    // for the four phases of the roles' calls (and the role call a record
+    // belongs to), system_decisions for the verdict "deny" (and the role call
+    // and the request digest of a conclusion a role reached). No table refers
+    // to either. Every row is copied with its values, in its order; the columns
+    // added hold nothing for a row that existed before. Foreign keys are
+    // checked at commit, so the commit fails, and nothing changes, unless every
+    // reference that held before still holds.
+    version: 11,
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+
+      CREATE TABLE role_calls (
+        call_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        purpose TEXT NOT NULL CHECK (purpose IN ('negotiate', 'judge', 'arbitrate', 'resolve')),
+        number INTEGER NOT NULL CHECK (number >= 1),
+        -- What the call is about: a block, the attempt whose candidate is
+        -- judged, the revision of a draft.
+        subject TEXT,
+        executor TEXT NOT NULL,
+        executor_version TEXT NOT NULL,
+        model TEXT,
+        input_digest TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        outcome TEXT,
+        response TEXT,
+        applied_at TEXT,
+        UNIQUE (order_id, purpose, number)
+      );
+
+      CREATE INDEX role_calls_by_order ON role_calls (order_id, started_at);
+
+      CREATE TABLE usage_records_before_11 AS SELECT * FROM usage_records ORDER BY rowid;
+      DROP TABLE usage_records;
+
+      CREATE TABLE usage_records (
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        call_id TEXT NOT NULL,
+        attempt_id TEXT REFERENCES attempts(attempt_id),
+        phase TEXT NOT NULL CHECK (phase IN ('intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution')),
+        source TEXT NOT NULL,
+        input_tokens INTEGER CHECK (input_tokens >= 0),
+        output_tokens INTEGER CHECK (output_tokens >= 0),
+        total_tokens INTEGER CHECK (total_tokens >= 0),
+        recorded_at TEXT NOT NULL,
+        -- The call of a role the record belongs to; NULL for a worker's call.
+        role_call_id TEXT REFERENCES role_calls(call_id),
+        PRIMARY KEY (order_id, call_id)
+      );
+
+      INSERT INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at)
+        SELECT order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at FROM usage_records_before_11 ORDER BY rowid;
+      DROP TABLE usage_records_before_11;
+
+      CREATE TABLE system_decisions_before_11 AS SELECT * FROM system_decisions ORDER BY rowid;
+      DROP TABLE system_decisions;
+
+      CREATE TABLE system_decisions (
+        decision_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        gate TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('shadow', 'auto')),
+        decider TEXT NOT NULL,
+        verdict TEXT NOT NULL CHECK (verdict IN ('allow', 'deny', 'escalate')),
+        reason TEXT NOT NULL,
+        policy_digest TEXT NOT NULL,
+        rule_id TEXT,
+        state_version INTEGER,
+        decided_at TEXT NOT NULL,
+        person_command TEXT,
+        person_actor TEXT,
+        person_at TEXT,
+        agreed INTEGER CHECK (agreed IN (0, 1)),
+        -- For a conclusion a role reached: its call, and the digest of the
+        -- request it was given.
+        call_id TEXT REFERENCES role_calls(call_id),
+        input_digest TEXT
+      );
+
+      INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, rule_id, state_version, decided_at,
+                                    person_command, person_actor, person_at, agreed)
+        SELECT decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, rule_id, state_version, decided_at,
+               person_command, person_actor, person_at, agreed FROM system_decisions_before_11 ORDER BY rowid;
+      DROP TABLE system_decisions_before_11;
+
+      CREATE INDEX system_decisions_by_order ON system_decisions (order_id, decided_at);
+      CREATE INDEX system_decisions_by_project ON system_decisions (project_id, gate, decided_at);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

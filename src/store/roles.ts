@@ -1,0 +1,98 @@
+// Storage for the calls of the judging roles (the evaluator, the arbiter, the
+// resolver). One row per call, as for an attempt of the worker: recorded when
+// it starts, given its validated response when it returns, and marked once the
+// service acted on it. A row without a response after a restart is a call that
+// was cut short.
+import type { RolePurpose, RoleResponse } from '../executor/roles.ts';
+import type { Database } from './database.ts';
+
+export interface RoleCallRow {
+  callId: string;
+  orderId: string;
+  revision: number;
+  purpose: RolePurpose;
+  // 1-based, counted within the order and the purpose across its revisions:
+  // the caps on a role are per order.
+  number: number;
+  // What the call is about: a block, the attempt whose candidate is judged,
+  // the revision of a draft.
+  subject: string | null;
+  executor: string;
+  executorVersion: string;
+  model: string | null;
+  // The digest of the request the role was given.
+  inputDigest: string;
+  startedAt: string;
+  endedAt: string | null;
+  // completed: the role answered in shape. invalid_response: it answered out
+  // of shape. failed: the call raised. interrupted: a restart found it open.
+  outcome: string | null;
+  response: RoleResponse | null;
+  appliedAt: string | null;
+}
+
+interface RawRoleCall {
+  call_id: string;
+  order_id: string;
+  revision: number;
+  purpose: string;
+  number: number;
+  subject: string | null;
+  executor: string;
+  executor_version: string;
+  model: string | null;
+  input_digest: string;
+  started_at: string;
+  ended_at: string | null;
+  outcome: string | null;
+  response: string | null;
+  applied_at: string | null;
+}
+
+function toRoleCall(r: RawRoleCall): RoleCallRow {
+  return {
+    callId: r.call_id,
+    orderId: r.order_id,
+    revision: r.revision,
+    purpose: r.purpose as RolePurpose,
+    number: r.number,
+    subject: r.subject,
+    executor: r.executor,
+    executorVersion: r.executor_version,
+    model: r.model,
+    inputDigest: r.input_digest,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    outcome: r.outcome,
+    response: r.response ? (JSON.parse(r.response) as RoleResponse) : null,
+    appliedAt: r.applied_at,
+  };
+}
+
+export function insertRoleCall(db: Database, c: Omit<RoleCallRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt'>): void {
+  db.query(
+    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(c.callId, c.orderId, c.revision, c.purpose, c.number, c.subject, c.executor, c.executorVersion, c.model, c.inputDigest, c.startedAt);
+}
+
+export function finishRoleCall(db: Database, callId: string, outcome: string, response: RoleResponse | null, now: string): void {
+  db.query('UPDATE role_calls SET ended_at = ?, outcome = ?, response = ? WHERE call_id = ?').run(now, outcome, response ? JSON.stringify(response) : null, callId);
+}
+
+export function markRoleCallApplied(db: Database, callId: string, now: string): void {
+  db.query('UPDATE role_calls SET applied_at = ? WHERE call_id = ?').run(now, callId);
+}
+
+export function getRoleCall(db: Database, callId: string): RoleCallRow | undefined {
+  const row = db.query<RawRoleCall, [string]>('SELECT * FROM role_calls WHERE call_id = ?').get(callId);
+  return row ? toRoleCall(row) : undefined;
+}
+
+// The calls of an order, all revisions, oldest first; of one purpose when given.
+export function listRoleCalls(db: Database, orderId: string, purpose?: RolePurpose): RoleCallRow[] {
+  const rows = purpose
+    ? db.query<RawRoleCall, [string, string]>('SELECT * FROM role_calls WHERE order_id = ? AND purpose = ? ORDER BY number').all(orderId, purpose)
+    : db.query<RawRoleCall, [string]>('SELECT * FROM role_calls WHERE order_id = ? ORDER BY started_at, rowid').all(orderId);
+  return rows.map(toRoleCall);
+}

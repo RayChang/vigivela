@@ -51,6 +51,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'questions',
       'reports',
       'reviews',
+      'role_calls',
       'sqlite_sequence',
       'system_decisions',
       'usage_records',
@@ -225,6 +226,110 @@ test('a version 9 database is upgraded in place: a project keeps its records and
   assert.equal(latestExecutorChoice(db, 'prj_1')?.executor, 'none');
   assert.equal(db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM project_executor_choices').get()?.n, 2);
   assert.throws(() => insertExecutorChoice(db, { choiceId: 'exc_3', projectId: 'prj_none', executor: 'none', settings: null, chosenBy: 'x', chosenAt: at }), /FOREIGN KEY constraint failed/);
+  db.close();
+});
+
+test('a version 10 database keeps every usage record and system decision when the two tables are rebuilt, and then takes what the judging roles record', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 10)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 10');
+  const at = '2026-12-14T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 4, 'running', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  seed.run(
+    `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, claim_id, executor, executor_version, context_versions, started_at)
+     VALUES ('att_1', 'ord_1', 1, 'intake', 1, NULL, 'scripted', '1', '[]', '${at}')`,
+  );
+  const usage = seed.query('INSERT INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  // In an order that is not the order of their call IDs: the rebuild keeps the order they were recorded in.
+  usage.run('ord_1', 'call-b', 'att_1', 'intake', 'provider', 100, 20, null, at);
+  usage.run('ord_1', 'call-a', null, 'execution', 'provider', null, null, 900, at);
+  usage.run('ord_1', 'call-c', 'att_1', 'retry', 'other', null, null, null, at);
+  usage.run('ord_1', 'call-d', null, 'review', 'provider', 0, 0, 0, at);
+  const decision = seed.query(
+    `INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, rule_id, state_version, decided_at, person_command, person_actor, person_at, agreed)
+     VALUES (?, 'prj_1', 'ord_1', 1, ?, ?, 'rule', ?, ?, 'sha256:p', ?, ?, '${at}', ?, ?, ?, ?)`,
+  );
+  decision.run('sdc_2', 'start', 'shadow', 'allow', 'The rule covers it.', 'docs', 3, 'approve', 'person:x', at, 1);
+  decision.run('sdc_1', 'change', 'auto', 'allow', 'Inside the bounds.', null, null, null, null, null, null);
+  decision.run('sdc_3', 'start', 'shadow', 'escalate', 'No rule covers it.', null, 5, 'cancel', 'person:x', at, null);
+  const tables = ['usage_records', 'system_decisions', 'orders', 'attempts'] as const;
+  const dump = (db: Database): Record<string, Record<string, unknown>[]> =>
+    Object.fromEntries(tables.map((t) => [t, db.query<Record<string, unknown>, []>(`SELECT * FROM ${t} ORDER BY rowid`).all()]));
+  const expected = dump(seed);
+  seed.close();
+  assert.equal(expected.usage_records?.length, 4);
+  assert.equal(expected.system_decisions?.length, 3);
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 11);
+  // Every row is as it was, in the order it was written. A column the
+  // migration added holds nothing for a row that existed before it.
+  const after = dump(db);
+  for (const table of tables) {
+    const was = expected[table] ?? [];
+    const now = after[table] ?? [];
+    assert.equal(now.length, was.length, table);
+    now.forEach((row, i) => {
+      const before = was[i] ?? {};
+      for (const column of Object.keys(before)) assert.ok(column in row, `${table}.${column} is still there`);
+      for (const [column, value] of Object.entries(row)) {
+        if (column in before) assert.deepEqual(value, before[column], `${table}.${column}`);
+        else assert.equal(value, null, `${table}.${column} was added empty`);
+      }
+    });
+  }
+  assert.deepEqual(Object.keys(after.usage_records?.[0] ?? {}).filter((c) => !(c in (expected.usage_records?.[0] ?? {}))), ['role_call_id']);
+  assert.deepEqual(Object.keys(after.system_decisions?.[0] ?? {}).filter((c) => !(c in (expected.system_decisions?.[0] ?? {}))), ['call_id', 'input_digest']);
+  assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
+  assert.deepEqual(db.query("SELECT name FROM sqlite_schema WHERE name LIKE '%before_11'").all(), [], 'the copies used for the rebuild are gone');
+  assert.deepEqual(
+    db.query<{ name: string }, []>("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'system_decisions' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name),
+    ['system_decisions_by_order', 'system_decisions_by_project'],
+  );
+
+  // The reason for the rebuild: the calls of the roles, their usage and a refusal the system decides.
+  db.run(
+    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at)
+     VALUES ('rol_1', 'ord_1', 1, 'arbitrate', 1, NULL, 'scripted', '1', 'm', 'sha256:i', '${at}')`,
+  );
+  const recorded = db.query('INSERT INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at, role_call_id) VALUES (?, ?, NULL, ?, ?, 1, 1, NULL, ?, ?)');
+  for (const phase of ['negotiation', 'evaluation', 'arbitration', 'resolution']) recorded.run('ord_1', `role-${phase}`, phase, 'provider', at, 'rol_1');
+  db.run(
+    `INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, decided_at, call_id, input_digest)
+     VALUES ('sdc_4', 'prj_1', 'ord_1', 1, 'change', 'auto', 'arbiter:scripted:m', 'deny', 'Not what was asked for.', 'sha256:p', '${at}', 'rol_1', 'sha256:i')`,
+  );
+  // What the tables still refuse.
+  assert.throws(() => recorded.run('ord_1', 'role-x', 'judging', 'provider', at, 'rol_1'), /CHECK constraint failed/);
+  assert.throws(() => recorded.run('ord_1', 'role-negotiation', 'negotiation', 'provider', at, 'rol_1'), /UNIQUE constraint failed: usage_records.order_id, usage_records.call_id/);
+  assert.throws(() => recorded.run('ord_1', 'role-y', 'evaluation', 'provider', at, 'rol_none'), /FOREIGN KEY constraint failed/);
+  assert.throws(() => recorded.run('ord_none', 'role-z', 'evaluation', 'provider', at, 'rol_1'), /FOREIGN KEY constraint failed/);
+  assert.throws(() => usage.run('ord_1', 'call-e', 'att_none', 'intake', 'provider', 1, 1, null, at), /FOREIGN KEY constraint failed|closed|finalized/);
+  assert.throws(
+    () => db.run("INSERT INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, recorded_at) VALUES ('ord_1', 'call-f', NULL, 'intake', 'p', -1, 't')"),
+    /CHECK constraint failed/,
+  );
+  const refuse = (sql: string, message: RegExp): void => assert.throws(() => db.run(sql), message, sql);
+  const sdc = "INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, decided_at";
+  refuse(`${sdc}) VALUES ('sdc_5', 'prj_1', 'ord_1', 1, 'change', 'auto', 'rule', 'refuse', 'r', 'd', 't')`, /CHECK constraint failed/);
+  refuse(`${sdc}) VALUES ('sdc_5', 'prj_1', 'ord_1', 1, 'change', 'person', 'rule', 'allow', 'r', 'd', 't')`, /CHECK constraint failed/);
+  refuse(`${sdc}) VALUES ('sdc_4', 'prj_1', 'ord_1', 1, 'change', 'auto', 'rule', 'allow', 'r', 'd', 't')`, /UNIQUE constraint failed: system_decisions.decision_id/);
+  refuse(`${sdc}, call_id) VALUES ('sdc_5', 'prj_1', 'ord_1', 1, 'change', 'auto', 'rule', 'allow', 'r', 'd', 't', 'rol_none')`, /FOREIGN KEY constraint failed/);
+  refuse(`${sdc}, agreed) VALUES ('sdc_5', 'prj_1', 'ord_1', 1, 'change', 'auto', 'rule', 'allow', 'r', 'd', 't', 2)`, /CHECK constraint failed/);
+  refuse(
+    "INSERT INTO role_calls (call_id, order_id, revision, purpose, number, executor, executor_version, input_digest, started_at) VALUES ('rol_2', 'ord_1', 1, 'execute', 1, 'e', '1', 'd', 't')",
+    /CHECK constraint failed/,
+  );
+  refuse(
+    "INSERT INTO role_calls (call_id, order_id, revision, purpose, number, executor, executor_version, input_digest, started_at) VALUES ('rol_2', 'ord_1', 2, 'arbitrate', 1, 'e', '1', 'd', 't')",
+    /UNIQUE constraint failed: role_calls.order_id, role_calls.purpose, role_calls.number/,
+  );
   db.close();
 });
 

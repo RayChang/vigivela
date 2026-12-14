@@ -20,6 +20,19 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { canonicalDigest, normalizeRelativePath } from '../core/workspace.ts';
 import { CHECK_NAME } from '../project/checks-file.ts';
+import type {
+  ArbiterTools,
+  ArbitrateRequest,
+  ArbitrateResponse,
+  JudgeRequest,
+  JudgeResponse,
+  JudgeTools,
+  NegotiateRequest,
+  NegotiateResponse,
+  ResolveRequest,
+  ResolveResponse,
+  RoleTools,
+} from './roles.ts';
 
 export type ExecutorPurpose = 'intake' | 'execute';
 
@@ -197,20 +210,30 @@ export interface ExecutorAdapter {
   // executor that cannot be used says so in the call's response.
   prepare?(): Promise<void>;
   run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse>;
+  // The model the adapter's calls go to, where it knows: records name a role
+  // by it (`evaluator:<adapter>:<model>`).
+  readonly model?: string;
+  // The judging roles (roles.ts). Each is a call of its own, with its own
+  // request and tools. An adapter that lacks a method does not play that
+  // role: where the service would ask it, a person decides.
+  negotiate?(request: NegotiateRequest, tools: RoleTools, signal: AbortSignal): Promise<NegotiateResponse>;
+  judge?(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse>;
+  arbitrate?(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse>;
+  resolve?(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse>;
 }
 
 // --- Boundary validation ------------------------------------------------------
 // Executor output is external input: validate the shape before the service uses it.
 
-function fail(message: string): never {
+export function fail(message: string): never {
   throw new VigivelaError('invalid_executor_response', `Executor response: ${message}`);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function str(value: unknown, field: string): string {
+export function str(value: unknown, field: string): string {
   if (typeof value !== 'string') fail(`${field} must be a string`);
   return value;
 }
@@ -225,13 +248,13 @@ function relPath(value: unknown, field: string): string {
   return path;
 }
 
-function strList(value: unknown, field: string): string[] {
+export function strList(value: unknown, field: string): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) fail(`${field} must be an array of strings`);
   return value.map((item, i) => str(item, `${field}[${i}]`));
 }
 
-function tokenCount(value: unknown, field: string): number | null {
+export function tokenCount(value: unknown, field: string): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
     fail(`${field} must be a nonnegative integer or null`);
@@ -239,6 +262,8 @@ function tokenCount(value: unknown, field: string): number | null {
   return value;
 }
 
+// The phases a worker's call may name. Those of the judging roles are named
+// by the service from the purpose of the call (roles.ts), never by an executor.
 const USAGE_PHASES = new Set(['intake', 'execution', 'review', 'retry']);
 
 export function parseUsageEntry(value: unknown, field = 'usage'): UsageEntry {
@@ -300,7 +325,7 @@ function parseCriterion(value: unknown, field: string): ProposedCriterion {
   return { id, expected, check: parsed as unknown as ToolCheck };
 }
 
-function parseProposal(value: unknown): WorkOrderProposal {
+export function parseProposal(value: unknown): WorkOrderProposal {
   if (!isRecord(value)) fail('proposal must be an object');
   const budget = value.budget;
   if (!isRecord(budget)) fail('proposal.budget must be an object');

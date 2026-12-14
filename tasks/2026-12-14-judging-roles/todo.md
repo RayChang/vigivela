@@ -10,7 +10,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 
 ## Checklist
 
-- [ ] Slice 1: the roles at the boundary. Request and response types of `negotiate`, `judge`, `arbitrate`, `resolve`; validation of what a role returns; the scripted executor plays them; `role_calls`; the four usage phases; the contract test of the arbiter's request
+- [x] Slice 1: the roles at the boundary. Request and response types of `negotiate`, `judge`, `arbitrate`, `resolve`; validation of what a role returns; the scripted executor plays them; `role_calls`; the four usage phases; the contract test of the arbiter's request
 - [ ] Slice 2: the resolver at `unblock`. Rung 2 for `no_progress` and `rounds`; `priorResolution`; `resolutionRuns`, `resolutionShare`; a proposed change goes to the `change` gate; `impossible` reaches a person with the options; the budget extension by rule; `shadow`
 - [ ] Slice 3: the evaluator judges at `accept`. The procedure, the runs it causes behind the wall, `pass` without a recorded run stored as `pending`; `acceptance.*`; `shadow`
 - [ ] Slice 4: the contract before work. `negotiate` in `draft`: objections, rounds, the procedure frozen with the revision, the mark "needs a person"; admission names the agreement

@@ -1,7 +1,7 @@
 // Token usage across an order's model calls. Each distinct call counts once;
 // one call without a count makes the total unknown (null) while the measured
 // part and its breakdown stay visible.
-import type { UsageBreakdown, UsageEntry, UsagePhase, UsageSummary } from '../core/contracts.ts';
+import { USAGE_PHASES, type UsageBreakdown, type UsageEntry, type UsagePhase, type UsageSummary } from '../core/contracts.ts';
 
 // The canonical total when the provider gave one, otherwise the sum of the
 // disjoint input and output counts, otherwise unknown.
@@ -15,14 +15,14 @@ function emptyBreakdown(): UsageBreakdown {
   return { calls: 0, measuredCalls: 0, knownTokens: 0 };
 }
 
+export function emptyPhases(): Record<UsagePhase, UsageBreakdown> {
+  // Every phase has an entry, used or not.
+  return Object.fromEntries(USAGE_PHASES.map((phase) => [phase, emptyBreakdown()])) as Record<UsagePhase, UsageBreakdown>;
+}
+
 export function summarizeUsage(entries: readonly UsageEntry[]): UsageSummary {
   const seen = new Set<string>();
-  const byPhase: Record<UsagePhase, UsageBreakdown> = {
-    intake: emptyBreakdown(),
-    execution: emptyBreakdown(),
-    review: emptyBreakdown(),
-    retry: emptyBreakdown(),
-  };
+  const byPhase = emptyPhases();
   const sources: string[] = [];
   let calls = 0;
   let unmeasured = 0;

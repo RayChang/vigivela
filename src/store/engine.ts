@@ -395,14 +395,15 @@ export function markAttemptApplied(db: Database, attemptId: string, now: string)
 // --- Usage ----------------------------------------------------------------------
 
 // A repeated callId is ignored, so a duplicate callback adds nothing.
-export function recordUsage(db: Database, orderId: string, attemptId: string | null, entry: UsageEntry, now: string): boolean {
+// `roleCallId` names the call of a role the record belongs to, where it is one.
+export function recordUsage(db: Database, orderId: string, attemptId: string | null, entry: UsageEntry, now: string, roleCallId: string | null = null): boolean {
   const result = db
     .query(
       `INSERT OR IGNORE INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens,
-         total_tokens, recorded_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         total_tokens, recorded_at, role_call_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(orderId, entry.callId, attemptId, entry.phase, entry.source, entry.inputTokens, entry.outputTokens, entry.totalTokens, now);
+    .run(orderId, entry.callId, attemptId, entry.phase, entry.source, entry.inputTokens, entry.outputTokens, entry.totalTokens, now, roleCallId);
   return result.changes === 1;
 }
 

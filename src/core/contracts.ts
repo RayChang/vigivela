@@ -853,7 +853,12 @@ export interface Review {
   removed?: string[];
 }
 
-export type UsagePhase = 'intake' | 'execution' | 'review' | 'retry';
+// The first four are the worker's and the service's. The last four are the
+// calls of the judging roles: the evaluator at negotiation and at acceptance,
+// the arbiter and the resolver. The service names the phase of a role's call
+// from its purpose; a report stored before the roles existed lacks the four.
+export const USAGE_PHASES = ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution'] as const;
+export type UsagePhase = (typeof USAGE_PHASES)[number];
 
 // One model call. callId makes a repeated callback for the same call a no-op.
 // Token fields are null when the executor did not report them.

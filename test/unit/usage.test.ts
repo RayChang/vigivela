@@ -2,8 +2,10 @@
 // the total unknown while the measured part stays visible.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import type { UsageEntry } from '../../src/core/contracts.ts';
+import { Database } from 'bun:sqlite';
+import { USAGE_PHASES, type UsageEntry } from '../../src/core/contracts.ts';
 import { summarizeUsage } from '../../src/engine/usage.ts';
+import { getReport } from '../../src/store/execution.ts';
 
 const call = (callId: string, totalTokens: number | null, phase: UsageEntry['phase'] = 'execution'): UsageEntry => ({
   callId,
@@ -32,4 +34,34 @@ test('one call without a count makes the total unknown and keeps the known part'
 test('without a provider total, disjoint input and output counts are added', () => {
   const usage = summarizeUsage([{ ...call('a', null), inputTokens: 30, outputTokens: 12 }]);
   assert.equal(usage.totalTokens, 42);
+});
+
+test('the calls of the judging roles are counted in phases of their own, and every phase has an entry', () => {
+  const usage = summarizeUsage([call('a', 400), call('n', 30, 'negotiation'), call('e1', 50, 'evaluation'), call('e2', null, 'evaluation'), call('r', 70, 'resolution')]);
+  assert.deepEqual(Object.keys(usage.byPhase), [...USAGE_PHASES]);
+  assert.deepEqual(usage.byPhase.negotiation, { calls: 1, measuredCalls: 1, knownTokens: 30 });
+  assert.deepEqual(usage.byPhase.evaluation, { calls: 2, measuredCalls: 1, knownTokens: 50 });
+  assert.deepEqual(usage.byPhase.arbitration, { calls: 0, measuredCalls: 0, knownTokens: 0 });
+  assert.deepEqual(usage.byPhase.resolution, { calls: 1, measuredCalls: 1, knownTokens: 70 });
+  // What the roles used is part of the order's total.
+  assert.equal(usage.knownTokens, 550);
+  assert.equal(usage.totalTokens, null);
+});
+
+test('a report stored before the judging roles existed reads with their phases empty and its own as they were', () => {
+  const db = new Database(':memory:');
+  db.run('CREATE TABLE reports (order_id TEXT PRIMARY KEY, revision INTEGER, outcome TEXT, report TEXT, created_at TEXT)');
+  const intake = { calls: 2, measuredCalls: 2, knownTokens: 400 };
+  const empty = { calls: 0, measuredCalls: 0, knownTokens: 0 };
+  const stored = {
+    orderId: 'ord_1',
+    usage: { totalTokens: 400, knownTokens: 400, calls: 2, unmeasuredCalls: 0, byPhase: { intake, execution: empty, review: empty, retry: empty }, sources: ['p'] },
+    firstDelivery: null,
+    finalReview: null,
+    earlierRevisions: [],
+  };
+  db.query("INSERT INTO reports VALUES ('ord_1', 1, 'succeeded', ?, 't')").run(JSON.stringify(stored));
+  const usage = getReport(db, 'ord_1')?.usage;
+  assert.deepEqual(usage, { ...stored.usage, byPhase: { intake, execution: empty, review: empty, retry: empty, negotiation: empty, evaluation: empty, arbitration: empty, resolution: empty } });
+  db.close();
 });
