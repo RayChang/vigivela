@@ -29,6 +29,8 @@ Re-planned on 2026-12-14 at the user's request to delegate as much as possible. 
 | L3 | Compare the two runs test by test (a script over the reports) | main session | lead / Fable 5.2 | session | main | none | no test that passes on develop fails or is skipped on the branch |
 | L4 | Read the output of a failure, if any | `dispatch-scout` | Haiku 5.5 | — | after L2 | none | report |
 | L5 | Record the results in `todo.md` | main session | lead / Fable 5.2 | session | main | `tasks/2026-12-14-mac-wall-engine/todo.md`, this file | — |
+| L6 | Read the 51 lines removed from existing tests against what replaced them, on the Linux path | `dispatch-verifier` | scoped / Sonnet 5.5 | medium | after L3 (read-only) | none | `bun run typecheck`; the four unit test files of the walls and the stores; each line the same on Linux, or named |
 
 - Splitting: no. The tasks are one chain, and no row goes to a worker that edits files. The suites run from scripts whose output goes to files, so the main session reads only the totals and the comparison.
 - L4 was not needed as a worker: the one failure printed a single assertion, which the main session read and traced (todo.md, Results, "Linux check").
+- L6 was added after the user decided open item 5: a passing suite does not show that an assertion still checks as much. Its verdict and the four differences it named are in todo.md, Results, "Linux check".
