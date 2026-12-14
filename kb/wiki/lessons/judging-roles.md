@@ -1,0 +1,92 @@
+---
+title: Judging roles lessons
+summary: Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries and the audit (stage 5), each with its signal and a tripwire.
+category: lessons
+tags: [lessons, testing, delegation, containment]
+status: seedling
+sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md]
+created: 2026-12-15
+updated: 2026-12-15
+---
+
+# Judging roles lessons
+
+Each entry gives the failure mode, the signal that caught it, and the tripwire against a repeat. The sources are the task file `tasks/2026-12-14-judging-roles/todo.md` and its dispatch log `tasks/2026-12-14-judging-roles/dispatch.md`. The decisions are on [[decisions/judging-roles]]. The stage was built by workers on smaller models, with the main session writing specifications and reading results.
+
+## Every slice passed its commands and still had specified behaviour with no test
+
+- **Failure mode.** In almost every slice the first independent verification found between one and nine specified behaviours that no assertion covered. Every command passed each time.
+- **Signal.** The verifier's brief asked, for each behaviour of the slice notes, for the `path:line` of the assertion that proves it. A behaviour with no line was a defect.
+- **Tripwire.** The implementer's brief asks up front for one assertion per sentence of the specification, and for each guard a mutation shown red and restored. The task file keeps a list "Mutations to check" that a worker runs at the end of the stage.
+
+## A class of fault was closed one instance at a time
+
+- **Failure mode.** A hidden path could be reached through a link. Three verifications in a row each found the next way: a context document, a tool criterion, a deliverable, a write through a link, a hidden path that is itself a link, a path through a directory link and then `..`.
+- **Signal.** Each verifier's own probe, not the tests.
+- **Tripwire.** One function works out the real place of a path, name by name, and every consumer calls it with required arguments. `test/unit/holdout.test.ts` compares it with the system on a fixed-seed set of 600 random arrangements of links. When a second instance of a fault appears, stop fixing instances and close the class.
+
+## An invariant held where a request is planned and not where the call is made
+
+- **Failure mode.** "No role is called where no wall is in force" was checked when the resolver was asked. A call cut short by a restart was made again with no wall. Two earlier slices had drills that relied on that second call to reach another guard.
+- **Signal.** A verifier that compared each sentence of the spec with the code, when the spec was written at the end of the stage.
+- **Tripwire.** For an invariant about a role call, a drill at each moment it can break: the plan, the call after a restart, the application of the answer (`test/integration/drill-clarify.test.ts`, `drill-resolver.test.ts`, `drill-negotiate.test.ts`). Writing the spec from the code and checking every sentence against the code is a test of the product, not only of the document.
+
+## A sentence the product prints contradicted a decision
+
+- **Failure mode.** `vigivela checks` said the judges see a hidden path, after the decision that no model reads one. The same words stood in two code comments and one older paragraph of the spec.
+- **Signal.** Reading the new spec section beside the decision; then a verifier found the older paragraph.
+- **Tripwire.** `grep -rn "judges see\|judges may see" src test docs` finds nothing. When a decision reverses a sentence, search for its words in `src`, `test` and `docs` before the slice is closed.
+
+## The specification said a record gains a field that already existed
+
+- **Failure mode.** The slice notes said the report "gains `assumptions`". The field existed as a list of lines, and the implementer changed its element type, which is not an additive change to a public record.
+- **Signal.** The main session's reading of the diff of `src/core/contracts.ts`.
+- **Tripwire.** Before a specification names a new field, search `src/core/contracts.ts` for the name. Each record has a test that fixes the exact set of its keys as a command returns it.
+
+## A guard for a state the product cannot produce
+
+- **Failure mode.** The specification asked for a new adapter "when the project's root changed". Nothing in the product changes a project's root. The test of the guard needed a hand-written `UPDATE` of the database.
+- **Signal.** The test's set-up: a state that no command produces.
+- **Tripwire.** Tests set up state through the product's own commands. A test that cannot do so is testing a guard that should not exist; remove the guard.
+
+## A worker worked around its list of files instead of stopping
+
+- **Failure mode.** A role request carries no project root, and the implementer was not allowed to change the service. It made the adapter remember the root of the last work call, so the first role call after a start could not find a key kept in the project.
+- **Signal.** The main session's reading of the report before verification.
+- **Tripwire.** The brief says: if the task needs a file outside the list, stop and report `STATUS: BLOCKED`. `test/integration/drill-model-roles.test.ts` makes a role call the first call after a start.
+
+## The report counted the resolver's answer as a person's intervention
+
+- **Failure mode.** The resolver's answer in `auto` is recorded as a clarification with the role as actor, and the report counted every clarification as an intervention by a person.
+- **Signal.** Reading `interventionKind` while specifying the plain output.
+- **Tripwire.** `test/integration/drill-clarify.test.ts` expects no clarification counted for an answer of the resolver.
+
+## A share too small to act was rounded to nothing
+
+- **Failure mode.** An audit share finer than a ten-thousandth was rounded to zero, so a policy that asked for an audit got none.
+- **Signal.** The main session's reading of the first version.
+- **Tripwire.** The policy file refuses a share with more than four decimals (`test/unit/policy.test.ts`). A number an owner sets is refused when it cannot be honoured, never rounded.
+
+## The branch fell 64 commits behind while the stage was built
+
+- **Failure mode.** Other sessions merged into `develop` for two days. The two commands that run the whole suite matched no half for a test file `develop` had added.
+- **Signal.** A scout's inventory against `develop` listed a command as removed that this branch never had.
+- **Tripwire.** At every slice boundary, count the commits the branch is behind and rebase before the next slice. After a rebase, compare the suite's globs with the list of test files.
+
+## Workers left runs and waiting shells behind
+
+- **Failure mode.** An implementer left two duplicate runs of the suite alive and reported that nothing ran. Waiting shells woke it to send its report again five times.
+- **Signal.** After each report the main session lists every process whose working directory or program lies in the worktree.
+- **Tripwire.** The brief forbids background commands, `sleep` and loops on a process or a file. The main session checks for leftovers after every report and stops only its own, by process or task id.
+
+## A verifier's brief asked for more than the specification
+
+- **Failure mode.** The brief paraphrased the specification and asked for every variant of an output line through a drill. The verifier failed the slice for variants that only the formatter's unit test asserts.
+- **Signal.** Three of the verifier's defects had no sentence of the specification behind them.
+- **Tripwire.** A brief points at the specification and does not restate it. The task file says where a plain line is tested: every variant in the unit test of the formatter, each line once through the built program.
+
+## See Also
+- [[decisions/judging-roles]]
+- [[lessons/policy-and-rules]]
+- [[lessons/real-executors]]
+- [[lessons/blind-judge]]

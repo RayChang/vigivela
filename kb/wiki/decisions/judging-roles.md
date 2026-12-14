@@ -1,0 +1,71 @@
+---
+title: The judging roles (resolver, evaluator, arbiter)
+summary: Stage 5 gives three gates to roles that judge. Each is a separate call, the service checks what it returns, and a person stays the fallback everywhere.
+category: decisions
+tags: [decisions, authorization, acceptance, containment]
+aliases: ["stage 5", "judging roles", resolver, evaluator, arbiter, canaries, "sampled audit", "holdout checks"]
+status: seedling
+sources: [tasks/2026-12-14-judging-roles/todo.md, docs/vigivela-implementation-spec.md]
+created: 2026-12-15
+updated: 2026-12-15
+---
+
+# The judging roles (resolver, evaluator, arbiter)
+
+Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-15 with stand-ins for the model. The task file `tasks/2026-12-14-judging-roles/todo.md` holds each decision with its number (J1 to J29). What the service does is in the spec, section "What stage 5 built". This page keeps the reasons.
+
+## A role returns a proposal, the service decides
+
+- **The service decides nothing by calling a role.** It validates the answer, applies the owner's rules and the floor first, and then acts. An answer out of shape is no answer, and a role that fails or is unavailable sends the decision to a person.
+- **One table holds the calls of all four roles** (`role_calls`), where the design had a table for the resolver only (J2). The roles share the same life cycle: asked, answered, applied, cut short by a restart.
+- **The project's chosen executor plays every role** (J1). A choice per role is not built. The model API executor plays all four; Claude Code plays none yet, so with it every gate stays a person's.
+- **A role is not called where its gate is a person's at the moment of the call** (J29). The gate is read when the request is planned, when the call is made and when the answer is applied. The middle reading was missing at first: a call cut short by a restart was made again with no wall in force.
+
+## The evaluator
+
+- **A `pass` counts only with a run the evaluator caused through the service in that same call** (J9). The run must have ended by itself, not at its time limit. The exit status is evidence and not a condition, because a procedure may expect a command to fail. Anything less is stored as pending and a person judges it. The reason is the blind-judge experiment ([[lessons/blind-judge]]): a judge that only reads accepts work it cannot have checked.
+- **The judge is told nothing the worker said about its work.** The request has no summary and no answer text (contract test).
+- **The procedure is agreed before work and frozen with the revision.** At negotiation the evaluator writes how it will judge each criterion that needs a judgment, or marks it as one a person must judge. The worker can set that mark and cannot remove it. A criterion changed or added during work has no procedure, so a person judges it (J10).
+
+## The arbiter
+
+- **It is a second lock, never a wider door** (J7). It is asked only about a change the rules already allow, so it cannot allow what they do not.
+- **It is shown no text an executor wrote.** The request holds the person's own request, the owner's rules, and the change as structure: paths, IDs, kinds, numbers. What remains is that the worker chooses paths and IDs (J8); an ID that is not a short plain token reaches the arbiter as its position, and a long path as its length.
+
+## The resolver
+
+- **It is asked at two gates:** at `unblock` when the work loop stops at a failed review, and at `clarify` for a question the worker asks during work about a fact of the project or a choice inside the agreement. A question at intake always goes to a person, because no agreement is in force yet (J23).
+- **Its caps are the owner's:** a number of runs and a share of the order's tokens. A change it proposes passes the `change` gate like any other change.
+- **A used-up budget is extended only where the `change` gate is `auto`** (J18). The extension is a change to the agreement made by a rule. In `shadow` a person has no command that does what the rule would, so nothing is compared.
+
+## Hidden paths of a check
+
+- **`hidden` is a list of paths of a registered check**, where the design had a mark on the check (J15).
+- **No model reads a hidden path: the evaluator is kept from them as the worker is** (J26). The design said the evaluator sees everything. But everything the evaluator writes reaches the worker (objections, procedures, notes on criteria), and a prompt is not a wall. Only the check's own command reads the files. Nothing is lost for judging: the service decides a hidden check by its own run.
+- **A hidden place is worked out from where files really lie.** A link that leads to a hidden file is the hidden path. One function answers for every consumer ([[lessons/judging-roles]]).
+- **A draft that delivers into a hidden path is refused with the code `checks_changed`** (J28), with its own sentence, so that scripts that read the code keep working.
+
+## Trust in the evaluator: canaries and the audit
+
+- **`accept` acts as `auto` only after a clean canary run** since the policy was accepted, with the same checks and the same evaluator (J12). Until then it acts as `shadow`.
+- **A canary run is judged by the criteria known to fail, not by what became of the whole candidate** (J27). Otherwise a passed known failure would never count as a miss where another criterion waits for a person. A person can remove a case whose failure the project no longer shows.
+- **A replay cannot be told from a real judgment** by the request the evaluator receives.
+- **The audit sample is exact, not random** (J14): the order that makes `floor(n × share)` grow is marked. A drill can prove it. One miss holds the gate until the owner accepts a policy again, which is stricter than the threshold proposed for the dial of stage 6.
+
+## Differences from the design
+
+The task file lists them under "Deviations from the design" and "Not built in this stage". The ones that change what an owner can rely on: the evaluator is kept from hidden paths (stricter); a person can remove a canary case (added); canaries run when a person starts them, not on a schedule (not built); the roles are not in the basic policy (not built).
+
+## Open Questions
+
+- **Open** (2026-12-15) How the roles behave with a real model — needs: a live check, run only on the owner's word.
+- **Open** (2026-12-15) Whether Claude Code plays the resolver and the arbiter, and how a judge behind the wall could ask the service for a run — needs: the owner's decision on a channel from inside the wall.
+- **Open** (2026-12-15) A different executor or model for the roles than for the work — needs: the task on other model providers.
+
+## See Also
+- [[decisions/autonomous-delivery]]
+- [[decisions/command-checks]]
+- [[decisions/model-api-executor]]
+- [[decisions/sandbox-runtime-wall]]
+- [[lessons/judging-roles]]
+- [[lessons/blind-judge]]

@@ -1,6 +1,6 @@
 # Vigivela Wiki — Index
 
-> Auto-maintained. Last updated: 2026-12-12
+> Auto-maintained. Last updated: 2026-12-15
 
 ## root
 
@@ -35,6 +35,7 @@
 - [[decisions/claude-code-executor|Claude Code as a project's executor]] — Chosen per project with an agreed billing source, started once per call with its own customizations off, and never behind a wall that cannot give it its hosts.
 - [[decisions/model-api-executor|The model API as a project's executor]] — The service calls the model outside the wall and carries out what it asks for through its own checks; the key is a reference read at each call, who pays includes the address called, and an authorization does not carry over to another executor.
 - [[decisions/key-stores|Where a key is kept]] — A key stays where its owner keeps it and the service holds a reference: no store is required over another, and the directory of the project's key file is kept from every executor.
+- [[decisions/judging-roles|The judging roles (resolver, evaluator, arbiter)]] — Stage 5 gives three gates to roles that judge: each is a separate call, the service checks what it returns, and a person stays the fallback.
 
 ## lessons
 
@@ -47,6 +48,7 @@
 - [[lessons/policy-and-rules|Policy and rules lessons]] — Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode, each with its signal and a tripwire.
 - [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out, each with its signal and a tripwire.
 - [[lessons/mac-wall|Mac wall lessons]] — Pitfalls found while building the sandbox runtime wall for macOS, each with its signal and a tripwire.
+- [[lessons/judging-roles|Judging roles lessons]] — Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries and the audit, each with its signal and a tripwire.
 
 ## Sources (4)
 
