@@ -556,9 +556,16 @@ function linkNeeded(home: string, own: string, files: readonly string[]): void {
   }
 }
 
-// Where a path of the user's home is in the process's own home; null for a path elsewhere.
+// Where a path of the user's home is in the process's own home; null for a
+// path elsewhere and for the home itself. The steps below the home are
+// counted and not compared, because the home may be written in another case
+// on a Mac; with "." and ".." resolved first, none of them leads out again.
 function inOwnHome(home: string, own: string, path: string): string | null {
-  return isAbsolute(path) && within(path, home) && path !== home ? join(own, relative(home, path)) : null;
+  if (!isAbsolute(path)) return null;
+  const [from, to] = [resolve(home), resolve(path)];
+  if (!within(to, from)) return null;
+  const below = to.split('/').slice(from.split('/').length);
+  return below.length === 0 ? null : join(own, ...below);
 }
 
 // The variables of one process on a Mac, which has no mounts: the process's
