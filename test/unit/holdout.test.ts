@@ -181,7 +181,7 @@ test('the brief says the sentence for a hidden check and the return reason as gi
 
 test('`vigivela checks` shows the hidden paths of a check, and nothing for one that hides none', () => {
   const view = checksView({ schemaVersion: SCHEMA_VERSION, projectId: 'prj_1' as ProjectId, path: set.path, accepted: set, file: { status: 'missing' }, upToDate: false });
-  assert.match(view, /holdout: The hidden expectation holds\.\n {4}runs: {7}sh tools\/check\.sh\n[^]* {4}hidden: {5}test\/holdout, keys\/holdout\.key \(kept from the worker and the resolver; only this check and the judges see it; no order may list it as a deliverable\)/);
+  assert.match(view, /holdout: The hidden expectation holds\.\n {4}runs: {7}sh tools\/check\.sh\n[^]* {4}hidden: {5}test\/holdout, keys\/holdout\.key \(kept from every model: the worker, the evaluator and the resolver; only this check's own command reads it; no order may list it as a deliverable\)/);
   assert.equal(view.split('hidden:').length, 2, 'one check hides, the other does not');
 });
 
