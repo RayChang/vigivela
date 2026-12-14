@@ -172,15 +172,18 @@ export const hasScript = BSD_SCRIPT
 // interactive path, with `input` typed ahead in one piece.
 export function runInTerminal(sandbox: Sandbox, cwd: string, args: string[], input: string): Promise<CliResult> {
   if (BSD_SCRIPT) {
-    const child = spawn('script', ['-q', '/dev/null', CLI, ...args], {
+    // The BSD script(1) wants a pipe on its input (a Node socket pair is
+    // refused) and types ^D when its input ends, ahead of input it has not
+    // read yet. So a shell feeds it through a pipe and holds that pipe open
+    // until script has ended.
+    const feed =
+      'f=$(mktemp); { printf "%s" "$IN"; while [ ! -s "$f" ]; do sleep 0.05; done; } | ' +
+      '{ script -q /dev/null "$@"; s=$?; echo done >"$f"; exit $s; }; s=$?; rm -f "$f"; exit $s';
+    const child = spawn('sh', ['-c', feed, 'sh', CLI, ...args], {
       cwd,
-      env: { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1' },
-      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1', IN: input },
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-    // The BSD script(1) types the end of its input before what it read
-    // ahead of it, so the input stays open until the CLI has ended.
-    child.stdin.write(input);
-    child.once('exit', () => child.stdin.end());
     return collect(child);
   }
   const quote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
