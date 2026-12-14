@@ -98,6 +98,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The suite's run time, then timing a service's start and stop with the wall on and off: 5004 ms against 7 ms.
 - **Tripwire.** The drill "a service with the wall stops at once" in `test/integration/drill-mac-wall.test.ts` fails above two seconds. A time limit inside a race is a `setTimeout` that is cleared after the race. A suite much slower than its last run is a failure to diagnose, not a pass.
 
+## A list of what changed for the other system was written by hand, and missed one
+
+- **Failure mode.** The round promised that nothing a test asserts on Linux would change, and listed by hand each shared file it touched. The list missed one: a wall test that now sets `JAVA_TOOL_OPTIONS` for the service on Linux too. Three listed changes also loosened or widened a Linux test (two listings compared sorted, one `mkdir` made recursive). The suite passed on Linux all the same, because a passing suite does not show whether an assertion still checks as much as before.
+- **Signal.** On the Linux machine, the lines removed from existing tests that do not come back unchanged among the added lines of the same file (indentation ignored) were listed from the diff: 51 of 75. A verifier with a fresh context read each against what replaced it on the Linux path.
+- **Tripwire.** When a round must leave another system's tests alone, make that list from the diff, not from memory, and have each line on it read on the other system's path before the merge. Compare two runs of the suite test by test (a report per test, by file and name), not by their totals.
+
 ## See Also
 - [[decisions/sandbox-runtime-wall]]
 - [[lessons/real-executors]]
