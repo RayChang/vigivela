@@ -1,6 +1,6 @@
 # Setting up a machine
 
-Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/default-sandbox-runtime-wall`. The user, 2026-12-14: "那請根據專業的軟體開發團隊的經驗來設計 setup 的流程" (design the setup flow from the experience of professional software teams). Design only; no code.
+Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/default-sandbox-runtime-wall`. The user, 2026-12-14: "那請根據專業的軟體開發團隊的經驗來設計 setup 的流程" (design the setup flow from the experience of professional software teams). The design was agreed the same day; the code is on branch `feature/machine-setup-command`.
 
 ## Checklist
 
