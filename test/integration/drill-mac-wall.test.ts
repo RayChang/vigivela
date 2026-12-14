@@ -253,6 +253,47 @@ test.skipIf(!MAC)("on a Mac a process's scratch space is its own: what it writes
   assert.deepEqual(readdirSync(scratch), []);
 });
 
+// --- Where a process cannot write -----------------------------------------------------
+
+test.skipIf(!MAC)('on a Mac a write outside what a process may write answers "no such file" for a directory that exists as for one that does not, and creates nothing on the host', async () => {
+  const base = await makeTempDir('vgv-write-');
+  const there = join(base, 'there');
+  const missing = join(base, 'missing');
+  await mkdir(there);
+  const probe = `mkdir -p out
+{
+  echo "existing: $({ echo x > ${there}/made.txt; } 2>&1 | sed 's/^.*: //')"
+  echo "missing: $({ echo x > ${missing}/made.txt; } 2>&1 | sed 's/^.*: //')"
+} > out/seen.txt 2>&1
+`;
+  const d = await setup(workCopy([order('probe', 'out', ['sh', 'tools/probe.sh'])]), { 'tools/probe.sh': probe }, 'project', wallEnv('srt'));
+  await worked(d, 'Run the probe of the writes');
+  const saw = seen(d, 'out/seen.txt');
+  assert.deepEqual([saw.existing, saw.missing], ['No such file or directory', 'No such file or directory']);
+  assert.equal(existsSync(join(there, 'made.txt')), false, 'nothing was created in the directory that exists');
+  assert.equal(existsSync(missing), false);
+});
+
+test.skipIf(!MAC)("on a Mac the runtime's shared scratch directory stays closed, to writes and to listing, when the owner shows /private/tmp", async () => {
+  const name = `vgv-shared-${process.pid}-${randomBytes(6).toString('hex')}.txt`;
+  const probe = `mkdir -p out
+{
+  echo "create: $({ echo x > /private/tmp/claude/${name}; } 2>&1 | sed 's/^.*: //')"
+  echo "list: $(ls /private/tmp/claude 2>&1 | sed 's/^.*: //')"
+} > out/seen.txt 2>&1
+`;
+  const d = await setup(workCopy([order('probe', 'out', ['sh', 'tools/probe.sh'])]), { 'tools/probe.sh': probe }, 'project', wallEnv('srt', ['/private/tmp']));
+  try {
+    await worked(d, 'Run the probe of the shared directory');
+    const saw = seen(d, 'out/seen.txt');
+    assert.equal(saw.create, 'No such file or directory');
+    assert.equal(saw.list, 'No such file or directory');
+    assert.equal(existsSync(join('/private/tmp/claude', name)), false, 'no file of the process lies in the shared directory');
+  } finally {
+    await rm(join('/private/tmp/claude', name), { force: true });
+  }
+});
+
 // --- What names the machine -----------------------------------------------------------
 
 test.skipIf(!MAC)('on a Mac a walled process learns nothing that names the machine: no host name, address, route, hardware identity or process list, no shared memory, and no file of the home through the data volume', async () => {
