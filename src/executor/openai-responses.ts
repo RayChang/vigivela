@@ -17,6 +17,8 @@ const LONGEST_PAUSE_MS = 30_000;
 const DETAIL_CHARS = 600;
 // More than any answer holds. What is longer is no answer.
 const STREAM_CHARS = 64 * 1024 * 1024;
+// What is read of a refusal. Its reason is a few lines.
+const REFUSAL_BYTES = 256 * 1024;
 
 type Schema = Record<string, unknown>;
 
@@ -102,13 +104,19 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
 export async function ask(request: ResponsesRequest, signal: AbortSignal, wait: (ms: number, signal: AbortSignal) => Promise<void> = pause): Promise<Asked> {
   const body = JSON.stringify(bodyOf(request));
   const tell = teller(request);
+  let headers: Headers;
+  try {
+    headers = new Headers({ authorization: `Bearer ${request.key}`, 'content-type': 'application/json', accept: 'text/event-stream' });
+  } catch {
+    return tell.unsendable();
+  }
   for (let n = 1; ; n += 1) {
     if (signal.aborted) return tell.ended('none');
     let response: Response;
     try {
       response = await fetch(`${request.url}/responses`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${request.key}`, 'content-type': 'application/json', accept: 'text/event-stream' },
+        headers,
         body,
         signal,
         // The key is for this address. Where another one is named, nothing is sent there.
@@ -165,9 +173,19 @@ const str = (value: unknown): string | null => (typeof value === 'string' && val
 
 async function problemOf(response: Response): Promise<Problem> {
   try {
-    const parsed: unknown = JSON.parse(await response.text());
+    const decoder = new TextDecoder();
+    let said = '';
+    let bytes = 0;
+    for await (const chunk of response.body ?? []) {
+      said += decoder.decode(chunk, { stream: true });
+      bytes += chunk.length;
+      if (bytes > REFUSAL_BYTES) break;
+    }
+    const parsed: unknown = JSON.parse(said);
     const error = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : {};
-    return { code: str(error.code), message: str(error.message) ?? '' };
+    // A limit of money is named by the code, or by the broader type alone.
+    const type = str(error.type);
+    return { code: str(error.code) ?? (type !== null && SPENT.has(type) ? type : null), message: str(error.message) ?? '' };
   } catch {
     return { code: null, message: '' };
   }
@@ -186,6 +204,7 @@ function teller(request: ResponsesRequest) {
     short,
     failed,
     ended: (tokens: Used): Failure => failed('The request was ended by the service.', false, tokens),
+    unsendable: (): Failure => ({ kind: 'unavailable', reason: 'login', detail: `The key at ${request.credential} cannot be used: it holds a character that no request can carry, such as the end of a line.`, tokens: 'none' }),
     unread: (why: string): Failure => failed(`The model service's answer did not arrive whole: ${short(why)}`, true, 'unknown', true),
     // No answer at all. Only where no connection was made is it certain that nothing was used.
     unreachable: (error: unknown): Failure => {
@@ -286,12 +305,12 @@ function contentOf(items: readonly Record<string, unknown>[]): { calls: ToolCall
 }
 
 async function readTurn(response: Response, request: ResponsesRequest, signal: AbortSignal, tell: ReturnType<typeof teller>): Promise<Asked> {
-  const items: Record<string, unknown>[] = [];
+  const arrived: { at: number; item: Record<string, unknown> }[] = [];
   try {
     if (response.body === null) return tell.unread('it is empty');
     for await (const event of eventsOf(response.body)) {
       if (event.type === 'response.output_item.done') {
-        if (isRecord(event.item)) items.push(event.item);
+        if (isRecord(event.item)) arrived.push({ at: typeof event.output_index === 'number' ? event.output_index : arrived.length, item: event.item });
         continue;
       }
       const id = response.headers.get('x-request-id');
@@ -314,6 +333,8 @@ async function readTurn(response: Response, request: ResponsesRequest, signal: A
               : `was not finished (${tell.short(reason ?? 'no reason given')})`;
         return tell.failed(`The model's turn ${why}. Nothing it asked for in that turn was done.`, false, tokens);
       }
+      // Their order is the provider's: what the model thought goes back before the call it led to.
+      const items = arrived.sort((a, b) => a.at - b.at).map((a) => a.item);
       const { calls, said, refusal } = contentOf(items);
       if (refusal !== null) return tell.failed(`The model declined the request: ${tell.short(refusal)} Nothing it asked for in that turn was done.`, false, tokens);
       return { kind: 'turn', echo: items, calls, said, model: str(last.model), tokens };

@@ -148,6 +148,15 @@ test('line ends, remarks and events of another kind in a stream change nothing',
   assert.deepEqual(got.tokens, { input: 1, output: 2, total: 3 });
 });
 
+test('the parts of a turn are put in the order the provider gives them, not the one they arrive in', async () => {
+  const call = (n: number): Record<string, unknown> => ({ type: 'response.output_item.done', output_index: n, item: { type: 'function_call', call_id: `c${n}`, name: 'read_file', arguments: '{}', status: 'completed' } });
+  const events = [call(2), { type: 'response.output_item.done', output_index: 0, item: { type: 'reasoning', encrypted_content: 'sealed' } }, call(1), { type: 'response.completed', response: { status: 'completed' } }];
+  answered({ raw: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+  const got = await turnOf(send());
+  assert.deepEqual(got.calls.map((c) => c.id), ['c1', 'c2']);
+  assert.deepEqual(got.echo.map((i) => (i as { type: string }).type), ['reasoning', 'function_call', 'function_call']);
+});
+
 test('the input of a tool call is handed on as the model wrote it, readable or not', async () => {
   answered({ calls: [{ name: 'read_file', arguments: '{"path": "REA' }] });
   assert.equal((await turnOf(send())).calls[0]?.sent, '{"path": "REA');
@@ -302,6 +311,50 @@ test('a failure told inside the stream is told apart the same way, and its size 
       assert.equal(got.tokens, 'unknown');
       assert.equal(model.requests.length, 1);
     }
+  }
+});
+
+test('a limit of money named by its type alone is not asked about again', async () => {
+  answered(refusal(429, null, 'insufficient_quota'));
+  const got = await failureOf(send());
+  assert.ok(got.kind === 'unavailable' && got.reason === 'quota');
+  assert.equal(model.requests.length, 1);
+});
+
+test('a key that no request can carry is a matter of the key: nothing is sent, and it is not told', async () => {
+  for (const key of ['two\nlines-of-a-key', 'ключ-from-elsewhere']) {
+    const got = await send({ key });
+    assert.ok(got.kind === 'unavailable' && got.reason === 'login', JSON.stringify(got));
+    assert.equal(got.tokens, 'none');
+    assert.match(got.detail, /file:openai/);
+    for (const part of [key, ...key.split('\n')]) assert.ok(!got.detail.includes(part));
+  }
+  assert.equal(model.requests.length, 0);
+});
+
+test('of the text of a refusal only the beginning is read', async () => {
+  let sent = 0;
+  const endless = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () =>
+      new Response(
+        new ReadableStream({
+          async pull(controller) {
+            sent += 1;
+            controller.enqueue(new Uint8Array(64 * 1024).fill(120));
+            await Bun.sleep(1);
+          },
+        }),
+        { status: 400 },
+      ),
+  });
+  try {
+    const got = await failureOf(send({ url: `http://127.0.0.1:${endless.port}` }));
+    assert.ok(got.kind === 'failed' && !got.retryable);
+    assert.ok(sent < 1000, `${sent} pieces were sent`);
+  } finally {
+    await endless.stop(true);
   }
 });
 
