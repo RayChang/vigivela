@@ -1,10 +1,10 @@
 ---
 title: The wall with a way out (sandbox runtime)
-summary: A second wall engine built on Anthropic's sandbox runtime — chosen with VIGIVELA_WALL=srt, it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands.
+summary: The default wall engine, built on Anthropic's sandbox runtime — it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands.
 category: decisions
 tags: [decisions, containment, executors, dependencies]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
 created: 2026-12-13
 updated: 2026-12-14
 ---
@@ -13,10 +13,10 @@ updated: 2026-12-14
 
 The bubblewrap wall of stage 1 gives a process no network, so a coding agent that calls its model cannot run behind it ([[decisions/claude-code-executor]]). The user decided on 2026-12-12 that the engine of the wall becomes Anthropic's sandbox runtime on every platform, pinned and behind the wall interface, once it passes the wall drills from the compiled program. The second slice of stage 4, built on 2026-12-13, is the Linux half of that. The task file `tasks/2026-12-12-real-executors/todo.md` holds each decision with its reason (S18 to S28); this page is the short form.
 
-## Chosen by the owner, not yet the default
+## The default on both systems
 
-`VIGIVELA_WALL=srt` selects it. The bubblewrap wall stays the default; on a Mac it reports itself unavailable and names `VIGIVELA_WALL=srt` as the remedy. The sandbox runtime wall has now passed the wall drills on a Mac too (the Mac round, 2026-12-14). Whether it becomes the default, on a Mac or everywhere, is the owner's decision, and the specification still says bubblewrap. Every wall drill of stage 1 runs once for each engine (on a Mac, the bubblewrap runs are skipped with that reason).
-> **Status: Outdated** (2026-12-14) — was "the engine answers `unavailable` on a Mac"; now it confines there (see "On a Mac").
+The user made it the default on 2026-12-14, after it had passed the wall drills on Linux and on a Mac. `VIGIVELA_WALL=bwrap` asks for bubblewrap by itself, which gives no process a network and exists on Linux only. Where the default wall cannot be built the service names what is missing and starts nothing. It does not take bubblewrap instead: what an order can do would then depend on the tools a machine happens to have. Every wall drill of stage 1 runs once for each engine, named (on a Mac, the bubblewrap runs are skipped with that reason); a drill that names no wall runs behind the default.
+> **Status: Outdated** (2026-12-14) — was "chosen with `VIGIVELA_WALL=srt`, the bubblewrap wall stays the default".
 
 ## It shows what the old wall shows, and no more
 
@@ -44,7 +44,7 @@ The whole agent is behind one wall, so a command it runs finds what the agent fi
 
 ## The dependency
 
-`@anthropic-ai/sandbox-runtime`, pinned to one exact version. It runs on Bun and inside the compiled executable; two helper files are carried in the program and written to the state directory at start. It needs `bwrap`, `socat` and `rg` on the machine, and `socat` must be installed where the wall shows it, because the bridge to the proxy runs behind the wall too. A killed service leaves its bridge processes; it wrote their sockets down, and the next service ends exactly those.
+`@anthropic-ai/sandbox-runtime`, pinned to one exact version. It runs on Bun and inside the compiled executable; two helper files are carried in the program and written to the state directory at start. It needs `bwrap`, `socat` and `rg` on the machine, and `socat` must be installed where the wall shows it, because the bridge to the proxy runs behind the wall too; of several on the `PATH` the first that is shown is taken. A killed service leaves its bridge processes; it wrote their sockets down, and the next service ends exactly those.
 
 ## On a Mac
 
@@ -63,7 +63,7 @@ The runtime builds a `sandbox-exec` profile instead of a bubblewrap command line
   - a process that ends the reaper is ended by the service;
   - what a walled process may still learn is accepted;
   - the service lock's race goes to its own branch.
-- Renewing the agent's login without a person.
+- The agent's login: a door to the model in the service, outside the wall, with a token the owner makes for it, is proposed and waits for the user (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, Open item 1). It would serve both systems and end the renewal.
 - Commands for the agent behind an inner wall.
 - A stop that arrives while a wall is being built is handled in code and has no drill: the window is a few milliseconds.
 

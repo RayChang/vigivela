@@ -101,6 +101,7 @@ After the wall was built the user doubted that it leaves an AI able to work, ask
 The user decided on 2026-12-12, each as recommended (design, U7 to U10):
 
 - **The engine of the wall becomes Anthropic's sandbox runtime on every platform**, pinned, behind the wall interface. This project's bubblewrap wall stays until the sandbox runtime passes the stage 1 wall drills from the compiled program (stage 1b). Why: one engine ran the whole agent on Linux and on a Mac with the same settings and limits the network by a list of domains; isolation is not what this product is for, and this project's wall had a hole found within a day of being built. Rejected: keeping this project's wall as the only engine (no Mac, no list of domains); the agent's own sandbox as the base (it confines the commands, and the agent itself is held by its own permission rules, not by the system).
+  > **Status: Done** (2026-12-14) — the sandbox runtime passed the drills on Linux and on a Mac and is the default; bubblewrap stays where the owner names it. → [[decisions/sandbox-runtime-wall]]
 - **A gate is `auto` only where a wall is in force.** With the wall off or unavailable every gate is `person`. This is what makes changing the engine a small risk: a machine without a wall asks, it does not run unprotected.
 - **The model key never enters the wall.** For the model API route the service calls the model outside the wall and the commands inside have no network.
 - **Stage 2 does not wait for stage 1b.**
@@ -166,7 +167,7 @@ Stage 3 (→ `tasks/2026-12-12-policy-and-rules/todo.md`). The owner writes `.vi
 - **Resolved** (2026-12-12) What contains an executor on macOS: the agent's own sandbox and the sandbox runtime both did, in the Mac round of the experiment.
 - **Open** (2026-12-12) What contains an executor on Windows, or on a Linux that forbids unprivileged user namespaces — needs: a run on such a machine; the sandbox runtime is the candidate.
 - **Resolved** (2026-12-12) Whether the sandbox runtime replaces this project's wall as the engine on every platform: yes, decided by the user; it happens when stage 1b passes.
-- **Open** (2026-12-12) Whether the sandbox runtime can be started from the compiled program and passes the wall drills — needs: stage 1b.
+- **Resolved** (2026-12-14) Whether the sandbox runtime can be started from the compiled program and passes the wall drills: yes, on Linux and on a Mac — [[decisions/sandbox-runtime-wall]]
 - **Resolved** (2026-12-12) Where the first rules of a project come from when it has none: from the basic, general set that ships with Vigivela, decided by the user — [[decisions/autonomous-delivery]] (Decided on the memo questions)
 - **Resolved** (2026-12-12) What the basic set of rules that ships with Vigivela holds and how it comes into force: a built-in policy the owner accepts once with one command — [[decisions/autonomous-delivery]] (Built: the owner's rules)
 - **Open** (2026-12-12) What general checks Vigivela runs on a project that has none of its own (the other half of U11) — needs: the design of acceptance in stage 5.
