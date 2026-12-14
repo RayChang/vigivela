@@ -12,7 +12,7 @@
 // program who pays (`claude auth status`), and does not start the agent when
 // that is not the billing source the project's owner chose the executor with.
 import { execFile } from 'node:child_process';
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import type { Budget, UsageEntry } from '../core/contracts.ts';
@@ -152,7 +152,12 @@ export function billingSourceOf(status: Record<string, unknown>): string | null 
 // `asked` is the environment the program is asked in: the one its calls get,
 // which behind a wall holds fewer variables than the service's own. A
 // variable can change who pays, so the answer must come from the same ones.
-export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.ProcessEnv = env): Promise<ClaudeCodeHost> {
+// `loginAsFile`: the agent will run behind a wall that shows it its login
+// only as a file (the Mac wall, which closes the keychain). A program that
+// says it is logged in while there is no such file keeps its login where
+// the wall closes it, and is not started: behind the wall it would find no
+// login and end with a message that misleads the owner.
+export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.ProcessEnv = env, options: { loginAsFile?: boolean } = {}): Promise<ClaudeCodeHost> {
   const named = text(env.VIGIVELA_CLAUDE);
   let program: string | null;
   if (named !== null) {
@@ -183,6 +188,15 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
   if (!isRecord(status)) return unavailable(version, `"${name} auth status --json" did not answer with its status${answer.failed ? ` (${answer.failed})` : ''}.`);
   if (status.loggedIn !== true) {
     return { status: 'login_required', program, version, billingSource: null, detail: 'Claude Code is not logged in for the user the service runs as. Log in with "claude" (/login) as that user.' };
+  }
+  if (options.loginAsFile === true && !existsSync(claudeCodeNeeds(env, program).read[1] ?? '')) {
+    return {
+      status: 'login_required',
+      program,
+      version,
+      billingSource: null,
+      detail: `Claude Code is logged in, but its login is not a file: it keeps its login in the macOS keychain, which no process behind the wall can reach, so the agent is not started behind it. Use the model API executor with a key (vigivela config executor model-api --credential <store>:<name>), or run the service with VIGIVELA_WALL=off to let the agent use its login without the wall.`,
+    };
   }
   const billingSource = billingSourceOf(status);
   if (billingSource === null) return unavailable(version, 'Claude Code is logged in, but its status does not say how (no "authMethod"), so who pays is not known.');

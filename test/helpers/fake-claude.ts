@@ -37,6 +37,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   auth?: Record<string, unknown>;
   authWithKey?: Record<string, unknown>;
   scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
+  login?: 'keychain';
 };
 
 function note(record: Record<string, unknown>): void {
@@ -83,6 +84,13 @@ try {
 }
 note({ kind: 'print', purpose, n, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
 
+// A login kept in the keychain is not there for a program behind a wall (the
+// wall closes the keychain's services): the real program then answers that
+// it is not logged in, and so does the stand-in.
+if (script.login === 'keychain' && process.env.SANDBOX_RUNTIME === '1') {
+  process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: 'fake-session', total_cost_usd: 0, permission_denials: [], api_error_status: null })}\n`);
+  process.exit(1);
+}
 
 const step = (scenario?.[purpose] ?? [])[n - 1] as Record<string, unknown> | undefined;
 const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 };

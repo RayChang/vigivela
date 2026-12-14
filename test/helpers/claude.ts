@@ -17,6 +17,11 @@ export interface FakeScript {
   // The status when ANTHROPIC_API_KEY is among the program's variables.
   authWithKey?: Record<string, unknown>;
   scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
+  // Where the program keeps its login. "keychain": not in a file, as the real
+  // program does on a Mac; the stand-in then finds no login when it runs
+  // where the keychain cannot be reached (behind a wall), and says so as the
+  // real program does. Unset: in the file `.claude/.credentials.json`.
+  login?: 'keychain';
 }
 
 export interface FakeCall {
@@ -78,6 +83,13 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
   await fake.set(script);
   await fake.install();
   sb.env.VIGIVELA_CLAUDE = program;
+  // On a Mac the wall shows the agent its login only as a file: a stand-in
+  // whose login is a file has one, made up, where the real program keeps it.
+  if (MAC && script.login !== 'keychain') {
+    const own = join(sb.env.HOME ?? '', '.claude');
+    await mkdir(own, { recursive: true });
+    if (!existsSync(join(own, '.credentials.json'))) await writeFile(join(own, '.credentials.json'), '{"made-up":"not a login"}\n');
+  }
   return fake;
 }
 
