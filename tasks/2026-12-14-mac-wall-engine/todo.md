@@ -38,7 +38,7 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 
 - `(deny default)`, then: any program may be executed; signals and process information only for processes of the same sandbox **instance** (a second `sandbox-exec` with a byte-identical profile cannot signal the first); `kill -KILL -1` inside reaches only the processes of its own sandbox, also those that left their group and session (tried with `SIGURG` and a host process that traps it: not reached).
 - Reads: everything is denied except what is allowed, but `(allow file-read-metadata (vnode-type DIRECTORY))` lets a process `stat` any directory of the machine (its existence, owner and times, not its listing).
-- **Allowing `/System` opens the data volume.** With `/System` allowed, `cat /System/Volumes/Data/Users/<user>/<file>` reads a file of the home directory, because `/System/Volumes/Data` is where the data volume is mounted and the profile matches the path as it is named. `/System/Library` does not do this. The Mac list therefore never holds `/System` itself.
+- **Allowing `/System` opened the data volume, in an early profile.** In a trial with the runtime's own profile and a deny of the home by path, `cat /System/Volumes/Data/Users/<user>/<file>` read a file of the home directory, because `/System/Volumes/Data` is where the data volume is mounted. The Mac list therefore never holds `/System` itself. With the wall's final profile (everything outside what is shown denied), a later trial found that showing `/System` does not open a file of the home that way, and that `/System/Volumes/Data/private/etc/hosts` is readable without `/System` shown: the system resolves the data volume's path to the real one before the profile is asked. Leaving `/System` out is now a second protection, and no drill can catch its removal (T5, mutation 6).
 - Writes: the runtime always allows `/private/tmp/claude` (shared by every process it confines) and a few device files.
 - The environment: the runtime prefixes `env` with its proxy variables and `TMPDIR=/tmp/claude`, and composes `JAVA_TOOL_OPTIONS` with the service's own value.
 - Mach services it allows include the keychain's (`com.apple.SecurityServer`, `com.apple.securityd.xpc`), LaunchServices, power management, distributed notifications and system sounds.
@@ -82,6 +82,10 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 - `src/executor/claude-code.ts`, `probeClaudeCode`: a third parameter `{ loginAsFile }`, false by default. `src/service/server.ts` passes `loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt'`. Linux: always false, same path.
 - `test/helpers/claude.ts`: on darwin a made-up `.claude/.credentials.json` in the drill's home unless the script says `login: 'keychain'`. `test/helpers/fake-claude.ts`: a `login: 'keychain'` mode (only behind the runtime's wall) and a `library` field in what it saw (empty on Linux unless a home holds `Library`). `test/integration/drill-claude-code.test.ts`: `mkdir(..., { recursive: true })` for the login's directory.
 - `test/integration/drill-key-file.test.ts`: two listing comparisons sorted on both systems, same expected values.
+- `src/engine/wall.ts`: new `foldPath` and `samePath`, which are the identity off darwin. `within` compares folded paths. Linux: the same comparison.
+- `src/project/secrets.ts` (`isSecretsDir`), `src/engine/workcopy.ts` (the skip of a hidden directory), `src/engine/projectview.ts` (the listing filter) and `src/project/discovery.ts` (`inspectFile`, still `isWithin`, with both arguments folded): each compares through `foldPath`/`samePath`. Linux: the same comparison.
+- `test/integration/drill-standing-check.test.ts:219`: a darwin branch. The Linux assertion is unchanged.
+- `test/unit/secrets.test.ts`: a new test, on systems other than darwin, that `isSecretsDir` matches the exact case only.
 
 ## Open items
 
@@ -138,9 +142,72 @@ The keychain drill makes its keychain with `CFFIXED_USER_HOME` and `HOME` set to
 - T3c (`7541e03`): drill-claude-code, drill-key-file, live-script → 22 pass, 3 skip (bubblewrap), 0 fail.
 - Found afterwards by the main session, missed by the worker and the verifier: T3c's wrapper wrote what the home's Library held into the stand-in's directory, read-only behind the wall, so its record was always empty and the check proved nothing. Fixed in `0407f37` (the stand-in lists Library in what it delivers).
 
+### Batch 3 (T4, names in another case: `102271b`, `36841e0`) — dispatch-verifier: VERDICT: PASS
+
+- Seen red first, before the fix:
+  - `test/unit/workcopy.test.ts`: a secrets directory kept on disk as `.Vigivela/Secrets` was copied into the work copy (`actual: [ ".Vigivela/Secrets/keys.env" ]`).
+  - `test/unit/secrets.test.ts`: `isSecretsDir` did not know `.VIGIVELA/SECRETS` or `.Vigivela/Secrets`.
+- Already held before the fix, now covered: the model's tools, the write guard, context documents, and the wall (6 spellings, by relative and absolute path, `find -iname`). Bun's `realpathSync` gives the name on disk, and the engine lists both the typed and the real directory. These are in `test/integration/drill-case-names.test.ts` and the unit tests for discovery and the project view.
+- The fix: `foldPath` (NFC and lowercase on darwin, the path as it is elsewhere) in `within`, `isSecretsDir`, the work copy's skip, the project view's filter and `inspectFile`. `inspectFile` keeps `isWithin` with both arguments folded, so Linux compares exactly as before.
+- `drill-standing-check.test.ts:219`: on darwin, `readdirSync` names in place of `existsSync`. The Linux assertion is unchanged.
+- Verifier: `bun run typecheck` → exit 0. `bun test test/unit` → 159 pass, 3 skip, 0 fail. Six integration files → 45 pass, 7 skip, 0 fail.
+
+### What a process can learn about the machine (`ae0dee3`)
+
+- New drill "names the machine" in `drill-mac-wall`. Behind the wall it finds:
+  - no host name (`hostname`, `uname -n`), no network address and no route;
+  - no hardware identity (`ioreg`) and an empty process list;
+  - POSIX shared memory refused;
+  - a file of the home "No such file" through the data volume's path.
+  - What remains to it: `uname -s/-r/-m`, the user name, `sw_vers`, the time zone, and the names in `/` (open item 3).
+
+### Batch 4 (T5, mutation pairs)
+
+Each mutation was applied once (its pattern matched once), built, run, then restored and run again. At the end `git status --short` was empty, the build was rebuilt from clean `src/`, and `drill-mac-wall` → 7 pass, 0 fail. M stands for `drill-mac-wall` "names the machine".
+
+| # | Protection removed | Drill | With the mutation | Restored |
+|---|---|---|---|---|
+| 1 | `kern.hostname` | M | fail (host name shown) | pass |
+| 2 | `net.routetable.` | M | fail (addresses 4, routes 26) | pass |
+| 3 | the `kern.proc` prefixes | M; drill-walls "works in its copy" | fail; fail | pass |
+| 4 | `iokit-get-properties` | M | fail (hardware 4) | pass |
+| 5 | POSIX shm/sem | M | fail (`opened`) | pass |
+| 6 | `/System` added to the system list | M | pass: not caught (see "What the trials found": the data volume's path is resolved first; a second protection) | pass |
+| 7 | the read deny outside what is shown | drill-walls "works in its copy" | fail | pass |
+| 8 | the write deny outside what is shown | four drills | pass: not caught (T5b) | pass |
+| 9 | named operations in the shared scratch deny | two scratch drills | pass: not caught (T5b) | pass |
+| 10 | the hidden-directory deny | drill-sandbox-runtime "directory of the service stays hidden" | fail | pass |
+| 11 | `macCommandParts` checks | unit tests | pass: not caught (T5b) | pass |
+| 12 | `JAVA_TOOL_OPTIONS` rebuilt | unit/sandbox-runtime | pass: not caught. It fails when the test process itself has the variable (T5b) | pass |
+| 13 | the login link writable | drill-claude-code "with a way out" | fail (`loginWritable` true) | pass |
+| 14 | `loginAsFile` ignored | drill-mac-wall "keychain is not started" | fail (`ready`) | pass |
+| 15 | `foldPath` the identity on darwin | unit/workcopy | fail | pass |
+
+The six mutations of "New drills" above (keychain services, the trap, the watcher, scratch kept, shared TMPDIR, final sweep with the watcher) complete the list.
+
 ### The real agent's login (`167c640`), seen red first
 
 The drill (`drill-mac-wall`, "an agent whose login is in the keychain is not started behind the wall") was run against the build before the change: it failed at its first assertion (the executor was `ready`). A throwaway run of the old build showed the order blocked with `executor_error: Claude Code ended with success: Not logged in · Please run /login` after the agent was started. With the change: drill-mac-wall 6 pass; every drill that uses the stand-in (drill-key-file, contract-executors, drill-billing-recovery, drill-claude-code, drill-mac-wall) → 39 pass, 3 skip, 0 fail; unit/claude-code passes.
+
+### What should change in `docs/` (written here, not done: this round changes no document of `docs/`)
+
+- `docs/vigivela-implementation-spec.md`, "The wall with a way out":
+  - "It is built for Linux so far. On another system the service reports `unavailable`." → it is built for Linux and macOS. On a Mac it uses `sandbox-exec` and needs no other program.
+  - Add the Mac's differences:
+    - anything not shown, or hidden, answers "no such file";
+    - the scratch space is a home and a temporary directory of the process's own in `<state>/wall/scratch/`, removed when the process ends;
+    - no IPC, host name, routes, process table or hardware identity;
+    - no bridges and no `bridges.json`;
+    - the keychain is closed;
+    - the reaper and its lifeline end what a process leaves running.
+  - "Of the state directory a process sees the names that lead to its copy and to the wall's two helper files" holds on Linux. On a Mac the process sees no names: listing such a directory is refused.
+  - "the scratch space is held in memory" (What the wall does not do): on a Mac it is on disk, in the state directory, while the process runs.
+  - The bubblewrap wall on a Mac reports `unavailable` with the remedy `VIGIVELA_WALL=srt`.
+- `docs/vigivela-implementation-spec.md`, "The bubblewrap wall stays the default until the sandbox runtime wall has passed the wall drills on a Mac as well (stage 1b of the plan)": record the Mac result and the user's decision on the default, once both exist.
+- `docs/vigivela-implementation-spec.md`, the Claude Code executor:
+  - On a Mac behind the wall, an agent whose login is in the keychain is reported as needing its login and is not started.
+  - Whatever the user decides for open item 1.
+- `docs/vigivela-implementation-plan.md`, stage 1b: the Mac half built, with the drills that passed and the open items.
 
 ### Incident: a trial with a keychain before the drill existed
 

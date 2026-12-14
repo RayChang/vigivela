@@ -20,11 +20,11 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** A trial deny with `(with errno 2)` changed `cat` but not `touch` or `stat`; reading the runtime's profile showed the named operations.
 - **Tripwire.** Every deny in `macAdditions` names `file-read-data`, `file-read-metadata`, `file-write-create`, `file-write-unlink` and `file-write-data` besides the wildcards. The scratch drill in `test/integration/drill-mac-wall.test.ts` asserts that a write to `/tmp/claude` is refused.
 
-## Allowing `/System` shows the home directories
+## A trial against one profile was kept as a rule for another
 
-- **Failure mode.** `/System` looked like a safe system directory to show. `/System/Volumes/Data` is where the data volume is mounted, and the profile matches paths as they are named, so `/System/Volumes/Data/Users/<user>/<file>` became readable.
-- **Signal.** A trial that read a file of the home through that path.
-- **Tripwire.** `MAC_SYSTEM_DIRS` lists `/System/Library` and never `/System`; the comment above it says why.
+- **Failure mode.** An early trial, with the runtime's own profile and a deny of the home by path, read a file of the home through `/System/Volumes/Data/Users/<user>/<file>`. That became the rule "never show `/System`" and a lesson that showing it opens the home. Against the wall's final profile, which denies everything outside what is shown, a mutation that adds `/System` broke no drill. A trial then showed why: the system resolves the data volume's path to the real one before the profile is asked, so showing `/System` no longer opens the home that way.
+- **Signal.** The mutation pair: the drill meant to catch the change passed with it.
+- **Tripwire.** A finding from a trial names the profile it was made against. When the profile changes, repeat the trial, or prove the finding again with a mutation pair. `MAC_SYSTEM_DIRS` still lists `/System/Library` and not `/System`, as a second protection.
 
 ## `kill -KILL -1` inside a sandbox also ends the caller
 
