@@ -110,6 +110,14 @@ Reported by the user on 2026-12-14, Claude Code 2.1.346, Vigivela `ebdd571`:
 - **Step 3 failed, for a reason of the wall's own.** The agent ended at its start: `ENOENT: no such file or directory, mkdir '/tmp/claude-501'`. On a Mac Claude Code keeps temporary files in `/tmp` unless `CLAUDE_CODE_TMPDIR` names another place ("Default: `/tmp` on macOS, `os.tmpdir()` on Linux and Windows", code.claude.com/docs/en/env-vars). The wall set `TMPDIR` only. No stand-in had shown this, because the stand-in did not make such a directory.
 - Found while fixing it: with `CLAUDE_CONFIG_DIR` inside the home, the variable named the user's directory, where the walled program finds its login and cannot write. On Linux the same path lies in the wall's own home and can be written.
 
+Checks of the fix, on Linux, 2026-12-14:
+
+- The new assertions fail without the change (the variable, the adapter's needs, the drill of the agent behind the wall) and pass with it.
+- `dispatch-verifier` on the first version → `VERDICT: FAIL`: a path with `..` in it, or written in another case on a Mac, was placed beside the process's own home. Corrected with a test that failed first; `dispatch-verifier` again, fresh context → `VERDICT: PASS`.
+- `bun run typecheck` → exit 0. `bun run test` → exit 0: 423 pass, 22 skip, 0 fail, 445 tests; checkpointer conformance: the same results as MemorySaver.
+
+Not run: the fix on a Mac, and the real agent behind the Mac wall. The specification does not name the variable for temporary files yet; that waits for the end of the trial and the user's agreement to the change of `docs/`.
+
 Both are fixed on `bugfix/mac-agent-temp-dir`. The stand-in now makes the directory the real program makes, and a drill moves the configuration directory. Steps 3 to 6 wait for the fix on the Mac; the login made there is kept.
 
 Before step 1 may become part of `setup`: it must not be able to bring up that dialog, nor leave the reset anything to rename. To try: close the authorization service as well, and refuse writes to `~/Library/Keychains`; or sign in where no window can open.
