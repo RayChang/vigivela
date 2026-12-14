@@ -4,9 +4,9 @@ summary: Vigivela is one Bun-compiled executable; a single per-user service owns
 category: decisions
 tags: [decisions, runtime, service, persistence]
 status: seedling
-sources: [docs/vigivela-implementation-spec.md, tasks/2026-12-11-m1-phase-1/todo.md]
+sources: [docs/vigivela-implementation-spec.md, tasks/2026-12-11-m1-phase-1/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-14
 ---
 
 # Bun runtime and one local service
@@ -23,7 +23,7 @@ updated: 2026-12-11
 
 ## One service per user
 
-- **Single instance.** The service takes an exclusive SQLite lock (`locking_mode=EXCLUSIVE` plus `BEGIN EXCLUSIVE`) on `<state>/service.lock`. The kernel releases the lock when the process dies, so a crash never leaves a stale lock. A second service exits with code 7, and the systemd unit sets `RestartPreventExitStatus=7` so systemd does not keep restarting it.
+- **Single instance.** The service takes a SQLite lock (`locking_mode=EXCLUSIVE` plus `BEGIN IMMEDIATE`) on `<state>/service.lock`. `BEGIN IMMEDIATE` asks for the one lock a single process can hold, in one step, so among services that start at the same moment exactly one wins and the rest are refused at once. Until 2026-12-14 the statement was `BEGIN EXCLUSIVE`, which needs every other process to let go of its shared lock first: services starting together each refused the others and none was left ([[lessons/phase-1]]). A build before the change and one after it keep each other out. The kernel releases the lock when the process dies, so a crash never leaves a stale lock. A second service exits with code 7, and the systemd unit sets `RestartPreventExitStatus=7` so systemd does not keep restarting it.
 - **Thin client.** The CLI never opens the database. It sends JSON RPC over HTTP on a Unix socket (`POST /rpc/<method>`) in a 0700 runtime directory. The service owns project resolution, discovery and every write. Each order lookup is scoped by project ID inside the SQL itself, so another project's order looks exactly like a missing one.
 - **Autostart.** When no service answers, the CLI starts a detached one. If two clients race, the losing service exits with code 7 and both clients use the winner.
 - **Shutdown order.** A graceful `server.stop()` lets in-flight replies finish. The service then removes the socket, closes the database, and releases the lock last.

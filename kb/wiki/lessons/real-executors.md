@@ -4,7 +4,7 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md]
 created: 2026-12-13
 updated: 2026-12-14
 ---
@@ -192,6 +192,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The verifier's brief said to run the acceptance commands in the foreground and never to wait by looking for a process name ([[lessons/isolated-work-import]] has the first case). It still started `until … && ! pgrep -f "bun run test"; do sleep 5; done` in the background. The pattern matched the loop's own command line, so the loop never ended. Its first report came through; the report of the follow-up check was held back, because an agent with background work still running hands back one report only. The same loop of a verifier of stage 3 had been running for a day, and was the cause of a completion notice that kept coming back.
 - **Signal.** A notice that the agent "stopped with background work of its own still running", twice, and a follow-up report that did not arrive. `ps` showed two shells of this session sleeping in such a loop.
 - **Tripwire.** A sentence in a brief does not stop it. After every verifier's report the main session lists its own session's shells that hold `pgrep -f` or a `sleep` loop (`ps -eo pid,ppid,etimes,cmd`), stops a stuck one by its process id, and only then sends a follow-up. A notice about background work still running after a report is the same signal: look before asking again.
+
+## A stand-in's child looked like the stand-in for a moment
+
+- **Failure mode.** The test of the bridges a killed service left behind used `sh -c 'sleep 300' UNIX-LISTEN:<socket>,fork` as a bridge. The shell forks before it runs `sleep`, and until the child calls exec it carries the shell's arguments. The test called `endLeftoverBridges` as soon as the shell existed. When the process table was read in that moment, two processes carried the argument, both were ended, and the test saw two log lines where it expects one. The code under test was right: a real bridge forks a process for each connection.
+- **Signal.** One failure in four full runs on Linux, with two pids two apart in the assertion, on a branch that had not changed the code under test. A probe then started the same command line 300 times and found two processes carrying the argument in 218 of them.
+- **Fix and tripwire.** The test waits until exactly one process carries each socket's argument before it acts. A test that finds processes by their arguments waits for that count to settle, not for a pid to exist. A flaky test is run in a loop with every core kept busy, before and after its fix, and both counts go into the task file.
 
 ## See also
 

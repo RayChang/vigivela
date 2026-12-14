@@ -4,6 +4,14 @@
 
 ---
 
+## [2026-12-14] capture | Two flaky tests and the Linux check of the Mac round
+- Decision: the single-instance lock takes `BEGIN IMMEDIATE`, so that exactly one of the services that start together wins.
+- Lessons:
+  - a lock taken in two steps let every contender lose;
+  - a stand-in's child looked like the stand-in for a moment;
+  - a list of what changed for the other system was written by hand, and missed one.
+- Pages updated: [[decisions/runtime-and-service]], [[lessons/phase-1]], [[lessons/real-executors]], [[lessons/mac-wall]]
+
 ## [2026-12-14] capture | The Mac round: the service's teardown, the decisions and five more lessons
 - Lessons:
   - the sandbox judges a path after resolving links;
