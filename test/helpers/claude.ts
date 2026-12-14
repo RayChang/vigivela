@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import type { ConfigView } from '../../src/core/contracts.ts';
 import { makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { writeFiles, type Drill } from './orders.ts';
-import { wallEnv } from './wall.ts';
+import { MAC, wallEnv } from './wall.ts';
 
 const STAND_IN = join(import.meta.dir, 'fake-claude.ts');
 
@@ -38,6 +38,8 @@ export interface FakeClaude {
   set(script: FakeScript): Promise<void>;
   // Every call so far; `prints` leaves out the status queries.
   calls(): FakeCall[];
+  // On a Mac: what lies in the process's home under Library besides Caches/bun (Bun's own transpiler cache), one path per line, over every call.
+  libraryExtras(): string[];
   prints(): FakeCall[];
   // Take the program away, and put it back.
   remove(): Promise<void>;
@@ -63,6 +65,8 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
             .filter(Boolean)
             .map((line) => JSON.parse(line) as FakeCall)
         : [],
+    libraryExtras: () =>
+      existsSync(join(dir, 'library-extras.txt')) ? readFileSync(join(dir, 'library-extras.txt'), 'utf8').split('\n').filter(Boolean) : [],
     prints: () => fake.calls().filter((c) => c.kind === 'print'),
     remove: async () => {
       await writeFile(program, '');
@@ -71,6 +75,16 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
     install: async () => {
       // The program names its own directory: behind a wall no variable of the service reaches it.
       await writeFile(program, `#!/bin/sh\nFAKE_CLAUDE_DIR="${dir}" exec "${process.execPath}" "${STAND_IN}" "$@"\n`);
+      if (MAC) {
+        // The same program, but not by `exec`: when it ends, the program lists what the wall's home holds under
+        // Library besides Bun's transpiler cache, which Bun writes there when it runs a source file.
+        const extras = join(dir, 'library-extras.txt');
+        const lib = '"$HOME/Library"';
+        await writeFile(
+          program,
+          `#!/bin/sh\nFAKE_CLAUDE_DIR="${dir}" "${process.execPath}" "${STAND_IN}" "$@"\ncode=$?\n: >> "${extras}"\nfind ${lib} ! -path ${lib} ! -path ${lib}/Caches ! -path ${lib}/Caches/bun ! -path "${'$'}HOME/Library/Caches/bun/*" >> "${extras}" 2>/dev/null\nexit $code\n`,
+        );
+      }
       await chmod(program, 0o755);
     },
   };
