@@ -3,6 +3,7 @@
 // writes must land together.
 import type { ProcessRecord } from '../executor/process.ts';
 import type {
+  ResolverAnswer,
   ArtifactRef,
   ContextVersion,
   LeftOutChange,
@@ -166,6 +167,58 @@ export function answerQuestion(db: Database, questionId: string, answer: string,
     now,
     questionId,
   );
+}
+
+// The resolver answers a question: as `answerQuestion`, and the answer keeps
+// whether it was a default the project does not settle, and its evidence.
+export function answerQuestionAsResolver(db: Database, questionId: string, answer: string, actor: string, assumed: boolean, evidence: string[], now: string): void {
+  db.query(
+    "UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, resolver_answer = ?, resolver_assumed = ?, resolver_evidence = ?, resolver_by = ?, resolver_mode = 'auto' WHERE question_id = ? AND answer IS NULL",
+  ).run(answer, actor, now, answer, assumed ? 1 : 0, JSON.stringify(evidence), actor, questionId);
+}
+
+// The resolver's answer in `shadow`: kept with the question and not given to
+// anyone. The question's own answer stays the person's.
+export function recordShadowAnswer(db: Database, questionId: string, answer: string, actor: string, assumed: boolean, evidence: string[]): void {
+  db.query("UPDATE questions SET resolver_answer = ?, resolver_assumed = ?, resolver_evidence = ?, resolver_by = ?, resolver_mode = 'shadow' WHERE question_id = ?").run(
+    answer,
+    assumed ? 1 : 0,
+    JSON.stringify(evidence),
+    actor,
+    questionId,
+  );
+}
+
+// Who answered each answered question of a revision, for those the resolver answered.
+export function resolverAnswerers(db: Database, orderId: string, revision: number): Map<string, string> {
+  const rows = db
+    .query<{ question_id: string; answered_by: string }, [string, number]>('SELECT question_id, answered_by FROM questions WHERE order_id = ? AND revision = ? AND answered_by LIKE \'resolver:%\'')
+    .all(orderId, revision);
+  return new Map(rows.map((r) => [r.question_id, r.answered_by]));
+}
+
+// Every question of the order the resolver answered, oldest first: in `auto`
+// when it answered, in `shadow` once the person replied.
+export function listResolverAnswers(db: Database, orderId: string): ResolverAnswer[] {
+  return db
+    .query<
+      { question_id: string; text: string; answer: string | null; resolver_answer: string; resolver_assumed: number; resolver_evidence: string | null; resolver_by: string; resolver_mode: string },
+      [string]
+    >(
+      'SELECT question_id, text, answer, resolver_answer, resolver_assumed, resolver_evidence, resolver_by, resolver_mode FROM questions WHERE order_id = ? AND resolver_answer IS NOT NULL ORDER BY asked_at, rowid',
+    )
+    .all(orderId)
+    .filter((r) => r.resolver_mode === 'auto' || r.answer !== null)
+    .map((r) => ({
+      questionId: r.question_id,
+      question: r.text,
+      answer: r.resolver_answer,
+      assumed: r.resolver_assumed === 1,
+      evidence: r.resolver_evidence ? (JSON.parse(r.resolver_evidence) as string[]) : [],
+      answeredBy: r.resolver_by,
+      mode: r.resolver_mode === 'shadow' ? ('shadow' as const) : ('auto' as const),
+      personAnswer: r.resolver_mode === 'shadow' ? r.answer : null,
+    }));
 }
 
 // --- Revisions ------------------------------------------------------------------

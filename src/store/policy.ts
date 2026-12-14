@@ -147,7 +147,9 @@ export function recordPersonDecision(db: Database, orderId: string, stateVersion
     .all(orderId, stateVersion)
     .map(toDecision);
   for (const decision of open) {
-    const comparable = decision.mode === 'shadow' && (decision.verdict === 'allow' || decision.verdict === 'deny');
+    // A gate with no command that stands for the conclusion (`clarify`: a person's reply
+    // cannot be compared with the resolver's answer) counts conclusions and no agreement.
+    const comparable = decision.mode === 'shadow' && (decision.verdict === 'allow' || decision.verdict === 'deny') && decision.gate !== 'clarify';
     const agreed = comparable ? (AGREES[decision.gate][decision.verdict as 'allow' | 'deny'] === command ? 1 : 0) : null;
     db.query('UPDATE system_decisions SET person_command = ?, person_actor = ?, person_at = ?, agreed = ? WHERE decision_id = ?').run(command, actor, now, agreed, decision.decisionId);
   }

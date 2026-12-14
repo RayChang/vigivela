@@ -346,3 +346,11 @@ test('the resolver is asked while runs and its share of the tokens are left, and
   // Without a token limit only the runs cap it.
   assert.deepEqual(resolverCaps(limits, 1, 1_000_000, null), { ask: { run: 2, of: 2 } });
 });
+
+test('the caps of the resolver end their sentence as the gate says: a person answers at clarify', () => {
+  const limits = { resolutionRuns: 2, resolutionShare: 0.5 };
+  assert.deepEqual(resolverCaps(limits, 2, 0, null, 'A person answers.'), { stop: 'The resolver was asked 2 time(s) for this order, which is the cap (limits.resolutionRuns). A person answers.' });
+  assert.deepEqual(resolverCaps(limits, 0, 50, 100, 'A person answers.'), { stop: "The resolver used 50 token(s); its share of the order's 100 is 50 (limits.resolutionShare 0.5). A person answers." });
+  assert.deepEqual(resolverCaps(limits, 2, 0, null), { stop: 'The resolver was asked 2 time(s) for this order, which is the cap (limits.resolutionRuns). A person decides.' });
+  assert.deepEqual(resolverCaps(limits, 1, 0, 100, 'A person answers.'), { ask: { run: 2, of: 2 } });
+});

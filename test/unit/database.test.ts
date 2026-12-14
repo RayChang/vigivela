@@ -494,3 +494,22 @@ test('a version 12 database opens with the canary tables added and every row as 
   assert.throws(() => db.run(`INSERT INTO gate_holds (hold_id, project_id, gate, reason, cause, held_at) VALUES ('hld_1', 'prj_none', 'accept', 'r', '{}', '${at}')`), /FOREIGN KEY constraint failed/);
   db.close();
 });
+
+test('a version 14 database opens with the resolver\'s answer kept with a question and every row as it was', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 14)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 14');
+  const at = '2026-12-14T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 15);
+  assert.deepEqual(db.query('SELECT project_id, root FROM projects').all(), [{ project_id: 'prj_1', root: '/p' }]);
+  const columns = db.query<{ name: string }, []>('PRAGMA table_info(questions)').all().map((c) => c.name);
+  for (const column of ['resolver_answer', 'resolver_assumed', 'resolver_evidence', 'resolver_by', 'resolver_mode']) assert.ok(columns.includes(column), column);
+  db.close();
+});

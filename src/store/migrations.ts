@@ -697,6 +697,21 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX audits_by_project ON audits (project_id, marked_at);
     `,
   },
+  {
+    // Stage 5, slice 8: the `clarify` gate. A question keeps the answer the
+    // resolver gave it, whole, in either mode and whether or not the worker was
+    // given it: the answer, whether it was a default the project does not
+    // settle, the evidence, who answered and the mode. Additive: NULL for every
+    // question the resolver was not asked.
+    version: 15,
+    sql: `
+      ALTER TABLE questions ADD COLUMN resolver_answer TEXT;
+      ALTER TABLE questions ADD COLUMN resolver_assumed INTEGER CHECK (resolver_assumed IN (0, 1));
+      ALTER TABLE questions ADD COLUMN resolver_evidence TEXT;
+      ALTER TABLE questions ADD COLUMN resolver_by TEXT;
+      ALTER TABLE questions ADD COLUMN resolver_mode TEXT CHECK (resolver_mode IN ('auto', 'shadow'));
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

@@ -108,14 +108,16 @@ export function resolverCaps(
   asked: number,
   usedTokens: number,
   maxTokens: number | null,
+  // What closes a sentence of a cap: the person's part at the gate.
+  person = 'A person decides.',
 ): { ask: { run: number; of: number } } | { stop: string } {
   if (asked >= limits.resolutionRuns) {
-    return { stop: `The resolver was asked ${asked} time(s) for this order, which is the cap (limits.resolutionRuns). A person decides.` };
+    return { stop: `The resolver was asked ${asked} time(s) for this order, which is the cap (limits.resolutionRuns). ${person}` };
   }
   if (maxTokens !== null) {
     const share = Math.floor(maxTokens * limits.resolutionShare);
     if (usedTokens >= share) {
-      return { stop: `The resolver used ${usedTokens} token(s); its share of the order's ${maxTokens} is ${share} (limits.resolutionShare ${limits.resolutionShare}). A person decides.` };
+      return { stop: `The resolver used ${usedTokens} token(s); its share of the order's ${maxTokens} is ${share} (limits.resolutionShare ${limits.resolutionShare}). ${person}` };
     }
   }
   return { ask: { run: asked + 1, of: limits.resolutionRuns } };

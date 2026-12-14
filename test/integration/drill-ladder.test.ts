@@ -84,7 +84,7 @@ test('strict scope, no person: an out-of-scope first attempt is told why, the se
   // Nobody decided anything after the approval that started the work.
   assert.deepEqual(personActs(r.interventions.events), ['approval']);
   assert.equal(r.interventions.corrections, 1);
-  assert.deepEqual(Object.keys(r.autonomy).sort(), ['assumptions', 'blocks', 'decisions', 'leftOut', 'referred', 'refused', 'verification']);
+  assert.deepEqual(Object.keys(r.autonomy).sort(), ['assumptions', 'blocks', 'decisions', 'leftOut', 'referred', 'refused', 'resolverAnswers', 'verification']);
   assert.equal(r.autonomy.blocks.length, 1);
   const block = r.autonomy.blocks[0] as BlockRecord;
   assert.deepEqual(Object.keys(block).sort(), ['attempt', 'blockId', 'command', 'endedAt', 'endedBy', 'ending', 'facts', 'kind', 'openedAt', 'resumeAt', 'revision', 'rung', 'step', 'steps']);
@@ -674,7 +674,7 @@ test('a question waits for a person whatever its category says; an unknown categ
   );
   for (const [request, category, detail, what] of [
     ['An unknown category', null, /it gave the category "whatever_suits_me", which is not a known one/, /A question of this kind is a person's to answer\./],
-    ['A known category', 'fact_about_project', /\(category fact_about_project\)/, /A resolver that could look this up in the project is not built: a person answers\./],
+    ['A known category', 'fact_about_project', /\(category fact_about_project\)/, /The question was asked at intake, before an agreement is in force: the resolver is not asked\. A person answers\./],
     ['An uncategorized question', null, /it gave no category/, /A question of this kind is a person's to answer\./],
   ] as const) {
     const orderId = await submit(d, request);

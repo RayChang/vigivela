@@ -889,6 +889,22 @@ export type VerifiedBy = 'tool' | 'command' | 'evaluator' | 'person' | 'none';
 
 // How the order went with regard to people: what stopped it, what the system
 // decided, what stayed out of the project, and what each criterion rests on.
+// A question the resolver answered, with the answer whole. In `auto` the worker
+// was given it; in `shadow` a person answered and this was only recorded.
+export interface ResolverAnswer {
+  questionId: string;
+  question: string;
+  answer: string;
+  // True where the project does not settle it and the resolver took a default.
+  assumed: boolean;
+  evidence: string[];
+  // The role actor that answered.
+  answeredBy: string;
+  mode: 'auto' | 'shadow';
+  // The person's reply in `shadow`; null in `auto`.
+  personAnswer: string | null;
+}
+
 export interface AutonomyReport {
   blocks: BlockRecord[];
   decisions: SystemDecision[];
@@ -899,8 +915,12 @@ export interface AutonomyReport {
   leftOut: { revision: number; attempt: number; changes: LeftOutChange[] }[];
   // Writes the service refused during a call, by attempt.
   refused: { revision: number; attempt: number; writes: RefusedWrite[] }[];
-  // Defaults taken instead of asking (none before the clarify gate is built).
+  // One line for each default the resolver took and the worker was given:
+  // "Asked: QUESTION Assumed: ANSWER".
   assumptions: string[];
+  // Each question the resolver answered, in `auto` or (once a person replied) in
+  // `shadow`. A report stored without it reads an empty list.
+  resolverAnswers: ResolverAnswer[];
   // What the verdict on each criterion of the final revision rests on; `none`
   // when it was not checked or its check did not reach a verdict.
   verification: { criterionId: string; by: VerifiedBy; result: CriterionOutcome | null }[];
