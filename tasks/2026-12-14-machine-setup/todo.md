@@ -12,7 +12,7 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] Dispatch table (`dispatch.md`)
 - [x] The user approves the dispatch table (2026-12-14)
 - [x] Batch 1: `doctor`, the machine's key file, on Linux
-- [ ] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
+- [x] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
 - [ ] Machine settings and the try-out (after the judging roles are merged)
 - [ ] `setup` and the question in `init`
 - [ ] The ten acceptance criteria of `design.md`, on Linux
@@ -29,7 +29,9 @@ Decided while batch 1 was built:
 - The writer of the machine's key file refuses a line that would make the file larger than its reader takes.
 - The prompt without echo (`src/cli/secret-prompt.ts`) and the writer (`src/project/machine-keys.ts`) have no command yet: `setup` is their first user. Until then an owner writes the file by hand.
 
-Follow-ups: none outside the checklist.
+Follow-ups:
+
+- On a Mac the line of Claude Code says "cannot be used (login required)" and then "Claude Code is logged in, but its login is not a file": both are true, and together they read as a contradiction (`src/service/doctor.ts`, `claudeFinding`). Deferred to the decision on the agent's login on a Mac (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, Open item 1), which changes what the line has to say.
 
 ## Results
 
@@ -41,6 +43,9 @@ Batch 1, on Linux, 2026-12-14, commits "keep a key once for the whole machine" a
 - `dispatch-verifier`, fresh context, typecheck, ten test files and `doctor` in a throwaway state → `VERDICT: PASS`, no defects.
 - `test/integration/doctor.test.ts` first linked `/usr/bin/sh`, which a Mac does not have: found by looking for the failure the Mac had just shown in another test, and corrected before it ran there.
 
-Not run: anything of batch 1 on a Mac. To run: `bun install && bun run test`.
+On a Mac, 2026-12-14, `ebdd571`, reported by the user:
+
+- `bun run test` → exit 0: 427 pass, 15 skip, 0 fail, 442 tests, about 334 s; checkpointer conformance: the same results as MemorySaver. The run listed no names for the skips.
+- `vigivela doctor` in a throwaway state, outside a project: the service `ok`, the wall `ok` (sandbox runtime), Claude Code a `problem` (its login is in the keychain, which no walled process reaches; use the model API with a key), the model API `attention` (no key), "Not ready". No account and no directory in it. Its exit code was not captured.
 
 Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped once because the table lacked `src/service/server.ts`; task 2 stopped at three assertions outside its files, which the main session changed. The main session corrected the texts of `doctor` after its review.
