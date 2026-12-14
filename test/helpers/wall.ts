@@ -65,9 +65,15 @@ export function macProcesses(withEnvironment = false): { pid: number; line: stri
   return out;
 }
 
-// Host processes that carry `value` as one whole argument.
+// Host processes that sleep with `value` as their argument (`sleep <value>`),
+// as the drills' markers do. The host's process table gives a command line
+// joined by spaces, not its arguments, so a shell whose script text ends in
+// the marker would match a looser test; this one matches the whole line.
 export function macProcessesWith(value: string): number[] {
   return macProcesses()
-    .filter((p) => p.line.split(/\s+/).includes(value))
+    .filter((p) => {
+      const words = p.line.trim().split(/\s+/);
+      return words.length === 2 && (words[0] === 'sleep' || words[0] === '/bin/sleep') && words[1] === value;
+    })
     .map((p) => p.pid);
 }
