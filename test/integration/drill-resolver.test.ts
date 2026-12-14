@@ -28,7 +28,7 @@ const tokens = (callId: string, total: number): Record<string, unknown> => ({ ca
 // The worker passes only when it was handed the resolver's approach.
 const withApproach = (text: string, content: string): Record<string, unknown> => ({ when: { resolutionContains: text }, then: result(content), else: result('still wrong\n') });
 
-type Policy = { gates?: Record<string, string>; limits?: Record<string, unknown>; change?: Record<string, unknown>; admission?: unknown[] };
+type Policy = { gates?: Record<string, string>; ceilings?: Record<string, number>; limits?: Record<string, unknown>; change?: Record<string, unknown>; admission?: unknown[] };
 
 async function setup(executorScript: Record<string, unknown>, rules: Policy | null, env: Record<string, string> = {}): Promise<Drill> {
   const d = await baseSetup(executorScript, {}, 'project', env);
@@ -255,6 +255,73 @@ test('a run is not started once the resolver used its share of the order\'s toke
   assert.equal(blocked.waiting?.cause, 'no_progress');
   assert.equal(briefOf(blocked).tried.at(-1)?.what, 'The resolver used 250 token(s); its share of the order\'s 1000 is 200 (limits.resolutionShare 0.2). A person decides.');
   assert.equal(roleCalls(d, orderId).length, 1, 'no second run was started');
+});
+
+// --- The day's ceiling counts what the resolver used ---------------------------------
+
+const DAY = 30_000;
+const ORDER_LIMIT = 20_000;
+const WORK_CALL = 100;
+const worked = (content: string, callId: string): Record<string, unknown> => ({ ...result(content), usage: [{ ...tokens(callId, WORK_CALL), phase: 'execution' }] });
+
+// Two orders of one project under a policy that starts by rule. The first gets stuck twice and its
+// resolver reports `resolverTokens`; the second is submitted after it closed. Returns what is read of both.
+async function dayOfTwoOrders(resolverTokens: number): Promise<{ d: Drill; first: string; second: string }> {
+  const d = await setup(
+    script([
+      {
+        match: 'first stuck',
+        intake: [{ respond: 'proposal', proposal: proposal({ criteria: A, budget: budget(6, ORDER_LIMIT) }) }],
+        execute: [worked('one\n', 'w-1'), worked('two\n', 'w-2'), { when: { resolutionContains: 'Write the word alpha' }, then: worked('alpha\n', 'w-3'), else: worked('still wrong\n', 'w-3') }],
+        resolve: [{ respond: 'approach', approach: 'Write the word alpha into result.txt.', usage: [tokens('resolve-1', resolverTokens)] }],
+      },
+      {
+        match: 'second plain',
+        intake: [{ respond: 'proposal', proposal: proposal({ criteria: [contains('S', 'result.txt', 'omega')], budget: budget(6, ORDER_LIMIT) }) }],
+        execute: [worked('omega\n', 'w-4')],
+      },
+    ]),
+    {
+      gates: { start: 'auto', unblock: 'auto' },
+      limits: { resolutionRuns: 2 },
+      admission: [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: ORDER_LIMIT, maxAttempts: 6 }],
+      ceilings: { orderTokens: 100_000, dailyTokens: DAY, ordersPerDay: 50 },
+    },
+  );
+  const first = await submit(d, 'first stuck order');
+  assert.equal((await until(d, first, 'closure', inState('closed'))).outcome, 'succeeded');
+  const r = (await report(d, first)).report;
+  // The numbers the day rests on, from the product's own record of the first order.
+  assert.deepEqual(r?.usage.byPhase.resolution, { calls: 1, measuredCalls: 1, knownTokens: resolverTokens });
+  assert.equal(r?.usage.knownTokens, 3 * WORK_CALL + resolverTokens, 'three work calls and the resolver\'s one');
+  assert.equal(roleCalls(d, first).length, 1);
+  const second = await submit(d, 'second plain order');
+  return { d, first, second };
+}
+
+test('what the resolver used counts against the project\'s tokens per day: a second order that the work calls alone would leave inside the ceiling waits for a person', async () => {
+  const resolverTokens = 12_000;
+  const { d, second } = await dayOfTwoOrders(resolverTokens);
+  const used = 3 * WORK_CALL + resolverTokens;
+  // The work calls alone: 300 + 20000 is inside 30000. With the resolver's 12000 it is not.
+  assert.ok(3 * WORK_CALL + ORDER_LIMIT <= DAY && used + ORDER_LIMIT > DAY);
+  const held = await until(d, second, 'the approval decision', pendingKind('approve_revision'));
+  assert.match(held.waiting?.detail ?? '', new RegExp(`The rules did not start it by themselves: With this order the project could reach ${used + ORDER_LIMIT} tokens in 24 hours \\(${used} used, 0 left to other orders the system started\\); the ceiling is ${DAY}\\.`));
+  const start = concluded(d, second).filter((c) => c.gate === 'start');
+  assert.deepEqual(start.map((c) => [c.verdict, c.mode]), [['escalate', 'auto']]);
+  assert.match(start[0]?.reason ?? '', new RegExp(`the ceiling is ${DAY}\\.$`));
+  assert.deepEqual(roleCalls(d, second), [], 'the second order called no role');
+});
+
+test('the control: with a resolver that used few tokens the same second order is started by the rule', async () => {
+  const resolverTokens = 50;
+  const { d, first, second } = await dayOfTwoOrders(resolverTokens);
+  assert.equal((await until(d, second, 'closure', inState('closed'))).outcome, 'succeeded');
+  assert.equal(roleCalls(d, first).length, 1);
+  const start = concluded(d, second).filter((c) => c.gate === 'start');
+  assert.deepEqual(start.map((c) => [c.verdict, c.decider]), [['allow', 'rule']]);
+  // The one thing a person did for the second order: nothing.
+  assert.deepEqual(personActs((await report(d, second)).report?.interventions.events ?? []), []);
 });
 
 // --- Impossible, and a change ------------------------------------------------------
