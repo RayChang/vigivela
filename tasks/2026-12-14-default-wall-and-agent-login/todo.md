@@ -14,7 +14,7 @@ Part 1, the default:
 - [x] `bun run build`, `bun run typecheck`, `bun run test` on Linux
 - [x] Independent verification (`dispatch-verifier`, fresh context)
 - [x] On a Mac: the suite once, with no `VIGIVELA_WALL` set by the harness (one failure, in a test's own assumption; fixed, see Results)
-- [ ] On a Mac: `test/unit/wall.test.ts` again with the fix, and the checkpointer conformance, which the failure kept from running
+- [x] On a Mac: `test/unit/wall.test.ts` again with the fix, and the checkpointer conformance, which the failure kept from running
 
 Part 2, the agent's login:
 
@@ -103,6 +103,6 @@ On a Mac, 2026-12-14, `6eb9b26`, reported by the user:
 - The failure was `test/unit/wall.test.ts`, an assertion added by `0ab20b1`: it looked for `/usr/bin/sh`, which a Mac does not have (its `sh` is `/bin/sh`). `findProgram` did what it should. The assertion now uses two directories of the test's own. On Linux the file passes (10 pass), and it fails when `findProgram` ignores its `accept` condition. No other test names a system program by a path that only Linux has.
 - The run listed no names for the 14 skips; their reasons are taken from the conditions in the test files, not from the output.
 
-Not run on a Mac: the fixed test file, and the checkpointer conformance, which comes after the tests and so did not start. To run both: `bun run build && bun test --timeout 30000 test/unit/wall.test.ts && bun run test:conformance`.
+The fixed test file and the checkpointer conformance, which comes after the tests and so did not start, ran on the Mac later the same day with the first batch of the machine setup on top (`4a8dc71`): `bun run test` → exit 0, 427 pass, 15 skip, 0 fail.
 
 On a machine where `socat` comes only from a package manager's own prefix the default wall is unavailable until the owner lists that prefix in `VIGIVELA_WALL_READ` or installs the system's `socat`. The service says so.
