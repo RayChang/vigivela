@@ -51,6 +51,7 @@ import {
   handleSubmit,
   type ServiceContext,
 } from './handlers.ts';
+import { handleDoctorShow } from './doctor.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { acquireServiceLock } from './lock.ts';
 
@@ -85,6 +86,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handlePolicyAccept(ctx, parsePolicyAcceptParams(body));
     case 'config.show':
       return handleConfigShow(ctx, parseListParams(body));
+    case 'doctor.show':
+      return handleDoctorShow(ctx, parseListParams(body));
     case 'config.executor':
       return handleConfigExecutor(ctx, parseConfigExecutorParams(body));
     case 'order.submit':

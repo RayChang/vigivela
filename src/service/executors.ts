@@ -6,9 +6,9 @@
 // whose owner chose none has no executor and its orders wait where they are.
 import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
 import type { ExecutorChoice, MachineConnection } from '../core/contracts.ts';
-import type { ExecutorSource } from '../engine/engine.ts';
+import type { Engine, ExecutorSource } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { CLAUDE_CODE, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
+import { CLAUDE_CODE, CLAUDE_CODE_HOSTS, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
 import { CredentialError, KEY_FILE_HINT, storesFound, type CredentialReader } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import type { Database } from '../store/database.ts';
@@ -17,6 +17,68 @@ import { getProjectById } from '../store/projects.ts';
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 1800;
+
+export interface Connections {
+  claudeCode: ClaudeCodeHost;
+  modelApi: MachineConnection;
+  list: MachineConnection[];
+}
+
+// What stands between a project's chosen executor and its orders. `note` is
+// the sentence `vigivela config` shows; `summary` and `remedy` are what
+// `vigivela doctor` shows: a reason, and the one thing to do.
+export interface ChoiceProblem {
+  note: string;
+  summary: string;
+  remedy: string;
+}
+
+// A remedy never tells the owner to turn the wall off: that is not a repair.
+export function withoutWallOff(text: string): string {
+  const cut = text.replace(/,?\s+or\s+(?:run the service\s+)?with VIGIVELA_WALL=off.*$/s, '').trim();
+  return /[.!?)]$/.test(cut) ? cut : `${cut}.`;
+}
+
+export function choiceProblems(engine: Engine, choice: ExecutorChoice | null, connections: Connections): ChoiceProblem[] {
+  const problems: ChoiceProblem[] = [];
+  if (choice?.executor === CLAUDE_CODE) {
+    const host = connections.claudeCode;
+    if (host.status !== 'ready') {
+      problems.push({
+        note: `Claude Code cannot be used now, so orders wait: ${host.detail ?? host.status}`,
+        summary: `Claude Code cannot be used now (${host.status.replaceAll('_', ' ')}), so orders wait.`,
+        remedy: host.status === 'not_installed' ? 'Install Claude Code so that the service finds the program "claude", then log in as the user the service runs as.' : withoutWallOff(host.detail ?? host.status),
+      });
+    } else if (host.billingSource !== choice.billingSource) {
+      problems.push({
+        note: `Claude Code would now be paid for by ${host.billingSource}; it was chosen with ${choice.billingSource}. Orders wait until that billing source is back, or until you choose the executor again with the new one.`,
+        summary: `Claude Code would now be paid for by ${host.billingSource}; it was chosen with ${choice.billingSource}, so orders wait.`,
+        remedy: `Agree to the new payer with vigivela config executor ${CLAUDE_CODE} --billing ${host.billingSource}, or restore ${choice.billingSource}.`,
+      });
+    }
+    const refused = engine.wallRefuses('Claude Code', CLAUDE_CODE_HOSTS);
+    if (refused !== null) {
+      problems.push({ note: `Orders wait: ${refused}`, summary: 'The wall in force does not let Claude Code work, so orders wait.', remedy: withoutWallOff(refused) });
+    }
+  }
+  if (choice?.executor === MODEL_API) {
+    const found = connections.modelApi;
+    if (found.status !== 'ready') {
+      problems.push({
+        note: `The model API cannot be used now, so orders wait: ${found.detail ?? found.status}`,
+        summary: `The model API cannot be used now (${found.status.replaceAll('_', ' ')}), so orders wait.`,
+        remedy: withoutWallOff(found.detail ?? found.status),
+      });
+    } else if (found.billingSource !== choice.billingSource) {
+      problems.push({
+        note: `The model API would now be paid for by ${found.billingSource}; it was chosen with ${choice.billingSource}. Orders wait until that is back, or until you choose the executor again with the new one.`,
+        summary: `The model API would now be paid for by ${found.billingSource}; it was chosen with ${choice.billingSource}, so orders wait.`,
+        remedy: `Restore ${choice.billingSource}, or agree to the new payer: vigivela config executor ${MODEL_API} --credential ${choice.credential ?? '<store>:<name>'} --billing ${found.billingSource}.`,
+      });
+    }
+  }
+  return problems;
+}
 
 export class ExecutorRegistry {
   private readonly db: Database;
@@ -55,7 +117,7 @@ export class ExecutorRegistry {
 
   // The model API as it stands for one project: it is ready once the project
   // names where its key is kept and that key can be read now.
-  private async modelApi(projectId: string, choice: ExecutorChoiceRow | undefined): Promise<MachineConnection> {
+  private async modelApi(projectId: string | null, choice: ExecutorChoiceRow | undefined): Promise<MachineConnection> {
     const base = { executor: MODEL_API, program: null, version: `sdk ${SDK_VERSION}`, billingSource: null };
     const endpoint = modelEndpoint(this.env);
     if ('problem' in endpoint) return { ...base, status: 'unavailable', detail: endpoint.problem };
@@ -67,7 +129,7 @@ export class ExecutorRegistry {
         detail: `It is called with a key the project names by where it is kept: vigivela config executor ${MODEL_API} --credential <store>:<name>. Stores the service can read on this machine: ${storesFound(this.env).join(', ')}. ${KEY_FILE_HINT}`,
       };
     }
-    const root = getProjectById(this.db, projectId)?.root;
+    const root = projectId === null ? undefined : getProjectById(this.db, projectId)?.root;
     if (root === undefined) return { ...base, status: 'unavailable', detail: 'The project is not registered.' };
     try {
       await this.readCredential(credential, root);
@@ -78,9 +140,9 @@ export class ExecutorRegistry {
     return { ...base, status: 'ready', billingSource: modelBillingSource(credential, endpoint), detail: null };
   }
 
-  // What is on this machine now, as it stands for the project.
-  async connections(projectId: string): Promise<{ claudeCode: ClaudeCodeHost; modelApi: MachineConnection; list: MachineConnection[] }> {
-    const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(projectId, latestExecutorChoice(this.db, projectId))]);
+  // What is on this machine now, as it stands for the project; null: for no project.
+  async connections(projectId: string | null): Promise<Connections> {
+    const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(projectId, projectId === null ? undefined : latestExecutorChoice(this.db, projectId))]);
     return { claudeCode, modelApi, list: [{ executor: CLAUDE_CODE, ...claudeCode }, modelApi] };
   }
 }

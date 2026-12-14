@@ -55,7 +55,7 @@ Read on 2026-12-14, from the makers' own pages.
 
 - A tool is missing: show the install command for this system, wait for Enter, look again. The service has to look again without a restart, or be restarted while no process of a call runs.
 - A tool is installed where the wall does not show it (`socat` from a package manager's own prefix): offer two ways, install the system's or let the wall show that one directory. The second is saved as a machine setting, since today it exists only as the variable `VIGIVELA_WALL_READ` of whichever shell started the service.
-- The owner may go on without it. Setup then says that no order will run, and ends as "not ready". It never offers to turn the wall off.
+- The owner may go on without it. Setup then says what will not run (no coding agent, no check, no comparison), and ends as "not ready". It never offers to turn the wall off.
 
 **2. The AI.** List what the service finds, each with who pays and whether it would work behind the wall here.
 

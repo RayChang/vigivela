@@ -17,6 +17,19 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [ ] The ten acceptance criteria of `design.md`, on Linux
 - [ ] The same on a Mac
 
+## Working notes
+
+Decided while batch 1 was built:
+
+- `doctor` is ready in a project when the wall is not `unavailable` and the project's executor can be used on the payer agreed to. Missing checks or a missing policy are `attention`: orders run, and a person decides more.
+- With no wall an order on the model API still gets as far as it needs no process. `doctor` therefore says what is not started (no coding agent, no check, no comparison) and "Not ready", not that no order can run. `design.md` is corrected the same way.
+- `doctor` shows who pays with the address of a custom endpoint, as `vigivela config` does: "as agreed" without it would hide what was agreed to.
+- A service of another version answers `doctor` in one of two ways: it does not know the request, or it does and its findings stand. Both name the version and what to do.
+- The writer of the machine's key file refuses a line that would make the file larger than its reader takes.
+- The prompt without echo (`src/cli/secret-prompt.ts`) and the writer (`src/project/machine-keys.ts`) have no command yet: `setup` is their first user. Until then an owner writes the file by hand.
+
+Follow-ups: none outside the checklist.
+
 ## Results
 
-Design agreed and written into `docs/`. No code changed, no check of the repository run.
+Batch 1, on Linux, 2026-12-14:

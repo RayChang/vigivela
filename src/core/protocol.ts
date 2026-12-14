@@ -25,6 +25,7 @@ export const RPC_METHODS = [
   'policy.accept',
   'config.show',
   'config.executor',
+  'doctor.show',
   'order.submit',
   'order.list',
   'order.status',
@@ -37,7 +38,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'config.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'config.show', 'doctor.show', 'order.list', 'order.status', 'order.report'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.

@@ -694,6 +694,26 @@ export interface ConfigView {
   notes: string[];
 }
 
+// What `vigivela doctor` found: one finding per thing that stands in the way of
+// an order on this machine and, in a registered project, of that project's
+// orders. `remedy` is the one thing to do; it is null exactly when the level is ok.
+export interface DoctorFinding {
+  check: 'service' | 'wall' | 'executor' | 'project' | 'project_executor' | 'checks' | 'policy';
+  // What the finding is about: an executor's name, a project, a file of the project; null for the machine.
+  subject: string | null;
+  level: 'ok' | 'attention' | 'problem';
+  summary: string;
+  remedy: string | null;
+}
+
+export interface DoctorView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  // Whether orders can run: for the project when the directory is in one, else for the machine.
+  ready: boolean;
+  projectId: ProjectId | null;
+  findings: DoctorFinding[];
+}
+
 // What the service concluded in `shadow` at one gate of a project, counted.
 export interface ShadowCount {
   gate: Gate;
