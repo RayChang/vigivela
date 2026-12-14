@@ -2,18 +2,18 @@
 
 Second table, written on 2026-12-14 after slice 1. The first table kept every task in the main session, because the slices form one dependency chain. The user then asked to delegate as much as possible, to spend fewer tokens in the main session (decision J20 in `todo.md`). This table replaces the first from slice 2 on.
 
-Status: **waiting for the user's approval.** No worker that edits files starts before it.
+Status: **approved by the user on 2026-12-14**, with the Opus retry described under the table.
 
 | # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
 |---|---|---|---|---|---|---|---|
 | 1 | Slice 1: the roles at the boundary | main session (done, `9ab0a76`) | lead / Fable | — | done | — | `bun run test`: 374 pass, 0 fail |
 | 2 | The specification of each slice, before its worker starts: decisions, recorded sentences, the behaviours a drill must show ("Slice notes" in `todo.md`) | main session | lead / Fable | — | main | `tasks/2026-12-14-judging-roles/todo.md` | — |
 | 3 | Slice 2: the resolver at `unblock`, the budget extension | `dispatch-implementer` | scoped / Sonnet | medium | 1 | `src/core/contracts.ts`, `src/project/policy-file.ts`, `src/store/policy.ts`, `src/store/roles.ts`, `src/engine/`, `src/executor/`, `src/service/`, `test/` | `bun run typecheck`; `bun run build`; `bun test test/unit test/integration/drill-resolver.test.ts test/integration/drill-ladder.test.ts test/integration/drill-policy.test.ts` |
-| 4 | Slice 3: the evaluator judges at `accept` | `dispatch-implementer` | scoped / Sonnet | medium | 2 | `src/`, `test/` | typecheck, build, the slice's drill and the unit tests |
-| 5 | Slice 4: the contract before work (`negotiate`) | `dispatch-implementer` | scoped / Sonnet | medium | 3 | `src/`, `test/` | as row 4 |
+| 4 | Slice 4: the contract before work (`negotiate`); built before slice 3 (J22) | `dispatch-implementer` | scoped / Sonnet | medium | 2 | `src/`, `test/` | typecheck, build, the slice's drill and the unit tests |
+| 5 | Slice 3: the evaluator judges at `accept` | `dispatch-implementer` | scoped / Sonnet | medium | 3 | `src/`, `test/` | as row 4 |
 | 6 | Slice 5: the arbiter at `change` | `dispatch-implementer` | scoped / Sonnet | medium | 4 | `src/`, `test/` | as row 4 |
 | 7 | Slice 6: holdout checks | `dispatch-implementer` | scoped / Sonnet | medium | 5 | `src/`, `test/` | as row 4 |
-| 8 | Slice 7: canaries and the sampled audit | `dispatch-implementer` | scoped / Sonnet | medium | 6 | `src/`, `test/` | as row 4 |
+| 8 | Slice 7, in two parts, one after the other: (a) canary cases, `vigivela canaries`, the conditions on the `accept` gate; (b) the sampled audit, `vigivela audits`, a missed defect holds the gate | `dispatch-implementer` | scoped / Sonnet | medium | 6 | `src/`, `test/` | as row 4 |
 | 9 | Slice 8: the `clarify` gate | `dispatch-implementer` | scoped / Sonnet | medium | 7 | `src/`, `test/` | as row 4 |
 | 10 | Slice 9: the roles of the real executors, with stand-ins | `dispatch-implementer` | scoped / Sonnet | medium | 8 | `src/executor/`, `src/service/`, `test/` | as row 4 |
 | 11 | Slice 10: output, spec and plan text, contract tests of every new shape | `dispatch-implementer` | scoped / Sonnet | medium | 9 | `src/`, `test/`, `docs/vigivela-implementation-spec.md`, `docs/vigivela-implementation-plan.md` | as row 4 |
@@ -27,3 +27,4 @@ Status: **waiting for the user's approval.** No worker that edits files starts b
 - **`dispatch-expert`.** None proposed. When a slice fails verification, the skill's steps are: the same worker once more at effort `high` with the defects; then the main session. Proposed between the two, for the user to approve with this table: one further try with the implementer on Opus, which costs twice Sonnet and half of the main session.
 - **Not routed.** Nothing. Slices 3 to 10 have no drill yet: the main session writes the behaviours of each into the slice notes, the implementer writes the drill from them, and the verifier checks that each behaviour has an assertion.
 - **Live checks.** No worker runs a live script, a real model or the installed agent. Every drill uses the scripted executor.
+- **Retries so far.** Slice 2: the first verification found one latent fault and nine specified behaviours with no test (every command passed). Re-dispatched once at effort `high` with the defects, as the skill says.

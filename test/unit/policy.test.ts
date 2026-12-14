@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import type { Authorization, Baseline, Criterion, PolicyRules, WorkOrder, WorkOrderField } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
-import { admissionVerdict, changeVerdict, type ChangeFacts, type DraftFacts, type SpendFacts } from '../../src/engine/policy.ts';
-import { BASIC_POLICY, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
+import { admissionVerdict, changeVerdict, extensionVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
+import { BASIC_POLICY, completeRules, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertAuthorization, revokeAuthorization } from '../../src/store/execution.ts';
 import { insertOrder } from '../../src/store/orders.ts';
@@ -43,7 +43,7 @@ test('a policy file with nothing but its version gives the system nothing: every
     ceilings: null,
     limits: DEFAULT_LIMITS,
   });
-  assert.deepEqual(DEFAULT_LIMITS, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30 });
+  assert.deepEqual(DEFAULT_LIMITS, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30, resolutionRuns: 0, resolutionShare: 0.2, budgetExtension: null });
 });
 
 test('a policy file is read field by field: paths are normalized, a cap left out has its default, and what is not understood is refused', () => {
@@ -569,4 +569,137 @@ test('what counts against the daily ceiling: known tokens since a moment, and wh
   db.query("UPDATE orders SET state = 'running' WHERE order_id = 'ord_d'").run();
   revokeAuthorization(db, 'auth_d', 'Stopped.', T(500));
   assert.equal(standingCommitment(db, PROJECT, 'ord_none'), 0);
+});
+
+
+// --- The resolver and the extension of a budget: the policy file --------------------------
+
+test('the resolver and the budget extension are off unless the policy gives them, and each field is read strictly', () => {
+  const limits = (value: unknown, gates: Record<string, string> = {}) => parsePolicyValue({ schemaVersion: 1, gates, ceilings: CEILINGS, limits: value }).limits;
+  assert.equal(limits({}).resolutionRuns, 0);
+  assert.equal(limits({}).resolutionShare, 0.2);
+  assert.equal(limits({}).budgetExtension, null);
+  assert.equal(limits({ resolutionRuns: 0 }).resolutionRuns, 0);
+  assert.equal(limits({ resolutionRuns: 3 }).resolutionRuns, 3);
+  assert.equal(limits({ resolutionShare: 1 }).resolutionShare, 1);
+  assert.equal(limits({ resolutionShare: 0.05 }).resolutionShare, 0.05);
+  assert.equal(limits({ budgetExtension: null }).budgetExtension, null);
+  assert.deepEqual(limits({ budgetExtension: { times: 1, factor: 1 } }).budgetExtension, { times: 1, factor: 1 });
+  assert.deepEqual(limits({ budgetExtension: { times: 4, factor: 0.25 } }).budgetExtension, { times: 4, factor: 0.25 });
+
+  for (const [value, message] of [
+    [{ resolutionRuns: -1 }, /limits\.resolutionRuns must be a whole number of at least 0/],
+    [{ resolutionRuns: 1.5 }, /limits\.resolutionRuns must be a whole number of at least 0/],
+    [{ resolutionRuns: '2' }, /limits\.resolutionRuns must be a whole number of at least 0/],
+    [{ resolutionShare: 0 }, /limits\.resolutionShare must be a number above 0 and at most 1/],
+    [{ resolutionShare: 1.01 }, /limits\.resolutionShare must be a number above 0 and at most 1/],
+    [{ budgetExtension: 2 }, /limits\.budgetExtension must be an object with "times" and "factor"/],
+    [{ budgetExtension: { times: 0, factor: 0.5 } }, /limits\.budgetExtension\.times must be a whole number of at least 1/],
+    [{ budgetExtension: { times: 1.5, factor: 0.5 } }, /limits\.budgetExtension\.times must be a whole number of at least 1/],
+    [{ budgetExtension: { times: 1 } }, /limits\.budgetExtension\.factor must be a number above 0 and at most 1/],
+    [{ budgetExtension: { times: 1, factor: 0 } }, /limits\.budgetExtension\.factor must be a number above 0 and at most 1/],
+    [{ budgetExtension: { times: 1, factor: 1.5 } }, /limits\.budgetExtension\.factor must be a number above 0 and at most 1/],
+    [{ budgetExtension: { times: 1, factor: 0.5, cap: 3 } }, /limits\.budgetExtension has unknown field "cap"/],
+  ] as const) {
+    assert.throws(() => limits(value), (error) => error instanceof PolicyFileError && message.test(error.message), JSON.stringify(value));
+  }
+});
+
+test('the unblock gate is the system\'s only where the resolver may be asked, and needs ceilings like any other gate in auto', () => {
+  for (const mode of ['shadow', 'auto']) {
+    assert.throws(
+      () => parsePolicyValue({ schemaVersion: 1, gates: { unblock: mode }, ceilings: CEILINGS }),
+      (error) => error instanceof PolicyFileError && error.message.includes(`gates.unblock is "${mode}", so limits.resolutionRuns must be at least 1`),
+    );
+    assert.throws(
+      () => parsePolicyValue({ schemaVersion: 1, gates: { unblock: mode }, limits: { resolutionRuns: 0 }, ceilings: CEILINGS }),
+      (error) => error instanceof PolicyFileError && error.message.includes('limits.resolutionRuns'),
+    );
+  }
+  assert.equal(parsePolicyValue({ schemaVersion: 1, gates: { unblock: 'shadow' }, limits: { resolutionRuns: 1 } }).gates.unblock, 'shadow');
+  assert.equal(parsePolicyValue({ schemaVersion: 1, gates: { unblock: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }).gates.unblock, 'auto');
+  assert.throws(
+    () => parsePolicyValue({ schemaVersion: 1, gates: { unblock: 'auto' }, limits: { resolutionRuns: 2 } }),
+    (error) => error instanceof PolicyFileError && error.message.includes('gates.unblock is "auto", so "ceilings" must give'),
+  );
+  // The gates whose roles are not built stay a person's.
+  for (const gate of ['clarify', 'accept']) {
+    assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { [gate]: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes(`gates.${gate} must be "person"`));
+  }
+});
+
+test('rules stored by an earlier version are read with the new fields at their defaults, and the basic policy is unchanged', () => {
+  const stored = parsePolicyValue({ schemaVersion: 1, limits: { reviewRounds: 5 } });
+  // As an earlier version stored them: no resolver, no extension.
+  const { resolutionRuns: _runs, resolutionShare: _share, budgetExtension: _extension, ...earlier } = stored.limits;
+  const old = { ...stored, limits: earlier as never };
+  transaction(db, () => insertPolicySet(db, 'set_old', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
+  assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
+  assert.deepEqual(completeRules(old).limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
+  assert.deepEqual(BASIC_POLICY.rules.limits, DEFAULT_LIMITS);
+});
+
+// --- The extension of a used-up budget -----------------------------------------------------
+
+const EXTENDING = (over: Partial<PolicyRules['limits']> = {}, gates: Record<string, string> = { change: 'auto' }): Rules => ({
+  ...parsePolicyValue({ schemaVersion: 1, gates, ceilings: CEILINGS, limits: { budgetExtension: { times: 2, factor: 0.5 }, ...over } }),
+  digest: 'sha256:policy',
+});
+const extensionFacts = (over: Partial<ExtensionFacts> = {}): ExtensionFacts => ({
+  ...CLEAR,
+  rules: EXTENDING(),
+  wallInForce: true,
+  current: draft(['docs/a.md'], { budget: { maxTokens: 20_000, maxAttempts: 2 } }),
+  ran: 'attempts',
+  extended: 0,
+  review: 2,
+  gained: ['A'],
+  spend: IDLE,
+  ...over,
+});
+
+test('the budget is extended once inside the ceilings while the work gains criteria: by the share, rounded up, at least one attempt', () => {
+  assert.deepEqual(extensionVerdict(extensionFacts()), {
+    verdict: 'allow',
+    ruleId: null,
+    budget: { maxTokens: 30_000, maxAttempts: 3 },
+    reason:
+      'The budget is extended (1 of 2): review 2 gained A, and the attempt limit of 2 is used up. From 20000 tokens and 2 attempt(s) to 30000 and 3, inside the ceiling for one order (100000).',
+  });
+  // Tokens ran out: the sentence says so; the second extension is counted as such.
+  const second = extensionVerdict(extensionFacts({ ran: 'tokens', extended: 1, gained: ['A', 'B'] }));
+  assert.equal(second.verdict, 'allow');
+  assert.match(second.reason, /^The budget is extended \(2 of 2\): review 2 gained A, B, and the token budget of 20000 is used up\. From 20000 tokens and 2 attempt\(s\) to 30000 and 3,/);
+  // Attempts: ceil(attempts x factor), and never less than one.
+  const four = extensionVerdict(extensionFacts({ current: draft(['docs/a.md'], { budget: { maxTokens: 20_000, maxAttempts: 5 } }) }));
+  assert.equal(four.verdict === 'allow' && four.budget.maxAttempts, 5 + 3);
+  const one = extensionVerdict(extensionFacts({ rules: EXTENDING({ budgetExtension: { times: 1, factor: 0.1 } }), current: draft(['docs/a.md'], { budget: { maxTokens: 20_000, maxAttempts: 2 } }) }));
+  assert.equal(one.verdict === 'allow' && one.budget.maxAttempts, 3);
+  assert.equal(one.verdict === 'allow' && one.budget.maxTokens, 22_000);
+  // The tokens never pass the ceiling for one order.
+  const capped = extensionVerdict(extensionFacts({ current: draft(['docs/a.md'], { budget: { maxTokens: 80_000, maxAttempts: 2 } }) }));
+  assert.equal(capped.verdict === 'allow' && capped.budget.maxTokens, 100_000);
+});
+
+test('the extension is a person\'s, with the reason, where the gate, the rule, the gain, the floor or a ceiling say so', () => {
+  const said = (over: Partial<ExtensionFacts>): string => {
+    const verdict = extensionVerdict(extensionFacts(over));
+    assert.equal(verdict.verdict, 'escalate', JSON.stringify(verdict));
+    return verdict.reason;
+  };
+  assert.equal(said({ rules: null }), 'The budget of the agreement is used up. No rules are in force that could extend it. A person decides.');
+  assert.equal(said({ wallInForce: false }), "The budget of the agreement is used up. The change gate is a person's here: no wall is in force. A person decides.");
+  assert.equal(said({ rules: EXTENDING({}, {}) }), "The budget of the agreement is used up. The change gate is a person's under the accepted policy. A person decides.");
+  assert.equal(said({ rules: EXTENDING({}, { change: 'shadow' }) }), "The budget of the agreement is used up. The change gate is a person's under the accepted policy. A person decides.");
+  assert.equal(said({ rules: EXTENDING({ budgetExtension: null }) }), 'The budget of the agreement is used up. The accepted policy has no rule to extend it (limits.budgetExtension). A person decides.');
+  assert.equal(said({ extended: 2 }), 'The budget was extended 2 time(s) for this order, which is the cap (limits.budgetExtension.times). A person decides.');
+  assert.equal(said({ gained: [], review: 3 }), 'The budget is not extended by the rule: review 3 passed no criterion that the review before it did not. A person decides.');
+  assert.match(said({ current: draft(['.vigivela/policy.json']) }), /^A deliverable \(\.vigivela\/policy\.json\) is the project's \.vigivela directory or lies in it\. A person decides\.$/);
+  assert.match(said({ restsOn: ['check build'] }), /^The order may change what a check rests on: check build\. A person decides\.$/);
+  // No token limit; a limit that cannot rise; the day's ceiling.
+  assert.equal(said({ current: draft(['docs/a.md'], { budget: { maxTokens: null, maxAttempts: 2 } }) }), 'The order has no token limit, so the system does not extend its budget. A person decides.');
+  assert.equal(said({ ran: 'tokens', current: draft(['docs/a.md'], { budget: { maxTokens: 100_000, maxAttempts: 2 } }) }), 'The token limit of 100000 cannot rise: the ceiling for one order is 100000. A person decides.');
+  assert.match(said({ spend: { ...IDLE, usedToday: 480_000, spent: 5_000 } }), /^With the extension the project could reach 505000 tokens in 24 hours \(480000 used, 0 left to other orders the system started\); the ceiling is 500000\. A person decides\.$/);
+  // At the ceiling, with only attempts used up, the extra attempt is still allowed.
+  assert.equal(extensionVerdict(extensionFacts({ current: draft(['docs/a.md'], { budget: { maxTokens: 100_000, maxAttempts: 2 } }) })).verdict, 'allow');
 });

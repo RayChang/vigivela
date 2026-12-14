@@ -13,6 +13,7 @@ import type {
   ArtifactRef,
   Authorization,
   BlockPath,
+  Budget,
   CommandRun,
   ContextVersion,
   Criterion,
@@ -45,6 +46,7 @@ import {
   type UnavailableReason,
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
+import { parseResolveResponse, PHASE_OF, roleActor, type ResolveRequest, type ResolveResponse, type RolePurpose, type RoleRequest, type RoleResponse, type RoleTools } from '../executor/roles.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -74,6 +76,7 @@ import {
   type ImportRecord,
 } from '../store/engine.ts';
 import { getBlock, listBlocks, listPendingResumes, setBlockResume, type BlockRow } from '../store/blocks.ts';
+import { finishRoleCall, getRoleCall, insertRoleCall, listRoleCalls, markRoleCallApplied, type RoleCallRow } from '../store/roles.ts';
 import {
   activeAuthorization,
   activeClaim,
@@ -92,14 +95,14 @@ import {
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listOpenCheckRuns } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
-import { countAllowed, insertSystemDecision, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
+import { insertSystemDecision, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
-import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome } from './claims.ts';
-import { gateMode, mayResume, NO_RULES, personsBecause, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
-import { admissionVerdict, changeVerdict, type DraftFacts, type GateVerdict, type SpendFacts } from './policy.ts';
+import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
+import { gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { admissionVerdict, changeVerdict, extensionVerdict, type DraftFacts, type GateVerdict, type SpendFacts } from './policy.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile } from './projectview.ts';
@@ -185,7 +188,7 @@ interface CallRefusals extends AttemptRefusals {
 }
 
 // Events whose reason tells the next attempt why the work came back.
-const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'no_progress', 'rounds', 'out_of_scope', 'protected'];
+const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended'];
 
 // What an attempt tried to change outside the agreement: the writes the
 // service refused during its call, and the changes it left out at import
@@ -196,6 +199,19 @@ function scopePaths(attempt: AttemptRow): BlockPath[] {
     .filter((c) => c.reason === 'out_of_scope' || c.reason === 'protected')
     .map((c): BlockPath => ({ path: c.path, change: c.change, reason: c.reason, digest: c.digest }));
   return [...refused, ...leftOut];
+}
+
+// What the work loop's stop looked like when a resolver was asked about it.
+interface ResolutionAsked {
+  reason: string;
+  blockId: string;
+  blockKind: 'no_progress' | 'rounds';
+  detail: string;
+  attempt: number | null;
+  failed: string[];
+  reviewId: string;
+  passed: number;
+  total: number;
 }
 
 // The executor that works a project's orders; null where its owner chose none.
@@ -615,6 +631,7 @@ export class Engine {
       remainingLimits: null,
       priorReview: null,
       returnReason: null,
+      priorResolution: null,
       overriddenStopConditions: [],
     };
     const tools: ExecutorTools = {
@@ -792,8 +809,22 @@ export class Engine {
     const row = loadOrder(this.db, values.orderId);
     if (row.revision !== values.revision) return {};
     if (row.state === 'queued') await this.startExecution(row);
-    else if (row.state === 'running') this.recoverExecution(row);
+    else if (row.state === 'running') {
+      if (row.step === 'resolve') await this.runResolution(row);
+      else this.recoverExecution(row);
+    }
     return {};
+  }
+
+  // The approach a resolver found for the block the work last stopped at, for
+  // the attempt that follows it: only while no review was recorded since.
+  private priorResolution(orderId: string): ExecutorRequest['priorResolution'] {
+    const resolved = listEvents(this.db, orderId)
+      .filter((e) => e.kind === 'resolved')
+      .at(-1);
+    const found = resolved?.payload as { reviews?: number; approach?: string; evidence?: string[] } | null | undefined;
+    if (!found || typeof found.approach !== 'string' || found.reviews !== listReviews(this.db, orderId).length) return null;
+    return { approach: found.approach, evidence: found.evidence ?? [] };
   }
 
   private async startExecution(queued: OrderRow): Promise<void> {
@@ -872,6 +903,7 @@ export class Engine {
       remainingLimits: { tokens: limits.tokensLeft, attempts: limits.attemptsLeft },
       priorReview,
       returnReason: returned?.reason ?? null,
+      priorResolution: this.priorResolution(row.orderId),
       overriddenStopConditions: this.overriddenStops(row.orderId, attempt.attemptId),
     };
     const tools: ExecutorTools = {
@@ -1288,7 +1320,7 @@ export class Engine {
     const inForce = row.state === 'running' && row.revision === attempt.revision && claim?.status === 'active';
     // Nothing is brought in from a call that returned no candidate, whose claim
     // ended, or that proposes another agreement: such a candidate is not reviewed.
-    if (!response || response.kind !== 'result' || !claim || !inForce || !manifest || (response.proposal && this.readProposal(row, attempt, response.proposal).changed.length > 0)) {
+    if (!response || response.kind !== 'result' || !claim || !inForce || !manifest || (response.proposal && this.readProposal(row, attempt.contextVersions, response.proposal).changed.length > 0)) {
       this.dropWorkCopy(copy);
       return true;
     }
@@ -1406,10 +1438,10 @@ export class Engine {
           // A proposal during execution that alters the agreement pauses for a
           // new decision; the candidate, if any, is not reviewed under the old terms.
           if (response.proposal) {
-            const { proposed, changed, resolved } = this.readProposal(row, attempt, response.proposal);
+            const { proposed, changed, resolved } = this.readProposal(row, attempt.contextVersions, response.proposal);
             if (changed.length > 0) {
               endActiveClaim(this.db, row.orderId, 'released', now);
-              this.proposeChange(row, attempt, proposed, changed, response.summary, now, resolved.problems, resolved.notes);
+              this.proposeChange(row, { attemptId: attempt.attemptId, label: `attempt ${attempt.number}`, actor: attempt.executor }, proposed, changed, response.summary, now, resolved.problems, resolved.notes);
               break;
             }
             this.log(`order ${row.orderId}: attempt ${attempt.number} proposed the agreement unchanged; reviewing its candidate`);
@@ -1457,7 +1489,7 @@ export class Engine {
 
   // The service ended a call at a cap on refused writes. The worker was told
   // at every refusal and went on, so trying in place is exhausted; the next
-  // rung (a resolver) is not built, and a person decides.
+  // rung (a resolver) is asked only where the work loop stops at a review, and a person decides.
   private blockAfterRefusals(row: OrderRow, attempt: AttemptRow, refusals: AttemptRefusals, now: string): void {
     const kind = refusals.writes.some((w) => w.reason === 'protected') ? 'protected' : 'out_of_scope';
     const paths = refusals.writes.map((w): BlockPath => ({ path: w.path, change: 'write', reason: w.reason, digest: null }));
@@ -1478,7 +1510,7 @@ export class Engine {
         step: 'execute',
         commands: ['retry', 'fail', 'cancel'],
         payload: { attemptId: attempt.attemptId, refused: refusals.writes.map((w) => w.path) },
-        block: { kind, attempt: attempt.number, step: 'execute', facts: about, rung: 4, what: 'The service ended the call at the cap. A resolver that could look for another approach is not built: a person decides.' },
+        block: { kind, attempt: attempt.number, step: 'execute', facts: about, rung: 4, what: 'The service ended the call at the cap. A resolver is asked only when the work loop stops at a review: a person decides.' },
       },
       now,
     );
@@ -1517,10 +1549,10 @@ export class Engine {
 
   // The agreement an execution result proposes, and the fields in which it
   // differs from the one in force (none: the proposal restates the agreement).
-  private readProposal(row: OrderRow, attempt: AttemptRow, proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
+  private readProposal(row: OrderRow, contextVersions: ContextVersion[], proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
     const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables));
-    const proposed = this.workOrderFrom(row, proposal, resolved.criteria, attempt.contextVersions, row.revision + 1);
+    const proposed = this.workOrderFrom(row, proposal, resolved.criteria, contextVersions, row.revision + 1);
     const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
     // A criterion that could not be resolved was left out of `proposed`,
     // so the criteria may look unchanged: it is a change all the same.
@@ -1530,9 +1562,11 @@ export class Engine {
 
   // Save the proposed change as the next revision's draft and pause. The
   // revision in force stays until a person approves, returns or cancels.
+  // `source` is who proposed it: the attempt (or the candidate it is made
+  // beside), how to call it in the log, and the actor the event names.
   private proposeChange(
     row: OrderRow,
-    attempt: AttemptRow,
+    source: { attemptId: string; label: string; actor: string },
     proposed: WorkOrder,
     changed: WorkOrderField[],
     summary: string | null,
@@ -1558,7 +1592,7 @@ export class Engine {
             ...this.draftFacts(row, draft),
             obstacles,
             requests: listEvents(this.db, row.orderId).filter((e) => e.kind === 'change_proposed' || e.kind === 'change_admitted').length,
-            widenings: countAllowed(this.db, row.orderId, 'change'),
+            widenings: listEvents(this.db, row.orderId).filter((e) => e.kind === 'change_admitted').length,
           })
         : null;
     if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
@@ -1577,7 +1611,7 @@ export class Engine {
           actor: SERVICE_ACTOR,
           reason: `${reason} ${verdict.reason}`,
           payload: {
-            attemptId: attempt.attemptId,
+            attemptId: source.attemptId,
             revision: next,
             supersedes: row.revision,
             changed,
@@ -1593,7 +1627,7 @@ export class Engine {
         now,
       );
       this.conclude(row, next, 'change', 'auto', verdict, gate.rules, null, now);
-      this.log(`order ${row.orderId}: attempt ${attempt.number} proposed revision ${next} (${changed.join(', ')}), which the rules allow: ${verdict.reason}`);
+      this.log(`order ${row.orderId}: ${source.label} proposed revision ${next} (${changed.join(', ')}), which the rules allow: ${verdict.reason}`);
       // The work goes on under the new revision, which has a workflow of its
       // own: this run ends at the change, and the runner goes round once more.
       this.kick(row.orderId);
@@ -1607,9 +1641,9 @@ export class Engine {
         from: ['running'],
         to: 'waiting_for_person',
         kind: 'change_proposed',
-        actor: attempt.executor,
+        actor: source.actor,
         reason,
-        payload: { attemptId: attempt.attemptId, revision: next, changed },
+        payload: { attemptId: source.attemptId, revision: next, changed },
         pendingDecision: { kind: 'approve_change', revision: next, fromRevision: row.revision, changed, reason, commands },
         waiting: {
           cause: 'change_pending',
@@ -1626,7 +1660,7 @@ export class Engine {
       now,
     );
     if (gate && verdict) this.conclude(row, next, 'change', gate.mode, verdict, gate.rules, proposedAt.stateVersion, now);
-    this.log(`order ${row.orderId}: attempt ${attempt.number} proposes revision ${next} (${changed.join(', ')})`);
+    this.log(`order ${row.orderId}: ${source.label} proposes revision ${next} (${changed.join(', ')})`);
   }
 
   // --- The owner's rules at a gate -------------------------------------------------
@@ -1823,9 +1857,17 @@ export class Engine {
           now,
         );
       };
-      // A review that fails nothing shows that the work got past such a block.
+      // A review that fails nothing shows that the work got past such a block,
+      // and past a stop of the work loop that a resolver or an extension of the
+      // budget (rungs 2 and 3) carried it over.
       const recovered = (): number =>
-        endBlocks(this.db, row.orderId, isWorkLoop, { ending: 'recovered', by: REVIEWER, what: `Review ${sequence} (attempt ${attempt.number}) failed no criterion.` }, now);
+        endBlocks(
+          this.db,
+          row.orderId,
+          (b) => isWorkLoop(b) || (['no_progress', 'rounds', 'limits'].includes(b.kind) && b.rung < 4),
+          { ending: 'recovered', by: REVIEWER, what: `Review ${sequence} (attempt ${attempt.number}) failed no criterion.` },
+          now,
+        );
       if (checks.unverifiable.length > 0) {
         const unverifiable = `Some criteria cannot be checked: ${checks.unverifiable.map((u) => `${u.criterionId} (${u.reason})`).join('; ')}`;
         blockOrder(
@@ -1862,35 +1904,114 @@ export class Engine {
         const stop = rules ? reviewStop(listReviews(this.db, row.orderId), rules.limits) : null;
         if (limits.exhausted) {
           scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
-          blockOrder(
-            this.db,
-            current,
-            { kind: 'limit_reached', actor: REVIEWER, reason: `${reason}. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], payload, block: limitsBlock(limits, failedIds) },
-            now,
-          );
+          // The budget is used up. Where the owner's rules allow it, it is
+          // raised once while the work still gains criteria (rung 3).
+          const extension = this.extendBudget(current, revision.workOrder, grant, limits, review, sequence, now);
+          if (extension.verdict === 'allow') {
+            const next = current.revision + 1;
+            const draft: WorkOrder = { ...revision.workOrder, revision: next, budget: extension.budget, authorization: null };
+            saveDraft(this.db, row.orderId, next, draft, now);
+            const granted = this.grantByRule(current, next, draft, extension, extension.rules, now);
+            supersedeRevision(this.db, row.orderId, current.revision);
+            openBlock(this.db, current, { ...limitsBlock(limits, failedIds), rung: 3, what: extension.reason }, now);
+            transition(
+              this.db,
+              {
+                orderId: row.orderId,
+                expectedVersion: current.stateVersion,
+                from: ['review'],
+                to: 'queued',
+                kind: 'budget_extended',
+                actor: REVIEWER,
+                reason,
+                payload: {
+                  ...payload,
+                  failed: failedIds,
+                  revision: next,
+                  supersedes: current.revision,
+                  authorizationId: granted.authorizationId,
+                  executor: granted.executor,
+                  limits: granted.limits,
+                  policyDigest: extension.rules.digest,
+                },
+                revision: next,
+                step: 'execute',
+              },
+              now,
+            );
+            this.conclude(current, next, 'change', 'auto', extension, extension.rules, null, now);
+            this.log(`order ${row.orderId}: ${extension.reason}`);
+            // The work goes on under the new revision, which has a workflow of its own.
+            this.kick(row.orderId);
+          } else {
+            blockOrder(
+              this.db,
+              current,
+              {
+                kind: 'limit_reached',
+                actor: REVIEWER,
+                reason: `${reason}. ${limits.exhausted}`,
+                step: 'execute',
+                commands: ['fail', 'cancel'],
+                payload,
+                block: { ...limitsBlock(limits, failedIds), what: extension.reason },
+              },
+              now,
+            );
+          }
         } else if (stop) {
           scopeBlock(`Review ${sequence} failed with these changes left out.`);
-          blockOrder(
-            this.db,
-            current,
-            {
-              kind: stop.kind,
-              actor: REVIEWER,
-              reason: `${reason}. ${stop.detail}`,
-              step: 'execute',
-              commands: ['retry', 'fail', 'cancel'],
-              payload: { ...payload, failed: failedIds },
-              block: {
+          const stopReason = `${reason}. ${stop.detail}`;
+          const plan = this.unblockPlan(current, grant);
+          if ('ask' in plan) {
+            // Rung 2: a resolver is asked for another way before a person is.
+            const block = openBlock(
+              this.db,
+              current,
+              {
                 kind: stop.kind,
                 attempt: attempt.number,
                 step: 'execute',
                 facts: facts(stop.detail, { criteria: failedIds }),
-                rung: 4,
-                what: 'A resolver that could look for another approach is not built: a person decides.',
+                rung: 2,
+                what:
+                  plan.ask.mode === 'auto'
+                    ? `A resolver is asked for another way (run ${plan.ask.run} of ${plan.ask.of}).`
+                    : `A resolver is asked beside the person (the unblock gate is in shadow, run ${plan.ask.run} of ${plan.ask.of}). What it concludes is recorded and shown once a person decided.`,
               },
-            },
-            now,
-          );
+              now,
+            );
+            transition(
+              this.db,
+              {
+                orderId: row.orderId,
+                expectedVersion: current.stateVersion,
+                from: ['review'],
+                to: 'running',
+                kind: 'resolution_requested',
+                actor: REVIEWER,
+                reason: stopReason,
+                payload: { ...payload, failed: failedIds, blockId: block.blockId, blockKind: stop.kind, detail: stop.detail, attempt: attempt.number, run: plan.ask.run },
+                step: 'resolve',
+              },
+              now,
+            );
+          } else {
+            blockOrder(
+              this.db,
+              current,
+              {
+                kind: stop.kind,
+                actor: REVIEWER,
+                reason: stopReason,
+                step: 'execute',
+                commands: ['retry', 'fail', 'cancel'],
+                payload: { ...payload, failed: failedIds },
+                block: { kind: stop.kind, attempt: attempt.number, step: 'execute', facts: facts(stop.detail, { criteria: failedIds }), rung: 4, what: plan.person },
+              },
+              now,
+            );
+          }
         } else {
           scopeBlock('The work was returned to the executor with what stayed out and why, to reach the goal inside the agreement.');
           transition(
@@ -1954,6 +2075,416 @@ export class Engine {
       }
     });
     return {};
+  }
+
+  // --- The budget, extended once by a rule ---------------------------------------
+
+  // Whether the budget of an agreement that is used up is raised by a rule, and
+  // to what. `review` is the failed review just recorded, `sequence` its number
+  // within the revision.
+  private extendBudget(
+    row: OrderRow,
+    agreement: WorkOrder,
+    grant: Authorization,
+    limits: Limits,
+    review: Review,
+    sequence: number,
+    now: string,
+  ): { verdict: 'allow'; reason: string; ruleId: null; budget: Budget; rules: Rules } | { verdict: 'escalate'; reason: string; ruleId: null } {
+    const rules = this.rules(row.projectId);
+    const current: WorkOrder = { ...agreement, budget: agreement.budget ?? grant.limits };
+    const passes = (r: Review): string[] => r.criteria.filter((c) => c.result === 'pass').map((c) => c.criterionId);
+    // The review before this one, of the same order; for the first, the baseline of the revision.
+    const before = listReviews(this.db, row.orderId).at(-2);
+    const already = before ? passes(before) : (current.baseline?.alreadyPassing ?? []);
+    const verdict = extensionVerdict({
+      ...this.draftFacts(row, current),
+      rules,
+      wallInForce: this.wallInForce(),
+      current,
+      ran: limits.attemptsLeft === 0 ? 'attempts' : 'tokens',
+      extended: listEvents(this.db, row.orderId).filter((e) => e.kind === 'budget_extended').length,
+      review: sequence,
+      gained: passes(review).filter((id) => !already.includes(id)),
+      spend: this.spendFacts(row, now),
+    });
+    if (verdict.verdict === 'allow' && rules) return { ...verdict, rules };
+    return { verdict: 'escalate', reason: verdict.reason, ruleId: null };
+  }
+
+  // --- The resolver ---------------------------------------------------------------
+
+  private unblockIsPersons(): string {
+    return this.wallInForce() ? "The unblock gate is a person's under the accepted policy. A person decides." : "The unblock gate is a person's here: no wall is in force. A person decides.";
+  }
+
+  // Whether a resolver is asked for a block the work loop stopped at, or why a
+  // person is asked at once (the sentence is the one rung 4 step of the block).
+  private unblockPlan(row: OrderRow, grant: Authorization): { ask: { mode: 'shadow' | 'auto'; run: number; of: number } } | { person: string } {
+    const gate = this.gate(row.projectId, 'unblock');
+    if (!gate) return { person: this.unblockIsPersons() };
+    const executor = this.executorFor(row.projectId);
+    if (!executor?.resolve) return { person: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the resolver. A person decides.` };
+    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => c.outcome !== 'interrupted').length;
+    const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
+    const caps = resolverCaps(gate.rules.limits, asked, used, grant.limits.maxTokens);
+    return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };
+  }
+
+  // What the work loop's stop looked like when the resolver was asked, from the event that asked.
+  private resolutionAsked(orderId: string): ResolutionAsked | null {
+    const event = listEvents(this.db, orderId)
+      .filter((e) => e.kind === 'resolution_requested')
+      .at(-1);
+    const p = event?.payload as Partial<ResolutionAsked> | null | undefined;
+    if (!event || !p || typeof p.blockId !== 'string' || (p.blockKind !== 'no_progress' && p.blockKind !== 'rounds')) return null;
+    return {
+      reason: event.reason ?? '',
+      blockId: p.blockId,
+      blockKind: p.blockKind,
+      detail: p.detail ?? '',
+      attempt: p.attempt ?? null,
+      failed: p.failed ?? [],
+      reviewId: p.reviewId ?? '',
+      passed: p.passed ?? 0,
+      total: p.total ?? 0,
+    };
+  }
+
+  // The order waits for a person at the block the resolver was asked about,
+  // with `sentence` as the one step of the last rung. Call inside transaction().
+  private toPerson(row: OrderRow, asked: ResolutionAsked, sentence: string, now: string): OrderRow {
+    return blockOrder(
+      this.db,
+      row,
+      {
+        kind: asked.blockKind,
+        actor: REVIEWER,
+        reason: asked.reason,
+        step: 'execute',
+        commands: ['retry', 'fail', 'cancel'],
+        payload: { reviewId: asked.reviewId, passed: asked.passed, total: asked.total, failed: asked.failed },
+        block: { kind: asked.blockKind, attempt: asked.attempt, step: 'execute', facts: facts(asked.detail, { criteria: asked.failed }), rung: 4, what: sentence },
+      },
+      now,
+    );
+  }
+
+  // A running order at step `resolve`: a resolver is asked, or was when the
+  // service stopped.
+  private async runResolution(start: OrderRow): Promise<void> {
+    const executor = this.requireExecutor(start.projectId);
+    // Authorized for another executor than the one chosen now: nothing is called.
+    if (this.authorizedElsewhere(start) !== null) return;
+    // What a restart left: an answer that was not applied is applied, a call
+    // without one is on record as a call of unknown size and made again.
+    const left = listRoleCalls(this.db, start.orderId, 'resolve').filter((c) => c.appliedAt === null);
+    const answered = left.find((c) => c.response !== null);
+    if (answered) {
+      this.applyResolution(answered, null);
+      return;
+    }
+    if (left.length > 0) {
+      const now = this.now();
+      transaction(this.db, () => {
+        for (const call of left) {
+          finishRoleCall(this.db, call.callId, 'interrupted', null, now);
+          this.recordRoleCutShort(start, call, now);
+          markRoleCallApplied(this.db, call.callId, now);
+        }
+      });
+    }
+    const row = loadOrder(this.db, start.orderId);
+    if (row.revision !== start.revision || row.state !== 'running' || row.step !== 'resolve') return;
+    const revision = getRevision(this.db, row.orderId, row.revision);
+    const grant = activeAuthorization(this.db, row.orderId, row.revision);
+    const asked = this.resolutionAsked(row.orderId);
+    const block = asked ? getBlock(this.db, asked.blockId) : undefined;
+    if (!executor.resolve || !revision || !grant || !asked || !block) {
+      const why = !executor.resolve
+        ? `The executor chosen for the project (${executor.name}) does not play the resolver. A person decides.`
+        : 'The resolver could not be asked: what it was to be asked about is not on record. A person decides.';
+      transaction(this.db, () => {
+        if (asked) this.toPerson(row, asked, why, this.now());
+        else blockOrder(this.db, row, { kind: 'blocked', reason: why, step: 'execute', commands: ['retry', 'fail', 'cancel'] }, this.now());
+      });
+      return;
+    }
+    await this.prepared(executor);
+    // The order may have been decided while the executor was looked at.
+    const fresh = loadOrder(this.db, row.orderId);
+    if (fresh.stateVersion !== row.stateVersion) return;
+    const project = this.requireProject(row.projectId);
+    const { documents } = this.contextFor(row.projectId);
+    const base = this.baseRequest(row, project.root, documents);
+    const limits = remainingLimits(this.db, row.orderId, grant);
+    const gate = this.gate(row.projectId, 'unblock');
+    const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
+    const shareLeft = gate && grant.limits.maxTokens !== null ? Math.max(0, Math.floor(grant.limits.maxTokens * gate.rules.limits.resolutionShare) - used) : null;
+    const remainingTokens = limits.tokensLeft === null ? null : shareLeft === null ? limits.tokensLeft : Math.min(limits.tokensLeft, shareLeft);
+    const call = await this.callRole({
+      row,
+      executor,
+      purpose: 'resolve',
+      subject: block.blockId,
+      make: (number): ResolveRequest => ({
+        purpose: 'resolve',
+        projectId: row.projectId,
+        orderId: row.orderId,
+        revision: row.revision,
+        call: number,
+        originalRequest: row.originalRequest,
+        workOrder: { ...revision.workOrder, authorization: grant },
+        block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
+        question: null,
+        reviews: listReviews(this.db, row.orderId),
+        answers: base.answers,
+        context: base.context,
+        checks: base.checks,
+        remainingTokens,
+      }),
+      tools: (callId): RoleTools => ({
+        reportUsage: (entry) => {
+          recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
+        },
+        read: async (path) => readProjectFile(project.root, path, this.kept()),
+        list: async (path) => listProjectDir(project.root, path, this.kept()),
+      }),
+      invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools, signal),
+      parse: (raw) => parseResolveResponse(raw, false),
+    });
+    this.applyResolution(call, row.stateVersion);
+  }
+
+  // One call of a role, recorded as it goes: its row and request digest first,
+  // then its validated answer and the usage that came with it. The caller applies
+  // the answer. A call the service stops is not recorded: its row stays open and
+  // the next start finds it cut short.
+  private async callRole(input: {
+    row: OrderRow;
+    executor: ExecutorAdapter;
+    purpose: RolePurpose;
+    subject: string | null;
+    make: (call: number) => RoleRequest;
+    tools: (callId: string) => RoleTools;
+    invoke: (request: RoleRequest, tools: RoleTools, signal: AbortSignal) => Promise<unknown>;
+    parse: (raw: unknown) => RoleResponse;
+  }): Promise<RoleCallRow> {
+    const { row, executor, purpose } = input;
+    const number = listRoleCalls(this.db, row.orderId, purpose).length + 1;
+    const request = input.make(number);
+    const callId = newId('rcl');
+    transaction(this.db, () =>
+      insertRoleCall(this.db, {
+        callId,
+        orderId: row.orderId,
+        revision: row.revision,
+        purpose,
+        number,
+        subject: input.subject,
+        executor: executor.name,
+        executorVersion: executor.version,
+        model: executor.model ?? null,
+        inputDigest: digestOf(JSON.stringify(request)),
+        startedAt: this.now(),
+      }),
+    );
+    const controller = new AbortController();
+    this.calls.set(row.orderId, controller);
+    let response: RoleResponse = { kind: 'error', message: 'The role did not answer.', retryable: false, usage: [] };
+    let outcome = 'error';
+    try {
+      const raw = await input.invoke(request, input.tools(callId), controller.signal);
+      try {
+        response = input.parse(raw);
+        outcome = response.kind;
+      } catch (error) {
+        // An answer out of shape is no answer: what was wrong with it is the message.
+        response = { kind: 'error', message: (error as Error).message, retryable: false, usage: [] };
+        outcome = 'invalid_response';
+      }
+    } catch (error) {
+      response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
+      outcome = 'error';
+    } finally {
+      this.calls.delete(row.orderId);
+    }
+    if (this.stopping) throw new Error('The service is stopping.');
+    const now = this.now();
+    const recorded = response;
+    transaction(this.db, () => {
+      finishRoleCall(this.db, callId, outcome, recorded, now);
+      for (const entry of recorded.usage) recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF[purpose] }, now, callId);
+    });
+    const stored = getRoleCall(this.db, callId);
+    if (!stored) throw new Error(`Role call ${callId} vanished.`);
+    return stored;
+  }
+
+  // A call a restart found cut short was made, and what it used was never
+  // reported: one record of unknown size, so that the order's total says "unknown".
+  private recordRoleCutShort(row: Pick<OrderRow, 'orderId' | 'projectId'>, call: RoleCallRow, now: string): void {
+    const executor = this.executorFor(row.projectId);
+    recordUsage(
+      this.db,
+      row.orderId,
+      null,
+      {
+        callId: `${call.executor}:${call.purpose}:${call.number}:cut-short`,
+        phase: PHASE_OF[call.purpose],
+        source: (executor?.name === call.executor ? executor.usageSource : undefined) ?? call.executor,
+        inputTokens: null,
+        outputTokens: null,
+        totalTokens: null,
+      },
+      now,
+      call.callId,
+    );
+  }
+
+  // Act on what the resolver answered, once. Only an order that is still
+  // running at step `resolve`, at the state version the call started from
+  // (`seen`; null after a restart), is touched: a person who decided meanwhile
+  // has the last word.
+  private applyResolution(call: RoleCallRow, seen: number | null): void {
+    const now = this.now();
+    transaction(this.db, () => {
+      const row = loadOrder(this.db, call.orderId);
+      const response = call.response as ResolveResponse | null;
+      if (!response || row.state !== 'running' || row.step !== 'resolve' || row.revision !== call.revision || (seen !== null && row.stateVersion !== seen)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const asked = this.resolutionAsked(row.orderId);
+      // An answer is for the request it answers: one left unapplied by a crash
+      // must not act on a later request of the same order.
+      if (asked && call.subject !== asked.blockId) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const block = asked ? getBlock(this.db, asked.blockId) : undefined;
+      const rules = this.rules(row.projectId);
+      const gate = this.gate(row.projectId, 'unblock');
+      if (!asked || !block) {
+        blockOrder(this.db, row, { kind: 'blocked', reason: 'The resolver answered, but what it was asked about is not on record. A person decides.', step: 'execute', commands: ['retry', 'fail', 'cancel'] }, now);
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      // The gate is read again: the owner may have accepted another policy, or the wall may be gone.
+      if (!gate || !rules) {
+        this.toPerson(row, asked, this.unblockIsPersons(), now);
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const decider = roleActor('resolve', call.executor, call.model);
+      const conclude = (verdict: 'allow' | 'escalate', reason: string, stateVersion: number | null): void =>
+        insertSystemDecision(this.db, {
+          decisionId: newId('sdc'),
+          projectId: row.projectId,
+          orderId: row.orderId,
+          revision: row.revision,
+          gate: 'unblock',
+          mode: gate.mode,
+          decider,
+          verdict,
+          reason,
+          policyDigest: gate.rules.digest,
+          ruleId: null,
+          stateVersion,
+          decidedAt: now,
+          callId: call.callId,
+          inputDigest: call.inputDigest,
+        });
+      const approach = (text: string): string => `The resolver gave an approach inside the agreement: ${text.slice(0, 300)}`;
+      const options = (list: readonly string[]): string => (list.length > 0 ? ` Options it sees: ${list.map((o, i) => `(${i + 1}) ${o}`).join(' ')}` : '');
+      // What a person is told, and what is concluded, where the resolver gives no way forward.
+      const noWay = (): string => {
+        switch (response.kind) {
+          case 'impossible':
+            return `The resolver found no way inside the agreement: ${response.reason}${options(response.options)}`;
+          case 'unavailable':
+            return `The resolver could not be asked (${response.reason}: ${response.detail}). A person decides.`;
+          case 'error':
+            return `The resolver gave no usable answer (${response.message}). A person decides.`;
+          case 'answer':
+            return 'The resolver gave no usable answer (it answered a question nobody asked). A person decides.';
+          case 'change':
+            return `The resolver proposed a change to the agreement: ${response.reason}`;
+          case 'approach':
+            return approach(response.approach);
+        }
+      };
+      if (gate.mode === 'shadow') {
+        // Beside the person: the order takes the course it takes at `person`,
+        // and nothing the resolver said reaches the block, the event or the pending decision.
+        const blocked = this.toPerson(row, asked, 'A person decides.', now);
+        conclude(response.kind === 'approach' ? 'allow' : 'escalate', noWay(), blocked.stateVersion);
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const grant = activeAuthorization(this.db, row.orderId, row.revision);
+      switch (response.kind) {
+        case 'approach': {
+          addBlockStep(this.db, block, 2, 'The resolver gave an approach inside the agreement; the next attempt is handed it.', now);
+          conclude('allow', approach(response.approach), null);
+          const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
+          if (!grant) {
+            blockOrder(this.db, row, { kind: 'not_authorized', actor: decider, reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+          } else if (limits?.exhausted) {
+            blockOrder(
+              this.db,
+              row,
+              { kind: 'limit_reached', actor: decider, reason: `${asked.reason}. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, asked.failed) },
+              now,
+            );
+          } else {
+            transition(
+              this.db,
+              {
+                orderId: row.orderId,
+                expectedVersion: row.stateVersion,
+                from: ['running'],
+                to: 'queued',
+                kind: 'resolved',
+                actor: decider,
+                reason: asked.reason,
+                payload: { callId: call.callId, blockId: block.blockId, approach: response.approach, evidence: response.evidence, reviews: listReviews(this.db, row.orderId).length },
+                step: 'execute',
+              },
+              now,
+            );
+          }
+          break;
+        }
+        case 'change': {
+          const { proposed, changed, resolved } = this.readProposal(row, this.contextFor(row.projectId).versions, response.proposal);
+          if (changed.length === 0) {
+            const sentence = 'The resolver proposed a change that alters nothing of the agreement. A person decides.';
+            const blocked = this.toPerson(row, asked, sentence, now);
+            conclude('escalate', sentence, blocked.stateVersion);
+            break;
+          }
+          addBlockStep(this.db, block, 2, `The resolver proposed a change to the agreement (${changed.join(', ')}): ${response.reason}`, now);
+          // The change gate decides it like any other change, and records its own conclusion.
+          const candidate = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
+          this.proposeChange(row, { attemptId: candidate?.attemptId ?? call.callId, label: 'the resolver', actor: decider }, proposed, changed, response.reason, now, resolved.problems, resolved.notes);
+          break;
+        }
+        case 'impossible': {
+          const sentence = noWay();
+          addBlockStep(this.db, block, 2, sentence, now);
+          const blocked = this.toPerson(row, asked, 'A person decides.', now);
+          conclude('escalate', sentence, blocked.stateVersion);
+          break;
+        }
+        default: {
+          const sentence = noWay();
+          const blocked = this.toPerson(row, asked, sentence, now);
+          conclude('escalate', sentence, blocked.stateVersion);
+        }
+      }
+      markRoleCallApplied(this.db, call.callId, now);
+    });
   }
 
   // Run the command criteria of a review. Each check runs once (twice when it

@@ -29,10 +29,11 @@ const MAX_CAPABILITY_CHARS = 128;
 const RULE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 // The gates a rule in code can decide in this version. The others need a role
-// that is not built (an evaluator, a resolver), so they accept `person` only:
-// a later version must not start deciding under a policy that was accepted
-// when the word did nothing.
-export const RULE_GATES: readonly Gate[] = ['start', 'change', 'resume'];
+// that is not built (an evaluator), so they accept `person` only: a later
+// version must not start deciding under a policy that was accepted when the
+// word did nothing. `unblock` is decided by a resolver, and only where the
+// policy allows it a run (see parsePolicyValue).
+export const RULE_GATES: readonly Gate[] = ['start', 'change', 'resume', 'unblock'];
 
 export const DEFAULT_LIMITS: PolicyLimits = {
   refusalsInARow: 3,
@@ -41,6 +42,9 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   resumeAttempts: 6,
   resumeMaxWaitHours: 24,
   resumeFirstDelaySeconds: 30,
+  resolutionRuns: 0,
+  resolutionShare: 0.2,
+  budgetExtension: null,
 };
 
 export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 };
@@ -167,19 +171,50 @@ function parseCeilings(value: unknown): Ceilings | null {
   };
 }
 
+const EXTENSION_KEYS = ['times', 'factor'] as const;
+
+function parseExtension(value: unknown): PolicyLimits['budgetExtension'] {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) bad('limits.budgetExtension must be an object with "times" and "factor"');
+  onlyKeys(value, EXTENSION_KEYS, 'limits.budgetExtension');
+  const factor = value.factor;
+  if (typeof factor !== 'number' || !Number.isFinite(factor) || factor <= 0 || factor > 1) bad('limits.budgetExtension.factor must be a number above 0 and at most 1');
+  return { times: whole(value.times, 'limits.budgetExtension.times', 1), factor };
+}
+
 function parseLimits(value: unknown): PolicyLimits {
   const limits: PolicyLimits = { ...DEFAULT_LIMITS };
   if (value === undefined) return limits;
   if (!isRecord(value)) bad('"limits" must be an object');
-  const counts: (keyof PolicyLimits)[] = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts'];
+  const counts = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts'];
+  const numbers = ['refusalsInARow', 'refusalsPerAttempt', 'reviewRounds', 'resumeAttempts', 'resumeMaxWaitHours', 'resumeFirstDelaySeconds'] as const;
   for (const [name, given] of Object.entries(value)) {
-    const key = (Object.keys(DEFAULT_LIMITS) as (keyof PolicyLimits)[]).find((k) => k === name);
+    if (name === 'resolutionRuns') {
+      limits.resolutionRuns = whole(given, 'limits.resolutionRuns', 0);
+      continue;
+    }
+    if (name === 'resolutionShare') {
+      if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0 || given > 1) bad('limits.resolutionShare must be a number above 0 and at most 1');
+      limits.resolutionShare = given;
+      continue;
+    }
+    if (name === 'budgetExtension') {
+      limits.budgetExtension = parseExtension(given);
+      continue;
+    }
+    const key = numbers.find((k) => k === name);
     if (!key) bad(`limits has the unknown limit "${name}"`);
     if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0) bad(`limits.${name} must be a number above 0`);
     if (counts.includes(key) && !Number.isInteger(given)) bad(`limits.${name} must be a whole number`);
     limits[key] = given;
   }
   return limits;
+}
+
+// Rules stored by an earlier version lack the fields added since: they are
+// read with the defaults, so every reader sees whole rules.
+export function completeRules(rules: PolicyRules): PolicyRules {
+  return { ...rules, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
 }
 
 // The rules a parsed policy file states. Throws PolicyFileError with the first problem.
@@ -194,6 +229,10 @@ export function parsePolicyValue(parsed: unknown): PolicyRules {
     ceilings: parseCeilings(parsed.ceilings),
     limits: parseLimits(parsed.limits),
   };
+  // A resolver that may never be asked decides nothing: the gate would be a rule the service does not apply.
+  if (rules.gates.unblock !== 'person' && rules.limits.resolutionRuns < 1) {
+    bad(`gates.unblock is "${rules.gates.unblock}", so limits.resolutionRuns must be at least 1: with none the resolver is never asked, and "${rules.gates.unblock}" would be a rule it does not apply`);
+  }
   // What the system may commit without a person is bounded before it may decide anything.
   const auto = GATES.filter((g) => rules.gates[g] === 'auto');
   if (auto.length > 0 && rules.ceilings === null) {

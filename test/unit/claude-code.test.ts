@@ -9,6 +9,7 @@ import { chmod, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
+import { returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type SpawnOptions } from '../../src/executor/adapter.ts';
 import {
   billingSourceOf,
@@ -53,6 +54,7 @@ function request(overrides: Partial<ExecutorRequest> = {}): ExecutorRequest {
     remainingLimits: null,
     priorReview: null,
     returnReason: null,
+    priorResolution: null,
     overriddenStopConditions: [],
     ...overrides,
   };
@@ -344,6 +346,22 @@ test('the work is asked with the agreement, how it is taken, what was sent back 
   assert.doesNotMatch(prompt, /Criterion B was/);
   // The service counts the attempt under way among those left: one left is this one.
   assert.match(prompt, /# What is left\n\nThis is the last attempt the agreement allows\. 4000 token\(s\) are left of its budget\./);
+});
+
+test('the worker\'s brief shows the resolver\'s approach and each line of what it found, and nothing when there is none', () => {
+  const found = { approach: 'Write the word alpha into result.txt.', evidence: ['Criterion A reads result.txt for it.', 'read result.txt: two'] };
+  const sections = returnedSection(request({ purpose: 'execute', priorResolution: found }));
+  assert.equal(sections.length, 1);
+  assert.match(sections[0] ?? '', /^# Another approach, found by a separate look at why the work stopped\n\nTry this inside the agreement; it does not change what was agreed\.\nWrite the word alpha into result\.txt\.\nWhat it found:\n- Criterion A reads result\.txt for it\.\n- read result\.txt: two\n$/);
+  // The whole prompt carries it, beside what failed.
+  const prompt = workPrompt(request({ purpose: 'execute', workOrder: ORDER, returnReason: 'Criterion A failed.', priorResolution: found }));
+  assert.match(prompt, /# Why the previous result was sent back\n\nCriterion A failed\.\n+# Another approach, found by a separate look/);
+  assert.match(prompt, /- read result\.txt: two/);
+  // An approach with nothing found beside it has no list.
+  assert.doesNotMatch(returnedSection(request({ priorResolution: { approach: 'Only this.', evidence: [] } }))[0] ?? '', /What it found/);
+  // No approach: no section, and no mention of one.
+  assert.deepEqual(returnedSection(request({ purpose: 'execute', priorResolution: null })), []);
+  assert.doesNotMatch(workPrompt(request({ purpose: 'execute', workOrder: ORDER, returnReason: 'Criterion A failed.' })), /Another approach|separate look/);
 });
 
 // --- Around the process -------------------------------------------------------------------------

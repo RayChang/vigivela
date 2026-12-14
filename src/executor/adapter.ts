@@ -95,6 +95,9 @@ export interface ExecutorRequest {
   // Set on rework: the review that returned the previous candidate, and why.
   priorReview: Review | null;
   returnReason: string | null;
+  // Another way a resolver found for the block the work stopped at, for the
+  // attempt after it; null otherwise, and during intake.
+  priorResolution: { approach: string; evidence: string[] } | null;
   // Stop conditions of the agreement that a person decided to go on past, for
   // this call only: the executor does not stop on them. Empty otherwise.
   overriddenStopConditions: string[];

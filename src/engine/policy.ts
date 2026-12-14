@@ -6,10 +6,10 @@
 // What neither decides is a person's too: no model is asked in this version.
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { AdmissionRule, WorkOrder, WorkOrderField } from '../core/contracts.ts';
+import type { AdmissionRule, Budget, WorkOrder, WorkOrderField } from '../core/contracts.ts';
 import { covers } from '../project/checks-file.ts';
 import { touchesConfig, within } from '../project/policy-file.ts';
-import type { Rules } from './ladder.ts';
+import { gateMode, type Rules } from './ladder.ts';
 
 export interface GateVerdict {
   // `allow`: by the rules the system may decide this by itself. `escalate`: a person decides.
@@ -187,5 +187,73 @@ export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOr
     verdict: 'allow',
     ruleId: covered.rule.id,
     reason: `An autonomous change: it adds ${added.length > 0 ? list(added) : 'no deliverable'}${more > 0 ? ` and ${more} criterion(s)` : ''} and alters nothing agreed. Admission rule ${covered.rule.id} covers the widened order.`,
+  };
+}
+
+// --- The budget, extended once by a rule ----------------------------------------------
+
+export type ExtensionVerdict = { verdict: 'allow'; reason: string; budget: Budget; ruleId: null } | { verdict: 'escalate'; reason: string };
+
+// What the engine established about an order whose budget is used up.
+export interface ExtensionFacts extends DraftFacts {
+  // The rules in force, if any, and whether a wall is.
+  rules: Rules | null;
+  wallInForce: boolean;
+  // The agreement in force; it has a budget.
+  current: WorkOrder;
+  // What ran out first.
+  ran: 'attempts' | 'tokens';
+  // Extensions made for this order so far.
+  extended: number;
+  // The failed review (its number within the revision) and the criteria it
+  // passes that the review before it, or the baseline, did not.
+  review: number;
+  gained: readonly string[];
+  spend: SpendFacts;
+}
+
+const stop = (reason: string): ExtensionVerdict => ({ verdict: 'escalate', reason });
+
+// Whether the system may raise the budget of an agreement that is used up while
+// the work still gains criteria. The extension is a change to the agreement made
+// by a rule, so the `change` gate governs it: it needs that gate in `auto`.
+export function extensionVerdict(f: ExtensionFacts): ExtensionVerdict {
+  const used = 'The budget of the agreement is used up.';
+  if (!f.rules) return stop(`${used} No rules are in force that could extend it. A person decides.`);
+  const rules = f.rules;
+  if (!f.wallInForce) return stop(`${used} The change gate is a person's here: no wall is in force. A person decides.`);
+  if (gateMode(rules, 'change', f.wallInForce) !== 'auto') return stop(`${used} The change gate is a person's under the accepted policy. A person decides.`);
+  const rule = rules.limits.budgetExtension;
+  if (!rule) return stop(`${used} The accepted policy has no rule to extend it (limits.budgetExtension). A person decides.`);
+  if (f.extended >= rule.times) {
+    return stop(`The budget was extended ${f.extended} time(s) for this order, which is the cap (limits.budgetExtension.times). A person decides.`);
+  }
+  if (f.gained.length === 0) {
+    return stop(`The budget is not extended by the rule: review ${f.review} passed no criterion that the review before it did not. A person decides.`);
+  }
+  const old = f.current.budget;
+  if (!old) return stop(`${used} The agreement has no budget to extend. A person decides.`);
+  const ceiling = rules.ceilings?.orderTokens ?? null;
+  const tokens = old.maxTokens === null ? null : Math.min(Math.ceil(old.maxTokens * (1 + rule.factor)), ceiling ?? Number.MAX_SAFE_INTEGER);
+  const budget: Budget = { maxTokens: tokens, maxAttempts: old.maxAttempts + Math.max(1, Math.ceil(old.maxAttempts * rule.factor)) };
+  const person = floor({ ...f.current, budget }, f);
+  if (person !== null) return stop(`${person} A person decides.`);
+  if (old.maxTokens === null || tokens === null) return stop('The order has no token limit, so the system does not extend its budget. A person decides.');
+  if (tokens < old.maxTokens || (f.ran === 'tokens' && tokens <= old.maxTokens)) {
+    return stop(`The token limit of ${old.maxTokens} cannot rise: the ceiling for one order is ${ceiling}. A person decides.`);
+  }
+  const daily = rules.ceilings?.dailyTokens ?? null;
+  const ahead = f.spend.usedToday + f.spend.committed + Math.max(0, tokens - f.spend.spent);
+  if (daily !== null && ahead > daily) {
+    return stop(
+      `With the extension the project could reach ${ahead} tokens in 24 hours (${f.spend.usedToday} used, ${f.spend.committed} left to other orders the system started); the ceiling is ${daily}. A person decides.`,
+    );
+  }
+  const ranOut = f.ran === 'attempts' ? `the attempt limit of ${old.maxAttempts} is used up` : `the token budget of ${old.maxTokens} is used up`;
+  return {
+    verdict: 'allow',
+    ruleId: null,
+    budget,
+    reason: `The budget is extended (${f.extended + 1} of ${rule.times}): review ${f.review} gained ${f.gained.join(', ')}, and ${ranOut}. From ${old.maxTokens} tokens and ${old.maxAttempts} attempt(s) to ${tokens} and ${budget.maxAttempts}, inside the ceiling for one order (${ceiling ?? 'none'}).`,
   };
 }

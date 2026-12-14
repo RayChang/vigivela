@@ -559,6 +559,13 @@ export interface PolicyLimits {
   resumeMaxWaitHours: number;
   // The wait before the first retry; each later wait is twice the one before.
   resumeFirstDelaySeconds: number;
+  // Times a resolver may be asked for one order (0: never), and the share of the
+  // order's token limit all its calls may use.
+  resolutionRuns: number;
+  resolutionShare: number;
+  // The one extension of a used-up budget by rule: how many times, and by what
+  // share of the limits. Null where the policy has no such rule.
+  budgetExtension: { times: number; factor: number } | null;
 }
 
 // A kind of order that may start without a person: where it may write, with

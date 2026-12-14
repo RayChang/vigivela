@@ -52,6 +52,28 @@ export function reviewStop(reviews: readonly Review[], limits: LadderLimits): { 
   return null;
 }
 
+// Whether the resolver may be asked once more for an order. `asked` counts the
+// calls already made (an interrupted one does not count); `usedTokens` is what
+// the resolver's calls of the order used so far; `maxTokens` the limit of the
+// agreement, null where it has none (then only the number of runs caps it).
+export function resolverCaps(
+  limits: Pick<LadderLimits, 'resolutionRuns' | 'resolutionShare'>,
+  asked: number,
+  usedTokens: number,
+  maxTokens: number | null,
+): { ask: { run: number; of: number } } | { stop: string } {
+  if (asked >= limits.resolutionRuns) {
+    return { stop: `The resolver was asked ${asked} time(s) for this order, which is the cap (limits.resolutionRuns). A person decides.` };
+  }
+  if (maxTokens !== null) {
+    const share = Math.floor(maxTokens * limits.resolutionShare);
+    if (usedTokens >= share) {
+      return { stop: `The resolver used ${usedTokens} token(s); its share of the order's ${maxTokens} is ${share} (limits.resolutionShare ${limits.resolutionShare}). A person decides.` };
+    }
+  }
+  return { ask: { run: asked + 1, of: limits.resolutionRuns } };
+}
+
 // Why an executor could not be used, as a block records it.
 export type UnavailableCause = 'temporary_failure' | 'quota' | 'login' | 'not_installed' | 'billing' | 'confinement' | 'other';
 
