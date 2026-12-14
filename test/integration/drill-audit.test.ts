@@ -9,7 +9,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { Audit, AuditEntry, AuditsView, Observation } from '../../src/core/contracts.ts';
 import { canaries, cleanRun, runCanaries, withSeed } from '../helpers/canaries.ts';
-import { cleanup, queryDb, runCli } from '../helpers/harness.ts';
+import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, inState, pendingKind, policy, policyFile, proposal, report, script, serviceRpc, setup as baseSetup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -220,6 +220,11 @@ test('a missed defect on an order the evaluator accepted holds accept at person,
   const held = await policy(d);
   assert.equal(held.holds?.length, 1);
   assert.deepEqual(held.holds?.[0]?.cause, { kind: 'missed_defect', orderId: accepted, observationId: observation.observationId });
+  // The view as `vigivela policy --json` returns it with a hold: `holds` among its keys; the hold and its cause with exactly their keys.
+  assert.deepEqual(Object.keys(held).sort(), ['accepted', 'basic', 'file', 'holds', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys(held.holds?.[0] ?? {}).sort(), ['cause', 'gate', 'heldAt', 'holdId', 'projectId', 'reason', 'schemaVersion']);
+  assert.equal(held.holds?.[0]?.schemaVersion, 1);
+  assert.deepEqual(Object.keys(held.holds?.[0]?.cause ?? {}).sort(), ['kind', 'observationId', 'orderId']);
   const shownPolicy = await runCli(d.sb, d.project, ['policy']);
   assert.match(shownPolicy.stdout, new RegExp(`The accept gate is held at person since .*: .*order ${accepted}.* Accepting a policy again lifts it\\.`));
   const view = await canaries(d);
@@ -337,6 +342,7 @@ test('with auditSample 0 nothing is ever marked', async () => {
   assert.deepEqual(await listed(d), []);
   assert.match((await runCli(d.sb, d.project, ['audits'])).stdout, /No marked order is waiting for a look\./);
   assert.match((await runCli(d.sb, d.project, ['policy'])).stdout, /audit: +none/);
+  assert.ok((await runCli(d.sb, d.project, ['policy'])).stdout.split('\n').includes('  audit:     none (no order is marked for a look afterwards)'));
 });
 
 test('a policy with auditSample outside 0 to 1 is refused; one inside is shown with the other rules', async () => {
@@ -356,6 +362,7 @@ test('a policy with auditSample outside 0 to 1 is refused; one inside is shown w
   assert.notEqual((await runCli(d.sb, d.project, ['policy', 'accept', '--digest', 'sha256:none'])).code, 0);
   const accepted = await acceptPolicy(d, { acceptance: { auditSample: 0.25 } });
   assert.equal(accepted.accepted?.rules.acceptance.auditSample, 0.25);
+  assert.ok((await runCli(d.sb, d.project, ['policy'])).stdout.split('\n').includes('  audit:     0.25 of the orders that close with no person judging a criterion are marked for a person to look at afterwards (vigivela audits)'));
   assert.match((await runCli(d.sb, d.project, ['policy'])).stdout, /audit: +0\.25 of the orders that close with no person judging a criterion are marked/);
 });
 
@@ -389,4 +396,34 @@ test('contract: an audit entry, the audits view and a hold caused by a missed de
   assert.deepEqual(keys(hold), ['cause', 'gate', 'heldAt', 'holdId', 'projectId', 'reason', 'schemaVersion']);
   assert.deepEqual(keys(hold?.cause), ['kind', 'observationId', 'orderId']);
   assert.deepEqual((await policy(d)).holds, [hold]);
+});
+
+// --- Plain output and `--project` -------------------------------------------------------------------------
+
+test('`audits done` says what it recorded; --project names the project by its ID or by its path from another directory for audits and audits done; an unregistered one is project_not_registered', async () => {
+  const d = await setup([subject('named a'), subject('named b')], 1);
+  const [a, b] = [await closesAlone(d, 'named a'), await closesAlone(d, 'named b')] as [string, string];
+  const projectId = (await audits(d)).projectId;
+  const elsewhere = await makeTempDir('vgv-elsewhere-');
+  for (const named of [projectId, d.project]) {
+    const shown = await runCli(d.sb, elsewhere, ['audits', '--project', named, '--json']);
+    assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+    assert.deepEqual(shown.json<AuditsView>().audits.map((x) => x.orderId), [a, b]);
+  }
+  assert.equal((await runCli(d.sb, elsewhere, ['audits', '--json'])).code, 4, 'no project from a directory that is none');
+  for (const bad of [elsewhere, 'prj_nothing']) {
+    for (const args of [['audits'], ['audits', 'done', a]]) {
+      const refusal = await runCli(d.sb, d.project, [...args, '--project', bad, '--json']);
+      assert.equal(refusal.code, 4, refusal.stdout + refusal.stderr);
+      assert.equal(refusal.json<{ error: { code: string } }>().error.code, 'project_not_registered');
+    }
+  }
+  assert.deepEqual(await listed(d), [a, b], 'a refused look recorded nothing');
+  const byId = await runCli(d.sb, elsewhere, ['audits', 'done', a, '--project', projectId]);
+  assert.equal(byId.code, 0, byId.stdout + byId.stderr);
+  assert.equal(byId.stdout.trim(), `Recorded: you looked at order ${a} and found nothing.`);
+  const byPath = await runCli(d.sb, elsewhere, ['audits', 'done', b, '--project', d.project]);
+  assert.equal(byPath.code, 0, byPath.stdout + byPath.stderr);
+  assert.equal(byPath.stdout.trim(), `Recorded: you looked at order ${b} and found nothing.`);
+  assert.deepEqual(await listed(d), []);
 });

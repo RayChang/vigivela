@@ -1,0 +1,176 @@
+// The plain output of `src/cli/format.ts`: each line the stage added is
+// asserted whole, from a record built here, with no service running.
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import {
+  SCHEMA_VERSION,
+  type AuditsView,
+  type AutonomyReport,
+  type Criterion,
+  type DeliveryReport,
+  type PolicyRules,
+  type PolicyView,
+  type ReportView,
+  type ResolverAnswer,
+  type UsageEntry,
+} from '../../src/core/contracts.ts';
+import type { OrderId, ProjectId } from '../../src/core/ids.ts';
+import { auditsView, criterionLine, policyView, reportView } from '../../src/cli/format.ts';
+import { summarizeUsage } from '../../src/engine/usage.ts';
+import { BASIC_POLICY } from '../../src/project/policy-file.ts';
+
+const PROJECT = 'prj_x' as ProjectId;
+const ORDER = 'ord_x' as OrderId;
+
+function rulesWith(change: (r: PolicyRules) => void): PolicyRules {
+  const rules = structuredClone(BASIC_POLICY.rules);
+  change(rules);
+  return rules;
+}
+
+function policyLinesOf(rules: PolicyRules): string[] {
+  const view: PolicyView = {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: PROJECT,
+    path: '/p',
+    accepted: { source: 'file', path: '/p/.vigivela/policy.json', digest: 'sha256:x', rules, acceptedBy: 'person:a', acceptedAt: '2026-01-01T00:00:00Z' },
+    file: { status: 'missing' },
+    basic: { path: BASIC_POLICY.path, digest: BASIC_POLICY.digest, rules: BASIC_POLICY.rules },
+    upToDate: true,
+    wallInForce: true,
+    shadow: [],
+  };
+  return policyView(view).split('\n');
+}
+
+test('policy: the evaluator line says what the evaluator may do, in its three cases', () => {
+  const line = (judge: boolean, run: boolean): string | undefined =>
+    policyLinesOf(rulesWith((r) => { r.acceptance.evaluatorMayJudge = judge; r.acceptance.evaluatorMayRun = run; })).find((l) => l.startsWith('  evaluator:'));
+  assert.equal(line(false, false), '  evaluator: does not judge: a person judges every criterion that needs a judgment');
+  assert.equal(line(true, false), '  evaluator: judges the criteria that need a judgment; it may not run commands');
+  assert.equal(line(true, true), '  evaluator: judges the criteria that need a judgment and may run commands on the candidate behind the wall');
+  const lines = policyLinesOf(BASIC_POLICY.rules);
+  assert.ok(lines.findIndex((l) => l.startsWith('  evaluator:')) === lines.findIndex((l) => l.startsWith('  gates:')) + 1, 'right after gates');
+});
+
+test('policy: the roles line, with the roles off and on', () => {
+  const line = (limits: Partial<PolicyRules['limits']>): string | undefined =>
+    policyLinesOf(rulesWith((r) => { Object.assign(r.limits, { negotiationRounds: 0, resolutionRuns: 0, budgetExtension: null }, limits); })).find((l) => l.startsWith('  roles:'));
+  assert.equal(line({}), '  roles:     no negotiation before work; the resolver is never asked; no budget raised by rule');
+  assert.equal(
+    line({ negotiationRounds: 2, resolutionRuns: 3, resolutionShare: 0.25, budgetExtension: { times: 1, factor: 0.5 } }),
+    '  roles:     2 round(s) of negotiation before work; the resolver asked up to 3 time(s) an order, within 0.25 of its tokens; a used-up budget raised 1 time(s) by 0.5 of its limits',
+  );
+  const lines = policyLinesOf(BASIC_POLICY.rules);
+  assert.ok(lines.findIndex((l) => l.startsWith('  roles:')) === lines.findIndex((l) => l.startsWith('  limits:')) + 1, 'right after limits');
+});
+
+test('policy: the audit line in both cases', () => {
+  const line = (sample: number): string | undefined => policyLinesOf(rulesWith((r) => { r.acceptance.auditSample = sample; })).find((l) => l.startsWith('  audit:'));
+  assert.equal(line(0), '  audit:     none (no order is marked for a look afterwards)');
+  assert.equal(line(0.25), '  audit:     0.25 of the orders that close with no person judging a criterion are marked for a person to look at afterwards (vigivela audits)');
+});
+
+const human = (id: string, more: { procedure?: string; needsPerson?: { by: 'worker' | 'evaluator'; reason: string } }): Criterion => ({ id, expected: `${id} reads well`, check: { kind: 'human', instructions: 'Read it.', ...more } });
+
+test('criterion lines: a criterion a person or the evaluator judges says how it is judged', () => {
+  assert.equal(criterionLine(human('A', { needsPerson: { by: 'worker', reason: 'taste' } })), "A: A reads well [a person judges it, by the worker's word: taste]");
+  assert.equal(criterionLine(human('B', { needsPerson: { by: 'evaluator', reason: 'unclear' }, procedure: 'ignored' })), "B: B reads well [a person judges it, by the evaluator's word: unclear]");
+  assert.equal(criterionLine(human('C', { procedure: 'Read the file; look for X.' })), "C: C reads well [the evaluator's procedure: Read the file; look for X.]");
+  assert.equal(criterionLine(human('D', {})), 'D: D reads well');
+  const command: Criterion = {
+    id: 'H',
+    expected: 'It holds.',
+    check: { kind: 'command', name: 'holdout', run: ['sh', 'c.sh'], timeoutSeconds: 5, unstable: false, appliesTo: [], dependsOn: [], hidden: ['t/h'], registration: 'sha256:r', standing: false },
+  };
+  assert.equal(criterionLine(command), 'H: It holds. [runs sh c.sh; check holdout, hidden check]');
+});
+
+const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
+const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total });
+
+function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[]): string[] {
+  const report: DeliveryReport = {
+    schemaVersion: SCHEMA_VERSION,
+    orderId: ORDER,
+    projectId: PROJECT,
+    revision: 1,
+    outcome: 'succeeded',
+    reason: 'ok',
+    executor: 'scripted',
+    artifacts: [],
+    firstDelivery: null,
+    finalReview: null,
+    interventions: { corrections: 0, reworks: 0, clarifications: 0, approvals: 1, events: [] },
+    usage: usageOf(usage),
+    timing: { createdAt: 't', closedAt: 't', queueMs: 0, executionMs: 0, hostWaitMs: 0, humanWaitMs: 0, retries: 0 },
+    unresolvedCriteria: [],
+    exceptions: [],
+    impactStudy: null,
+    earlierRevisions: [],
+    baseline: null,
+    autonomy: { blocks: [], decisions: [], leftOut: [], refused: [], assumptions: [], resolverAnswers: [], verification: [], ...autonomy },
+    closedAt: 't',
+  };
+  const view: ReportView = { schemaVersion: SCHEMA_VERSION, projectId: PROJECT, orderId: ORDER, revision: 1, stateVersion: 3, state: 'closed', report, remaining: [], nextAction: { actor: 'service', description: 'none' }, observations: [] };
+  return reportView(view).split('\n');
+}
+
+const answer = (more: Partial<ResolverAnswer>): ResolverAnswer => ({ questionId: 'q1', question: 'Which?', answer: 'data/a.csv', assumed: false, evidence: [], answeredBy: 'resolver:x', mode: 'auto', personAnswer: null, ...more });
+
+test('report: assumed lines and the resolver\'s answers, in auto and in shadow', () => {
+  const lines = reportWith(
+    {
+      assumptions: ['Asked: Which? Assumed: data/b.csv'],
+      resolverAnswers: [
+        answer({}),
+        answer({ questionId: 'q2', answer: 'data/b.csv', assumed: true }),
+        answer({ questionId: 'q3', mode: 'shadow', answer: 'first\nsecond', personAnswer: 'the\r\nperson' }),
+      ],
+    },
+    [],
+  );
+  assert.ok(lines.includes('    assumed: Asked: Which? Assumed: data/b.csv'));
+  assert.ok(lines.includes('    resolver answered q1: data/a.csv'));
+  assert.ok(lines.includes('    resolver answered q2 (a default: the project does not settle it): data/b.csv'));
+  assert.ok(lines.includes('    shadow clarify q3: the resolver would have answered: first second; a person answered: the person'));
+});
+
+test('report: an answer is cut after 300 characters with a mark, and shorter ones are whole', () => {
+  const lines = reportWith({ resolverAnswers: [answer({ answer: 'x'.repeat(300) }), answer({ questionId: 'q2', answer: 'y'.repeat(301) })] }, []);
+  assert.ok(lines.includes(`    resolver answered q1: ${'x'.repeat(300)}`));
+  assert.ok(lines.includes(`    resolver answered q2: ${'y'.repeat(300)} …`));
+});
+
+test('report: the deny wording of a decision and of a referred decision', () => {
+  const lines = reportWith(
+    {
+      decisions: [{ gate: 'accept', mode: 'auto', decider: 'evaluator:x', verdict: 'deny', reason: 'r', at: '2026-01-01T00:00:00Z', policyDigest: 'sha256:p', ruleId: null }],
+      referred: [
+        { gate: 'accept', mode: 'shadow', decider: 'evaluator:x', verdict: 'deny', reason: 'it fails A', at: 't', policyDigest: 'sha256:p', ruleId: null, person: { command: 'return', actor: 'person:a', at: 't' }, agreed: true },
+      ],
+    },
+    [],
+  );
+  assert.ok(lines.includes('    decision accept: deny (the work was returned) by evaluator:x at 2026-01-01T00:00:00Z (policy sha256:p)'));
+  assert.ok(lines.includes('    shadow accept: the rules said the work goes back (it fails A); a person chose return (the same)'));
+});
+
+test('report: the line of what the roles used, by phase, with calls left unmeasured named', () => {
+  const none = reportWith({}, [entry('a', 'execution', 10)]);
+  assert.ok(!none.some((l) => l.startsWith('  of which roles:')));
+  const lines = reportWith({}, [entry('a', 'execution', 10), entry('n1', 'negotiation', 40), entry('e1', 'evaluation', 100), entry('e2', 'evaluation', 20), entry('e3', 'evaluation', null), entry('r1', 'resolution', 5)]);
+  const at = lines.findIndex((l) => l.startsWith('  usage:'));
+  assert.equal(lines[at + 1], '  of which roles: negotiation 40 tokens over 1 call(s), evaluation 120 tokens over 3 call(s) (1 unmeasured), resolution 5 tokens over 1 call(s)');
+});
+
+test('audits: a marked order is listed with how it was accepted and the command to say it was looked at', () => {
+  const view: AuditsView = {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: PROJECT,
+    audits: [
+      { schemaVersion: SCHEMA_VERSION, orderId: ORDER, projectId: PROJECT, count: 2, markedAt: 'm', lookedAt: null, finding: null, closedAt: 'c', acceptedBy: 'no_judgment' },
+    ],
+  };
+  assert.equal(auditsView(view).split('\n')[1], `Order ${ORDER}: closed c, accepted with no criterion a person or the evaluator judges; marked at m (count 2). When you have looked: vigivela audits done ${ORDER}`);
+});

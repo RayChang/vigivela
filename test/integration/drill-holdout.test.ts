@@ -105,6 +105,10 @@ test('`vigivela checks` shows the hidden paths of a check, and the draft carries
   const orderId = await submit(d, 'show hidden');
   const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
   assert.deepEqual(hiddenOf(proposed.workOrder?.criteria.find((c) => c.id === 'H')?.check), HIDDEN, 'the definition is frozen with the revision');
+  // The criterion and its check as `vigivela status --json` returns them, for a check with hidden paths.
+  const hiddenCriterion = proposed.workOrder?.criteria.find((c) => c.id === 'H');
+  assert.deepEqual(Object.keys(hiddenCriterion ?? {}).sort(), ['check', 'expected', 'id']);
+  assert.deepEqual(Object.keys(hiddenCriterion?.check ?? {}).sort(), ['appliesTo', 'dependsOn', 'hidden', 'kind', 'name', 'registration', 'run', 'standing', 'timeoutSeconds', 'unstable']);
   const text = await runCli(d.sb, d.project, ['status', orderId]);
   assert.match(text.stdout, /H: The hidden expectation holds\. \[runs sh tools\/check\.sh; check holdout, hidden check\]/);
 });

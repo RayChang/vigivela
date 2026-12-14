@@ -2,8 +2,10 @@
 // model is called and who pays, the request, and how what comes back is read.
 // The conversation itself is drilled through the compiled program
 // (test/integration/drill-model-api.test.ts).
-import { test } from 'bun:test';
+import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { INTAKE_SCHEMA, ROLE_EXAMPLES, roleSystem, toProposal, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorRequest } from '../../src/executor/adapter.ts';
@@ -16,7 +18,12 @@ import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { arbiterRequest, type ArbiterInput } from '../../src/engine/arbiter.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import { DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, NO_CHANGE } from '../../src/project/policy-file.ts';
+import { credentialReader } from '../../src/executor/credentials.ts';
+import { writeMachineKey } from '../../src/project/machine-keys.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
 import { CREDENTIAL, runIdsToldTo, startFakeModel, STORED_KEY, told, toldAll, type FakeModel, type Seen, type Turn } from '../helpers/model.ts';
+
+afterEach(cleanup);
 
 type Block = Anthropic.Beta.BetaContentBlock;
 
@@ -963,5 +970,36 @@ test('a role that names write_file or compare_files is told there is no such too
         },
       );
     }
+  }
+});
+
+test('a role call reads a key kept for the machine through the real reader, from the key file of the service\'s state directory, and sends it as a work call does', async () => {
+  const base = await makeTempDir('vgv-role-machine-key-');
+  const stateDir = join(base, 'state');
+  mkdirSync(stateDir);
+  // PATH without git: nothing tracks the file.
+  const env = { PATH: join(base, 'no-bin') };
+  await writeMachineKey(stateDir, 'TEAM', STORED_KEY, env);
+  const model = startFakeModel();
+  try {
+    model.answerWith(() => finish(DECISION));
+    const settings: ModelApiSettings = {
+      model: null,
+      credential: 'machine:TEAM',
+      billingSource: `api_key:machine:TEAM@${model.host}`,
+      budget: { maxTokens: null, maxAttempts: 3 },
+      callTimeoutSeconds: 30,
+    };
+    const executor = new ModelApiExecutor(settings, join(base, 'project'), credentialReader(env, stateDir), { VIGIVELA_MODEL_API_URL: model.url, PATH: process.env.PATH });
+    const answer = await executor.arbitrate(arbitrateRequest(), { reportUsage: () => undefined }, noSignal);
+    assert.equal(answer.kind, 'decision');
+    assert.equal(model.requests.length, 1);
+    assert.deepEqual(model.requests[0]?.purpose, 'arbitrate');
+    // The key of the machine's file went to the model service, in the header a work call's key goes in.
+    assert.deepEqual(Object.entries(model.requests[0]?.headers ?? {}).filter(([, value]) => value.includes(STORED_KEY)), [['authorization', `Bearer ${STORED_KEY}`]]);
+    assert.equal(JSON.stringify(model.requests[0]?.body).includes(STORED_KEY), false, 'the key is in no body');
+    assert.equal(JSON.stringify(answer).includes(STORED_KEY), false, 'nor in the answer');
+  } finally {
+    await model.stop();
   }
 });

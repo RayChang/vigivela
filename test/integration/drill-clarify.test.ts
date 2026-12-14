@@ -206,6 +206,15 @@ test('auto: a question about the project is answered by the resolver from a proj
   ]);
   assert.deepEqual(rep?.autonomy?.assumptions, [], 'an answer the project settles is no assumption');
   assert.equal(rep?.usage.byPhase.resolution.knownTokens, 25);
+  // The usage as the command returns it: its keys, the eight phases, and what each phase holds.
+  assert.deepEqual(Object.keys(rep?.usage ?? {}).sort(), ['byPhase', 'calls', 'knownTokens', 'sources', 'totalTokens', 'unmeasuredCalls']);
+  assert.deepEqual(Object.keys(rep?.usage.byPhase ?? {}), ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution']);
+  assert.deepEqual(Object.keys(rep?.usage.byPhase.resolution ?? {}).sort(), ['calls', 'knownTokens', 'measuredCalls']);
+  // What a person reads: the answer on a line of its own, and what the role used.
+  const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');
+  assert.ok(plain.includes(`    resolver answered ${given[0]?.questionId}: data/totals.csv`), plain.join('\n'));
+  assert.ok(plain.includes('  of which roles: resolution 25 tokens over 1 call(s)'), plain.join('\n'));
+  assert.ok(plain.includes('  interventions:  0 correction(s), 0 rework(s), 0 clarification(s), 1 approval(s)'), plain.join('\n'));
 });
 
 test('auto: a default the project does not settle is reported as an assumption', async () => {
@@ -220,6 +229,9 @@ test('auto: a default the project does not settle is reported as an assumption',
     [[QUESTION, 'Use data/totals.csv.', true, RESOLVER, 'auto', null]],
   );
   assert.deepEqual(rep?.autonomy?.assumptions, [`Asked: ${QUESTION} Assumed: Use data/totals.csv.`]);
+  const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');
+  assert.ok(plain.includes(`    assumed: Asked: ${QUESTION} Assumed: Use data/totals.csv.`), plain.join('\n'));
+  assert.ok(plain.includes(`    resolver answered ${rep?.autonomy?.resolverAnswers[0]?.questionId} (a default: the project does not settle it): Use data/totals.csv.`), plain.join('\n'));
   assert.deepEqual(
     rep?.autonomy?.blocks[0]?.steps.map((s) => s.what),
     ['A resolver is asked to answer it (run 1 of 2).', 'The resolver took a default the project does not settle; it is reported as an assumption.'],
@@ -513,6 +525,9 @@ test('shadow: the person answers as before; status holds nothing of the resolver
     [['clarify', 'shadow', 'allow', 'The resolver answered the question: data/resolver-totals.csv', 'reply', null]],
   );
   assert.deepEqual(rep?.autonomy?.decisions.filter((x) => x.gate === 'clarify'), []);
+  const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');
+  assert.ok(plain.includes(`    shadow clarify ${rep?.autonomy?.resolverAnswers[0]?.questionId}: the resolver would have answered: data/resolver-totals.csv; a person answered: the person says totals.csv`), plain.join('\n'));
+  assert.ok(plain.includes('  interventions:  0 correction(s), 0 rework(s), 1 clarification(s), 1 approval(s)'), plain.join('\n'));
 });
 
 test('shadow: where the resolver fails the conclusion is escalate, and the question waits for the person all the same', async () => {
@@ -1123,3 +1138,24 @@ for (const [mode, rules] of [
     assert.deepEqual([rep?.autonomy?.resolverAnswers, rep?.autonomy?.assumptions, rep?.autonomy?.decisions, rep?.autonomy?.referred], [[], [], [], []]);
   });
 }
+
+// --- 10a. The report counts what people did ---------------------------------------------
+
+test('auto: an answer of the resolver is no intervention of a person; in shadow the person\'s reply is one', async () => {
+  const run = async (mode: 'auto' | 'shadow'): Promise<{ clarifications: number; kinds: string[] }> => {
+    const r = await recording([asking('totals', 'fact_about_project', [answers('data/totals.csv')])]);
+    const d = await setup(r.executorScript, mode === 'auto' ? CLARIFY : SHADOW);
+    const orderId = await approved(d, 'Add up the totals');
+    if (mode === 'shadow') {
+      const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
+      await decideOk(d, 'reply', orderId, waiting.stateVersion, 'the person says totals.csv');
+    }
+    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+    const i = (await report(d, orderId)).report?.interventions;
+    return { clarifications: i?.clarifications ?? -1, kinds: (i?.events ?? []).filter((e) => e.kind === 'clarification').map((e) => e.actor) };
+  };
+  assert.deepEqual(await run('auto'), { clarifications: 0, kinds: [] });
+  const shadow = await run('shadow');
+  assert.equal(shadow.clarifications, 1);
+  assert.ok(shadow.kinds.length === 1 && shadow.kinds[0]?.startsWith('person:'));
+});

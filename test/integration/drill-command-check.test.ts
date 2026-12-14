@@ -117,6 +117,10 @@ test('a registered check decides by its exit status: failing sends the work back
     registration: accepted.accepted?.digest,
     standing: false,
   } as CommandCheck);
+  // The criterion and its check as `vigivela status --json` returns them, for a check with no hidden path.
+  const criterion = proposed.workOrder?.criteria.find((c) => c.id === 'T1');
+  assert.deepEqual(Object.keys(criterion ?? {}).sort(), ['check', 'expected', 'id']);
+  assert.deepEqual(Object.keys(criterion?.check ?? {}).sort(), ['appliesTo', 'dependsOn', 'hidden', 'kind', 'name', 'registration', 'run', 'standing', 'timeoutSeconds', 'unstable']);
   const plain = await runCli(d.sb, d.project, ['status', orderId]);
   assert.match(plain.stdout, /T1: the check total passes \[runs sh tools\/total\.sh; check total\]/);
   // Nothing ran before the approval, and the baseline does not run commands.

@@ -32,7 +32,9 @@ import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts'
 // Event kinds that are interventions, and how they count.
 function interventionKind(event: OrderEvent): InterventionKind | null {
   switch (event.kind) {
+    // The resolver's answer in `auto` is written as a clarification with the role as actor: only a person's counts.
     case 'clarification':
+      return event.actor.startsWith('person:') ? 'clarification' : null;
     // Returning a proposed change settles the scope under the revision in force.
     case 'change_rejected':
       return 'clarification';

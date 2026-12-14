@@ -242,6 +242,10 @@ test('deny returns the work as a person\'s return does: the worker\'s next reque
     [['auto', DECIDER, 'deny', sentence]],
   );
   assert.deepEqual(r?.autonomy?.referred, []);
+  const dec = r?.autonomy?.decisions.find((x) => x.gate === 'change');
+  assert.deepEqual(Object.keys(dec ?? {}).sort(), ['at', 'decider', 'gate', 'mode', 'policyDigest', 'reason', 'ruleId', 'verdict']);
+  const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');
+  assert.ok(plain.includes(`    decision change: deny (the work was returned) by ${DECIDER} docs at ${dec?.at} (policy ${dec?.policyDigest})`), plain.join('\n'));
   // A denial is not an intervention of a person.
   assert.equal(r?.interventions.approvals, 0);
 });
@@ -537,6 +541,9 @@ test('in shadow a deny is agreed with by a return and not by an approve', async 
     r?.autonomy?.referred?.map((x) => [x.verdict, x.person?.command, x.agreed]),
     [['deny', 'approve', false]],
   );
+  const referred = r?.autonomy?.referred?.[0];
+  const plain = (await runCli(e.sb, e.project, ['report', approved])).stdout.split('\n');
+  assert.ok(plain.includes(`    shadow change: the rules said the work goes back (${referred?.reason}); a person chose approve (not the same)`), plain.join('\n'));
   assert.deepEqual(
     (await policy(e)).shadow.filter((s) => s.gate === 'change'),
     [{ gate: 'change', decided: 1, agreed: 0, escalated: 0, waiting: 0 }],

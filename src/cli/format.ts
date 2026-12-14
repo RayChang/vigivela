@@ -169,8 +169,19 @@ function autonomyLines(a: AutonomyReport): string[] {
     lines.push(`    ${r.mode} ${r.gate}: the rules said ${r.verdict === 'allow' ? 'the service may decide' : r.verdict === 'deny' ? 'the work goes back' : 'a person decides'} (${r.reason}); ${person}`);
   }
   for (const r of a.refused) lines.push(`    refused in attempt ${r.attempt}: ${r.writes.map((w) => w.path).join(', ')}`);
+  for (const line of a.assumptions) lines.push(`    assumed: ${line}`);
+  for (const x of a.resolverAnswers) {
+    if (x.mode === 'auto') lines.push(`    resolver answered ${x.questionId}${x.assumed ? ' (a default: the project does not settle it)' : ''}: ${answerLine(x.answer)}`);
+    else lines.push(`    shadow clarify ${x.questionId}: the resolver would have answered: ${answerLine(x.answer)}; a person answered: ${answerLine(x.personAnswer ?? '')}`);
+  }
   if (a.verification.length > 0) lines.push(`    verified by:  ${a.verification.map((v) => `${v.criterionId} ${v.by}`).join(', ')}`);
   return lines;
+}
+
+// An answer as one line: line breaks become spaces, and it is cut after 300 characters (the JSON holds it whole).
+function answerLine(text: string): string {
+  const flat = text.replace(/\r\n|\r|\n/g, ' ');
+  return flat.length > 300 ? `${flat.slice(0, 300)} …` : flat;
 }
 
 // An argument vector as one line a person can read; an argument with a space
@@ -181,7 +192,12 @@ function commandLine(argv: readonly string[]): string {
 
 // A criterion that runs a command shows the command: the person approving the
 // revision approves that it runs.
-function criterionLine(c: Criterion): string {
+export function criterionLine(c: Criterion): string {
+  if (c.check.kind === 'human') {
+    const h = c.check;
+    if (h.needsPerson) return `${c.id}: ${c.expected} [a person judges it, by the ${h.needsPerson.by === 'worker' ? "worker's" : "evaluator's"} word: ${h.needsPerson.reason}]`;
+    if (h.procedure) return `${c.id}: ${c.expected} [the evaluator's procedure: ${h.procedure}]`;
+  }
   if (c.check.kind !== 'command') return `${c.id}: ${c.expected}`;
   return `${c.id}: ${c.expected} [runs ${commandLine(c.check.run)}; check ${c.check.name}${c.check.standing ? ', standing' : ''}${c.check.unstable ? ', runs twice' : ''}${c.check.hidden.length > 0 ? ', hidden check' : ''}]`;
 }
@@ -227,7 +243,17 @@ function grantLine(a: Authorization): string {
 // The rules of a policy, one line per part. "." in a path list is the whole project.
 function policyLines(rules: PolicyRules): string[] {
   const where = (paths: readonly string[]): string => paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ');
-  const lines = [`  gates:     ${Object.entries(rules.gates).map(([gate, mode]) => `${gate} ${mode}`).join(', ')}`];
+  const a = rules.acceptance;
+  const lines = [
+    `  gates:     ${Object.entries(rules.gates).map(([gate, mode]) => `${gate} ${mode}`).join(', ')}`,
+    `  evaluator: ${
+      !a.evaluatorMayJudge
+        ? 'does not judge: a person judges every criterion that needs a judgment'
+        : a.evaluatorMayRun
+          ? 'judges the criteria that need a judgment and may run commands on the candidate behind the wall'
+          : 'judges the criteria that need a judgment; it may not run commands'
+    }`,
+  ];
   if (rules.admission.length === 0) lines.push('  admission: no rule (no order starts without a person)');
   for (const rule of rules.admission) {
     lines.push(
@@ -255,6 +281,13 @@ function policyLines(rules: PolicyRules): string[] {
   const l = rules.limits;
   lines.push(
     `  limits:    refused writes ${l.refusalsInARow} in a row or ${l.refusalsPerAttempt} a call; ${l.reviewRounds} review(s) an order; ${l.resumeAttempts} retry(ies) within ${l.resumeMaxWaitHours} h, the first after ${l.resumeFirstDelaySeconds} s`,
+  );
+  lines.push(
+    `  roles:     ${[
+      l.negotiationRounds > 0 ? `${l.negotiationRounds} round(s) of negotiation before work` : 'no negotiation before work',
+      l.resolutionRuns > 0 ? `the resolver asked up to ${l.resolutionRuns} time(s) an order, within ${l.resolutionShare} of its tokens` : 'the resolver is never asked',
+      l.budgetExtension ? `a used-up budget raised ${l.budgetExtension.times} time(s) by ${l.budgetExtension.factor} of its limits` : 'no budget raised by rule',
+    ].join('; ')}`,
   );
   return lines;
 }
@@ -394,6 +427,17 @@ function usageLine(usage: UsageSummary): string {
   return `unknown: ${usage.unmeasuredCalls} of ${usage.calls} call(s) unmeasured; ${usage.knownTokens} tokens known`;
 }
 
+// Where a role used the model: what each phase used.
+function rolesUsageLine(usage: UsageSummary): string[] {
+  const parts: string[] = [];
+  for (const phase of ['negotiation', 'evaluation', 'arbitration', 'resolution'] as const) {
+    const b = usage.byPhase[phase];
+    if (!b || b.calls === 0) continue;
+    parts.push(`${phase} ${b.knownTokens} tokens over ${b.calls} call(s)${b.measuredCalls < b.calls ? ` (${b.calls - b.measuredCalls} unmeasured)` : ''}`);
+  }
+  return parts.length > 0 ? [`  of which roles: ${parts.join(', ')}`] : [];
+}
+
 export function reportView(v: ReportView): string {
   const lines = [`Order ${v.orderId} (project ${v.projectId}), revision ${v.revision}, state ${v.state} (version ${v.stateVersion})`];
   const r = v.report;
@@ -421,6 +465,7 @@ export function reportView(v: ReportView): string {
     lines.push(
       `  interventions:  ${i.corrections} correction(s), ${i.reworks} rework(s), ${i.clarifications} clarification(s), ${i.approvals} approval(s)`,
       `  usage:          ${usageLine(r.usage)}`,
+      ...rolesUsageLine(r.usage),
       `  timing:         queue ${r.timing.queueMs} ms, execution ${r.timing.executionMs} ms, host wait ${r.timing.hostWaitMs} ms, human wait ${r.timing.humanWaitMs} ms, ${r.timing.retries} retr${r.timing.retries === 1 ? 'y' : 'ies'}`,
       `  artifacts:      ${r.artifacts.map((a) => `${a.path} ${a.digest}`).join(', ') || 'none'}`,
     );
