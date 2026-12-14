@@ -7,6 +7,7 @@ import { bwrapCommand, detectWall, findProgram, walledEnvironment, WallRefusal, 
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
+import { MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -200,15 +201,26 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
 
   // No bwrap on this PATH: nothing is started, and the reason says what to do.
   const none = await detectWall({ ...config, mode: undefined });
-  assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
-  await assert.rejects(none.wrap(['sh'], { root: p.root, source: p.root, writable: false }, {}), /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+  if (MAC) {
+    // darwin: bubblewrap is a program of Linux, so no PATH can give it; the remedy names the wall this system has.
+    assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'the bubblewrap wall is built for Linux, and this system is darwin' });
+    await assert.rejects(none.wrap(['sh'], { root: p.root, source: p.root, writable: false }, {}), /No process can be started: this system cannot confine it \(the bubblewrap wall is built for Linux, and this system is darwin\)\. Run the service with VIGIVELA_WALL=srt for the wall this system has, or run the service with VIGIVELA_WALL=off/);
+    // A bwrap that does not work (the trial run) exists only on Linux: on darwin even a listed bwrap is never tried.
+    writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n');
+    chmodSync(join(p.tools, 'bwrap'), 0o755);
+    const broken = await detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
+    assert.deepEqual(broken.containment, { mode: 'unavailable', detail: 'the bubblewrap wall is built for Linux, and this system is darwin' });
+  } else {
+    assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
+    await assert.rejects(none.wrap(['sh'], { root: p.root, source: p.root, writable: false }, {}), /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
 
-  // A bwrap that does not work is as good as none.
-  writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n');
-  chmodSync(join(p.tools, 'bwrap'), 0o755);
-  const broken = await detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
-  assert.deepEqual(broken.containment, { mode: 'unavailable', detail: 'bwrap: setting up uid map: Permission denied' });
+    // A bwrap that does not work is as good as none.
+    writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n');
+    chmodSync(join(p.tools, 'bwrap'), 0o755);
+    const broken = await detectWall({ ...config, mode: 'bwrap', path: `${p.tools}:/usr/bin:/bin` });
+    assert.deepEqual(broken.containment, { mode: 'unavailable', detail: 'bwrap: setting up uid map: Permission denied' });
 
+  }
   await assert.rejects(detectWall({ ...config, mode: 'maybe' }), /VIGIVELA_WALL must be "bwrap", "srt" or "off", got "maybe"\./);
   await assert.rejects(detectWall({ ...config, mode: undefined, read: 'relative/path' }), /VIGIVELA_WALL_READ must list absolute paths/);
   await detectWall({ ...config, mode: 'off', read: '/no/such/dir' });
@@ -228,7 +240,8 @@ test('the wall is decided once: turned off by the owner, unavailable without bub
   assert.equal(findProgram('mytool', undefined), null);
 });
 
-test('a process that needs hosts is started only by a wall that can give them; no wall is weakened for it', async () => {
+// The bubblewrap engine does not exist on a Mac (it is a Linux program), so this test is skipped on darwin.
+test.skipIf(MAC)('a process that needs hosts is started only by a wall that can give them; no wall is weakened for it', async () => {
   const p = await place();
   const config = { read: undefined, hidden: [p.state], log: () => {} };
   const view: WallView = { root: p.root, source: p.tree, writable: true };

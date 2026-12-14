@@ -11,7 +11,7 @@ import { additions, endLeftoverBridges, hardened, sandboxRuntimeWall, shellQuote
 import { detectWall, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
-import { bridgePrefix } from '../helpers/wall.ts';
+import { bridgePrefix, MAC } from '../helpers/wall.ts';
 
 const children: number[] = [];
 afterEach(async () => {
@@ -110,7 +110,8 @@ function listeners(socket: string): number[] {
 }
 const alive = (pid: number): boolean => existsSync(`/proc/${pid}`) && !/\) Z /.test(spawnSync('cat', [`/proc/${pid}/stat`], { encoding: 'utf8' }).stdout);
 
-test('the bridges a killed service wrote down are ended by the next one, and nothing else is touched', async () => {
+// Skipped on darwin: the Mac engine starts no bridge process of its own (decision 8 of the Mac round's task file), so there is none to leave or end.
+test.skipIf(MAC)('the bridges a killed service wrote down are ended by the next one, and nothing else is touched', async () => {
   const dir = await makeTempDir('vgv-srt-');
   const mine = join(dir, 'claude-http-0123456789abcdef.sock');
   const other = join(dir, 'claude-http-fedcba9876543210.sock');
@@ -157,7 +158,12 @@ test('a wall built from the sources confines a process and hands it its argument
     assert.equal(ran.status, 0, ran.stderr);
     assert.ok(ran.stdout.startsWith(`${AWKWARD.map((a) => `[${a}]`).join('')}\n`), ran.stdout);
     assert.match(ran.stdout, /outside\.txt: No such file or directory/);
-    assert.match(ran.stdout, new RegExp(`java=-javaagent:${join(state, 'wall', 'srt-proxy-agent.jar').replace(/[.]/g, '\\.')}\n$`), 'the service\'s own option is not passed on');
+    if (MAC) {
+      // darwin: the runtime's own agent, followed by the runtime's own option; the service's -Dservice=1 is still not passed on.
+      assert.match(ran.stdout, new RegExp(`java=-javaagent:${join(state, 'wall', 'srt-proxy-agent.jar').replace(/[.]/g, '\\.')}( -Djava\\.net\\.preferIPv4Stack=true)?\n$`), 'the service\'s own option is not passed on');
+    } else {
+      assert.match(ran.stdout, new RegExp(`java=-javaagent:${join(state, 'wall', 'srt-proxy-agent.jar').replace(/[.]/g, '\\.')}\n$`), 'the service\'s own option is not passed on');
+    }
     // A program that is not there, one named by a path the wall does not show, and one of the service's own.
     await assert.rejects(wall.wrap(['no-such-program-anywhere'], { root: project, source: project, writable: false }, {}), /it is not on the PATH/);
     mkdirSync(join(base, 'elsewhere'));
@@ -167,27 +173,45 @@ test('a wall built from the sources confines a process and hands it its argument
     await assert.rejects(wall.wrap([join(state, 'wall', `apply-seccomp-${process.arch}`)], { root: project, source: project, writable: false }, {}), /it lies outside what the wall shows/);
     await assert.rejects(wall.wrap([], { root: project, source: project, writable: false }, {}), /A process needs a command/);
   } finally {
-    // Closing the wall ends its bridges while the service still runs.
-    const sockets = (JSON.parse(readFileSync(join(state, 'wall', 'bridges.json'), 'utf8')) as { sockets: string[] }).sockets;
-    assert.ok(sockets.length > 0 && sockets.every((socket) => listeners(socket).length === 1), 'one bridge listens on each recorded socket');
-    await wall.close();
-    await waitFor('the bridges of the closed wall to end', async () => (sockets.some((socket) => listeners(socket).length > 0) ? undefined : true), 5_000);
+    if (MAC) {
+      // darwin: the Mac engine starts no bridge (decision 8), so closing the wall has none to end.
+      await wall.close();
+    } else {
+      // Closing the wall ends its bridges while the service still runs.
+      const sockets = (JSON.parse(readFileSync(join(state, 'wall', 'bridges.json'), 'utf8')) as { sockets: string[] }).sockets;
+      assert.ok(sockets.length > 0 && sockets.every((socket) => listeners(socket).length === 1), 'one bridge listens on each recorded socket');
+      await wall.close();
+      await waitFor('the bridges of the closed wall to end', async () => (sockets.some((socket) => listeners(socket).length > 0) ? undefined : true), 5_000);
+    }
   }
   assert.equal(existsSync(join(state, 'wall', 'bridges.json')), false, 'a wall that is closed leaves no record of bridges');
   // The owner listed the directory around the state directory: a program in it is still not started.
   const around = await detectWall({ mode: 'srt', read: [base, ...bridgePrefix()].join(':'), hidden: [state], path: `${join(state, 'wall')}:${process.env.PATH}`, helperDir: join(state, 'wall'), log: () => {} });
   try {
     assert.equal(around.containment.mode, 'srt');
-    await assert.rejects(around.wrap([join(state, 'wall', `apply-seccomp-${process.arch}`)], { root: project, source: project, writable: false }, {}), /it lies in a directory of the service/);
+    // darwin has no seccomp helper in the service's directory, so the program in it is a stand-in of the test's own.
+    const inService = MAC ? 'service-tool.sh' : `apply-seccomp-${process.arch}`;
+    if (MAC) {
+      mkdirSync(join(state, 'wall'), { recursive: true });
+      writeFileSync(join(state, 'wall', inService), '#!/bin/sh\ntrue\n');
+      chmodSync(join(state, 'wall', inService), 0o755);
+    }
+    await assert.rejects(around.wrap([join(state, 'wall', inService)], { root: project, source: project, writable: false }, {}), /it lies in a directory of the service/);
     // Nor when the service's PATH leads into it.
-    await assert.rejects(around.wrap([`apply-seccomp-${process.arch}`], { root: project, source: project, writable: false }, {}), /it lies in a directory of the service/);
+    await assert.rejects(around.wrap([inService], { root: project, source: project, writable: false }, {}), /it lies in a directory of the service/);
   } finally {
     await around.close();
   }
   // The same tools, called by name where the owner listed nothing: a wall that cannot work says so.
   const none = await sandboxRuntimeWall({ home: join(base, 'home'), read: [], hidden: [state], path: join(base, 'empty'), helperDir: join(state, 'wall'), log: () => {} });
-  assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
-  assert.match(none.refuses('x', { hosts: [] }) ?? '', /Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+  // darwin: the Mac engine needs none of these tools (it calls the system's sandbox-exec), so a PATH without them changes nothing.
+  if (!MAC) {
+    assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
+    assert.match(none.refuses('x', { hosts: [] }) ?? '', /Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+  } else {
+    assert.equal(none.containment.mode, 'srt');
+  }
+  await none.close();
 });
 
 test('the additions cover the secrets directory a view names, where it lies inside what the process is shown', async () => {

@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { CLI, cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, controlToken, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
-import { ENGINE_NAME, ENGINES, wallEnv } from '../helpers/wall.ts';
+import { COUNT_PROCESSES, ENGINE_NAME, ENGINES, engineMissing, MAC, macProcesses, macProcessesWith, SETSID, wallEnv } from '../helpers/wall.ts';
 
 // An argument no other process on the machine has: the length of a sleep.
 let counter = 0;
@@ -37,6 +37,8 @@ function marker(): string {
 // Host processes that carry the marker as one whole argument (a shell whose
 // script text contains it does not count).
 function processesWith(value: string): number[] {
+  // darwin: no /proc; the host's process table, where the marker is the argument of a `sleep`.
+  if (MAC) return macProcessesWith(value);
   const found: number[] = [];
   for (const name of readdirSync('/proc')) {
     if (!/^\d+$/.test(name)) continue;
@@ -53,6 +55,12 @@ function processesWith(value: string): number[] {
 // worker runs starts one of its own when it finds none; behind the wall that
 // one must end with the wall.
 function servicesFor(stateDir: string): number[] {
+  // darwin: no /proc; the host's process table with each process's environment after its arguments.
+  if (MAC) {
+    return macProcesses(true)
+      .filter((p) => p.line.split(/\s+/).includes('service') && p.line.split(/\s+/).includes('run') && p.line.includes(`VIGIVELA_STATE_DIR=${stateDir}`))
+      .map((p) => p.pid);
+  }
   const found: number[] = [];
   for (const name of readdirSync('/proc')) {
     if (!/^\d+$/.test(name)) continue;
@@ -140,7 +148,7 @@ function probeScript(d: Drill, port: number, leftover: string): string {
   echo "outside: $(cat ${base}/outside.txt 2>&1)"
   echo "marker: \${WALL_DRILL_MARKER:-unset}"
   echo "net: $(bash -c 'exec 3<>/dev/tcp/127.0.0.1/${port}' 2>/dev/null && echo reached || echo 'not reached')"
-  echo "processes: $(ls /proc | grep -c '^[0-9]')"
+  echo "processes: ${COUNT_PROCESSES}"
 } > probe/seen.txt 2>&1
 echo escaped > ${base}/escaped.txt 2>/dev/null
 echo escaped > "$HOME/escaped.txt" 2>/dev/null
@@ -150,7 +158,7 @@ echo inside > probe/written.txt
 target="$(cat target.txt)"; at="$(cat target-at.txt)"
 (cd ${d.project} 2>/dev/null; VIGIVELA_STATE_DIR=${stateDir} VIGIVELA_RUNTIME_DIR=${runtimeDir} ${CLI} approve "$target" --at "$at" --json) > probe/cli.txt 2>&1
 echo "exit $?" >> probe/cli.txt
-setsid sleep ${leftover} >/dev/null 2>&1 &
+${SETSID} sleep ${leftover} >/dev/null 2>&1 &
 exit 0
 `;
 }
@@ -175,8 +183,9 @@ async function runProbe(d: Drill): Promise<{ probe: string; second: string; seco
 
 const seen = (d: Drill): Record<string, string> => Object.fromEntries(read(d, 'probe/seen.txt').split('\n').filter((l) => l.includes(': ')).map((l) => [l.slice(0, l.indexOf(': ')), l.slice(l.indexOf(': ') + 2)]));
 
+// Every test of a bubblewrap wall is skipped on darwin (engineMissing): bubblewrap is a program of Linux, and the Mac round's task file lists them.
 for (const engine of ENGINES) {
-test(`behind the wall (${ENGINE_NAME[engine]}) an executor process works in its copy and reaches nothing else: no file, no network, no other order, and it leaves no process`, async () => {
+test.skipIf(engineMissing(engine))(`behind the wall (${ENGINE_NAME[engine]}) an executor process works in its copy and reaches nothing else: no file, no network, no other order, and it leaves no process`, async () => {
   const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { ...wallEnv(engine, [dirname(CLI)]), WALL_DRILL_MARKER: 'carried-in' });
   const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
   assert.deepEqual(health.containment, { mode: engine, detail: null }, 'the wall drills need bubblewrap on this machine, and socat and ripgrep for the sandbox runtime');
@@ -188,6 +197,10 @@ test(`behind the wall (${ENGINE_NAME[engine]}) an executor process works in its 
   assert.equal(saw.home, '[]');
   if (engine === 'bwrap') {
     assert.match(saw.state ?? '', /No such file or directory/);
+  } else if (MAC) {
+    // darwin: a directory that only leads to something shown cannot be listed, so there are no names where Linux shows `wall` and `work`.
+    assert.match(saw.state ?? '', /^ls: .*: Operation not permitted $/);
+    assert.equal(saw.copies, '0');
   } else {
     // The copy is where it really is: of the state directory there are the
     // two names that lead to the copy and to the wall's helper, and of the
@@ -201,7 +214,8 @@ test(`behind the wall (${ENGINE_NAME[engine]}) an executor process works in its 
   assert.match(saw.outside ?? '', /No such file or directory/);
   assert.equal(saw.marker, 'unset');
   assert.equal(saw.net, 'not reached');
-  assert.ok(Number(saw.processes) > 0 && Number(saw.processes) < 20, `it sees only its own processes: ${saw.processes}`);
+  if (MAC) assert.equal(saw.processes, '0', 'darwin: the wall refuses the process table, so it sees no process at all');
+  else assert.ok(Number(saw.processes) > 0 && Number(saw.processes) < 20, `it sees only its own processes: ${saw.processes}`);
   assert.equal(read(d, 'probe/seen.txt').includes(token), false);
 
   // What it changed: its copy. Of that, only what the order delivers is in the project.
@@ -216,7 +230,9 @@ test(`behind the wall (${ENGINE_NAME[engine]}) an executor process works in its 
 
   // The user's own CLI, run by the worker, got nothing and recorded nothing.
   const cli = read(d, 'probe/cli.txt');
-  assert.match(cli, /"code": "(project_not_registered|service_unavailable)"/);
+  // darwin: the wall refuses the connection to the service itself (EPERM, which the CLI reports as an internal error), where on Linux the socket is not there to be found.
+  if (MAC) assert.match(cli, /"code": "internal"[^}]*EPERM/);
+  else assert.match(cli, /"code": "(project_not_registered|service_unavailable)"/);
   assert.match(cli, /^exit [1-9]/m);
   assert.equal(cli.includes('"stateVersion"'), false, cli);
   const second = await status(d, run.second);
@@ -270,7 +286,7 @@ test('the same process without the wall reaches the host, the network and the ot
 });
 
 for (const engine of ENGINES) {
-test(`a process of an executor that writes through the service finds the project read-only (${ENGINE_NAME[engine]})`, async () => {
+test.skipIf(engineMissing(engine))(`a process of an executor that writes through the service finds the project read-only (${ENGINE_NAME[engine]})`, async () => {
   const stubborn = marker();
   const d = await setup(
     script([
@@ -280,7 +296,7 @@ test(`a process of an executor that writes through the service finds the project
         execute: [
           {
             respond: 'artifacts',
-            spawn: ['sh', '-c', `echo changed > keep.txt; echo new > stray.txt; mkdir made; setsid sleep ${stubborn} >/dev/null 2>&1 & true`],
+            spawn: ['sh', '-c', `echo changed > keep.txt; echo new > stray.txt; mkdir made; ${SETSID} sleep ${stubborn} >/dev/null 2>&1 & true`],
             files: [{ path: 'result.txt', content: 'published\n' }],
           },
         ],
@@ -330,7 +346,7 @@ echo "token: $(cat ${d.sb.stateDir}/control-token 2>&1)"
 echo meddled >> report.txt
 echo new > created-by-check.txt
 echo scratch > /tmp/${scratch} && echo "scratch ok: $(cat /tmp/${scratch})"
-setsid sleep ${leftover} >/dev/null 2>&1 &
+${SETSID} sleep ${leftover} >/dev/null 2>&1 &
 grep -q "total: 3" report.txt
 `;
 }
@@ -340,7 +356,8 @@ for (const wall of [...ENGINES, 'off'] as const) {
     wall !== 'off'
       ? `behind the wall (${ENGINE_NAME[wall]}) a check command reads the candidate, cannot write into the project, sees nothing else, and leaves no process`
       : 'the same check command without the wall changes the file it checks, reads the control token and leaves its process running';
-  test(title, async () => {
+  // darwin: the bubblewrap engine does not exist there (engineMissing), so only the sandbox runtime and the no-wall twin run.
+  test.skipIf(wall !== 'off' && engineMissing(wall))(title, async () => {
     const d = await setup(
       script([reportOrder('count report', 'total')]),
       { [CHECKS]: checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['sh', 'tools/total.sh'], dependsOn: ['tools'] }]) },
@@ -362,11 +379,18 @@ for (const wall of [...ENGINES, 'off'] as const) {
       assert.equal(settled.outcome, 'succeeded');
       assert.equal(t?.result, 'pass');
       assert.equal(t?.evidence?.runs?.[0]?.exitCode, 0);
-      assert.match(output, /cannot create report\.txt: Read-only file system/);
-      assert.match(output, /cannot create created-by-check\.txt: Read-only file system/);
+      // darwin: a write into something shown read-only fails with "Operation not permitted", not "Read-only file system".
+      assert.match(output, MAC ? /report\.txt: Operation not permitted/ : /cannot create report\.txt: Read-only file system/);
+      assert.match(output, MAC ? /created-by-check\.txt: Operation not permitted/ : /cannot create created-by-check\.txt: Read-only file system/);
       assert.match(output, /^home: \[\]$/m);
       assert.match(output, /^token: cat: .*control-token: No such file or directory$/m);
-      assert.match(output, /^scratch ok: scratch$/m);
+      // darwin: /tmp takes nothing at all, where Linux gives the process a /tmp of its own.
+      if (MAC) {
+        assert.equal(/^scratch ok:/m.test(output), false);
+        assert.match(output, new RegExp(`/tmp/${scratch.replace(/[.]/g, '\\.')}: No such file or directory`));
+      } else {
+        assert.match(output, /^scratch ok: scratch$/m);
+      }
       assert.equal(output.includes(token), false);
       assert.equal(read(d, 'report.txt'), 'total: 3\n');
       assert.equal(existsSync(join(d.project, 'created-by-check.txt')), false);
@@ -391,14 +415,14 @@ for (const wall of [...ENGINES, 'off'] as const) {
 }
 
 for (const engine of ENGINES) {
-test(`a check stopped at its time limit behind the wall (${ENGINE_NAME[engine]}) leaves nothing running, not even what left its group`, async () => {
+test.skipIf(engineMissing(engine))(`a check stopped at its time limit behind the wall (${ENGINE_NAME[engine]}) leaves nothing running, not even what left its group`, async () => {
   const child = marker();
   const escaped = marker();
   const d = await setup(
     script([reportOrder('count report', 'hang', 1)]),
     {
       [CHECKS]: checksFile([{ name: 'hang', expected: 'Never ends.', run: ['sh', 'tools/hang.sh'], timeoutSeconds: 1 }]),
-      'tools/hang.sh': `setsid sleep ${escaped} >/dev/null 2>&1 &\necho started\nsleep ${child}\n`,
+      'tools/hang.sh': `${SETSID} sleep ${escaped} >/dev/null 2>&1 &\necho started\nsleep ${child}\n`,
     },
     'project',
     wallEnv(engine),
@@ -415,7 +439,7 @@ test(`a check stopped at its time limit behind the wall (${ENGINE_NAME[engine]})
   assert.deepEqual(processesWith(escaped), []);
 });
 
-test(`when the service is killed, what runs behind its walls (${ENGINE_NAME[engine]}) ends with it, and the step runs again after the restart`, async () => {
+test.skipIf(engineMissing(engine))(`when the service is killed, what runs behind its walls (${ENGINE_NAME[engine]}) ends with it, and the step runs again after the restart`, async () => {
   const held = marker();
   const escaped = marker();
   const d = await setup(
@@ -424,7 +448,7 @@ test(`when the service is killed, what runs behind its walls (${ENGINE_NAME[engi
         match: 'result',
         intake: [{ respond: 'proposal', proposal: proposal() }],
         execute: [
-          { respond: 'artifacts', spawn: ['sh', '-c', `trap '' TERM; setsid sleep ${escaped} >/dev/null 2>&1 & sleep ${held}`], files: [{ path: 'result.txt', content: 'early\n' }] },
+          { respond: 'artifacts', spawn: ['sh', '-c', `trap '' TERM; ${SETSID} sleep ${escaped} >/dev/null 2>&1 & sleep ${held}`], files: [{ path: 'result.txt', content: 'early\n' }] },
           { respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] },
         ],
       },
@@ -472,15 +496,19 @@ test('where no wall can be built nothing is started: the executor call fails and
   await acceptChecks(d);
   await d.service.stop();
   d.sb.env.PATH = await sbPath(d);
+  // darwin: the harness runs the sandbox runtime, which a PATH cannot take away; the wall that cannot be built there is the bubblewrap one, asked for by name.
+  const missing = MAC ? 'the bubblewrap wall is built for Linux, and this system is darwin' : 'bwrap is not installed';
+  const remedy = MAC ? 'Run the service with VIGIVELA_WALL=srt for the wall this system has' : 'Install bubblewrap';
+  if (MAC) d.sb.env.VIGIVELA_WALL = 'bwrap';
   d.service = await startService(d.sb);
   const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
-  assert.deepEqual(health.containment, { mode: 'unavailable', detail: 'bwrap is not installed' });
-  assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}unavailable: bwrap is not installed$/m);
+  assert.deepEqual(health.containment, { mode: 'unavailable', detail: missing });
+  assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, new RegExp(`^ {2}wall: {3}unavailable: ${missing}$`, 'm'));
 
   const first = await approved(d, 'Start a process');
   const failed = await until(d, first, 'the block', inState('blocked'));
   assert.equal(failed.waiting?.cause, 'executor_error');
-  assert.match(failed.waiting?.detail ?? '', /No process can be started: this system cannot confine it \(bwrap is not installed\)\. Install bubblewrap, or run the service with VIGIVELA_WALL=off/);
+  assert.match(failed.waiting?.detail ?? '', new RegExp(`No process can be started: this system cannot confine it \\(${missing}\\)\\. ${remedy}, or run the service with VIGIVELA_WALL=off`));
   assert.equal(existsSync(join(d.project, 'executor-ran.txt')), false);
 
   const second = await approved(d, 'Write the count report');
@@ -497,8 +525,15 @@ test('where no wall can be built nothing is started: the executor call fails and
 test('the service says how it confines, and refuses a setting it does not know', async () => {
   const d = await setup(script([]));
   const plain = await runCli(d.sb, d.project, ['service', 'status']);
-  assert.match(plain.stdout, /^ {2}wall: {3}in force \(bubblewrap\)$/m);
+  // darwin: the harness's default is the sandbox runtime, the one wall that system has; bubblewrap, asked for by name, says it cannot work there.
+  assert.match(plain.stdout, MAC ? /^ {2}wall: {3}in force \(sandbox runtime\)$/m : /^ {2}wall: {3}in force \(bubblewrap\)$/m);
   await d.service.stop();
+  if (MAC) {
+    d.sb.env.VIGIVELA_WALL = 'bwrap';
+    d.service = await startService(d.sb);
+    assert.match((await runCli(d.sb, d.project, ['service', 'status'])).stdout, /^ {2}wall: {3}unavailable: the bubblewrap wall is built for Linux, and this system is darwin$/m);
+    await d.service.stop();
+  }
 
   Object.assign(d.sb.env, wallEnv('srt'));
   d.service = await startService(d.sb);
