@@ -70,6 +70,9 @@ export interface WallNeeds {
   // Variables of the service's environment it must get besides the few every
   // process gets.
   inherit?: readonly string[];
+  // Variables by which the program looks for a temporary directory, where it
+  // does not go by TMPDIR. Each names the one the wall gives the process.
+  temp?: readonly string[];
 }
 
 export interface Wall {
@@ -126,13 +129,14 @@ export const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64',
 // find programs and to speak the user's language. No key or token passes.
 const INHERITED = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LANGUAGE', 'TZ']);
 
-export function walledEnvironment(env: NodeJS.ProcessEnv, inherit: readonly string[] = []): NodeJS.ProcessEnv {
+export function walledEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp'> = {}, temporary = '/tmp'): NodeJS.ProcessEnv {
+  const inherit = needs.inherit ?? [];
   const out: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) {
     if (value !== undefined && (INHERITED.has(name) || name.startsWith('LC_') || inherit.includes(name))) out[name] = value;
   }
-  // The wall has a /tmp of its own; a directory named outside does not exist in it.
-  out.TMPDIR = '/tmp';
+  // The wall has a temporary directory of its own; one named outside does not exist in it.
+  for (const name of ['TMPDIR', ...(needs.temp ?? [])]) out[name] = temporary;
   return out;
 }
 
@@ -324,10 +328,10 @@ function bwrapWall(options: BwrapOptions): Wall {
       if (needs && needs.hosts.length > 0) throw noNetwork(basename(argv[0] ?? '') || 'The process', needs.hosts);
       const command = bwrapCommand(options, argv, view, needs?.read);
       // HOME names the empty home directory the wall makes, whatever the service's own environment says.
-      return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env, needs?.inherit), HOME: options.home }, label: command.label, release: () => {} };
+      return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env, needs), HOME: options.home }, label: command.label, release: () => {} };
     },
     refuses: (program, needs) => (needs.hosts.length > 0 ? noNetwork(program, needs.hosts).message : null),
-    environment: (env, needs) => ({ ...walledEnvironment(env, needs?.inherit), HOME: options.home }),
+    environment: (env, needs) => ({ ...walledEnvironment(env, needs), HOME: options.home }),
     close: async () => {},
   };
 }

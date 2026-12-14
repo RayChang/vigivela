@@ -47,13 +47,18 @@ export const CLAUDE_CODE_HOSTS: readonly string[] = ['api.anthropic.com'];
 // user moved them. Behind a wall the program gets it besides the few every process gets.
 export const CLAUDE_CODE_INHERIT: readonly string[] = ['CLAUDE_CONFIG_DIR'];
 
+// The variable that says where the program keeps its temporary files. On a
+// Mac it uses /tmp without it, whatever TMPDIR says, and ends at its start
+// when it cannot make a directory there.
+export const CLAUDE_CODE_TEMP: readonly string[] = ['CLAUDE_CODE_TMPDIR'];
+
 // What the agent's process needs from outside a wall to work at all: its
 // model's host, its own program, and its login, where the program keeps it.
 // The login is named by its path and shown read-only; neither this adapter
 // nor the service opens it. Behind a wall the agent cannot renew a login
 // that ran out (the host it would ask is not among those it may reach), so
 // it can only use it.
-export function claudeCodeNeeds(env: NodeJS.ProcessEnv, program: string): Required<Pick<SpawnOptions, 'hosts' | 'read' | 'inherit'>> {
+export function claudeCodeNeeds(env: NodeJS.ProcessEnv, program: string): Required<Pick<SpawnOptions, 'hosts' | 'read' | 'inherit' | 'temp'>> {
   const own = text(env.CLAUDE_CONFIG_DIR) ?? join(text(env.HOME) ?? homedir(), '.claude');
   let real = program;
   try {
@@ -61,7 +66,7 @@ export function claudeCodeNeeds(env: NodeJS.ProcessEnv, program: string): Requir
   } catch {
     // Left as named: the wall says that it cannot start it.
   }
-  return { hosts: CLAUDE_CODE_HOSTS, read: [real, join(own, '.credentials.json')], inherit: CLAUDE_CODE_INHERIT };
+  return { hosts: CLAUDE_CODE_HOSTS, read: [real, join(own, '.credentials.json')], inherit: CLAUDE_CODE_INHERIT, temp: CLAUDE_CODE_TEMP };
 }
 
 // The agent's tools. It reads at intake and edits files during work. It runs

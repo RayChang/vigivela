@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, macCommandParts, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
@@ -296,6 +296,21 @@ test('a command of the runtime in any other form is refused', () => {
   for (const [what, argv] of Object.entries(bad)) {
     assert.throws(() => macCommandParts(argv, COMMAND), (error) => error instanceof WallRefusal && /in a form this wall does not know/.test(error.message), what);
   }
+});
+
+test('on a Mac a process is pointed at its own temporary directory and its own home by every variable that names one', () => {
+  const env = { PATH: '/usr/bin', HOME: '/Users/u', TMPDIR: '/var/folders/x', OWN_DIR: '/Users/u/agent-login', FAR_DIR: '/opt/agent', WORD: 'plain', OTHER: '/Users/u/else' };
+  const needs = { inherit: ['OWN_DIR', 'FAR_DIR', 'WORD', 'ABSENT'], temp: ['AGENT_TMP'] };
+  assert.deepEqual(macEnvironment(env, needs, '/Users/u', '/state/wall/scratch/run'), {
+    PATH: '/usr/bin',
+    HOME: '/state/wall/scratch/run/home',
+    TMPDIR: '/state/wall/scratch/run/tmp',
+    AGENT_TMP: '/state/wall/scratch/run/tmp',
+    // A directory of the user's home is found in the process's own home, where the files it needs are linked and it may write.
+    OWN_DIR: '/state/wall/scratch/run/home/agent-login',
+    FAR_DIR: '/opt/agent',
+    WORD: 'plain',
+  });
 });
 
 test.skipIf(!MAC)('on a Mac the wall starts and confines when the state directory is reached through a link', async () => {

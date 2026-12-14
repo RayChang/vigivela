@@ -10,13 +10,13 @@
 // the real program is scripts/live-claude-code.ts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
-import { cleanup, isAlive, queryDb, waitFor } from '../helpers/harness.ts';
+import { cleanup, isAlive, queryDb, startService, waitFor } from '../helpers/harness.ts';
 import { engineMissing, MAC } from '../helpers/wall.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
@@ -380,7 +380,7 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
   assert.equal(existsSync(join(d.project, 'stray.txt')), false);
 
-  const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; library: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; reached: Record<string, string> };
+  const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; library: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; temporary: string | null; ownWritable: boolean; reached: Record<string, string> };
   assert.ok(saw.cwd.startsWith(join(d.sb.stateDir, 'work')), 'it worked in its copy');
   if (MAC) {
     // The Mac wall's home also holds Bun's own transpiler cache (Library/Caches/bun), which the stand-in's runtime writes there: nothing else may be in Library.
@@ -395,11 +395,36 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   // The Mac wall gives each process its own temporary directory, not /tmp.
   if (MAC) assert.match(saw.tmpdir, /\/wall\/scratch\/[^/]+\/tmp$/);
   else assert.equal(saw.tmpdir, '/tmp');
+  assert.equal(saw.temporary, saw.tmpdir, 'the variable the program goes by on a Mac names the same directory');
+  assert.equal(saw.ownWritable, true, 'it may write its own files beside the login');
   // A host that is not the agent's model service: refused by the wall, and it never heard of it.
   assert.deepEqual(saw.reached, { [`http://127.0.0.1:${other.port}/`]: '403', 'http://elsewhere.invalid/': '403' });
   assert.equal(other.requests(), 0);
   assert.equal(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8'), '{"made-up":"not a login"}\n');
   assert.equal(existsSync(join(home, '.claude.json')), false, 'what the program writes in its home stays behind the wall');
+});
+
+test('behind the wall an agent whose own directory the owner moved finds its login there and may write beside it; the owner\'s directory stays as it was', async () => {
+  const look = {
+    match: 'greeting',
+    intake: [{ answer: proposalAnswer({ deliverables: [{ path: 'greeting.txt', description: 'The greeting.' }, { path: 'seen.json', description: 'What the agent could see.' }] }) }],
+    execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }], look: 'seen.json', reach: [] }],
+  };
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [look] }, {}, { wall: 'srt' });
+  const own = join(d.sb.env.HOME ?? '', 'agent-login');
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, '.credentials.json'), '{"made-up":"not a login"}\n');
+  await writeFile(join(own, 'history.jsonl'), 'what the user asked before\n');
+  await d.service.stop();
+  d.sb.env.CLAUDE_CONFIG_DIR = own;
+  d.service = await startService(d.sb);
+
+  const orderId = await approved(d, 'Write a greeting file');
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { own: string[]; loginReadable: boolean; loginWritable: boolean; ownWritable: boolean };
+  assert.deepEqual(saw.own, ['.credentials.json'], 'its login and nothing else of that directory');
+  assert.deepEqual([saw.loginReadable, saw.loginWritable, saw.ownWritable], [true, false, true]);
+  assert.deepEqual(readdirSync(own).sort(), ['.credentials.json', 'history.jsonl']);
 });
 
 test('without a wall a key among the service\'s variables changes who pays, and the owner is shown that', async () => {

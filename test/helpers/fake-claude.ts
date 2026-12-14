@@ -27,7 +27,7 @@
 // every call is the first of its kind.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const dir = process.env.FAKE_CLAUDE_DIR ?? '';
@@ -90,6 +90,20 @@ note({ kind: 'print', purpose, n, argv: args, cwd: process.cwd(), prompt, pid: p
 if (script.login === 'keychain' && process.env.SANDBOX_RUNTIME === '1') {
   process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: 'fake-session', total_cost_usd: 0, permission_denials: [], api_error_status: null })}\n`);
   process.exit(1);
+}
+
+// When it starts, the real program makes a directory for its temporary files,
+// and ends when it cannot. On a Mac that is in /tmp, whatever TMPDIR says,
+// unless CLAUDE_CODE_TMPDIR names another place. Played behind a wall only, so
+// that no drill writes into the system's /tmp.
+if (process.env.SANDBOX_RUNTIME === '1') {
+  const temporary = join(process.env.CLAUDE_CODE_TMPDIR ?? (process.platform === 'darwin' ? '/tmp' : tmpdir()), `claude-${process.getuid?.() ?? 0}`);
+  try {
+    mkdirSync(temporary, { recursive: true });
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n`);
+    process.exit(1);
+  }
 }
 
 const step = (scenario?.[purpose] ?? [])[n - 1] as Record<string, unknown> | undefined;
@@ -170,6 +184,14 @@ async function look(urls: string[]): Promise<Record<string, unknown>> {
   } catch {
     loginWritable = false;
   }
+  // The program keeps files of its own beside the login, and writes them as it runs.
+  let ownWritable = true;
+  try {
+    writeFileSync(join(own, '.probe'), '');
+    rmSync(join(own, '.probe'));
+  } catch {
+    ownWritable = false;
+  }
   const reached: Record<string, string> = {};
   for (const url of urls) reached[url] = await ask(url);
   return {
@@ -182,6 +204,8 @@ async function look(urls: string[]): Promise<Record<string, unknown>> {
     loginWritable,
     variables: Object.keys(process.env).sort(),
     tmpdir: process.env.TMPDIR ?? null,
+    temporary: process.env.CLAUDE_CODE_TMPDIR ?? null,
+    ownWritable,
     reached,
   };
 }
