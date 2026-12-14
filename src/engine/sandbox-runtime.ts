@@ -18,16 +18,19 @@
 // that does not exist, a variable of the service that it passes on, and a
 // directory of the service that lies inside something shown.
 //
-// Linux only so far. A Mac needs its own list of what a process must read;
-// until that is built and the wall drills pass there, the service cannot
-// confine on a Mac and every gate is a person's.
+// On a Mac the runtime builds a `sandbox-exec` profile instead of a
+// bubblewrap command line, and this wall closes what that profile leaves open
+// in a section of its own (`macAdditions` and the scripts below it): a Mac
+// has no mounts and no namespaces, so what Linux does with them is done there
+// with the profile, a scratch directory of each process's own, and a reaper
+// inside the sandbox.
 import { SandboxManager, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime';
 import javaAgent from '@anthropic-ai/sandbox-runtime/vendor/java-proxy-agent/srt-proxy-agent.jar' with { type: 'file' };
 import applySeccompArm64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/arm64/apply-seccomp' with { type: 'file' };
 import applySeccompX64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp' with { type: 'file' };
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { findProgram, isExecutableFile, keptFrom, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
@@ -121,7 +124,7 @@ export function hardened(words: readonly string[], bwrap: string, extra: readonl
 // file to show for it, if any. The same rules as the bubblewrap wall has
 // (wall.ts, programFor), with one difference: a process finds everything
 // where it really is. `needed` is what this one process asked to be shown.
-function programAt(name: string, options: Options, view: WallView, needed: readonly string[]): { exec: string; show: string | null } {
+function programAt(name: string, options: Pick<Options, 'shown' | 'hidden' | 'path'>, view: WallView, needed: readonly string[]): { exec: string; show: string | null } {
   const source = realPath(view.source);
   const shown = [...options.shown, source, ...needed];
   const ofService = (file: string): boolean => {
@@ -279,7 +282,8 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
     config.log(`wall: ${what}: ${why}`);
     return unavailableWall(`${what}; the service log says why`, OTHER_WALL);
   };
-  if (process.platform !== 'linux') return unavailableWall(`the sandbox runtime wall is built for Linux so far, and this system is ${process.platform}`, OTHER_WALL);
+  if (process.platform === 'darwin') return macWall(config);
+  if (process.platform !== 'linux') return unavailableWall(`the sandbox runtime wall is built for Linux and macOS, and this system is ${process.platform}`, OTHER_WALL);
   if (process.arch !== 'x64' && process.arch !== 'arm64') return unavailableWall(`the sandbox runtime has no helper for ${process.arch}`, OTHER_WALL);
   if (config.helperDir === undefined) return unavailableWall('the service gave the wall no directory for its helper', OTHER_WALL);
   const tools: Record<'bwrap' | 'socat' | 'rg', string> = { bwrap: '', socat: '', rg: '' };
@@ -331,6 +335,332 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
   try {
     const trial = await wall.wrap([socat, '-V'], { root: dirname(socat), source: dirname(socat), writable: false }, process.env);
     const ran = spawnSync(trial.argv[0] ?? tools.bwrap, trial.argv.slice(1), { cwd: trial.cwd, env: trial.env, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
+    trial.release();
+    if (ran.error || ran.status !== 0) {
+      const why = ran.error?.message ?? (ran.stderr ?? '').trim().split('\n').at(-1) ?? '';
+      await wall.close();
+      return failed('a trial run behind the sandbox runtime wall failed', why === '' ? `it exited with ${ran.status}` : why);
+    }
+  } catch (error) {
+    await wall.close();
+    return failed('a trial run behind the sandbox runtime wall failed', (error as Error).message);
+  }
+  return wall;
+}
+
+// --- The Mac ----------------------------------------------------------------------
+//
+// The runtime's profile for `sandbox-exec` starts from `(deny default)` and
+// allows back what it chose for a coding agent. Measured on a Mac
+// (tasks/2026-12-14-mac-wall-engine/todo.md, "What the trials found"), it
+// leaves open what the Linux wall closes, and this wall closes it, on the
+// profile (`macAdditions`) and around it:
+//   - the keychain, through the system services that hold it;
+//   - what names the machine: its host name, its network interfaces and
+//     routes, its serial number and hardware identity, and the list of every
+//     process on it;
+//   - the host's shared memory and semaphores, its notifications, its list of
+//     installed applications, its power management and its sounds;
+//   - the scratch directory every process the runtime confines would share,
+//     and the shared temporary directories (they are not shown at all);
+//   - a directory of the service inside something shown;
+//   - a variable of the service the runtime passes on.
+// A Mac has no private mounts: a process's home directory and temporary
+// directory are a directory of its own on the host, in the service's state
+// directory, which only that process is shown and which is removed when it
+// ends. A Mac has no process namespace either: a reaper inside the sandbox
+// ends every process of the sandbox when the program ends, when the service
+// stops it, and when the service is gone (the lifeline, below).
+
+// What every process may read on a Mac, found by trial and kept to what the
+// drills need. Never `/System` itself: `/System/Volumes/Data` names every file
+// of the data volume, the home directories included. `/etc` and `/var` are
+// the links themselves (what they lead to is listed where it is shown);
+// `/private/var/select` says which shell `/bin/sh` is; the time zone is under
+// `/private/var/db/timezone`. Of the devices, the ones a program reads.
+export const MAC_SYSTEM_DIRS = [
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/System/Library',
+  '/private/etc',
+  '/etc',
+  '/private/var/select',
+  '/private/var/db/timezone',
+  '/var',
+  '/dev/null',
+  '/dev/zero',
+  '/dev/random',
+  '/dev/urandom',
+  '/dev/fd',
+  '/dev/stdin',
+  '/dev/stdout',
+  '/dev/stderr',
+  '/dev/tty',
+];
+
+// The system services a process of this wall may not reach, of those the
+// runtime's profile allows: the keychain (both its services), the list of
+// installed applications, power management, system sounds and distributed
+// notifications.
+export const MAC_CLOSED_SERVICES = [
+  'com.apple.SecurityServer',
+  'com.apple.securityd.xpc',
+  'com.apple.lsd.mapdb',
+  'com.apple.coreservices.launchservicesd',
+  'com.apple.PowerManagement.control',
+  'com.apple.audio.systemsoundserver',
+  'com.apple.distributed_notifications@Uv3',
+];
+
+const sbpl = (path: string): string => JSON.stringify(path);
+
+// In a profile a rule that names an operation beats a rule for a wildcard
+// that covers it, whatever their order (the runtime allows
+// `file-read-metadata` of every directory and `file-write-create` in its
+// shared scratch directory by name). So every deny of this wall names the
+// operations as well as the wildcards. Each answers "no such file"
+// (`ENOENT`, errno 2), as for a path that is not there on Linux: a process
+// cannot tell a file that exists from one that does not.
+const READ_OPS = 'file-read* file-read-data file-read-metadata';
+const WRITE_OPS = 'file-write* file-write-create file-write-unlink file-write-data';
+const NOT_THERE = '(with errno 2)';
+
+// What this wall adds at the end of the runtime's profile for one process. In
+// a profile the last rule that matches decides (among rules for the same
+// operation), so everything here is a deny, except that a directory leading
+// to what a process must find keeps its metadata (a path through it can be
+// resolved; it is not listed or read).
+//   `shown`: everything the process may read; `hidden`: the directories it
+//   is never shown, where they really are; `own`: what of its own may lie in
+//   a hidden directory (its copy, its scratch directory, its lifeline, the
+//   runtime's agent for Java).
+export function macAdditions(shown: readonly string[], hidden: readonly string[], own: readonly string[]): string {
+  const leading = new Set<string>();
+  for (const path of shown) for (let up = dirname(path); up !== dirname(up); up = dirname(up)) leading.add(up);
+  const notShown = (extra: readonly string[]): string =>
+    `(require-all ${[...extra, ...shown.map((path) => `(require-not (subpath ${sbpl(path)}))`)].join(' ')})`;
+  const lines = [
+    '',
+    '; Vigivela: what this wall closes beyond the runtime (src/engine/sandbox-runtime.ts, macAdditions)',
+    `(deny mach-lookup ${MAC_CLOSED_SERVICES.map((name) => `(global-name ${sbpl(name)})`).join(' ')})`,
+    '(deny distributed-notification-post)',
+    '(deny sysctl-read (sysctl-name "kern.hostname") (sysctl-name-prefix "net.routetable.") (sysctl-name-prefix "kern.proc.all") (sysctl-name-prefix "kern.proc.pgrp.") (sysctl-name-prefix "kern.proc.pid."))',
+    '(deny iokit-get-properties)',
+    '(deny ipc-posix-shm* ipc-posix-sem*)',
+    // Nothing outside what is shown is there; of the directories leading to
+    // it, `/` among them, only their metadata (and the names in `/`: refusing
+    // them makes every program abort).
+    `(deny ${READ_OPS} ${notShown(['(require-not (literal "/"))', ...[...leading].map((path) => `(require-not (literal ${sbpl(path)}))`)])} ${NOT_THERE})`,
+    `(deny ${WRITE_OPS} ${notShown([])} ${NOT_THERE})`,
+    `(deny ${READ_OPS} ${WRITE_OPS} (subpath ${sbpl(SHARED_SCRATCH)}) (subpath ${sbpl(`/private${SHARED_SCRATCH}`)}) ${NOT_THERE})`,
+  ];
+  for (const dir of [...new Set(hidden)]) {
+    if (!shown.some((s) => within(dir, s))) continue;
+    const kept = own.filter((path) => within(path, dir) && path !== dir);
+    const filter = kept.length === 0 ? `(subpath ${sbpl(dir)})` : `(require-all (subpath ${sbpl(dir)}) ${kept.map((path) => `(require-not (subpath ${sbpl(path)}))`).join(' ')})`;
+    lines.push(`(deny ${READ_OPS} ${WRITE_OPS} ${filter} ${NOT_THERE})`);
+    const through = new Set<string>();
+    for (const path of kept) for (let up = dirname(path); within(up, dir); up = dirname(up)) through.add(up);
+    if (through.size > 0) lines.push(`(allow file-read-metadata ${[...through].map((path) => `(literal ${sbpl(path)})`).join(' ')})`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+// The reaper, the first process inside the sandbox. It starts the program
+// with the standard input it was given and waits for it, then ends every
+// process of the sandbox: in a sandbox `kill -KILL -1` reaches the processes
+// of that sandbox and no other, also those that left their process group and
+// their session, and the reaper itself. So it tells the supervisor the
+// program's status (on descriptor 3) first. It does the same when it is
+// asked to stop (the service's time limit or a cancelled call), and its
+// watcher does it when the lifeline ends: the lifeline is a FIFO that only
+// the service holds open for writing, so it reaches its end when the service
+// closes it or is gone. Arguments: the lifeline, then the program.
+export const MAC_REAPER = `life=$1; shift
+sweep() { kill -KILL -1 2>/dev/null; exit 137; }
+( read -r _ <"$life"; sweep ) </dev/null >/dev/null 2>&1 3>&- &
+trap sweep TERM INT HUP
+exec 4<&0
+"$@" <&4 4<&- 3>&- &
+child=$!
+exec 4<&-
+wait "$child" 2>/dev/null
+status=$?
+printf '%s\\n' "$status" >&3
+sweep
+`;
+
+// The supervisor, the process the service starts and records. It runs
+// outside the sandbox, starts the reaper in it and ends as the program
+// ended: with its exit code, or by the signal that ended it. It reads nothing
+// else and runs nothing else. Arguments: the lifeline, the profile, the
+// reaper, then the program.
+export const MAC_SUPERVISOR = `life=$1; profile=$2; reaper=$3; shift 3
+exec 4>&1
+status=$(/usr/bin/sandbox-exec -p "$profile" /bin/sh -c "$reaper" reaper "$life" "$@" 3>&1 1>&4 4>&-)
+exec 4>&-
+case $status in ''|*[!0-9]*) kill -KILL $$ ;; esac
+if [ "$status" -gt 128 ] && [ "$status" -lt 160 ]; then trap - $((status - 128)) 2>/dev/null; kill -$((status - 128)) $$; fi
+exit "$status"
+`;
+
+// The runtime's command on a Mac: `env NAME=VALUE... /usr/bin/sandbox-exec
+// -p <profile> /bin/sh -c <command>`, behind `/bin/sh -c`. Taken apart and
+// checked word by word; anything else is a form this wall does not know.
+export function macCommandParts(argv: readonly string[], command: string): { assignments: Record<string, string>; profile: string } {
+  const unknown = (): never => {
+    throw new WallRefusal('No process was started: the sandbox runtime built its command in a form this wall does not know.');
+  };
+  if (argv.length !== 3 || argv[0] !== '/bin/sh' || argv[1] !== '-c') unknown();
+  const words = shellWords(argv[2] ?? '');
+  const at = words.indexOf('/usr/bin/sandbox-exec');
+  if (words[0] !== 'env' || at < 1 || words[at + 1] !== '-p' || words[at + 3] !== '/bin/sh' || words[at + 4] !== '-c' || words[at + 5] !== command || words.length !== at + 6) unknown();
+  const assignments: Record<string, string> = {};
+  for (const word of words.slice(1, at)) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(word);
+    if (!match || match[1] === undefined || match[2] === undefined) return unknown();
+    assignments[match[1]] = match[2];
+  }
+  return { assignments, profile: words[at + 2] ?? unknown() };
+}
+
+interface MacOptions {
+  home: string;
+  // What every process may read, as named (links among them).
+  shown: readonly string[];
+  hidden: readonly string[];
+  path: string | undefined;
+  // Where each process gets its own scratch directory and its lifeline.
+  scratch: string;
+  javaAgent: string;
+}
+
+// A file of the user's that a process must find (a coding agent's login) is
+// found where the program looks for it, under its home directory: the
+// process's own home holds a link to it, the file stays where it is, and
+// what the link leads to is shown read-only.
+function linkNeeded(home: string, own: string, files: readonly string[]): void {
+  for (const file of files) {
+    if (!within(file, home) || file === home) continue;
+    const link = join(own, relative(home, file));
+    mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
+    symlinkSync(realPath(file), link);
+  }
+}
+
+function macWallOf(options: MacOptions): Wall {
+  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs?.inherit), HOME: options.home });
+  const agent = `-javaagent:${options.javaAgent}`;
+  return {
+    containment: { mode: 'srt', detail: null },
+    wrap: async (argv, view, env, needs) => {
+      const [name, ...rest] = argv;
+      if (!name) throw new Error('A process needs a command.');
+      const named = (needs?.read ?? []).filter((file) => existsSync(file));
+      const needed = named.map(realPath);
+      const program = programAt(name, options, view, needed);
+      const source = realPath(view.source);
+      // Its own: a home directory and a temporary directory, and the lifeline.
+      const id = randomBytes(9).toString('base64url');
+      const scratch = join(options.scratch, id);
+      const life = join(options.scratch, `${id}.life`);
+      const cleanUp = (): void => {
+        rmSync(scratch, { recursive: true, force: true });
+        rmSync(life, { force: true });
+      };
+      let lifeline: number | null = null;
+      try {
+        mkdirSync(join(scratch, 'home'), { recursive: true, mode: 0o700 });
+        mkdirSync(join(scratch, 'tmp'), { mode: 0o700 });
+        linkNeeded(options.home, join(scratch, 'home'), named);
+        const made = spawnSync('/usr/bin/mkfifo', ['-m', '600', life], { stdio: 'ignore' });
+        if (made.error || made.status !== 0) throw new Error('The wall could not make the lifeline of a process.');
+        // Read and write, so that opening it does not wait for a reader.
+        lifeline = openSync(life, 'r+');
+      } catch (error) {
+        if (lifeline !== null) closeSync(lifeline);
+        cleanUp();
+        throw error;
+      }
+      const read = [...options.shown, source, options.javaAgent, life, scratch, ...(program.show === null ? [] : [program.show]), ...needed];
+      const commandId = randomBytes(16).toString('base64url');
+      const custom: Partial<SandboxRuntimeConfig> = {
+        filesystem: { denyRead: ['/'], allowRead: read.map(literal), allowWrite: [literal(scratch), ...(view.writable ? [literal(source)] : [])], denyWrite: [] },
+      };
+      let parts;
+      try {
+        const built = await SandboxManager.wrapWithSandboxArgv(MAC_REAPER, '/bin/sh', custom, undefined, source, { commandId });
+        parts = macCommandParts(built.argv, MAC_REAPER);
+      } catch (error) {
+        closeSync(lifeline);
+        cleanUp();
+        throw error;
+      }
+      const hosts = needs?.hosts ?? [];
+      if (hosts.length > 0) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
+      // The runtime's variables, but its shared scratch directory is not
+      // where temporary files go, and its Java options do not carry the
+      // service's own.
+      const { TMPDIR: _shared, JAVA_TOOL_OPTIONS: java, ...ways } = parts.assignments;
+      const javaOptions = java === undefined ? {} : { JAVA_TOOL_OPTIONS: `${/\s/.test(agent) ? `"${agent}"` : agent} -Djava.net.preferIPv4Stack=true` };
+      const profile = parts.profile + macAdditions(read, keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath), [source, scratch, life, options.javaAgent]);
+      let released = false;
+      return {
+        argv: ['/bin/sh', '-c', MAC_SUPERVISOR, 'vigivela-wall', life, profile, MAC_REAPER, program.exec, ...rest],
+        cwd: source,
+        env: { ...walledEnvironment(env, needs?.inherit), ...ways, ...javaOptions, HOME: join(scratch, 'home'), TMPDIR: join(scratch, 'tmp') },
+        label: name,
+        release: () => {
+          if (released) return;
+          released = true;
+          SandboxManager.unregisterCommandNetworkLists(commandId);
+          // Its end: a reaper that still runs ends what is left.
+          if (lifeline !== null) closeSync(lifeline);
+          cleanUp();
+        },
+      };
+    },
+    refuses: () => null,
+    environment,
+    close: async () => {
+      await SandboxManager.reset();
+      rmSync(options.scratch, { recursive: true, force: true });
+    },
+  };
+}
+
+// What the owner can do when the wall cannot be built on a Mac.
+const MAC_REMEDY = 'Fix what the service log names';
+
+async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
+  const failed = (what: string, why: string): Wall => {
+    config.log(`wall: ${what}: ${why}`);
+    return unavailableWall(`${what}; the service log says why`, MAC_REMEDY);
+  };
+  if (config.helperDir === undefined) return unavailableWall('the service gave the wall no directory for its helper', MAC_REMEDY);
+  if (!isExecutableFile('/usr/bin/sandbox-exec')) return unavailableWall('sandbox-exec, which macOS has, is missing on this system', MAC_REMEDY);
+  // Each path once, and none inside another. A link is shown as itself; what
+  // the owner lists is shown where it really is.
+  const all = [...MAC_SYSTEM_DIRS.filter((dir) => existsSync(dir)), ...config.read.map(realPath)];
+  const shown = [...new Set(all)].filter((dir) => !all.some((other) => other !== dir && within(dir, other)));
+  const scratch = join(config.helperDir, 'scratch');
+  let agent: string;
+  try {
+    agent = materialize(javaAgent, config.helperDir, 'srt-proxy-agent.jar', 0o644);
+    // What processes of an earlier run of the service left: they ended with it.
+    rmSync(scratch, { recursive: true, force: true });
+    mkdirSync(scratch, { recursive: true, mode: 0o700 });
+    await SandboxManager.reset();
+    await SandboxManager.initialize({ network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowWrite: [], denyWrite: [] }, javaAgentJarPath: agent });
+  } catch (error) {
+    return failed('the sandbox runtime could not be started', (error as Error).message);
+  }
+  const wall = macWallOf({ home: config.home, shown, hidden: config.hidden, path: config.path, scratch, javaAgent: agent });
+  // One trial run: the profile must be one this system accepts.
+  try {
+    const trial = await wall.wrap(['/usr/bin/true'], { root: '/usr/bin', source: '/usr/bin', writable: false }, process.env);
+    const ran = spawnSync(trial.argv[0] ?? '/bin/sh', trial.argv.slice(1), { cwd: trial.cwd, env: trial.env, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'ignore', 'pipe'] });
     trial.release();
     if (ran.error || ran.status !== 0) {
       const why = ran.error?.message ?? (ran.stderr ?? '').trim().split('\n').at(-1) ?? '';
