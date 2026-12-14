@@ -16,7 +16,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { mkdir, rm } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { cleanup, makeTempDir, startService, waitFor } from '../helpers/harness.ts';
+import { cleanup, makeSandbox, makeTempDir, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, script, setup, submit, until, type Drill } from '../helpers/orders.ts';
 import { config, proposalAnswer, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
 import { COUNT_PROCESSES, MAC, macProcessesWith, wallEnv } from '../helpers/wall.ts';
@@ -283,6 +283,15 @@ test.skipIf(!MAC)('on a Mac a process left by a program that ended its watcher, 
   // The next service finds the run's scratch space and ends what is in its sandbox.
   d.service = await startService(d.sb);
   await waitFor('the leftover and the program to end', async () => (processesWith(mark).length === 0 && processesWith(held).length === 0 ? true : undefined), 5_000);
+});
+
+test.skipIf(!MAC)('on a Mac a service with the wall stops at once: nothing the wall started keeps it waiting', async () => {
+  const sb = await makeSandbox();
+  const service = await startService(sb);
+  const asked = performance.now();
+  await service.stop();
+  const took = performance.now() - asked;
+  assert.ok(took < 2_000, `the service took ${Math.round(took)} ms to stop`);
 });
 
 // --- Scratch space -----------------------------------------------------------------
