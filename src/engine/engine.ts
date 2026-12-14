@@ -46,7 +46,26 @@ import {
   type UnavailableReason,
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
-import { parseNegotiateResponse, parseResolveResponse, PHASE_OF, roleActor, type NegotiateRequest, type NegotiateResponse, type Objection, type ResolveRequest, type ResolveResponse, type RolePurpose, type RoleRequest, type RoleResponse, type RoleTools } from '../executor/roles.ts';
+import {
+  parseJudgeResponse,
+  parseNegotiateResponse,
+  parseResolveResponse,
+  PHASE_OF,
+  roleActor,
+  type JudgeRequest,
+  type JudgeResponse,
+  type JudgeTools,
+  type NegotiateRequest,
+  type NegotiateResponse,
+  type Objection,
+  type ResolveRequest,
+  type ResolveResponse,
+  type RolePurpose,
+  type RoleRequest,
+  type RoleResponse,
+  type RoleRun,
+  type RoleTools,
+} from '../executor/roles.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -93,7 +112,7 @@ import {
   upsertIntent,
   type ClaimRow,
 } from '../store/execution.ts';
-import { endCheckRun, insertCheckRun, latestCheckSet, listOpenCheckRuns } from '../store/checks.ts';
+import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
@@ -101,9 +120,10 @@ import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaselin
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
-import { gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { acceptMode, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
+import { evaluatorCriteria, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile } from './projectview.ts';
@@ -2074,26 +2094,36 @@ export class Engine {
         this.log(`order ${row.orderId}: ${ref.path} changed after publication (published ${ref.digest}, on disk ${tested?.digest ?? 'missing'})`);
       }
     }
+    // The criteria only a judgment can settle: the evaluator is asked here, once
+    // the checks that need no judgment have passed and before the review is recorded.
+    const judging = await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
     transaction(this.db, () => {
       const current = loadOrder(this.db, row.orderId);
-      if (current.stateVersion !== row.stateVersion) return; // overtaken by a decision
+      if (current.stateVersion !== row.stateVersion) {
+        // Overtaken by a decision: what the evaluator said is of no use.
+        if (judging) markRoleCallApplied(this.db, judging.call.callId, now);
+        return;
+      }
+      const judgment = judging ? this.judgment(judging, revision.workOrder, checks.criteria, artifacts, now) : null;
+      let concluded = false;
+      const criteria = judgment?.criteria ?? checks.criteria;
       const sequence = listReviews(this.db, row.orderId, row.revision).length + 1;
-      const passed = checks.criteria.filter((c) => c.result === 'pass').length;
+      const passed = criteria.filter((c) => c.result === 'pass').length;
       const review: Review = {
         reviewId: newId('rev'),
         revision: row.revision,
         attempt: sequence,
         candidate: attempt.number,
         artifacts,
-        criteria: checks.criteria,
+        criteria,
         passed,
-        total: checks.criteria.length,
+        total: criteria.length,
         createdAt: now,
       };
       insertReview(this.db, row.orderId, attempt.attemptId, review);
       this.log(`order ${row.orderId}: review ${sequence}: ${passed}/${review.total} criteria pass`);
-      const failed = checks.criteria.filter((c) => c.result === 'fail');
-      const pending = checks.criteria.filter((c) => c.result === 'pending');
+      const failed = criteria.filter((c) => c.result === 'fail');
+      const pending = criteria.filter((c) => c.result === 'pending');
       const grant = activeAuthorization(this.db, row.orderId, row.revision);
       const payload = { reviewId: review.reviewId, passed, total: review.total };
       const failedIds = failed.map((c) => c.criterionId);
@@ -2310,13 +2340,19 @@ export class Engine {
             // retry reviews the files again as they are now: the acceptance applies
             // only to the versions a review read.
             pendingDecision: { kind: 'judge_criteria', criteria: pending.map((p) => p.criterionId), testedVersions: artifacts, commands: ['approve', 'return', 'retry', 'cancel'] },
-            waiting: { cause: 'judgment_pending', detail: `Tool checks pass; a person must judge ${instructions}` },
+            waiting: { cause: 'judgment_pending', detail: `Tool checks pass; a person must judge ${instructions}${judgment?.failure ? ` ${judgment.failure}` : ''}` },
             step: 'review',
           },
           now,
         );
       } else {
         recovered();
+        // The report is written by the closure, so a conclusion that needs no
+        // state version of the order is recorded first, to be in the report.
+        if (judging && judgment && judging.mode === 'auto' && (judgment.conclusion.verdict === 'allow' || judgment.conclusion.verdict === 'deny')) {
+          this.concludeJudgment(judging, judgment.conclusion, current.stateVersion, now);
+          concluded = true;
+        }
         closeOrder(
           this.db,
           {
@@ -2332,8 +2368,200 @@ export class Engine {
           now,
         );
       }
+      if (judging && judgment && !concluded) this.concludeJudgment(judging, judgment.conclusion, loadOrder(this.db, row.orderId).stateVersion, now);
     });
     return {};
+  }
+
+  // --- The evaluator at the accept gate -------------------------------------------
+
+  // Ask the evaluator to judge the criteria only a judgment can settle, or
+  // answer null where it is not asked: the mode in force is a person's, the
+  // executor does not play the role, a tool or command criterion already fails or
+  // cannot be checked, no criterion is the evaluator's (a check of kind `human`
+  // with its procedure and no mark), or the order has no tokens left.
+  private async judgeReview(
+    row: OrderRow,
+    attempt: AttemptRow,
+    workOrder: WorkOrder,
+    root: string,
+    artifacts: ArtifactRef[],
+    checks: { criteria: CriterionReview[] },
+  ): Promise<{ mode: 'shadow' | 'auto'; call: RoleCallRow; rules: Rules } | null> {
+    // A call a restart cut short is on record as a call of unknown size; an
+    // answer it left unapplied belongs to a review that was never recorded, so
+    // it is not used: the review is made afresh, with a new call.
+    const left = listRoleCalls(this.db, row.orderId, 'judge').filter((c) => c.appliedAt === null);
+    if (left.length > 0) {
+      const at = this.now();
+      transaction(this.db, () => {
+        for (const call of left) {
+          if (call.response === null) {
+            finishRoleCall(this.db, call.callId, 'interrupted', null, at);
+            this.recordRoleCutShort(row, call, at);
+          }
+          markRoleCallApplied(this.db, call.callId, at);
+        }
+      });
+    }
+    const rules = this.rules(row.projectId);
+    const mode = acceptMode(rules, this.wallInForce());
+    const executor = this.executorFor(row.projectId);
+    if (!rules || mode === 'person' || !executor?.judge) return null;
+    if (checks.criteria.some((c) => c.result === 'fail' || c.result === 'unverified')) return null;
+    const asked = evaluatorCriteria(workOrder);
+    if (asked.length === 0) return null;
+    const grant = activeAuthorization(this.db, row.orderId, row.revision);
+    if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return null;
+    await this.prepared(executor);
+    const project = this.requireProject(row.projectId);
+    const { documents } = this.contextFor(row.projectId);
+    const askedIds = new Set(asked.map((c) => c.criterionId));
+    const mayRun = rules.acceptance.evaluatorMayRun;
+    const call = await this.callRole({
+      row,
+      executor,
+      purpose: 'judge',
+      subject: attempt.attemptId,
+      make: (number) =>
+        judgeRequest({
+          order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
+          call: number,
+          workOrder: { ...workOrder, authorization: grant },
+          criteria: asked,
+          artifacts,
+          evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)),
+          mayRun,
+          context: documents,
+        }),
+      tools: (callId, signal) => this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun),
+      invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
+      parse: (raw) => parseJudgeResponse(raw, askedIds, true),
+    });
+    return { mode, call, rules };
+  }
+
+  // What the evaluator's answer does to a review, and what the service
+  // concludes from it. In `shadow` the review is as with the gate at `person`
+  // (every judgment criterion pending, no evidence of the evaluator) and only the
+  // conclusion is kept. Call inside transaction().
+  private judgment(
+    judging: { mode: 'shadow' | 'auto'; call: RoleCallRow },
+    workOrder: WorkOrder,
+    checked: readonly CriterionReview[],
+    artifacts: ArtifactRef[],
+    now: string,
+  ): { criteria: CriterionReview[] | null; conclusion: JudgmentConclusion; failure: string | null } {
+    const { call, mode } = judging;
+    markRoleCallApplied(this.db, call.callId, now);
+    const response = call.response as JudgeResponse | null;
+    if (response?.kind === 'verdicts') {
+      const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
+        .filter((r) => r.roleCallId === call.callId)
+        .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
+      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now });
+      // The criteria the evaluator judged take its results; every other keeps what the checks gave.
+      return { criteria: mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null, conclusion: judgmentConclusion(judged, leftToPerson(workOrder)), failure: null };
+    }
+    const sentence = response ? judgeFailureSentence(response) : 'The evaluator gave no usable answer (the call has no answer on record).';
+    return { criteria: null, conclusion: { verdict: 'escalate', reason: sentence }, failure: mode === 'auto' ? sentence : null };
+  }
+
+  // Record what the evaluator concluded at `accept`. `stateVersion` is the
+  // order's while a person decides (an `escalate` in `auto`, every conclusion in
+  // `shadow`), so that their command is written beside it.
+  private concludeJudgment(judging: { mode: 'shadow' | 'auto'; call: RoleCallRow; rules: Rules }, conclusion: JudgmentConclusion, stateVersion: number, now: string): void {
+    const { call, mode, rules } = judging;
+    const row = loadOrder(this.db, call.orderId);
+    insertSystemDecision(this.db, {
+      decisionId: newId('sdc'),
+      projectId: row.projectId,
+      orderId: row.orderId,
+      revision: call.revision,
+      gate: 'accept',
+      mode,
+      decider: roleActor('judge', call.executor, call.model),
+      verdict: conclusion.verdict,
+      reason: conclusion.reason,
+      policyDigest: rules.digest,
+      ruleId: null,
+      stateVersion: mode === 'shadow' || conclusion.verdict === 'escalate' ? stateVersion : null,
+      decidedAt: now,
+      callId: call.callId,
+      inputDigest: call.inputDigest,
+    });
+  }
+
+  // The tools of one judge call: the project to read, and `run`.
+  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean): JudgeTools {
+    let started = 0;
+    return {
+      reportUsage: (entry) => {
+        recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
+      },
+      read: async (path) => readProjectFile(projectRoot, path, this.kept()),
+      list: async (path) => listProjectDir(projectRoot, path, this.kept()),
+      run: async (argv, options): Promise<RoleRun> => {
+        if (!mayRun) throw new Error(RUN_NOT_ALLOWED);
+        if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
+        if (started >= RUNS_PER_CALL) throw new Error(RUN_CAP);
+        started++;
+        const runId = newId('run');
+        const startedAt = this.now();
+        // As a check's command: behind the wall, the project read-only, the environment of a check.
+        let walled;
+        try {
+          walled = await this.wall.wrap(argv, this.view(root, root, false), checkEnvironment(process.env));
+        } catch (error) {
+          throw new Error(`The command could not be started: ${(error as Error).message}`);
+        }
+        const result = await runCommand(walled.argv, {
+          cwd: walled.cwd,
+          env: walled.env,
+          label: walled.label,
+          timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
+          signal,
+          startedAt,
+          onStart: (record) => {
+            transaction(this.db, () =>
+              insertCheckRun(this.db, {
+                runId,
+                orderId: row.orderId,
+                revision: row.revision,
+                attemptId: attempt.attemptId,
+                criterionId: options?.criterionId ?? '',
+                checkName: 'evaluator',
+                process: record,
+                startedAt,
+                roleCallId: callId,
+                argv: [...argv],
+              }),
+            );
+            this.log(`order ${row.orderId}: the evaluator started ${argv[0]} as process ${record.pid} (${record.executable})`);
+          },
+        }).finally(walled.release);
+        if (result.kind === 'not_started') throw new Error(`The command could not be started: ${result.reason}`);
+        const run: CommandRun = {
+          runId,
+          exitCode: result.exitCode,
+          signal: result.signal,
+          timedOut: result.timedOut,
+          durationMs: result.durationMs,
+          outputBytes: result.outputBytes,
+          outputDigest: result.outputDigest,
+          outputTail: result.outputTail,
+        };
+        if (!result.groupGone) {
+          // Left recorded as open, so the next start tries again.
+          this.log(`order ${row.orderId}: could not stop a process the evaluator's command left running`);
+        } else {
+          const ended = this.now();
+          transaction(this.db, () => endCheckRun(this.db, runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, ended));
+        }
+        if (result.stopped) throw new Error('The run was stopped: the order was cancelled or the service is stopping.');
+        return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: run.outputTail };
+      },
+    };
   }
 
   // --- The budget, extended once by a rule ---------------------------------------
@@ -2525,7 +2753,7 @@ export class Engine {
     purpose: RolePurpose;
     subject: string | null;
     make: (call: number) => RoleRequest;
-    tools: (callId: string) => RoleTools;
+    tools: (callId: string, signal: AbortSignal) => RoleTools;
     invoke: (request: RoleRequest, tools: RoleTools, signal: AbortSignal) => Promise<unknown>;
     parse: (raw: unknown) => RoleResponse;
   }): Promise<RoleCallRow> {
@@ -2553,7 +2781,7 @@ export class Engine {
     let response: RoleResponse = { kind: 'error', message: 'The role did not answer.', retryable: false, usage: [] };
     let outcome = 'error';
     try {
-      const raw = await input.invoke(request, input.tools(callId), controller.signal);
+      const raw = await input.invoke(request, input.tools(callId, controller.signal), controller.signal);
       try {
         response = input.parse(raw);
         outcome = response.kind;

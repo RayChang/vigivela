@@ -518,7 +518,9 @@ export interface SystemDecision {
   mode: 'auto';
   // Who decided: `rule` for a rule in code.
   decider: string;
-  verdict: 'allow';
+  // `deny`: the system acted on a refusal by itself (the evaluator failing a
+  // criterion, the work going back). A report stored without it reads `allow`.
+  verdict: 'allow' | 'deny';
   reason: string;
   at: string;
   // The accepted policy the decision was taken under, and the rule of it that
@@ -536,17 +538,19 @@ export interface ReferredDecision {
   gate: Gate;
   mode: 'shadow' | 'auto';
   decider: string;
-  // `allow`: the system would have decided it by itself. `escalate`: by the
-  // rules it is a person's.
-  verdict: 'allow' | 'escalate';
+  // `allow`: the system would have decided it by itself. `deny`: a role
+  // refused it (the evaluator failing a criterion). `escalate`: by the rules it
+  // is a person's.
+  verdict: 'allow' | 'deny' | 'escalate';
   reason: string;
   at: string;
   policyDigest: string;
   ruleId: string | null;
   // What the person decided; null while they have not.
   person: { command: DecisionCommand; actor: string; at: string } | null;
-  // For a `shadow` conclusion of `allow`: whether the person decided the same
-  // way (approve, or retry at `resume`). Null otherwise.
+  // For a `shadow` conclusion of `allow` or `deny`: whether the person decided
+  // the same way (approve, or retry at `resume`; for `deny` at `accept`,
+  // return). Null otherwise.
   agreed: boolean | null;
 }
 
@@ -606,8 +610,19 @@ export interface Ceilings {
   ordersPerDay: number;
 }
 
+// What the owner lets the evaluator do at the `accept` gate. Both are off by default.
+export interface AcceptanceRules {
+  // The evaluator may judge the criteria only a judgment can settle (needed for
+  // `gates.accept` to be `shadow` or `auto`).
+  evaluatorMayJudge: boolean;
+  // The evaluator may run commands on the candidate, behind the wall, to judge
+  // (needs `evaluatorMayJudge`).
+  evaluatorMayRun: boolean;
+}
+
 export interface PolicyRules {
   gates: Record<Gate, GateMode>;
+  acceptance: AcceptanceRules;
   admission: AdmissionRule[];
   change: ChangeRules;
   // Null when the policy gives none; a policy with a gate in `auto` must give them.
@@ -735,7 +750,10 @@ export interface ShadowCount {
   // has since decided, and how many of those the same way.
   decided: number;
   agreed: number;
-  // Conclusions that a person must decide, and conclusions a person has not decided yet.
+  // `escalated`: conclusions of `escalate` (the rules gave the gate to a person)
+  // that a person has since decided. `waiting`: every conclusion, whatever its
+  // verdict, that a person has not decided yet, so an undecided one shows
+  // nothing of the verdict (J24).
   escalated: number;
   waiting: number;
 }
@@ -789,7 +807,7 @@ export interface CommandRun {
 // such digest: `runs` holds its runs, and the criterion's tested version lists
 // the submitted artifact versions that were on disk around the runs.
 export interface CheckEvidence {
-  tool: CheckToolName | 'command';
+  tool: CheckToolName | 'command' | 'evaluator';
   args: Record<string, string>;
   passed: boolean;
   observed: string;

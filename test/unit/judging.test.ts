@@ -1,0 +1,188 @@
+// The evaluator at the accept gate, without a service: which criteria it judges,
+// what each of its verdicts becomes, what the service concludes from them, and the
+// words it records and says.
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import type { CommandRun, Criterion, WorkOrder } from '../../src/core/contracts.ts';
+import type { OrderId, ProjectId } from '../../src/core/ids.ts';
+import {
+  CANNOT_JUDGE,
+  evaluatorCriteria,
+  judgeFailureSentence,
+  judgedReviews,
+  judgeVerdict,
+  judgmentConclusion,
+  leftToPerson,
+  NO_RUN_CITED,
+  RUN_CAP,
+  RUN_EMPTY,
+  RUN_NOT_ALLOWED,
+  runSeconds,
+  type CallRun,
+  type Judged,
+} from '../../src/engine/judging.ts';
+import { parseJudgeResponse, type CriterionVerdict } from '../../src/executor/roles.ts';
+
+const human = (id: string, extra: Record<string, unknown> = {}): Criterion => ({ id, expected: `${id} reads well`, check: { kind: 'human', instructions: `Look at ${id}.`, ...extra } }) as Criterion;
+const tool: Criterion = { id: 'A', expected: 'result.txt says alpha', check: { kind: 'tool', tool: 'text_contains', path: 'result.txt', text: 'alpha' } };
+
+function agreement(criteria: Criterion[]): WorkOrder {
+  return {
+    schemaVersion: 1,
+    projectId: 'prj_1' as ProjectId,
+    orderId: 'ord_1' as OrderId,
+    revision: 1,
+    source: { kind: 'direct', interface: 'cli', requester: null },
+    originalRequest: 'r',
+    goal: 'g',
+    scope: null,
+    constraints: [],
+    deliverables: [{ path: 'result.txt', description: 'd' }],
+    criteria,
+    requiredCapabilities: ['workspace.write'],
+    authorization: null,
+    budget: null,
+    stopConditions: [],
+    openQuestions: [],
+    impactStudy: null,
+    contextVersions: [],
+    baseline: null,
+  };
+}
+
+const ran = (runId: string, over: Partial<CommandRun> = {}): CommandRun => ({ runId, exitCode: 0, signal: null, timedOut: false, durationMs: 5, outputBytes: 3, outputDigest: 'sha256:o', outputTail: 'ok\n', ...over });
+const done = (runId: string): CallRun => ({ runId, outcome: 'completed', result: ran(runId) });
+const verdict = (criterionId: string, v: CriterionVerdict['verdict'], runs: string[] = [], note = `${criterionId} noted`): CriterionVerdict => ({ criterionId, verdict: v, runs, note });
+
+// --- Which criteria are the evaluator's ----------------------------------------------
+
+test('the evaluator judges a human check that holds a procedure and no mark; the others are a person\'s, each with its reason', () => {
+  const work = agreement([
+    tool,
+    human('P', { procedure: 'Read P.' }),
+    human('M', { procedure: 'Read M.', needsPerson: { by: 'worker', reason: 'x' } }),
+    human('E', { needsPerson: { by: 'evaluator', reason: 'taste' } }),
+    human('N'),
+  ]);
+  assert.deepEqual(evaluatorCriteria(work), [{ criterionId: 'P', expected: 'P reads well', procedure: 'Read P.' }]);
+  assert.deepEqual(leftToPerson(work), [
+    { criterionId: 'M', why: 'marked as needing a person' },
+    { criterionId: 'E', why: 'marked as needing a person' },
+    { criterionId: 'N', why: 'no procedure was agreed' },
+  ]);
+  assert.deepEqual(evaluatorCriteria(agreement([tool, human('N')])), []);
+});
+
+// --- What each verdict becomes ----------------------------------------------------------
+
+test('a pass counts only when it cites a run of this call that ended by itself; every other pass, and cannot_judge, waits for a person; a fail fails', () => {
+  const runs: CallRun[] = [
+    done('run_ok'),
+    { runId: 'run_slow', outcome: 'timed_out', result: ran('run_slow', { exitCode: null, timedOut: true }) },
+    { runId: 'run_stopped', outcome: 'stopped', result: null },
+    { runId: 'run_open', outcome: null, result: null },
+    { runId: 'run_interrupted', outcome: 'interrupted', result: null },
+  ];
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_ok']), runs), { criterionId: 'H', kind: 'pass', runs: 1, note: 'H noted' });
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_ok', 'run_slow', 'run_nobody']), runs), { criterionId: 'H', kind: 'pass', runs: 1, note: 'H noted' });
+  const waits = { criterionId: 'H', kind: 'pending', why: NO_RUN_CITED, note: 'H noted' };
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass'), runs), waits, 'no run cited');
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_nobody']), runs), waits, 'an unknown ID, or a run of another call');
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_slow']), runs), waits, 'a run that timed out');
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_stopped', 'run_open', 'run_interrupted']), runs), waits, 'a run that was stopped or never ended');
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_ok']), []), waits, 'a call that ran nothing');
+  // The exit status is evidence and not a condition: a procedure may expect a command to fail.
+  const failing: CallRun = { runId: 'run_1', outcome: 'completed', result: ran('run_1', { exitCode: 3 }) };
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_1']), [failing]), { criterionId: 'H', kind: 'pass', runs: 1, note: 'H noted' });
+  assert.deepEqual(judgeVerdict(verdict('H', 'cannot_judge', ['run_ok']), runs), { criterionId: 'H', kind: 'pending', why: CANNOT_JUDGE, note: 'H noted' });
+  assert.deepEqual(judgeVerdict(verdict('H', 'fail', []), runs), { criterionId: 'H', kind: 'fail', note: 'H noted' });
+  assert.equal(NO_RUN_CITED, 'the pass cites no run the service recorded');
+  assert.equal(CANNOT_JUDGE, 'the evaluator cannot judge it');
+});
+
+test('each verdict is recorded as a review entry with evidence of tool evaluator; a criterion left pending keeps reviewer person', () => {
+  const by = { actor: 'evaluator:scripted:default', version: 'result.txt@sha256:x', now: '2026-12-14T00:00:00.000Z' };
+  const { reviews, judged } = judgedReviews([verdict('P', 'pass', ['run_ok']), verdict('Q', 'pass'), verdict('F', 'fail'), verdict('C', 'cannot_judge', ['run_ok'])], [done('run_ok')], by);
+  assert.deepEqual(
+    judged.map((j) => [j.criterionId, j.kind]),
+    [['P', 'pass'], ['Q', 'pending'], ['F', 'fail'], ['C', 'pending']],
+  );
+  assert.deepEqual(reviews[0], {
+    criterionId: 'P',
+    result: 'pass',
+    testedVersion: by.version,
+    reviewer: by.actor,
+    evidence: { tool: 'evaluator', args: { verdict: 'pass' }, passed: true, observed: 'P noted', testedDigest: null, checkedAt: by.now, runs: [ran('run_ok')] },
+  });
+  assert.deepEqual(reviews[1], {
+    criterionId: 'Q',
+    result: 'pending',
+    testedVersion: null,
+    reviewer: 'person',
+    evidence: { tool: 'evaluator', args: { verdict: 'pass' }, passed: false, observed: 'Q noted', testedDigest: null, checkedAt: by.now, runs: [] },
+  });
+  assert.deepEqual([reviews[2]?.result, reviews[2]?.reviewer, reviews[2]?.evidence?.passed, reviews[2]?.evidence?.args], ['fail', by.actor, false, { verdict: 'fail' }]);
+  // A pending criterion that cites a run keeps it as evidence, though the verdict does not count.
+  assert.deepEqual([reviews[3]?.result, reviews[3]?.reviewer, reviews[3]?.evidence?.runs?.length, reviews[3]?.evidence?.passed], ['pending', 'person', 1, false]);
+});
+
+// --- What the service concludes ------------------------------------------------------------
+
+const pass = (id: string, runs: number): Judged => ({ criterionId: id, kind: 'pass', runs, note: 'n' });
+const wait = (id: string, why: string): Judged => ({ criterionId: id, kind: 'pending', why, note: 'n' });
+
+test('allow when every criterion left to a judgment passed, deny when one failed, escalate naming each criterion a person must judge and why', () => {
+  assert.deepEqual(judgmentConclusion([pass('H1', 2), pass('H2', 1)], []), {
+    verdict: 'allow',
+    reason: 'The evaluator judged every criterion left to a judgment: H1 pass (2 run(s)); H2 pass (1 run(s))',
+  });
+  assert.deepEqual(judgmentConclusion([pass('H1', 1), { criterionId: 'H2', kind: 'fail', note: 'The title is missing.' }], []), { verdict: 'deny', reason: 'The evaluator failed H2: The title is missing.' });
+  assert.equal(
+    judgmentConclusion([{ criterionId: 'H1', kind: 'fail', note: 'a' }, { criterionId: 'H2', kind: 'fail', note: 'b' }], []).reason,
+    'The evaluator failed H1: a; H2: b',
+  );
+  // A failure returns the work whatever else waits for a person.
+  assert.equal(judgmentConclusion([{ criterionId: 'H1', kind: 'fail', note: 'a' }, wait('H2', CANNOT_JUDGE)], [{ criterionId: 'H3', why: 'no procedure was agreed' }]).verdict, 'deny');
+  assert.deepEqual(judgmentConclusion([pass('H1', 1), wait('H2', NO_RUN_CITED), wait('H3', CANNOT_JUDGE)], [{ criterionId: 'H4', why: 'marked as needing a person' }, { criterionId: 'H5', why: 'no procedure was agreed' }]), {
+    verdict: 'escalate',
+    reason:
+      'A person must judge H2: the pass cites no run the service recorded; H3: the evaluator cannot judge it; H4: marked as needing a person; H5: no procedure was agreed.',
+  });
+  // What the evaluator passed is not enough where a criterion it was not asked about waits.
+  assert.deepEqual(judgmentConclusion([pass('H1', 1)], [{ criterionId: 'H5', why: 'no procedure was agreed' }]), { verdict: 'escalate', reason: 'A person must judge H5: no procedure was agreed.' });
+});
+
+test('a role that gave no verdict is told in a sentence for each way it can fail', () => {
+  assert.equal(judgeFailureSentence({ kind: 'unavailable', reason: 'login', detail: 'not signed in' }), 'The evaluator could not be asked (login: not signed in).');
+  assert.equal(judgeFailureSentence({ kind: 'error', message: 'the model fell over' }), 'The evaluator gave no usable answer (the model fell over).');
+});
+
+// --- The tool and the answer's shape ----------------------------------------------------------
+
+test('the run tool\'s limits: 120 seconds by default, at most 600, and three refusals in words', () => {
+  assert.equal(runSeconds(undefined), 120);
+  assert.equal(runSeconds(30), 30);
+  assert.equal(runSeconds(0.2), 1);
+  assert.equal(runSeconds(600), 600);
+  assert.equal(runSeconds(601), 600);
+  assert.equal(runSeconds(99999), 600);
+  for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(runSeconds(bad), 120, String(bad));
+  assert.equal(RUN_NOT_ALLOWED, 'The accepted policy does not let the evaluator run commands (acceptance.evaluatorMayRun).');
+  assert.equal(RUN_CAP, 'The evaluator may run at most 20 commands in one call.');
+  assert.equal(RUN_EMPTY, 'The command to run is empty: give a program and its arguments.');
+});
+
+test('the service asks for exactly one verdict per criterion: a missing verdict is out of shape, as are one for a criterion not asked and a repeated one', () => {
+  const asked = new Set(['H1', 'H2']);
+  const both = { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['r'], note: 'a' }, { criterionId: 'H2', verdict: 'fail', note: 'b' }] };
+  assert.equal(parseJudgeResponse(both, asked, true).kind, 'verdicts');
+  const invalid = (message: RegExp) => (error: unknown) => error instanceof Error && 'code' in error && error.code === 'invalid_executor_response' && message.test(error.message);
+  assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [both.verdicts[0]] }, asked, true), invalid(/verdicts must give a verdict for every criterion asked; none is given for "H2"/));
+  assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [] }, asked, true), invalid(/none is given for "H1", "H2"/));
+  assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [...both.verdicts, { criterionId: 'H9', verdict: 'pass', note: 'c' }] }, asked, true), invalid(/"H9" is not a criterion of the request/));
+  assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [...both.verdicts, both.verdicts[0]] }, asked, true), invalid(/"H1" is named twice/));
+  // A role failure is returned as it is, complete or not.
+  assert.equal(parseJudgeResponse({ kind: 'error', message: 'm', retryable: false }, asked, true).kind, 'error');
+  // Without the flag a criterion left out is allowed, as the parser was written.
+  assert.equal(parseJudgeResponse({ kind: 'verdicts', verdicts: [both.verdicts[0]] }, asked).kind, 'verdicts');
+});

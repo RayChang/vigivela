@@ -159,11 +159,11 @@ function autonomyLines(a: AutonomyReport): string[] {
   lines.push(`  autonomy:       ${a.blocks.length} block(s), ${a.decisions.length} decision(s) by the service, ${stayedOut} change(s) kept out of the project`);
   for (const b of a.blocks) lines.push(`    block ${blockLine(b)}`);
   for (const d of a.decisions) {
-    lines.push(`    decision ${d.gate}: ${d.verdict} by ${d.decider}${d.ruleId ? ` ${d.ruleId}` : ''} at ${d.at}${d.policyDigest ? ` (policy ${d.policyDigest})` : ''}`);
+    lines.push(`    decision ${d.gate}: ${d.verdict === 'deny' ? 'deny (the work was returned)' : d.verdict} by ${d.decider}${d.ruleId ? ` ${d.ruleId}` : ''} at ${d.at}${d.policyDigest ? ` (policy ${d.policyDigest})` : ''}`);
   }
   for (const r of a.referred ?? []) {
     const person = r.person ? `a person chose ${r.person.command}${r.agreed === null ? '' : r.agreed ? ' (the same)' : ' (not the same)'}` : 'not decided yet';
-    lines.push(`    ${r.mode} ${r.gate}: the rules said ${r.verdict === 'allow' ? 'the service may decide' : 'a person decides'} (${r.reason}); ${person}`);
+    lines.push(`    ${r.mode} ${r.gate}: the rules said ${r.verdict === 'allow' ? 'the service may decide' : r.verdict === 'deny' ? 'the work goes back' : 'a person decides'} (${r.reason}); ${person}`);
   }
   for (const r of a.refused) lines.push(`    refused in attempt ${r.attempt}: ${r.writes.map((w) => w.path).join(', ')}`);
   if (a.verification.length > 0) lines.push(`    verified by:  ${a.verification.map((v) => `${v.criterionId} ${v.by}`).join(', ')}`);

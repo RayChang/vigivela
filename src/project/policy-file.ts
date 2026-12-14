@@ -6,7 +6,7 @@
 // The file holds what this version acts on and nothing else. A field or a gate
 // mode the service would not apply is refused: a rule the owner reads in an
 // accepted policy is one the service applies.
-import { GATE_MODES, GATES, type AdmissionRule, type Ceilings, type ChangeRules, type Gate, type GateMode, type PolicyFile, type PolicyLimits, type PolicyRules } from '../core/contracts.ts';
+import { GATE_MODES, GATES, type AcceptanceRules, type AdmissionRule, type Ceilings, type ChangeRules, type Gate, type GateMode, type PolicyFile, type PolicyLimits, type PolicyRules } from '../core/contracts.ts';
 import { digestOf, normalizeRelativePath } from '../core/workspace.ts';
 import { covers, overlaps } from './checks-file.ts';
 import { inspectFile } from './discovery.ts';
@@ -32,7 +32,8 @@ const RULE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 // that is not built (an evaluator), so they accept `person` only: a later
 // version must not start deciding under a policy that was accepted when the
 // word did nothing. `unblock` is decided by a resolver, and only where the
-// policy allows it a run (see parsePolicyValue).
+// policy allows it a run, and `accept` by an evaluator, only where the policy
+// lets it judge (see parsePolicyValue).
 export const RULE_GATES: readonly Gate[] = ['start', 'change', 'resume', 'unblock'];
 
 export const DEFAULT_LIMITS: PolicyLimits = {
@@ -47,6 +48,8 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   resolutionShare: 0.2,
   budgetExtension: null,
 };
+
+export const DEFAULT_ACCEPTANCE: AcceptanceRules = { evaluatorMayJudge: false, evaluatorMayRun: false };
 
 export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 };
 
@@ -99,7 +102,8 @@ function parseGates(value: unknown): Record<Gate, GateMode> {
     if (!gate) bad(`gates has the unknown gate "${name}"; the gates are ${GATES.join(', ')}`);
     const mode = GATE_MODES.find((m) => m === given);
     if (!mode) bad(`gates.${gate} must be one of ${GATE_MODES.join(', ')}`);
-    if (mode !== 'person' && !RULE_GATES.includes(gate)) {
+    // `accept` is checked with the `acceptance` rules (parsePolicyValue).
+    if (mode !== 'person' && gate !== 'accept' && !RULE_GATES.includes(gate)) {
       bad(`gates.${gate} must be "person": this version of Vigivela cannot decide that gate, so "${mode}" would be a rule it does not apply`);
     }
     gates[gate] = mode;
@@ -172,6 +176,22 @@ function parseCeilings(value: unknown): Ceilings | null {
   };
 }
 
+const ACCEPTANCE_KEYS = ['evaluatorMayJudge', 'evaluatorMayRun'] as const;
+
+function parseAcceptance(value: unknown): AcceptanceRules {
+  if (value === undefined) return { ...DEFAULT_ACCEPTANCE };
+  if (!isRecord(value)) bad('"acceptance" must be an object');
+  onlyKeys(value, ACCEPTANCE_KEYS, 'acceptance');
+  const flag = (name: (typeof ACCEPTANCE_KEYS)[number]): boolean => {
+    const given = value[name] ?? false;
+    if (typeof given !== 'boolean') bad(`acceptance.${name} must be true or false`);
+    return given;
+  };
+  const acceptance = { evaluatorMayJudge: flag('evaluatorMayJudge'), evaluatorMayRun: flag('evaluatorMayRun') };
+  if (acceptance.evaluatorMayRun && !acceptance.evaluatorMayJudge) bad('acceptance.evaluatorMayRun needs acceptance.evaluatorMayJudge: an evaluator that may not judge has nothing to run commands for');
+  return acceptance;
+}
+
 const EXTENSION_KEYS = ['times', 'factor'] as const;
 
 function parseExtension(value: unknown): PolicyLimits['budgetExtension'] {
@@ -219,16 +239,17 @@ function parseLimits(value: unknown): PolicyLimits {
 // Rules stored by an earlier version lack the fields added since: they are
 // read with the defaults, so every reader sees whole rules.
 export function completeRules(rules: PolicyRules): PolicyRules {
-  return { ...rules, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
+  return { ...rules, acceptance: { ...DEFAULT_ACCEPTANCE, ...rules.acceptance }, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
 }
 
 // The rules a parsed policy file states. Throws PolicyFileError with the first problem.
 export function parsePolicyValue(parsed: unknown): PolicyRules {
   if (!isRecord(parsed)) bad('it must be a JSON object');
-  onlyKeys(parsed, ['schemaVersion', 'gates', 'admission', 'change', 'ceilings', 'limits'], 'the file');
+  onlyKeys(parsed, ['schemaVersion', 'gates', 'acceptance', 'admission', 'change', 'ceilings', 'limits'], 'the file');
   if (parsed.schemaVersion !== POLICY_FILE_VERSION) bad(`"schemaVersion" must be ${POLICY_FILE_VERSION}`);
   const rules: PolicyRules = {
     gates: parseGates(parsed.gates),
+    acceptance: parseAcceptance(parsed.acceptance),
     admission: parseAdmission(parsed.admission),
     change: parseChange(parsed.change),
     ceilings: parseCeilings(parsed.ceilings),
@@ -237,6 +258,10 @@ export function parsePolicyValue(parsed: unknown): PolicyRules {
   // A resolver that may never be asked decides nothing: the gate would be a rule the service does not apply.
   if (rules.gates.unblock !== 'person' && rules.limits.resolutionRuns < 1) {
     bad(`gates.unblock is "${rules.gates.unblock}", so limits.resolutionRuns must be at least 1: with none the resolver is never asked, and "${rules.gates.unblock}" would be a rule it does not apply`);
+  }
+  // An evaluator that may not judge decides nothing at `accept`: the gate would be a rule the service does not apply.
+  if (rules.gates.accept !== 'person' && !rules.acceptance.evaluatorMayJudge) {
+    bad(`gates.accept is "${rules.gates.accept}", so acceptance.evaluatorMayJudge must be true: with it off the evaluator never judges, and "${rules.gates.accept}" would be a rule it does not apply`);
   }
   // What the system may commit without a person is bounded before it may decide anything.
   const auto = GATES.filter((g) => rules.gates[g] === 'auto');

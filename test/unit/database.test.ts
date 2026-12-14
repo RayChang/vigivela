@@ -408,3 +408,61 @@ test('IDs are prefixed, ULID-shaped and unique', () => {
   for (const id of ids) assert.match(id, /^ord_[0-9A-HJKMNP-TV-Z]{26}$/);
   assert.match(newProjectId(), /^prj_[0-9A-HJKMNP-TV-Z]{26}$/);
 });
+
+test('a version 11 database with check runs opens with every row as it was, and then records the runs of the evaluator', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 11)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 11');
+  const at = '2026-12-14T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 4, 'review', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  seed.run(
+    `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, claim_id, executor, executor_version, context_versions, started_at)
+     VALUES ('att_1', 'ord_1', 1, 'execute', 1, NULL, 'scripted', '1', '[]', '${at}')`,
+  );
+  const run = seed.query(
+    `INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, ended_at, outcome, result)
+     VALUES (?, 'ord_1', 1, 'att_1', ?, ?, '{"pid":1}', '${at}', ?, ?, ?)`,
+  );
+  run.run('run_b', 'T2', 'lint', `${at}`, 'completed', '{"runId":"run_b","exitCode":0}');
+  run.run('run_a', 'T1', 'total', null, null, null);
+  const expected = seed.query<Record<string, unknown>, []>('SELECT * FROM check_runs ORDER BY rowid').all();
+  seed.close();
+  assert.equal(expected.length, 2);
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 12);
+  const after = db.query<Record<string, unknown>, []>('SELECT * FROM check_runs ORDER BY rowid').all();
+  assert.equal(after.length, expected.length);
+  after.forEach((row, i) => {
+    const before = expected[i] ?? {};
+    for (const [column, value] of Object.entries(before)) assert.deepEqual(row[column], value, `check_runs.${column}`);
+    // The two columns the migration added hold nothing for a row that existed before it.
+    assert.equal(row.role_call_id, null);
+    assert.equal(row.argv, null);
+  });
+  assert.deepEqual(Object.keys(after[0] ?? {}).filter((c) => !(c in (expected[0] ?? {}))), ['role_call_id', 'argv']);
+  assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
+
+  // The reason for the migration: a run the evaluator made in a judge call.
+  db.run(
+    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at)
+     VALUES ('rol_1', 'ord_1', 1, 'judge', 1, 'att_1', 'scripted', '1', 'm', 'sha256:i', '${at}')`,
+  );
+  db.run(
+    `INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id, argv)
+     VALUES ('run_c', 'ord_1', 1, 'att_1', 'H', 'evaluator', '{"pid":2}', '${at}', 'rol_1', '["cat","result.txt"]')`,
+  );
+  assert.deepEqual(db.query('SELECT role_call_id, argv FROM check_runs WHERE run_id = ?').get('run_c'), { role_call_id: 'rol_1', argv: '["cat","result.txt"]' });
+  assert.throws(
+    () => db.run(`INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id) VALUES ('run_d', 'ord_1', 1, 'att_1', 'H', 'evaluator', '{}', '${at}', 'rol_none')`),
+    /FOREIGN KEY constraint failed/,
+  );
+  db.close();
+});

@@ -362,9 +362,10 @@ export function parseNegotiateResponse(value: unknown, humanCriteria: ReadonlySe
   return fail(`unknown kind ${JSON.stringify(value.kind)}`);
 }
 
-// `asked`: the IDs of the criteria the evaluator was asked to judge. A
-// criterion it leaves out has no verdict; one it was not asked about is refused.
-export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>): JudgeResponse {
+// `asked`: the IDs of the criteria the evaluator was asked to judge. One it was
+// not asked about is refused. With `complete`, a criterion it leaves out is
+// refused too: the service asks for exactly one verdict per criterion.
+export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>, complete = false): JudgeResponse {
   if (!isRecord(value)) fail('must be an object');
   const usage = roleUsage(value.usage, PHASE_OF.judge);
   const failed = failure(value, usage);
@@ -382,6 +383,10 @@ export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>): 
       note: text(item.note, `verdicts[${i}].note`),
     };
   });
+  if (complete) {
+    const missing = [...asked].filter((id) => !seen.has(id));
+    if (missing.length > 0) fail(`verdicts must give a verdict for every criterion asked; none is given for ${missing.map((id) => `"${id.slice(0, 80)}"`).join(', ')}`);
+  }
   return { kind: 'verdicts', verdicts, usage };
 }
 

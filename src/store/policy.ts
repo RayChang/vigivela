@@ -54,7 +54,7 @@ export interface SystemDecisionRow {
   gate: Gate;
   mode: 'shadow' | 'auto';
   decider: string;
-  verdict: 'allow' | 'escalate';
+  verdict: 'allow' | 'deny' | 'escalate';
   reason: string;
   policyDigest: string;
   ruleId: string | null;
@@ -100,7 +100,7 @@ function toDecision(r: RawSystemDecision): SystemDecisionRow {
     gate: r.gate as Gate,
     mode: r.mode === 'auto' ? 'auto' : 'shadow',
     decider: r.decider,
-    verdict: r.verdict === 'allow' ? 'allow' : 'escalate',
+    verdict: r.verdict === 'allow' ? 'allow' : r.verdict === 'deny' ? 'deny' : 'escalate',
     reason: r.reason,
     policyDigest: r.policy_digest,
     ruleId: r.rule_id,
@@ -125,21 +125,29 @@ export function insertSystemDecision(
   ).run(d.decisionId, d.projectId, d.orderId, d.revision, d.gate, d.mode, d.decider, d.verdict, d.reason, d.policyDigest, d.ruleId, d.stateVersion, d.decidedAt, d.callId ?? null, d.inputDigest ?? null);
 }
 
-// The command by which a person decides a gate the way the service would have.
-const AGREES: Record<Gate, DecisionCommand | null> = { start: 'approve', change: 'approve', resume: 'retry', clarify: null, accept: null, unblock: 'retry' };
+// The command by which a person decides a gate the way the service would have,
+// for a conclusion of `allow` and for one of `deny`.
+export const AGREES: Record<Gate, { allow: DecisionCommand | null; deny: DecisionCommand | null }> = {
+  start: { allow: 'approve', deny: null },
+  change: { allow: 'approve', deny: null },
+  resume: { allow: 'retry', deny: null },
+  clarify: { allow: null, deny: null },
+  accept: { allow: 'approve', deny: 'return' },
+  unblock: { allow: 'retry', deny: null },
+};
 
 // A person decided an order that waited at `stateVersion`. Where the service
 // had concluded on that gate too, their command is written beside it. Only a
-// `shadow` conclusion of `allow` can be agreed with: the service would have
-// acted, and the person did the same or did not.
+// `shadow` conclusion of `allow` or `deny` can be agreed with: the service would
+// have acted, and the person did the same or did not.
 export function recordPersonDecision(db: Database, orderId: string, stateVersion: number, command: DecisionCommand, actor: string, now: string): void {
   const open = db
     .query<RawSystemDecision, [string, number]>('SELECT * FROM system_decisions WHERE order_id = ? AND state_version = ? AND person_command IS NULL')
     .all(orderId, stateVersion)
     .map(toDecision);
   for (const decision of open) {
-    const comparable = decision.mode === 'shadow' && decision.verdict === 'allow';
-    const agreed = comparable ? (AGREES[decision.gate] === command ? 1 : 0) : null;
+    const comparable = decision.mode === 'shadow' && (decision.verdict === 'allow' || decision.verdict === 'deny');
+    const agreed = comparable ? (AGREES[decision.gate][decision.verdict as 'allow' | 'deny'] === command ? 1 : 0) : null;
     db.query('UPDATE system_decisions SET person_command = ?, person_actor = ?, person_at = ?, agreed = ? WHERE decision_id = ?').run(command, actor, now, agreed, decision.decisionId);
   }
 }
@@ -149,14 +157,17 @@ export function listSystemDecisions(db: Database, orderId: string): SystemDecisi
 }
 
 // How often a person decided as the service had concluded in `shadow`, by gate.
+// Until a person has decided, every conclusion counts as `waiting` whatever its
+// verdict, so that the view does not tell an `escalate` from an `allow` or a
+// `deny` before the person decides (J24).
 export function shadowCounts(db: Database, projectId: string): ShadowCount[] {
   return db
     .query<{ gate: string; decided: number; agreed: number; escalated: number; waiting: number }, [string]>(
       `SELECT gate,
-              SUM(CASE WHEN verdict = 'allow' AND agreed IS NOT NULL THEN 1 ELSE 0 END) AS decided,
-              SUM(CASE WHEN verdict = 'allow' AND agreed = 1 THEN 1 ELSE 0 END) AS agreed,
-              SUM(CASE WHEN verdict = 'escalate' THEN 1 ELSE 0 END) AS escalated,
-              SUM(CASE WHEN verdict = 'allow' AND person_command IS NULL THEN 1 ELSE 0 END) AS waiting
+              SUM(CASE WHEN verdict IN ('allow', 'deny') AND agreed IS NOT NULL THEN 1 ELSE 0 END) AS decided,
+              SUM(CASE WHEN verdict IN ('allow', 'deny') AND agreed = 1 THEN 1 ELSE 0 END) AS agreed,
+              SUM(CASE WHEN verdict = 'escalate' AND person_command IS NOT NULL THEN 1 ELSE 0 END) AS escalated,
+              SUM(CASE WHEN person_command IS NULL THEN 1 ELSE 0 END) AS waiting
        FROM system_decisions WHERE project_id = ? AND mode = 'shadow' GROUP BY gate ORDER BY gate`,
     )
     .all(projectId)

@@ -51,6 +51,9 @@ export interface CheckRunRow {
   endedAt: string | null;
   outcome: CheckRunOutcome | null;
   result: CommandRun | null;
+  // The judge call that caused the run and the command it ran; null for a check's own run.
+  roleCallId: string | null;
+  argv: string[] | null;
 }
 
 interface RawCheckRun {
@@ -65,6 +68,8 @@ interface RawCheckRun {
   ended_at: string | null;
   outcome: string | null;
   result: string | null;
+  role_call_id: string | null;
+  argv: string | null;
 }
 
 function toCheckRun(r: RawCheckRun): CheckRunRow {
@@ -80,14 +85,30 @@ function toCheckRun(r: RawCheckRun): CheckRunRow {
     endedAt: r.ended_at,
     outcome: r.outcome as CheckRunOutcome | null,
     result: r.result ? (JSON.parse(r.result) as CommandRun) : null,
+    roleCallId: r.role_call_id,
+    argv: r.argv ? (JSON.parse(r.argv) as string[]) : null,
   };
 }
 
 // Record a command the service just started, before anything else happens.
-export function insertCheckRun(db: Database, run: Pick<CheckRunRow, 'runId' | 'orderId' | 'revision' | 'attemptId' | 'criterionId' | 'checkName' | 'process' | 'startedAt'>): void {
+export function insertCheckRun(
+  db: Database,
+  run: Pick<CheckRunRow, 'runId' | 'orderId' | 'revision' | 'attemptId' | 'criterionId' | 'checkName' | 'process' | 'startedAt'> & Partial<Pick<CheckRunRow, 'roleCallId' | 'argv'>>,
+): void {
   db.query(
-    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(run.runId, run.orderId, run.revision, run.attemptId, run.criterionId, run.checkName, JSON.stringify(run.process), run.startedAt);
+    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id, argv) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    run.runId,
+    run.orderId,
+    run.revision,
+    run.attemptId,
+    run.criterionId,
+    run.checkName,
+    JSON.stringify(run.process),
+    run.startedAt,
+    run.roleCallId ?? null,
+    run.argv ? JSON.stringify(run.argv) : null,
+  );
 }
 
 export function endCheckRun(db: Database, runId: string, outcome: CheckRunOutcome, result: CommandRun | null, now: string): void {
