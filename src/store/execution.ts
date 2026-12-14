@@ -1,18 +1,20 @@
 // Storage for execution: authorizations, claims, operation intents, artifacts,
 // reviews, closure reports and later observations. Callers group writes that
 // must land together in one transaction.
-import type {
-  ArtifactRef,
-  Authorization,
-  Budget,
-  CheckEvidence,
-  CriterionOutcome,
-  CriterionReview,
-  DeliveryReport,
-  LeftOutChange,
-  Observation,
-  ObservationKind,
-  Review,
+import {
+  USAGE_PHASES,
+  type ArtifactRef,
+  type Authorization,
+  type Budget,
+  type CheckEvidence,
+  type CriterionOutcome,
+  type CriterionReview,
+  type DeliveryReport,
+  type LeftOutChange,
+  type Observation,
+  type ObservationKind,
+  type Review,
+  type UsageSummary,
 } from '../core/contracts.ts';
 import type { OrderId } from '../core/ids.ts';
 import type { Database } from './database.ts';
@@ -368,6 +370,12 @@ function withCandidate(review: Review): Review {
   return { ...review, candidate: review.candidate ?? null };
 }
 
+// The usage by phase of a stored report, with an empty entry for a phase the
+// report was stored without.
+function withEveryPhase(byPhase: Partial<UsageSummary['byPhase']>): UsageSummary['byPhase'] {
+  return Object.fromEntries(USAGE_PHASES.map((phase) => [phase, byPhase[phase] ?? { calls: 0, measuredCalls: 0, knownTokens: 0 }])) as UsageSummary['byPhase'];
+}
+
 export function getReport(db: Database, orderId: string): DeliveryReport | undefined {
   const row = db.query<{ report: string }, [string]>('SELECT report FROM reports WHERE order_id = ?').get(orderId);
   if (!row) return undefined;
@@ -380,6 +388,8 @@ export function getReport(db: Database, orderId: string): DeliveryReport | undef
   };
   return {
     ...stored,
+    // A report stored before the judging roles existed lacks their usage phases.
+    usage: { ...stored.usage, byPhase: withEveryPhase(stored.usage.byPhase) },
     firstDelivery: stored.firstDelivery ? withCandidate(stored.firstDelivery) : null,
     finalReview: stored.finalReview ? withCandidate(stored.finalReview) : null,
     earlierRevisions: stored.earlierRevisions.map((r) => ({ ...r, reviews: r.reviews.map(withCandidate) })),

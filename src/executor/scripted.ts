@@ -6,8 +6,15 @@
 //   { "name": "scripted", "version": "1", "capabilities": ["workspace.write"],
 //     "writes"?: "work_copy",   -- like an agent that edits files itself: every execution call
 //                                 gets a copy of the project, and steps use "edits"
+//     "model"?: "<name>",       -- the model records name a role by
+//     "record"?: "<file>",      -- append every request the executor is given to this file, one
+//                                 JSON object { "purpose", "request" } a line
+//     "roles"?: ["judge", ...], -- the judging roles the executor plays; by default those some
+//                                 scenario has steps for
 //     "scenarios": [ { "match": "<substring of the request>",
-//                      "intake": [Step, ...], "execute": [Step, ...] } ] }
+//                      "intake": [Step, ...], "execute": [Step, ...],
+//                      "negotiate"?: [RoleStep, ...], "judge"?: [RoleStep, ...],
+//                      "arbitrate"?: [RoleStep, ...], "resolve"?: [RoleStep, ...] } ] }
 //
 // The n-th intake (or execute) call for an order revision uses step n. The
 // attempt number comes from the service database, so a restarted service picks
@@ -41,20 +48,51 @@
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
 //               "returnReasonContains"?: text, "overriddenStopContains"?: text }, "then": Step, "else": Step }
+//
+// The n-th call of a judging role for an order (all its revisions) uses step n
+// of that role. RoleStep is one of:
+//   negotiate: { "respond": "agree", "procedures"?: [{ "criterionId", "procedure" }], "needsPerson"?: [{ "criterionId", "reason" }] }
+//              { "respond": "object", "objections": [{ "field", "mustSay" }] }
+//   judge:     { "respond": "verdicts", "run"?: [[argv...], ...], "read"?: [path, ...],
+//                "verdicts": [{ "criterionId", "verdict", "cite"?: true | [runId, ...], "note"? }] }
+//                             -- "run": commands run through the service first; a verdict with
+//                                "cite": true cites every run made, one with a list cites those
+//                                IDs as written, any other cites none. What the tools returned
+//                                is added to each note.
+//   arbitrate: { "respond": "decision", "verdict", "rules"?: [text], "reason"? }
+//   resolve:   { "respond": "approach", "approach", "evidence"?, "read"?: [path, ...] }
+//              { "respond": "change", "proposal": WorkOrderProposal, "reason" }
+//              { "respond": "impossible", "reason", "options"?: [text] }
+//              { "respond": "answer", "answer", "assumed"?: true, "evidence"? }
+//   any role:  { "respond": "raw", "value": anything }  -- returned as it is: an answer out of shape
+//              { "respond": "throw", "message" }        -- the call raises
+//              { "respond": "unavailable", "reason", "detail" }, { "respond": "error", "message", "retryable" },
+//              { "respond": "wait" }
+//              { "when": { "requestContains": text }, "then": RoleStep, "else": RoleStep }
+//   Each may carry "usage" and "usageCallbacks" (entries without a phase: the service names it).
 import { spawnSync } from 'node:child_process';
-import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { VigivelaError } from '../core/errors.ts';
 import { resolveForWrite } from '../core/workspace.ts';
 import type { ExecutorAdapter, ExecutorPurpose, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
 import { parseUsageEntry } from './adapter.ts';
+import { ROLE_PURPOSES, type JudgeTools, type RolePurpose, type RoleRequest } from './roles.ts';
 
 type Step = Record<string, unknown>;
 
-interface Scenario {
+interface Scenario extends Record<RolePurpose, Step[]> {
   match: string;
   intake: Step[];
   execute: Step[];
+}
+
+// What the script says beside its scenarios.
+interface ScriptOptions {
+  writes: 'mediated' | 'work_copy';
+  model: string | null;
+  record: string | null;
+  roles: readonly RolePurpose[];
 }
 
 function bad(path: string, message: string): never {
@@ -112,14 +150,29 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly version: string;
   readonly capabilities: readonly string[];
   readonly writes: 'mediated' | 'work_copy';
+  readonly model?: string;
+  // The judging roles: each is there only when the script has the executor play it.
+  readonly negotiate?: ExecutorAdapter['negotiate'];
+  readonly judge?: ExecutorAdapter['judge'];
+  readonly arbitrate?: ExecutorAdapter['arbitrate'];
+  readonly resolve?: ExecutorAdapter['resolve'];
   private readonly scenarios: Scenario[];
+  private readonly recordTo: string | null;
 
-  constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[], writes: 'mediated' | 'work_copy' = 'mediated') {
+  constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[], options: Partial<ScriptOptions> = {}) {
     this.name = name;
     this.version = version;
     this.capabilities = capabilities;
     this.scenarios = scenarios;
-    this.writes = writes;
+    this.writes = options.writes ?? 'mediated';
+    if (options.model) this.model = options.model;
+    this.recordTo = options.record ?? null;
+    const roles = options.roles ?? ROLE_PURPOSES.filter((purpose) => scenarios.some((s) => s[purpose].length > 0));
+    // The service validates what a role returns; the script is test data.
+    if (roles.includes('negotiate')) this.negotiate = (request, tools, signal) => this.role(request, tools, signal) as never;
+    if (roles.includes('judge')) this.judge = (request, tools, signal) => this.role(request, tools, signal) as never;
+    if (roles.includes('arbitrate')) this.arbitrate = (request, tools, signal) => this.role(request, tools, signal) as never;
+    if (roles.includes('resolve')) this.resolve = (request, tools, signal) => this.role(request, tools, signal) as never;
   }
 
   static load(path: string): ScriptedExecutor {
@@ -144,9 +197,114 @@ export class ScriptedExecutor implements ExecutorAdapter {
         match: s.match,
         intake: steps(s.intake, path, `scenarios[${i}].intake`),
         execute: steps(s.execute, path, `scenarios[${i}].execute`),
+        negotiate: steps(s.negotiate, path, `scenarios[${i}].negotiate`),
+        judge: steps(s.judge, path, `scenarios[${i}].judge`),
+        arbitrate: steps(s.arbitrate, path, `scenarios[${i}].arbitrate`),
+        resolve: steps(s.resolve, path, `scenarios[${i}].resolve`),
       };
     });
-    return new ScriptedExecutor(name, version, capabilities as string[], scenarios, parsed.writes === 'work_copy' ? 'work_copy' : 'mediated');
+    const roles = parsed.roles;
+    if (roles !== undefined && !(Array.isArray(roles) && roles.every((r): r is RolePurpose => ROLE_PURPOSES.some((p) => p === r)))) {
+      bad(path, `roles must be a list of ${ROLE_PURPOSES.join(', ')}`);
+    }
+    return new ScriptedExecutor(name, version, capabilities as string[], scenarios, {
+      writes: parsed.writes === 'work_copy' ? 'work_copy' : 'mediated',
+      model: typeof parsed.model === 'string' ? parsed.model : null,
+      record: typeof parsed.record === 'string' ? parsed.record : null,
+      ...(roles === undefined ? {} : { roles }),
+    });
+  }
+
+  // Keep what the executor was given, for a test that reads it afterwards.
+  private record(purpose: string, request: unknown): void {
+    if (this.recordTo !== null) appendFileSync(this.recordTo, `${JSON.stringify({ purpose, request })}\n`);
+  }
+
+  private pickRole(request: RoleRequest): Step | string {
+    const scenario = this.scenarios.find((s) => request.originalRequest.includes(s.match));
+    if (!scenario) return `no scenario matches the request`;
+    let step: unknown = scenario[request.purpose][request.call - 1];
+    if (step === undefined) return `the scenario "${scenario.match}" has no ${request.purpose} step ${request.call}`;
+    while (isRecord(step) && isRecord(step.when)) {
+      const when = step.when;
+      step = typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains) ? step.then : step.else;
+    }
+    if (!isRecord(step)) return `${request.purpose} step ${request.call} resolves to nothing`;
+    return step;
+  }
+
+  // One call of a judging role. `tools` is what the service gave that role: the
+  // arbiter has no `read`, and only the judge has `run`.
+  private async role(request: RoleRequest, tools: Partial<JudgeTools>, signal: AbortSignal): Promise<unknown> {
+    this.record(request.purpose, request);
+    const step = this.pickRole(request);
+    if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
+    const usage = Array.isArray(step.usage) ? step.usage : [];
+    if (Array.isArray(step.usageCallbacks)) for (const entry of step.usageCallbacks) tools.reportUsage?.(entry as never);
+    // What the tools gave, in words: a test reads it from the notes and the evidence.
+    const seen: string[] = [];
+    const ran: string[] = [];
+    if (Array.isArray(step.run)) {
+      for (const argv of step.run) {
+        if (!Array.isArray(argv)) continue;
+        try {
+          const run = await (tools.run?.(argv.map(String)) ?? Promise.reject(new Error('this role has no run tool')));
+          ran.push(run.runId);
+          seen.push(`ran ${argv.join(' ')}: ${run.timedOut ? 'timed out' : `exit ${run.exitCode ?? run.signal}`}: ${run.outputTail.trim()}`);
+        } catch (error) {
+          seen.push(`could not run ${argv.join(' ')}: ${(error as Error).message}`);
+        }
+      }
+    }
+    if (Array.isArray(step.read)) {
+      for (const path of step.read) {
+        try {
+          seen.push(`read ${String(path)}: ${(await (tools.read?.(String(path)) ?? Promise.reject(new Error('this role has no read tool')))).trim()}`);
+        } catch (error) {
+          seen.push(`could not read ${String(path)}: ${(error as Error).message}`);
+        }
+      }
+    }
+    const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+    switch (step.respond) {
+      case 'raw':
+        return step.value;
+      case 'throw':
+        throw new Error(String(step.message ?? 'The scripted role raised.'));
+      case 'wait':
+        await waitForAbort(signal);
+        return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };
+      case 'unavailable':
+        return { kind: 'unavailable', reason: String(step.reason), detail: String(step.detail ?? ''), usage };
+      case 'error':
+        return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
+      case 'agree':
+        return { kind: 'agree', procedures: list(step.procedures), needsPerson: list(step.needsPerson), usage };
+      case 'object':
+        return { kind: 'object', objections: list(step.objections), usage };
+      case 'verdicts':
+        return {
+          kind: 'verdicts',
+          verdicts: list(step.verdicts).map((v) => {
+            if (!isRecord(v)) return v;
+            const cite = v.cite === true ? ran : Array.isArray(v.cite) ? v.cite.map(String) : [];
+            return { criterionId: v.criterionId, verdict: v.verdict, runs: cite, note: [typeof v.note === 'string' ? v.note : 'Judged by the script.', ...seen].join(' | ') };
+          }),
+          usage,
+        };
+      case 'decision':
+        return { kind: 'decision', verdict: step.verdict, rules: list(step.rules), reason: typeof step.reason === 'string' ? step.reason : 'Decided by the script.', usage };
+      case 'approach':
+        return { kind: 'approach', approach: step.approach, evidence: [...list(step.evidence), ...seen], usage };
+      case 'change':
+        return { kind: 'change', proposal: step.proposal, reason: step.reason, usage };
+      case 'impossible':
+        return { kind: 'impossible', reason: step.reason, options: list(step.options), usage };
+      case 'answer':
+        return { kind: 'answer', answer: step.answer, assumed: step.assumed === true, evidence: [...list(step.evidence), ...seen], usage };
+      default:
+        return { kind: 'error', message: `Scripted executor: unknown respond "${String(step.respond)}" for ${request.purpose}.`, retryable: false, usage };
+    }
   }
 
   private pick(request: ExecutorRequest): Step | string {
@@ -173,6 +331,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   }
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
+    this.record(request.purpose, request);
     const step = this.pick(request);
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
     // The service validates the full response shape; the script is test data.

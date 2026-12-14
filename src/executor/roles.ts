@@ -1,0 +1,422 @@
+// The judging roles at the executor boundary. Beside the worker (`intake`,
+// `execute`) an executor can be asked to play three roles, each a separate
+// call with its own request type, its own tools and no memory of any other
+// call:
+//
+//   evaluator  negotiate  reviews a draft contract before work starts
+//              judge      judges the criteria tools cannot check
+//   arbiter    arbitrate  decides a gate the owner's rules leave open
+//   resolver   resolve    works on a block the worker could not get past
+//
+// What a role is given is its request and nothing else, so what a role cannot
+// be told is settled by the types below:
+//
+// - `ArbitrateRequest` has no field for text an executor wrote. A proposed
+//   change reaches the arbiter as structure: paths, identifiers, check kinds
+//   and numbers. The only free text in it is the person's own request.
+// - `JudgeRequest` has no field for what the worker said about its work.
+//
+// A role proposes and reports. The service validates what it returned (below)
+// and acts on it; an answer out of shape is no answer, and a person decides.
+import type { ViewListing } from '../engine/projectview.ts';
+import {
+  NEEDS_DECISION_CATEGORIES,
+  WORK_ORDER_FIELDS,
+  type ArtifactRef,
+  type BlockFacts,
+  type BlockKind,
+  type BlockStep,
+  type Budget,
+  type Ceilings,
+  type ChangeRules,
+  type CriterionReview,
+  type Gate,
+  type LeftOutReason,
+  type NeedsDecisionCategory,
+  type Review,
+  type UsageEntry,
+  type UsagePhase,
+  type WorkOrder,
+  type WorkOrderField,
+} from '../core/contracts.ts';
+import {
+  UNAVAILABLE_REASON_LIST,
+  fail,
+  isRecord,
+  parseProposal,
+  str,
+  strList,
+  tokenCount,
+  type AnsweredQuestion,
+  type ContextDocument,
+  type OfferedCheck,
+  type UnavailableReason,
+  type WorkOrderProposal,
+} from './adapter.ts';
+
+export const ROLE_PURPOSES = ['negotiate', 'judge', 'arbitrate', 'resolve'] as const;
+export type RolePurpose = (typeof ROLE_PURPOSES)[number];
+
+export type RoleName = 'evaluator' | 'arbiter' | 'resolver';
+
+export const ROLE_OF: Record<RolePurpose, RoleName> = { negotiate: 'evaluator', judge: 'evaluator', arbitrate: 'arbiter', resolve: 'resolver' };
+
+// The usage phase of a role's calls. The service names it from the purpose;
+// what an adapter says the phase is, is not used.
+export const PHASE_OF: Record<RolePurpose, UsagePhase> = { negotiate: 'negotiation', judge: 'evaluation', arbitrate: 'arbitration', resolve: 'resolution' };
+
+// Who decided, as records name a role: `evaluator:claude-code:opus`.
+export function roleActor(purpose: RolePurpose, executor: string, model: string | null): string {
+  return `${ROLE_OF[purpose]}:${executor}:${model ?? 'default'}`;
+}
+
+// What every role's request says about the order it is for.
+interface RoleRequestBase {
+  projectId: string;
+  orderId: string;
+  revision: number;
+  // 1-based count of calls with this purpose for this order, so a
+  // deterministic executor can pick its scripted response after a restart.
+  call: number;
+  // The person's own words: the anchor of every judgment.
+  originalRequest: string;
+}
+
+// --- Evaluator: negotiate ------------------------------------------------------
+
+export interface NegotiateRequest extends RoleRequestBase {
+  purpose: 'negotiate';
+  // The contract as the worker drafted it, with its baseline.
+  draft: WorkOrder;
+  context: ContextDocument[];
+  checks: OfferedCheck[];
+  // Which round of the negotiation this is, and how many the rules allow.
+  round: number;
+  rounds: number;
+}
+
+// What a field of the draft must say for the evaluator to agree.
+export interface Objection {
+  field: WorkOrderField;
+  mustSay: string;
+}
+
+// How the evaluator will judge a criterion only a judgment can settle.
+export interface CriterionProcedure {
+  criterionId: string;
+  procedure: string;
+}
+
+// A criterion the evaluator will not judge: a person must.
+export interface PersonMark {
+  criterionId: string;
+  reason: string;
+}
+
+export type NegotiateResponse =
+  | { kind: 'agree'; procedures: CriterionProcedure[]; needsPerson: PersonMark[]; usage: UsageEntry[] }
+  | { kind: 'object'; objections: Objection[]; usage: UsageEntry[] }
+  | RoleFailure;
+
+// --- Evaluator: judge ----------------------------------------------------------
+
+export interface JudgeCriterion {
+  criterionId: string;
+  expected: string;
+  // The procedure the evaluator wrote at negotiation, frozen with the revision.
+  procedure: string;
+}
+
+export interface JudgeRequest extends RoleRequestBase {
+  purpose: 'judge';
+  workOrder: WorkOrder;
+  criteria: JudgeCriterion[];
+  // The candidate: the versions of the submitted files the review read.
+  artifacts: ArtifactRef[];
+  // What the service established about the other criteria in this review.
+  evidence: CriterionReview[];
+  // Whether the owner's rules let the evaluator run commands on the candidate.
+  mayRun: boolean;
+  context: ContextDocument[];
+}
+
+export const VERDICTS = ['pass', 'fail', 'cannot_judge'] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+export interface CriterionVerdict {
+  criterionId: string;
+  verdict: Verdict;
+  // The runs the verdict rests on: IDs the `run` tool returned in this call.
+  runs: string[];
+  note: string;
+}
+
+export type JudgeResponse = { kind: 'verdicts'; verdicts: CriterionVerdict[]; usage: UsageEntry[] } | RoleFailure;
+
+// --- Arbiter -------------------------------------------------------------------
+
+// A criterion as the arbiter is told of it: its identifier, the kind of its
+// check and, for a check with a name of the owner's or the service's, that name.
+// Never its wording.
+export interface ArbiterCriterion {
+  id: string;
+  kind: 'tool' | 'command' | 'human';
+  check: string | null;
+}
+
+export interface ArbitrateRequest {
+  purpose: 'arbitrate';
+  projectId: string;
+  orderId: string;
+  revision: number;
+  call: number;
+  gate: Gate;
+  // The person's own words.
+  originalRequest: string;
+  // The owner's rules that bound the decision.
+  rules: { policyDigest: string; change: ChangeRules; ceilings: Ceilings | null };
+  // The agreement in force, as structure.
+  agreement: { deliverables: string[]; criteria: ArbiterCriterion[]; budget: Budget | null };
+  // The proposed change, as structure. `budget` is the proposed one where it differs.
+  change: { pathsAdded: string[]; criteriaAdded: ArbiterCriterion[]; budget: Budget | null };
+  // What the service recorded about the order.
+  facts: {
+    leftOut: { path: string; reason: LeftOutReason }[];
+    failedCriteria: string[];
+    knownTokens: number;
+    attempts: number;
+    widenings: number;
+    requests: number;
+  };
+}
+
+export const ARBITER_VERDICTS = ['allow', 'deny', 'escalate'] as const;
+export type ArbiterVerdict = (typeof ARBITER_VERDICTS)[number];
+
+export type ArbitrateResponse =
+  // `rules` names the rules the arbiter applied, in its own words.
+  { kind: 'decision'; verdict: ArbiterVerdict; rules: string[]; reason: string; usage: UsageEntry[] } | RoleFailure;
+
+// --- Resolver ------------------------------------------------------------------
+
+export interface ResolveRequest extends RoleRequestBase {
+  purpose: 'resolve';
+  workOrder: WorkOrder;
+  // What stopped the order, as the service recorded it.
+  block: { kind: BlockKind; attempt: number | null; facts: BlockFacts; steps: BlockStep[] };
+  // The worker's question, when the block is one: the resolver answers it.
+  question: { question: string; evidence: string[]; category: NeedsDecisionCategory } | null;
+  reviews: Review[];
+  answers: AnsweredQuestion[];
+  context: ContextDocument[];
+  checks: OfferedCheck[];
+  // What the resolver may still use of the order's tokens; null where the agreement sets no limit.
+  remainingTokens: number | null;
+}
+
+export type ResolveResponse =
+  // Another way to reach the goal inside the agreement, for the next attempt.
+  | { kind: 'approach'; approach: string; evidence: string[]; usage: UsageEntry[] }
+  // The agreement must change. The proposal passes the `change` gate like any other.
+  | { kind: 'change'; proposal: WorkOrderProposal; reason: string; usage: UsageEntry[] }
+  // The goal cannot be reached under the rules; `options` is what a person could decide.
+  | { kind: 'impossible'; reason: string; options: string[]; usage: UsageEntry[] }
+  // The answer to the worker's question. `assumed` marks a default taken
+  // because the project does not say: it is reported as an assumption.
+  | { kind: 'answer'; answer: string; assumed: boolean; evidence: string[]; usage: UsageEntry[] }
+  | RoleFailure;
+
+// --- Common --------------------------------------------------------------------
+
+export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[] } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+
+export type RoleRequest = NegotiateRequest | JudgeRequest | ArbitrateRequest | ResolveRequest;
+export type RoleResponse = NegotiateResponse | JudgeResponse | ArbitrateResponse | ResolveResponse;
+
+// A command the evaluator ran through the service, as it is told of it.
+export interface RoleRun {
+  runId: string;
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  outputTail: string;
+}
+
+// What a role may do during its call. A role writes nothing.
+export interface RoleTools {
+  // A usage callback. Repeating a callId adds nothing.
+  reportUsage(entry: Omit<UsageEntry, 'phase'>): void;
+  // Read a text file of the project, or list one of its directories, as the
+  // worker's tools do.
+  read(path: string): Promise<string>;
+  list(path: string): Promise<ViewListing>;
+}
+
+export interface JudgeTools extends RoleTools {
+  // Run a command (argv, no shell) on the candidate: behind the wall, with the
+  // project read-only, no network and no credentials. The service records the
+  // run; a `pass` counts only when it cites one. Throws where the owner's
+  // rules do not let the evaluator run commands.
+  run(argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun>;
+}
+
+// The arbiter reads nothing and runs nothing: it has its request.
+export type ArbiterTools = Pick<RoleTools, 'reportUsage'>;
+
+// --- Boundary validation -------------------------------------------------------
+// What a role returns is external input: validate the shape before the service uses it.
+
+// Text a role wrote is kept, shown and handed on; it is bounded.
+const MAX_TEXT = 8000;
+const MAX_ITEMS = 64;
+
+function text(value: unknown, field: string): string {
+  const s = str(value, field);
+  if (s.trim() === '') fail(`${field} must not be empty`);
+  if (s.length > MAX_TEXT) fail(`${field} must be at most ${MAX_TEXT} characters`);
+  return s;
+}
+
+function list(value: unknown, field: string): unknown[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) fail(`${field} must be an array of at most ${MAX_ITEMS} entries`);
+  return value;
+}
+
+function texts(value: unknown, field: string): string[] {
+  return list(value, field).map((item, i) => text(item, `${field}[${i}]`));
+}
+
+// A usage entry of a role. The phase an adapter gives is not read.
+function roleUsage(value: unknown, phase: UsagePhase): UsageEntry[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail('usage must be an array');
+  return value.map((entry, i) => parseRoleUsage(entry, phase, `usage[${i}]`));
+}
+
+export function parseRoleUsage(value: unknown, phase: UsagePhase, field = 'usage'): UsageEntry {
+  if (!isRecord(value)) fail(`${field} must be an object`);
+  return {
+    callId: str(value.callId, `${field}.callId`),
+    phase,
+    source: str(value.source, `${field}.source`),
+    inputTokens: tokenCount(value.inputTokens, `${field}.inputTokens`),
+    outputTokens: tokenCount(value.outputTokens, `${field}.outputTokens`),
+    totalTokens: tokenCount(value.totalTokens, `${field}.totalTokens`),
+  };
+}
+
+const UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(UNAVAILABLE_REASON_LIST);
+
+function failure(value: Record<string, unknown>, usage: UsageEntry[]): RoleFailure | null {
+  if (value.kind === 'unavailable') {
+    const reason = str(value.reason, 'reason');
+    if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
+    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage };
+  }
+  if (value.kind === 'error') {
+    if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');
+    return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage };
+  }
+  return null;
+}
+
+// A criterion a role names must be one it was asked about, and named once.
+function criterionId(value: unknown, field: string, known: ReadonlySet<string>, seen: Set<string>): string {
+  const id = str(value, field);
+  if (!known.has(id)) fail(`${field} "${id.slice(0, 80)}" is not a criterion of the request`);
+  if (seen.has(id)) fail(`${field} "${id.slice(0, 80)}" is named twice`);
+  seen.add(id);
+  return id;
+}
+
+// `humanCriteria`: the IDs of the draft's criteria only a judgment can settle.
+export function parseNegotiateResponse(value: unknown, humanCriteria: ReadonlySet<string>): NegotiateResponse {
+  if (!isRecord(value)) fail('must be an object');
+  const usage = roleUsage(value.usage, PHASE_OF.negotiate);
+  const failed = failure(value, usage);
+  if (failed) return failed;
+  if (value.kind === 'agree') {
+    const seen = new Set<string>();
+    const procedures = list(value.procedures, 'procedures').map((item, i) => {
+      if (!isRecord(item)) fail(`procedures[${i}] must be an object`);
+      return { criterionId: criterionId(item.criterionId, `procedures[${i}].criterionId`, humanCriteria, seen), procedure: text(item.procedure, `procedures[${i}].procedure`) };
+    });
+    const needsPerson = list(value.needsPerson, 'needsPerson').map((item, i) => {
+      if (!isRecord(item)) fail(`needsPerson[${i}] must be an object`);
+      return { criterionId: criterionId(item.criterionId, `needsPerson[${i}].criterionId`, humanCriteria, seen), reason: text(item.reason, `needsPerson[${i}].reason`) };
+    });
+    return { kind: 'agree', procedures, needsPerson, usage };
+  }
+  if (value.kind === 'object') {
+    const objections = list(value.objections, 'objections').map((item, i) => {
+      if (!isRecord(item)) fail(`objections[${i}] must be an object`);
+      const field = WORK_ORDER_FIELDS.find((f) => f === item.field);
+      if (!field) fail(`objections[${i}].field must be one of ${WORK_ORDER_FIELDS.join(', ')}`);
+      return { field, mustSay: text(item.mustSay, `objections[${i}].mustSay`) };
+    });
+    // An objection names what must change: none is not an objection.
+    if (objections.length === 0) fail('objections must name at least one field');
+    return { kind: 'object', objections, usage };
+  }
+  return fail(`unknown kind ${JSON.stringify(value.kind)}`);
+}
+
+// `asked`: the IDs of the criteria the evaluator was asked to judge. A
+// criterion it leaves out has no verdict; one it was not asked about is refused.
+export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>): JudgeResponse {
+  if (!isRecord(value)) fail('must be an object');
+  const usage = roleUsage(value.usage, PHASE_OF.judge);
+  const failed = failure(value, usage);
+  if (failed) return failed;
+  if (value.kind !== 'verdicts') return fail(`unknown kind ${JSON.stringify(value.kind)}`);
+  const seen = new Set<string>();
+  const verdicts = list(value.verdicts, 'verdicts').map((item, i) => {
+    if (!isRecord(item)) fail(`verdicts[${i}] must be an object`);
+    const verdict = VERDICTS.find((v) => v === item.verdict);
+    if (!verdict) fail(`verdicts[${i}].verdict must be one of ${VERDICTS.join(', ')}`);
+    return {
+      criterionId: criterionId(item.criterionId, `verdicts[${i}].criterionId`, asked, seen),
+      verdict,
+      runs: strList(item.runs, `verdicts[${i}].runs`).slice(0, MAX_ITEMS),
+      note: text(item.note, `verdicts[${i}].note`),
+    };
+  });
+  return { kind: 'verdicts', verdicts, usage };
+}
+
+export function parseArbitrateResponse(value: unknown): ArbitrateResponse {
+  if (!isRecord(value)) fail('must be an object');
+  const usage = roleUsage(value.usage, PHASE_OF.arbitrate);
+  const failed = failure(value, usage);
+  if (failed) return failed;
+  if (value.kind !== 'decision') return fail(`unknown kind ${JSON.stringify(value.kind)}`);
+  const verdict = ARBITER_VERDICTS.find((v) => v === value.verdict);
+  if (!verdict) fail(`verdict must be one of ${ARBITER_VERDICTS.join(', ')}`);
+  return { kind: 'decision', verdict, rules: texts(value.rules, 'rules'), reason: text(value.reason, 'reason'), usage };
+}
+
+// `question`: whether the resolver was asked a question. Only then may it answer one.
+export function parseResolveResponse(value: unknown, question: boolean): ResolveResponse {
+  if (!isRecord(value)) fail('must be an object');
+  const usage = roleUsage(value.usage, PHASE_OF.resolve);
+  const failed = failure(value, usage);
+  if (failed) return failed;
+  switch (value.kind) {
+    case 'approach':
+      return { kind: 'approach', approach: text(value.approach, 'approach'), evidence: texts(value.evidence, 'evidence'), usage };
+    case 'change':
+      return { kind: 'change', proposal: parseProposal(value.proposal), reason: text(value.reason, 'reason'), usage };
+    case 'impossible':
+      return { kind: 'impossible', reason: text(value.reason, 'reason'), options: texts(value.options, 'options'), usage };
+    case 'answer':
+      if (!question) fail('an answer was given, but no question was asked');
+      if (typeof value.assumed !== 'boolean') fail('assumed must be a boolean');
+      return { kind: 'answer', answer: text(value.answer, 'answer'), assumed: value.assumed, evidence: texts(value.evidence, 'evidence'), usage };
+    default:
+      return fail(`unknown kind ${JSON.stringify(value.kind)}`);
+  }
+}
+
+// The categories of question a resolver may answer: the others are a person's.
+export const RESOLVABLE_CATEGORIES: readonly NeedsDecisionCategory[] = NEEDS_DECISION_CATEGORIES.filter((c) => c === 'fact_about_project' || c === 'choice_within_agreement');
