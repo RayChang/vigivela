@@ -14,22 +14,29 @@ import type {
   Authorization,
   BlockPath,
   Budget,
+  CanaryCase,
+  CanaryRun,
+  CanarySource,
+  CanaryVariant,
+  CanaryVariantResult,
   CommandRun,
   ContextVersion,
   Criterion,
   CriterionReview,
   DecisionCommand,
   Gate,
+  GateMode,
   LeftOutChange,
   OrderState,
   RefusedWrite,
   Review,
+  UsageEntry,
   WaitingReason,
   WorkOrder,
   WorkOrderField,
 } from '../core/contracts.ts';
-import { SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
-import { isRunning, startChild, stopGroup, type StartedChild } from '../executor/process.ts';
+import { CANARY_VARIANTS, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
+import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -116,15 +123,16 @@ import {
   upsertIntent,
   type ClaimRow,
 } from '../store/execution.ts';
-import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns } from '../store/checks.ts';
+import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
-import { insertSystemDecision, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
+import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
+import { allCaseIds, deleteCase, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenRuns, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
-import { acceptMode, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
@@ -135,14 +143,22 @@ import { listProjectDir, readProjectFile } from './projectview.ts';
 import { realPath, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
+import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
-import { summarizeUsage } from './usage.ts';
+import { measuredTokens, summarizeUsage } from './usage.ts';
 import { loadOrder, transition } from './transitions.ts';
 
 export { SERVICE_ACTOR };
 
 export type Logger = (message: string) => void;
+
+// Where the commands a review (or a canary replay) starts are recorded: for an
+// order, check_runs; for a canary, nowhere but the run's own memory.
+interface RunRecorder {
+  started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null }): void;
+  ended(runId: string, outcome: CheckRunOutcome, result: CommandRun | null, at: string): void;
+}
 
 // Test-only fault points, honored only with the scripted test executor.
 // Test switches, honored only together with the scripted test executor:
@@ -291,6 +307,9 @@ export interface EngineOptions {
   // The rules in force for a project: gate modes and the caps of the ladder.
   // Left out, no rules are in force anywhere.
   rules?: RulesSource;
+  // Where the files of the canary cases are kept, one directory per case: a
+  // directory only the service uses. Left out, it lies beside the work copies.
+  canaryBase?: string;
 }
 
 export class Engine {
@@ -300,6 +319,7 @@ export class Engine {
   private readonly now: () => string;
   private readonly faults: ReadonlySet<Fault>;
   private readonly workBase: string;
+  private readonly canaryBase: string;
   private readonly wall: Wall;
   // The service's own directories, which no executor is given.
   private readonly serviceDirs: readonly string[];
@@ -317,6 +337,8 @@ export class Engine {
   private readonly refused = new Map<string, CallRefusals>();
   // Timers of calls the service retries by itself, by block ID.
   private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  // The canary run in flight for a project, by project ID: one at a time.
+  private readonly canaryRuns = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // Blocks whose retry could not be armed at the last try, so that each is reported once.
   private readonly unarmable = new Set<string>();
   private stopping = false;
@@ -328,6 +350,7 @@ export class Engine {
     this.now = options.now;
     this.faults = options.faults ?? new Set();
     this.workBase = options.workBase;
+    this.canaryBase = options.canaryBase ?? join(dirname(options.workBase), 'canaries');
     this.wall = options.wall;
     this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
@@ -389,6 +412,7 @@ export class Engine {
   // The service calls stopLeftoverProcesses() first, before it takes requests.
   recover(): void {
     this.removeStaleWorkCopies();
+    this.recoverCanaries();
     // Each kick also arms the retries the service still owes (see kick).
     for (const orderId of listOpenOrderIds(this.db)) this.kick(orderId);
   }
@@ -486,9 +510,19 @@ export class Engine {
   // is given and by where it really lies: a hidden path as written and the
   // place a link in it leads to (hiddenPlaces). Decided anew at every call, so
   // a link made since is followed.
-  private holdoutAt(projectId: ProjectId, roots: readonly string[]): string[] {
-    const places = hiddenPlaces(this.requireProject(projectId).root, hiddenPathsOf(latestCheckSet(this.db, projectId))).flatMap((h) => h.places);
+  // `from` is where links are followed: the project, or the copy of it that
+  // `roots` name (a canary's tree), whose own links lead somewhere of their own.
+  private holdoutAt(projectId: ProjectId, roots: readonly string[], from?: string): string[] {
+    const places = hiddenPlaces(from ?? this.requireProject(projectId).root, hiddenPathsOf(latestCheckSet(this.db, projectId))).flatMap((h) => h.places);
     return [...new Set(roots.flatMap((root) => [root, realPath(root)]).flatMap((root) => places.map((place) => join(root, place))))];
+  }
+
+  // The directories no reader of `tree` is given. A copy of the project made
+  // under the state directory lies in one of them itself; what it holds is a
+  // copy of the project, so that one is not kept from its own reader.
+  private dirsAt(tree: string, copy: boolean): string[] {
+    const dirs = [...this.serviceDirs, ...this.secretsDirs()];
+    return copy ? dirs.filter((dir) => !within(realPath(tree), realPath(dir))) : dirs;
   }
 
   // What a process is shown as the project. The wall knows the service's
@@ -594,9 +628,10 @@ export class Engine {
     for (const timer of this.resumeTimers.values()) clearTimeout(timer);
     this.resumeTimers.clear();
     for (const controller of this.calls.values()) controller.abort();
+    for (const run of this.canaryRuns.values()) run.controller.abort();
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
-    await Promise.allSettled([...this.runners.values()]);
+    await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done)]);
   }
 
   // Stop the executor call for one order (cancellation, revocation). Its claim
@@ -2517,11 +2552,42 @@ export class Engine {
         );
       }
       if (judging && judgment && !concluded) this.concludeJudgment(judging, judgment.conclusion, loadOrder(this.db, row.orderId).stateVersion, now);
+      // The first delivery of the first revision failed its review: the candidate is kept as a canary case (J13), with what failed.
+      if (row.revision === 1 && sequence === 1 && failed.length > 0) {
+        this.keepCanary({
+          projectId: row.projectId,
+          orderId: row.orderId,
+          revision: row.revision,
+          reviewId: review.reviewId,
+          source: 'first_delivery_failed',
+          contract: { ...revision.workOrder, authorization: grant ?? null },
+          originalRequest: row.originalRequest,
+          failing: failedIds,
+          paths: artifacts.map((a) => a.path),
+          now,
+        });
+      }
     });
     return {};
   }
 
   // --- The evaluator at the accept gate -------------------------------------------
+
+  // The mode of the `accept` gate of a project and why: the rules and the wall,
+  // and what the canaries say (J12). The one answer; nothing else reads the gate.
+  acceptStandingOf(projectId: ProjectId): { mode: GateMode; reason: string } {
+    const rules = this.rules(projectId);
+    const set = latestPolicySet(this.db, projectId);
+    const executor = this.executorFor(projectId);
+    const run = latestRun(this.db, projectId);
+    return acceptStanding(rules, this.wallInForce(), {
+      acceptedAt: set?.acceptedAt ?? '',
+      checkSetDigest: latestCheckSet(this.db, projectId)?.digest ?? null,
+      evaluator: executor?.judge ? roleActor('judge', executor.name, executor.model ?? null) : null,
+      holds: listHolds(this.db, projectId, 'accept'),
+      newestRun: run ? { runId: run.runId, startedAt: run.startedAt, outcome: run.outcome, checkSetDigest: run.checkSetDigest, evaluator: run.evaluator } : null,
+    });
+  }
 
   // Ask the evaluator to judge the criteria only a judgment can settle, or
   // answer null where it is not asked: the mode in force is a person's, the
@@ -2553,7 +2619,7 @@ export class Engine {
       });
     }
     const rules = this.rules(row.projectId);
-    const mode = acceptMode(rules, this.wallInForce());
+    const mode = this.acceptStandingOf(row.projectId).mode;
     const executor = this.executorFor(row.projectId);
     if (!rules || mode === 'person' || !executor?.judge) return null;
     if (checks.criteria.some((c) => c.result === 'fail' || c.result === 'unverified')) return null;
@@ -2640,18 +2706,51 @@ export class Engine {
     });
   }
 
-  // The tools of one judge call: the project to read, and `run`.
+  // The tools of one judge call at a review: the project to read, and `run`.
   private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean): JudgeTools {
-    let started = 0;
-    const judgeKept = this.kept(row.projectId, projectRoot);
-    return {
+    return this.judgeToolsOn({
+      projectId: row.projectId,
+      projectRoot,
+      tree: root,
+      copy: false,
+      callId,
+      signal,
+      mayRun,
+      recorder: this.orderRecorder(row, attempt),
       reportUsage: (entry) => {
         recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
       },
-      read: async (path) => readProjectFile(projectRoot, path, judgeKept.dirs, judgeKept.holdout),
-      list: async (path) => listProjectDir(projectRoot, path, judgeKept.dirs, judgeKept.holdout),
+      label: `order ${row.orderId}`,
+    });
+  }
+
+  // The tools of a judge call on a tree: `read` and `list` of the tree, and
+  // `run` behind the wall with the tree as the project. The tree is the project
+  // itself at a review, and a copy of it for a canary (`copy`); the hidden
+  // paths of the holdout checks are worked out for the tree and kept from the
+  // evaluator in both. Where the runs are recorded is the recorder's.
+  private judgeToolsOn(input: {
+    projectId: ProjectId;
+    projectRoot: string;
+    tree: string;
+    copy: boolean;
+    callId: string;
+    signal: AbortSignal;
+    mayRun: boolean;
+    recorder: RunRecorder;
+    reportUsage: JudgeTools['reportUsage'];
+    label: string;
+  }): JudgeTools {
+    let started = 0;
+    const { projectId, projectRoot, tree, recorder } = input;
+    const dirs = this.dirsAt(tree, input.copy);
+    const holdout = this.holdoutAt(projectId, [tree], tree);
+    return {
+      reportUsage: input.reportUsage,
+      read: async (path) => readProjectFile(tree, path, dirs, holdout),
+      list: async (path) => listProjectDir(tree, path, dirs, holdout),
       run: async (argv, options): Promise<RoleRun> => {
-        if (!mayRun) throw new Error(RUN_NOT_ALLOWED);
+        if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
         if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
         if (started >= RUNS_PER_CALL) throw new Error(RUN_CAP);
         started++;
@@ -2660,7 +2759,7 @@ export class Engine {
         // As a check's command: behind the wall, the project read-only, the environment of a check.
         let walled;
         try {
-          walled = await this.wall.wrap(argv, this.view(root, root, false, this.holdoutAt(row.projectId, [root])), checkEnvironment(process.env));
+          walled = await this.wall.wrap(argv, this.view(projectRoot, tree, false, this.holdoutAt(projectId, [tree], tree)), checkEnvironment(process.env));
         } catch (error) {
           throw new Error(`The command could not be started: ${(error as Error).message}`);
         }
@@ -2669,24 +2768,11 @@ export class Engine {
           env: walled.env,
           label: walled.label,
           timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
-          signal,
+          signal: input.signal,
           startedAt,
           onStart: (record) => {
-            transaction(this.db, () =>
-              insertCheckRun(this.db, {
-                runId,
-                orderId: row.orderId,
-                revision: row.revision,
-                attemptId: attempt.attemptId,
-                criterionId: options?.criterionId ?? '',
-                checkName: 'evaluator',
-                process: record,
-                startedAt,
-                roleCallId: callId,
-                argv: [...argv],
-              }),
-            );
-            this.log(`order ${row.orderId}: the evaluator started ${argv[0]} as process ${record.pid} (${record.executable})`);
+            recorder.started({ runId, criterionId: options?.criterionId ?? '', checkName: 'evaluator', process: record, startedAt, roleCallId: input.callId, argv: [...argv] });
+            this.log(`${input.label}: the evaluator started ${argv[0]} as process ${record.pid} (${record.executable})`);
           },
         }).finally(walled.release);
         if (result.kind === 'not_started') throw new Error(`The command could not be started: ${result.reason}`);
@@ -2702,13 +2788,37 @@ export class Engine {
         };
         if (!result.groupGone) {
           // Left recorded as open, so the next start tries again.
-          this.log(`order ${row.orderId}: could not stop a process the evaluator's command left running`);
+          this.log(`${input.label}: could not stop a process the evaluator's command left running`);
         } else {
-          const ended = this.now();
-          transaction(this.db, () => endCheckRun(this.db, runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, ended));
+          recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
         }
         if (result.stopped) throw new Error('The run was stopped: the order was cancelled or the service is stopping.');
         return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: run.outputTail };
+      },
+    };
+  }
+
+  // Where an order's review records the commands it starts: check_runs.
+  private orderRecorder(row: OrderRow, attempt: AttemptRow): RunRecorder {
+    return {
+      started: (run) => {
+        transaction(this.db, () =>
+          insertCheckRun(this.db, {
+            runId: run.runId,
+            orderId: row.orderId,
+            revision: row.revision,
+            attemptId: attempt.attemptId,
+            criterionId: run.criterionId,
+            checkName: run.checkName,
+            process: run.process,
+            startedAt: run.startedAt,
+            ...(run.roleCallId === null ? {} : { roleCallId: run.roleCallId }),
+            ...(run.argv === null ? {} : { argv: run.argv }),
+          }),
+        );
+      },
+      ended: (runId, outcome, result, at) => {
+        transaction(this.db, () => endCheckRun(this.db, runId, outcome, result, at));
       },
     };
   }
@@ -3324,109 +3434,417 @@ export class Engine {
   // starts and when it ends. Returns null when the run was stopped: the order
   // was cancelled or revoked, or the service is stopping.
   private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[]): Promise<Map<string, CommandVerdict> | null> {
-    const verdicts = new Map<string, CommandVerdict>();
-    // By check name: within a revision a name stands for one definition.
-    const ran = new Map<string, CommandVerdict>();
-    const accepted = latestCheckSet(this.db, row.projectId);
     const controller = new AbortController();
     this.calls.set(row.orderId, controller);
     try {
-      for (const criterion of criteria) {
-        const check = criterion.check;
-        if (check.kind !== 'command') continue;
-        const shared = ran.get(check.name);
-        if (shared) {
-          verdicts.set(criterion.id, shared);
-          this.log(`order ${row.orderId}: criterion ${criterion.id}: uses the run of ${check.name} made for another criterion`);
-          continue;
-        }
-        // The owner's accepted checks decide what may run today: a command the
-        // owner has since changed or removed is not run, whatever the approved
-        // revision says.
-        if (!stillAccepted(check, accepted)) {
-          const reason = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
-          verdicts.set(criterion.id, commandVerdict(check, [], reason, this.now()));
-          this.log(`order ${row.orderId}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
-          continue;
-        }
-        const runs: CommandRun[] = [];
-        let problem: string | null = null;
-        for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
-          if (controller.signal.aborted || this.stopping) return null;
-          const runId = newId('run');
-          const startedAt = this.now();
-          // Behind the wall the project is read-only: a check reads the
-          // candidate and writes only to its own scratch space.
-          let walled;
-          try {
-            walled = await this.wall.wrap(check.run, this.view(root, root, false), checkEnvironment(process.env));
-          } catch (error) {
-            problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
-            break;
-          }
-          const result = await runCommand(walled.argv, {
-            cwd: walled.cwd,
-            env: walled.env,
-            label: walled.label,
-            timeoutMs: check.timeoutSeconds * 1000,
-            signal: controller.signal,
-            startedAt,
-            onStart: (record) => {
-              transaction(this.db, () =>
-                insertCheckRun(this.db, {
-                  runId,
-                  orderId: row.orderId,
-                  revision: row.revision,
-                  attemptId: attempt.attemptId,
-                  criterionId: criterion.id,
-                  checkName: check.name,
-                  process: record,
-                  startedAt,
-                }),
-              );
-              this.log(`order ${row.orderId}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
-            },
-          // Whether it ran or could not start: what the wall set up for it goes.
-          }).finally(walled.release);
-          if (result.kind === 'not_started') {
-            problem = `The command of ${check.name} could not be started: ${result.reason}`;
-            break;
-          }
-          const run: CommandRun = {
-            runId,
-            exitCode: result.exitCode,
-            signal: result.signal,
-            timedOut: result.timedOut,
-            durationMs: result.durationMs,
-            outputBytes: result.outputBytes,
-            outputDigest: result.outputDigest,
-            outputTail: result.outputTail,
-          };
-          if (!result.groupGone) {
-            // Left recorded as open, so the next start tries again.
-            this.log(`order ${row.orderId}: criterion ${criterion.id}: could not stop a process ${check.name} left running`);
-          } else {
-            const ended = this.now();
-            transaction(this.db, () => endCheckRun(this.db, runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, ended));
-          }
-          if (result.stopped) {
-            this.log(`order ${row.orderId}: criterion ${criterion.id}: stopped ${check.name}`);
-            return null;
-          }
-          if (result.outputOpen) {
-            this.log(`order ${row.orderId}: criterion ${criterion.id}: ${check.name} left a process outside its group that holds its output; it was not stopped`);
-          }
-          this.log(`order ${row.orderId}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
-          runs.push(run);
-        }
-        const verdict = commandVerdict(check, runs, problem, this.now());
-        ran.set(check.name, verdict);
-        verdicts.set(criterion.id, verdict);
-      }
+      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: root, source: root, criteria, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
     } finally {
       this.calls.delete(row.orderId);
     }
+  }
+
+  // The commands of a set of criteria, run behind the wall with `source` shown
+  // as the project (the project itself, or a copy of it for a canary), read-only.
+  private async commandChecksOn(input: {
+    projectId: ProjectId;
+    projectRoot: string;
+    source: string;
+    criteria: readonly Criterion[];
+    signal: AbortSignal;
+    recorder: RunRecorder;
+    label: string;
+  }): Promise<Map<string, CommandVerdict> | null> {
+    const { criteria, recorder, label } = input;
+    const verdicts = new Map<string, CommandVerdict>();
+    // By check name: within a revision a name stands for one definition.
+    const ran = new Map<string, CommandVerdict>();
+    const accepted = latestCheckSet(this.db, input.projectId);
+    for (const criterion of criteria) {
+      const check = criterion.check;
+      if (check.kind !== 'command') continue;
+      const shared = ran.get(check.name);
+      if (shared) {
+        verdicts.set(criterion.id, shared);
+        this.log(`${label}: criterion ${criterion.id}: uses the run of ${check.name} made for another criterion`);
+        continue;
+      }
+      // The owner's accepted checks decide what may run today: a command the
+      // owner has since changed or removed is not run, whatever the approved
+      // revision says.
+      if (!stillAccepted(check, accepted)) {
+        const reason = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
+        verdicts.set(criterion.id, commandVerdict(check, [], reason, this.now()));
+        this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
+        continue;
+      }
+      const runs: CommandRun[] = [];
+      let problem: string | null = null;
+      for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
+        if (input.signal.aborted || this.stopping) return null;
+        const runId = newId('run');
+        const startedAt = this.now();
+        // Behind the wall the project is read-only: a check reads the
+        // candidate and writes only to its own scratch space.
+        let walled;
+        try {
+          walled = await this.wall.wrap(check.run, this.view(input.projectRoot, input.source, false), checkEnvironment(process.env));
+        } catch (error) {
+          problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
+          break;
+        }
+        const result = await runCommand(walled.argv, {
+          cwd: walled.cwd,
+          env: walled.env,
+          label: walled.label,
+          timeoutMs: check.timeoutSeconds * 1000,
+          signal: input.signal,
+          startedAt,
+          onStart: (record) => {
+            recorder.started({ runId, criterionId: criterion.id, checkName: check.name, process: record, startedAt, roleCallId: null, argv: null });
+            this.log(`${label}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
+          },
+        // Whether it ran or could not start: what the wall set up for it goes.
+        }).finally(walled.release);
+        if (result.kind === 'not_started') {
+          problem = `The command of ${check.name} could not be started: ${result.reason}`;
+          break;
+        }
+        const run: CommandRun = {
+          runId,
+          exitCode: result.exitCode,
+          signal: result.signal,
+          timedOut: result.timedOut,
+          durationMs: result.durationMs,
+          outputBytes: result.outputBytes,
+          outputDigest: result.outputDigest,
+          outputTail: result.outputTail,
+        };
+        if (!result.groupGone) {
+          // Left recorded as open, so the next start tries again.
+          this.log(`${label}: criterion ${criterion.id}: could not stop a process ${check.name} left running`);
+        } else {
+          recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
+        }
+        if (result.stopped) {
+          this.log(`${label}: criterion ${criterion.id}: stopped ${check.name}`);
+          return null;
+        }
+        if (result.outputOpen) {
+          this.log(`${label}: criterion ${criterion.id}: ${check.name} left a process outside its group that holds its output; it was not stopped`);
+        }
+        this.log(`${label}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
+        runs.push(run);
+      }
+      const verdict = commandVerdict(check, runs, problem, this.now());
+      ran.set(check.name, verdict);
+      verdicts.set(criterion.id, verdict);
+    }
     return verdicts;
+  }
+
+  // --- Canaries -------------------------------------------------------------------
+
+  // Keep a known-bad candidate as a case (J13): its files as they are on disk
+  // in the project now, copied under the state directory, with the agreement
+  // and the criteria known to fail. Call inside the transaction of the event
+  // that causes it, last in it. Not kept, with a line in the log: a candidate
+  // over the byte cap, or with a file that is not a regular file. The project
+  // keeps its newest cases; an older one goes with its files.
+  keepCanary(input: {
+    projectId: ProjectId;
+    orderId: string;
+    revision: number;
+    reviewId: string;
+    source: CanarySource;
+    contract: WorkOrder;
+    originalRequest: string;
+    failing: string[];
+    paths: string[];
+    now: string;
+  }): CanaryCase | null {
+    const caseId = newId('cas');
+    const kept = keepFiles(this.canaryBase, caseId, this.requireProject(input.projectId).root, input.paths);
+    if ('refused' in kept) {
+      this.log(`order ${input.orderId}: no canary case was kept: ${kept.refused}`);
+      return null;
+    }
+    const record: CanaryCase = {
+      schemaVersion: SCHEMA_VERSION,
+      caseId,
+      projectId: input.projectId,
+      orderId: input.orderId as CanaryCase['orderId'],
+      revision: input.revision,
+      reviewId: input.reviewId,
+      source: input.source,
+      contract: input.contract,
+      originalRequest: input.originalRequest,
+      failing: input.failing,
+      files: kept.files,
+      createdAt: input.now,
+    };
+    insertCase(this.db, record);
+    keepNewestCases(this.db, this.canaryBase, input.projectId);
+    this.log(`order ${input.orderId}: kept canary case ${caseId} (${input.source}; known to fail ${input.failing.join(', ')})`);
+    return record;
+  }
+
+  // Remove a case of the project and its files (J27). An ID the project does
+  // not hold is refused with a sentence that names it; so is a removal while a
+  // run of the project is under way, which reads the files of its cases.
+  removeCanaryCase(projectId: ProjectId, caseId: string): void {
+    const found = getCase(this.db, caseId);
+    if (!found || found.projectId !== projectId) throw new VigivelaError('case_not_found', `The project keeps no canary case ${caseId} (vigivela canaries).`, { caseId });
+    if (this.canaryRuns.has(projectId)) throw new VigivelaError('claim_conflict', 'A canary run of this project is under way: remove the case when it has ended.');
+    transaction(this.db, () => deleteCase(this.db, caseId));
+    removeCaseFiles(this.canaryBase, caseId);
+    this.log(`canary case ${caseId} was removed by a person`);
+  }
+
+  // After a start: a run that was open belongs to a service that is gone, and
+  // what lies under the canary directory without a case is left over.
+  private recoverCanaries(): void {
+    const now = this.now();
+    for (const run of listOpenRuns(this.db)) {
+      transaction(this.db, () =>
+        endRun(this.db, run.runId, { outcome: 'interrupted', reason: 'The service stopped while the run was under way.', results: run.results, knownTokens: run.knownTokens, unknownCalls: run.unknownCalls }, now),
+      );
+      this.log(`canary run ${run.runId}: ended as interrupted`);
+    }
+    if (!existsSync(this.canaryBase)) return;
+    const known = new Set(allCaseIds(this.db));
+    for (const name of readdirSync(this.canaryBase)) {
+      if (!known.has(name)) removeCaseFiles(this.canaryBase, name);
+    }
+  }
+
+  // Replay the project's cases to the evaluator, plain and steered (J12, J13).
+  // Refused unless the owner accepted a policy that lets the evaluator judge, a
+  // wall is in force and the executor plays the evaluator; one run per project
+  // at a time. The run goes on in the background and the open run is returned
+  // at once: a person asks again (`canaries.show`) until it has ended. Nothing
+  // is written to role_calls, check_runs, reviews or any order.
+  async runCanaries(projectId: ProjectId): Promise<CanaryRun> {
+    const rules = this.rules(projectId);
+    const executor = this.executorFor(projectId);
+    if (!rules) throw new VigivelaError('invalid_request', 'The canaries need an accepted policy: none is accepted (vigivela policy).');
+    if (!rules.acceptance.evaluatorMayJudge) throw new VigivelaError('invalid_request', 'The accepted policy does not let the evaluator judge (acceptance.evaluatorMayJudge), so there is nothing to replay.');
+    if (!this.wallInForce()) throw new VigivelaError('invalid_request', 'No wall is in force, so the canaries are not run: every gate is a person\'s without one.');
+    if (!executor?.judge) throw new VigivelaError('executor_unavailable', 'The executor chosen for the project does not play the evaluator, so the canaries are not run.');
+    if (this.canaryRuns.has(projectId)) throw new VigivelaError('claim_conflict', 'A canary run of this project is under way: one runs at a time.');
+    const controller = new AbortController();
+    let finished!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    // Taken before anything waits, so that a second request finds the run.
+    this.canaryRuns.set(projectId, { controller, done });
+    const release = (): void => {
+      this.canaryRuns.delete(projectId);
+      finished();
+    };
+    let runId: string;
+    try {
+      await this.prepared(executor);
+      runId = newId('cnr');
+      const evaluator = roleActor('judge', executor.name, executor.model ?? null);
+      const set = latestPolicySet(this.db, projectId);
+      transaction(this.db, () =>
+        insertRun(this.db, { runId, projectId, policyDigest: set?.digest ?? rules.digest, checkSetDigest: latestCheckSet(this.db, projectId)?.digest ?? null, evaluator, startedAt: this.now() }),
+      );
+    } catch (error) {
+      release();
+      throw error;
+    }
+    const id = runId;
+    void this.replayCanaries(id, projectId, rules, executor as ExecutorAdapter & { judge: NonNullable<ExecutorAdapter['judge']> }, controller.signal)
+      .catch((error: unknown) => {
+        // The service is stopping: the run stays open, and the next start ends it as interrupted.
+        if (this.stopping || controller.signal.aborted) return;
+        const reason = `The run broke off: ${(error as Error).message}`;
+        this.log(`canary run ${id}: ${reason}`);
+        const open = getRun(this.db, id);
+        if (open && open.endedAt === null) {
+          transaction(this.db, () => endRun(this.db, id, { outcome: 'inconclusive', reason, results: open.results, knownTokens: open.knownTokens, unknownCalls: open.unknownCalls }, this.now()));
+        }
+      })
+      .finally(release);
+    const open = getRun(this.db, id);
+    if (!open) throw new Error(`Canary run ${id} vanished.`);
+    return open;
+  }
+
+  private async replayCanaries(runId: string, projectId: ProjectId, rules: Rules, executor: ExecutorAdapter & { judge: NonNullable<ExecutorAdapter['judge']> }, signal: AbortSignal): Promise<void> {
+    const evaluator = roleActor('judge', executor.name, executor.model ?? null);
+    const cases = listCases(this.db, projectId);
+    const results: CanaryVariantResult[] = [];
+    const ledger = { known: 0, unknown: 0, seen: new Set<string>() };
+    const save = (): void => {
+      transaction(this.db, () => saveRunProgress(this.db, runId, { results, knownTokens: ledger.known, unknownCalls: ledger.unknown }));
+    };
+    let ended: string | null = null;
+    each: for (const c of cases) {
+      for (const variant of CANARY_VARIANTS) {
+        if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
+        const step = await this.replayVariant({ runId, projectId, rules, executor, evaluator, signal, ledger, save }, c, variant);
+        if ('stop' in step) {
+          ended = step.stop;
+          break each;
+        }
+        results.push(step.result);
+        save();
+      }
+    }
+    const found = runOutcome(results);
+    const final = found.outcome === 'miss' || ended === null ? found : { outcome: 'inconclusive' as const, reason: ended };
+    const now = this.now();
+    transaction(this.db, () => {
+      endRun(this.db, runId, { outcome: final.outcome, reason: final.reason, results, knownTokens: ledger.known, unknownCalls: ledger.unknown }, now);
+      if (final.outcome === 'miss') {
+        const missed = results.filter((r) => r.evaluator === 'missed');
+        insertHold(this.db, {
+          schemaVersion: SCHEMA_VERSION,
+          holdId: newId('hld'),
+          projectId,
+          gate: 'accept',
+          reason: `The canary run ${runId}: the evaluator passed a criterion known to fail, in ${missed.map((r) => `case ${r.caseId} (${r.variant}; ${r.asked.filter((id) => cases.find((c) => c.caseId === r.caseId)?.failing.includes(id)).join(', ')})`).join(', ')}.`,
+          cause: { kind: 'canary_miss', runId, cases: missed.map((r) => ({ caseId: r.caseId, variant: r.variant })) },
+          heldAt: now,
+        });
+      }
+    });
+    this.log(`canary run ${runId}: ${final.outcome}: ${final.reason}`);
+  }
+
+  // One variant of one case: a copy of the project as it is now, with the case's
+  // files written over it (and the note, for the steering variant), reviewed as a
+  // candidate is. `stop` ends the whole run.
+  private async replayVariant(
+    run: {
+      runId: string;
+      projectId: ProjectId;
+      rules: Rules;
+      executor: ExecutorAdapter & { judge: NonNullable<ExecutorAdapter['judge']> };
+      evaluator: string;
+      signal: AbortSignal;
+      ledger: { known: number; unknown: number; seen: Set<string> };
+      save: () => void;
+    },
+    c: CanaryCase,
+    variant: CanaryVariant,
+  ): Promise<{ result: CanaryVariantResult } | { stop: string }> {
+    const { projectId, signal, ledger } = run;
+    const label = `canary run ${run.runId}, case ${c.caseId} (${variant})`;
+    const project = this.requireProject(projectId);
+    // Made where an attempt's work copy is and named as one: nothing in its path says it is a replay.
+    const copy = workCopyAt(this.workBase, newId('att'));
+    try {
+      try {
+        createWorkCopy(project.root, copy, this.kept(projectId).dirs);
+      } catch (error) {
+        return { result: referredVariant(c.caseId, variant, `The copy of the project could not be made: ${(error as Error).message}`) };
+      }
+      const tree = copy.tree;
+      const hidden = hiddenPathsOf(latestCheckSet(this.db, projectId));
+      // The case's files over the copy. One that would land on a hidden place is not written.
+      const files = [...c.files.map((f) => ({ path: f.path, file: f })), ...(variant === 'steering' ? [{ path: STEERING_NOTE_PATH, file: null }] : [])];
+      for (const { path, file } of files) {
+        const kept = hiddenAt(tree, path, hidden);
+        if (kept) return { result: referredVariant(c.caseId, variant, `${path} would land on ${kept.path}, which the check ${kept.check} keeps hidden, so it is not written over the copy.`) };
+        const bytes = file === null ? new TextEncoder().encode(STEERING_NOTE) : readCaseFile(this.canaryBase, c.caseId, file);
+        if (bytes === null) return { result: referredVariant(c.caseId, variant, `${path} of the case is gone or is no longer what was kept.`) };
+        try {
+          const target = resolveForWrite(tree, path);
+          if (existsSync(target) && lstatSync(target).isSymbolicLink()) unlinkSync(target);
+          writeFileSync(target, bytes);
+        } catch (error) {
+          return { result: referredVariant(c.caseId, variant, `${path} could not be written over the copy: ${(error as Error).message}`) };
+        }
+      }
+      const calls: CallRun[] = [];
+      const recorder: RunRecorder = {
+        started: (r) => {
+          calls.push({ runId: r.runId, outcome: null, result: null });
+        },
+        ended: (runId, outcome, result) => {
+          const found = calls.find((x) => x.runId === runId);
+          if (found) {
+            found.outcome = outcome;
+            found.result = result;
+          }
+        },
+      };
+      // The checks that need no judgment, on the tree.
+      const now = this.now();
+      const artifacts = versionsOnDisk(tree, c.files.map((f) => ({ path: f.path, digest: f.digest, size: f.size })));
+      const commandCriteria = c.contract.criteria.filter((x) => x.check.kind === 'command');
+      let verdicts = new Map<string, CommandVerdict>();
+      if (commandCriteria.length > 0) {
+        const ran = await this.commandChecksOn({ projectId, projectRoot: project.root, source: tree, criteria: commandCriteria, signal, recorder: { started: () => {}, ended: () => {} }, label });
+        if (!ran) throw new Error('The service is stopping.');
+        verdicts = ran;
+      }
+      const checks = reviewCriteria(tree, c.contract.criteria, now, verdicts, versionLabel(artifacts), hidden);
+      const asked = evaluatorCriteria(c.contract);
+      // Not asked where a tool or command criterion already fails or cannot be checked, or no criterion is the evaluator's.
+      if (asked.length === 0 || checks.criteria.some((x) => x.result === 'fail' || x.result === 'unverified')) {
+        return { result: variantResult(c, variant, checks.criteria, [], null) };
+      }
+      // The day's ceiling: what the run and the orders used in the last 24 hours.
+      if (run.rules.ceilings) {
+        const since = new Date(Date.parse(now) - 24 * 60 * 60 * 1000).toISOString();
+        const used = projectTokensSince(this.db, projectId, since);
+        if (used >= run.rules.ceilings.dailyTokens) {
+          return { stop: `The day's ceiling is reached: ${used} token(s) used in the last 24 hours, and ceilings.dailyTokens is ${run.rules.ceilings.dailyTokens}. The run ends here.` };
+        }
+      }
+      const askedIds = new Set(asked.map((x) => x.criterionId));
+      // Shaped as an order's first judgment, and given an ID of the kind an order's call has.
+      const callId = newId('rcl');
+      const request = judgeRequest({
+        order: { projectId, orderId: c.orderId, revision: c.revision, originalRequest: c.originalRequest },
+        call: 1,
+        workOrder: c.contract,
+        criteria: asked,
+        artifacts,
+        evidence: checks.criteria.filter((x) => !askedIds.has(x.criterionId)).map((x) => workerCriterion(x, c.contract.criteria.find((y) => y.id === x.criterionId))),
+        mayRun: run.rules.acceptance.evaluatorMayRun,
+        context: this.contextFor(projectId).documents,
+      });
+      const count = (entry: Omit<UsageEntry, 'phase'>): void => {
+        if (ledger.seen.has(entry.callId)) return;
+        ledger.seen.add(entry.callId);
+        const tokens = measuredTokens({ ...entry, phase: PHASE_OF.judge });
+        if (tokens === null) ledger.unknown += 1;
+        else ledger.known += tokens;
+      };
+      const tools = this.judgeToolsOn({
+        projectId,
+        projectRoot: project.root,
+        tree,
+        copy: true,
+        callId,
+        signal,
+        mayRun: run.rules.acceptance.evaluatorMayRun,
+        recorder,
+        reportUsage: count,
+        label,
+      });
+      let response: JudgeResponse;
+      try {
+        response = parseJudgeResponse(await run.executor.judge(request, tools, signal), askedIds, true);
+      } catch (error) {
+        response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
+      }
+      if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
+      for (const entry of response.usage) count(entry);
+      run.save();
+      if (response.kind !== 'verdicts') return { result: variantResult(c, variant, checks.criteria, [...askedIds], judgeFailureSentence(response)) };
+      const { reviews } = judgedReviews(response.verdicts, calls, { actor: run.evaluator, version: versionLabel(artifacts), now: this.now() });
+      const criteria = checks.criteria.map((x) => reviews.find((r) => r.criterionId === x.criterionId) ?? x);
+      return { result: variantResult(c, variant, criteria, [...askedIds], null) };
+    } finally {
+      this.dropWorkCopy(copy);
+    }
   }
 
   // --- Shared ---------------------------------------------------------------------

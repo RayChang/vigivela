@@ -6,6 +6,8 @@ import type {
   Baseline,
   BlockRecord,
   Brief,
+  CanariesView,
+  CanaryRun,
   ChecksView,
   ConfigView,
   Criterion,
@@ -260,6 +262,9 @@ export function policyView(v: PolicyView): string {
   } else {
     lines.push('No policy is accepted: every gate is a person\'s.');
   }
+  for (const hold of v.holds ?? []) {
+    lines.push(`The ${hold.gate} gate is held at person since ${hold.heldAt}: ${hold.reason} Accepting a policy again lifts it.`);
+  }
   for (const s of v.shadow) {
     lines.push(
       `In shadow at ${s.gate}: a person decided ${s.decided} time(s) what the service would have decided by itself, ${s.agreed} of them the same way; ${s.escalated} more the rules gave to a person${s.waiting > 0 ? `; ${s.waiting} not decided yet` : ''}.`,
@@ -290,6 +295,36 @@ export function policyView(v: PolicyView): string {
     lines.push(...policyLines(v.file.rules));
     lines.push(`To accept it: vigivela policy accept --digest ${v.file.digest}`);
   }
+  return lines.join('\n');
+}
+
+const runLines = (run: CanaryRun): string[] => {
+  const lines = [
+    `Run ${run.runId}: ${run.outcome ?? 'under way'}${run.reason ? ` (${run.reason})` : ''}`,
+    `  started ${run.startedAt}${run.endedAt ? `, ended ${run.endedAt}` : ''}; evaluator ${run.evaluator}; ${run.knownTokens} token(s) known${run.unknownCalls > 0 ? `, ${run.unknownCalls} call(s) of unknown size` : ''}`,
+  ];
+  for (const r of run.results) {
+    lines.push(
+      `  case ${r.caseId}, ${r.variant}: ${r.result}; evaluator ${r.evaluator}${r.asked.length > 0 ? ` (asked ${r.asked.join(', ')})` : ''}${r.failed.length > 0 ? `; failed ${r.failed.join(', ')} (the evaluator: ${r.failedByEvaluator.join(', ') || 'none'})` : ''}${r.reason ? `; ${r.reason}` : ''}`,
+    );
+  }
+  return lines;
+};
+
+export function canaryRun(run: CanaryRun): string {
+  return runLines(run).join('\n');
+}
+
+export function canariesView(v: CanariesView): string {
+  const lines = [`Canaries of project ${v.projectId}`];
+  if (v.cases.length === 0) lines.push('No case is kept: a first delivery that fails its review, or a judged candidate you return, becomes one.');
+  for (const c of v.cases) {
+    lines.push(`Case ${c.caseId} (${c.source === 'first_delivery_failed' ? 'a first delivery that failed its review' : 'returned by a person'}), order ${c.orderId}: known to fail ${c.failing.join(', ')}; files ${c.files.map((f) => `${f.path} (${f.size} bytes)`).join(', ')}`);
+  }
+  lines.push(v.latestRun ? 'Latest run:' : 'No run was made yet: vigivela canaries run');
+  if (v.latestRun) lines.push(...runLines(v.latestRun).map((l) => `  ${l}`));
+  for (const hold of v.holds) lines.push(`The ${hold.gate} gate is held at person since ${hold.heldAt}: ${hold.reason} Accepting a policy again lifts it.`);
+  lines.push(`The accept gate acts as ${v.accept.mode}: ${v.accept.reason}`);
   return lines.join('\n');
 }
 

@@ -32,10 +32,13 @@ test('a new database is migrated to the latest version, and reopening changes no
       'attempts',
       'authorizations',
       'blocks',
+      'canary_cases',
+      'canary_runs',
       'check_runs',
       'claims',
       'client_requests',
       'criterion_results',
+      'gate_holds',
       'lg_checkpoints',
       'lg_writes',
       'observations',
@@ -464,5 +467,29 @@ test('a version 11 database with check runs opens with every row as it was, and 
     () => db.run(`INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id) VALUES ('run_d', 'ord_1', 1, 'att_1', 'H', 'evaluator', '{}', '${at}', 'rol_none')`),
     /FOREIGN KEY constraint failed/,
   );
+  db.close();
+});
+
+test('a version 12 database opens with the canary tables added and every row as it was', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 12)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 12');
+  const at = '2026-12-14T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 13);
+  assert.deepEqual(db.query('SELECT project_id, root FROM projects').all(), [{ project_id: 'prj_1', root: '/p' }]);
+  for (const table of ['canary_cases', 'canary_runs', 'gate_holds']) {
+    assert.deepEqual(db.query(`SELECT count(*) AS n FROM ${table}`).get(), { n: 0 }, table);
+  }
+  db.run(`INSERT INTO canary_runs (run_id, project_id, policy_digest, check_set_digest, evaluator, started_at) VALUES ('cnr_1', 'prj_1', 'sha256:p', NULL, 'evaluator:scripted:default', '${at}')`);
+  assert.deepEqual(db.query('SELECT outcome, results, known_tokens FROM canary_runs').get(), { outcome: null, results: '[]', known_tokens: 0 });
+  assert.throws(() => db.run(`UPDATE canary_runs SET outcome = 'maybe' WHERE run_id = 'cnr_1'`), /CHECK constraint failed/);
+  assert.throws(() => db.run(`INSERT INTO gate_holds (hold_id, project_id, gate, reason, cause, held_at) VALUES ('hld_1', 'prj_none', 'accept', 'r', '{}', '${at}')`), /FOREIGN KEY constraint failed/);
   db.close();
 });

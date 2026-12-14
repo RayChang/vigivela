@@ -7,6 +7,8 @@ import {
   DECISION_METHODS,
   isRpcMethod,
   MAX_BODY_BYTES,
+  parseCanariesParams,
+  parseCanariesRemoveParams,
   parseChecksAcceptParams,
   parseConfigExecutorParams,
   parsePolicyAcceptParams,
@@ -37,6 +39,9 @@ import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
 import { latestPolicySet } from '../store/policy.ts';
 import {
+  handleCanariesRemove,
+  handleCanariesRun,
+  handleCanariesShow,
   handleChecksAccept,
   handleChecksShow,
   handleConfigExecutor,
@@ -84,6 +89,12 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handlePolicyShow(ctx, parseListParams(body));
     case 'policy.accept':
       return handlePolicyAccept(ctx, parsePolicyAcceptParams(body));
+    case 'canaries.show':
+      return handleCanariesShow(ctx, parseCanariesParams(body));
+    case 'canaries.run':
+      return handleCanariesRun(ctx, parseCanariesParams(body));
+    case 'canaries.remove':
+      return handleCanariesRemove(ctx, parseCanariesRemoveParams(body));
     case 'config.show':
       return handleConfigShow(ctx, parseListParams(body));
     case 'doctor.show':
@@ -259,7 +270,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   );
   let engine: Engine;
   try {
-    engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), wall, hidden, rules: rulesFrom(db) });
+    engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();

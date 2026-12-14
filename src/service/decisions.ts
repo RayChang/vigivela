@@ -293,6 +293,23 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
     if (!review) throw notPending(row, 'return');
     for (const id of pending.criteria) judgeCriterion(ctx.db, review.reviewId, id, 'fail', testedVersions(pending.testedVersions), actor, now);
+    // A person returned a judged candidate: it is kept as a canary case (J13),
+    // with the criteria they judged as the ones known to fail.
+    const returned = getRevision(ctx.db, row.orderId, row.revision);
+    if (returned) {
+      ctx.engine.keepCanary({
+        projectId: row.projectId,
+        orderId: row.orderId,
+        revision: row.revision,
+        reviewId: review.reviewId,
+        source: 'returned_by_person',
+        contract: { ...returned.workOrder, authorization: activeAuthorization(ctx.db, row.orderId, row.revision) ?? null },
+        originalRequest: row.originalRequest,
+        failing: [...pending.criteria],
+        paths: review.artifacts.map((a) => a.path),
+        now,
+      });
+    }
     const reason = params.text ?? '';
     const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
     if (!grant) {

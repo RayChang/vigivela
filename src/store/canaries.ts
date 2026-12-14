@@ -1,0 +1,206 @@
+// Storage for canaries: the known-bad candidates a project keeps (cases), the
+// runs that replay them to the evaluator, and the gates held at a person after
+// a run accepted one. The files of a case are not here: they lie under the
+// state directory (src/engine/canaries.ts).
+import {
+  CANARY_OUTCOMES,
+  CANARY_SOURCES,
+  SCHEMA_VERSION,
+  type CanaryCase,
+  type CanaryFile,
+  type CanaryOutcome,
+  type CanaryRun,
+  type CanaryVariantResult,
+  type Gate,
+  type GateHold,
+  type GateHoldCause,
+  type WorkOrder,
+} from '../core/contracts.ts';
+import type { OrderId, ProjectId } from '../core/ids.ts';
+import type { Database } from './database.ts';
+
+// --- Cases --------------------------------------------------------------------------
+
+interface RawCase {
+  case_id: string;
+  project_id: string;
+  order_id: string;
+  revision: number;
+  review_id: string;
+  source: string;
+  contract: string;
+  original_request: string;
+  failing: string;
+  files: string;
+  created_at: string;
+}
+
+function toCase(r: RawCase): CanaryCase {
+  const source = CANARY_SOURCES.find((s) => s === r.source);
+  if (!source) throw new Error(`The canary case ${r.case_id} has an unknown source "${r.source}".`);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    caseId: r.case_id,
+    projectId: r.project_id as ProjectId,
+    orderId: r.order_id as OrderId,
+    revision: r.revision,
+    reviewId: r.review_id,
+    source,
+    // Written by the service from a validated agreement.
+    contract: JSON.parse(r.contract) as WorkOrder,
+    originalRequest: r.original_request,
+    failing: JSON.parse(r.failing) as string[],
+    files: JSON.parse(r.files) as CanaryFile[],
+    createdAt: r.created_at,
+  };
+}
+
+export function insertCase(db: Database, c: CanaryCase): void {
+  db.query(
+    `INSERT INTO canary_cases (case_id, project_id, order_id, revision, review_id, source, contract, original_request, failing, files, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(c.caseId, c.projectId, c.orderId, c.revision, c.reviewId, c.source, JSON.stringify(c.contract), c.originalRequest, JSON.stringify(c.failing), JSON.stringify(c.files), c.createdAt);
+}
+
+// The project's cases, newest first.
+export function listCases(db: Database, projectId: string): CanaryCase[] {
+  return db.query<RawCase, [string]>('SELECT * FROM canary_cases WHERE project_id = ? ORDER BY rowid DESC').all(projectId).map(toCase);
+}
+
+export function getCase(db: Database, caseId: string): CanaryCase | undefined {
+  const row = db.query<RawCase, [string]>('SELECT * FROM canary_cases WHERE case_id = ?').get(caseId);
+  return row ? toCase(row) : undefined;
+}
+
+export function deleteCase(db: Database, caseId: string): void {
+  db.query('DELETE FROM canary_cases WHERE case_id = ?').run(caseId);
+}
+
+// Every case of every project: which directories under the state directory belong to one.
+export function allCaseIds(db: Database): string[] {
+  return db.query<{ case_id: string }, []>('SELECT case_id FROM canary_cases').all().map((r) => r.case_id);
+}
+
+// --- Runs ---------------------------------------------------------------------------
+
+interface RawRun {
+  run_id: string;
+  project_id: string;
+  policy_digest: string;
+  check_set_digest: string | null;
+  evaluator: string;
+  started_at: string;
+  ended_at: string | null;
+  outcome: string | null;
+  results: string;
+  known_tokens: number;
+  unknown_calls: number;
+  reason: string | null;
+}
+
+function toRun(r: RawRun): CanaryRun {
+  const outcome = r.outcome === null ? null : (CANARY_OUTCOMES.find((o) => o === r.outcome) ?? null);
+  if (r.outcome !== null && outcome === null) throw new Error(`The canary run ${r.run_id} has an unknown outcome "${r.outcome}".`);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    runId: r.run_id,
+    projectId: r.project_id as ProjectId,
+    policyDigest: r.policy_digest,
+    checkSetDigest: r.check_set_digest,
+    evaluator: r.evaluator,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    outcome,
+    results: JSON.parse(r.results) as CanaryVariantResult[],
+    knownTokens: r.known_tokens,
+    unknownCalls: r.unknown_calls,
+    reason: r.reason,
+  };
+}
+
+export function insertRun(db: Database, run: Pick<CanaryRun, 'runId' | 'projectId' | 'policyDigest' | 'checkSetDigest' | 'evaluator' | 'startedAt'>): void {
+  db.query('INSERT INTO canary_runs (run_id, project_id, policy_digest, check_set_digest, evaluator, started_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+    run.runId,
+    run.projectId,
+    run.policyDigest,
+    run.checkSetDigest,
+    run.evaluator,
+    run.startedAt,
+  );
+}
+
+// What an open run has used and found so far.
+export function saveRunProgress(db: Database, runId: string, progress: { results: readonly CanaryVariantResult[]; knownTokens: number; unknownCalls: number }): void {
+  db.query('UPDATE canary_runs SET results = ?, known_tokens = ?, unknown_calls = ? WHERE run_id = ? AND ended_at IS NULL').run(
+    JSON.stringify(progress.results),
+    progress.knownTokens,
+    progress.unknownCalls,
+    runId,
+  );
+}
+
+export function endRun(db: Database, runId: string, end: { outcome: CanaryOutcome; reason: string | null; results: readonly CanaryVariantResult[]; knownTokens: number; unknownCalls: number }, now: string): void {
+  db.query('UPDATE canary_runs SET ended_at = ?, outcome = ?, reason = ?, results = ?, known_tokens = ?, unknown_calls = ? WHERE run_id = ? AND ended_at IS NULL').run(
+    now,
+    end.outcome,
+    end.reason,
+    JSON.stringify(end.results),
+    end.knownTokens,
+    end.unknownCalls,
+    runId,
+  );
+}
+
+export function getRun(db: Database, runId: string): CanaryRun | undefined {
+  const row = db.query<RawRun, [string]>('SELECT * FROM canary_runs WHERE run_id = ?').get(runId);
+  return row ? toRun(row) : undefined;
+}
+
+// The project's newest run, open or ended.
+export function latestRun(db: Database, projectId: string): CanaryRun | undefined {
+  const row = db.query<RawRun, [string]>('SELECT * FROM canary_runs WHERE project_id = ? ORDER BY rowid DESC LIMIT 1').get(projectId);
+  return row ? toRun(row) : undefined;
+}
+
+// Runs a restart found open: the service that made them is gone.
+export function listOpenRuns(db: Database): CanaryRun[] {
+  return db.query<RawRun, []>('SELECT * FROM canary_runs WHERE ended_at IS NULL ORDER BY rowid').all().map(toRun);
+}
+
+// Known tokens of the project's runs started since `since`: they count against
+// the day's ceiling as an order's calls do.
+export function canaryTokensSince(db: Database, projectId: string, since: string): number {
+  return db.query<{ n: number | null }, [string, string]>('SELECT SUM(known_tokens) AS n FROM canary_runs WHERE project_id = ? AND started_at >= ?').get(projectId, since)?.n ?? 0;
+}
+
+// --- Holds --------------------------------------------------------------------------
+
+interface RawHold {
+  hold_id: string;
+  project_id: string;
+  gate: string;
+  reason: string;
+  cause: string;
+  held_at: string;
+}
+
+function toHold(r: RawHold): GateHold {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    holdId: r.hold_id,
+    projectId: r.project_id as ProjectId,
+    gate: r.gate as Gate,
+    reason: r.reason,
+    cause: JSON.parse(r.cause) as GateHoldCause,
+    heldAt: r.held_at,
+  };
+}
+
+export function insertHold(db: Database, h: GateHold): void {
+  db.query('INSERT INTO gate_holds (hold_id, project_id, gate, reason, cause, held_at) VALUES (?, ?, ?, ?, ?, ?)').run(h.holdId, h.projectId, h.gate, h.reason, JSON.stringify(h.cause), h.heldAt);
+}
+
+// The holds of a project's gate, newest first.
+export function listHolds(db: Database, projectId: string, gate: Gate): GateHold[] {
+  return db.query<RawHold, [string, string]>('SELECT * FROM gate_holds WHERE project_id = ? AND gate = ? ORDER BY rowid DESC').all(projectId, gate).map(toHold);
+}

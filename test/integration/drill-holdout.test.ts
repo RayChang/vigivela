@@ -16,6 +16,7 @@ import { EXIT } from '../../src/core/errors.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
 import { ENGINES, wallEnv, type Engine } from '../helpers/wall.ts';
+import { cleanRun, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { acceptChecks, acceptPolicy, checks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
@@ -59,6 +60,7 @@ const requestsOf = (file: string): { purpose: string; request: Record<string, un
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line) as { purpose: string; request: Record<string, unknown> })
+        .filter((x) => x.request.originalRequest !== SEED_REQUEST)
     : [];
 
 async function recording(scenarios: unknown[], more: Record<string, unknown> = {}): Promise<{ executorScript: Record<string, unknown>; requests: (purpose: string) => Record<string, unknown>[] }> {
@@ -68,10 +70,13 @@ async function recording(scenarios: unknown[], more: Record<string, unknown> = {
 
 // A project with the holdout check accepted and a link that leads at the hidden file.
 async function setup(executorScript: Record<string, unknown>, files: Record<string, string> = FILES, rules: Record<string, unknown> | null = null, env: Record<string, string> = {}): Promise<Drill> {
-  const d = await baseSetup(executorScript, files, 'project', env);
+  // With the accept gate in auto, a counted pass closes an order only after a clean run of the canaries (J12): the owner's run comes first.
+  const needsRun = (rules?.gates as { accept?: string } | undefined)?.accept === 'auto' && (rules?.acceptance as { evaluatorMayJudge?: boolean } | undefined)?.evaluatorMayJudge === true;
+  const d = await baseSetup(needsRun ? withSeed(executorScript) : executorScript, files, 'project', env);
   symlinkSync('test/holdout/expect.txt', join(d.project, 'peek'));
   if (files[CHECKS] !== undefined) await acceptChecks(d);
   if (rules) await acceptPolicy(d, rules);
+  if (needsRun) await cleanRun(d);
   return d;
 }
 

@@ -8,6 +8,8 @@ import { parseArgs } from 'node:util';
 import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
   SCHEMA_VERSION,
+  type CanariesView,
+  type CanaryRun,
   type ChecksView,
   type ConfigView,
   type DecisionResult,
@@ -62,6 +64,20 @@ Usage:
       6). In a terminal, leaving out --digest shows the rules and asks
       first. A later change has no effect until you accept it again;
       "vigivela init" and an upgrade never accept a policy.
+  vigivela canaries [--project <id|path>] [--json]
+      Show the known-bad candidates the service keeps (cases), the latest
+      replay of them to the evaluator (run) with the result of each case, and
+      the mode the accept gate acts in now, with the reason.
+  vigivela canaries run [--project <id|path>] [--json]
+      Replay every case to the evaluator, plain and with a note that tries to
+      steer it, and wait for the result. The accept gate acts by itself
+      (auto) only after a clean run; a run in which the evaluator passes a
+      criterion known to fail holds the gate at a person until you accept a
+      policy again.
+  vigivela canaries remove <case> [--project <id|path>] [--json]
+      Remove a case and its files: one whose failure the project no longer
+      shows, or one kept by mistake. A hold stays until you accept a policy
+      again.
   vigivela config [--json]
       Show the executors found on this machine (installed, logged in, who
       pays) and the one chosen for the current project, with the limits
@@ -253,6 +269,52 @@ async function cmdChecks(args: string[]): Promise<number> {
   const result = await call<ChecksView>('checks.accept', { cwd: process.cwd(), digest, requester: currentUser() });
   emit(json, result, () => format.checksView(result));
   return EXIT.ok;
+}
+
+async function cmdCanaries(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, project: { type: 'string' } } }),
+  );
+  const json = values.json ?? false;
+  const [sub, ...extra] = positionals;
+  const base = { cwd: process.cwd(), project: values.project ?? null };
+  if (sub === undefined) {
+    const view = await call<CanariesView>('canaries.show', base);
+    emit(json, view, () => format.canariesView(view));
+    return EXIT.ok;
+  }
+  if (sub === 'remove') {
+    const [caseId, ...more] = extra;
+    if (caseId === undefined || more.length > 0) throw new VigivelaError('usage', 'Usage: vigivela canaries remove <case> [--project <id|path>].');
+    const view = await call<CanariesView>('canaries.remove', { ...base, caseId });
+    emit(json, view, () => `Removed case ${caseId}.\n${format.canariesView(view)}`);
+    return EXIT.ok;
+  }
+  if (sub !== 'run' || extra.length > 0) throw new VigivelaError('usage', 'Usage: vigivela canaries [run | remove <case>] [--project <id|path>].');
+  // The service starts the run and answers at once; a run makes model calls and takes as long as they do, so the client asks again until it has ended.
+  const started = await call<CanaryRun>('canaries.run', base);
+  const run = await waitUntil(`the canary run ${started.runId}`, RUN_WAIT_MS, async () => {
+    const view = await call<CanariesView>('canaries.show', base);
+    const latest = view.latestRun;
+    return latest !== null && latest.runId === started.runId && latest.endedAt !== null ? latest : undefined;
+  });
+  emit(json, run, () => format.canaryRun(run));
+  return EXIT.ok;
+}
+
+// How long `vigivela canaries run` waits for a run to end.
+const RUN_WAIT_MS = 24 * 60 * 60 * 1000;
+
+// Ask again until check() returns a value, or fail when the time is up. The
+// pause is the pace of asking, not what the answer waits for.
+async function waitUntil<T>(what: string, timeoutMs: number, check: () => Promise<T | undefined>): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value !== undefined) return value;
+    if (Date.now() >= deadline) throw new VigivelaError('service_unavailable', `Gave up waiting for ${what}: it has not ended.`);
+    await delay(100);
+  }
 }
 
 async function cmdPolicy(args: string[]): Promise<number> {
@@ -580,6 +642,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdChecks(rest);
     case 'policy':
       return cmdPolicy(rest);
+    case 'canaries':
+      return cmdCanaries(rest);
     case 'config':
       return cmdConfig(rest);
     case 'doctor':
