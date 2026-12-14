@@ -31,10 +31,10 @@ const RULE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 // The gates a rule in code can decide in this version. The others need a role
 // that is not built (an evaluator), so they accept `person` only: a later
 // version must not start deciding under a policy that was accepted when the
-// word did nothing. `unblock` is decided by a resolver, and only where the
+// word did nothing. `unblock` and `clarify` are decided by a resolver, and only where the
 // policy allows it a run, and `accept` by an evaluator, only where the policy
 // lets it judge (see parsePolicyValue).
-export const RULE_GATES: readonly Gate[] = ['start', 'change', 'resume', 'unblock'];
+export const RULE_GATES: readonly Gate[] = ['start', 'change', 'resume', 'unblock', 'clarify'];
 
 export const DEFAULT_LIMITS: PolicyLimits = {
   refusalsInARow: 3,
@@ -265,6 +265,9 @@ export function parsePolicyValue(parsed: unknown): PolicyRules {
   // A resolver that may never be asked decides nothing: the gate would be a rule the service does not apply.
   if (rules.gates.unblock !== 'person' && rules.limits.resolutionRuns < 1) {
     bad(`gates.unblock is "${rules.gates.unblock}", so limits.resolutionRuns must be at least 1: with none the resolver is never asked, and "${rules.gates.unblock}" would be a rule it does not apply`);
+  }
+  if (rules.gates.clarify !== 'person' && rules.limits.resolutionRuns < 1) {
+    bad(`gates.clarify is "${rules.gates.clarify}", so limits.resolutionRuns must be at least 1: with none the resolver is never asked, and "${rules.gates.clarify}" would be a rule it does not apply`);
   }
   // An evaluator that may not judge decides nothing at `accept`: the gate would be a rule the service does not apply.
   if (rules.gates.accept !== 'person' && !rules.acceptance.evaluatorMayJudge) {

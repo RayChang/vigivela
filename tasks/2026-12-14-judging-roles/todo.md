@@ -17,7 +17,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 5: the arbiter at `change`. A second lock on a change the rules allow: allow, deny, escalate; out of shape or unavailable reaches a person
 - [x] Slice 6: holdout checks. `hidden` paths of a registered check: absent from the work copy and from what a model may read; a failure tells the worker the name and what passing shows
 - [x] Slice 7: canaries and the sampled audit. Known-bad cases kept by the service, their steering variants, `vigivela canaries`; `accept` in `auto` only after a clean run; a miss holds the gate at `person`; `acceptance.auditSample`, `vigivela audits`
-- [ ] Slice 8: the `clarify` gate. The resolver answers a question about the project or a choice inside the agreement; the answer is an assumption in the report
+- [x] Slice 8: the `clarify` gate. The resolver answers a question about the project or a choice inside the agreement; the answer is an assumption in the report
 - [ ] Slice 9: the roles of the real executors (model API, Claude Code), with stand-ins. Decided when slice 8 is done (see Open items)
 - [ ] Slice 10: output (`status`, `report`, `policy`), spec and plan text, contract tests of every new shape
 - [ ] `bun run build`, `bun run typecheck`, `bun run test`
@@ -429,7 +429,7 @@ The implementer writes `test/integration/drill-clarify.test.ts` from the behavio
 
 **Policy.** `gates.clarify` may be `shadow` or `auto` only with `limits.resolutionRuns` of at least 1, as `unblock`.
 
-**When the resolver is asked.** In `askQuestion`, when all hold: the question was asked during work (`returnStep` is `execute`; J23); its category, as validated at the boundary, is `fact_about_project` or `choice_within_agreement`; the `clarify` gate is `shadow` or `auto`; the executor has `resolve`; the caps leave a run. Otherwise the question reaches a person exactly as today, and where the category is one of the two the block's step says why, with the sentences of slice 2 ("The clarify gate is a person's under the accepted policy. A person answers.", "… here: no wall is in force. A person answers.", the executor without the role, each cap), each ending in "A person answers." The sentence "A resolver that could look this up in the project is not built: a person answers." goes.
+**When the resolver is asked.** In `askQuestion`, when all hold: the question was asked during work (`returnStep` is `execute`; J23); its category, as validated at the boundary, is `fact_about_project` or `choice_within_agreement`; the `clarify` gate is `shadow` or `auto`; the executor has `resolve`; the caps leave a run. Otherwise the question reaches a person exactly as today, and where the category is one of the two the block's step says why, with the sentences of slice 2 ("The clarify gate is a person's under the accepted policy. A person answers.", "… here: no wall is in force. A person answers.", the executor without the role, each cap), each ending in "A person answers." At intake the step says: "The question was asked at intake, before an agreement is in force: the resolver is not asked. A person answers." The sentence "A resolver that could look this up in the project is not built: a person answers." goes.
 
 Asking: the question is recorded as today, a block of kind `needs_decision` is opened at rung 2 ("A resolver is asked to answer it (run N of M)."; in `shadow`: "A resolver is asked beside the person (the clarify gate is in shadow, run N of M). What it concludes is recorded and shown once a person decided."), the attempt's claim is released, and the order goes `running → running` with `step: 'resolve'`, event kind `clarification_requested`, payload with the question's ID and the block's. The resolve step serves both kinds of request; the request's `question` holds the question, its evidence and its category, and the parser is told a question was asked.
 
@@ -439,20 +439,22 @@ In `auto`:
 
 - `answer`: the question is answered as a person's `reply` answers it, with the resolver as the one who answered, and the work goes on (`running → queued`, the event a reply makes, actor the decider). Block step: "The resolver answered from the project." or, with `assumed`, "The resolver took a default the project does not settle; it is reported as an assumption." Conclusion `allow`, reason "The resolver answered the question: ANSWER" (first 300 characters). The worker's next request lists the answer among the answered questions, marked as the resolver's.
 - `change`: as in slice 2 (the `change` gate decides); the question is closed with the note that a change was proposed.
-- `impossible`, `approach` (not an answer), `unavailable`, `error`, out of shape, a raise: the question waits for a person as today (`answer_question`); the block's rung 4 step says why ("The resolver could not answer it: REASON A person answers." and the failure sentences of slice 2 ending in "A person answers."); conclusion `escalate`.
+- `impossible`, `approach` (not an answer), `unavailable`, `error`, out of shape, a raise: the question waits for a person as today (`answer_question`); the block's rung 4 step says why ("The resolver could not answer it: REASON A person answers."; for an approach "The resolver could not answer it: it gave an approach, which is not an answer. A person answers."; and the failure sentences of slice 2 ending in "A person answers."); conclusion `escalate`.
 
-In `shadow`: the question waits for a person as today, nothing of the resolver's answer is shown, the conclusion is recorded with mode `shadow` (`allow` for an answer, else `escalate`), and the answer is not given to the worker. A person's reply cannot be compared mechanically with the resolver's answer, so `shadow` at `clarify` counts conclusions and no agreement; the report shows both texts side by side once the person replied.
+In `shadow`: the question waits for a person as today, nothing of the resolver's answer is shown, the conclusion is recorded with mode `shadow` (`allow` for an answer, else `escalate`), and the answer is not given to the worker. A person's reply cannot be compared mechanically with the resolver's answer, so `shadow` at `clarify` counts conclusions and no agreement; the report shows both texts side by side once the person replied (`resolverAnswers`, below).
 
-**The report.** `DeliveryReport.autonomy` gains `assumptions`: one entry for each question the resolver answered (question ID, the question, the answer, `assumed`, the evidence, who answered). A stored report without it reads an empty list. Contract test.
+**The report.** `DeliveryReport.autonomy.assumptions` exists since stage 3 as a list of lines, empty until now. It keeps that shape (a public record changes additively) and gets one line for each default the resolver took and the worker was given: "Asked: QUESTION Assumed: ANSWER". `autonomy` gains `resolverAnswers`: one entry for each question the resolver answered, with the question ID, the question, the resolver's answer whole, `assumed`, the evidence, who answered, `mode` (`auto`: the worker was given it; `shadow`: a person answered and the resolver's answer was only recorded) and `personAnswer` (the person's reply in `shadow`, null in `auto`). A `shadow` entry is listed only once the person replied to that question. A stored report without `resolverAnswers` reads an empty list. Contract test.
+
+**Kept with the question.** The resolver's answer (text, `assumed`, evidence, who, mode) is kept with the question in both modes (migration 15). Until the person replied, nothing of a `shadow` answer is shown: not by `status`, not by `list`, not in the pending decision, not in the block's steps.
 
 **Behaviours the drill shows:**
 
-1. `auto`: a worker asks a question of category `fact_about_project`; the scripted resolver reads a project file and answers; the worker's next request holds the answer marked as the resolver's; the order closes with no person; the report lists the answer under `autonomy.assumptions` with `assumed` false, and a second case with `assumed` true.
+1. `auto`: a worker asks a question of category `fact_about_project`; the scripted resolver reads a project file and answers; the worker's next request holds the answer marked as the resolver's; the order closes with no person; the report lists the answer under `autonomy.resolverAnswers` with `assumed` false and no line under `assumptions`, and a second case with `assumed` true and its line.
 2. Categories `change_to_agreement`, `permission_or_cost`, `other`, an unknown one and none reach a person and no resolver request is recorded.
 3. A question at intake reaches a person (J23).
 4. The caps: after `resolutionRuns` runs (blocks and questions together) the next question reaches a person with the cap's sentence.
 5. Failures as a table (`impossible`, `approach`, unavailable, error, out of shape, a raise): a person answers; the conclusion is `escalate`.
-6. `shadow`: the person replies as before; status holds nothing of the resolver's answer before that; the worker gets the person's answer only.
+6. `shadow`: the person replies as before; status holds nothing of the resolver's answer before that; the worker gets the person's answer only; the report then lists the resolver's answer and the person's reply side by side, and no line under `assumptions`.
 7. A restart during the call; a cancel during the call.
 
 #### Slice 9a: the model API executor plays the four roles
@@ -548,6 +550,12 @@ Slice 7a (canaries), each must turn a named test of `test/integration/drill-cana
 - `evaluatorStanding` in `src/engine/canaries.ts`: `missed` only when the candidate is `accepted` → behaviour 10; `undecided` treated as `not_asked` → behaviour 12.
 - `replayVariant`: `call` other than 1, or a tree named apart from an attempt's → behaviour 9.
 
+Slice 8 (the `clarify` gate); the implementer showed eight red in `test/integration/drill-clarify.test.ts` (the share cap skipped for a question; the two guards after an answer removed; the gate not read again; a change that alters nothing treated as a change; a stale answer applied; a cancelled order moved by a late answer; another step than `resolve`; another waiting cause for a person-bound question):
+
+- `clarifyPlan` in `src/engine/engine.ts`: the check for intake removed → behaviour 3; the category check widened to `other` → behaviour 2.
+- `applyClarification`: an answer given to the worker in `shadow` → behaviour 6; `listResolverAnswers` in `src/store/engine.ts` listing a `shadow` answer before the reply → behaviour 6 (the report) and the search of `status`/`list`.
+- `src/engine/report.ts`: a line under `assumptions` for an answer with `assumed` false → behaviour 1.
+
 Slice 7b (the sampled audit); the implementer showed the two of `handleObserve` red (a look recorded for `impact_measurement`; the `=== 'missed_defect'` condition of the hold dropped):
 
 - `isMarkedForAudit` in `src/engine/audit.ts`: `>` turned into `>=` → `test/unit/audit.test.ts`.
@@ -564,6 +572,11 @@ Slice 6 (holdout checks), each must turn a named test red:
 - `workerCriterion`: the output of a failed hidden check kept → the worker's-copy tests of `test/unit/holdout.test.ts` and the return-reason test of the drill.
 
 ### Follow-ups
+
+- `clarify` in `shadow` asks one after the other, as every gate in `shadow` does: the question becomes a person's pending decision only when the resolver's call has ended, so the person waits up to that call's time limit before they can reply (`askQuestion`, `questionToPerson` in `src/engine/engine.ts`; a reply during the call is refused with `decision_not_pending`, drilled). Asking both at once would need a pending decision that a call still under way can no longer touch; left for when `shadow` is measured on real work.
+- Tests that work on the database of their own stopped service (`onDatabase` in `test/integration/drill-resolver.test.ts`, `drill-arbiter.test.ts`, `drill-clarify.test.ts`): allowed only to leave a state a crash could have left and no command reaches (a grant revoked beside an answer not yet applied; a stored answer that names another block), only while the service is stopped, only with columns and values the product itself writes. Every other set-up goes through the product's commands.
+- `test/integration/drill-clarify.test.ts`: five of the tests added after the first verification fail a broken build by a time-out of their wait, not by a value (the token-share cap, the two guards after an answer, the two cases of the gate read again). They do fail; the message of a failure names the wait, not the fault.
+- The resolver's answer in `auto` is recorded as a `clarification` event with the resolver as actor, so it counts under the report's `interventions.clarifications` while `personActs` leaves it out. Slice 10 words the report's output so the two are not confused.
 
 - `src/service/handlers.ts` (`handleObserve`): each `missed_defect` on an order the evaluator accepted writes its own hold, so two observations on one order show two holds in `vigivela policy`. Harmless (one acceptance of a policy lifts them all); left as written, each names its observation.
 - `src/store/audits.ts` (`countUnjudgedOrders`): the count is taken from the orders on each closure, so it includes orders that closed before a share was set, and a change of share takes effect on the running count. Exact for a share that does not change; a readable rule for a share that does, not a promise of `floor(N × s)` across the change.

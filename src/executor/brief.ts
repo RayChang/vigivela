@@ -209,8 +209,13 @@ function describeCheck(criterion: Criterion): string {
 
 export function shared(request: ExecutorRequest): string[] {
   const parts = [section('The request, as the person wrote it', request.originalRequest)];
-  if (request.answers.length > 0) {
-    parts.push(section('Answers the person gave', request.answers.map((a) => `Question: ${a.question}\nAnswer: ${a.answer}`).join('\n\n')));
+  const people = request.answers.filter((a) => a.answeredBy === undefined);
+  const resolver = request.answers.filter((a) => a.answeredBy !== undefined);
+  if (people.length > 0) {
+    parts.push(section('Answers the person gave', people.map((a) => `Question: ${a.question}\nAnswer: ${a.answer}`).join('\n\n')));
+  }
+  if (resolver.length > 0) {
+    parts.push(section('Answers a resolver gave from the project (no person answered these)', resolver.map((a) => `Question: ${a.question}\nAnswer: ${a.answer}`).join('\n\n')));
   }
   return parts;
 }

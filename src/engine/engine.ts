@@ -28,6 +28,7 @@ import type {
   GateMode,
   LeftOutChange,
   OrderState,
+  Question,
   RefusedWrite,
   Review,
   UsageEntry,
@@ -43,6 +44,7 @@ import { newId } from '../core/ids.ts';
 import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
   parseExecutorResponse,
+  type AnsweredQuestion,
   type ContextDocument,
   type ExecutorAdapter,
   type ExecutorChild,
@@ -83,14 +85,20 @@ import { transaction, type Database } from '../store/database.ts';
 import {
   finishAttempt,
   getAttempt,
+  answerQuestionAsResolver,
+  recordShadowAnswer,
+  getQuestion,
+  questionReturnStep,
   getRevision,
   insertAttempt,
   insertQuestion,
+  resolverAnswerers,
   listAttempts,
   listEvents,
   listOpenProcessAttempts,
   listOrderAttempts,
   listQuestions,
+  answerQuestion,
   approveRevision,
   supersedeRevision,
   markAttemptApplied,
@@ -104,6 +112,7 @@ import {
   type AttemptRefusals,
   type AttemptRow,
   type ImportRecord,
+  type OrderEvent,
 } from '../store/engine.ts';
 import { getBlock, listBlocks, listPendingResumes, setBlockResume, type BlockRow } from '../store/blocks.ts';
 import { finishRoleCall, getRoleCall, insertRoleCall, listRoleCalls, markRoleCallApplied, type RoleCallRow } from '../store/roles.ts';
@@ -2891,13 +2900,27 @@ export class Engine {
     return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };
   }
 
+  // The latest event that asked the resolver, whatever it was asked about.
+  private latestAsk(orderId: string): OrderEvent | undefined {
+    return listEvents(this.db, orderId)
+      .filter((e) => e.kind === 'resolution_requested' || e.kind === 'clarification_requested')
+      .at(-1);
+  }
+
+  // The question the resolver was asked, from the event that asked: null where
+  // the latest request was about a block of the work loop.
+  private clarificationAsked(orderId: string): { questionId: string; blockId: string } | null {
+    const event = this.latestAsk(orderId);
+    const p = event?.payload as { questionId?: unknown; blockId?: unknown } | null | undefined;
+    if (!event || event.kind !== 'clarification_requested' || !p || typeof p.questionId !== 'string' || typeof p.blockId !== 'string') return null;
+    return { questionId: p.questionId, blockId: p.blockId };
+  }
+
   // What the work loop's stop looked like when the resolver was asked, from the event that asked.
   private resolutionAsked(orderId: string): ResolutionAsked | null {
-    const event = listEvents(this.db, orderId)
-      .filter((e) => e.kind === 'resolution_requested')
-      .at(-1);
+    const event = this.latestAsk(orderId);
     const p = event?.payload as Partial<ResolutionAsked> | null | undefined;
-    if (!event || !p || typeof p.blockId !== 'string' || (p.blockKind !== 'no_progress' && p.blockKind !== 'rounds')) return null;
+    if (!event || event.kind !== 'resolution_requested' || !p || typeof p.blockId !== 'string' || (p.blockKind !== 'no_progress' && p.blockKind !== 'rounds')) return null;
     return {
       reason: event.reason ?? '',
       blockId: p.blockId,
@@ -2958,14 +2981,21 @@ export class Engine {
     if (row.revision !== start.revision || row.state !== 'running' || row.step !== 'resolve') return;
     const revision = getRevision(this.db, row.orderId, row.revision);
     const grant = activeAuthorization(this.db, row.orderId, row.revision);
-    const asked = this.resolutionAsked(row.orderId);
-    const block = asked ? getBlock(this.db, asked.blockId) : undefined;
-    if (!executor.resolve || !revision || !grant || !asked || !block) {
+    // What it is asked about: a question the worker asked, or a block the work loop stopped at.
+    const clarifying = this.clarificationAsked(row.orderId);
+    const question = clarifying ? getQuestion(this.db, clarifying.questionId) : undefined;
+    const asked = clarifying ? null : this.resolutionAsked(row.orderId);
+    const block = clarifying ? getBlock(this.db, clarifying.blockId) : asked ? getBlock(this.db, asked.blockId) : undefined;
+    const category = block?.facts.category ?? null;
+    const known = clarifying ? question !== undefined && (category === 'fact_about_project' || category === 'choice_within_agreement') : asked !== null;
+    if (!executor.resolve || !revision || !grant || !known || !block) {
+      const person = clarifying ? 'A person answers.' : 'A person decides.';
       const why = !executor.resolve
-        ? `The executor chosen for the project (${executor.name}) does not play the resolver. A person decides.`
-        : 'The resolver could not be asked: what it was to be asked about is not on record. A person decides.';
+        ? `The executor chosen for the project (${executor.name}) does not play the resolver. ${person}`
+        : `The resolver could not be asked: what it was to be asked about is not on record. ${person}`;
       transaction(this.db, () => {
-        if (asked) this.toPerson(row, asked, why, this.now());
+        if (clarifying && question && block) this.questionToPerson(row, question, block, why, this.now());
+        else if (asked) this.toPerson(row, asked, why, this.now());
         else blockOrder(this.db, row, { kind: 'blocked', reason: why, step: 'execute', commands: ['retry', 'fail', 'cancel'] }, this.now());
       });
       return;
@@ -2979,7 +3009,7 @@ export class Engine {
     const base = this.baseRequest(row, project.root, documents);
     const resolverKept = this.kept(row.projectId, project.root);
     const limits = remainingLimits(this.db, row.orderId, grant);
-    const gate = this.gate(row.projectId, 'unblock');
+    const gate = this.gate(row.projectId, clarifying ? 'clarify' : 'unblock');
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
     const shareLeft = gate && grant.limits.maxTokens !== null ? Math.max(0, Math.floor(grant.limits.maxTokens * gate.rules.limits.resolutionShare) - used) : null;
     const remainingTokens = limits.tokensLeft === null ? null : shareLeft === null ? limits.tokensLeft : Math.min(limits.tokensLeft, shareLeft);
@@ -2997,7 +3027,7 @@ export class Engine {
         originalRequest: row.originalRequest,
         workOrder: { ...revision.workOrder, authorization: grant },
         block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
-        question: null,
+        question: question && (category === 'fact_about_project' || category === 'choice_within_agreement') ? { question: question.text, evidence: question.evidence, category } : null,
         reviews: listReviews(this.db, row.orderId).map((r) => workerReview(r, getRevision(this.db, row.orderId, r.revision)?.workOrder.criteria ?? [])),
         answers: base.answers,
         context: base.context,
@@ -3012,7 +3042,7 @@ export class Engine {
         list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
       }),
       invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
-      parse: (raw) => parseResolveResponse(raw, false),
+      parse: (raw) => parseResolveResponse(raw, clarifying !== null),
     });
     this.applyResolution(call, row.stateVersion);
   }
@@ -3113,6 +3143,12 @@ export class Engine {
       const row = loadOrder(this.db, call.orderId);
       const response = call.response as ResolveResponse | null;
       if (!response || row.state !== 'running' || row.step !== 'resolve' || row.revision !== call.revision || (seen !== null && row.stateVersion !== seen)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const clarifying = this.clarificationAsked(row.orderId);
+      if (clarifying) {
+        if (call.subject === clarifying.blockId) this.applyClarification(call, row, clarifying, response, now);
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
@@ -3246,6 +3282,115 @@ export class Engine {
       }
       markRoleCallApplied(this.db, call.callId, now);
     });
+  }
+
+  // Act on what the resolver answered to a question, once. Call inside
+  // transaction(), with the order running at step `resolve`.
+  private applyClarification(call: RoleCallRow, row: OrderRow, clarifying: { questionId: string; blockId: string }, response: ResolveResponse, now: string): void {
+    const question = getQuestion(this.db, clarifying.questionId);
+    const block = getBlock(this.db, clarifying.blockId);
+    if (!question || !block) {
+      blockOrder(this.db, row, { kind: 'blocked', reason: 'The resolver answered, but what it was asked about is not on record. A person answers.', step: 'execute', commands: ['retry', 'fail', 'cancel'] }, now);
+      return;
+    }
+    const gate = this.gate(row.projectId, 'clarify');
+    // The gate is read again: the owner may have accepted another policy, or the wall may be gone.
+    if (!gate) {
+      this.questionToPerson(row, question, block, this.clarifyIsPersons(), now);
+      return;
+    }
+    const decider = roleActor('resolve', call.executor, call.model);
+    const conclude = (verdict: 'allow' | 'escalate', reason: string, stateVersion: number | null): void =>
+      insertSystemDecision(this.db, {
+        decisionId: newId('sdc'),
+        projectId: row.projectId,
+        orderId: row.orderId,
+        revision: row.revision,
+        gate: 'clarify',
+        mode: gate.mode,
+        decider,
+        verdict,
+        reason,
+        policyDigest: gate.rules.digest,
+        ruleId: null,
+        stateVersion,
+        decidedAt: now,
+        callId: call.callId,
+        inputDigest: call.inputDigest,
+      });
+    // Why a person answers where the resolver gave no answer, as the block's last step.
+    const noAnswer = (): string => {
+      switch (response.kind) {
+        case 'answer':
+          return `The resolver answered the question: ${response.answer.slice(0, 300)}`;
+        case 'impossible':
+          return `The resolver could not answer it: ${response.reason} A person answers.`;
+        case 'approach':
+          return 'The resolver could not answer it: it gave an approach, which is not an answer. A person answers.';
+        case 'change':
+          return `The resolver proposed a change to the agreement: ${response.reason}`;
+        case 'unavailable':
+          return `The resolver could not be asked (${response.reason}: ${response.detail}). A person answers.`;
+        case 'error':
+          return `The resolver gave no usable answer (${response.message}). A person answers.`;
+      }
+    };
+    if (gate.mode === 'shadow') {
+      // Beside the person: the question waits as it does at `person`, and nothing the resolver said is shown or given to the worker.
+      const waiting = this.questionToPerson(row, question, block, 'A person answers.', now);
+      if (response.kind === 'answer') recordShadowAnswer(this.db, question.questionId, response.answer, decider, response.assumed, response.evidence);
+      conclude(response.kind === 'answer' ? 'allow' : 'escalate', noAnswer(), waiting.stateVersion);
+      return;
+    }
+    if (response.kind === 'answer') {
+      const sentence = response.assumed ? 'The resolver took a default the project does not settle; it is reported as an assumption.' : 'The resolver answered from the project.';
+      answerQuestionAsResolver(this.db, question.questionId, response.answer, decider, response.assumed, response.evidence, now);
+      conclude('allow', noAnswer(), null);
+      endBlocks(this.db, row.orderId, (b) => b.blockId === block.blockId, { ending: 'recovered', by: decider, what: sentence }, now);
+      const grant = activeAuthorization(this.db, row.orderId, row.revision);
+      const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
+      if (!grant) {
+        blockOrder(this.db, row, { kind: 'not_authorized', actor: decider, reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+      } else if (limits?.exhausted) {
+        blockOrder(
+          this.db,
+          row,
+          { kind: 'limit_reached', actor: decider, reason: `The question was answered. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, []) },
+          now,
+        );
+      } else {
+        // As a person's reply answers it.
+        transition(
+          this.db,
+          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], to: 'queued', kind: 'clarification', actor: decider, payload: { questionId: question.questionId, callId: call.callId }, step: 'execute' },
+          now,
+        );
+      }
+      return;
+    }
+    if (response.kind === 'change') {
+      const { proposed, changed, resolved } = this.readProposal(row, this.contextFor(row.projectId).versions, response.proposal);
+      if (changed.length === 0) {
+        const sentence = 'The resolver proposed a change that alters nothing of the agreement. A person answers.';
+        const waiting = this.questionToPerson(row, question, block, sentence, now);
+        conclude('escalate', sentence, waiting.stateVersion);
+        return;
+      }
+      addBlockStep(this.db, block, 2, `The resolver proposed a change to the agreement (${changed.join(', ')}): ${response.reason}`, now);
+      // The question is closed with the note that a change was proposed instead of an answer.
+      answerQuestion(this.db, question.questionId, 'No answer was given: the resolver proposed a change to the agreement instead.', decider, now);
+      const candidate = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
+      this.proposeChange(row, { attemptId: candidate?.attemptId ?? call.callId, label: 'the resolver', actor: decider }, proposed, changed, response.reason, now, resolved.problems, resolved.notes);
+      // Admitted by rule, the work goes on and nobody is left to end the block.
+      if (loadOrder(this.db, row.orderId).state === 'queued') {
+        endBlocks(this.db, row.orderId, (b) => b.blockId === block.blockId, { ending: 'recovered', by: decider, what: 'The change was admitted; the work goes on.' }, now);
+      }
+      return;
+    }
+    // Every other answer: the question waits for a person, who answers it as at `person`.
+    const sentence = noAnswer();
+    const waiting = this.questionToPerson(row, question, block, sentence, now);
+    conclude('escalate', sentence, waiting.stateVersion);
   }
 
   // --- The arbiter at the change gate ---------------------------------------------
@@ -3949,11 +4094,21 @@ export class Engine {
       projectRoot: root,
       workspace: root,
       originalRequest: row.originalRequest,
-      answers: listQuestions(this.db, row.orderId, row.revision)
-        .filter((q) => q.answer !== null)
-        .map((q) => ({ questionId: q.questionId, question: q.text, answer: q.answer ?? '' })),
+      answers: this.answeredQuestions(row),
       context: documents,
     };
+  }
+
+  // The questions answered for the revision, as a worker is told of them; those
+  // the resolver answered are marked as its.
+  private answeredQuestions(row: OrderRow): AnsweredQuestion[] {
+    const byResolver = resolverAnswerers(this.db, row.orderId, row.revision);
+    return listQuestions(this.db, row.orderId, row.revision)
+      .filter((q) => q.answer !== null)
+      .map((q) => {
+        const resolver = byResolver.get(q.questionId);
+        return { questionId: q.questionId, question: q.text, answer: q.answer ?? '', ...(resolver ? { answeredBy: resolver } : {}) };
+      });
   }
 
   // Run one executor call and record its validated response and usage. A call
@@ -4023,7 +4178,57 @@ export class Engine {
       returnStep,
       askedAt: now,
     });
-    transition(
+    // The category only routes the question. A question about the project, or
+    // a choice inside the agreement, may be answered by a resolver; every other
+    // category, an unknown one and none are a person's.
+    // A response stored before categories existed has neither field.
+    const category = response.category ?? null;
+    const given = response.categoryGiven ?? null;
+    const lookup = category === 'fact_about_project' || category === 'choice_within_agreement';
+    const detail = `The executor asked: ${response.question}${category ? ` (category ${category})` : given !== null ? ` (it gave the category "${given}", which is not a known one)` : ' (it gave no category)'}`;
+    const plan = lookup ? this.clarifyPlan(row, returnStep) : { person: "A question of this kind is a person's to answer." };
+    if ('ask' in plan) {
+      // Rung 2: a resolver is asked before a person is. The claim is released; no worker holds the order.
+      const block = openBlock(
+        this.db,
+        row,
+        {
+          kind: 'needs_decision',
+          attempt: attempt.number,
+          step: returnStep,
+          facts: facts(detail, { category, questionId }),
+          rung: 2,
+          what:
+            plan.ask.mode === 'auto'
+              ? `A resolver is asked to answer it (run ${plan.ask.run} of ${plan.ask.of}).`
+              : `A resolver is asked beside the person (the clarify gate is in shadow, run ${plan.ask.run} of ${plan.ask.of}). What it concludes is recorded and shown once a person decided.`,
+        },
+        now,
+      );
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: [row.state],
+          to: 'running',
+          kind: 'clarification_requested',
+          actor: attempt.executor,
+          reason: response.question,
+          payload: { questionId, blockId: block.blockId, run: plan.ask.run },
+          step: 'resolve',
+        },
+        now,
+      );
+      return;
+    }
+    this.waitForAnswer(row, { questionId, text: response.question, expectedDecision: response.expectedDecision }, attempt.executor, returnStep, now);
+    openBlock(this.db, row, { kind: 'needs_decision', attempt: attempt.number, step: returnStep, facts: facts(detail, { category, questionId }), rung: 4, what: plan.person }, now);
+  }
+
+  // The order waits for a person to answer the question. Call inside transaction().
+  private waitForAnswer(row: OrderRow, question: { questionId: string; text: string; expectedDecision: string }, actor: string, step: 'intake' | 'execute', now: string): OrderRow {
+    return transition(
       this.db,
       {
         orderId: row.orderId,
@@ -4031,43 +4236,46 @@ export class Engine {
         from: [row.state],
         to: 'waiting_for_person',
         kind: 'question_asked',
-        actor: attempt.executor,
-        payload: { questionId },
+        actor,
+        payload: { questionId: question.questionId },
         pendingDecision: {
           kind: 'answer_question',
-          questionId,
-          question: response.question,
-          expectedDecision: response.expectedDecision,
+          questionId: question.questionId,
+          question: question.text,
+          expectedDecision: question.expectedDecision,
           commands: ['reply', 'cancel'],
         },
-        waiting: { cause: 'question_pending', detail: response.question },
-        step: returnStep,
+        waiting: { cause: 'question_pending', detail: question.text },
+        step,
       },
       now,
     );
-    // The category only routes the question. A question about the project, or
-    // a choice inside the agreement, could be looked up by a resolver, which is
-    // not built; every other category, an unknown one and none are a person's.
-    // A response stored before categories existed has neither field.
-    const category = response.category ?? null;
-    const given = response.categoryGiven ?? null;
-    const lookup = category === 'fact_about_project' || category === 'choice_within_agreement';
-    openBlock(
-      this.db,
-      row,
-      {
-        kind: 'needs_decision',
-        attempt: attempt.number,
-        step: returnStep,
-        facts: facts(
-          `The executor asked: ${response.question}${category ? ` (category ${category})` : given !== null ? ` (it gave the category "${given}", which is not a known one)` : ' (it gave no category)'}`,
-          { category, questionId },
-        ),
-        rung: 4,
-        what: lookup ? 'A resolver that could look this up in the project is not built: a person answers.' : 'A question of this kind is a person\'s to answer.',
-      },
-      now,
-    );
+  }
+
+  private clarifyIsPersons(): string {
+    return this.wallInForce() ? "The clarify gate is a person's under the accepted policy. A person answers." : "The clarify gate is a person's here: no wall is in force. A person answers.";
+  }
+
+  // Whether a resolver is asked about a question of a category it may answer,
+  // or why a person is (the sentence is the one rung 4 step of the block).
+  private clarifyPlan(row: OrderRow, returnStep: 'intake' | 'execute'): { ask: { mode: 'shadow' | 'auto'; run: number; of: number } } | { person: string } {
+    // J23: no agreement is in force at intake, so there is nothing for an answer to stay inside of.
+    if (returnStep !== 'execute') return { person: 'The question was asked at intake, before an agreement is in force: the resolver is not asked. A person answers.' };
+    const gate = this.gate(row.projectId, 'clarify');
+    if (!gate) return { person: this.clarifyIsPersons() };
+    const executor = this.executorFor(row.projectId);
+    if (!executor?.resolve) return { person: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the resolver. A person answers.` };
+    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => c.outcome !== 'interrupted').length;
+    const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
+    const caps = resolverCaps(gate.rules.limits, asked, used, activeAuthorization(this.db, row.orderId, row.revision)?.limits.maxTokens ?? null, 'A person answers.');
+    return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };
+  }
+
+  // The question waits for a person after the resolver was asked about it, with
+  // `sentence` as the one step of the last rung. Call inside transaction().
+  private questionToPerson(row: OrderRow, question: Question, block: BlockRow, sentence: string, now: string): OrderRow {
+    openBlock(this.db, row, { kind: 'needs_decision', attempt: block.attempt, step: block.step, facts: block.facts, rung: 4, what: sentence }, now);
+    return this.waitForAnswer(row, question, SERVICE_ACTOR, questionReturnStep(this.db, question.questionId), now);
   }
 
   // The executor answered a call. If the order had waited for it to be usable

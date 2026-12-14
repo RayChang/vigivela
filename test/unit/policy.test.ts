@@ -624,10 +624,12 @@ test('the unblock gate is the system\'s only where the resolver may be asked, an
     () => parsePolicyValue({ schemaVersion: 1, gates: { unblock: 'auto' }, limits: { resolutionRuns: 2 } }),
     (error) => error instanceof PolicyFileError && error.message.includes('gates.unblock is "auto", so "ceilings" must give'),
   );
-  // The gates whose roles are not built stay a person's.
-  for (const gate of ['clarify', 'accept']) {
-    assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { [gate]: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes(gate === 'accept' ? 'gates.accept is "auto", so acceptance.evaluatorMayJudge must be true' : `gates.${gate} must be "person"`));
-  }
+  // `accept` needs the evaluator's leave.
+  assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { accept: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes('gates.accept is "auto", so acceptance.evaluatorMayJudge must be true'));
+  // `clarify` is as `unblock`: shadow or auto only with a run for the resolver.
+  assert.equal(parsePolicyValue({ schemaVersion: 1, gates: { clarify: 'shadow' }, limits: { resolutionRuns: 1 } }).gates.clarify, 'shadow');
+  assert.equal(parsePolicyValue({ schemaVersion: 1, gates: { clarify: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }).gates.clarify, 'auto');
+  assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { clarify: 'auto' }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes('gates.clarify is "auto", so limits.resolutionRuns must be at least 1'));
 });
 
 test('rules stored by an earlier version are read with the new fields at their defaults, and the basic policy is unchanged', () => {
@@ -766,7 +768,7 @@ test('acceptance: both flags are off by default, take true or false, accept no o
   for (const sample of [0, 0.57, 0.07, 0.0001, 0.3333, 0.2, 1]) assert.equal(acceptance({ auditSample: sample }).auditSample, sample);
 });
 
-test('gates.accept is shadow or auto only with acceptance.evaluatorMayJudge; clarify stays a person\'s; an auto gate needs ceilings', () => {
+test('gates.accept is shadow or auto only with acceptance.evaluatorMayJudge; an auto gate needs ceilings', () => {
   const judge = { evaluatorMayJudge: true };
   assert.equal(parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'shadow' } }).gates.accept, 'shadow');
   assert.equal(parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'auto' }, ceilings: CEILINGS }).gates.accept, 'auto');
@@ -784,12 +786,6 @@ test('gates.accept is shadow or auto only with acceptance.evaluatorMayJudge; cla
     () => parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'auto' } }),
     (error: unknown) => error instanceof PolicyFileError && error.message.includes('gates.accept is "auto", so "ceilings" must give'),
   );
-  for (const mode of ['shadow', 'auto']) {
-    assert.throws(
-      () => parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { clarify: mode }, ceilings: CEILINGS }),
-      (error: unknown) => error instanceof PolicyFileError && error.message.includes('gates.clarify must be "person"'),
-    );
-  }
 });
 
 test('rules stored by an earlier version have no acceptance and are read with the defaults', () => {

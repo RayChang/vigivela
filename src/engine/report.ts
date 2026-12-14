@@ -21,7 +21,7 @@ import {
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from '../store/database.ts';
 import { blockRecord, listBlocks } from '../store/blocks.ts';
-import { getRevision, listAttempts, listEvents, listOrderAttempts, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
+import { getRevision, listAttempts, listEvents, listOrderAttempts, listResolverAnswers, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
 import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listIntents, listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
@@ -153,13 +153,15 @@ export function autonomyDecisions(events: readonly OrderEvent[], concluded: read
 function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, finalReview: Review | null, events: readonly OrderEvent[]): AutonomyReport {
   const attempts = listOrderAttempts(db, row.orderId, 'execute');
   const { decisions, referred } = autonomyDecisions(events, listSystemDecisions(db, row.orderId));
+  const resolverAnswers = listResolverAnswers(db, row.orderId);
   return {
     blocks: listBlocks(db, row.orderId).map(blockRecord),
     decisions,
     referred,
     leftOut: attempts.filter((a) => (a.import?.leftOut.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, changes: a.import?.leftOut ?? [] })),
     refused: attempts.filter((a) => (a.refusals?.writes.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, writes: a.refusals?.writes ?? [] })),
-    assumptions: [],
+    assumptions: resolverAnswers.filter((a) => a.mode === 'auto' && a.assumed).map((a) => `Asked: ${a.question} Assumed: ${a.answer}`),
+    resolverAnswers,
     verification: (workOrder?.criteria ?? []).map((criterion) => {
       const reviewed = finalReview?.criteria.find((c) => c.criterionId === criterion.id);
       const result = reviewed?.result ?? null;

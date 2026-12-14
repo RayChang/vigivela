@@ -54,6 +54,8 @@ export interface AnsweredQuestion {
   questionId: string;
   question: string;
   answer: string;
+  // Present only where the resolver answered, not a person: its role actor.
+  answeredBy?: string;
 }
 
 // A registered check as an executor is told of it: its name, what passing

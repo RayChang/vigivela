@@ -83,3 +83,31 @@ test('a report stored before decisions carried a verdict reads every decision as
   assert.deepEqual(getReport(db, 'ord_1')?.autonomy?.decisions.map((d) => [d.gate, d.verdict]), [['start', 'allow'], ['accept', 'deny']]);
   db.close();
 });
+
+test('a report stored without autonomy.assumptions or autonomy.resolverAnswers reads empty lists; both are kept as stored', () => {
+  const db = new Database(':memory:');
+  db.run('CREATE TABLE reports (order_id TEXT PRIMARY KEY, revision INTEGER, outcome TEXT, report TEXT, created_at TEXT)');
+  const empty = { calls: 0, measuredCalls: 0, knownTokens: 0 };
+  const base = { usage: { totalTokens: 0, knownTokens: 0, calls: 0, unmeasuredCalls: 0, byPhase: { intake: empty, execution: empty, review: empty, retry: empty }, sources: [] }, firstDelivery: null, finalReview: null, earlierRevisions: [] };
+  const autonomy = { blocks: [], decisions: [], leftOut: [], refused: [], verification: [] };
+  const line = 'Asked: Which file? Assumed: a.csv';
+  const auto = { questionId: 'qst_1', question: 'Which file?', answer: 'a.csv', assumed: true, evidence: ['docs/a.txt'], answeredBy: 'resolver:scripted:default', mode: 'auto', personAnswer: null };
+  const shadow = { questionId: 'qst_2', question: 'Which sheet?', answer: 'sheet one', assumed: false, evidence: [], answeredBy: 'resolver:scripted:default', mode: 'shadow', personAnswer: 'the second' };
+  const stored: [string, unknown][] = [
+    ['ord_1', { ...base, orderId: 'ord_1', autonomy }],
+    ['ord_2', { ...base, orderId: 'ord_2', autonomy: { ...autonomy, assumptions: [], resolverAnswers: [] } }],
+    ['ord_3', { ...base, orderId: 'ord_3', autonomy: { ...autonomy, assumptions: [line], resolverAnswers: [auto, shadow] } }],
+    ['ord_4', { ...base, orderId: 'ord_4', autonomy: { ...autonomy, assumptions: ['an earlier line'] } }],
+  ];
+  for (const [id, report] of stored) db.query("INSERT INTO reports VALUES (?, 1, 'succeeded', ?, 't')").run(id, JSON.stringify(report));
+  for (const id of ['ord_1', 'ord_2']) {
+    assert.deepEqual(getReport(db, id)?.autonomy?.assumptions, [], id);
+    assert.deepEqual(getReport(db, id)?.autonomy?.resolverAnswers, [], id);
+  }
+  assert.deepEqual(getReport(db, 'ord_3')?.autonomy?.assumptions, [line]);
+  assert.deepEqual(getReport(db, 'ord_3')?.autonomy?.resolverAnswers, [auto, shadow]);
+  // A report stored with lines and without the new list keeps its lines as they are.
+  assert.deepEqual(getReport(db, 'ord_4')?.autonomy?.assumptions, ['an earlier line']);
+  assert.deepEqual(getReport(db, 'ord_4')?.autonomy?.resolverAnswers, []);
+  db.close();
+});

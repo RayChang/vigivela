@@ -389,7 +389,15 @@ export function getReport(db: Database, orderId: string): DeliveryReport | undef
   return {
     ...stored,
     // A decision stored before the verdict was recorded was an allow.
-    autonomy: stored.autonomy ? { ...stored.autonomy, decisions: stored.autonomy.decisions.map((d) => ({ ...d, verdict: d.verdict ?? 'allow' })) } : null,
+    autonomy: stored.autonomy
+      ? {
+          ...stored.autonomy,
+          decisions: stored.autonomy.decisions.map((d) => ({ ...d, verdict: d.verdict ?? 'allow' })),
+          // A report stored before the clarify gate has neither list.
+          assumptions: stored.autonomy.assumptions ?? [],
+          resolverAnswers: stored.autonomy.resolverAnswers ?? [],
+        }
+      : null,
     // A report stored before the judging roles existed lacks their usage phases.
     usage: { ...stored.usage, byPhase: withEveryPhase(stored.usage.byPhase) },
     firstDelivery: stored.firstDelivery ? withCandidate(stored.firstDelivery) : null,

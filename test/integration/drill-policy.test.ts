@@ -157,7 +157,7 @@ test('an order an admission rule covers starts without approval on a standing au
     );
     assert.deepEqual((await report(d, outside)).report?.autonomy?.decisions, []);
   }
-  assert.deepEqual(Object.keys((await report(d, orderId)).report?.autonomy ?? {}).sort(), ['assumptions', 'blocks', 'decisions', 'leftOut', 'referred', 'refused', 'verification']);
+  assert.deepEqual(Object.keys((await report(d, orderId)).report?.autonomy ?? {}).sort(), ['assumptions', 'blocks', 'decisions', 'leftOut', 'referred', 'refused', 'resolverAnswers', 'verification']);
 });
 
 test('a policy is refused when a gate is in auto without ceilings, or when it names what this version does not act on; nothing is in force until a valid one is accepted by its digest', async () => {
@@ -171,7 +171,7 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
     [{ gates: { resume: 'auto' }, ceilings: { orderTokens: 1, dailyTokens: 1 } }, /ceilings\.ordersPerDay must be a whole number of at least 1/],
     [{ acceptance: { tiers: {} } }, /acceptance has unknown field "tiers"/],
     [{ gates: { accept: 'auto' } }, /gates\.accept is "auto", so acceptance\.evaluatorMayJudge must be true/],
-    [{ gates: { clarify: 'shadow' } }, /gates\.clarify must be "person"/],
+    [{ gates: { clarify: 'shadow' } }, /gates\.clarify is "shadow", so limits\.resolutionRuns must be at least 1/],
     [{ gates: { unblock: 'auto' } }, /gates\.unblock is "auto", so limits\.resolutionRuns must be at least 1/],
     [{ gates: { start: 'always' } }, /gates\.start must be one of person, shadow, auto/],
     [{ gates: { restart: 'auto' } }, /gates has the unknown gate "restart"/],
