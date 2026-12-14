@@ -112,6 +112,18 @@ The fifth slice was built on 2026-12-13: where a key is kept. The third slice re
 
 The Mac half of stage 1b was built on 2026-12-14 (`tasks/2026-12-14-mac-wall-engine/todo.md`): the wall drills pass on a Mac with the sandbox runtime as the engine. The user then made it the default on both systems the same day (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`). Bubblewrap by itself stays, where the owner names it. What is said above of the default wall is what held when each slice was built. Left open by it: on a Mac a coding agent whose login is in the keychain is not started behind the wall.
 
+## Setting up a machine
+
+Agreed with the user on 2026-12-14 (`tasks/2026-12-14-machine-setup/design.md`). The specification's [Setting up a machine](vigivela-implementation-spec.md#setting-up-a-machine) says what is built.
+
+**Entry.** The sandbox runtime as the default wall is merged. The parts that need a table start after the judging roles are merged, since both add migrations and change the wall.
+
+**Deliverables.** `vigivela doctor`; the machine's key file and the prompt without echo; the machine settings; `vigivela setup` and the question in `init`; the try-out.
+
+**Gate.** On a machine with a working wall and a signed-in executor, `setup` and then `init` in a new project ask two questions and one confirmation besides the review of the sources, and the next order is worked with no further configuration. The nine acceptance criteria of the design pass as drills with stand-ins, on Linux and on a Mac. One run with a real executor is the user's to allow.
+
+Left out: an installer and released programs, starting the service with the machine, further executors, and the login on a Mac, which setup reports early and does not solve.
+
 ## Handoff after each phase
 
 Record the starting version, commands run, results, artifacts, and any failed or pending checks. Run the implementation repository's build, typecheck and test scripts. Advance when the phase gate passes. A failure report should identify the smallest failing drill and the last verified state so another Claude Code session can resume. Begin the first implementation session with the phase 1 `init` test.

@@ -13,7 +13,7 @@ Vigivela is a CLI tool for managing work within a project. A user can submit a r
 
 ## 2. Project initialization
 
-The user runs `vigivela init` in a project directory. Vigivela registers the project in its database and identifies the skills and knowledge sources available to it.
+After setting up the machine once with `vigivela setup` (sandbox, AI and who pays), the user runs `vigivela init` in a project directory. Vigivela registers the project in its database and identifies the skills and knowledge sources available to it.
 
 A **skill** describes how work can be done. The **project knowledge base** supplies context and project-specific rules. The **work order** records what this particular request must deliver. Vigivela uses all three when appropriate, including during intake so the user can avoid repeating information the project already supplies.
 

@@ -7,10 +7,16 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] What happens today, tried in a throwaway project
 - [x] What mature command line tools do, from their own pages
 - [x] The design with acceptance criteria and slices (`design.md`)
-- [ ] The user agrees to the flow (`design.md`, Open items)
-- [ ] The specification and the PRD say it
-- [ ] Dispatch table for the slices
+- [x] The user agrees to the flow (2026-12-14)
+- [x] The specification, the plan, the PRD and the product definition say it
+- [x] Dispatch table (`dispatch.md`)
+- [ ] The user approves the dispatch table
+- [ ] Batch 1: `doctor`, the machine's key file
+- [ ] Machine settings and the try-out (after the judging roles are merged)
+- [ ] `setup` and the question in `init`
+- [ ] The nine acceptance criteria of `design.md`, on Linux
+- [ ] The same on a Mac
 
 ## Results
 
-Design written. No code changed, no check of the repository run.
+Design agreed and written into `docs/`. No code changed, no check of the repository run.

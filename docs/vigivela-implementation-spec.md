@@ -43,6 +43,31 @@ All commands support `--json`. Successful submissions include `projectId`, `orde
 
 Revoking an authorization (`order.revoke`) and recording a later observation on a closed order (`order.observe`) are service requests with no CLI command in M1. They use the same state-version, request-ID and authorization checks as the commands above.
 
+### Setting up a machine
+
+*Agreed with the user on 2026-12-14 and not built yet. Until a part is built, the rest of this specification describes what the program does. The reasons and the sources are in `tasks/2026-12-14-machine-setup/design.md`.*
+
+What is true of a machine is settled once; a project then needs one confirmation.
+
+| CLI command | Observable result |
+|---|---|
+| `vigivela setup` | Set up the machine, or change what was set: the sandbox, the executor proposed to new projects with the payer the owner agrees to, and a try-out. It ends with "ready", "set, not tried" or "not ready", and changes no project. |
+| `vigivela doctor` | Show what stands in the way of an order, each finding with one thing to do: the service, the wall, each executor and, in a project, the project's choice, its key reference, its checks and its policy. It changes nothing. Exit 0 when orders can run. |
+
+**Steps of `setup`.** It runs the checks of `doctor` in the service, whose environment is the one that counts, and asks two questions.
+
+1. *The sandbox.* For a missing tool it shows the command that installs it, waits, and has the service look again. For a tool the wall does not show, it offers the system's own or a machine setting that shows that one directory. The owner may go on without a wall in force, and setup is then "not ready". It never offers to turn the wall off.
+2. *Which executor.* It lists what the service finds with who pays and whether it works behind the wall on this machine. The owner always answers, also when one is found. A subscription signs in with its provider's own program: setup shows the command and looks again, and never signs in, holds or passes on that login. For a key, the owner names where it is kept, or types it at a prompt without echo and the CLI writes it to the machine's key file. A key found in the environment is named and not used for being there.
+3. *Try it.* With the owner's yes, one short message to that executor, behind the wall, in an empty directory, on the payer just agreed to. The default is saved after an answer. When the try-out is declined it is saved as not tried. When it fails, the former default stays in force.
+
+Setup runs nothing as another user, changes no file of another program, and accepts no checks and no policy in any project. Each confirmed step is saved by itself, so that a setup that was broken off goes on. Outside a terminal it needs its flags; without them it changes nothing, names them and exits non-zero.
+
+**What `init` adds.** In a project without a choice of its own, `init` proposes the machine's default with its payer, and a confirmation records it as the project's choice. The project keeps that choice when the machine's default changes later, so that nobody's payer changes unseen. `--accept-discovered` alone chooses no executor; `--use-default-executor` with `--billing` does. `init` ends by naming `vigivela checks` and `vigivela policy` while nothing is accepted there.
+
+**Machine settings.** They are kept in the service's database, every change with who made it and when, the latest in force. Changing them needs the control token. They hold the default executor (model, payer, credential reference, limits) and the directories the wall shows besides the system's. A flag comes before an environment variable, then the project, the machine and what is built in.
+
+**The machine's key file.** `machine:<NAME>` names a line of a key file in a directory of its own in the service's state directory, which no walled process is shown. It follows the rules of the project's key file (see [Where a key is kept](#where-a-key-is-kept)). A key typed into setup is in no argument, socket request, log or record.
+
 ## Versioned records
 
 Use UTF-8 JSON at client and adapter boundaries. Public records carry `schemaVersion: 1`. IDs are opaque strings, revisions and state versions are integers starting at one, timestamps are UTC ISO 8601, and token counts are nonnegative integers or `null` for unknown. Keep database migration versions separate from public schema versions. Refuse an unsupported version with a clear error before altering any data. Preserve existing IDs, authorizations, evidence and reports when introducing a migration.
