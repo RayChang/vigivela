@@ -119,7 +119,7 @@ Checks of the fix, on Linux, 2026-12-14:
 On a Mac, 2026-12-14, `a8be72b`, Claude Code 2.1.346, reported by the user:
 
 - **Step 3 works.** `scripts/live-claude-code.ts --wall srt` with the directory of the login → exit 0, eight checks of eight: the first order the real agent worked behind the Mac wall, on a subscription, with its login as a file. The file it wrote outside the deliverables was left out.
-- **Step 4.** The login file was the same before and after the order, in size and time. (Its time had moved from 17:39 to 17:50 before this run, most likely by the third sign-in of step 1; the user was asked.)
+- **Step 4.** The login file was the same before and after the order, in size and time. Its time had moved from 17:39:57 to 17:50:16 before this run, at the same size. The sign-ins of step 1 were over by 17:43, so none of them did it. `.claude.json` in the same directory was written at 17:50 too, so a Claude Code most likely ran with this directory outside the wall, about when the user opened Claude Code to see that the keychain was well. Not confirmed. It matters for step 5: it would mean that a Claude Code outside the wall rewrites the file, and that it stayed a file although the keychain was open.
 - `bun run test` → exit 0: 430 pass, 15 skip, 0 fail, 445 tests, about 311 s; checkpointer conformance: the same results as MemorySaver.
 
 Open: step 5, the next day. Its extra call with the keychain closed may bring up the dialog of step 1, so it is not made before that is prevented. The specification does not name the variable for temporary files yet; that waits for the end of the trial and the user's agreement to the change of `docs/`.
