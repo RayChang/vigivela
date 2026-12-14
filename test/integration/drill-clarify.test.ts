@@ -554,6 +554,30 @@ test('shadow: a question the resolver closed by proposing a change lists nothing
   assert.deepEqual((await report(d, orderId)).report?.autonomy?.resolverAnswers, []);
 });
 
+test('shadow: an order the person ends with cancel while the question is pending lists no resolver answer, and shows the conclusion with the person\'s choice', async () => {
+  const r = await recording([asking('totals', 'fact_about_project', [answers('data/never-shown-marker.csv', true)])]);
+  const d = await setup(r.executorScript, SHADOW);
+  const orderId = await approved(d, 'Add up the totals');
+  const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
+  assert.equal(concluded(d, orderId).length, 1, 'the resolver\'s answer was recorded');
+  const offered = waiting.pendingDecision?.kind === 'answer_question' ? waiting.pendingDecision.commands.map(String) : [];
+  assert.ok(offered.includes('cancel'), `the question offers cancel: ${offered.join(', ')}`);
+  for (const text of [JSON.stringify(waiting), (await runCli(d.sb, d.project, ['status', orderId])).stdout]) assert.ok(!text.includes('never-shown-marker'), 'before the cancel, status shows nothing of the answer');
+  await decideOk(d, 'cancel', orderId, waiting.stateVersion, 'Not needed.');
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'cancelled');
+  const rep = (await report(d, orderId)).report;
+  assert.deepEqual(rep?.autonomy?.resolverAnswers, [], 'no reply, so nothing to put beside the answer');
+  assert.deepEqual(rep?.autonomy?.assumptions, []);
+  assert.deepEqual(
+    rep?.autonomy?.referred?.map((x) => [x.gate, x.mode, x.verdict, x.person?.command, x.agreed]),
+    [['clarify', 'shadow', 'allow', 'cancel', null]],
+  );
+  const plainRun = await runCli(d.sb, d.project, ['report', orderId]);
+  assert.equal(plainRun.code, 0, plainRun.stdout + plainRun.stderr);
+  assert.ok(!plainRun.stdout.includes('would have answered'), plainRun.stdout);
+  assert.ok(plainRun.stdout.includes('shadow clarify: the rules said the service may decide') && plainRun.stdout.includes('a person chose cancel'), plainRun.stdout);
+});
+
 test('an answer longer than 300 characters is kept whole in the report while the conclusion holds its first 300', async () => {
   const long = `data/totals.csv ${'x'.repeat(400)}`;
   for (const [mode, policy] of [['auto', CLARIFY], ['shadow', SHADOW]] as [string, Policy][]) {

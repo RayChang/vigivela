@@ -75,6 +75,11 @@ test('the evaluator judges a human check that holds a procedure and no mark; the
 
 // --- What each verdict becomes ----------------------------------------------------------
 
+test('a pass that cites only a run whose result says it hit its time limit waits for a person, whatever outcome was recorded', () => {
+  const odd: CallRun = { runId: 'run_odd', outcome: 'completed', result: ran('run_odd', { exitCode: null, timedOut: true }) };
+  assert.deepEqual(judgeVerdict(verdict('H', 'pass', ['run_odd']), [odd]), { criterionId: 'H', kind: 'pending', why: NO_RUN_CITED, note: 'H noted' });
+});
+
 test('a pass counts only when it cites a run of this call that ended by itself; every other pass, and cannot_judge, waits for a person; a fail fails', () => {
   const runs: CallRun[] = [
     done('run_ok'),

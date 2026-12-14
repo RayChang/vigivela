@@ -25,9 +25,9 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 10c: no role call where its gate is a person's at the moment of the call (J29; found by the verification of the documents)
 - [x] Slice 10b: spec and plan text
 - [ ] `bun run build`, `bun run typecheck`, `bun run test`
-- [ ] Mutation checks of the new rules
-- [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
-- [ ] KB capture (decision page, lessons, log), KB lint
+- [x] Mutation checks of the new rules
+- [x] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
+- [x] KB capture (decision page, lessons, log), KB lint
 - [ ] Results section
 
 ## Acceptance criteria
@@ -47,7 +47,7 @@ Each is a drill in `bun run test` with the scripted executor, behind the wall, u
 11. What the roles use is recorded in the phases `negotiation`, `evaluation`, `arbitration`, `resolution`, and counts against the order's budget and the ceilings.
 12. A hidden path cannot be read or listed by an executor whose writes the service mediates; after a failure of a hidden check the worker's next request holds the check's name and what passing shows, and no output of it.
 13. With `acceptance.auditSample` 0.2 the fifth order that closed without a person judging is marked for a look. A missed defect recorded on an order the evaluator accepted holds `accept` at `person`.
-14. At `clarify` in `auto` the resolver answers a question of the category `fact_about_project` (or `choice_within_agreement`); the answer is listed as an assumption in the report. Every other category reaches a person as before.
+14. At `clarify` in `auto` the resolver answers a question of the category `fact_about_project` (or `choice_within_agreement`) that the worker asks during work; the report lists the answer (`autonomy.resolverAnswers`), and as an assumption where the resolver took a default the project does not settle. Every other category, and every question at intake, reaches a person as before. (Worded again on 2026-12-15 to what slice 8 decided: J23, and the report keeps `assumptions` for answers marked `assumed`.)
 15. A database of version 10 with orders, usage and system decisions in it opens under this version with every row as it was (unit test of the migration).
 16. With no accepted policy, and with a policy of stage 3, every earlier drill passes unchanged: `bun run test` as a whole.
 17. `bun run build`, `bun run typecheck` and `bun run test` pass.
@@ -603,6 +603,15 @@ Not specified yet. Claude Code is a program the service starts behind the wall; 
 ### Mutations to check
 
 For the mutation worker at the end of the stage. Each line is a change to `src/` that a named test must catch; every mutation is restored. The list grows with the slices.
+
+**Run on 2026-12-15** by a `dispatch-implementer`, one mutation at a time, the built program rebuilt before each drill, the file restored after each (`git status --short` empty; typecheck and build pass; 332 unit tests pass afterwards). 50 mutations: 45 red, each in the test the list names (the five of the plan's gate and both of slice 10c among them); 1 not applicable (the denial with no grant, not reachable); 4 not caught as listed:
+
+- The evaluator comparison of `acceptStanding`: red in `test/unit/ladder.test.ts`, green in the drill. Nothing showed that the service passes the right evaluator in.
+- `counts` in `src/engine/judging.ts` without `!run.result.timedOut`: no test red. The service records a run that ended at its time limit with the outcome `timed_out`, so the other half of the condition catches every run it can record; the fixtures did the same.
+- `listResolverAnswers` listing a `shadow` answer before the person's reply: no test red. The list is read only by the report, which is written when an order closes, so the rule shows only on an order that closes with its question unanswered.
+- A section added to the arbiter's first message that reads a field the request does not have: no test red, and nothing leaks (the request holds no text of an executor; the two mutations of `arbiterRequest` are red). Not a gap.
+
+A test was added for each of the first three, each shown red against its mutation (a unit test for the run that timed out; a drill of an order ended in `shadow` with its question unanswered; a drill of a clean run that stops counting when the evaluator is another, where the stand-ins allow it).
 
 - `settleArbitration`, first condition: without `verdict?.verdict !== 'allow'`, the drill "an allow the arbiter gave is not applied when the rules, as accepted since, no longer allow the change" fails; without `!gate.rules.change.arbiter`, "a deny the arbiter gave is not applied when the owner has since turned the arbiter off" fails. These two tests were added after the slice's verification and were read by nobody but their author: the mutation is their check.
 - `settleArbitration`, the denial with no grant ("The grant was revoked."): not reachable (a `revoke` during the call blocks the order first, and `applyArbitration` then only marks the call applied; drilled). Kept as a guard.
