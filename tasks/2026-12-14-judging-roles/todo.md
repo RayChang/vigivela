@@ -22,7 +22,8 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [ ] Slice 9b: Claude Code plays roles: put to the user on 2026-12-15 with the recommendation to leave it to the task of other providers (see Open items); not built unless they say so
 - [x] Bring the branch up to `develop` (re-plan of 2026-12-15, see "Slice notes → The branch and `develop`"): rebase, resolve, build, typecheck, the whole suite, independent verification
 - [x] Slice 10a: plain output of `policy`, `report` and criterion lines; the report's count of a person's clarifications; the tests the inventory found missing
-- [ ] Slice 10b: spec and plan text
+- [x] Slice 10c: no role call where its gate is a person's at the moment of the call (J29; found by the verification of the documents)
+- [x] Slice 10b: spec and plan text
 - [ ] `bun run build`, `bun run typecheck`, `bun run test`
 - [ ] Mutation checks of the new rules
 - [ ] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
@@ -562,6 +563,13 @@ Written from an inventory of everything public the branch added (a `dispatch-sco
 - A role call with a key kept for the machine (the store `machine`, which `develop` added): the model API executor's role call reads it through the same reader as a work call. One test with the real reader and a key file of the test's own state directory.
 - Shapes. Each record of this stage with its own `schemaVersion` (`CanaryCase`, `CanaryRun`, `GateHold`, `CanariesView`, `Audit`, `AuditsView`) and each field this stage added to an older record (`autonomy.resolverAnswers` and its entries, `PolicyView.holds`, the policy's `acceptance`, `change.arbiter`, the four new limits, a criterion's `procedure`, `needsPerson` and `hidden`, a registered check's `hidden`, the verdict `deny`, the evidence tool `evaluator`, the four usage phases) has a test that fixes the exact set of keys (and the `schemaVersion`) of the record as a command returns it (the policy view has the key `holds` only while a hold is in force: both cases are fixed). Where the inventory shows one, nothing is added; where a test checks only some keys, it is completed. The implementer reports the `path:line` for each.
 
+**J29. A role is not called where its gate is a person's at the moment of the call.** The invariant "No role is called where no wall is in force, or without an accepted policy" held where a request is planned and not where a call is made. A resolver call that a restart cut short was made again although the wall was gone, or the owner had meanwhile accepted a policy that leaves the gate to a person; the answer was then thrown away when it was applied, so no decision was wrong, but tokens were spent and a role ran with no wall. By the code the evaluator's review of a draft had the same gap. The drills of slices 2 and 8 even relied on it: they reached "the gate is read again when the answer is applied" through a call made under the changed rules. Found on 2026-12-15 by the verifier of the documents, which compared the sentence of the spec with the code. Fixed in slice 10c, red first:
+
+1. `runResolution`: before the call the gate is read (`clarify` for a question, `unblock` for a block). Where it is a person's (no rules in force, the policy leaves it at `person`, no wall): no call is made and no row of `role_calls` is added; a question goes to a person with the sentence of `clarifyIsPersons()`, a block with the sentence of `unblockIsPersons()`; no conclusion is recorded. A call the restart cut short stays on record as `interrupted`, of unknown size.
+2. `runNegotiation`: before the call, where no wall is in force, no rules are in force or `limits.negotiationRounds` is below 1: no call; the `start` gate goes on without an agreement, as it already does where the executor does not play the evaluator, so a person approves the draft and reads why. The sentences: "No wall is in force, so the evaluator was not asked to review the draft." and "The rules in force ask for no review of the draft, so the evaluator was not asked." (Before, both cases wrongly said the executor does not play the evaluator, or were not checked.)
+3. The judge and the arbiter already read their gate in the same step as their call. The implementer shows the lines; a drill for the arbiter (its call waits, the service is restarted with no wall, no second call is made and a person decides) is added if none shows it.
+4. The guards after an answer stay: a policy can be accepted while a call runs, and an answer that a crash left unapplied is applied under the rules of the restart. Their drills now reach them the way that is left: the answer of a call recorded and not yet applied on the test's own stopped service (the pattern of the tests that work on the database of their own stopped service), then a start under the changed rules. The three drills that reached the guard through a second call become the drills of behaviour 1: after the restart there is one call on record, `interrupted`.
+
 **Where a plain line is tested.** A line of plain output is asserted whole in the unit test of the formatter (`test/unit/format.test.ts`), with every variant the specification names (each case of a line, the cut of a long answer, the mark for unmeasured calls, no line at all), because the formatter is a function of the record alone. Each line is asserted once more through the built `vigivela` in a drill, which shows that the command prints it from a record the service really made; a drill does not repeat the variants. (The first verification of 10a asked for every variant through a drill: the lead's brief to the verifier had said so by mistake.)
 
 **J28. The refusal of a deliverable under a hidden path keeps the code `checks_changed`.** At drafting such a draft goes back to the worker as a problem of the proposal and never reaches a person. At approval it can only be found where the accepted checks are no longer the ones the draft was written with (a check gained a hidden path meanwhile), which is what `checks_changed` says; its message names the hidden path and what to do. A code of its own would be a second name for the same situation.
@@ -604,6 +612,20 @@ Slice 7a (canaries), each must turn a named test of `test/integration/drill-cana
 - `acceptStanding` in `src/engine/ladder.ts`: a run counted though it started before the acceptance; a run of another check set or evaluator counted; a hold ignored → `test/unit/ladder.test.ts` and behaviours 2, 4 and 5 of the drill.
 - `evaluatorStanding` in `src/engine/canaries.ts`: `missed` only when the candidate is `accepted` → behaviour 10; `undecided` treated as `not_asked` → behaviour 12.
 - `replayVariant`: `call` other than 1, or a tree named apart from an attempt's → behaviour 9.
+
+The plan's gate (the five guarantees the stage stands on; each must turn a named unit test and a named drill red):
+
+- `judgeVerdict` in `src/engine/judging.ts` (J9): a `pass` counted when it cites no run; a cited run counted though it ended at its time limit → `test/unit/judging.test.ts` and `test/integration/drill-judge.test.ts` (acceptance criterion 3).
+- `arbiterRequest` in `src/engine/arbiter.ts`: the reason given for the change, or the wording of a criterion, added to the request → the marker test of `test/unit/roles.test.ts` (criterion 1).
+- `resolverCaps` in `src/engine/ladder.ts`: the cap `resolutionRuns` not applied; the share of tokens not applied → `test/unit/ladder.test.ts` and `test/integration/drill-resolver.test.ts` (criterion 6).
+- `acceptStanding` in `src/engine/ladder.ts` (listed under slice 7a): `auto` without a clean run → criterion 4.
+- The work copy without the hidden paths (`src/engine/workcopy.ts`): the hidden paths copied → `test/integration/drill-holdout.test.ts` (criterion 5).
+- Negotiation: the worker's mark `needsPerson` dropped when the evaluator writes a procedure for the same criterion → `test/unit/negotiation.test.ts` and `test/integration/drill-negotiate.test.ts` (criterion 8).
+
+Slice 10c (J29; the implementer shows the guards after an answer red; still to mutate at the end of the stage):
+
+- `runResolution` in `src/engine/engine.ts`: the reading of the gate before the call removed → the drills "a call cut short is not made again" of `drill-clarify.test.ts` and `drill-resolver.test.ts`.
+- `runNegotiation`: the reading of the wall before the call removed → the drill of `drill-negotiate.test.ts`.
 
 Slice 10a (still to mutate at the end of the stage):
 
@@ -688,7 +710,28 @@ Slice 6 (holdout checks), each must turn a named test red:
 
 ### What changed in `docs/`
 
-(Filled in slice 10. Each change is listed here; merging the branch is the user's agreement to them.)
+Each change is listed here; merging the branch is the user's agreement to them. Every added sentence was checked against the code by two verifiers (slice 10b).
+
+`docs/vigivela-implementation-spec.md`:
+
+- "Runtime and ownership", the control token: replaying the canaries, removing a canary case and recording a look at a marked order need it; the canaries view and the audits view need none.
+- "Project setup and CLI", the table of commands: two new rows (`vigivela canaries`, `canaries run`, `canaries remove <case>`; `vigivela audits`, `audits done <order>`).
+- "Versioned records": the rows of `WorkOrder` (a check's `hidden`, a criterion's `procedure` and `needsPerson`) and `DeliveryReport` (the evaluator as reviewer, the verdict of a decision, `assumptions`, `resolverAnswers`, verification by `evaluator`, the four usage phases of the roles); new rows `CanaryCase`, `CanaryRun`, `GateHold`, `CanariesView`, `Audit`, `AuditsView`, `PolicyView`.
+- "Acceptance and observation": `hidden` among the fields of the checks file; `checks_changed` is also the refusal, at approval, of a draft whose deliverables reach a hidden path (J28).
+- "One order through the engine", the draft row: a question at intake always goes to a person (the sentence on the `clarify` gate at intake described what was never built).
+- "Autonomous delivery": `**The autonomous change.**` (the budget is raised by the rule for a used-up budget) and `**Questions.**` (which categories go to the resolver, and when).
+- "What stage 3 built": `**The policy file.**` (six parts; `clarify`, `accept` and `unblock` take `shadow` and `auto` under their conditions; the part `acceptance`; `change.arbiter`; the four new limits with their defaults; a policy accepted before a field existed reads it with its default), the sentence on the budget, and the closing list of what is left.
+- New section "What stage 5 built": the roles at the executor boundary, the resolver, the contract before work, the evaluator's judgment at `accept`, the arbiter at `change`, a used-up budget, hidden paths of a check, canaries, the sampled audit, what a person reads, and what is left for later stages.
+
+Sentences removed from the spec because they are no longer true: "Until a resolver is built (stage 5) every question waits for a person."; "five optional parts"; "`clarify`, `accept` and `unblock` take `person` only until the roles that decide them are built (stage 5): a policy that sets one of them otherwise is refused, so that no later version starts deciding under a policy accepted when the word did nothing."; "`limits` holds the caps of stage 2."; "The budget is unchanged: raising it by rule is not built."; "raising a budget by rule (`unblock`, stage 5)" among what is left; "the budget is unchanged or raised once inside the ceiling"; the sentence of the draft row that began "Where the accepted policy sets the `clarify` gate to `auto`, a question about the project, or a choice inside the agreement, is settled by research".
+
+`docs/vigivela-implementation-plan.md`:
+
+- The row of stage 5 in the table of stages: a used-up budget raised by rule added to what it builds.
+- The paragraph on stage 3: the general checks were not built in stage 5 either; raising a budget by rule was.
+- New paragraph "Stage 5 was built on 2026-12-15 (`tasks/2026-12-14-judging-roles/todo.md`)."
+
+Not changed: the plan's sentence "The roles of stage 5 go live in `shadow` first." It is the plan's intent for how an owner turns the roles on, not a thing the service enforces: the roles are off until a policy turns them on, and a policy may set `auto` at once where its conditions hold (a wall, and for `accept` a clean canary run).
 
 ## Open items
 
