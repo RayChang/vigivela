@@ -81,6 +81,25 @@ What it gives: the same way on Linux and on a Mac, no keychain, no login that ru
 
 The other ways, and why not: a login file in a configuration directory of its own rests on the keychain refusing a write, holds a login that has to be renewed, and puts that login inside the wall; opening the keychain shows the agent every item of it.
 
+### The trial of a login file on a Mac
+
+The user agreed on 2026-12-14 to a trial on their Mac with their own account. What Claude Code's documentation says (read 2026-12-14, code.claude.com/docs/en/authentication and /troubleshoot-install):
+
+- "When the Keychain rejects the write, such as when it's locked in an SSH session, Claude Code stores your login in `~/.claude/.credentials.json`"; with `CLAUDE_CONFIG_DIR` set, "under that directory instead, including the file the macOS fallback writes". A sandboxed shell is named as one of the cases.
+- "Once the Keychain is writable again, Claude Code moves the credentials back the next time it writes a credential." So a renewal made with the keychain open ends the file, and has to be made with the keychain closed.
+- "Using Claude Code doesn't extend the login": it ends on a date that `claude auth status` gives, and the owner signs in again.
+
+The steps, each by the user or by a session on the Mac that never opens the login file:
+
+1. The owner signs in with Claude Code's own command in a directory for Vigivela, with the keychain's two services closed to that one process: `CLAUDE_CONFIG_DIR=<dir> sandbox-exec -p '(version 1)(allow default)(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))' claude auth login`.
+2. The file is there (mode 0600), and `claude auth status` with that directory, outside the wall, says it is logged in.
+3. `scripts/live-claude-code.ts --wall srt` with that directory: one order by the real agent behind the Mac wall. This is also the first run of the real agent behind that wall.
+4. The file is still there, unchanged, after the probes outside the wall.
+5. The next day, when the access token has run out: step 3 again as it is. If it fails, one short call with the keychain closed and the directory writable, to see whether the file is renewed, and step 3 once more.
+6. `claude auth logout` with the same directory and the keychain closed; the directory is removed.
+
+Open until step 5 is seen: who renews the file. Behind the wall the agent cannot (it reaches the model's host only, and the file is read-only). If step 5 needs the extra call, the service would have to start the provider's own program for it, outside the order's wall and with the keychain closed, which is a design question of its own.
+
 ## Open items
 
 1. **The agent's login behind the wall.** The user agreed to the door with a token from `claude setup-token` on 2026-12-14. Nothing of it was built: the terms above were read afterwards, and a door that holds a subscription's token and puts it into requests is what they forbid a developer. The agreement rested on a proposal that left this out, so the question goes back to the user. Recommended instead, for every provider:
