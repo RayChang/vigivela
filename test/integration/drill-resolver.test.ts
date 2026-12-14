@@ -725,28 +725,73 @@ test('in auto, an approach whose own usage uses up the order\'s tokens reaches t
 
 // --- The gate is read again when the answer is applied ---------------------------------------
 
-test('the gate is read again when the answer is applied: a policy accepted meanwhile that leaves it at person wins, and no conclusion is recorded', async () => {
-  const d = await setup(stuck([{ respond: 'wait' }, { respond: 'approach', approach: 'Write alpha.' }]), UNBLOCK);
-  const orderId = await approved(d, 'Get stuck');
-  await until(d, orderId, 'the resolver call', (s) => s.state === 'running' && roleCalls(d, orderId).length === 1);
-  // The owner accepts a policy that leaves `unblock` at `person`. The scripted resolver cannot answer a call
-  // that waits, so the service is restarted: the call that was cut short is made again and answers at once.
-  await acceptPolicy(d, { limits: { resolutionRuns: 2 } });
-  await d.service.kill();
-  d.service = await startService(d.sb);
-  const blocked = await until(d, orderId, 'the block', inState('blocked'));
-  assert.equal(blocked.waiting?.cause, 'no_progress');
-  assert.equal(briefOf(blocked).tried.at(-1)?.what, "The unblock gate is a person's under the accepted policy. A person decides.");
-  assert.deepEqual(
-    roleCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
-    [
-      [1, 'interrupted', true],
-      [2, 'approach', true],
-    ],
-  );
-  assert.deepEqual(concluded(d, orderId), []);
-  assert.equal(eventKinds(d, orderId).includes('resolved'), false);
-});
+const UNBLOCK_CASES = [
+  ['a policy accepted meanwhile leaves it at person', async (d: Drill): Promise<void> => {
+      await acceptPolicy(d, { limits: { resolutionRuns: 2 } });
+    }, () => undefined, "The unblock gate is a person's under the accepted policy. A person decides."],
+  [
+    'the wall is gone',
+    async (): Promise<void> => undefined,
+    (d: Drill): void => {
+      d.sb.env.VIGIVELA_WALL = 'off';
+    },
+    "The unblock gate is a person's here: no wall is in force. A person decides.",
+  ],
+] as [string, (d: Drill) => Promise<void>, (d: Drill) => void, string][];
+
+for (const [name, meanwhile, environment, sentence] of UNBLOCK_CASES) {
+  test(`a call cut short is not made again where the unblock gate is a person's now: ${name}, so the block is a person's and no conclusion is recorded`, async () => {
+    const r = await recording([{ match: 'stuck', intake: [{ respond: 'proposal', proposal: proposal({ criteria: A, budget: budget(6) }) }], execute: [result('one\n'), result('two\n'), result('alpha\n')], resolve: [{ respond: 'wait' }, { respond: 'approach', approach: 'MARK-APPROACH: write alpha.' }] }]);
+    const d = await setup(r.executorScript, UNBLOCK);
+    const orderId = await approved(d, 'Get stuck');
+    await until(d, orderId, 'the resolver call', (s) => s.state === 'running' && roleCalls(d, orderId).length === 1);
+    await meanwhile(d);
+    await d.service.kill();
+    environment(d);
+    d.service = await startService(d.sb);
+    const blocked = await until(d, orderId, 'the block', inState('blocked'));
+    assert.equal(blocked.waiting?.cause, 'no_progress');
+    assert.equal(briefOf(blocked).tried.at(-1)?.what, sentence);
+    assert.deepEqual(
+      roleCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
+      [[1, 'interrupted', true]],
+    );
+    assert.equal(r.requests().filter((x) => x.purpose === 'resolve').length, 1, 'the resolver was asked once, before the restart');
+    assert.deepEqual(concluded(d, orderId), []);
+    assert.equal(eventKinds(d, orderId).includes('resolved'), false);
+    assert.equal(JSON.stringify(blocked).includes('MARK-'), false);
+  });
+
+  // J29 behaviour 4: an answer a crash left on record, not applied, is applied under the rules of the restart.
+  test(`the gate is read again when an answer left unapplied by a crash is applied: ${name}, so the answer is not applied and nothing is concluded`, async () => {
+    const r = await recording([{ match: 'stuck', intake: [{ respond: 'proposal', proposal: proposal({ criteria: A, budget: budget(6) }) }], execute: [result('one\n'), result('two\n'), result('alpha\n')], resolve: [{ respond: 'wait' }] }]);
+    const d = await setup(r.executorScript, UNBLOCK);
+    const orderId = await approved(d, 'Get stuck');
+    await until(d, orderId, 'the resolver call', (s) => s.state === 'running' && roleCalls(d, orderId).length === 1);
+    await meanwhile(d);
+    await d.service.kill();
+    const answer = { kind: 'approach', approach: 'MARK-APPROACH: write alpha.', evidence: [], usage: [] };
+    onDatabase(d, (db) =>
+      db
+        .query("UPDATE role_calls SET outcome = 'approach', ended_at = '2026-12-15T00:00:00.000Z', response = ? WHERE order_id = ? AND applied_at IS NULL")
+        .run(JSON.stringify(answer), orderId),
+    );
+    environment(d);
+    d.service = await startService(d.sb);
+    const blocked = await until(d, orderId, 'the block', inState('blocked'));
+    assert.equal(blocked.waiting?.cause, 'no_progress');
+    assert.equal(briefOf(blocked).tried.at(-1)?.what, sentence);
+    assert.deepEqual(
+      roleCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
+      [[1, 'approach', true]],
+    );
+    assert.deepEqual(concluded(d, orderId), []);
+    assert.equal(eventKinds(d, orderId).includes('resolved'), false);
+    assert.equal(JSON.stringify(blocked).includes('MARK-'), false);
+    assert.equal(JSON.stringify(await report(d, orderId)).includes('MARK-'), false);
+    assert.equal(eventText(d, orderId).includes('MARK-'), false);
+  });
+}
 
 // --- What the resolver may read ---------------------------------------------------------------
 
