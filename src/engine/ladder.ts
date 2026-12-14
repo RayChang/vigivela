@@ -30,6 +30,15 @@ export function gateMode(rules: Rules | null, gate: Gate, wallInForce: boolean):
   return rules.gates[gate];
 }
 
+// The mode of the `accept` gate. The only place that reads `gates.accept`: the
+// evaluator judges at a review only where rules and a wall are in force and the
+// owner let it (`acceptance.evaluatorMayJudge`); anything else is a person's.
+// Slice 7 adds the canary conditions here.
+export function acceptMode(rules: Rules | null, wallInForce: boolean): GateMode {
+  if (!rules || !wallInForce || !rules.acceptance.evaluatorMayJudge) return 'person';
+  return rules.gates.accept;
+}
+
 const failures = (review: Review): string[] => review.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId).sort();
 
 // Whether a failed review stops the work loop. `reviews` are the reviews of the

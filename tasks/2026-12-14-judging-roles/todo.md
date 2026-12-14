@@ -12,7 +12,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 
 - [x] Slice 1: the roles at the boundary. Request and response types of `negotiate`, `judge`, `arbitrate`, `resolve`; validation of what a role returns; the scripted executor plays them; `role_calls`; the four usage phases; the contract test of the arbiter's request
 - [x] Slice 2: the resolver at `unblock`. Rung 2 for `no_progress` and `rounds`; `priorResolution`; `resolutionRuns`, `resolutionShare`; a proposed change goes to the `change` gate; `impossible` reaches a person with the options; the budget extension by rule; `shadow`
-- [ ] Slice 3: the evaluator judges at `accept`. The procedure, the runs it causes behind the wall, `pass` without a recorded run stored as `pending`; `acceptance.*`; `shadow`
+- [x] Slice 3: the evaluator judges at `accept`. The procedure, the runs it causes behind the wall, `pass` without a recorded run stored as `pending`; `acceptance.*`; `shadow`
 - [x] Slice 4: the contract before work. `negotiate` in `draft`: objections, rounds, the procedure frozen with the revision, the mark "needs a person"; admission names the agreement
 - [ ] Slice 5: the arbiter at `change`. A second lock on a change the rules allow: allow, deny, escalate; out of shape or unavailable reaches a person
 - [ ] Slice 6: holdout checks. `hidden` paths of a registered check: absent from the work copy and from what a model may read; a failure tells the worker the name and what passing shows
@@ -109,6 +109,8 @@ Each is a drill in `bun run test` with the scripted executor, behind the wall, u
 **J22. Slice 4 is built before slice 3.** A criterion can be judged only once a revision holds the evaluator's procedure for it (J10), and negotiation is what writes the procedure. Built the other way round, the drills of the judge would have no way to give a revision a procedure.
 
 **J23. The resolver answers questions asked during work only.** A question asked at intake reaches a person as before: no agreement is in force yet, so there is nothing for an answer to stay inside of, and the person is about to read the draft anyway.
+
+**J24. While a person has not decided, the policy view does not say what the service concluded.** The counts of `vigivela policy` for a gate in `shadow` count a conclusion a person has not decided yet as "not decided yet" whatever its verdict (`waiting`), and count "the rules gave to a person" (`escalated`) only once the person has decided. Reason: the split between the two told the person, while they were deciding, whether the service would have decided by itself; the spec says the person is not shown the conclusion. Found by the verifier of slice 3; it held for every gate since stage 4. The shape of the record is unchanged.
 
 ### Slice notes
 
@@ -249,6 +251,12 @@ Evidence of each: `CheckEvidence` with `tool: 'evaluator'` (a new value of that 
 Then the review is recorded and takes today's course: a failed criterion returns the work (the worker's next request holds the review, so it reads the evaluator's note); pending ones wait for a person (`judge_criteria` names only those); none of either closes the order. The conclusion at `accept` (mode `auto`, decider the role actor, call ID and input digest): `allow` when the order closed on it, reason "The evaluator judged every criterion left to a judgment: ID pass (N run(s)); …"; `deny` when a criterion it failed returned the work, reason "The evaluator failed ID: NOTE"; `escalate` when a person must judge, reason naming each pending criterion and why ("ID: the pass cites no run the service recorded", "ID: the evaluator cannot judge it", "ID: marked as needing a person", "ID: no procedure was agreed").
 
 A role failure (J19): every criterion asked stays `pending` for a person; conclusion `escalate` with "The evaluator could not be asked (REASON: DETAIL)." or "The evaluator gave no usable answer (MESSAGE)."; the waiting detail carries the same sentence in `auto`.
+
+**In the report.** A conclusion the system acted on is a decision it took: `autonomy.decisions` lists every conclusion of mode `auto` with verdict `allow` or `deny`, each with its `verdict` (a report stored before this slice reads `allow`); `autonomy.referred` keeps `escalate` and everything in `shadow`. The conclusion is recorded before the order closes, so the report of an order the evaluator accepted lists its `allow` at `accept`. A person's command is recorded before their decision is applied, for the same reason; a refused decision records nothing (one transaction).
+
+**The policy view (J24).** Before the person decides, `vigivela policy` shows a shadow conclusion at any gate only as one more "not decided yet"; after, an `allow` or `deny` is counted as decided (and as agreed or not) and an `escalate` as given to a person.
+
+**Refusal.** `gates.accept` at `shadow` or `auto` without `acceptance.evaluatorMayJudge` is refused with a sentence that starts `gates.accept is "MODE", so acceptance.evaluatorMayJudge must be true`.
 
 In `shadow`: the call is made the same way; the review is recorded as with the gate at `person` (every judgment criterion `pending`, no evidence of the evaluator), the order waits for a person as today, and the conclusion is recorded with mode `shadow` at the waiting order's state version, with the verdict and reason `auto` would have had. Nothing of it is shown before the person decided. A person's `approve` agrees with `allow`, `return` with `deny`; `escalate` is neither.
 
@@ -507,6 +515,9 @@ Not specified yet. Claude Code is a program the service starts behind the wall; 
 | "No rebuild of an existing table" (section 14) | Migration 11 rebuilds `usage_records` and `system_decisions` | J3 |
 | New table `resolutions` (section 14) | `role_calls`, for all four roles | J2 |
 | "A registered check can be marked `hidden`" (10.3) | `hidden` is the list of the check's hidden paths | J15 |
+| Stage 4: a person's command is recorded beside a conclusion after their decision is applied | Recorded before it, in the same transaction | A decision that closes the order writes the report, and the report must hold the person's command. A refused decision rolls it back (drilled) |
+| Stage 4: `autonomy.decisions` lists what the rules allowed | It lists every conclusion the service acted on, `allow` or `deny`, each with its `verdict` (a stored report reads `allow`) | The evaluator returning a candidate is a decision the service took, not one it referred |
+| Stage 4: the policy view counts an undecided `escalate` as given to a person | Counted as not decided yet until the person decides | J24 |
 
 ### Not built in this stage
 

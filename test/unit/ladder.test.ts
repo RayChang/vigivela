@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
-import { briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { acceptMode, briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
 import { parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -20,6 +20,21 @@ const ORDER = 'ord_test' as OrderId;
 const PROJECT = 'prj_test' as ProjectId;
 
 // --- Rules ----------------------------------------------------------------------
+
+test('the accept gate is in the mode of the policy only with rules, a wall and acceptance.evaluatorMayJudge; otherwise a person\'s', () => {
+  const rulesWith = (acceptance: Record<string, boolean>, mode: 'person' | 'shadow' | 'auto') => ({
+    ...parsePolicyValue({ schemaVersion: 1, acceptance, gates: { accept: mode }, ceilings: { orderTokens: 1, dailyTokens: 1, ordersPerDay: 1 } }),
+    digest: 'sha256:test',
+  });
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), true), 'auto');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'shadow'), true), 'shadow');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'person'), true), 'person');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), false), 'person', 'no wall: a person decides');
+  assert.equal(acceptMode(null, true), 'person', 'no rules: a person decides');
+  // Rules stored before the policy had `acceptance` and a mode set by hand: the evaluator is not let in.
+  const stored = { ...rulesWith({ evaluatorMayJudge: true }, 'auto'), acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false } };
+  assert.equal(acceptMode(stored, true), 'person');
+});
 
 test('a gate is the system\'s only with rules in force and a wall in force', () => {
   const rules = {

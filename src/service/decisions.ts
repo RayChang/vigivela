@@ -412,10 +412,11 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
       },
       now,
     );
-    const written = DECISIONS[method](ctx, row, params, actor, now);
     // Where the service had concluded on this gate too, the person's command is
-    // written beside its conclusion.
+    // written beside its conclusion. First, so that a decision that closes the
+    // order is in the report it writes; a refused decision takes it back.
     if (command !== 'revoke') recordPersonDecision(db, row.orderId, row.stateVersion, command, actor, now);
+    const written = DECISIONS[method](ctx, row, params, actor, now);
     markEventsInterface(db, row.orderId, before, via);
     const response: DecisionResult = {
       schemaVersion: SCHEMA_VERSION,

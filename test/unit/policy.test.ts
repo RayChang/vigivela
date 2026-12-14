@@ -10,11 +10,12 @@ import type { Authorization, Baseline, Criterion, PolicyRules, WorkOrder, WorkOr
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import { admissionVerdict, changeVerdict, extensionVerdict, negotiatedVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
-import { BASIC_POLICY, completeRules, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
+import { BASIC_POLICY, completeRules, DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertAuthorization, revokeAuthorization } from '../../src/store/execution.ts';
 import { insertOrder } from '../../src/store/orders.ts';
 import {
+  AGREES,
   countAllowed,
   insertPolicySet,
   insertSystemDecision,
@@ -38,6 +39,7 @@ test('a policy file with nothing but its version gives the system nothing: every
   const rules = parsePolicy('{ "schemaVersion": 1 }');
   assert.deepEqual(rules, {
     gates: { clarify: 'person', start: 'person', change: 'person', accept: 'person', unblock: 'person', resume: 'person' },
+    acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false },
     admission: [],
     change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 },
     ceilings: null,
@@ -74,7 +76,7 @@ test('a policy file is read field by field: paths are normalized, a cap left out
     [{ schemaVersion: 1, gates: { start: 'auto' } }, /gates\.start is "auto", so "ceilings" must give/],
     [{ schemaVersion: 1, gates: { change: 'auto' } }, /gates\.change is "auto", so "ceilings" must give/],
     [{ schemaVersion: 1, gates: { resume: 'auto' } }, /gates\.resume is "auto", so "ceilings" must give/],
-    [{ schemaVersion: 1, gates: { accept: 'shadow' } }, /gates\.accept must be "person"/],
+    [{ schemaVersion: 1, gates: { accept: 'shadow' } }, /gates\.accept is "shadow", so acceptance\.evaluatorMayJudge must be true/],
     [{ schemaVersion: 1, gates: { restart: 'person' } }, /gates has the unknown gate "restart"; the gates are clarify, start, change, accept, unblock, resume/],
     [{ schemaVersion: 1, gates: { start: 'always' } }, /gates\.start must be one of person, shadow, auto/],
     [{ schemaVersion: 1, admission: [{ id: 'a', writes: ['x'], maxTokens: 1, maxAttempts: 1 }, { id: 'a', writes: ['y'], maxTokens: 1, maxAttempts: 1 }] }, /the admission rule ID "a" is used twice/],
@@ -624,7 +626,7 @@ test('the unblock gate is the system\'s only where the resolver may be asked, an
   );
   // The gates whose roles are not built stay a person's.
   for (const gate of ['clarify', 'accept']) {
-    assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { [gate]: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes(`gates.${gate} must be "person"`));
+    assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { [gate]: 'auto' }, limits: { resolutionRuns: 2 }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes(gate === 'accept' ? 'gates.accept is "auto", so acceptance.evaluatorMayJudge must be true' : `gates.${gate} must be "person"`));
   }
 });
 
@@ -734,4 +736,105 @@ test('after negotiation an allow stands only with the evaluator\'s agreement; a 
   assert.deepEqual(negotiatedVerdict(allow, 3, none), { verdict: 'escalate', ruleId: null, reason: 'The evaluator did not agree to the contract: The evaluator still objects after 2 round(s): criteria: Name the file.' });
   assert.deepEqual(negotiatedVerdict(person, 3, agreed), person);
   assert.deepEqual(negotiatedVerdict(person, 3, none), person);
+});
+
+// --- The evaluator at the accept gate -------------------------------------------------------
+
+test('acceptance: both flags are off by default, take true or false, accept no other key, and the run flag needs the judge flag', () => {
+  const acceptance = (value: unknown) => parsePolicyValue({ schemaVersion: 1, acceptance: value }).acceptance;
+  assert.deepEqual(parsePolicyValue({ schemaVersion: 1 }).acceptance, { evaluatorMayJudge: false, evaluatorMayRun: false });
+  assert.deepEqual(DEFAULT_ACCEPTANCE, { evaluatorMayJudge: false, evaluatorMayRun: false });
+  assert.deepEqual(acceptance({}), { evaluatorMayJudge: false, evaluatorMayRun: false });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: true }), { evaluatorMayJudge: true, evaluatorMayRun: false });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: true, evaluatorMayRun: true }), { evaluatorMayJudge: true, evaluatorMayRun: true });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: false, evaluatorMayRun: false }), { evaluatorMayJudge: false, evaluatorMayRun: false });
+  for (const [value, message] of [
+    [[], /"acceptance" must be an object/],
+    ['yes', /"acceptance" must be an object/],
+    [{ evaluatorMayJudge: 'yes' }, /acceptance\.evaluatorMayJudge must be true or false/],
+    [{ evaluatorMayJudge: true, evaluatorMayRun: 1 }, /acceptance\.evaluatorMayRun must be true or false/],
+    [{ evaluatorMayRun: true }, /acceptance\.evaluatorMayRun needs acceptance\.evaluatorMayJudge/],
+    [{ evaluatorMayJudge: false, evaluatorMayRun: true }, /acceptance\.evaluatorMayRun needs acceptance\.evaluatorMayJudge/],
+    [{ evaluatorMayJudge: true, canary: true }, /acceptance has unknown field "canary"/],
+  ] as const) {
+    assert.throws(() => acceptance(value), (error: unknown) => error instanceof PolicyFileError && message.test(error.message), JSON.stringify(value));
+  }
+  assert.deepEqual(BASIC_POLICY.rules.acceptance, DEFAULT_ACCEPTANCE);
+});
+
+test('gates.accept is shadow or auto only with acceptance.evaluatorMayJudge; clarify stays a person\'s; an auto gate needs ceilings', () => {
+  const judge = { evaluatorMayJudge: true };
+  assert.equal(parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'shadow' } }).gates.accept, 'shadow');
+  assert.equal(parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'auto' }, ceilings: CEILINGS }).gates.accept, 'auto');
+  assert.equal(parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'person' } }).gates.accept, 'person');
+  for (const mode of ['shadow', 'auto']) {
+    for (const acceptance of [undefined, { evaluatorMayJudge: false }, { evaluatorMayRun: false }]) {
+      assert.throws(
+        () => parsePolicyValue({ schemaVersion: 1, acceptance, gates: { accept: mode }, ceilings: CEILINGS }),
+        (error: unknown) => error instanceof PolicyFileError && error.message.includes(`gates.accept is "${mode}", so acceptance.evaluatorMayJudge must be true`),
+        `${mode} ${JSON.stringify(acceptance)}`,
+      );
+    }
+  }
+  assert.throws(
+    () => parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { accept: 'auto' } }),
+    (error: unknown) => error instanceof PolicyFileError && error.message.includes('gates.accept is "auto", so "ceilings" must give'),
+  );
+  for (const mode of ['shadow', 'auto']) {
+    assert.throws(
+      () => parsePolicyValue({ schemaVersion: 1, acceptance: judge, gates: { clarify: mode }, ceilings: CEILINGS }),
+      (error: unknown) => error instanceof PolicyFileError && error.message.includes('gates.clarify must be "person"'),
+    );
+  }
+});
+
+test('rules stored by an earlier version have no acceptance and are read with the defaults', () => {
+  const stored = parsePolicyValue({ schemaVersion: 1 });
+  const { acceptance: _acceptance, ...earlier } = stored;
+  const old = earlier as unknown as PolicyRules;
+  transaction(db, () => insertPolicySet(db, 'set_old2', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old2', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
+  assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.acceptance, DEFAULT_ACCEPTANCE);
+  assert.deepEqual(completeRules(old).acceptance, DEFAULT_ACCEPTANCE);
+  assert.deepEqual(completeRules({ ...old, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false } }).acceptance, { evaluatorMayJudge: true, evaluatorMayRun: false });
+});
+
+test('a person\'s approve agrees with a shadow allow at accept and return with a shadow deny; an escalate is neither, and a deny is not agreed with by approve', () => {
+  const at = (id: string, orderId: string, verdict: 'allow' | 'deny' | 'escalate', version: number) =>
+    insertSystemDecision(db, conclusion(id, orderId, { gate: 'accept', verdict, stateVersion: version, ruleId: null, decider: 'evaluator:scripted:default' }));
+  at('sdc_a1', 'ord_a', 'allow', 1);
+  at('sdc_a2', 'ord_b', 'allow', 1);
+  at('sdc_d1', 'ord_c', 'deny', 1);
+  at('sdc_d2', 'ord_d', 'deny', 1);
+  at('sdc_e1', 'ord_c', 'escalate', 2);
+  assert.equal(listSystemDecisions(db, 'ord_c')[0]?.verdict, 'deny', 'a stored deny is read as a deny');
+  recordPersonDecision(db, 'ord_a', 1, 'approve', 'person:p', T(11));
+  recordPersonDecision(db, 'ord_b', 1, 'return', 'person:p', T(12));
+  recordPersonDecision(db, 'ord_c', 1, 'return', 'person:p', T(13));
+  recordPersonDecision(db, 'ord_d', 1, 'approve', 'person:p', T(14));
+  recordPersonDecision(db, 'ord_c', 2, 'approve', 'person:p', T(15));
+  const of = (orderId: string): unknown[] => listSystemDecisions(db, orderId).map((d) => [d.gate, d.verdict, d.personCommand, d.agreed]);
+  assert.deepEqual(of('ord_a'), [['accept', 'allow', 'approve', true]]);
+  assert.deepEqual(of('ord_b'), [['accept', 'allow', 'return', false]]);
+  assert.deepEqual(of('ord_c'), [
+    ['accept', 'deny', 'return', true],
+    ['accept', 'escalate', 'approve', null],
+  ]);
+  assert.deepEqual(of('ord_d'), [['accept', 'deny', 'approve', false]]);
+  assert.deepEqual(shadowCounts(db, PROJECT), [{ gate: 'accept', decided: 4, agreed: 2, escalated: 1, waiting: 0 }]);
+  assert.deepEqual(AGREES.accept, { allow: 'approve', deny: 'return' });
+});
+
+test('before a person decides, shadowCounts shows every conclusion only as waiting; an escalate is counted as escalated once decided', () => {
+  const at = (id: string, orderId: string, verdict: 'allow' | 'deny' | 'escalate', version: number) =>
+    insertSystemDecision(db, conclusion(id, orderId, { gate: 'accept', verdict, stateVersion: version, ruleId: null }));
+  at('sdc_w1', 'ord_a', 'escalate', 1);
+  assert.deepEqual(shadowCounts(db, PROJECT), [{ gate: 'accept', decided: 0, agreed: 0, escalated: 0, waiting: 1 }]);
+  at('sdc_w2', 'ord_b', 'allow', 1);
+  at('sdc_w3', 'ord_c', 'deny', 1);
+  assert.deepEqual(shadowCounts(db, PROJECT), [{ gate: 'accept', decided: 0, agreed: 0, escalated: 0, waiting: 3 }], 'an allow, a deny and an escalate look alike');
+  recordPersonDecision(db, 'ord_a', 1, 'approve', 'person:p', T(11));
+  assert.deepEqual(shadowCounts(db, PROJECT), [{ gate: 'accept', decided: 0, agreed: 0, escalated: 1, waiting: 2 }], 'a decided escalate leaves waiting and is escalated');
+  recordPersonDecision(db, 'ord_b', 1, 'approve', 'person:p', T(12));
+  recordPersonDecision(db, 'ord_c', 1, 'approve', 'person:p', T(13));
+  assert.deepEqual(shadowCounts(db, PROJECT), [{ gate: 'accept', decided: 2, agreed: 1, escalated: 1, waiting: 0 }]);
 });

@@ -1,0 +1,163 @@
+// The evaluator at the `accept` gate: which criteria it judges, what it is told,
+// and what each of its verdicts becomes. Pure functions over records, so that a
+// later slice can replay a judgment with no order: the request, the verdict
+// mapping and the conclusion are functions of the files to read, the agreement
+// and a recorder of runs.
+import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, WorkOrder } from '../core/contracts.ts';
+import type { ContextDocument } from '../executor/adapter.ts';
+import type { CriterionVerdict, JudgeCriterion, JudgeRequest } from '../executor/roles.ts';
+import type { CheckRunOutcome } from '../store/checks.ts';
+
+// The limits of the `run` tool.
+export const RUNS_PER_CALL = 20;
+export const DEFAULT_RUN_SECONDS = 120;
+export const MAX_RUN_SECONDS = 600;
+
+// What the `run` tool says when it refuses.
+export const RUN_NOT_ALLOWED = 'The accepted policy does not let the evaluator run commands (acceptance.evaluatorMayRun).';
+export const RUN_CAP = `The evaluator may run at most ${RUNS_PER_CALL} commands in one call.`;
+export const RUN_EMPTY = 'The command to run is empty: give a program and its arguments.';
+
+// The time limit of one run: the default where none (or no usable one) is
+// given, never above the maximum.
+export function runSeconds(asked: number | undefined): number {
+  if (asked === undefined || !Number.isFinite(asked) || asked <= 0) return DEFAULT_RUN_SECONDS;
+  return Math.min(Math.ceil(asked), MAX_RUN_SECONDS);
+}
+
+const isHuman = (c: Criterion): c is Criterion & { check: HumanCheck } => c.check.kind === 'human';
+
+// The criteria the evaluator judges (J10): a check of kind `human` that holds
+// the evaluator's procedure and is not marked as needing a person.
+export function evaluatorCriteria(workOrder: WorkOrder): JudgeCriterion[] {
+  return workOrder.criteria.flatMap((c) => (isHuman(c) && c.check.procedure !== undefined && c.check.needsPerson === undefined ? [{ criterionId: c.id, expected: c.expected, procedure: c.check.procedure }] : []));
+}
+
+// Why a judgment criterion is not the evaluator's: a person must judge it.
+export function leftToPerson(workOrder: WorkOrder): { criterionId: string; why: string }[] {
+  return workOrder.criteria.flatMap((c) => {
+    if (!isHuman(c)) return [];
+    if (c.check.needsPerson !== undefined) return [{ criterionId: c.id, why: 'marked as needing a person' }];
+    if (c.check.procedure === undefined) return [{ criterionId: c.id, why: 'no procedure was agreed' }];
+    return [];
+  });
+}
+
+export interface JudgeInput {
+  order: { projectId: string; orderId: string; revision: number; originalRequest: string };
+  call: number;
+  workOrder: WorkOrder;
+  criteria: JudgeCriterion[];
+  artifacts: ArtifactRef[];
+  // The results of the review's other criteria.
+  evidence: CriterionReview[];
+  mayRun: boolean;
+  context: ContextDocument[];
+}
+
+// What the evaluator is told. Nothing the worker said about its work is in it:
+// no summary and no answer text. The agreement is what a person approved.
+export function judgeRequest(input: JudgeInput): JudgeRequest {
+  return {
+    purpose: 'judge',
+    projectId: input.order.projectId,
+    orderId: input.order.orderId,
+    revision: input.order.revision,
+    call: input.call,
+    originalRequest: input.order.originalRequest,
+    workOrder: input.workOrder,
+    criteria: input.criteria.map((c) => ({ criterionId: c.criterionId, expected: c.expected, procedure: c.procedure })),
+    artifacts: input.artifacts.map((a) => ({ path: a.path, digest: a.digest, size: a.size })),
+    evidence: input.evidence,
+    mayRun: input.mayRun,
+    context: input.context,
+  };
+}
+
+// A command the evaluator ran in this call, as the service recorded it.
+export interface CallRun {
+  runId: string;
+  outcome: CheckRunOutcome | null;
+  result: CommandRun | null;
+}
+
+// A run counts when it ended by itself: not at its time limit, not stopped.
+const counts = (run: CallRun): boolean => run.outcome === 'completed' && run.result !== null && !run.result.timedOut;
+
+// What one verdict became.
+export type Judged =
+  | { criterionId: string; kind: 'pass'; runs: number; note: string }
+  | { criterionId: string; kind: 'fail'; note: string }
+  | { criterionId: string; kind: 'pending'; why: string; note: string };
+
+export const NO_RUN_CITED = 'the pass cites no run the service recorded';
+export const CANNOT_JUDGE = 'the evaluator cannot judge it';
+
+// What a verdict becomes (J9). A `pass` counts only when it cites a run of this
+// call that ended by itself; otherwise it waits for a person, as does
+// `cannot_judge`. A `fail` returns the work.
+export function judgeVerdict(verdict: CriterionVerdict, callRuns: readonly CallRun[]): Judged {
+  const { criterionId, note } = verdict;
+  switch (verdict.verdict) {
+    case 'fail':
+      return { criterionId, kind: 'fail', note };
+    case 'cannot_judge':
+      return { criterionId, kind: 'pending', why: CANNOT_JUDGE, note };
+    case 'pass': {
+      const cited = new Set(verdict.runs);
+      const counted = callRuns.filter((r) => cited.has(r.runId) && counts(r));
+      return counted.length > 0 ? { criterionId, kind: 'pass', runs: counted.length, note } : { criterionId, kind: 'pending', why: NO_RUN_CITED, note };
+    }
+  }
+}
+
+// The review's entries for the criteria the evaluator judged. Each carries
+// evidence of tool `evaluator`; a criterion left pending keeps reviewer `person`.
+export function judgedReviews(
+  verdicts: readonly CriterionVerdict[],
+  callRuns: readonly CallRun[],
+  by: { actor: string; version: string | null; now: string },
+): { reviews: CriterionReview[]; judged: Judged[] } {
+  const judged = verdicts.map((v) => judgeVerdict(v, callRuns));
+  const reviews = verdicts.map((v, i): CriterionReview => {
+    const outcome = judged[i] as Judged;
+    const cited = new Set(v.runs);
+    const evidence: CheckEvidence = {
+      tool: 'evaluator',
+      args: { verdict: v.verdict },
+      passed: outcome.kind === 'pass',
+      observed: v.note,
+      testedDigest: null,
+      checkedAt: by.now,
+      runs: callRuns.filter((r) => cited.has(r.runId) && r.result !== null).map((r) => r.result as CommandRun),
+    };
+    if (outcome.kind === 'pending') return { criterionId: v.criterionId, result: 'pending', testedVersion: null, evidence, reviewer: 'person' };
+    return { criterionId: v.criterionId, result: outcome.kind, testedVersion: by.version, evidence, reviewer: by.actor };
+  });
+  return { reviews, judged };
+}
+
+export interface JudgmentConclusion {
+  verdict: 'allow' | 'deny' | 'escalate';
+  reason: string;
+}
+
+// The conclusion at `accept` from what the verdicts became and the criteria no
+// evaluator was asked about. `allow`: nothing is left to a person and nothing
+// failed. `deny`: a criterion the evaluator failed returns the work.
+// `escalate`: a person must judge.
+export function judgmentConclusion(judged: readonly Judged[], unasked: readonly { criterionId: string; why: string }[]): JudgmentConclusion {
+  const failed = judged.flatMap((j) => (j.kind === 'fail' ? [j] : []));
+  if (failed.length > 0) return { verdict: 'deny', reason: `The evaluator failed ${failed.map((f) => `${f.criterionId}: ${f.note}`).join('; ')}` };
+  const waits = [...judged.flatMap((j) => (j.kind === 'pending' ? [{ criterionId: j.criterionId, why: j.why }] : [])), ...unasked];
+  if (waits.length > 0) return { verdict: 'escalate', reason: `A person must judge ${waits.map((w) => `${w.criterionId}: ${w.why}`).join('; ')}.` };
+  return {
+    verdict: 'allow',
+    reason: `The evaluator judged every criterion left to a judgment: ${judged.flatMap((j) => (j.kind === 'pass' ? [`${j.criterionId} pass (${j.runs} run(s))`] : [])).join('; ')}`,
+  };
+}
+
+// The sentence for a role that gave no verdict, from its response.
+export function judgeFailureSentence(response: { kind: 'unavailable'; reason: string; detail: string } | { kind: 'error'; message: string }): string {
+  return response.kind === 'unavailable' ? `The evaluator could not be asked (${response.reason}: ${response.detail}).` : `The evaluator gave no usable answer (${response.message}).`;
+}

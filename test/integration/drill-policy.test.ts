@@ -169,8 +169,8 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   for (const [value, reason] of [
     [{ gates: { start: 'auto' }, ceilings: undefined }, /gates\.start is "auto", so "ceilings" must give orderTokens, dailyTokens and ordersPerDay: the system decides nothing by itself without a ceiling/],
     [{ gates: { resume: 'auto' }, ceilings: { orderTokens: 1, dailyTokens: 1 } }, /ceilings\.ordersPerDay must be a whole number of at least 1/],
-    [{ acceptance: { tiers: {} } }, /the file has unknown field "acceptance"/],
-    [{ gates: { accept: 'auto' } }, /gates\.accept must be "person": this version of Vigivela cannot decide that gate, so "auto" would be a rule it does not apply/],
+    [{ acceptance: { tiers: {} } }, /acceptance has unknown field "tiers"/],
+    [{ gates: { accept: 'auto' } }, /gates\.accept is "auto", so acceptance\.evaluatorMayJudge must be true/],
     [{ gates: { clarify: 'shadow' } }, /gates\.clarify must be "person"/],
     [{ gates: { unblock: 'auto' } }, /gates\.unblock is "auto", so limits\.resolutionRuns must be at least 1/],
     [{ gates: { start: 'always' } }, /gates\.start must be one of person, shadow, auto/],
@@ -221,7 +221,7 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   assert.deepEqual(accepted.accepted?.rules.gates, { clarify: 'person', start: 'auto', change: 'auto', accept: 'person', unblock: 'person', resume: 'person' });
   assert.deepEqual(Object.keys(accepted).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
   assert.deepEqual(Object.keys(accepted.accepted ?? {}).sort(), ['acceptedAt', 'acceptedBy', 'digest', 'path', 'rules', 'source']);
-  assert.deepEqual(Object.keys(accepted.accepted?.rules ?? {}).sort(), ['admission', 'ceilings', 'change', 'gates', 'limits']);
+  assert.deepEqual(Object.keys(accepted.accepted?.rules ?? {}).sort(), ['acceptance', 'admission', 'ceilings', 'change', 'gates', 'limits']);
   // Accepting it again adds nothing.
   await acceptPolicy(d);
   assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM project_policy_sets')[0]?.n, 1);

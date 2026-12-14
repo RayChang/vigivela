@@ -65,3 +65,21 @@ test('a report stored before the judging roles existed reads with their phases e
   assert.deepEqual(usage, { ...stored.usage, byPhase: { intake, execution: empty, review: empty, retry: empty, negotiation: empty, evaluation: empty, arbitration: empty, resolution: empty } });
   db.close();
 });
+
+test('a report stored before decisions carried a verdict reads every decision as an allow, and keeps a verdict it has', () => {
+  const db = new Database(':memory:');
+  db.run('CREATE TABLE reports (order_id TEXT PRIMARY KEY, revision INTEGER, outcome TEXT, report TEXT, created_at TEXT)');
+  const empty = { calls: 0, measuredCalls: 0, knownTokens: 0 };
+  const decision = { gate: 'start', mode: 'auto', decider: 'rule', reason: 'r', at: 't', policyDigest: null, ruleId: null };
+  const stored = {
+    orderId: 'ord_1',
+    usage: { totalTokens: 0, knownTokens: 0, calls: 0, unmeasuredCalls: 0, byPhase: { intake: empty, execution: empty, review: empty, retry: empty }, sources: [] },
+    autonomy: { blocks: [], decisions: [decision, { ...decision, gate: 'accept', verdict: 'deny' }], leftOut: [], refused: [], assumptions: [], verification: [] },
+    firstDelivery: null,
+    finalReview: null,
+    earlierRevisions: [],
+  };
+  db.query("INSERT INTO reports VALUES ('ord_1', 1, 'succeeded', ?, 't')").run(JSON.stringify(stored));
+  assert.deepEqual(getReport(db, 'ord_1')?.autonomy?.decisions.map((d) => [d.gate, d.verdict]), [['start', 'allow'], ['accept', 'deny']]);
+  db.close();
+});

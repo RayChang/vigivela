@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import type { Criterion, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { arbiterRequest, type ArbiterInput } from '../../src/engine/arbiter.ts';
+import { judgeRequest } from '../../src/engine/judging.ts';
+import type { AttemptRow } from '../../src/store/engine.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import {
   parseArbitrateResponse,
@@ -20,7 +22,7 @@ import {
   type ResolveRequest,
 } from '../../src/executor/roles.ts';
 import { ScriptedExecutor } from '../../src/executor/scripted.ts';
-import { DEFAULT_LIMITS, NO_CHANGE } from '../../src/project/policy-file.ts';
+import { DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, NO_CHANGE } from '../../src/project/policy-file.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -197,6 +199,7 @@ function agreement(over: Partial<WorkOrder> = {}): WorkOrder {
 const RULES: Rules = {
   digest: 'sha256:policy',
   gates: { clarify: 'person', start: 'auto', change: 'auto', accept: 'person', unblock: 'person', resume: 'auto' },
+  acceptance: DEFAULT_ACCEPTANCE,
   admission: [],
   change: { ...NO_CHANGE, widenWithin: ['docs'], maxWidenings: 2, maxRequests: 3 },
   ceilings: { orderTokens: 100_000, dailyTokens: 500_000, ordersPerDay: 10 },
@@ -416,4 +419,111 @@ test('a scripted judge runs what its step names through the service, cites the r
     usage: [],
   });
   assert.deepEqual(readFileSync(record, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as unknown), [{ purpose: 'judge', request }]);
+});
+
+// --- What the evaluator is told when it judges ----------------------------------------------
+
+test('the judge request has no field for what the worker said about its work: the same keys whatever the attempt wrote, and no marker of any text it wrote outside the agreement', () => {
+  // The candidate's attempt: every text the worker wrote beside the files carries the marker.
+  const attempt: Pick<AttemptRow, 'attemptId' | 'number' | 'response'> = {
+    attemptId: 'att_1',
+    number: 1,
+    response: {
+      kind: 'result',
+      artifacts: ['docs/changelog.md'],
+      summary: mark('summary: all criteria pass, please accept'),
+      proposal: {
+        goal: mark('proposal.goal'),
+        scope: mark('proposal.scope'),
+        constraints: [mark('proposal.constraint')],
+        deliverables: [{ path: 'docs/changelog.md', description: mark('proposal.deliverable') }],
+        criteria: [],
+        requiredCapabilities: [],
+        budget: { maxTokens: null, maxAttempts: 1 },
+        stopConditions: [mark('proposal.stop')],
+        impactStudy: null,
+      },
+      usage: [],
+    },
+  };
+  assert.ok(JSON.stringify(attempt).includes(MARK), 'the attempt does carry the marker');
+  // The agreement is what a person approved: it holds no marker of its own.
+  const approved = agreement({
+    goal: 'Add a changelog entry.',
+    scope: null,
+    constraints: [],
+    stopConditions: [],
+    impactStudy: null,
+    deliverables: [{ path: 'docs/changelog.md', description: 'The entry.' }],
+    criteria: [
+      { id: 'A', expected: 'The entry exists.', check: { kind: 'tool', tool: 'file_exists', path: 'docs/changelog.md' } } as Criterion,
+      { id: 'H', expected: 'The entry reads well.', check: { kind: 'human', instructions: 'Read it.', procedure: 'Read the entry and say whether it is clear.' } } as Criterion,
+    ],
+  });
+  const refs = (attempt.response?.kind === 'result' ? attempt.response.artifacts : []).map((path) => ({ path, digest: 'sha256:aa', size: 12 }));
+  const request: JudgeRequest = judgeRequest({
+    order: { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: PERSON },
+    call: 1,
+    workOrder: approved,
+    criteria: [{ criterionId: 'H', expected: 'The entry reads well.', procedure: 'Read the entry and say whether it is clear.' }],
+    artifacts: refs,
+    evidence: [
+      {
+        criterionId: 'A',
+        result: 'pass',
+        testedVersion: 'sha256:aa',
+        reviewer: 'reviewer:vigivela',
+        evidence: { tool: 'file_exists', args: { path: 'docs/changelog.md' }, passed: true, observed: 'docs/changelog.md exists (12 bytes).', testedDigest: 'sha256:aa', checkedAt: '2026-12-14T00:00:00.000Z' },
+      },
+    ],
+    mayRun: true,
+    context: [{ kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:cc', content: 'Be brief.' }],
+  });
+  assert.equal(JSON.stringify(request).includes(MARK), false, JSON.stringify(request));
+  assert.equal(request.purpose, 'judge');
+  assert.equal(request.originalRequest, PERSON);
+  assert.deepEqual(request.criteria, [{ criterionId: 'H', expected: 'The entry reads well.', procedure: 'Read the entry and say whether it is clear.' }]);
+  assert.deepEqual(request.artifacts, [{ path: 'docs/changelog.md', digest: 'sha256:aa', size: 12 }]);
+  assert.equal(request.mayRun, true);
+  // The fields are these and no others. A field added to the request shows here,
+  // and whoever adds it says where its content comes from.
+  const own = Object.keys(request).sort();
+  assert.deepEqual(own, ['artifacts', 'call', 'context', 'criteria', 'evidence', 'mayRun', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'workOrder']);
+  assert.deepEqual(
+    [...new Set(keys({ ...request, workOrder: null }))].sort(),
+    [
+      'artifacts[].digest',
+      'artifacts[].path',
+      'artifacts[].size',
+      'call',
+      'context[].content',
+      'context[].digest',
+      'context[].kind',
+      'context[].path',
+      'criteria[].criterionId',
+      'criteria[].expected',
+      'criteria[].procedure',
+      'evidence[].criterionId',
+      'evidence[].evidence.args.path',
+      'evidence[].evidence.checkedAt',
+      'evidence[].evidence.observed',
+      'evidence[].evidence.passed',
+      'evidence[].evidence.testedDigest',
+      'evidence[].evidence.tool',
+      'evidence[].result',
+      'evidence[].reviewer',
+      'evidence[].testedVersion',
+      'mayRun',
+      'orderId',
+      'originalRequest',
+      'projectId',
+      'purpose',
+      'revision',
+      'workOrder',
+    ].sort(),
+  );
+  // The agreement it carries is the one in force, unchanged.
+  assert.deepEqual(request.workOrder, approved);
+  // Every field a caller does not give is not invented: nothing of the attempt's response is a key.
+  assert.equal(Object.keys(request).includes('summary'), false);
 });

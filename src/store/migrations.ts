@@ -604,6 +604,17 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX system_decisions_by_project ON system_decisions (project_id, gate, decided_at);
     `,
   },
+  {
+    // The commands the evaluator runs to judge a candidate are recorded in
+    // check_runs beside a check's own runs: the judge call that caused the
+    // run, and the command as JSON (both NULL for a check's own run). Additive:
+    // every existing row is as it was.
+    version: 12,
+    sql: `
+      ALTER TABLE check_runs ADD COLUMN role_call_id TEXT REFERENCES role_calls(call_id);
+      ALTER TABLE check_runs ADD COLUMN argv TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;
