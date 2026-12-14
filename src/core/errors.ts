@@ -18,6 +18,7 @@ export type ErrorCode =
   | 'path_not_found'
   | 'project_not_registered'
   | 'order_not_found'
+  | 'case_not_found'
   | 'request_id_conflict'
   | 'service_unavailable'
   | 'service_mismatch'
@@ -42,6 +43,7 @@ const EXIT_BY_CODE: Record<ErrorCode, number> = {
   path_not_found: EXIT.notFound,
   project_not_registered: EXIT.notRegistered,
   order_not_found: EXIT.notFound,
+  case_not_found: EXIT.notFound,
   request_id_conflict: EXIT.conflict,
   service_unavailable: EXIT.serviceUnavailable,
   service_mismatch: EXIT.serviceUnavailable,
@@ -67,6 +69,7 @@ const HTTP_BY_CODE: Record<ErrorCode, number> = {
   path_not_found: 404,
   project_not_registered: 404,
   order_not_found: 404,
+  case_not_found: 404,
   request_id_conflict: 409,
   service_unavailable: 503,
   service_mismatch: 503,

@@ -30,13 +30,51 @@ export function gateMode(rules: Rules | null, gate: Gate, wallInForce: boolean):
   return rules.gates[gate];
 }
 
-// The mode of the `accept` gate. The only place that reads `gates.accept`: the
-// evaluator judges at a review only where rules and a wall are in force and the
-// owner let it (`acceptance.evaluatorMayJudge`); anything else is a person's.
-// Slice 7 adds the canary conditions here.
-export function acceptMode(rules: Rules | null, wallInForce: boolean): GateMode {
-  if (!rules || !wallInForce || !rules.acceptance.evaluatorMayJudge) return 'person';
-  return rules.gates.accept;
+// What the canaries say about the `accept` gate of a project (J12).
+export interface CanaryFacts {
+  // When the policy in force was accepted.
+  acceptedAt: string;
+  // The digest of the accepted check set now, null where none is accepted.
+  checkSetDigest: string | null;
+  // The evaluator now, as a role actor; null where the executor does not play it.
+  evaluator: string | null;
+  // The project's holds of the gate, newest first.
+  holds: readonly { reason: string; heldAt: string }[];
+  // The project's newest canary run, open or ended.
+  newestRun: { runId: string; startedAt: string; outcome: 'clean' | 'miss' | 'inconclusive' | 'interrupted' | null; checkSetDigest: string | null; evaluator: string } | null;
+}
+
+// The mode of the `accept` gate and why. The only place that reads
+// `gates.accept`: the evaluator judges at a review only where rules and a wall
+// are in force and the owner let it (`acceptance.evaluatorMayJudge`), and acts
+// by itself (`auto`) only after a clean canary run (J12):
+//   - `person` while a hold of the gate is newer than the policy in force;
+//   - `auto` only when the policy says `auto` and the newest run, started since
+//     the policy was accepted, with the same check set and the same evaluator, is clean;
+//   - `shadow` where the policy says `auto` and there is no such run, and where it says `shadow`.
+// Anything else is a person's.
+export function acceptStanding(rules: Rules | null, wallInForce: boolean, canaries: CanaryFacts): { mode: GateMode; reason: string } {
+  if (!rules) return { mode: 'person', reason: 'No policy is accepted.' };
+  if (!wallInForce) return { mode: 'person', reason: 'No wall is in force, so every gate is a person\'s.' };
+  if (!rules.acceptance.evaluatorMayJudge) return { mode: 'person', reason: 'The accepted policy does not let the evaluator judge (acceptance.evaluatorMayJudge).' };
+  const held = canaries.holds.find((h) => h.heldAt >= canaries.acceptedAt);
+  if (held) return { mode: 'person', reason: `The gate is held at person: ${held.reason} Accepting a policy again lifts the hold.` };
+  const mode = rules.gates.accept;
+  if (mode === 'person') return { mode, reason: 'The accepted policy leaves the accept gate to a person.' };
+  if (mode === 'shadow') return { mode, reason: 'The accepted policy puts the accept gate in shadow.' };
+  const run = canaries.newestRun;
+  const needed = 'The policy says auto, but the gate acts as shadow until a canary run is clean (vigivela canaries run).';
+  if (!run || run.startedAt <= canaries.acceptedAt) return { mode: 'shadow', reason: `${needed} No run was made since the policy was accepted.` };
+  if (run.outcome === null) return { mode: 'shadow', reason: `${needed} The newest run (${run.runId}) has not ended.` };
+  if (run.outcome !== 'clean') return { mode: 'shadow', reason: `${needed} The newest run (${run.runId}) ended as ${run.outcome}.` };
+  if (run.checkSetDigest !== canaries.checkSetDigest) return { mode: 'shadow', reason: `${needed} The accepted checks changed since the newest clean run (${run.runId}).` };
+  if (run.evaluator !== canaries.evaluator) return { mode: 'shadow', reason: `${needed} The evaluator changed since the newest clean run (${run.runId}).` };
+  return { mode: 'auto', reason: `The policy says auto, and the canary run ${run.runId} (${run.startedAt}) was clean with the accepted checks and this evaluator.` };
+}
+
+// The mode of the `accept` gate.
+export function acceptMode(rules: Rules | null, wallInForce: boolean, canaries: CanaryFacts): GateMode {
+  return acceptStanding(rules, wallInForce, canaries).mode;
 }
 
 const failures = (review: Review): string[] => review.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId).sort();

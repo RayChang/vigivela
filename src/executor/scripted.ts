@@ -9,6 +9,8 @@
 //     "model"?: "<name>",       -- the model records name a role by
 //     "record"?: "<file>",      -- append every request the executor is given to this file, one
 //                                 JSON object { "purpose", "request" } a line
+//     "trace"?: "<file>",       -- append what the tools of each judging call answered to this file, one
+//                                 JSON object { "purpose", "call", "originalRequest", "seen": [text, ...] } a line
 //     "roles"?: ["judge", ...], -- the judging roles the executor plays; by default those some
 //                                 scenario has steps for
 //     "scenarios": [ { "match": "<substring of the request>",
@@ -70,11 +72,20 @@
 //              { "respond": "change", "proposal": WorkOrderProposal, "reason" }
 //              { "respond": "impossible", "reason", "options"?: [text] }
 //              { "respond": "answer", "answer", "assumed"?: true, "evidence"? }
+//   any list:  a step with "forever": true, last in its list, serves every call after it.
+//   usage:     "$seq" in the callId of a usage entry (of a role step) is replaced by the number of
+//              role calls this executor has been given so far, so that each call reports its own.
+//   The executor decides by what it is given, as a real one would: it cannot tell a canary replay
+//   from an order's judgment (both are call 1 of an order ID), so a scenario that must tell them
+//   apart reads what its tools show (readContains), or counts the calls.
 //   any role:  { "respond": "raw", "value": anything }  -- returned as it is: an answer out of shape
 //              { "respond": "throw", "message" }        -- the call raises
 //              { "respond": "unavailable", "reason", "detail" }, { "respond": "error", "message", "retryable" },
 //              { "respond": "wait" }
 //              { "when": { "requestContains": text }, "then": RoleStep, "else": RoleStep }
+//              { "when": { "readContains": { "path", "text" } }, "then": RoleStep, "else": RoleStep }
+//                  -- holds when the role's own `read` tool returns a file that contains the text; a file
+//                     it cannot read (missing, kept from it) does not hold
 //   Each may carry "usage" and "usageCallbacks" (entries without a phase: the service names it).
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -98,6 +109,7 @@ interface ScriptOptions {
   writes: 'mediated' | 'work_copy';
   model: string | null;
   record: string | null;
+  trace: string | null;
   roles: readonly RolePurpose[];
 }
 
@@ -186,6 +198,9 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly resolve?: ExecutorAdapter['resolve'];
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
+  private readonly traceTo: string | null;
+  // The role calls this executor has been given.
+  private roleCalls = 0;
 
   constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[], options: Partial<ScriptOptions> = {}) {
     this.name = name;
@@ -195,6 +210,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     this.writes = options.writes ?? 'mediated';
     if (options.model) this.model = options.model;
     this.recordTo = options.record ?? null;
+    this.traceTo = options.trace ?? null;
     const roles = options.roles ?? ROLE_PURPOSES.filter((purpose) => scenarios.some((s) => s[purpose].length > 0));
     // The service validates what a role returns; the script is test data.
     if (roles.includes('negotiate')) this.negotiate = (request, tools, signal) => this.role(request, tools, signal) as never;
@@ -239,6 +255,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       writes: parsed.writes === 'work_copy' ? 'work_copy' : 'mediated',
       model: typeof parsed.model === 'string' ? parsed.model : null,
       record: typeof parsed.record === 'string' ? parsed.record : null,
+      trace: typeof parsed.trace === 'string' ? parsed.trace : null,
       ...(roles === undefined ? {} : { roles }),
     });
   }
@@ -248,14 +265,24 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (this.recordTo !== null) appendFileSync(this.recordTo, `${JSON.stringify({ purpose, request })}\n`);
   }
 
-  private pickRole(request: RoleRequest): Step | string {
+  private async pickRole(request: RoleRequest, tools: Partial<JudgeTools>): Promise<Step | string> {
     const scenario = this.scenarios.find((s) => request.originalRequest.includes(s.match));
     if (!scenario) return `no scenario matches the request`;
-    let step: unknown = scenario[request.purpose][request.call - 1];
+    const list = scenario[request.purpose];
+    const last = list.at(-1);
+    let step: unknown = list[request.call - 1] ?? (last?.forever === true ? last : undefined);
     if (step === undefined) return `the scenario "${scenario.match}" has no ${request.purpose} step ${request.call}`;
     while (isRecord(step) && isRecord(step.when)) {
       const when = step.when;
-      step = typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains) ? step.then : step.else;
+      let holds = typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains);
+      if (holds && isRecord(when.readContains)) {
+        try {
+          holds = (await (tools.read?.(String(when.readContains.path)) ?? Promise.reject(new Error('this role has no read tool')))).includes(String(when.readContains.text));
+        } catch {
+          holds = false;
+        }
+      }
+      step = holds ? step.then : step.else;
     }
     if (!isRecord(step)) return `${request.purpose} step ${request.call} resolves to nothing`;
     return step;
@@ -265,10 +292,13 @@ export class ScriptedExecutor implements ExecutorAdapter {
   // arbiter has no `read`, and only the judge has `run`.
   private async role(request: RoleRequest, tools: Partial<JudgeTools>, signal: AbortSignal): Promise<unknown> {
     this.record(request.purpose, request);
-    const step = this.pickRole(request);
+    this.roleCalls += 1;
+    const seq = this.roleCalls;
+    const step = await this.pickRole(request, tools);
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
-    const usage = Array.isArray(step.usage) ? step.usage : [];
-    if (Array.isArray(step.usageCallbacks)) for (const entry of step.usageCallbacks) tools.reportUsage?.(entry as never);
+    const numbered = (entry: unknown): unknown => (isRecord(entry) && typeof entry.callId === 'string' ? { ...entry, callId: entry.callId.replaceAll('$seq', String(seq)) } : entry);
+    const usage = Array.isArray(step.usage) ? step.usage.map(numbered) : [];
+    if (Array.isArray(step.usageCallbacks)) for (const entry of step.usageCallbacks) tools.reportUsage?.(numbered(entry) as never);
     // What the tools gave, in words: a test reads it from the notes and the evidence.
     const seen: string[] = [];
     const ran: string[] = [];
@@ -303,6 +333,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         }
       }
     }
+    if (this.traceTo !== null) appendFileSync(this.traceTo, `${JSON.stringify({ purpose: request.purpose, call: request.call, originalRequest: request.originalRequest, seen })}\n`);
     const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
     switch (step.respond) {
       case 'raw':

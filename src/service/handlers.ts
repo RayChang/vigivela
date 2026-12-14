@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
+  type CanariesView,
+  type CanaryRun,
   type ChecksView,
   type ConfigView,
   type InitPreview,
@@ -25,7 +27,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId } from '../core/ids.ts';
-import type { ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -35,10 +37,12 @@ import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.ts';
+import { latestRun, listCases, listHolds } from '../store/canaries.ts';
 import { getOrder, insertOrder, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
 import {
   findEnclosingProject,
   findProjectByRoot,
+  getProjectById,
   getSources,
   insertProject,
   replaceSources,
@@ -85,6 +89,8 @@ function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): Proje
 // and the basic policy of this version. Reading changes nothing.
 export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView {
   const accepted = latestPolicySet(ctx.db, project.projectId) ?? null;
+  // A hold the owner has not lifted by accepting a policy again.
+  const holds = listHolds(ctx.db, project.projectId, 'accept').filter((h) => accepted !== null && h.heldAt >= accepted.acceptedAt);
   const file = readPolicyFile(project.root);
   let upToDate: boolean;
   if (file.status === 'ok') upToDate = accepted?.source === 'file' && accepted.digest === file.digest;
@@ -100,6 +106,7 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
     upToDate,
     wallInForce: ctx.engine.wallInForce(),
     shadow: shadowCounts(ctx.db, project.projectId),
+    ...(holds.length > 0 ? { holds } : {}),
   };
 }
 
@@ -150,9 +157,11 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
     set = { source: 'file', path: POLICY_FILE, digest: file.digest, rules: file.rules };
   }
   transaction(db, () => {
-    // Accepting what is already in force adds nothing.
+    // Accepting what is already in force adds nothing, unless a gate is held:
+    // accepting a policy again, the same file too, lifts the hold.
     const inForce = latestPolicySet(db, project.projectId);
-    if (inForce?.source === set.source && inForce.digest === set.digest) return;
+    const held = inForce !== undefined && listHolds(db, project.projectId, 'accept').some((h) => h.heldAt >= inForce.acceptedAt);
+    if (inForce?.source === set.source && inForce.digest === set.digest && !held) return;
     insertPolicySet(db, newId('pol'), project.projectId, { ...set, acceptedBy: `person:${params.requester ?? 'unknown'}`, acceptedAt: ctx.now() });
   });
   // A policy can move a gate: a retry the service had scheduled may now be a
@@ -735,4 +744,46 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
   // Orders that waited for an executor to be chosen start now.
   ctx.engine.executorChanged(project.projectId);
   return configView(ctx, project, connections);
+}
+
+// --- Canaries ---------------------------------------------------------------------------
+
+// The project the person means: the one named (by ID or root), else the one
+// that contains the directory they are in.
+function canaryProject(db: Database, params: CanariesParams): ProjectRow {
+  if (params.project === null) return requireProject(db, params.cwd);
+  const named = params.project.startsWith('/') ? findProjectByRoot(db, canonicalDir(params.project)) : getProjectById(db, params.project);
+  if (!named) throw new VigivelaError('project_not_registered', `No vigivela project is registered as ${params.project}.`, { project: params.project });
+  return named;
+}
+
+function canariesView(ctx: ServiceContext, project: ProjectRow): CanariesView {
+  const standing = ctx.engine.acceptStandingOf(project.projectId);
+  const accepted = latestPolicySet(ctx.db, project.projectId);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: project.projectId,
+    cases: listCases(ctx.db, project.projectId),
+    latestRun: latestRun(ctx.db, project.projectId) ?? null,
+    accept: standing,
+    holds: listHolds(ctx.db, project.projectId, 'accept').filter((h) => accepted !== undefined && h.heldAt >= accepted.acceptedAt),
+  };
+}
+
+export function handleCanariesShow(ctx: ServiceContext, params: CanariesParams): CanariesView {
+  return canariesView(ctx, canaryProject(ctx.db, params));
+}
+
+// Start a replay of the project's cases to the evaluator; returns the open run
+// at once. `canaries.show` has it once it ended.
+export async function handleCanariesRun(ctx: ServiceContext, params: CanariesParams): Promise<CanaryRun> {
+  const project = canaryProject(ctx.db, params);
+  return ctx.engine.runCanaries(project.projectId);
+}
+
+// Remove a case and its files (J27). Nothing else changes: a hold stays until a policy is accepted again.
+export function handleCanariesRemove(ctx: ServiceContext, params: CanariesRemoveParams): CanariesView {
+  const project = canaryProject(ctx.db, params);
+  ctx.engine.removeCanaryCase(project.projectId, params.caseId);
+  return canariesView(ctx, project);
 }

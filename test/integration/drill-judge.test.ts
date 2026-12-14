@@ -13,6 +13,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ErrorRecord, OrderStatus } from '../../src/core/contracts.ts';
 import { cleanup, isAlive, makeTempDir, queryDb, startService, waitFor } from '../helpers/harness.ts';
+import { cleanRun, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { acceptPolicy, decide, decideOk, inState, pendingKind, policy, policyFile, proposal, report, script, setup as baseSetup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -42,8 +43,11 @@ const rules = (w: Wanted = {}): Record<string, unknown> => ({
 });
 
 async function setup(executorScript: Record<string, unknown>, policyRules: Record<string, unknown> | null, env: Record<string, string> = {}): Promise<Drill> {
-  const d = await baseSetup(executorScript, { 'result.txt': 'old\n', '.vigivela/secrets/key.txt': 'TOP-SECRET\n' }, 'project', env);
+  // With the accept gate in auto, a counted pass closes an order only after a clean run of the canaries (J12): the owner's run comes first.
+  const needsRun = (policyRules?.gates as { accept?: string } | undefined)?.accept === 'auto' && (policyRules?.acceptance as { evaluatorMayJudge?: boolean } | undefined)?.evaluatorMayJudge === true && (executorScript.roles === undefined || (executorScript.roles as string[]).includes('judge'));
+  const d = await baseSetup(needsRun ? withSeed(executorScript) : executorScript, { 'result.txt': 'old\n', '.vigivela/secrets/key.txt': 'TOP-SECRET\n' }, 'project', env);
   if (policyRules) await acceptPolicy(d, policyRules);
+  if (needsRun) await cleanRun(d);
   return d;
 }
 
@@ -58,6 +62,7 @@ async function recording(scenarios: unknown[], more: Record<string, unknown> = {
             .trim()
             .split('\n')
             .map((line) => JSON.parse(line) as { purpose: string; request: Record<string, unknown> })
+            .filter((x) => x.request.originalRequest !== SEED_REQUEST)
         : [],
   };
 }

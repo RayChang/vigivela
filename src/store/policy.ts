@@ -2,6 +2,7 @@
 import type { Budget, DecisionCommand, Gate, PolicyRules, PolicySet, ShadowCount } from '../core/contracts.ts';
 import type { ProjectId } from '../core/ids.ts';
 import { completeRules } from '../project/policy-file.ts';
+import { canaryTokensSince } from './canaries.ts';
 import type { Database } from './database.ts';
 
 // --- Accepted policies -------------------------------------------------------------
@@ -198,15 +199,17 @@ export function ordersStartedSince(db: Database, projectId: string, since: strin
 // provider gave, else input plus output, else nothing known.
 const KNOWN_TOKENS = 'COALESCE(u.total_tokens, CASE WHEN u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL THEN u.input_tokens + u.output_tokens END, 0)';
 
-// Known tokens of every call recorded for the project's orders since `since`.
+// Known tokens of every call recorded for the project's orders since `since`,
+// and of the project's canary runs started since then (J13): a run counts
+// against the day's ceiling, not against any order.
 export function projectTokensSince(db: Database, projectId: string, since: string): number {
-  return (
+  const orders =
     db
       .query<{ n: number | null }, [string, string]>(
         `SELECT SUM(${KNOWN_TOKENS}) AS n FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE o.project_id = ? AND u.recorded_at >= ?`,
       )
-      .get(projectId, since)?.n ?? 0
-  );
+      .get(projectId, since)?.n ?? 0;
+  return orders + canaryTokensSince(db, projectId, since);
 }
 
 // What the open orders the service admitted may still spend: for each order of

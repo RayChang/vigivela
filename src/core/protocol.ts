@@ -23,6 +23,9 @@ export const RPC_METHODS = [
   'checks.accept',
   'policy.show',
   'policy.accept',
+  'canaries.show',
+  'canaries.run',
+  'canaries.remove',
   'config.show',
   'config.executor',
   'doctor.show',
@@ -38,7 +41,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'config.show', 'doctor.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'config.show', 'doctor.show', 'order.list', 'order.status', 'order.report'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -108,6 +111,19 @@ export interface PolicyAcceptParams {
   digest: string;
   basic: boolean;
   requester: string | null;
+}
+
+// Show the canaries of a project, or replay them to the evaluator. `project`
+// names the project (its ID or its root path); without it, the project that
+// contains `cwd`.
+export interface CanariesParams {
+  cwd: string;
+  project: string | null;
+}
+
+// Remove one case of a project, with its files.
+export interface CanariesRemoveParams extends CanariesParams {
+  caseId: string;
 }
 
 // Choose the executor that works the project's orders, or take it away with
@@ -274,6 +290,22 @@ export function parsePolicyAcceptParams(raw: unknown): PolicyAcceptParams {
     throw invalid('"requester" must be 1-256 characters.');
   }
   return { cwd: absPath(obj, 'cwd'), digest, basic, requester };
+}
+
+export function parseCanariesRemoveParams(raw: unknown): CanariesRemoveParams {
+  const obj = asObject(raw);
+  const caseId = str(obj, 'caseId');
+  if (!isClientIdShape(caseId)) throw invalid('"caseId" must be the ID of a case (1-128 letters, digits, "_", ".", ":" or "-").');
+  return { ...parseCanariesParams(raw), caseId };
+}
+
+export function parseCanariesParams(raw: unknown): CanariesParams {
+  const obj = asObject(raw);
+  const project = optionalStr(obj, 'project');
+  if (project !== null && !(isClientIdShape(project) || (project.startsWith('/') && project.length <= 4096 && !project.includes('\0')))) {
+    throw invalid('"project" must be a project ID or the absolute path of a project root.');
+  }
+  return { cwd: absPath(obj, 'cwd'), project };
 }
 
 export function parseDecisionParams(method: DecisionMethod, raw: unknown): DecisionParams {

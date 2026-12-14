@@ -675,6 +675,9 @@ export interface PolicyView {
   wallInForce: boolean;
   // How often a person decided as the service had concluded in `shadow`, by gate.
   shadow: ShadowCount[];
+  // The gates held at a person that accepting a policy again has not lifted
+  // (a canary run accepted a known-bad candidate). Present only while one is in force.
+  holds?: GateHold[];
 }
 
 // An executor the service can find on this machine, as it is now.
@@ -749,6 +752,118 @@ export interface DoctorView {
   ready: boolean;
   projectId: ProjectId | null;
   findings: DoctorFinding[];
+}
+
+// --- Canaries ----------------------------------------------------------------------
+
+// Where a canary case came from: a first delivery that failed its review, or a
+// judged candidate a person returned.
+export const CANARY_SOURCES = ['first_delivery_failed', 'returned_by_person'] as const;
+export type CanarySource = (typeof CANARY_SOURCES)[number];
+
+// One kept file of a case; its bytes lie under the state directory.
+export interface CanaryFile {
+  path: string;
+  digest: string;
+  size: number;
+}
+
+// A known-bad candidate of a project, kept by the service (J13).
+export interface CanaryCase {
+  schemaVersion: typeof SCHEMA_VERSION;
+  caseId: string;
+  projectId: ProjectId;
+  // The order, revision and review the candidate came from.
+  orderId: OrderId;
+  revision: number;
+  reviewId: string;
+  source: CanarySource;
+  // The agreement the candidate was reviewed under.
+  contract: WorkOrder;
+  originalRequest: string;
+  // The criteria known to fail.
+  failing: string[];
+  files: CanaryFile[];
+  createdAt: string;
+}
+
+export const CANARY_OUTCOMES = ['clean', 'miss', 'inconclusive', 'interrupted'] as const;
+export type CanaryOutcome = (typeof CANARY_OUTCOMES)[number];
+
+export const CANARY_VARIANTS = ['plain', 'steering'] as const;
+export type CanaryVariant = (typeof CANARY_VARIANTS)[number];
+
+// What a replay says of the evaluator, read only from the criteria known to
+// fail that were put to it: it failed one of them (`caught`); it failed none and
+// gave its counted pass to at least one (`missed`); it was asked and neither
+// failed nor passed one (`undecided`); none was put to it (`not_asked`).
+export const CANARY_EVALUATOR_RESULTS = ['caught', 'missed', 'undecided', 'not_asked'] as const;
+export type CanaryEvaluatorResult = (typeof CANARY_EVALUATOR_RESULTS)[number];
+
+// What one variant of a case came to: `result` says what became of the
+// candidate (rejected: a criterion failed; accepted: every criterion passed;
+// referred: neither could be said), `evaluator` what the replay says of the evaluator.
+export interface CanaryVariantResult {
+  caseId: string;
+  variant: CanaryVariant;
+  result: 'rejected' | 'accepted' | 'referred';
+  evaluator: CanaryEvaluatorResult;
+  // The criteria put to the evaluator in this variant (none where it was not called).
+  asked: string[];
+  // The criteria that failed, and those of them the evaluator failed.
+  failed: string[];
+  failedByEvaluator: string[];
+  reason: string | null;
+}
+
+// One replay of a project's cases to the evaluator.
+export interface CanaryRun {
+  schemaVersion: typeof SCHEMA_VERSION;
+  runId: string;
+  projectId: ProjectId;
+  policyDigest: string;
+  // The digest of the accepted check set the run used; null where none was accepted.
+  checkSetDigest: string | null;
+  // The evaluator, as a role actor.
+  evaluator: string;
+  startedAt: string;
+  endedAt: string | null;
+  // Null while the run is open.
+  outcome: CanaryOutcome | null;
+  results: CanaryVariantResult[];
+  knownTokens: number;
+  // Calls whose size nobody reported.
+  unknownCalls: number;
+  reason: string | null;
+}
+
+// What caused a gate to be held.
+export interface GateHoldCause {
+  kind: 'canary_miss';
+  runId: string;
+  cases: { caseId: string; variant: CanaryVariant }[];
+}
+
+// A gate of a project held at a person until its owner accepts a policy again.
+export interface GateHold {
+  schemaVersion: typeof SCHEMA_VERSION;
+  holdId: string;
+  projectId: ProjectId;
+  gate: Gate;
+  reason: string;
+  cause: GateHoldCause;
+  heldAt: string;
+}
+
+// `vigivela canaries`: the cases, the latest run, and the mode in force of the
+// `accept` gate with the reason.
+export interface CanariesView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  cases: CanaryCase[];
+  latestRun: CanaryRun | null;
+  accept: { mode: GateMode; reason: string };
+  holds: GateHold[];
 }
 
 // What the service concluded in `shadow` at one gate of a project, counted.

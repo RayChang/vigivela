@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
-import { acceptMode, briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop } from '../../src/engine/ladder.ts';
+import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type CanaryFacts } from '../../src/engine/ladder.ts';
 import { parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -21,19 +21,52 @@ const PROJECT = 'prj_test' as ProjectId;
 
 // --- Rules ----------------------------------------------------------------------
 
+// What the canaries say when the newest run, made since the policy was accepted, is clean.
+const CLEAN: CanaryFacts = {
+  acceptedAt: T(0),
+  checkSetDigest: 'sha256:checks',
+  evaluator: 'evaluator:scripted:default',
+  holds: [],
+  newestRun: { runId: 'cnr_1', startedAt: T(1), outcome: 'clean', checkSetDigest: 'sha256:checks', evaluator: 'evaluator:scripted:default' },
+};
+
 test('the accept gate is in the mode of the policy only with rules, a wall and acceptance.evaluatorMayJudge; otherwise a person\'s', () => {
   const rulesWith = (acceptance: Record<string, boolean>, mode: 'person' | 'shadow' | 'auto') => ({
     ...parsePolicyValue({ schemaVersion: 1, acceptance, gates: { accept: mode }, ceilings: { orderTokens: 1, dailyTokens: 1, ordersPerDay: 1 } }),
     digest: 'sha256:test',
   });
-  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), true), 'auto');
-  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'shadow'), true), 'shadow');
-  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'person'), true), 'person');
-  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), false), 'person', 'no wall: a person decides');
-  assert.equal(acceptMode(null, true), 'person', 'no rules: a person decides');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), true, CLEAN), 'auto');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'shadow'), true, CLEAN), 'shadow');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'person'), true, CLEAN), 'person');
+  assert.equal(acceptMode(rulesWith({ evaluatorMayJudge: true }, 'auto'), false, CLEAN), 'person', 'no wall: a person decides');
+  assert.equal(acceptMode(null, true, CLEAN), 'person', 'no rules: a person decides');
   // Rules stored before the policy had `acceptance` and a mode set by hand: the evaluator is not let in.
   const stored = { ...rulesWith({ evaluatorMayJudge: true }, 'auto'), acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false } };
-  assert.equal(acceptMode(stored, true), 'person');
+  assert.equal(acceptMode(stored, true, CLEAN), 'person');
+});
+
+test('the accept gate acts in auto only after a clean run since the policy was accepted, with the same checks and evaluator; a hold makes it a person\'s until a policy is accepted again (J12)', () => {
+  const rules = {
+    ...parsePolicyValue({ schemaVersion: 1, acceptance: { evaluatorMayJudge: true }, gates: { accept: 'auto' }, ceilings: { orderTokens: 1, dailyTokens: 1, ordersPerDay: 1 } }),
+    digest: 'sha256:test',
+  };
+  const run = (over: Partial<NonNullable<CanaryFacts['newestRun']>>): CanaryFacts => ({ ...CLEAN, newestRun: { ...(CLEAN.newestRun as NonNullable<CanaryFacts['newestRun']>), ...over } });
+  assert.equal(acceptStanding(rules, true, CLEAN).mode, 'auto');
+  assert.equal(acceptStanding(rules, true, { ...CLEAN, newestRun: null }).mode, 'shadow', 'no run');
+  assert.equal(acceptStanding(rules, true, run({ startedAt: T(0) })).mode, 'shadow', 'a run made before the policy was accepted');
+  assert.equal(acceptStanding(rules, true, run({ outcome: 'inconclusive' })).mode, 'shadow');
+  assert.equal(acceptStanding(rules, true, run({ outcome: 'interrupted' })).mode, 'shadow');
+  assert.equal(acceptStanding(rules, true, run({ outcome: null })).mode, 'shadow', 'a run that has not ended');
+  assert.equal(acceptStanding(rules, true, run({ checkSetDigest: 'sha256:other' })).mode, 'shadow', 'other checks');
+  assert.equal(acceptStanding(rules, true, run({ evaluator: 'evaluator:other:default' })).mode, 'shadow', 'another evaluator');
+  assert.equal(acceptStanding(rules, true, { ...CLEAN, evaluator: null }).mode, 'shadow', 'the executor no longer plays the evaluator');
+  const held = { ...CLEAN, holds: [{ reason: 'A run accepted case cas_1.', heldAt: T(2) }] };
+  assert.equal(acceptStanding(rules, true, held).mode, 'person');
+  assert.match(acceptStanding(rules, true, held).reason, /held at person: A run accepted case cas_1\. Accepting a policy again lifts the hold/);
+  assert.equal(acceptStanding(rules, true, { ...held, acceptedAt: T(3) }).mode, 'shadow', 'a hold older than the policy is lifted, and the clean run before it no longer counts');
+  const shadow = { ...rules, gates: { ...rules.gates, accept: 'shadow' as const } };
+  assert.equal(acceptStanding(shadow, true, held).mode, 'person', 'a hold binds whatever the policy says');
+  assert.equal(acceptStanding(shadow, true, CLEAN).mode, 'shadow');
 });
 
 test('a gate is the system\'s only with rules in force and a wall in force', () => {

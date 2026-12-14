@@ -615,6 +615,68 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE check_runs ADD COLUMN argv TEXT;
     `,
   },
+  {
+    // Canaries (autonomous delivery stage 5, slice 7a): known-bad candidates a
+    // project keeps, the runs that replay them to the evaluator, and the gates
+    // held at a person after a run accepted one. Additive: no table that
+    // existed changes.
+    version: 13,
+    sql: `
+      CREATE TABLE canary_cases (
+        case_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        -- The order, revision and review the candidate came from.
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL,
+        review_id TEXT NOT NULL REFERENCES reviews(review_id),
+        source TEXT NOT NULL CHECK (source IN ('first_delivery_failed', 'returned_by_person')),
+        -- The agreement in force (JSON) and the person's original request.
+        contract TEXT NOT NULL,
+        original_request TEXT NOT NULL,
+        -- The criteria known to fail (JSON list of IDs).
+        failing TEXT NOT NULL,
+        -- The kept files (JSON list of path, digest, size); their bytes lie under
+        -- the state directory, canaries/<case_id>/files.
+        files TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX canary_cases_by_project ON canary_cases (project_id, created_at);
+
+      CREATE TABLE canary_runs (
+        run_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        policy_digest TEXT NOT NULL,
+        -- The digest of the accepted check set the run used; NULL where none was accepted.
+        check_set_digest TEXT,
+        -- The evaluator, as a role actor.
+        evaluator TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        -- NULL while the run is open.
+        outcome TEXT CHECK (outcome IN ('clean', 'miss', 'inconclusive', 'interrupted')),
+        -- The result of each case and variant (JSON).
+        results TEXT NOT NULL DEFAULT '[]',
+        known_tokens INTEGER NOT NULL DEFAULT 0 CHECK (known_tokens >= 0),
+        unknown_calls INTEGER NOT NULL DEFAULT 0 CHECK (unknown_calls >= 0),
+        reason TEXT
+      );
+
+      CREATE INDEX canary_runs_by_project ON canary_runs (project_id, started_at);
+
+      CREATE TABLE gate_holds (
+        hold_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        gate TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        -- What caused the hold (JSON).
+        cause TEXT NOT NULL,
+        held_at TEXT NOT NULL
+      );
+
+      CREATE INDEX gate_holds_by_project ON gate_holds (project_id, gate, held_at);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

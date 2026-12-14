@@ -21,6 +21,7 @@ import type { HealthResult } from '../../src/core/protocol.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
 import { ENGINES, wallEnv } from '../helpers/wall.ts';
+import { cleanRun, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { acceptChecks, acceptPolicy, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -123,10 +124,13 @@ function filesOf(s: Spelling): Record<string, string> {
 }
 
 async function setup(s: Spelling, executorScript: Record<string, unknown>, rules: Record<string, unknown> | null = null, env: Record<string, string> = {}): Promise<Drill> {
-  const d = await baseSetup(executorScript, filesOf(s), 'project', env);
+  // With the accept gate in auto, a counted pass closes an order only after a clean run of the canaries (J12): the owner's run comes first.
+  const needsRun = (rules?.gates as { accept?: string } | undefined)?.accept === 'auto' && (rules?.acceptance as { evaluatorMayJudge?: boolean } | undefined)?.evaluatorMayJudge === true;
+  const d = await baseSetup(needsRun ? withSeed(executorScript) : executorScript, filesOf(s), 'project', env);
   for (const [target, link] of s.links) symlinkSync(target, join(d.project, link));
   await acceptChecks(d);
   if (rules) await acceptPolicy(d, rules);
+  if (needsRun) await cleanRun(d);
   return d;
 }
 
@@ -136,6 +140,7 @@ const requestsOf = (file: string): { purpose: string; request: Record<string, un
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line) as { purpose: string; request: Record<string, unknown> })
+        .filter((x) => x.request.originalRequest !== SEED_REQUEST)
     : [];
 
 async function recording(scenarios: unknown[], more: Record<string, unknown> = {}): Promise<{ executorScript: Record<string, unknown>; requests: (purpose: string) => Record<string, unknown>[] }> {
