@@ -800,7 +800,11 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
     }
     probe.release();
     if (!found) child.kill('SIGKILL');
-    await Promise.race([exited, Bun.sleep(5_000)]);
+    // A time limit that does not outlive the wait: a timer left running would
+    // keep the service from exiting until it fired.
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([exited, new Promise<void>((resolve) => (limit = setTimeout(resolve, 5_000)))]);
+    clearTimeout(limit);
     if (!found) {
       await wall.close();
       return failed(findable, query === null ? 'the system did not answer which sandbox a process is in' : 'no process of the trial run was found');
