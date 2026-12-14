@@ -4,9 +4,9 @@ summary: A second wall engine built on Anthropic's sandbox runtime — chosen wi
 category: decisions
 tags: [decisions, containment, executors, dependencies]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # The wall with a way out (sandbox runtime)
@@ -15,7 +15,8 @@ The bubblewrap wall of stage 1 gives a process no network, so a coding agent tha
 
 ## Chosen by the owner, not yet the default
 
-`VIGIVELA_WALL=srt` selects it. The bubblewrap wall stays the default until the same drills pass on a Mac, where the engine answers `unavailable` today. Every wall drill of stage 1 runs once for each engine.
+`VIGIVELA_WALL=srt` selects it. The bubblewrap wall stays the default; on a Mac it reports itself unavailable and names `VIGIVELA_WALL=srt` as the remedy. Every wall drill of stage 1 runs once for each engine (on a Mac, the bubblewrap runs are skipped with that reason).
+> **Status: Outdated** (2026-12-14) — was "the engine answers `unavailable` on a Mac"; now it confines there (see "On a Mac").
 
 ## It shows what the old wall shows, and no more
 
@@ -45,14 +46,25 @@ The whole agent is behind one wall, so a command it runs finds what the agent fi
 
 `@anthropic-ai/sandbox-runtime`, pinned to one exact version. It runs on Bun and inside the compiled executable; two helper files are carried in the program and written to the state directory at start. It needs `bwrap`, `socat` and `rg` on the machine, and `socat` must be installed where the wall shows it, because the bridge to the proxy runs behind the wall too. A killed service leaves its bridge processes; it wrote their sockets down, and the next service ends exactly those.
 
+## On a Mac
+
+The runtime builds a `sandbox-exec` profile instead of a bubblewrap command line. A Mac has no mounts and no namespaces, so the wall does in other ways what Linux does with them (→ `tasks/2026-12-14-mac-wall-engine/todo.md`, Decisions):
+
+- **The profile, extended.** The wall checks the runtime's command word by word and refuses one of another form. It then appends denies, each naming its operations and answering "no such file": the keychain's services and a few others, the host name, routes, process table and hardware identity, everything outside what is shown, the hidden directories inside what is shown, and the runtime's shared scratch directory. The system list is short and found by trial, never `/System` itself.
+- **Scratch space of its own.** Each process gets a home and a temporary directory in the service's state directory, shown to it alone and removed when it ends. A link in that home leads to a file its adapter needs (the agent's login).
+- **What it leaves running ends with it.** A supervisor outside the sandbox starts a reaper inside, and the reaper starts the program. In a sandbox `kill -KILL -1` reaches every process of that sandbox and no other. The reaper sweeps at the program's end and when it is stopped. Its watcher sweeps when the lifeline ends: a FIFO only the service holds open for writing.
+- **No bridges.** The runtime's proxies run inside the service's process, so the engine starts no process of its own.
+- **The agent's login.** Claude Code keeps its login in the keychain on a Mac, and the wall closes the keychain. Such an agent is reported as needing its login, with the reason, and is not started. What to do beyond that is open (todo.md, Open items).
+
 ## What stays open
 
-- The Mac half: the list of what a process must read there, and the drills on a Mac.
+- The Mac half: built in the Mac round. Three points wait for the user: the agent's keychain login, a process that ends the reaper first, and what a walled process may still learn about the machine.
 - Renewing the agent's login without a person.
 - Commands for the agent behind an inner wall.
 - A stop that arrives while a wall is being built is handled in code and has no drill: the window is a few milliseconds.
 
 ## See also
+- [[lessons/mac-wall]]
 
 - [[decisions/claude-code-executor]]
 - [[decisions/autonomous-delivery]]
