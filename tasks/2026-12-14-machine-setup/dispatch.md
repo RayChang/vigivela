@@ -1,6 +1,6 @@
 # Dispatch table: setting up a machine
 
-Waits for the user's approval. The design is `design.md`; the specification's "Setting up a machine" says what must hold.
+Approved by the user on 2026-12-14, batch 1 to start at once. The design is `design.md`; the specification's "Setting up a machine" says what must hold.
 
 | # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
 |---|---|---|---|---|---|---|---|
@@ -10,7 +10,7 @@ Waits for the user's approval. The design is `design.md`; the specification's "S
 | 4 | The try-out: one call outside an order, behind the wall, on the payer agreed to, in an empty directory | main session | default / opus | session | main, after 3 | `src/service/tryout.ts` (new), `src/executor/adapter.ts`, `src/executor/claude-code.ts`, `src/executor/model-api.ts`, `src/service/handlers.ts`, `src/core/protocol.ts`, `src/core/contracts.ts`, `test/integration/drill-tryout.test.ts` (new) | `bun run build && bun test --timeout 30000 test/integration/drill-tryout.test.ts test/integration/contract-executors.test.ts`; `bun run typecheck` |
 | 5 | `vigivela setup`, its flags for scripts, and the question in `init` | `dispatch-implementer` | scoped / sonnet | medium | 2, after 4 | `src/cli/setup.ts` (new), `src/cli/main.ts`, `src/cli/interactive.ts`, `src/cli/format.ts`, `test/integration/setup.test.ts` (new), `test/integration/init.test.ts` | `bun run build && bun test --timeout 30000 test/integration/setup.test.ts test/integration/init.test.ts`; `bun run typecheck` |
 | 6 | Every changed task checked by someone who did not write it | `dispatch-verifier` | scoped / sonnet | medium | after each batch, and after 3 and 4 | none | the commands of the task → `VERDICT: PASS` |
-| 7 | Help text, knowledge base, the nine acceptance criteria one by one, the whole suite | main session | default / opus | session | last | `src/cli/main.ts` (help), `docs/vigivela-implementation-spec.md`, `kb/wiki/**`, `tasks/2026-12-14-machine-setup/todo.md` | `bun run build`, `bun run typecheck`, `bun run test` |
+| 7 | Help text, knowledge base, the ten acceptance criteria one by one, the whole suite | main session | default / opus | session | last | `src/cli/main.ts` (help), `docs/vigivela-implementation-spec.md`, `kb/wiki/**`, `tasks/2026-12-14-machine-setup/todo.md` | `bun run build`, `bun run typecheck`, `bun run test` |
 
 - **Split:** yes. Tasks 1 and 2 have no file in common and do not need each other. Tasks 3, 4 and 5 are one chain.
 - **`dispatch-expert`:** none proposed. Task 3 has a migration, but of one new table that changes no other.

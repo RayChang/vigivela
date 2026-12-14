@@ -120,7 +120,7 @@ Agreed with the user on 2026-12-14 (`tasks/2026-12-14-machine-setup/design.md`).
 
 **Deliverables.** `vigivela doctor`; the machine's key file and the prompt without echo; the machine settings; `vigivela setup` and the question in `init`; the try-out.
 
-**Gate.** On a machine with a working wall and a signed-in executor, `setup` and then `init` in a new project ask two questions and one confirmation besides the review of the sources, and the next order is worked with no further configuration. The nine acceptance criteria of the design pass as drills with stand-ins, on Linux and on a Mac. One run with a real executor is the user's to allow.
+**Gate.** On a machine with a working wall and a signed-in executor, `setup` and then `init` in a new project ask two questions and one confirmation besides the review of the sources, and the next order is worked with no further configuration. The ten acceptance criteria of the design pass as drills with stand-ins, on Linux and on a Mac. One run with a real executor is the user's to allow.
 
 Left out: an installer and released programs, starting the service with the machine, further executors, and the login on a Mac, which setup reports early and does not solve.
 

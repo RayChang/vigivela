@@ -106,7 +106,16 @@ Until you set these, orders ask you:
   what it may decide alone vigivela policy
 ```
 
-- The answer is recorded as the project's own choice, with the payer, as `vigivela config executor` does now. **A later change of the machine's default does not touch existing projects**, so nobody's payer changes behind their back.
+- The answer is recorded as the project's own choice, with the payer, as `vigivela config executor` does now. **A later change of the machine's default does not touch existing projects**, so nobody's payer changes behind their back. `setup` then lists the projects that keep another choice.
+- **Changing an existing project.** `init` run again where the project's choice differs from the machine's default shows both and asks. Enter keeps what the project has, since the payer may change:
+
+  ```
+  This project's AI:       Claude API, paid by use (key machine:anthropic)
+  This machine's default:  Claude Code, paid by your subscription (max)
+  Change to the default? [y/N]
+  ```
+
+  The same default leaves nothing to ask. Any other executor is chosen with `vigivela config executor`, as today. Orders follow the rule that holds for every change of executor: one without an authorization goes on with the new executor, one that was authorized waits (`executor_not_authorized`).
 - Without a machine default, `init` works as today and names `vigivela setup`.
 - Scripts: `--accept-discovered` alone keeps today's meaning and chooses no executor. A new flag `--use-default-executor` takes the default, together with `--billing`.
 - `init` still accepts no checks and no policy.
@@ -158,7 +167,8 @@ The table in slice 3 needs the next free migration number. The branch that build
 7. Outside a terminal, `setup` without its flags changes nothing, exits non-zero and names the flags.
 8. `doctor` changes no file and no row.
 9. A failed try-out leaves the former default in force.
+10. After the machine's default changes, `setup` names the projects with another choice, and `init` in one of them asks once; Enter leaves the executor and the payer as they were, yes records the default as the project's choice, and the project's ID, sources, checks, policy and orders stay.
 
 ## Open items
 
-None. Decided by the user on 2026-12-14: the flow as above, and a project keeps the choice it confirmed when the machine's default changes. The PRD's table in R05 says so now.
+None. Decided by the user on 2026-12-14: the flow as above, a project keeps the choice it confirmed when the machine's default changes, and `init` run again offers the change. The PRD's table in R05 says so now.
