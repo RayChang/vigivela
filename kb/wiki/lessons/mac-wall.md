@@ -80,6 +80,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The same loop with the wall off: all three services lost the lock 5 times out of 6.
 - **Tripwire.** Before blaming a change for a failure, run the failing case without it (here `VIGIVELA_WALL=off`), and check `git diff origin/develop -- <file>` for the code that fails.
 
+## A test of membership needs a mark that only the members lack
+
+- **Failure mode.** The first rule for "a process of this run" was "sandboxed, and may read the run's directory". On this Mac 130 sandboxed processes of the user may read a directory under `/private/tmp`: the system's helpers and the coding agent's own sandboxed tools. Ending them all would have been the service's teardown.
+- **Signal.** A trial that counted, before any code, how many processes the rule would match on the real machine.
+- **Tripwire.** `runProcesses` also requires that the process may *not* read a directory beside the run (`<state>/wall/elsewhere`), which no run is shown and a broad reader may read. The unit test "may read its directory and not the directory beside it" fails without that condition. The mutation that drops it is never run live, because it would end the system's processes.
+
+## A path that does not exist answers "no" for everyone
+
+- **Failure mode.** The first trial of the rule above used a directory that did not exist as the one beside the run. `sandbox_check` answers "no" for a path that does not exist, so every process passed the second test and the rule seemed to work.
+- **Signal.** The count matched a single process only after the directory was made. Before that it matched 130, including processes that could not have been the run's.
+- **Tripwire.** The wall makes `<state>/wall/elsewhere` before it asks, and `endRun` returns without ending anything when either directory is missing.
+
+## A timer left running kept every service alive for five seconds
+
+- **Failure mode.** The trial at the wall's start waited for its process with `Promise.race([exited, Bun.sleep(5_000)])`. The race ended at once, but the timer stayed armed, and a Bun process does not exit while a timer is pending. Every service with the Mac wall took five seconds to stop, and the full suite took 1059 s instead of about 270 s. Every test still passed.
+- **Signal.** The suite's run time, then timing a service's start and stop with the wall on and off: 5004 ms against 7 ms.
+- **Tripwire.** The drill "a service with the wall stops at once" in `test/integration/drill-mac-wall.test.ts` fails above two seconds. A time limit inside a race is a `setTimeout` that is cleared after the race. A suite much slower than its last run is a failure to diagnose, not a pass.
+
 ## See Also
 - [[decisions/sandbox-runtime-wall]]
 - [[lessons/real-executors]]

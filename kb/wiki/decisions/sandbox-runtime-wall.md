@@ -52,13 +52,17 @@ The runtime builds a `sandbox-exec` profile instead of a bubblewrap command line
 
 - **The profile, extended.** The wall checks the runtime's command word by word and refuses one of another form. It then appends denies, each naming its operations and answering "no such file": the keychain's services and a few others, the host name, routes, process table and hardware identity, everything outside what is shown, the hidden directories inside what is shown, and the runtime's shared scratch directory. The system list is short and found by trial, never `/System` itself.
 - **Scratch space of its own.** Each process gets a home and a temporary directory in the service's state directory, shown to it alone and removed when it ends. A link in that home leads to a file its adapter needs (the agent's login).
-- **What it leaves running ends with it.** A supervisor outside the sandbox starts a reaper inside, and the reaper starts the program. In a sandbox `kill -KILL -1` reaches every process of that sandbox and no other. The reaper sweeps at the program's end and when it is stopped. Its watcher sweeps when the lifeline ends: a FIFO only the service holds open for writing.
+- **What it leaves running ends with it.** A supervisor outside the sandbox starts a reaper inside, and the reaper starts the program. In a sandbox `kill -KILL -1` reaches every process of that sandbox and no other. The reaper sweeps at the program's end and when it is stopped. Its watcher sweeps when the lifeline ends: a FIFO only the service holds open for writing. A program can end its reaper, because both are in one sandbox. What it left is then ended by the service from outside. The service asks the system which processes are sandboxed and may read the run's scratch directory but not a directory beside it, and ends them when the run is released, and after a restart for every run left on disk.
 - **No bridges.** The runtime's proxies run inside the service's process, so the engine starts no process of its own.
 - **The agent's login.** Claude Code keeps its login in the keychain on a Mac, and the wall closes the keychain. Such an agent is reported as needing its login, with the reason, and is not started. What to do beyond that is open (todo.md, Open items).
 
 ## What stays open
 
-- The Mac half: built in the Mac round. Three points wait for the user: the agent's keychain login, a process that ends the reaper first, and what a walled process may still learn about the machine.
+- The Mac half: built in the Mac round. The user decided all four open points:
+  - the agent's keychain login is an honest stop now, with a live check of a dedicated configuration directory next round;
+  - a process that ends the reaper is ended by the service;
+  - what a walled process may still learn is accepted;
+  - the service lock's race goes to its own branch.
 - Renewing the agent's login without a person.
 - Commands for the agent behind an inner wall.
 - A stop that arrives while a wall is being built is handled in code and has no drill: the window is a few milliseconds.

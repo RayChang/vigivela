@@ -72,6 +72,15 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 12. **The real agent's login on a Mac: an honest stop now, the rest the user's.** Behind the Mac wall, a Claude Code that says it is logged in while it has no login file is reported as `login_required` with a message that says its login is in the keychain, which no walled process reaches, and names what the owner can do (the model API with a key, or `VIGIVELA_WALL=off`). The agent is not started, the order waits for a person (`executor_login`), and no message names a directory or a tool to install. Before this, the agent was started and the order was blocked with `executor_error: Claude Code ended with success: Not logged in · Please run /login`, which tells a logged-in owner to log in. Reason: the brief asks for an honest stop and not to decide for the user; the options for going further are open item 1.
 13. **"The existing stand-in drills must pass behind the Mac wall"** is read as: the drills that run the stand-in behind a wall. They pass (drill-claude-code's walled drill, drill-key-file's, and on a Mac every drill that keeps the default wall). Forcing every drill of drill-claude-code behind the wall gave 3 pass and 8 fail, all from the drills' design and not from the Mac: some assert that there is no wall (`off`), and the others read the stand-in's record of its calls, which it writes into its own directory, read-only behind any wall (on Linux too). Falsified by: a drill of drill-claude-code that fails behind the Mac wall for a reason the Linux wall would not give.
 
+14. **What outlives a reaper is ended by the service, from outside its sandbox (the user's decision on open item 2).**
+    - A process of a run is a process of this user that is sandboxed, may read the run's scratch directory, and may not read `<state>/wall/elsewhere`, a directory no run is shown. The system answers both questions through `sandbox_check`, called with `bun:ffi`. On arm64 the variadic path is passed as the ninth argument, which lands on the stack where a variadic callee reads it.
+    - The second test is needed. On this Mac, 130 sandboxed processes of the user (the system's helpers, and the coding agent's own sandboxed tools) may read a directory under `/private/tmp`. All of them but the run's process may also read the directory beside it.
+    - The service ends a run's processes when it releases the run, for every run directory left when the wall starts or closes, and in a trial at start. A wall that cannot find the processes of a trial run reports itself unavailable, rather than promising a teardown it cannot do.
+    - The record of a run that was under way is its scratch directory, which the service writes before the run starts. It is per process, and checks have one as well, where an order has none.
+    - The reaper, its watcher and the lifeline stay: they end everything when nothing has ended the reaper.
+    - The time limit adds no case. While the reaper lives, the service's signal reaches it and it sweeps. Once a program has ended its reaper, its run ends at once, because the supervisor reads no status, and is released.
+    - Falsified by: a process of a run that the query does not find (the drills fail), or an unrelated process it finds (the unit test fixes the rule; the trial counted the system's own).
+
 ### Shared code changed (for the Linux machine to check)
 
 - `src/engine/wall.ts`, `detectWall`'s bubblewrap branch: a darwin-only early return before `findProgram('bwrap')`. Linux: unchanged path.
@@ -99,7 +108,7 @@ The runtime's own macOS profile (0.0.83), measured with `sandbox-exec` on this M
 
 Each waits for the user's decision; the round passes only when each is decided.
 
-1. **The real agent's login on a Mac.** Claude Code keeps its login in the keychain on a Mac, and this wall closes the keychain to every walled process (point 3, U8). A walled `claude` therefore finds no login. Options:
+1. **The real agent's login on a Mac.** *Decided by the user (2026-12-14): option (a) in this round, the honest stop already built (`167c640`). The live check of option (d), a dedicated configuration directory whose login is a file, comes in the next round, with the user's consent at that time.* Claude Code keeps its login in the keychain on a Mac, and this wall closes the keychain to every walled process (point 3, U8). A walled `claude` therefore finds no login. Options:
    - (a) *An honest stop* (recommended for this round). When the agent's login is not a file in its configuration directory, the Claude Code executor reports itself unavailable for the reason `login`, with a message that says the login is in the keychain, which no walled process reaches, and names what the owner can do (the model API executor with a key, or this executor without the wall). No hang, no retry, no message about a missing installation. A drill runs the stand-in in a mode where its login is not a file.
    - (b) *Open the keychain to the agent.* That means the keychain's services and the login keychain's file. A profile cannot open one item: the agent could ask for every item of that keychain. Under S27 only the agent itself runs behind the wall, but U8 would no longer hold for it. Not recommended.
    - (c) *A token for the agent.* The service would read a token made with `claude setup-token` from a store and pass it into the wall. That is passing on a coding agent's login, which the invariant forbids. Not possible without changing the invariant.
@@ -108,8 +117,17 @@ Each waits for the user's decision; the round passes only when each is decided.
      - It writes `~/.claude/.credentials.json` (mode 0600, plaintext) only when the Keychain rejects the write, as in an SSH session where the Keychain stays locked. That is the storage it uses on Linux.
      - A different `CLAUDE_CONFIG_DIR` still keys a Keychain entry to that directory.
      - On this Mac `~/.claude/.credentials.json` does not exist (only its existence was checked; no keychain item was touched).
-     - Whether a logged-in Claude Code on a Mac uses such a file when it is present, and how the owner would make one on purpose, needs a live check, which this round does not make. Worth trying in a later round; if it works, (a) becomes a remedy the owner can follow.
-2. **A process that ends the reaper.** The reaper and the program are in one sandbox, so the program can signal the reaper and its watcher. A process that kills both first, then leaves its group and session, outlives the end of its run. It stays confined (no file outside its own scratch path, no network once `release` withdraws its hosts) until the machine restarts or someone ends it. Options:
+     - Whether a logged-in Claude Code on a Mac uses such a file when it is present, and how the owner would make one on purpose, needs a live check, which this round does not make.
+     - A shape for that check, taken as a concept only from a tool the user showed that runs Claude Code under several accounts. The user does not want that tool used, installed or depended on, so Vigivela would hold such a directory itself. The owner would log in to it with Claude Code's own command, `CLAUDE_CONFIG_DIR=<dir> claude auth login`.
+       - Each account is a `CLAUDE_CONFIG_DIR` profile, and on a Mac each profile's login is a Keychain item keyed to the profile's directory (`Claude Code-credentials-<first 8 hex of sha256(dir)>`). So a profile alone still keeps its login in the Keychain.
+       - A profile for Vigivela alone, logged in once while the Keychain refuses the write (for instance behind a profile that closes the Keychain's services, as this wall does), might keep its login as `<profile>/.credentials.json`.
+       - The wall would show that file read-only, and the owner's own login in the Keychain would never be reached.
+       - To check live:
+         - that the login falls back to the file;
+         - that later runs read it;
+         - how token renewal behaves with a read-only file (a renewal it cannot save might be repeated on each run, or might fail if the refresh token is replaced);
+         - that the probe and the wall follow `CLAUDE_CONFIG_DIR`. Worth trying in a later round; if it works, (a) becomes a remedy the owner can follow.
+2. **A process that ends the reaper.** *Decided by the user (2026-12-14): option (d), the service's teardown, in this round. Built in `bc7d352` and `28dee57`; see Results, "The service's teardown".* The reaper and the program are in one sandbox, so the program can signal the reaper and its watcher. A process that kills both first, then leaves its group and session, outlives the end of its run. It stays confined (no file outside its own scratch path, no network once `release` withdraws its hosts) until the machine restarts or someone ends it. Options:
    - (a) Record it as a residual (recommended for this round). It needs a process that sets out to do it; the drills cover every process that does not.
    - (b) Try a second sandbox around the program inside the first, so that the program cannot signal the reaper. Whether `sandbox-exec` can be nested, and whether the reaper can still end what is in the inner one, is not tried.
    - (c) Have the service find the leftovers itself (by a mark in each process's environment or arguments). A process can drop such a mark, so this narrows the gap but does not close it.
@@ -124,9 +142,9 @@ Each waits for the user's decision; the round passes only when each is decided.
        - `sandbox_check` is not a documented API.
        - It takes variable arguments, which `bun:ffi` does not call directly. It would need a trial in the compiled program, or a small helper built with the system's compiler.
        - A drill must show a process that ends the reaper and escapes being ended at normal end, at a time limit, and after a killed service.
-3. **What a process can still learn about the machine.** The user's name (`id -un`; on Linux `/etc/passwd` gives the same); the kind, version and architecture of the system (`uname -s -r -m`, `sw_vers`); the local time zone; the names in `/` (listing `/` cannot be refused without breaking every program); that the directories leading to what is shown exist; the time and its own process ID. Closed: the host and computer names, network interfaces, addresses and routes, the serial number and hardware identity, the model, the process table, the user list, the home directories, and whether any other file or directory exists. Options: (a) accept the list as what a walled process may know; (b) close more of it, such as the user name, by giving the process a made-up user database, or `sw_vers` by hiding its file, at the cost of programs that need them; (c) leave the decision for the Linux and Mac walls together. Recommended: (a). Linux shows the same kind of facts, and the drill "names the machine" fails the day any of the closed ones opens.
+3. **What a process can still learn about the machine.** *Decided by the user (2026-12-14): option (a). The list below is what a walled process may know; the drill "names the machine" fails the day a closed one opens.* The user's name (`id -un`; on Linux `/etc/passwd` gives the same); the kind, version and architecture of the system (`uname -s -r -m`, `sw_vers`); the local time zone; the names in `/` (listing `/` cannot be refused without breaking every program); that the directories leading to what is shown exist; the time and its own process ID. Closed: the host and computer names, network interfaces, addresses and routes, the serial number and hardware identity, the model, the process table, the user list, the home directories, and whether any other file or directory exists. Options: (a) accept the list as what a walled process may know; (b) close more of it, such as the user name, by giving the process a made-up user database, or `sw_vers` by hiding its file, at the cost of programs that need them; (c) leave the decision for the Linux and Mac walls together. Recommended: (a). Linux shows the same kind of facts, and the drill "names the machine" fails the day any of the closed ones opens.
 
-4. **Concurrent autostarts can leave no service (pre-existing, shared code).** `src/service/lock.ts` takes the lock with `BEGIN EXCLUSIVE` and `busy_timeout = 0`. When three services start at once, each can see the others' shared lock and give up, so no service runs and every client fails after 10 s with `service_unavailable`. On this Mac this happened 5 of 6 times with the wall off. `service.test.ts` "concurrent clients autostart one service" fails when it happens.
+4. **Concurrent autostarts can leave no service (pre-existing, shared code).** *Decided by the user (2026-12-14): option (a), a separate bugfix branch after this round. Follow-up: `src/service/lock.ts` (`acquireServiceLock`) and the client's autostart; regression test `test/integration/service.test.ts` "concurrent clients autostart one service", made deterministic.* `src/service/lock.ts` takes the lock with `BEGIN EXCLUSIVE` and `busy_timeout = 0`. When three services start at once, each can see the others' shared lock and give up, so no service runs and every client fails after 10 s with `service_unavailable`. On this Mac this happened 5 of 6 times with the wall off. `service.test.ts` "concurrent clients autostart one service" fails when it happens.
    - Options:
      - (a) A separate bugfix branch: retry the lock for a short time, or have a client that finds no service after the losers exited start one again. The test then passes deterministically.
      - (b) Fix it in this round. It touches shared code that Linux runs, so Linux behavior changes.
@@ -266,6 +284,39 @@ The shared scratch drill must name `/private/tmp/claude/...`. A process cannot r
   - `drill-sandbox-runtime` 266: what the Linux runtime needs (`bwrap`, `socat`, `rg`).
   - `unit/wall` 244: a wall that gives no hosts, which is the bubblewrap wall.
   - `unit/secrets` 280: exact-case names on a file system that respects case.
+
+### The service's teardown (`bc7d352`, `28dee57`), seen red first
+
+- Three new drills in `drill-mac-wall`. In each, a program ends its reaper and its watcher. It finds them by their pids: the reaper is its parent, and the watcher started just before it, and a signal reaches nothing outside the sandbox. The program leaves a process in a session of its own.
+  - "is ended by the service when the run ends";
+  - "… when the check ends";
+  - "ended its watcher, and its reaper once the service was killed, is ended by the next service".
+- Against the build before the change:
+  - The first two failed: the leftover was still running 5 s after the run ended.
+  - The third, in its first form (only the watcher ended), passed. The next service's ending of the run's process group reached the living reaper, whose trap swept the sandbox. In its final form the reaper is ended after the service is killed, and it failed (the leftover was still running 5 s after the next service started).
+- After the change: `drill-mac-wall`, `drill-sandbox-runtime` and `unit/sandbox-runtime` → 25 pass, 3 skip, 0 fail.
+- Mutation pairs, with `m3.sh` in the scratchpad (mutate once, build, run, restore from HEAD, build, run):
+
+| Protection removed | Test | With the mutation | Restored |
+|---|---|---|---|
+| the teardown when a run is released | the two "when the run ends" and "when the check ends" drills | fail, fail | pass |
+| the teardown of runs left at start | "once the service was killed" | fail | pass |
+| the test of the directory beside the run | unit/sandbox-runtime "may read its directory and not the directory beside it" | fail | pass |
+
+  The third protection is proven with a stand-in for the system's answers, not live. Without that test the service would end the system's own sandboxed helpers.
+
+### The full suite after the teardown, and a slow stop it found
+
+- `bun run typecheck` → exit 0. `bun run test` → exit 1: 372 pass, 13 skip, 1 fail (the lock race of open item 4), 386 tests, 1059 s. No service was left afterwards.
+- 1059 s against about 270 s before. Timing the compiled service showed the cause: ready in about 300 ms (130 ms more than before, for the trial of the query), but stopped in 5004 ms with `srt`, against 7 ms with the wall off.
+  - The trial's `Promise.race([exited, Bun.sleep(5_000)])` left its timer armed, and the process waited for it before it exited.
+  - One pass of the query itself takes about 2 ms (1176 processes, 791 of them sandboxed).
+- Seen red first: the new drill "a service with the wall stops at once" took 5011 ms (`1f9d15b`).
+- Fixed in `7fcefea`: the timer is cleared after the race. After the fix, the service stopped in 7 to 16 ms, and `drill-mac-wall` → 13 pass, 0 fail.
+- The full suite again, after the fix: `bun run typecheck` → exit 0. `bun run test` → exit 1: 373 pass, 13 skip, 1 fail, 387 tests in 55 files, 304 s, and no service left. The one failure is the lock race again (open item 4, decided: its own branch). `bun test test/integration/service.test.ts` on its own, right after:
+  - the whole file → 4 pass, 1 fail (the same test);
+  - that one test three more times → pass, fail, pass.
+  - It fails about half the time on this Mac, with the wall on or off, and waits for its own branch.
 
 ### Final verification — dispatch-verifier: VERDICT: PASS
 
