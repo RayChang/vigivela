@@ -5,7 +5,7 @@ Started 2026-12-14 on the project's Linux machine, on branch `bugfix/flaky-servi
 ## Checklist
 
 - [x] The cause of each, with a probe that shows it (Working notes)
-- [ ] T1: the bridge test waits until one process carries each socket's argument; the test in a loop under load, before and after
+- [x] T1: the bridge test waits until one process carries each socket's argument; the test in a loop under load, before and after
 - [ ] T2: a unit test of the lock that is red with `BEGIN EXCLUSIVE`; then the lock takes `BEGIN IMMEDIATE`; the service tests pass
 - [ ] Independent verification after each (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
 - [ ] The KB page of the single instance says what the lock is now; the lesson is captured
@@ -67,6 +67,12 @@ None.
 
 ## Results
 
-Starting commit: `3547a62` (`develop`).
+Starting commit: `3547a62` (`develop`). Linux, x64, Bun 1.3.11. `bun install` → exit 0. `bun run build` → exit 0. `bun run typecheck` → exit 0.
 
-(To be filled as each item is done.)
+### T1: the bridge test (`a1d68dd`) — dispatch-verifier: VERDICT: PASS
+
+- The measure: the one test 150 times in a row while every core is kept busy (`bun test --timeout 30000 test/unit/sandbox-runtime.test.ts -t 'the bridges a killed service wrote down'` in a loop, with one `yes > /dev/null` per core).
+- Before the change: a first loop of 150 had a failure, with the two "ended a bridge process" lines (its count was not kept); a second loop → 150 pass, 0 fail. The race is rare here even under load.
+- After the change: 150 pass, 0 fail (the implementer's run), and 150 pass, 0 fail again (the verifier's run).
+- `bun test --timeout 30000 test/unit/sandbox-runtime.test.ts` → 10 pass, 1 skip, 0 fail. `bun run typecheck` → exit 0.
+- The verifier read the change: one hunk, the wait alone. It needs both stand-ins alive and exactly one process for each socket, which is the shell the test started. A shell that runs `sleep` without forking passes the wait at once. A stand-in that dies makes the wait time out, so it cannot pass wrongly.
