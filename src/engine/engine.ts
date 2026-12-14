@@ -1045,9 +1045,18 @@ export class Engine {
       );
       return;
     }
-    if (!executor.negotiate || rounds < 1) {
+    // The rules are read again before the call (J29): a call a restart cut short
+    // is not made where no wall is in force or the rules ask for no review now.
+    const noReview = !executor.negotiate
+      ? `The executor chosen for the project (${executor.name}) does not play the evaluator.`
+      : !this.wallInForce()
+        ? 'No wall is in force, so the evaluator was not asked to review the draft.'
+        : rounds < 1
+          ? 'The rules in force ask for no review of the draft, so the evaluator was not asked.'
+          : null;
+    if (noReview !== null) {
       // Nobody can be asked any more: the gate goes on without an agreement.
-      const sentence = `The executor chosen for the project (${executor.name}) does not play the evaluator.`;
+      const sentence = noReview;
       transaction(this.db, () => this.startGate(row, draft, this.draftNotes(row), this.lastIntakeExecutor(row), { agreed: false, sentence }, Math.max(rounds, 1), null, this.now()));
       return;
     }
@@ -2388,7 +2397,7 @@ export class Engine {
         if (limits.exhausted) {
           scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
           // The budget is used up. Where the owner's rules allow it, it is
-          // raised once while the work still gains criteria (rung 3).
+          // raised (as often as the rule says) while the work still gains criteria (rung 3).
           const extension = this.extendBudget(current, revision.workOrder, grant, limits, review, sequence, now);
           if (extension.verdict === 'allow') {
             const next = current.revision + 1;
@@ -2846,7 +2855,7 @@ export class Engine {
     };
   }
 
-  // --- The budget, extended once by a rule ---------------------------------------
+  // --- The budget, extended by a rule ---------------------------------------------
 
   // Whether the budget of an agreement that is used up is raised by a rule, and
   // to what. `review` is the failed review just recorded, `sequence` its number
@@ -3000,6 +3009,17 @@ export class Engine {
       });
       return;
     }
+    // The gate is read before the call (J29), not only where the request was
+    // planned: a call a restart cut short is not made again where the gate is a
+    // person's now (no wall, no rules, or a policy that leaves it at person).
+    const gate = this.gate(row.projectId, clarifying ? 'clarify' : 'unblock');
+    if (!gate) {
+      transaction(this.db, () => {
+        if (clarifying && question) this.questionToPerson(row, question, block, this.clarifyIsPersons(), this.now());
+        else if (asked) this.toPerson(row, asked, this.unblockIsPersons(), this.now());
+      });
+      return;
+    }
     await this.prepared(executor);
     // The order may have been decided while the executor was looked at.
     const fresh = loadOrder(this.db, row.orderId);
@@ -3009,7 +3029,6 @@ export class Engine {
     const base = this.baseRequest(row, project.root, documents);
     const resolverKept = this.kept(row.projectId, project.root);
     const limits = remainingLimits(this.db, row.orderId, grant);
-    const gate = this.gate(row.projectId, clarifying ? 'clarify' : 'unblock');
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
     const shareLeft = gate && grant.limits.maxTokens !== null ? Math.max(0, Math.floor(grant.limits.maxTokens * gate.rules.limits.resolutionShare) - used) : null;
     const remainingTokens = limits.tokensLeft === null ? null : shareLeft === null ? limits.tokensLeft : Math.min(limits.tokensLeft, shareLeft);

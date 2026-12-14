@@ -501,6 +501,48 @@ test('a call cut short by a restart is counted as a call of unknown size and mad
   assert.equal(r?.usage.totalTokens, null);
 });
 
+// J29: where the rules no longer ask for the review, a call a restart cut short is not made again.
+for (const [name, meanwhile, environment, sentence] of [
+  ['no wall is in force', async (): Promise<void> => undefined, (d: Drill): void => void (d.sb.env.VIGIVELA_WALL = 'off'), 'No wall is in force, so the evaluator was not asked to review the draft.'],
+  [
+    'the owner accepted rules that ask for no review',
+    async (d: Drill): Promise<void> => {
+      await acceptPolicy(d, rules(0));
+    },
+    (): void => undefined,
+    'The rules in force ask for no review of the draft, so the evaluator was not asked.',
+  ],
+] as [string, (d: Drill) => Promise<void>, (d: Drill) => void, string][]) {
+  test(`a call cut short is not made again where the rules ask for no review now: ${name}, so no second call is made and a person approves the draft and reads why`, async () => {
+    const { executorScript, requests } = await recording([
+      {
+        match: 'restart',
+        intake: [{ respond: 'proposal', proposal: draftWith([contains('A', 'result.txt', 'alpha'), human('H', 'Look at it.')]) }],
+        negotiate: [{ respond: 'wait' }, { respond: 'agree', procedures: [{ criterionId: 'H', procedure: H1 }], usage: [tokens('neg-2', 30)] }],
+        execute: [result],
+      },
+    ]);
+    const d = await setup(executorScript, rules(1));
+    const orderId = await submit(d, 'restart');
+    await until(d, orderId, 'the evaluator\'s call', () => roleCalls(d, orderId).length === 1);
+    await meanwhile(d);
+    await d.service.kill();
+    environment(d);
+    d.service = await startService(d.sb);
+    const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+    assert.ok(proposed.waiting?.detail.includes(sentence), proposed.waiting?.detail);
+    assert.equal(proposed.waiting?.detail.includes('does not play the evaluator'), false, proposed.waiting?.detail);
+    assert.deepEqual(
+      roleCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
+      [[1, 'interrupted', true]],
+    );
+    assert.equal(requests().filter((x) => x.purpose === 'negotiate').length, 1, 'the evaluator was asked once, before the restart');
+    assert.equal(kindsOf(d, orderId).includes('admitted'), false);
+    await decideOk(d, 'cancel', orderId, proposed.stateVersion, 'Enough.');
+    await until(d, orderId, 'closure', inState('closed'));
+  });
+}
+
 test('an order cancelled while the evaluator works is closed at once, and what the evaluator then returns changes nothing', async () => {
   const d = await setup(
     script([

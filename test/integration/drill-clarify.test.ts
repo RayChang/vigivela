@@ -777,33 +777,79 @@ test('auto: with the limits used up by the answer itself the answer is recorded,
 
 // --- 10. The gate is read again when the answer is applied ---------------------------------
 
-for (const [name, change, sentence] of [
-  [
-    'the owner accepted a policy that leaves the clarify gate at person',
-    async (d: Drill): Promise<void> => {
-      await acceptPolicy(d, { limits: { resolutionRuns: 2 } });
-      await restart(d);
-    },
-    "The clarify gate is a person's under the accepted policy. A person answers.",
-  ],
-  [
-    'the wall is gone',
-    async (d: Drill): Promise<void> => {
-      await d.service.stop();
-      d.sb.env.VIGIVELA_WALL = 'off';
-      d.service = await startService(d.sb);
-    },
-    "The clarify gate is a person's here: no wall is in force. A person answers.",
-  ],
-] as [string, (d: Drill) => Promise<void>, string][]) {
-  test(`the gate is read again when the answer is applied: ${name}, so the answer is not given to the worker and nothing of it is shown`, async () => {
+const POLICY_AT_PERSON = async (d: Drill): Promise<void> => {
+  await acceptPolicy(d, { limits: { resolutionRuns: 2 } });
+};
+const NO_WALL = (d: Drill): void => {
+  d.sb.env.VIGIVELA_WALL = 'off';
+};
+const CLARIFY_CASES = [
+  ['the owner accepted a policy that leaves the clarify gate at person', POLICY_AT_PERSON, () => undefined, "The clarify gate is a person's under the accepted policy. A person answers."],
+  ['the wall is gone', async () => undefined, NO_WALL, "The clarify gate is a person's here: no wall is in force. A person answers."],
+] as [string, (d: Drill) => Promise<void>, (d: Drill) => void, string][];
+
+for (const [name, meanwhile, environment, sentence] of CLARIFY_CASES) {
+  test(`a call cut short is not made again where the clarify gate is a person's now: ${name}, so the question is a person's, no conclusion is recorded and there is no answer to show`, async () => {
     const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }, answers('MARK-data/totals.csv', false, { evidence: ['MARK-EVIDENCE'] })])]);
     const d = await setup(r.executorScript, CLARIFY);
     const orderId = await approved(d, 'Add up the totals');
     await until(d, orderId, 'the resolver call', callIsOpen(d, orderId));
-    // The scripted resolver cannot answer a call that waits, so the service is restarted:
-    // the call that was cut short is made again and answers at once, under the changed rules.
-    await change(d);
+    await meanwhile(d);
+    await d.service.kill();
+    environment(d);
+    d.service = await startService(d.sb);
+    const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
+    assert.equal(waiting.nextAction.actor, 'person');
+    assert.deepEqual(
+      openBlocks(waiting).map((b) => [b.kind, b.rung, b.steps.map((s) => [s.rung, s.what])]),
+      [
+        [
+          'needs_decision',
+          4,
+          [
+            [2, 'A resolver is asked to answer it (run 1 of 2).'],
+            [4, sentence],
+          ],
+        ],
+      ],
+    );
+    // The call the restart cut short stays on record; no second call is made.
+    assert.deepEqual(
+      roleCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
+      [[1, 'interrupted', true]],
+    );
+    assert.equal(r.requests().filter((x) => x.purpose === 'resolve').length, 1, 'the resolver was asked once, before the restart');
+    // Nothing is concluded, and there is no answer to be kept with the question or shown.
+    assert.deepEqual(concluded(d, orderId), []);
+    assert.deepEqual(
+      questionRows(d, orderId).map((q) => [q.answer, q.answered_by, q.resolver_answer, q.resolver_by, q.resolver_mode]),
+      [[null, null, null, null, null]],
+    );
+    assert.equal(workerAnswers(r).length, 0);
+    assert.equal((waiting.pendingDecision as { question?: string } | null)?.question, QUESTION);
+    for (const text of [JSON.stringify(waiting), JSON.stringify(eventRows(d, orderId)), JSON.stringify(await report(d, orderId)), (await runCli(d.sb, d.project, ['list', '--json'])).stdout]) {
+      assert.ok(!text.includes('MARK-'), 'nothing of the answer is shown');
+    }
+    await decideOk(d, 'reply', orderId, waiting.stateVersion, 'totals.csv');
+    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+    assert.deepEqual(workerAnswers(r).map((a) => [a.answer, a.answeredBy]), [['totals.csv', undefined]]);
+    const rep = (await report(d, orderId)).report;
+    assert.deepEqual([rep?.autonomy?.resolverAnswers, rep?.autonomy?.assumptions], [[], []]);
+    assert.ok(!JSON.stringify(rep).includes('MARK-'));
+  });
+
+  // J29 behaviour 4: the guard after an answer stays. An answer a crash left on record, not applied, is applied
+  // under the rules of the restart: the one state a test writes to the database of its own stopped service.
+  test(`the gate is read again when an answer left unapplied by a crash is applied: ${name}, so the answer is not given to the worker and nothing of it is shown`, async () => {
+    const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }])]);
+    const d = await setup(r.executorScript, CLARIFY);
+    const orderId = await approved(d, 'Add up the totals');
+    await until(d, orderId, 'the resolver call', callIsOpen(d, orderId));
+    await meanwhile(d);
+    await d.service.kill();
+    leaveAnswered(d, orderId, { kind: 'answer', answer: 'MARK-data/totals.csv', assumed: false, evidence: ['MARK-EVIDENCE'], usage: [] });
+    environment(d);
+    d.service = await startService(d.sb);
     const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
     assert.equal(waiting.nextAction.actor, 'person');
     assert.deepEqual(
@@ -821,28 +867,20 @@ for (const [name, change, sentence] of [
     );
     assert.deepEqual(
       roleCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
-      [
-        [1, 'interrupted', true],
-        [2, 'answer', true],
-      ],
+      [[1, 'answer', true]],
     );
-    // Nothing is concluded, and nothing of the answer is kept with the question or shown.
     assert.deepEqual(concluded(d, orderId), []);
     assert.deepEqual(
       questionRows(d, orderId).map((q) => [q.answer, q.answered_by, q.resolver_answer, q.resolver_by, q.resolver_mode]),
       [[null, null, null, null, null]],
     );
     assert.equal(workerAnswers(r).length, 0);
-    assert.equal((waiting.pendingDecision as { question?: string } | null)?.question, QUESTION);
     for (const text of [JSON.stringify(waiting), JSON.stringify(eventRows(d, orderId)), JSON.stringify(await report(d, orderId)), (await runCli(d.sb, d.project, ['list', '--json'])).stdout]) {
       assert.ok(!text.includes('MARK-'), 'nothing of the answer is shown');
     }
     await decideOk(d, 'reply', orderId, waiting.stateVersion, 'totals.csv');
     assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
     assert.deepEqual(workerAnswers(r).map((a) => [a.answer, a.answeredBy]), [['totals.csv', undefined]]);
-    const rep = (await report(d, orderId)).report;
-    assert.deepEqual([rep?.autonomy?.resolverAnswers, rep?.autonomy?.assumptions], [[], []]);
-    assert.ok(!JSON.stringify(rep).includes('MARK-'));
   });
 }
 

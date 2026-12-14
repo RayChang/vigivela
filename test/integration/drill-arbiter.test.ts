@@ -767,6 +767,27 @@ test('an arbiter call cut short by a restart is counted as a call of unknown siz
   );
 });
 
+test('an arbiter call cut short is not made again where no wall is in force now: one call is on record, no second is made, and a person decides', async () => {
+  const { executorScript, requests } = await recording([scenario('restart', [{ respond: 'wait' }, decision('allow', 'ARBITER-WHY fine.')])]);
+  const d = await setup(executorScript, rules());
+  const orderId = await submit(d, 'Please restart the service');
+  await until(d, orderId, 'the arbiter call', callIsOpen(d, orderId));
+  await d.service.kill();
+  d.sb.env.VIGIVELA_WALL = 'off';
+  d.service = await startService(d.sb);
+  const waiting = await waitingOnPerson(d, orderId);
+  assert.equal(waiting.nextAction.actor, 'person');
+  assert.deepEqual(
+    arbiterCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
+    [[1, 'interrupted', true]],
+  );
+  assert.equal(asked(requests).length, 1, 'the arbiter was asked once, before the restart');
+  assert.deepEqual(concluded(d, orderId), []);
+  assert.equal(kindsOf(d, orderId).includes('change_admitted'), false);
+  await decideOk(d, 'cancel', orderId, waiting.stateVersion, 'Enough.');
+  await until(d, orderId, 'closure', inState('closed'));
+});
+
 test('an answer a restart finds recorded and not applied is applied, under the same guards', async () => {
   const d = await setup(script([scenario('recorded', [{ respond: 'wait' }, decision('allow', 'ARBITER-WHY second call.')])]), rules());
   const orderId = await submit(d, 'Please apply what is recorded');
