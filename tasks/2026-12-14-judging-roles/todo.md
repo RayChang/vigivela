@@ -510,6 +510,13 @@ and, for a question, by:
 
 Not specified yet. Claude Code is a program the service starts behind the wall; a role played by it needs a process started for a role call (recorded, and stopped after a restart, as an attempt's), with the project read-only. It could play `negotiate`, `arbitrate` and `resolve` that way. It cannot play `judge` as specified: a pass counts only with a run the service recorded (J9), and the agent has no way to ask the service for a run short of a tool bridge into the wall. Decided after slice 9a, with the user where it changes what they can use (Open items).
 
+### Mutations to check
+
+For the mutation worker at the end of the stage. Each line is a change to `src/` that a named test must catch; every mutation is restored. The list grows with the slices.
+
+- `settleArbitration`, first condition: without `verdict?.verdict !== 'allow'`, the drill "an allow the arbiter gave is not applied when the rules, as accepted since, no longer allow the change" fails; without `!gate.rules.change.arbiter`, "a deny the arbiter gave is not applied when the owner has since turned the arbiter off" fails. These two tests were added after the slice's verification and were read by nobody but their author: the mutation is their check.
+- `settleArbitration`, the denial with no grant ("The grant was revoked."): not reachable (a `revoke` during the call blocks the order first, and `applyArbitration` then only marks the call applied; drilled). Kept as a guard.
+
 ### Deviations from the design
 
 | Design | Built | Why |
