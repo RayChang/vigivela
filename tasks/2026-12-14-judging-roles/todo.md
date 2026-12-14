@@ -13,7 +13,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 1: the roles at the boundary. Request and response types of `negotiate`, `judge`, `arbitrate`, `resolve`; validation of what a role returns; the scripted executor plays them; `role_calls`; the four usage phases; the contract test of the arbiter's request
 - [x] Slice 2: the resolver at `unblock`. Rung 2 for `no_progress` and `rounds`; `priorResolution`; `resolutionRuns`, `resolutionShare`; a proposed change goes to the `change` gate; `impossible` reaches a person with the options; the budget extension by rule; `shadow`
 - [ ] Slice 3: the evaluator judges at `accept`. The procedure, the runs it causes behind the wall, `pass` without a recorded run stored as `pending`; `acceptance.*`; `shadow`
-- [ ] Slice 4: the contract before work. `negotiate` in `draft`: objections, rounds, the procedure frozen with the revision, the mark "needs a person"; admission names the agreement
+- [x] Slice 4: the contract before work. `negotiate` in `draft`: objections, rounds, the procedure frozen with the revision, the mark "needs a person"; admission names the agreement
 - [ ] Slice 5: the arbiter at `change`. A second lock on a change the rules allow: allow, deny, escalate; out of shape or unavailable reaches a person
 - [ ] Slice 6: holdout checks. `hidden` paths of a registered check: absent from the work copy and from what a model may read; a failure tells the worker the name and what passing shows
 - [ ] Slice 7: canaries and the sampled audit. Known-bad cases kept by the service, their steering variants, `vigivela canaries`; `accept` in `auto` only after a clean run; a miss holds the gate at `person`; `acceptance.auditSample`, `vigivela audits`

@@ -36,7 +36,7 @@ function toCheck(criterion: Record<string, unknown>): unknown {
     case 'command':
       return { kind: 'command', name: criterion.name };
     case 'human':
-      return { kind: 'human', instructions: criterion.instructions };
+      return criterion.needsPerson === true ? { kind: 'human', instructions: criterion.instructions, needsPerson: true } : { kind: 'human', instructions: criterion.instructions };
     default:
       throw new AnswerError(`criterion ${String(criterion.id)} has the unknown check "${String(criterion.check)}"`);
   }
@@ -148,6 +148,7 @@ const PROPOSAL_SCHEMA = {
           text: { type: 'string' },
           name: { type: 'string' },
           instructions: { type: 'string' },
+          needsPerson: { type: 'boolean' },
         },
         required: ['id', 'expected', 'check'],
         additionalProperties: false,
@@ -229,7 +230,7 @@ export const PROPOSAL_RULES = `A proposal holds:
 - criteria: how the service will check the result. Each has an id (A, B, ...), what is expected, and one check:
   - file_exists (give "path"), text_contains or text_absent (give "path" and "text"): the service runs these on the delivered files.
   - command (give "name"): a registered check from the list below, by its name. You cannot define a command.
-  - human (give "instructions"): a person looks. Use it only where nothing above can show it.
+  - human (give "instructions"): someone looks. Use it only where nothing above can show it. Set "needsPerson" to true only when a person, and not a reviewer who follows a written procedure, must judge it.
   Prefer checks the service can run, and make them ones that fail on the project as it is now and pass only when the work is done.
 - stopConditions: conditions under which the work must stop and go back to the person. May be empty.
 
@@ -258,6 +259,14 @@ export function orderSection(request: ExecutorRequest): string[] {
       ].join('\n\n'),
     ),
   ];
+}
+
+// What the evaluator objected to in the draft, when it did: the revised
+// proposal must answer each objection.
+export function objectionsSection(request: ExecutorRequest): string[] {
+  if (request.objections.length === 0) return [];
+  const lines = request.objections.map((o) => `${o.field}: ${o.mustSay}`);
+  return [section('Objections of the evaluator to the draft', `A separate reviewer read the draft above and will not agree to it as it stands. Each line is a field of the proposal and what it must say.\n${bullets(lines)}\nAnswer with the whole revised proposal.`)];
 }
 
 // Why the previous result came back, when it did.

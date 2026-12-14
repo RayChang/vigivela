@@ -9,7 +9,7 @@ import { chmod, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
-import { returnedSection } from '../../src/executor/brief.ts';
+import { objectionsSection, returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type SpawnOptions } from '../../src/executor/adapter.ts';
 import {
   billingSourceOf,
@@ -55,6 +55,7 @@ function request(overrides: Partial<ExecutorRequest> = {}): ExecutorRequest {
     priorReview: null,
     returnReason: null,
     priorResolution: null,
+    objections: [],
     overriddenStopConditions: [],
     ...overrides,
   };
@@ -362,6 +363,26 @@ test('the worker\'s brief shows the resolver\'s approach and each line of what i
   // No approach: no section, and no mention of one.
   assert.deepEqual(returnedSection(request({ purpose: 'execute', priorResolution: null })), []);
   assert.doesNotMatch(workPrompt(request({ purpose: 'execute', workOrder: ORDER, returnReason: 'Criterion A failed.' })), /Another approach|separate look/);
+});
+
+const OBJECTIONS: ExecutorRequest['objections'] = [
+  { field: 'criteria', mustSay: 'Name the file the reviewer must read.' },
+  { field: 'scope', mustSay: 'Say what is left out.' },
+];
+
+test('the intake brief lists each objection of the evaluator as its field and what it must say, and asks for the whole revised proposal; with none it adds nothing', () => {
+  const sections = objectionsSection(request({ objections: OBJECTIONS }));
+  assert.equal(sections.length, 1);
+  assert.match(sections[0] ?? '', /^# Objections of the evaluator to the draft\n\n/);
+  assert.match(sections[0] ?? '', /\n- criteria: Name the file the reviewer must read\.\n- scope: Say what is left out\.\n/);
+  assert.match(sections[0] ?? '', /Answer with the whole revised proposal\.\n$/);
+  assert.deepEqual(objectionsSection(request({ objections: [] })), []);
+  // The Claude Code intake prompt carries it, and carries nothing of it without objections.
+  const prompt = intakePrompt(request({ objections: OBJECTIONS }));
+  assert.match(prompt, /# Objections of the evaluator to the draft/);
+  assert.match(prompt, /- criteria: Name the file the reviewer must read\.\n- scope: Say what is left out\./);
+  assert.match(prompt, /Answer with the whole revised proposal\./);
+  assert.doesNotMatch(intakePrompt(request()), /Objections of the evaluator|whole revised proposal/);
 });
 
 // --- Around the process -------------------------------------------------------------------------

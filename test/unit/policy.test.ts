@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { Authorization, Baseline, Criterion, PolicyRules, WorkOrder, WorkOrderField } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
-import { admissionVerdict, changeVerdict, extensionVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
+import { admissionVerdict, changeVerdict, extensionVerdict, negotiatedVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
 import { BASIC_POLICY, completeRules, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertAuthorization, revokeAuthorization } from '../../src/store/execution.ts';
@@ -43,7 +43,7 @@ test('a policy file with nothing but its version gives the system nothing: every
     ceilings: null,
     limits: DEFAULT_LIMITS,
   });
-  assert.deepEqual(DEFAULT_LIMITS, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30, resolutionRuns: 0, resolutionShare: 0.2, budgetExtension: null });
+  assert.deepEqual(DEFAULT_LIMITS, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30, negotiationRounds: 0, resolutionRuns: 0, resolutionShare: 0.2, budgetExtension: null });
 });
 
 test('a policy file is read field by field: paths are normalized, a cap left out has its default, and what is not understood is refused', () => {
@@ -631,7 +631,7 @@ test('the unblock gate is the system\'s only where the resolver may be asked, an
 test('rules stored by an earlier version are read with the new fields at their defaults, and the basic policy is unchanged', () => {
   const stored = parsePolicyValue({ schemaVersion: 1, limits: { reviewRounds: 5 } });
   // As an earlier version stored them: no resolver, no extension.
-  const { resolutionRuns: _runs, resolutionShare: _share, budgetExtension: _extension, ...earlier } = stored.limits;
+  const { negotiationRounds: _rounds, resolutionRuns: _runs, resolutionShare: _share, budgetExtension: _extension, ...earlier } = stored.limits;
   const old = { ...stored, limits: earlier as never };
   transaction(db, () => insertPolicySet(db, 'set_old', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
   assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
@@ -702,4 +702,36 @@ test('the extension is a person\'s, with the reason, where the gate, the rule, t
   assert.match(said({ spend: { ...IDLE, usedToday: 480_000, spent: 5_000 } }), /^With the extension the project could reach 505000 tokens in 24 hours \(480000 used, 0 left to other orders the system started\); the ceiling is 500000\. A person decides\.$/);
   // At the ceiling, with only attempts used up, the extra attempt is still allowed.
   assert.equal(extensionVerdict(extensionFacts({ current: draft(['docs/a.md'], { budget: { maxTokens: 100_000, maxAttempts: 2 } }) })).verdict, 'allow');
+});
+
+// --- The contract before work -------------------------------------------------------------
+
+test('limits.negotiationRounds is off by default, accepts a whole number of at least 0, and is refused otherwise', () => {
+  const limits = (value: unknown) => parsePolicyValue({ schemaVersion: 1, ceilings: CEILINGS, limits: value }).limits;
+  assert.equal(limits({}).negotiationRounds, 0);
+  assert.equal(limits({ negotiationRounds: 0 }).negotiationRounds, 0);
+  assert.equal(limits({ negotiationRounds: 3 }).negotiationRounds, 3);
+  for (const value of [-1, 1.5, '2', null]) {
+    assert.throws(
+      () => limits({ negotiationRounds: value }),
+      (error) => error instanceof PolicyFileError && /limits\.negotiationRounds must be a whole number of at least 0/.test(error.message),
+      JSON.stringify(value),
+    );
+  }
+  assert.equal(BASIC_POLICY.rules.limits.negotiationRounds, 0);
+});
+
+test('after negotiation an allow stands only with the evaluator\'s agreement; a verdict that is already a person\'s keeps its reason', () => {
+  const allow = { verdict: 'allow', reason: 'Admission rule r covers the order.', ruleId: 'r' } as const;
+  const person = { verdict: 'escalate', reason: 'No admission rule covers the order.', ruleId: null } as const;
+  const agreed = { agreed: true, round: 2, rounds: 3 } as const;
+  const none = { agreed: false, sentence: 'The evaluator still objects after 2 round(s): criteria: Name the file.' } as const;
+  // Negotiation off: nothing changes, whatever was asked.
+  assert.deepEqual(negotiatedVerdict(allow, 0, null), allow);
+  assert.deepEqual(negotiatedVerdict(allow, 0, none), allow);
+  assert.deepEqual(negotiatedVerdict(allow, 2, null), allow);
+  assert.deepEqual(negotiatedVerdict(allow, 3, agreed), { ...allow, reason: 'Admission rule r covers the order. The evaluator agreed to the contract (round 2 of 3).' });
+  assert.deepEqual(negotiatedVerdict(allow, 3, none), { verdict: 'escalate', ruleId: null, reason: 'The evaluator did not agree to the contract: The evaluator still objects after 2 round(s): criteria: Name the file.' });
+  assert.deepEqual(negotiatedVerdict(person, 3, agreed), person);
+  assert.deepEqual(negotiatedVerdict(person, 3, none), person);
 });

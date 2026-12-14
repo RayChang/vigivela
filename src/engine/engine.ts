@@ -46,7 +46,7 @@ import {
   type UnavailableReason,
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
-import { parseResolveResponse, PHASE_OF, roleActor, type ResolveRequest, type ResolveResponse, type RolePurpose, type RoleRequest, type RoleResponse, type RoleTools } from '../executor/roles.ts';
+import { parseNegotiateResponse, parseResolveResponse, PHASE_OF, roleActor, type NegotiateRequest, type NegotiateResponse, type Objection, type ResolveRequest, type ResolveResponse, type RolePurpose, type RoleRequest, type RoleResponse, type RoleTools } from '../executor/roles.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -102,7 +102,8 @@ import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.
 import { BunSqliteSaver } from './checkpointer.ts';
 import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
 import { gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
-import { admissionVerdict, changeVerdict, extensionVerdict, type DraftFacts, type GateVerdict, type SpendFacts } from './policy.ts';
+import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
+import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile } from './projectview.ts';
@@ -584,6 +585,12 @@ export class Engine {
       );
     }
 
+    // The evaluator is reviewing the draft: its call is made (or was when the service stopped).
+    if (row.state === 'draft' && row.step === 'negotiate') {
+      await this.runNegotiation(row);
+      return {};
+    }
+
     // A response that was recorded but not yet acted on (the service stopped in
     // between) is applied as is; the executor is not asked again.
     const last = listAttempts(this.db, row.orderId, row.revision, 'intake').at(-1);
@@ -632,6 +639,7 @@ export class Engine {
       priorReview: null,
       returnReason: null,
       priorResolution: null,
+      objections: this.objectionsOf(row),
       overriddenStopConditions: [],
     };
     const tools: ExecutorTools = {
@@ -736,60 +744,27 @@ export class Engine {
             );
             break;
           }
-          // The `start` gate. Where the owner's rules give it to the system, an
-          // admission rule decides; where they have the system conclude beside
-          // the person, the conclusion is recorded and the person decides as before.
-          const checksFile = readChecksFile(this.requireProject(row.projectId).root);
-          const gate = this.gate(row.projectId, 'start');
-          const verdict = gate ? admissionVerdict(gate.rules, workOrder, this.draftFacts(row, workOrder), this.spendFacts(row, now)) : null;
-          if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
-            const grant = this.grantByRule(row, row.revision, workOrder, verdict, gate.rules, now);
+          // The contract before work: the evaluator reviews a complete draft first.
+          const plan = this.negotiationPlan(row);
+          if (plan.kind === 'ask') {
             transition(
               this.db,
               {
                 orderId: row.orderId,
                 expectedVersion: row.stateVersion,
                 from: ['draft'],
-                to: 'queued',
-                kind: 'admitted',
+                to: 'draft',
+                kind: 'negotiation_requested',
                 actor: SERVICE_ACTOR,
-                reason: verdict.reason,
-                payload: { revision: row.revision, authorizationId: grant.authorizationId, executor: grant.executor, limits: grant.limits, policyDigest: gate.rules.digest, ruleId: verdict.ruleId },
-                step: 'execute',
+                reason: `The evaluator is asked to review the draft (round ${plan.round} of ${plan.rounds}).`,
+                payload: { round: plan.round, rounds: plan.rounds },
+                step: 'negotiate',
               },
               now,
             );
-            this.conclude(row, row.revision, 'start', 'auto', verdict, gate.rules, null, now);
-            this.log(`order ${row.orderId}: revision ${row.revision} starts without approval (${verdict.reason})`);
             break;
           }
-          const proposedAt = transition(
-            this.db,
-            {
-              orderId: row.orderId,
-              expectedVersion: row.stateVersion,
-              from: ['draft'],
-              to: 'waiting_for_person',
-              kind: 'contract_proposed',
-              actor: executor,
-              pendingDecision: { kind: 'approve_revision', revision: row.revision, commands: ['approve', 'cancel'] },
-              waiting: {
-                cause: 'approval_pending',
-                detail: [
-                  `Revision ${row.revision} is complete and needs approval before work starts.`,
-                  // Said only where the system would have decided: in `shadow` its
-                  // conclusion is kept from the person until they have decided.
-                  ...(gate?.mode === 'auto' && verdict ? [`The rules did not start it by themselves: ${verdict.reason}`] : []),
-                  ...resolved.notes,
-                  ...baselineWarnings(workOrder.baseline),
-                  ...checkWarnings(workOrder, accepted, checksFile),
-                ].join(' '),
-              },
-              step: 'execute',
-            },
-            now,
-          );
-          if (gate && verdict) this.conclude(row, row.revision, 'start', gate.mode, verdict, gate.rules, proposedAt.stateVersion, now);
+          this.startGate(row, workOrder, resolved.notes, executor, plan.kind === 'none' ? { agreed: false, sentence: plan.sentence } : null, plan.kind === 'none' ? plan.rounds : 0, null, now);
           break;
         }
         case 'unavailable':
@@ -802,6 +777,276 @@ export class Engine {
       markAttemptApplied(this.db, attempt.attemptId, now);
     });
   }
+
+  // --- The contract before work ---------------------------------------------------
+
+  // Whether the evaluator is asked to review the draft of this revision: the
+  // rules ask for rounds, a wall is in force and the chosen executor plays the
+  // evaluator. `off`: nothing changes from a project without negotiation.
+  // `none`: the review cannot be had and the `start` gate goes on without an agreement.
+  private negotiationPlan(row: OrderRow): { kind: 'off' } | { kind: 'ask'; round: number; rounds: number } | { kind: 'none'; sentence: string; rounds: number } {
+    const rules = this.rules(row.projectId);
+    const rounds = rules?.limits.negotiationRounds ?? 0;
+    if (!rules || rounds < 1 || !this.wallInForce()) return { kind: 'off' };
+    const executor = this.executorFor(row.projectId);
+    if (!executor?.negotiate) return { kind: 'none', rounds, sentence: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the evaluator.` };
+    const answered = this.answeredNegotiations(row);
+    if (answered.length >= rounds) {
+      const last = answered.at(-1)?.response;
+      const objections = last?.kind === 'object' ? last.objections : [];
+      return { kind: 'none', rounds, sentence: `The evaluator still objects after ${answered.length} round(s): ${objectionText(objections)}` };
+    }
+    return { kind: 'ask', round: answered.length + 1, rounds };
+  }
+
+  // The rounds of this revision's draft the evaluator answered (agree or object).
+  private answeredNegotiations(row: Pick<OrderRow, 'orderId' | 'revision'>): (RoleCallRow & { response: NegotiateResponse })[] {
+    return listRoleCalls(this.db, row.orderId, 'negotiate').filter(
+      (c): c is RoleCallRow & { response: NegotiateResponse } => c.revision === row.revision && (c.outcome === 'agree' || c.outcome === 'object') && c.response !== null,
+    );
+  }
+
+  // What the evaluator objected to in the latest round of this revision, for the
+  // worker's next intake call; empty when it did not object.
+  private objectionsOf(row: Pick<OrderRow, 'orderId' | 'revision'>): Objection[] {
+    const last = this.answeredNegotiations(row).at(-1)?.response;
+    return last?.kind === 'object' ? last.objections : [];
+  }
+
+  // The `start` gate. Where the owner's rules give it to the system, an
+  // admission rule decides; where they have the system conclude beside the
+  // person, the conclusion is recorded and the person decides as before. After
+  // a negotiation an `allow` stands only with the evaluator's agreement, and a
+  // person always reads where it stands. Call inside transaction().
+  private startGate(
+    row: OrderRow,
+    workOrder: WorkOrder,
+    notes: readonly string[],
+    proposer: string,
+    negotiated: Negotiation | null,
+    rounds: number,
+    agreement: { callId: string; inputDigest: string; evaluator: string } | null,
+    now: string,
+  ): void {
+    const accepted = latestCheckSet(this.db, row.projectId);
+    const checksFile = readChecksFile(this.requireProject(row.projectId).root);
+    const gate = this.gate(row.projectId, 'start');
+    const asked = negotiated;
+    const base = gate ? admissionVerdict(gate.rules, workOrder, this.draftFacts(row, workOrder), this.spendFacts(row, now)) : null;
+    const verdict = base ? negotiatedVerdict(base, rounds, asked) : null;
+    const call = agreement ? { callId: agreement.callId, inputDigest: agreement.inputDigest } : null;
+    if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
+      const grant = this.grantByRule(row, row.revision, workOrder, verdict, gate.rules, now);
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['draft'],
+          to: 'queued',
+          kind: 'admitted',
+          actor: SERVICE_ACTOR,
+          reason: verdict.reason,
+          payload: {
+            revision: row.revision,
+            authorizationId: grant.authorizationId,
+            executor: grant.executor,
+            limits: grant.limits,
+            policyDigest: gate.rules.digest,
+            ruleId: verdict.ruleId,
+            ...(agreement && asked?.agreed ? { agreement: { callId: agreement.callId, evaluator: agreement.evaluator, round: asked.round } } : {}),
+          },
+          step: 'execute',
+        },
+        now,
+      );
+      this.conclude(row, row.revision, 'start', 'auto', verdict, gate.rules, null, now, call);
+      this.log(`order ${row.orderId}: revision ${row.revision} starts without approval (${verdict.reason})`);
+      return;
+    }
+    // A person always sees where the negotiation stands, in `shadow` too.
+    const negotiation = asked === null ? null : asked.agreed ? agreedSentence(asked) : `The evaluator did not agree to the contract: ${asked.sentence}`;
+    const proposedAt = transition(
+      this.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: row.stateVersion,
+        from: ['draft'],
+        to: 'waiting_for_person',
+        kind: 'contract_proposed',
+        actor: proposer,
+        pendingDecision: { kind: 'approve_revision', revision: row.revision, commands: ['approve', 'cancel'] },
+        waiting: {
+          cause: 'approval_pending',
+          detail: [
+            `Revision ${row.revision} is complete and needs approval before work starts.`,
+            // Said only where the system would have decided: in `shadow` its
+            // conclusion is kept from the person until they have decided.
+            ...(gate?.mode === 'auto' && verdict ? [`The rules did not start it by themselves: ${verdict.reason}`] : []),
+            ...(negotiation !== null && !(gate?.mode === 'auto' && verdict?.reason === negotiation) ? [negotiation] : []),
+            ...notes,
+            ...baselineWarnings(workOrder.baseline),
+            ...checkWarnings(workOrder, accepted, checksFile),
+          ].join(' '),
+        },
+        step: 'execute',
+      },
+      now,
+    );
+    if (gate && verdict) this.conclude(row, row.revision, 'start', gate.mode, verdict, gate.rules, proposedAt.stateVersion, now, call);
+  }
+
+  // The evaluator reviews the draft: its call is made, or was when the service
+  // stopped. Written as the resolver's is (see runResolution).
+  private async runNegotiation(start: OrderRow): Promise<void> {
+    const executor = this.requireExecutor(start.projectId);
+    const left = listRoleCalls(this.db, start.orderId, 'negotiate').filter((c) => c.appliedAt === null);
+    const answered = left.find((c) => c.response !== null);
+    if (answered) {
+      this.applyNegotiation(answered, null);
+      return;
+    }
+    if (left.length > 0) {
+      const now = this.now();
+      transaction(this.db, () => {
+        for (const call of left) {
+          finishRoleCall(this.db, call.callId, 'interrupted', null, now);
+          this.recordRoleCutShort(start, call, now);
+          markRoleCallApplied(this.db, call.callId, now);
+        }
+      });
+    }
+    const row = loadOrder(this.db, start.orderId);
+    if (row.revision !== start.revision || row.state !== 'draft' || row.step !== 'negotiate') return;
+    const draft = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    const rounds = this.rules(row.projectId)?.limits.negotiationRounds ?? 0;
+    if (!draft) {
+      transaction(this.db, () =>
+        blockOrder(this.db, row, { kind: 'blocked', reason: 'The evaluator is to review the draft, but it is not on record.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, this.now()),
+      );
+      return;
+    }
+    if (!executor.negotiate || rounds < 1) {
+      // Nobody can be asked any more: the gate goes on without an agreement.
+      const sentence = `The executor chosen for the project (${executor.name}) does not play the evaluator.`;
+      transaction(this.db, () => this.startGate(row, draft, this.draftNotes(row), this.lastIntakeExecutor(row), { agreed: false, sentence }, Math.max(rounds, 1), null, this.now()));
+      return;
+    }
+    await this.prepared(executor);
+    // The order may have been decided while the executor was looked at.
+    const fresh = loadOrder(this.db, row.orderId);
+    if (fresh.stateVersion !== row.stateVersion) return;
+    const project = this.requireProject(row.projectId);
+    const { documents } = this.contextFor(row.projectId);
+    const base = this.baseRequest(row, project.root, documents);
+    const round = this.answeredNegotiations(row).length + 1;
+    const call = await this.callRole({
+      row,
+      executor,
+      purpose: 'negotiate',
+      subject: String(row.revision),
+      make: (number): NegotiateRequest => ({
+        purpose: 'negotiate',
+        projectId: row.projectId,
+        orderId: row.orderId,
+        revision: row.revision,
+        call: number,
+        originalRequest: row.originalRequest,
+        draft,
+        context: base.context,
+        checks: base.checks,
+        round,
+        rounds,
+      }),
+      tools: (callId): RoleTools => ({
+        reportUsage: (entry) => {
+          recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
+        },
+        read: async (path) => readProjectFile(project.root, path, this.kept()),
+        list: async (path) => listProjectDir(project.root, path, this.kept()),
+      }),
+      invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools, signal),
+      parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
+    });
+    this.applyNegotiation(call, row.stateVersion);
+  }
+
+  private lastIntakeExecutor(row: OrderRow): string {
+    return listAttempts(this.db, row.orderId, row.revision, 'intake').at(-1)?.executor ?? this.executorFor(row.projectId)?.name ?? SERVICE_ACTOR;
+  }
+
+  // The notes the criteria of the draft carry for the person (what was left out).
+  private draftNotes(row: OrderRow): string[] {
+    const proposal = listAttempts(this.db, row.orderId, row.revision, 'intake')
+      .map((a) => a.response)
+      .filter((r): r is Extract<ExecutorResponse, { kind: 'result' }> => r?.kind === 'result' && r.proposal !== null)
+      .at(-1)?.proposal;
+    return proposal ? resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables)).notes : [];
+  }
+
+  // Act on what the evaluator answered, once. Only an order that is still a
+  // draft at step `negotiate`, at the state version the call started from
+  // (`seen`; null after a restart), is touched: a person who decided meanwhile
+  // has the last word.
+  private applyNegotiation(call: RoleCallRow, seen: number | null): void {
+    const now = this.now();
+    transaction(this.db, () => {
+      const row = loadOrder(this.db, call.orderId);
+      const response = call.response as NegotiateResponse | null;
+      if (!response || row.state !== 'draft' || row.step !== 'negotiate' || row.revision !== call.revision || (seen !== null && row.stateVersion !== seen)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const draft = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+      const rounds = this.rules(row.projectId)?.limits.negotiationRounds ?? 0;
+      if (!draft) {
+        blockOrder(this.db, row, { kind: 'blocked', reason: 'The evaluator answered, but the draft it reviewed is not on record.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, now);
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const evaluator = roleActor('negotiate', call.executor, call.model);
+      const round = this.answeredNegotiations(row).length;
+      const proposer = this.lastIntakeExecutor(row);
+      const none = (sentence: string): void => this.startGate(row, draft, this.draftNotes(row), proposer, { agreed: false, sentence }, Math.max(rounds, 1), null, now);
+      switch (response.kind) {
+        case 'object':
+          if (round < rounds) {
+            transition(
+              this.db,
+              {
+                orderId: row.orderId,
+                expectedVersion: row.stateVersion,
+                from: ['draft'],
+                to: 'draft',
+                kind: 'objections_raised',
+                actor: evaluator,
+                reason: `The evaluator objects (round ${round} of ${rounds}): ${objectionText(response.objections)}`,
+                payload: { callId: call.callId, round, rounds, objections: response.objections },
+                step: 'intake',
+              },
+              now,
+            );
+          } else {
+            none(`The evaluator still objects after ${round} round(s): ${objectionText(response.objections)}`);
+          }
+          break;
+        case 'agree': {
+          const agreed = withAgreement(draft, response);
+          saveDraft(this.db, row.orderId, row.revision, agreed, now);
+          this.startGate(row, agreed, this.draftNotes(row), proposer, { agreed: true, round, rounds }, Math.max(rounds, 1), { callId: call.callId, inputDigest: call.inputDigest, evaluator }, now);
+          break;
+        }
+        case 'unavailable':
+          none(`The evaluator could not be asked (${response.reason}: ${response.detail}).`);
+          break;
+        case 'error':
+          none(`The evaluator gave no usable answer (${response.message}).`);
+          break;
+      }
+      markRoleCallApplied(this.db, call.callId, now);
+    });
+  }
+
 
   // --- Execution ------------------------------------------------------------------
 
@@ -904,6 +1149,7 @@ export class Engine {
       priorReview,
       returnReason: returned?.reason ?? null,
       priorResolution: this.priorResolution(row.orderId),
+      objections: [],
       overriddenStopConditions: this.overriddenStops(row.orderId, attempt.attemptId),
     };
     const tools: ExecutorTools = {
@@ -1552,7 +1798,8 @@ export class Engine {
   private readProposal(row: OrderRow, contextVersions: ContextVersion[], proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
     const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables));
-    const proposed = this.workOrderFrom(row, proposal, resolved.criteria, contextVersions, row.revision + 1);
+    // A judgment criterion that did not change keeps its procedure and its mark.
+    const proposed = this.workOrderFrom(row, proposal, current ? carryOver(current.criteria, resolved.criteria) : resolved.criteria, contextVersions, row.revision + 1);
     const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
     // A criterion that could not be resolved was left out of `proposed`,
     // so the criteria may look unchanged: it is a change all the same.
@@ -1700,7 +1947,17 @@ export class Engine {
   // Record what the rules concluded at a gate. `stateVersion` is the order's
   // state version while a person decides the gate, null when nobody is asked.
   // Call inside transaction().
-  private conclude(row: OrderRow, revision: number, gate: Gate, mode: 'shadow' | 'auto', verdict: GateVerdict, rules: Rules, stateVersion: number | null, now: string): void {
+  private conclude(
+    row: OrderRow,
+    revision: number,
+    gate: Gate,
+    mode: 'shadow' | 'auto',
+    verdict: GateVerdict,
+    rules: Rules,
+    stateVersion: number | null,
+    now: string,
+    call: { callId: string; inputDigest: string } | null = null,
+  ): void {
     insertSystemDecision(this.db, {
       decisionId: newId('sdc'),
       projectId: row.projectId,
@@ -1715,6 +1972,8 @@ export class Engine {
       ruleId: verdict.ruleId,
       stateVersion,
       decidedAt: now,
+      callId: call?.callId ?? null,
+      inputDigest: call?.inputDigest ?? null,
     });
   }
 

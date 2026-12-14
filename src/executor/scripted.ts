@@ -48,8 +48,9 @@
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
 //               "returnReasonContains"?: text, "overriddenStopContains"?: text,
-//               "resolutionContains"?: text }, "then": Step, "else": Step }
+//               "resolutionContains"?: text, "objectionContains"?: text }, "then": Step, "else": Step }
 //                             -- "resolutionContains": the approach a resolver found, handed on with the request
+//                             -- "objectionContains": an objection of the evaluator ("field: mustSay") handed on with the intake request
 //
 // The n-th call of a judging role for an order (all its revisions) uses step n
 // of that role. RoleStep is one of:
@@ -326,6 +327,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         (typeof when.revision !== 'number' || request.revision === when.revision) &&
         (typeof when.returnReasonContains !== 'string' || (request.returnReason ?? '').includes(when.returnReasonContains)) &&
         (typeof when.overriddenStopContains !== 'string' || request.overriddenStopConditions.some((c) => c.includes(String(when.overriddenStopContains)))) &&
+        (typeof when.objectionContains !== 'string' || request.objections.some((o) => `${o.field}: ${o.mustSay}`.includes(String(when.objectionContains)))) &&
         (typeof when.resolutionContains !== 'string' || (request.priorResolution?.approach ?? '').includes(when.resolutionContains));
       step = holds ? step.then : step.else;
     }

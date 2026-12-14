@@ -5,6 +5,7 @@
 // and where it is frozen with the revision.
 import type { CheckSet, ChecksFile, CommandCheck, Criterion, Deliverable, RegisteredCheck } from '../core/contracts.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
+import { WORKER_MARK } from './negotiation.ts';
 import type { ProposedCriterion } from '../executor/adapter.ts';
 import { covers } from '../project/checks-file.ts';
 import { SECRETS_DIR } from '../project/secrets.ts';
@@ -90,6 +91,12 @@ export function resolveCriteria(
       continue;
     }
     const check = criterion.check;
+    if (check.kind === 'human') {
+      // The worker may say a person must judge it; it cannot give a procedure.
+      const { needsPerson, ...rest } = check;
+      criteria.push({ id: criterion.id, expected: criterion.expected, check: needsPerson ? { ...rest, needsPerson: { by: 'worker', reason: WORKER_MARK } } : rest });
+      continue;
+    }
     if (check.kind !== 'command') {
       criteria.push({ id: criterion.id, expected: criterion.expected, check });
       continue;

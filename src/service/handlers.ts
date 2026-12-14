@@ -368,6 +368,7 @@ function describeState(
       };
     case 'draft':
       if (!ctx.engine.executorFor(row.projectId)) return executorTakenAway('Intake goes on');
+      if (row.step === 'negotiate') return { waiting: null, nextAction: { actor: 'executor', description: 'The evaluator reviews the draft contract before work starts.' } };
       return { waiting: null, nextAction: { actor: 'executor', description: 'Draft the work order from the request and project context.' } };
     case 'waiting_for_person':
       if (pending?.kind === 'answer_question') {

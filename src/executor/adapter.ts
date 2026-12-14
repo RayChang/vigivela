@@ -9,7 +9,6 @@ import {
   type ArtifactRef,
   type Budget,
   type Deliverable,
-  type HumanCheck,
   type ImpactStudy,
   type NeedsDecisionCategory,
   type Review,
@@ -29,6 +28,7 @@ import type {
   JudgeTools,
   NegotiateRequest,
   NegotiateResponse,
+  Objection,
   ResolveRequest,
   ResolveResponse,
   RoleTools,
@@ -98,6 +98,9 @@ export interface ExecutorRequest {
   // Another way a resolver found for the block the work stopped at, for the
   // attempt after it; null otherwise, and during intake.
   priorResolution: { approach: string; evidence: string[] } | null;
+  // What the evaluator objected to in the draft during negotiation, for the
+  // revised proposal; empty otherwise.
+  objections: Objection[];
   // Stop conditions of the agreement that a person decided to go on past, for
   // this call only: the executor does not stop on them. Empty otherwise.
   overriddenStopConditions: string[];
@@ -107,7 +110,9 @@ export interface ExecutorRequest {
 // proposal carries the name of a registered check and nothing else: the command
 // comes from the definition the project owner accepted, which the service
 // copies into the draft. An executor has no field to put a command in.
-export type ProposedCheck = ToolCheck | HumanCheck | { kind: 'command'; name: string };
+// A human check as proposed may say a person must judge it; it has no
+// procedure, which only the evaluator writes.
+export type ProposedCheck = ToolCheck | { kind: 'human'; instructions: string; needsPerson?: true } | { kind: 'command'; name: string };
 
 export interface ProposedCriterion {
   id: string;
@@ -303,7 +308,10 @@ function parseCriterion(value: unknown, field: string): ProposedCriterion {
   const check = value.check;
   if (!isRecord(check)) fail(`${field}.check must be an object`);
   if (check.kind === 'human') {
-    return { id, expected, check: { kind: 'human', instructions: str(check.instructions, `${field}.check.instructions`) } };
+    if ('procedure' in check) fail(`${field}.check.procedure is written by the evaluator: a proposal cannot set it`);
+    if (check.needsPerson !== undefined && check.needsPerson !== true) fail(`${field}.check.needsPerson must be true when given`);
+    const instructions = str(check.instructions, `${field}.check.instructions`);
+    return { id, expected, check: check.needsPerson === true ? { kind: 'human', instructions, needsPerson: true } : { kind: 'human', instructions } };
   }
   if (check.kind === 'command') {
     // Only the name is read. Whatever else the executor put here (a command

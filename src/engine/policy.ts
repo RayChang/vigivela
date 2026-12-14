@@ -121,6 +121,23 @@ export function admissionVerdict(rules: Rules, draft: WorkOrder, facts: DraftFac
   };
 }
 
+// --- The contract before work -------------------------------------------------------
+
+// How the evaluator's review of a draft ended, where one is asked for.
+export type Negotiation = { agreed: true; round: number; rounds: number } | { agreed: false; sentence: string };
+
+// The `start` verdict after negotiation. Where the policy asks the evaluator
+// (`limits.negotiationRounds` of at least 1), an `allow` stands only with its
+// agreement; without one a person decides. A verdict that is already a
+// person's keeps its own reason.
+export function negotiatedVerdict(verdict: GateVerdict, rounds: number, negotiation: Negotiation | null): GateVerdict {
+  if (rounds < 1 || negotiation === null || verdict.verdict !== 'allow') return verdict;
+  if (negotiation.agreed) return { ...verdict, reason: `${verdict.reason} ${agreedSentence(negotiation)}` };
+  return escalate(`The evaluator did not agree to the contract: ${negotiation.sentence}`);
+}
+
+export const agreedSentence = (n: { round: number; rounds: number }): string => `The evaluator agreed to the contract (round ${n.round} of ${n.rounds}).`;
+
 // The agreement fields an autonomous change may differ in.
 const WIDENABLE: readonly WorkOrderField[] = ['deliverables', 'criteria'];
 

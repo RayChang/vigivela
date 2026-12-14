@@ -26,6 +26,7 @@ import {
   INTAKE_SCHEMA,
   isRecord,
   limitsSection,
+  objectionsSection,
   orderSection,
   PROPOSAL_RULES,
   returnedSection,
@@ -449,7 +450,7 @@ export function intakeBrief(request: ExecutorRequest): string {
   if (request.workOrder?.goal) {
     parts.push(section('The draft so far', `Goal: ${request.workOrder.goal}\nDeliverables:\n${bullets(request.workOrder.deliverables.map((d) => `${d.path}: ${d.description}`))}`));
   }
-  parts.push(section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push(...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer in the agreed shape: outcome "proposal" with "proposal", or outcome "question" with "question".');
   return parts.join('\n\n');
 }

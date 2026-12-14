@@ -6,7 +6,8 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import Anthropic from '@anthropic-ai/sdk';
 import { INTAKE_SCHEMA, WORK_SCHEMA } from '../../src/executor/brief.ts';
-import { afterFallback, failureOf, inputOf, masked, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, modelBillingSource, modelEndpoint, requestFor, usageOf } from '../../src/executor/model-api.ts';
+import type { ExecutorRequest } from '../../src/executor/adapter.ts';
+import { afterFallback, failureOf, inputOf, intakeBrief, masked, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, modelBillingSource, modelEndpoint, requestFor, usageOf } from '../../src/executor/model-api.ts';
 
 type Block = Anthropic.Beta.BetaContentBlock;
 
@@ -68,6 +69,43 @@ test('a request asks for the chosen model with thinking it paces itself, the ans
   const { betas: _betas, fallbacks: _fallbacks, tools: _tools, ...rest } = own;
   const { tools: _plain, ...plain } = work;
   assert.deepEqual(rest, { ...plain, model: MODEL_API_DEFAULT_MODEL });
+});
+
+const intakeRequest = (objections: ExecutorRequest['objections']): ExecutorRequest => ({
+  purpose: 'intake',
+  attempt: 1,
+  projectId: 'prj_1',
+  orderId: 'ord_1',
+  revision: 1,
+  projectRoot: '/p',
+  workspace: '/p',
+  workDir: null,
+  originalRequest: 'Add a changelog entry for the fix.',
+  workOrder: null,
+  answers: [],
+  context: [],
+  checks: [],
+  claim: null,
+  permittedTools: [],
+  remainingLimits: null,
+  priorReview: null,
+  returnReason: null,
+  priorResolution: null,
+  objections,
+  overriddenStopConditions: [],
+});
+
+test('the first message of the model API intake carries the evaluator\'s objections when there are some, and nothing of them when there are none', () => {
+  const brief = intakeBrief(
+    intakeRequest([
+      { field: 'criteria', mustSay: 'Name the file the reviewer must read.' },
+      { field: 'scope', mustSay: 'Say what is left out.' },
+    ]),
+  );
+  assert.match(brief, /# Objections of the evaluator to the draft/);
+  assert.match(brief, /- criteria: Name the file the reviewer must read\.\n- scope: Say what is left out\./);
+  assert.match(brief, /Answer with the whole revised proposal\./);
+  assert.doesNotMatch(intakeBrief(intakeRequest([])), /Objections of the evaluator|whole revised proposal/);
 });
 
 const text = (said: string): Block => ({ type: 'text', text: said, citations: null }) as Block;
