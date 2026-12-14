@@ -207,7 +207,7 @@ export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOr
   };
 }
 
-// --- The budget, extended once by a rule ----------------------------------------------
+// --- The budget, extended by a rule ----------------------------------------------------
 
 export type ExtensionVerdict = { verdict: 'allow'; reason: string; budget: Budget; ruleId: null } | { verdict: 'escalate'; reason: string };
 

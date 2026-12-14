@@ -100,7 +100,7 @@ test('`vigivela checks` shows the hidden paths of a check, and the draft carries
   assert.deepEqual(view.accepted?.checks[0]?.hidden, HIDDEN);
   assert.deepEqual(view.file.status === 'ok' ? view.file.checks[0]?.hidden : null, HIDDEN);
   const plain = await runCli(d.sb, d.project, ['checks']);
-  assert.match(plain.stdout, /hidden: {5}test\/holdout, holdout\.key \(kept from the worker and the resolver; only this check and the judges see it; no order may list it as a deliverable\)/);
+  assert.match(plain.stdout, /hidden: {5}test\/holdout, holdout\.key \(kept from every model: the worker, the evaluator and the resolver; only this check's own command reads it; no order may list it as a deliverable\)/);
 
   const orderId = await submit(d, 'show hidden');
   const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));

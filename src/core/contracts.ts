@@ -231,8 +231,8 @@ export interface CommandCheck {
   // Project paths the check reads to reach its verdict (tests, configuration).
   // An executor may write there only when the order lists the path as a deliverable.
   dependsOn: string[];
-  // Project paths only the check and the judges may see: kept from the worker
-  // and the resolver, and protected from writes. Empty when the check hides nothing.
+  // Project paths only the check's own command reads: kept from every model (the
+  // worker, the evaluator, the resolver) and protected from writes. Empty when the check hides nothing.
   hidden: string[];
   // The digest of the accepted checks file the definition was copied from.
   registration: string;
@@ -254,7 +254,7 @@ export interface RegisteredCheck {
   unstable: boolean;
   appliesTo: string[];
   dependsOn: string[];
-  // Project paths only the check and the judges may see (a file, or a directory with everything under it).
+  // Project paths only the check's own command reads (a file, or a directory with everything under it).
   hidden: string[];
 }
 
@@ -579,7 +579,7 @@ export interface PolicyLimits {
   // order's token limit all its calls may use.
   resolutionRuns: number;
   resolutionShare: number;
-  // The one extension of a used-up budget by rule: how many times, and by what
+  // The extension of a used-up budget by rule: how many times, and by what
   // share of the limits. Null where the policy has no such rule.
   budgetExtension: { times: number; factor: number } | null;
 }

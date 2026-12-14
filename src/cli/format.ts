@@ -206,7 +206,7 @@ function checkLines(check: RegisteredCheck): string[] {
   const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
   if (check.appliesTo.length > 0) lines.push(`    applies to: ${check.appliesTo.join(', ')} (attached to every order that delivers there)`);
   if (check.dependsOn.length > 0) lines.push(`    depends on: ${check.dependsOn.join(', ')} (an executor may write there only as a listed deliverable)`);
-  if (check.hidden.length > 0) lines.push(`    hidden:     ${check.hidden.join(', ')} (kept from the worker and the resolver; only this check and the judges see it; no order may list it as a deliverable)`);
+  if (check.hidden.length > 0) lines.push(`    hidden:     ${check.hidden.join(', ')} (kept from every model: the worker, the evaluator and the resolver; only this check's own command reads it; no order may list it as a deliverable)`);
   return lines;
 }
 
