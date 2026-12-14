@@ -601,6 +601,9 @@ export interface ChangeRules {
   // Widenings the system may make for one order, and change requests an order may make in all.
   maxWidenings: number;
   maxRequests: number;
+  // Whether a second role, the arbiter, is asked before a change the rules
+  // allow is admitted. Off when absent.
+  arbiter: boolean;
 }
 
 // What the system may commit without a person. A day is the 24 hours before the decision.

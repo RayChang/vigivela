@@ -47,11 +47,15 @@ import {
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
 import {
+  parseArbitrateResponse,
   parseJudgeResponse,
   parseNegotiateResponse,
   parseResolveResponse,
   PHASE_OF,
   roleActor,
+  type ArbitrateRequest,
+  type ArbitrateResponse,
+  type ArbiterTools,
   type JudgeRequest,
   type JudgeResponse,
   type JudgeTools,
@@ -119,9 +123,10 @@ import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
-import { blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
+import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
 import { acceptMode, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
+import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
 import { evaluatorCriteria, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { readChecksFile } from '../project/checks-file.ts';
@@ -209,7 +214,37 @@ interface CallRefusals extends AttemptRefusals {
 }
 
 // Events whose reason tells the next attempt why the work came back.
-const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended'];
+const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended'];
+
+// The events that count as a request to change the agreement (`change.maxRequests`).
+const CHANGE_REQUESTS: readonly string[] = ['change_proposed', 'change_admitted', 'change_denied'];
+
+// Who proposed a change: the attempt (or the candidate it is made beside), how
+// to call it in the log, and the actor the events name.
+interface ChangeSource {
+  attemptId: string;
+  label: string;
+  actor: string;
+}
+
+// What a gate concluded, as it is recorded.
+interface Concluded {
+  verdict: 'allow' | 'deny' | 'escalate';
+  reason: string;
+  ruleId: string | null;
+}
+
+// A change proposed during work, as the gate sees it.
+interface ChangeProposal {
+  source: ChangeSource;
+  // The number of the revision the draft will be.
+  next: number;
+  draft: WorkOrder;
+  changed: WorkOrderField[];
+  reason: string;
+  problems: readonly string[];
+  notes: readonly string[];
+}
 
 // What an attempt tried to change outside the agreement: the writes the
 // service refused during its call, and the changes it left out at import
@@ -985,7 +1020,7 @@ export class Engine {
         read: async (path) => readProjectFile(project.root, path, this.kept()),
         list: async (path) => listProjectDir(project.root, path, this.kept()),
       }),
-      invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools, signal),
+      invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools as RoleTools, signal),
       parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
     });
     this.applyNegotiation(call, row.stateVersion);
@@ -1076,6 +1111,7 @@ export class Engine {
     if (row.state === 'queued') await this.startExecution(row);
     else if (row.state === 'running') {
       if (row.step === 'resolve') await this.runResolution(row);
+      else if (row.step === 'arbitrate') await this.runArbitration(row);
       else this.recoverExecution(row);
     }
     return {};
@@ -1833,7 +1869,7 @@ export class Engine {
   // beside), how to call it in the log, and the actor the event names.
   private proposeChange(
     row: OrderRow,
-    source: { attemptId: string; label: string; actor: string },
+    source: ChangeSource,
     proposed: WorkOrder,
     changed: WorkOrderField[],
     summary: string | null,
@@ -1845,61 +1881,148 @@ export class Engine {
     const draft = this.withBaseline(row, proposed, now);
     saveDraft(this.db, row.orderId, next, draft, now);
     const reason = summary?.trim() || 'The executor proposed a change to the agreement.';
-    const missing = this.missingForDispatch(proposed);
-    const obstacles = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...problems];
-    const commands: DecisionCommand[] = obstacles.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
-    const unapprovable = obstacles.length > 0 ? ` It cannot be approved as proposed: ${obstacles.join('; ')}.` : '';
+    const proposal: ChangeProposal = { source, next, draft, changed, reason, problems, notes };
+    const { gate, verdict } = this.ruleVerdict(row, proposal);
+    // The arbiter is a second lock on a change the rules allow: asked, or the
+    // reason it is not, before the rules alone admit it.
+    if (gate && verdict?.verdict === 'allow' && gate.rules.change.arbiter) {
+      const executor = this.executorFor(row.projectId);
+      const grant = activeAuthorization(this.db, row.orderId, row.revision);
+      if (executor) {
+        if (executor.arbitrate && grant && remainingLimits(this.db, row.orderId, grant).tokensLeft !== 0) {
+          transition(
+            this.db,
+            {
+              orderId: row.orderId,
+              expectedVersion: row.stateVersion,
+              from: ['running'],
+              to: 'running',
+              kind: 'arbitration_requested',
+              actor: SERVICE_ACTOR,
+              reason,
+              payload: {
+                attemptId: source.attemptId,
+                label: source.label,
+                actor: source.actor,
+                revision: next,
+                changed,
+                problems,
+                notes,
+                verdict: { verdict: verdict.verdict, reason: verdict.reason, ruleId: verdict.ruleId },
+                policyDigest: gate.rules.digest,
+              },
+              step: 'arbitrate',
+            },
+            now,
+          );
+          this.log(`order ${row.orderId}: ${source.label} proposed revision ${next} (${changed.join(', ')}), which the rules allow: the arbiter is asked`);
+          return;
+        }
+        if (gate.mode === 'auto') {
+          const sentence = !executor.arbitrate ? arbiterNotPlayed(executor.name) : ARBITER_NO_TOKENS;
+          this.askPersonAboutChange(row, proposal, [sentence], gate, { verdict: 'escalate', reason: sentence, ruleId: verdict.ruleId }, now);
+          return;
+        }
+      }
+    }
+    this.settleByRules(row, proposal, gate, verdict, now);
+  }
+
+  // What keeps a proposed change from being approved as it stands.
+  private obstaclesOf(proposal: ChangeProposal): string[] {
+    const missing = this.missingForDispatch(proposal.draft);
+    return [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...proposal.problems];
+  }
+
+  // What the rules of the `change` gate say of a proposed change, and the gate they say it at.
+  private ruleVerdict(row: OrderRow, proposal: ChangeProposal): { gate: { rules: Rules; mode: 'shadow' | 'auto' } | null; verdict: GateVerdict | null; obstacles: string[] } {
+    const { draft, changed } = proposal;
+    const obstacles = this.obstaclesOf(proposal);
     // The `change` gate. The one change the system may make by itself is told
     // by structure (see changeVerdict); every other change is a person's.
     const gate = this.gate(row.projectId, 'change');
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    const events = listEvents(this.db, row.orderId);
     const verdict =
       gate && current
         ? changeVerdict(gate.rules, current, draft, changed, {
             ...this.draftFacts(row, draft),
             obstacles,
-            requests: listEvents(this.db, row.orderId).filter((e) => e.kind === 'change_proposed' || e.kind === 'change_admitted').length,
-            widenings: listEvents(this.db, row.orderId).filter((e) => e.kind === 'change_admitted').length,
+            requests: events.filter((e) => CHANGE_REQUESTS.includes(e.kind)).length,
+            widenings: events.filter((e) => e.kind === 'change_admitted').length,
           })
         : null;
+    return { gate, verdict, obstacles };
+  }
+
+  // The rules alone settle the change: admitted where they allow it in `auto`,
+  // otherwise a person is asked, and what the rules concluded is recorded.
+  private settleByRules(row: OrderRow, proposal: ChangeProposal, gate: { rules: Rules; mode: 'shadow' | 'auto' } | null, verdict: GateVerdict | null, now: string): void {
     if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
-      // As an approved change: the proposed draft becomes the agreement in
-      // force on its own grant, and the revision it replaces is kept, superseded.
-      const grant = this.grantByRule(row, next, draft, verdict, gate.rules, now);
-      supersedeRevision(this.db, row.orderId, row.revision);
-      transition(
-        this.db,
-        {
-          orderId: row.orderId,
-          expectedVersion: row.stateVersion,
-          from: ['running'],
-          to: 'queued',
-          kind: 'change_admitted',
-          actor: SERVICE_ACTOR,
-          reason: `${reason} ${verdict.reason}`,
-          payload: {
-            attemptId: source.attemptId,
-            revision: next,
-            supersedes: row.revision,
-            changed,
-            authorizationId: grant.authorizationId,
-            executor: grant.executor,
-            limits: grant.limits,
-            policyDigest: gate.rules.digest,
-            ruleId: verdict.ruleId,
-          },
-          revision: next,
-          step: 'execute',
-        },
-        now,
-      );
-      this.conclude(row, next, 'change', 'auto', verdict, gate.rules, null, now);
-      this.log(`order ${row.orderId}: ${source.label} proposed revision ${next} (${changed.join(', ')}), which the rules allow: ${verdict.reason}`);
-      // The work goes on under the new revision, which has a workflow of its
-      // own: this run ends at the change, and the runner goes round once more.
-      this.kick(row.orderId);
+      const admitted = this.admitChange(row, proposal, gate.rules, verdict, '', now);
+      this.conclude(row, proposal.next, 'change', 'auto', verdict, gate.rules, null, now);
+      this.log(`order ${row.orderId}: ${proposal.source.label} proposed revision ${proposal.next} (${proposal.changed.join(', ')}), which the rules allow: ${admitted}`);
       return;
     }
+    this.askPersonAboutChange(row, proposal, gate?.mode === 'auto' && verdict ? [`The rules did not allow it by themselves: ${verdict.reason}`] : [], gate, verdict, now);
+  }
+
+  // The proposed draft becomes the agreement in force on its own grant by rule,
+  // and the revision it replaces is kept, superseded. `arbiter` is what the
+  // arbiter said, to end the reason of the event with. Call inside transaction().
+  private admitChange(row: OrderRow, proposal: ChangeProposal, rules: Rules, verdict: GateVerdict, arbiter: string, now: string, callId: string | null = null): string {
+    const { source, next, draft, changed, reason } = proposal;
+    const grant = this.grantByRule(row, next, draft, verdict, rules, now);
+    supersedeRevision(this.db, row.orderId, row.revision);
+    transition(
+      this.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: row.stateVersion,
+        from: ['running'],
+        to: 'queued',
+        kind: 'change_admitted',
+        actor: SERVICE_ACTOR,
+        reason: `${reason} ${verdict.reason}${arbiter}`,
+        payload: {
+          attemptId: source.attemptId,
+          revision: next,
+          supersedes: row.revision,
+          changed,
+          authorizationId: grant.authorizationId,
+          executor: grant.executor,
+          limits: grant.limits,
+          policyDigest: rules.digest,
+          ruleId: verdict.ruleId,
+          ...(callId ? { callId } : {}),
+        },
+        revision: next,
+        step: 'execute',
+      },
+      now,
+    );
+    // The work goes on under the new revision, which has a workflow of its
+    // own: this run ends at the change, and the runner goes round once more.
+    this.kick(row.orderId);
+    return verdict.reason + arbiter;
+  }
+
+  // A person is asked to approve or return the proposed change. `lead` is what
+  // the waiting detail says first about the rules; `concluded` is what the gate
+  // concluded (recorded beside the person's decision), null where it concluded nothing.
+  private askPersonAboutChange(
+    row: OrderRow,
+    proposal: ChangeProposal,
+    lead: readonly string[],
+    gate: { rules: Rules; mode: 'shadow' | 'auto' } | null,
+    concluded: Concluded | null,
+    now: string,
+    by: { call: RoleCallRow } | null = null,
+  ): void {
+    const { source, next, draft, changed, reason, notes } = proposal;
+    const obstacles = this.obstaclesOf(proposal);
+    const commands: DecisionCommand[] = obstacles.length > 0 ? ['return', 'cancel'] : ['approve', 'return', 'cancel'];
+    const unapprovable = obstacles.length > 0 ? ` It cannot be approved as proposed: ${obstacles.join('; ')}.` : '';
     const proposedAt = transition(
       this.db,
       {
@@ -1916,7 +2039,7 @@ export class Engine {
           cause: 'change_pending',
           detail: [
             `The executor proposes revision ${next}, changing ${changed.join(', ')}: ${reason}${unapprovable} Revision ${row.revision} stays in force until a decision.`,
-            ...(gate?.mode === 'auto' && verdict ? [`The rules did not allow it by themselves: ${verdict.reason}`] : []),
+            ...lead,
             ...notes,
             ...baselineWarnings(draft.baseline),
             ...checkWarnings(draft, latestCheckSet(this.db, row.projectId), readChecksFile(this.requireProject(row.projectId).root)),
@@ -1926,7 +2049,9 @@ export class Engine {
       },
       now,
     );
-    if (gate && verdict) this.conclude(row, next, 'change', gate.mode, verdict, gate.rules, proposedAt.stateVersion, now);
+    if (gate && concluded) {
+      this.conclude(row, next, 'change', gate.mode, concluded, gate.rules, proposedAt.stateVersion, now, by ? { callId: by.call.callId, inputDigest: by.call.inputDigest } : null, by ? roleActor('arbitrate', by.call.executor, by.call.model) : 'rule');
+    }
     this.log(`order ${row.orderId}: ${source.label} proposes revision ${next} (${changed.join(', ')})`);
   }
 
@@ -1972,11 +2097,12 @@ export class Engine {
     revision: number,
     gate: Gate,
     mode: 'shadow' | 'auto',
-    verdict: GateVerdict,
+    verdict: Concluded,
     rules: Rules,
     stateVersion: number | null,
     now: string,
     call: { callId: string; inputDigest: string } | null = null,
+    decider = 'rule',
   ): void {
     insertSystemDecision(this.db, {
       decisionId: newId('sdc'),
@@ -1985,7 +2111,7 @@ export class Engine {
       revision,
       gate,
       mode,
-      decider: 'rule',
+      decider,
       verdict: verdict.verdict,
       reason: verdict.reason,
       policyDigest: rules.digest,
@@ -2737,7 +2863,7 @@ export class Engine {
         read: async (path) => readProjectFile(project.root, path, this.kept()),
         list: async (path) => listProjectDir(project.root, path, this.kept()),
       }),
-      invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools, signal),
+      invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
       parse: (raw) => parseResolveResponse(raw, false),
     });
     this.applyResolution(call, row.stateVersion);
@@ -2753,8 +2879,8 @@ export class Engine {
     purpose: RolePurpose;
     subject: string | null;
     make: (call: number) => RoleRequest;
-    tools: (callId: string, signal: AbortSignal) => RoleTools;
-    invoke: (request: RoleRequest, tools: RoleTools, signal: AbortSignal) => Promise<unknown>;
+    tools: (callId: string, signal: AbortSignal) => RoleTools | ArbiterTools;
+    invoke: (request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal) => Promise<unknown>;
     parse: (raw: unknown) => RoleResponse;
   }): Promise<RoleCallRow> {
     const { row, executor, purpose } = input;
@@ -2972,6 +3098,200 @@ export class Engine {
       }
       markRoleCallApplied(this.db, call.callId, now);
     });
+  }
+
+  // --- The arbiter at the change gate ---------------------------------------------
+
+  // The change the arbiter was asked about, from the event that asked, as the
+  // proposal it was made as.
+  private arbitrationAsked(row: OrderRow): ChangeProposal | null {
+    const event = listEvents(this.db, row.orderId)
+      .filter((e) => e.kind === 'arbitration_requested')
+      .at(-1);
+    const p = event?.payload as { attemptId?: unknown; label?: unknown; actor?: unknown; revision?: unknown; changed?: unknown; problems?: unknown; notes?: unknown } | null | undefined;
+    if (!event || !p || typeof p.attemptId !== 'string' || typeof p.label !== 'string' || typeof p.actor !== 'string' || typeof p.revision !== 'number' || !Array.isArray(p.changed)) return null;
+    const draft = getRevision(this.db, row.orderId, p.revision)?.workOrder;
+    if (!draft) return null;
+    const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+    return {
+      source: { attemptId: p.attemptId, label: p.label, actor: p.actor },
+      next: p.revision,
+      draft,
+      changed: strings(p.changed) as WorkOrderField[],
+      reason: event.reason ?? '',
+      problems: strings(p.problems),
+      notes: strings(p.notes),
+    };
+  }
+
+  // A running order at step `arbitrate`: the arbiter is asked, or was when the
+  // service stopped.
+  private async runArbitration(start: OrderRow): Promise<void> {
+    const executor = this.requireExecutor(start.projectId);
+    // Authorized for another executor than the one chosen now: nothing is called.
+    if (this.authorizedElsewhere(start) !== null) return;
+    // What a restart left: an answer that was not applied is applied, a call
+    // without one is on record as a call of unknown size and made again.
+    const left = listRoleCalls(this.db, start.orderId, 'arbitrate').filter((c) => c.appliedAt === null);
+    const answered = left.find((c) => c.response !== null);
+    if (answered) {
+      this.applyArbitration(answered, null);
+      return;
+    }
+    if (left.length > 0) {
+      const now = this.now();
+      transaction(this.db, () => {
+        for (const call of left) {
+          finishRoleCall(this.db, call.callId, 'interrupted', null, now);
+          this.recordRoleCutShort(start, call, now);
+          markRoleCallApplied(this.db, call.callId, now);
+        }
+      });
+    }
+    const row = loadOrder(this.db, start.orderId);
+    if (row.revision !== start.revision || row.state !== 'running' || row.step !== 'arbitrate') return;
+    const proposal = this.arbitrationAsked(row);
+    const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    if (!proposal || !current) {
+      transaction(this.db, () => this.arbitrationNotOnRecord(row, 'The arbiter is to be asked about a change, but it is not on record.', this.now()));
+      return;
+    }
+    const gate = this.gate(row.projectId, 'change');
+    const grant = activeAuthorization(this.db, row.orderId, row.revision);
+    const unasked = !executor.arbitrate ? arbiterNotPlayed(executor.name) : !grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0 ? ARBITER_NO_TOKENS : null;
+    if (!gate || unasked !== null) {
+      transaction(this.db, () => this.settleArbitration(row, proposal, { verdict: 'escalate', sentence: unasked ?? '' }, null, this.now()));
+      return;
+    }
+    await this.prepared(executor);
+    // The order may have been decided while the executor was looked at.
+    const fresh = loadOrder(this.db, row.orderId);
+    if (fresh.stateVersion !== row.stateVersion) return;
+    const events = listEvents(this.db, row.orderId);
+    const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
+    const failed = listReviews(this.db, row.orderId, row.revision).at(-1)?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId) ?? [];
+    const call = await this.callRole({
+      row,
+      executor,
+      purpose: 'arbitrate',
+      subject: String(proposal.next),
+      make: (number): ArbitrateRequest =>
+        arbiterRequest({
+          order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
+          call: number,
+          gate: 'change',
+          rules: gate.rules,
+          current,
+          proposed: proposal.draft,
+          facts: {
+            leftOut: (attempt?.import?.leftOut ?? []).map((c) => ({ path: c.path, reason: c.reason })),
+            failedCriteria: failed,
+            knownTokens: summarizeUsage(listUsage(this.db, row.orderId)).knownTokens,
+            attempts: attemptsUsed(this.db, row.orderId),
+            widenings: events.filter((e) => e.kind === 'change_admitted').length,
+            requests: events.filter((e) => CHANGE_REQUESTS.includes(e.kind)).length,
+          },
+        }),
+      tools: (callId): ArbiterTools => ({
+        reportUsage: (entry) => {
+          recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.arbitrate }, this.now(), callId);
+        },
+      }),
+      invoke: (request, tools, signal) => (executor.arbitrate as NonNullable<ExecutorAdapter['arbitrate']>)(request as ArbitrateRequest, tools, signal),
+      parse: (raw) => parseArbitrateResponse(raw),
+    });
+    this.applyArbitration(call, row.stateVersion);
+  }
+
+  // What the change the arbiter was asked about is not on record: a person decides.
+  private arbitrationNotOnRecord(row: OrderRow, reason: string, now: string): void {
+    blockOrder(this.db, row, { kind: 'blocked', reason: `${reason} A person decides.`, step: 'execute', commands: ['retry', 'fail', 'cancel'] }, now);
+  }
+
+  // Act on what the arbiter answered, once. Only an order that is still
+  // running at step `arbitrate`, at the state version the call started from
+  // (`seen`; null after a restart), is touched: a person who decided meanwhile
+  // has the last word. An answer is for the change it was asked about.
+  private applyArbitration(call: RoleCallRow, seen: number | null): void {
+    const now = this.now();
+    transaction(this.db, () => {
+      const row = loadOrder(this.db, call.orderId);
+      const response = call.response as ArbitrateResponse | null;
+      if (!response || row.state !== 'running' || row.step !== 'arbitrate' || row.revision !== call.revision || (seen !== null && row.stateVersion !== seen)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      const proposal = this.arbitrationAsked(row);
+      if (proposal && call.subject !== String(proposal.next)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      if (!proposal) this.arbitrationNotOnRecord(row, 'The arbiter answered, but the change it was asked about is not on record.', now);
+      else this.settleArbitration(row, proposal, arbiterConclusion(response, proposal.changed), call, now);
+      markRoleCallApplied(this.db, call.callId, now);
+    });
+  }
+
+  // What the arbiter concluded (or, with no call, why it was not asked) is
+  // applied under the rules as they stand now: the gate is read again, and the
+  // rules' own verdict must still be `allow`, or the rules alone settle it.
+  // Call inside transaction().
+  private settleArbitration(row: OrderRow, proposal: ChangeProposal, outcome: ArbiterConclusion, call: RoleCallRow | null, now: string): void {
+    const { gate, verdict } = this.ruleVerdict(row, proposal);
+    if (!gate || verdict?.verdict !== 'allow' || !gate.rules.change.arbiter || (!call && gate.mode === 'shadow')) {
+      this.settleByRules(row, proposal, gate, verdict, now);
+      return;
+    }
+    const by = call ? { call } : null;
+    const decider = call ? roleActor('arbitrate', call.executor, call.model) : 'rule';
+    const concluded = (kind: Concluded['verdict'], reason: string, stateVersion: number | null): void =>
+      this.conclude(row, proposal.next, 'change', gate.mode, { verdict: kind, reason, ruleId: verdict.ruleId }, gate.rules, stateVersion, now, call ? { callId: call.callId, inputDigest: call.inputDigest } : null, decider);
+    if (gate.mode === 'shadow') {
+      // Beside the person: the order takes the course it takes at `person`, and
+      // nothing the arbiter said reaches the detail, the events or the pending decision.
+      this.askPersonAboutChange(row, proposal, [], gate, { verdict: outcome.verdict, reason: outcome.verdict === 'allow' ? `${verdict.reason} ${outcome.sentence}` : outcome.sentence, ruleId: verdict.ruleId }, now, by);
+      return;
+    }
+    switch (outcome.verdict) {
+      case 'allow': {
+        if (!this.executorFor(row.projectId)) break;
+        const reason = this.admitChange(row, proposal, gate.rules, verdict, ` ${outcome.sentence}`, now, call?.callId ?? null);
+        concluded('allow', reason, null);
+        this.log(`order ${row.orderId}: ${proposal.source.label} proposed revision ${proposal.next} (${proposal.changed.join(', ')}), which the rules and the arbiter allow`);
+        return;
+      }
+      case 'deny': {
+        // As a person's return of a change: the revision in force stays, and the worker is told why.
+        concluded('deny', outcome.sentence, null);
+        const grant = activeAuthorization(this.db, row.orderId, row.revision);
+        const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
+        if (!grant) {
+          blockOrder(this.db, row, { kind: 'not_authorized', actor: decider, reason: `${outcome.sentence} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+        } else if (limits?.exhausted) {
+          blockOrder(this.db, row, { kind: 'limit_reached', actor: decider, reason: `${outcome.sentence} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits) }, now);
+        } else {
+          transition(
+            this.db,
+            {
+              orderId: row.orderId,
+              expectedVersion: row.stateVersion,
+              from: ['running'],
+              to: 'queued',
+              kind: 'change_denied',
+              actor: decider,
+              reason: outcome.sentence,
+              payload: { attemptId: proposal.source.attemptId, revision: proposal.next, changed: proposal.changed, callId: call?.callId ?? null },
+              step: 'execute',
+            },
+            now,
+          );
+        }
+        return;
+      }
+      case 'escalate':
+        break;
+    }
+    this.askPersonAboutChange(row, proposal, outcome.sentence === '' ? [] : [outcome.sentence], gate, { verdict: 'escalate', reason: outcome.sentence, ruleId: verdict.ruleId }, now, by);
   }
 
   // Run the command criteria of a review. Each check runs once (twice when it

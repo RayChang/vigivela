@@ -41,7 +41,7 @@ test('a policy file with nothing but its version gives the system nothing: every
     gates: { clarify: 'person', start: 'person', change: 'person', accept: 'person', unblock: 'person', resume: 'person' },
     acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false },
     admission: [],
-    change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 },
+    change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false },
     ceilings: null,
     limits: DEFAULT_LIMITS,
   });
@@ -60,7 +60,7 @@ test('a policy file is read field by field: paths are normalized, a cap left out
   assert.deepEqual(rules.gates, { clarify: 'person', start: 'shadow', change: 'person', accept: 'person', unblock: 'person', resume: 'auto' });
   assert.deepEqual(rules.admission, [{ id: 'docs', writes: ['docs', 'notes', '.'], capabilities: ['workspace.write'], maxTokens: 5, maxAttempts: 1 }]);
   // With no cap of its own, an order may ask as often as the system may widen.
-  assert.deepEqual(rules.change, { widenWithin: ['docs'], widenBeside: false, maxWidenings: 2, maxRequests: 2 });
+  assert.deepEqual(rules.change, { widenWithin: ['docs'], widenBeside: false, maxWidenings: 2, maxRequests: 2, arbiter: false });
   assert.deepEqual(rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5, resumeFirstDelaySeconds: 0.5 });
   // A rule without capabilities grants none.
   assert.deepEqual(parsePolicyValue({ schemaVersion: 1, admission: [{ id: 'r', writes: ['a'], maxTokens: 1, maxAttempts: 1 }] }).admission[0]?.capabilities, []);
@@ -336,7 +336,7 @@ test('a change inside the structure is still a person\'s at the floor, beyond th
   escalates(changeVerdict(rules, current, next, BOTH, { ...NO_HISTORY, requests: 3 }), /^The order has made 3 change request\(s\) before this one; the cap is 3\.$/);
   escalates(changeVerdict(rules, current, next, BOTH, { ...NO_HISTORY, widenings: 2 }), /^The system has changed this order's agreement 2 time\(s\) by itself; the cap is 2\.$/);
   // With no change rule, the caps are 0 and nothing is inside the bounds.
-  escalates(changeVerdict({ ...rules, change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0 } }, current, next, BOTH, NO_HISTORY), /^docs\/b\.md is outside what the policy lets an order widen to\.$/);
+  escalates(changeVerdict({ ...rules, change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false } }, current, next, BOTH, NO_HISTORY), /^docs\/b\.md is outside what the policy lets an order widen to\.$/);
   // What is added must be checkable.
   escalates(changeVerdict(rules, current, { ...next, baseline: null }, BOTH, NO_HISTORY), /^No baseline was taken for the proposed revision\.$/);
   escalates(changeVerdict(rules, current, { ...next, baseline: baselineOf(next.criteria, { uncheckedDeliverables: ['docs/b.md'] }) }, BOTH, NO_HISTORY), /^No check reads the added docs\/b\.md\.$/);
@@ -354,7 +354,7 @@ test('a change inside the structure is still a person\'s at the floor, beyond th
 test('widening beside what an order delivers: the same directory or inside a delivered directory, and never the project root', () => {
   const rules = policyOf({
     admission: [{ id: 'all', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 50_000, maxAttempts: 3 }],
-    change: { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6 },
+    change: { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: false },
   });
   const nested = draft(['src/lib/a.ts']);
   for (const [path, allowed] of [
@@ -837,4 +837,40 @@ test('before a person decides, shadowCounts shows every conclusion only as waiti
   recordPersonDecision(db, 'ord_b', 1, 'approve', 'person:p', T(12));
   recordPersonDecision(db, 'ord_c', 1, 'approve', 'person:p', T(13));
   assert.deepEqual(shadowCounts(db, PROJECT), [{ gate: 'accept', decided: 2, agreed: 1, escalated: 1, waiting: 0 }]);
+});
+
+// --- change.arbiter ---------------------------------------------------------------
+
+test('change.arbiter is a boolean that is off when absent, and a stored rule set from before reads it as false', () => {
+  assert.equal(parsePolicyValue({ schemaVersion: 1 }).change.arbiter, false);
+  assert.equal(parsePolicyValue({ schemaVersion: 1, change: { widenWithin: ['docs'] } }).change.arbiter, false);
+  assert.equal(parsePolicyValue({ schemaVersion: 1, change: { arbiter: true } }).change.arbiter, true);
+  assert.equal(parsePolicyValue({ schemaVersion: 1, change: { arbiter: false } }).change.arbiter, false);
+  for (const value of ['yes', 1, null, []]) {
+    assert.throws(() => parsePolicyValue({ schemaVersion: 1, change: { arbiter: value } }), (error) => error instanceof PolicyFileError && /^change\.arbiter must be true or false$/.test(error.message), String(value));
+  }
+  // A rule set stored before the field existed has no `arbiter`: completing it gives false and keeps the rest.
+  const stored = { ...parsePolicyValue({ schemaVersion: 1, change: { widenWithin: ['docs'], maxWidenings: 1 } }) } as PolicyRules;
+  const { arbiter: _removed, ...older } = stored.change;
+  const read = completeRules({ ...stored, change: older as PolicyRules['change'] });
+  assert.deepEqual(read.change, { widenWithin: ['docs'], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: false });
+  // The basic policy of Vigivela does not turn it on, and its text, so its digest, is unchanged by the field.
+  assert.equal(BASIC_POLICY.rules.change.arbiter, false);
+  assert.equal(BASIC_POLICY.text.includes('arbiter'), false);
+});
+
+test('at the change gate a person\'s return agrees with the arbiter\'s deny and an approve with its allow', () => {
+  assert.deepEqual(AGREES.change, { allow: 'approve', deny: 'return' });
+  insertSystemDecision(db, conclusion('sdc_c1', 'ord_a', { gate: 'change', verdict: 'deny', stateVersion: 3, ruleId: 'docs' }));
+  insertSystemDecision(db, conclusion('sdc_c2', 'ord_b', { gate: 'change', verdict: 'deny', stateVersion: 3, ruleId: 'docs' }));
+  recordPersonDecision(db, 'ord_a', 3, 'return', 'person:p', T(20));
+  recordPersonDecision(db, 'ord_b', 3, 'approve', 'person:p', T(21));
+  assert.deepEqual(
+    listSystemDecisions(db, 'ord_a').map((d) => [d.verdict, d.personCommand, d.agreed]),
+    [['deny', 'return', true]],
+  );
+  assert.deepEqual(
+    listSystemDecisions(db, 'ord_b').map((d) => [d.verdict, d.personCommand, d.agreed]),
+    [['deny', 'approve', false]],
+  );
 });

@@ -129,7 +129,7 @@ export function insertSystemDecision(
 // for a conclusion of `allow` and for one of `deny`.
 export const AGREES: Record<Gate, { allow: DecisionCommand | null; deny: DecisionCommand | null }> = {
   start: { allow: 'approve', deny: null },
-  change: { allow: 'approve', deny: null },
+  change: { allow: 'approve', deny: 'return' },
   resume: { allow: 'retry', deny: null },
   clarify: { allow: null, deny: null },
   accept: { allow: 'approve', deny: 'return' },

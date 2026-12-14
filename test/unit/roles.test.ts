@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Criterion, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { arbiterRequest, type ArbiterInput } from '../../src/engine/arbiter.ts';
+import { arbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS, type ArbiterInput } from '../../src/engine/arbiter.ts';
 import { judgeRequest } from '../../src/engine/judging.ts';
 import type { AttemptRow } from '../../src/store/engine.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
@@ -304,6 +304,7 @@ test('the arbiter request has no field for text an executor wrote: it holds the 
       'rules.ceilings.dailyTokens',
       'rules.ceilings.orderTokens',
       'rules.ceilings.ordersPerDay',
+      'rules.change.arbiter',
       'rules.change.maxRequests',
       'rules.change.maxWidenings',
       'rules.change.widenBeside',
@@ -526,4 +527,18 @@ test('the judge request has no field for what the worker said about its work: th
   assert.deepEqual(request.workOrder, approved);
   // Every field a caller does not give is not invented: nothing of the attempt's response is a key.
   assert.equal(Object.keys(request).includes('summary'), false);
+});
+
+// --- What the service says of the arbiter's answer -----------------------------------------
+
+test('the answer of the arbiter becomes a verdict and the sentence a person or the worker is told; whatever is not a decision leaves it to a person', () => {
+  const changed = ['deliverables', 'criteria'];
+  const decision = (verdict: 'allow' | 'deny' | 'escalate') => ({ kind: 'decision' as const, verdict, rules: ['r'], reason: 'BECAUSE', usage: [] });
+  assert.deepEqual(arbiterConclusion(decision('allow'), changed), { verdict: 'allow', sentence: 'The arbiter allowed it: BECAUSE' });
+  assert.deepEqual(arbiterConclusion(decision('deny'), changed), { verdict: 'deny', sentence: 'The arbiter denied the change (deliverables, criteria): BECAUSE' });
+  assert.deepEqual(arbiterConclusion(decision('escalate'), changed), { verdict: 'escalate', sentence: 'The rules allow it; the arbiter left it to a person: BECAUSE' });
+  assert.deepEqual(arbiterConclusion({ kind: 'unavailable', reason: 'quota', detail: 'Used up.', usage: [] }, changed), { verdict: 'escalate', sentence: 'The arbiter could not be asked (quota: Used up.).' });
+  assert.deepEqual(arbiterConclusion({ kind: 'error', message: 'It fell over', retryable: true, usage: [] }, changed), { verdict: 'escalate', sentence: 'The arbiter gave no usable answer (It fell over).' });
+  assert.equal(arbiterNotPlayed('claude-code'), 'The executor chosen for the project (claude-code) does not play the arbiter.');
+  assert.equal(ARBITER_NO_TOKENS, 'The order has no tokens left, so the arbiter was not asked.');
 });

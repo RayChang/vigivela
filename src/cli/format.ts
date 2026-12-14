@@ -237,6 +237,7 @@ function policyLines(rules: PolicyRules): string[] {
       ? `  change:    an order may gain deliverables ${room.join(', or ')}; at most ${c.maxWidenings} change(s) by the service and ${c.maxRequests} request(s) an order`
       : '  change:    none (every change to an agreement is a person\'s)',
   );
+  if (c.arbiter) lines.push('  arbiter:   a change the rules allow is put to the arbiter first; it can allow, deny or leave it to a person, and never allows what the rules do not');
   lines.push(
     rules.ceilings
       ? `  ceilings:  ${rules.ceilings.orderTokens} tokens an order; ${rules.ceilings.dailyTokens} tokens and ${rules.ceilings.ordersPerDay} order(s) started in 24 hours`

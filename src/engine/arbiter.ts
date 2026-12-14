@@ -14,7 +14,7 @@
 // that remains. It is kept narrow: an identifier that is not a short plain
 // token is replaced by its position, and a path over the limit by its length.
 import type { Criterion, Gate, LeftOutReason, WorkOrder } from '../core/contracts.ts';
-import type { ArbiterCriterion, ArbitrateRequest } from '../executor/roles.ts';
+import type { ArbiterCriterion, ArbitrateRequest, ArbitrateResponse } from '../executor/roles.ts';
 import type { Rules } from './ladder.ts';
 
 const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -86,4 +86,44 @@ export function arbiterRequest(input: ArbiterInput): ArbitrateRequest {
       requests: input.facts.requests,
     },
   };
+}
+
+// --- What the service says of the arbiter's answer ---------------------------------
+
+// The arbiter is not asked, and a person decides.
+export function arbiterNotPlayed(executor: string): string {
+  return `The executor chosen for the project (${executor}) does not play the arbiter.`;
+}
+
+export const ARBITER_NO_TOKENS = 'The order has no tokens left, so the arbiter was not asked.';
+
+// What the service concluded from an answer of the arbiter (or from its
+// absence): the verdict and the sentence recorded for it. Only a well-formed
+// decision of the arbiter can be `allow` or `deny`; whatever else came back
+// leaves the change to a person.
+export interface ArbiterConclusion {
+  verdict: 'allow' | 'deny' | 'escalate';
+  // `allow`: the clause added to what the rule said. `deny`: the reason of the
+  // return. `escalate`: what the person is told.
+  sentence: string;
+}
+
+export function arbiterConclusion(response: ArbitrateResponse, changed: readonly string[]): ArbiterConclusion {
+  switch (response.kind) {
+    case 'decision':
+      switch (response.verdict) {
+        case 'allow':
+          return { verdict: 'allow', sentence: `The arbiter allowed it: ${response.reason}` };
+        case 'deny':
+          return { verdict: 'deny', sentence: `The arbiter denied the change (${changed.join(', ')}): ${response.reason}` };
+        case 'escalate':
+          return { verdict: 'escalate', sentence: `The rules allow it; the arbiter left it to a person: ${response.reason}` };
+      }
+      break;
+    case 'unavailable':
+      return { verdict: 'escalate', sentence: `The arbiter could not be asked (${response.reason}: ${response.detail}).` };
+    case 'error':
+      return { verdict: 'escalate', sentence: `The arbiter gave no usable answer (${response.message}).` };
+  }
+  return { verdict: 'escalate', sentence: 'The arbiter gave no usable answer (an answer of an unknown kind).' };
 }
