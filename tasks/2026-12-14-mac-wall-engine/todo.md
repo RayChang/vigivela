@@ -318,6 +318,26 @@ The shared scratch drill must name `/private/tmp/claude/...`. A process cannot r
   - that one test three more times → pass, fail, pass.
   - It fails about half the time on this Mac, with the wall on or off, and waits for its own branch.
 
+### Verification of the teardown and the decisions (since `945372f`) — dispatch-verifier: VERDICT: PASS
+
+- `bun run build` → pass. `bun run typecheck` → pass.
+- `drill-mac-wall`, `drill-sandbox-runtime` and `unit/sandbox-runtime` → 27 pass, 3 skip, 0 fail.
+- `bun run test` → 374 pass, 13 skip, 0 fail, 387 tests in 55 files, 295 s. The lock race did not occur in this run. Conformance gave the same results as MemorySaver.
+- `git diff 43eacb5..HEAD -- src/service/lock.ts src/cli` is empty.
+- Checked by reading:
+  - The teardown's rule, the place of `elsewhere`, the early returns, and that pid 1 and the service are never signalled. The loop is bounded. The arm64 argument lands on the stack; x64 is untested.
+  - The three escape drills and the stop drill.
+  - Every change to `src/` is behind darwin, and no Linux assertion changed.
+  - The four decisions and decision 14 match the code.
+- Public repository: none of the following appear in `git log -p 945372f..HEAD`, besides the author header git keeps:
+  - home path, host name or user name;
+  - an address other than noreply;
+  - a key;
+  - the name of the user's tool.
+- Residual risks the verifier named, not defects:
+  - A pid could be reused between listing and signal, which is a very small window.
+  - A sandbox of another program that may read the run's directory and not `elsewhere` would match. That needs a profile built to allow exactly that run's directory.
+
 ### Final verification — dispatch-verifier: VERDICT: PASS
 
 - `bun run build` → exit 0. `bun run typecheck` → exit 0.
