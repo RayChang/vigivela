@@ -428,6 +428,14 @@ The user looked at their keychains in Keychain Access on 2026-12-14 and found th
 - Nothing was left running afterwards: no service of either tree, and no stand-in.
 - Result: every test that passes on develop passes on the branch, and the only skips are the Mac-only tests. Criterion 9 holds on Linux with the four exceptions named above, which are in what tests check and not in what the product does.
 
+### Merge
+
+On 2026-12-14, after the Linux check and with the five open items decided, the user asked for the merge. Before the push the repository was checked to be public still, with no pull request. The whole outgoing change (32 commits against `develop`; 2,405 added lines; every commit message) was searched on plain `git` output saved to a file for home paths, e-mail addresses, IP addresses, key formats, host names and machine names. The search found none besides the author header git keeps, which is the one `develop` already carries, and the commit trailer's noreply address. It found the made-up path of `test/unit/wall.test.ts` when run over that file.
+
+The push was a fast-forward of `develop` from `43eacb5` to `53b66ab` (`git push origin HEAD:develop`), and the local `develop` was brought to the same commit. Source and tests are those of `847ef10`, which the Mac verified last and the Linux check ran; the two commits after it change only this task folder.
+
+The two flaky tests (open items 4 and 5) follow in a bugfix branch of their own.
+
 ## Brief
 
 # Brief: the Mac round of stage 1b (the wall's engine on macOS)
