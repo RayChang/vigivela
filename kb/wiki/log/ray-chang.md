@@ -4,6 +4,20 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] capture | Stage 5: the judging roles
+- Decisions: a role returns a proposal and the service decides; a pass counts only with a run the evaluator caused; the arbiter is a second lock and is shown no text an executor wrote; no model reads a hidden path; a clean canary run before `accept` acts as `auto`; a role is not called where its gate is a person's at the moment of the call.
+- Lessons:
+  - almost every slice passed its commands with specified behaviour that no test covered;
+  - a class of fault (a hidden path reached through a link) was closed one instance at a time;
+  - an invariant held where a request is planned and not where the call is made, found by checking the spec sentence by sentence against the code.
+- Pages created: [[decisions/judging-roles]], [[lessons/judging-roles]]
+- Pages updated: [[decisions/autonomous-delivery]], [[index]]
+
 ## [2026-12-14] capture | The first day of the login trial on a Mac
 - Found: the real agent could not start behind the Mac wall, which gave it no place for its temporary files.
 - Lessons:

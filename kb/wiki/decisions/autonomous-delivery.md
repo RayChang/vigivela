@@ -7,7 +7,7 @@ aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import
 status: developing
 sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, tasks/2026-12-12-blind-judge-spike/spike/results.md, tasks/2026-12-12-policy-and-rules/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-15
 ---
 
 # Autonomous delivery, strict scope and the work copy
@@ -151,6 +151,7 @@ Stage 3 (→ `tasks/2026-12-12-policy-and-rules/todo.md`). The owner writes `.vi
 
 - **The policy is accepted by digest and the latest accepted one is in force.** Editing the file changes nothing until it is accepted. This replaces the test-only source of rules that stage 2 used. Rejected: reading the file as it stands (an executor that can write the project could then change its own rules).
 - **Three gates stay a person's in any policy**: `clarify`, `accept` and `unblock` take only `person`, because the roles that would decide them come in stage 5. A policy that names a mode or a field this version does not act on is refused whole. Why: a rule the service silently ignores reads to the owner as a rule in force.
+  > **Status: Outdated** (2026-12-15) — was: `clarify`, `accept` and `unblock` take only `person`; now: stage 5 built the roles, and each of the three takes `shadow` and `auto` under its conditions ([[decisions/judging-roles]])
 - **A gate in `auto` needs all three ceilings** (tokens for one order, tokens in 24 hours, orders started in 24 hours). A ceiling stops the service deciding; it never stops a person, who may still approve.
 - **Admission is by rule and change is by structure.** An order starts by itself when one admission rule covers what it writes, the capabilities it asks for and its budget; the authorization names that rule and the policy's digest (`standing_policy`). A change is allowed by itself only when it adds: deliverables and criteria inside the bounds, nothing reworded, nothing dropped, no budget raised, nothing a check rests on, and every added deliverable read by a check. Rejected for change: a rule that names what may be reworded (the service cannot tell a narrowing from a clarification by reading).
 - **In `shadow` the conclusion is kept from the person until they have decided.** The service records what it would have decided and the person is asked exactly as without a policy. Why: agreement measured after showing the conclusion would measure how often a person follows a hint. In `auto`, an escalation does say why the rules did not act.
@@ -170,7 +171,7 @@ Stage 3 (→ `tasks/2026-12-12-policy-and-rules/todo.md`). The owner writes `.vi
 - **Resolved** (2026-12-14) Whether the sandbox runtime can be started from the compiled program and passes the wall drills: yes, on Linux and on a Mac — [[decisions/sandbox-runtime-wall]]
 - **Resolved** (2026-12-12) Where the first rules of a project come from when it has none: from the basic, general set that ships with Vigivela, decided by the user — [[decisions/autonomous-delivery]] (Decided on the memo questions)
 - **Resolved** (2026-12-12) What the basic set of rules that ships with Vigivela holds and how it comes into force: a built-in policy the owner accepts once with one command — [[decisions/autonomous-delivery]] (Built: the owner's rules)
-- **Open** (2026-12-12) What general checks Vigivela runs on a project that has none of its own (the other half of U11) — needs: the design of acceptance in stage 5.
+- **Open** (2026-12-12) What general checks Vigivela runs on a project that has none of its own (the other half of U11) — needs: a design of its own; stage 5 built acceptance and did not build these.
 - **Open** (2026-12-12) How the rules a project already has are found at `init` and drafted into a policy and checks for the owner to accept — needs: a model behind the wall (stage 4).
 - **Open** (2026-12-12) Whether a change request should use an attempt once the service can widen an order by itself — needs: real executors (stage 4) and their counts.
 - **Open** (2026-12-12) Whether acceptance without a person holds in use — the early test is run (Tried: a blind judge on known-bad cases): a reading-only judge let 3% of known-bad files through where the criterion stated its property and 38% where it named a scenario, on 60 cases in 11 files. Needs: failure thresholds fixed by the user before the pilot, and a test on defects of omission.
@@ -178,6 +179,7 @@ Stage 3 (→ `tasks/2026-12-12-policy-and-rules/todo.md`). The owner writes `.vi
 
 ## See Also
 
+- [[decisions/judging-roles]]
 - [[decisions/command-checks]]
 - [[decisions/engine-and-acceptance]]
 - [[decisions/acceptance-hardening]]
