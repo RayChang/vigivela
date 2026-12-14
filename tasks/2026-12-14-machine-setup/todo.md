@@ -11,7 +11,8 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] The specification, the plan, the PRD and the product definition say it
 - [x] Dispatch table (`dispatch.md`)
 - [x] The user approves the dispatch table (2026-12-14)
-- [ ] Batch 1: `doctor`, the machine's key file
+- [x] Batch 1: `doctor`, the machine's key file, on Linux
+- [ ] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
 - [ ] Machine settings and the try-out (after the judging roles are merged)
 - [ ] `setup` and the question in `init`
 - [ ] The ten acceptance criteria of `design.md`, on Linux
@@ -32,4 +33,14 @@ Follow-ups: none outside the checklist.
 
 ## Results
 
-Batch 1, on Linux, 2026-12-14:
+Batch 1, on Linux, 2026-12-14, commits "keep a key once for the whole machine" and "add vigivela doctor", on top of the fix of the test that failed on a Mac:
+
+- `bun run typecheck` → exit 0. `bun run test` → exit 0: 420 pass, 22 skip, 0 fail, 442 tests, 601 s; checkpointer conformance: the same results as MemorySaver.
+- The tests were written after the code, so the code was broken on purpose in twelve places. Ten were noticed. The other two (no wall with a project on the model API; a key that cannot be read reported as no key) got a test each, which notices them.
+- The prompt in a real terminal (a pseudo-terminal, a made-up key): nothing typed is shown, echo is off while typing and on afterwards; Enter, Ctrl-C and a bracketed paste behave.
+- `dispatch-verifier`, fresh context, typecheck, ten test files and `doctor` in a throwaway state → `VERDICT: PASS`, no defects.
+- `test/integration/doctor.test.ts` first linked `/usr/bin/sh`, which a Mac does not have: found by looking for the failure the Mac had just shown in another test, and corrected before it ran there.
+
+Not run: anything of batch 1 on a Mac. To run: `bun install && bun run test`.
+
+Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped once because the table lacked `src/service/server.ts`; task 2 stopped at three assertions outside its files, which the main session changed. The main session corrected the texts of `doctor` after its review.
