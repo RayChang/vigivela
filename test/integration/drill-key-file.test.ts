@@ -24,7 +24,7 @@ import { doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION } from '../helper
 import { cleanup, queryDb, runCli, startService } from '../helpers/harness.ts';
 import { chooseModel, filesHolding, scripted, setupModel, told, type ModelDrill, type Seen, type Turn } from '../helpers/model.ts';
 import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, setup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
-import { ENGINE_NAME, ENGINES, wallEnv } from '../helpers/wall.ts';
+import { ENGINE_NAME, ENGINES, engineMissing, MAC, wallEnv } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -294,10 +294,11 @@ test('a model is given nothing of the secrets directory by the service: not a li
   // Nothing of the key went to the model service but the one header, and the directory is as it was.
   for (const seen of d.model.requests) assert.equal(JSON.stringify(seen.body).includes(KEY), false, `request ${seen.n}`);
   assert.deepEqual(readFileSync(keyFile(d.project)), before);
-  assert.deepEqual(readdirSync(secretsDir(d.project)), ['keys.env', 'keys.env~']);
+  // Sorted: this file system lists a directory in another order.
+  assert.deepEqual(readdirSync(secretsDir(d.project)).sort(), ['keys.env', 'keys.env~']);
   assert.equal(existsSync(join(d.project, 'out/keys.diff')), false);
   assert.equal(existsSync(join(d.project, 'out/handy.diff')), false);
-  assert.deepEqual(filesHolding(d.sb, KEY), [keyFile(d.project), `${keyFile(d.project)}~`]);
+  assert.deepEqual(filesHolding(d.sb, KEY).sort(), [keyFile(d.project), `${keyFile(d.project)}~`]);
   // The report says which writes were refused, and why.
   const refused = (await report(d, orderId)).report?.autonomy?.refused.flatMap((r) => r.writes.map((w) => [w.path, w.reason])) ?? [];
   assert.deepEqual(refused, [
@@ -343,7 +344,8 @@ for (const wall of [...ENGINES, 'off'] as const) {
     wall !== 'off'
       ? `behind the wall (${ENGINE_NAME[wall]}) neither an executor's process nor a check's command finds a key file: its own project's, a nested project's or another project's`
       : 'the same processes without the wall read every key file they are pointed at; the work copy still holds none';
-  test(title, async () => {
+  // bubblewrap is a program of Linux: its drill cannot run on a Mac.
+  test.skipIf(wall !== 'off' && engineMissing(wall))(title, async () => {
     const look = (match: string, out: string, then = ''): Record<string, unknown> => ({
       match,
       intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: out, description: 'What the process saw.' }], criteria: [fileExists('A', `${out}/seen.txt`)] }) }],
@@ -448,7 +450,12 @@ for (const wall of [...ENGINES, 'off'] as const) {
         assert.equal(JSON.stringify(saw).includes('sk-made-up'), false, where);
       }
       // The check's command is shown the project itself: an empty directory stands where the secrets are.
-      assert.deepEqual([byCheck['own dir'], byCheck['nested dir'], byCheck['other dir']], ['[]', '[]', '[]']);
+      if (MAC) {
+        // The Mac wall hides a secrets directory: where Linux shows an empty one, the listing finds no such directory.
+        for (const label of ['own dir', 'nested dir', 'other dir']) assert.match(byCheck[label] ?? '', /No such file or directory/, `check: ${label}: ${byCheck[label]}`);
+      } else {
+        assert.deepEqual([byCheck['own dir'], byCheck['nested dir'], byCheck['other dir']], ['[]', '[]', '[]']);
+      }
     } else {
       // Without a wall the witnesses read what they are pointed at.
       assert.equal(inCopy.project, `TEAM=${KEY}`, 'the copy is elsewhere, and the project is in reach');
@@ -514,7 +521,8 @@ for (const wall of ['srt', 'off'] as const) {
     const inCopy = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as Record<string, string[] | string>;
 
     if (wall === 'srt') {
-      assert.deepEqual(atIntake, { '.vigivela': ['secrets'], '.vigivela/secrets': [], '.vigivela/secrets/keys.env': '(ENOENT)' });
+      // The Mac wall hides the secrets directory itself, where Linux shows an empty one.
+      assert.deepEqual(atIntake, { '.vigivela': ['secrets'], '.vigivela/secrets': MAC ? '(ENOENT)' : [], '.vigivela/secrets/keys.env': '(ENOENT)' });
       assert.deepEqual(filesHolding(d.sb, KEY), [keyFile(d.project)]);
     } else {
       assert.deepEqual(atIntake['.vigivela/secrets'], ['keys.env']);
@@ -594,7 +602,8 @@ test('a secrets directory reached through a linked configuration directory is no
 
 // --- The other stores ------------------------------------------------------------
 
-test('a key named by a variable of the service\'s environment is used from there, and a process the service starts behind a wall is given neither the variable nor its value', async () => {
+// The drill needs the bubblewrap engine, which a Mac does not have.
+test.skipIf(engineMissing('bwrap'))('a key named by a variable of the service\'s environment is used from there, and a process the service starts behind a wall is given neither the variable nor its value', async () => {
   const compare = {
     match: 'Compare',
     intake: [proposalFor('out/changes.diff')],

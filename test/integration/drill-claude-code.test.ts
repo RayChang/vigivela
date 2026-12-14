@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
 import { cleanup, isAlive, queryDb, waitFor } from '../helpers/harness.ts';
+import { engineMissing, MAC } from '../helpers/wall.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
 const servers: Server[] = [];
@@ -332,7 +333,8 @@ test('a billing source other than the one the owner agreed to starts no agent; t
   );
 });
 
-test('behind a wall that gives no network the agent is not started, and the order says why', async () => {
+// The default wall is bubblewrap, a program of Linux: a Mac's default is the sandbox runtime, which gives the agent a way out.
+test.skipIf(engineMissing('bwrap'))('behind a wall that gives no network the agent is not started, and the order says why', async () => {
   const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'default' });
   const view = await config(d);
   assert.notEqual(view.containment.mode, 'off');
@@ -380,11 +382,19 @@ test('behind the wall with a way out the agent works an order to its end: it fin
 
   const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; reached: Record<string, string> };
   assert.ok(saw.cwd.startsWith(join(d.sb.stateDir, 'work')), 'it worked in its copy');
-  assert.deepEqual(saw.home, ['.claude']);
+  if (MAC) {
+    // The Mac wall's home also holds Bun's own transpiler cache (Library/Caches/bun), which the stand-in's runtime writes there: nothing else may be in Library.
+    assert.deepEqual(saw.home.filter((name) => name !== 'Library'), ['.claude']);
+    assert.deepEqual(d.fake.libraryExtras(), [], 'Library holds nothing but Caches/bun');
+  } else {
+    assert.deepEqual(saw.home, ['.claude']);
+  }
   assert.deepEqual(saw.own, ['.credentials.json']);
   assert.deepEqual([saw.loginReadable, saw.loginWritable], [true, false], 'the login is there to be used, not to be changed');
   assert.deepEqual(saw.variables.filter((name) => name === 'ANTHROPIC_API_KEY' || name.startsWith('VIGIVELA_')), []);
-  assert.equal(saw.tmpdir, '/tmp');
+  // The Mac wall gives each process its own temporary directory, not /tmp.
+  if (MAC) assert.match(saw.tmpdir, /\/wall\/scratch\/[^/]+\/tmp$/);
+  else assert.equal(saw.tmpdir, '/tmp');
   // A host that is not the agent's model service: refused by the wall, and it never heard of it.
   assert.deepEqual(saw.reached, { [`http://127.0.0.1:${other.port}/`]: '403', 'http://elsewhere.invalid/': '403' });
   assert.equal(other.requests(), 0);
