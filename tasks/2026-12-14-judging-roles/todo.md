@@ -24,11 +24,11 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Slice 10a: plain output of `policy`, `report` and criterion lines; the report's count of a person's clarifications; the tests the inventory found missing
 - [x] Slice 10c: no role call where its gate is a person's at the moment of the call (J29; found by the verification of the documents)
 - [x] Slice 10b: spec and plan text
-- [ ] `bun run build`, `bun run typecheck`, `bun run test`
+- [x] `bun run build`, `bun run typecheck`, `bun run test`
 - [x] Mutation checks of the new rules
 - [x] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
 - [x] KB capture (decision page, lessons, log), KB lint
-- [ ] Results section
+- [x] Results section
 
 ## Acceptance criteria
 
@@ -758,4 +758,33 @@ For the user. None blocks this stage.
 
 ## Results
 
-(Written when the stage is done.)
+Starting commit: `3e061d3` (`develop` on 2026-12-15, the base after the rebase; the branch was begun on `4cc52ca`, 64 commits earlier). Branch `feature/judging-roles`, worktree `.worktrees/feature-judging-roles`. Nothing is pushed: merging is the user's word.
+
+Commands and what they showed, on the final tree, run by the main session on 2026-12-15:
+
+- `bun run typecheck` → exit 0.
+- `bun run test` (the build, every test file, the conformance script) → exit 0: `dist/vigivela` compiled from 1101 modules; 823 pass, 22 skipped, 0 fail, 845 tests in 78 files (1390 s); the conformance script reports the same results for the SQLite checkpointer as for the reference one (710 pass, 10 that its runner cannot run, as on `develop`).
+
+What was built is in the checklist and the slice notes; what a reader of the product needs is in `docs/vigivela-implementation-spec.md`, section "What stage 5 built". The differences from the design are under "Deviations from the design" and "Not built in this stage"; the reasons that outlive the task are on `kb/wiki/decisions/judging-roles.md`, the mistakes on `kb/wiki/lessons/judging-roles.md`.
+
+### Verification
+
+- **Each slice** was verified by a `dispatch-verifier` that had not written it, after every round of changes (`dispatch.md`, "Retries so far"). Every verification ran with every command passing. What they found was mostly specified behaviour with no test, and some faults of the code, among them a leak in the policy view (J24), the class of hidden paths reached through links (slice 6), files of pruned canary cases removed before the commit (slice 7a) and J29.
+- **The documents** (slice 10b) were checked sentence by sentence against the code by two verifiers. That check found J29 and the sentence of `vigivela checks` that contradicted J26.
+- **Mutation checks**: 50 single changes to the new rules, one at a time (see "Mutations to check"): 45 red, 1 not applicable, 4 not caught as listed, of which three were gaps in the tests and now have a test each, shown red against its mutation.
+- **The stage** was verified by two verifiers at once on the tree before the last drill was added: typecheck and build pass; 667 pass, 9 skipped, 0 fail in 55 files and 154 pass, 13 skipped, 0 fail in 23 files (78 files, every test file of the repository); the conformance script exits 0. Criteria 1 to 17 each have the test that proves them, named with its line; the eight invariants each have the code and a test; no assertion of an earlier stage was removed or weakened without a decision of this task behind it; migrations 1 to 10 are untouched and 11 to 15 only add (11 rebuilds two tables, J3); every public record changed additively.
+- **After that verification** one drill was added for the second half of criterion 11 (a role's tokens count against the day's ceiling), with its control, verified by a further verifier and shown red against its mutation.
+
+### Checks that did not run
+
+- **macOS.** 22 tests are skipped on Linux (`skipIf(!MAC)`: the Mac wall and file names that differ only by case). The drills of this stage that depend on a wall have not run on a Mac. To run there: `bun run build && bun test --timeout 30000 test/integration/drill-holdout.test.ts test/integration/drill-holdout-links.test.ts test/integration/drill-judge.test.ts test/integration/drill-canaries.test.ts` (Open item 0a).
+- **The roles with a real model.** Every test uses the scripted executor or the stand-in model server. A live check spends the owner's key or subscription and is run only on the user's word (Open item 1).
+- **Claude Code as a role** (slice 9b) is not built (Open item 0).
+
+### Found after the slices were closed
+
+- J29: a role call made again after a restart with no wall in force. Fixed red first in slice 10c.
+- `vigivela checks` said the judges see a hidden path. Corrected with its two tests and the spec.
+- Three rules no test protected (a cited run that timed out; a `shadow` answer listed with no reply; the evaluator of a clean canary run). A test each.
+- Criterion 14 was worded again to what slice 8 decided (J23; `resolverAnswers`).
+
