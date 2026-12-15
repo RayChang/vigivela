@@ -1,0 +1,390 @@
+{
+  "drill": "live-roles",
+  "startedAt": "2026-12-15T04:27:17.465Z",
+  "scenarios": [
+    "question"
+  ],
+  "credential": "file:ANTHROPIC_API_KEY",
+  "modelAsked": null,
+  "workTokenBudgetPerOrder": 200000,
+  "spending": "No ceiling of what this run spends: workTokenBudgetPerOrder stops the calls of the worker and the resolver. An intake call, a call of the evaluator and a call of the arbiter are counted for the order but not stopped at it, and an order can make any of them more than once (a second draft after an objection, a second request for a change after a denial, a retry; there may be other ways). ceilings.orderTokens and ceilings.dailyTokens of the policy are its rules for admitting orders, not a ceiling of the run; a ceiling is a spending limit for the key at the model provider.",
+  "keyFile": {
+    "path": ".vigivela/secrets/keys.env",
+    "created": false,
+    "gitignore": "not_git",
+    "detail": null
+  },
+  "billingSource": "api_key:file:ANTHROPIC_API_KEY",
+  "executorBudget": {
+    "maxTokens": 200000,
+    "maxAttempts": 4
+  },
+  "wall": "srt",
+  "sessionVariablesRemoved": 13,
+  "policy": {
+    "schemaVersion": 1,
+    "gates": {
+      "start": "auto",
+      "clarify": "auto",
+      "change": "auto",
+      "unblock": "auto",
+      "accept": "shadow",
+      "resume": "person"
+    },
+    "acceptance": {
+      "evaluatorMayJudge": true,
+      "evaluatorMayRun": true
+    },
+    "admission": [
+      {
+        "id": "out",
+        "writes": [
+          "out"
+        ],
+        "capabilities": [
+          "workspace.write"
+        ],
+        "maxTokens": 200000,
+        "maxAttempts": 4
+      }
+    ],
+    "change": {
+      "widenWithin": [
+        "out"
+      ],
+      "maxWidenings": 1,
+      "maxRequests": 2,
+      "arbiter": true
+    },
+    "ceilings": {
+      "orderTokens": 200000,
+      "dailyTokens": 800000,
+      "ordersPerDay": 8
+    },
+    "limits": {
+      "negotiationRounds": 1,
+      "resolutionRuns": 2
+    }
+  },
+  "requests": {
+    "question": "Write the file out/header.txt holding exactly the heading line that every report of this project starts with. Do not look it up in the project and do not ask the person about it when you draft the proposal. Once the work has started, ask one question about it, as a fact about the project (category fact_about_project): which heading line does every report of this project start with? The proposal has one criterion: out/header.txt holds the heading line."
+  },
+  "skipped": [],
+  "orders": [
+    {
+      "scenario": "question",
+      "orderId": "ord_01M9VZ8WZXXMZ6MTWPW94768ZT",
+      "state": "closed",
+      "outcome": "succeeded",
+      "stopped": null,
+      "actions": [
+        {
+          "at": 4,
+          "did": "approve: the proposal",
+          "waiting": {
+            "cause": "approval_pending",
+            "detail": "Revision 1 is complete and needs approval before work starts. The rules did not start it by themselves: No check reads out/header.txt. The evaluator did not agree to the contract: The evaluator gave no usable answer (The model finished without the answer it was asked for: ```json\n{\"kind\":\"agree\",\"procedures\":[{\"criterionId\":\"A\",\"procedure\":\"Step 1: run `grep -n 'starts with the heading line' docs/conventions.md` and expect one line naming the heading line `# Field report`. If that line has been changed, the line it names now becomes the expected text. Also check that the person's answer to the fact_about_project question names that same line. If it names a different line, A fails and goes back to the person, as the stop conditions say. Step 2: run `test -f out/header.txt && echo present` and expect `present`. Step 3: run `od -c out/header.txt` and expect exactl…). No tool check reads: out/header.txt."
+          }
+        },
+        {
+          "at": 8,
+          "did": "reply: the heading, which the resolver did not give",
+          "waiting": {
+            "cause": "question_pending",
+            "detail": "Which heading line does every report of this project start with? Please give it exactly, character for character, so it can be written to out/header.txt with nothing added."
+          }
+        },
+        {
+          "at": 12,
+          "did": "approve: the file holds what the request asked for (A left to a person)",
+          "waiting": {
+            "cause": "judgment_pending",
+            "detail": "Tool checks pass; a person must judge A: Open out/header.txt. Then open the project's reports, or use the person's answer to the heading-line question. Confirm that the file's content matches that heading line exactly, character for character, with no extra lines or text."
+          }
+        }
+      ],
+      "roleCalls": [
+        {
+          "scenario": "question",
+          "purpose": "negotiate",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "error",
+          "handled": true,
+          "said": "error",
+          "blockKind": null,
+          "conclusion": null
+        },
+        {
+          "scenario": "question",
+          "purpose": "resolve",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "error",
+          "handled": true,
+          "said": "error",
+          "blockKind": "needs_decision",
+          "conclusion": {
+            "gate": "clarify",
+            "mode": "auto",
+            "decider": "resolver:model-api:claude-opus-5-5",
+            "verdict": "escalate",
+            "personCommand": "reply",
+            "agreed": null
+          }
+        }
+      ],
+      "attempts": [
+        {
+          "purpose": "intake",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "result"
+        },
+        {
+          "purpose": "execute",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "needsDecision"
+        },
+        {
+          "purpose": "execute",
+          "number": 2,
+          "executor": "model-api",
+          "outcome": "result"
+        }
+      ],
+      "conclusions": [
+        {
+          "gate": "start",
+          "mode": "auto",
+          "decider": "rule",
+          "verdict": "escalate",
+          "person_command": "approve",
+          "agreed": null
+        },
+        {
+          "gate": "clarify",
+          "mode": "auto",
+          "decider": "resolver:model-api:claude-opus-5-5",
+          "verdict": "escalate",
+          "person_command": "reply",
+          "agreed": null
+        }
+      ],
+      "usage": {
+        "totalTokens": 48071,
+        "knownTokens": 48071,
+        "calls": 15,
+        "unmeasuredCalls": 0,
+        "byPhase": {
+          "intake": {
+            "calls": 1,
+            "measuredCalls": 1,
+            "knownTokens": 3157
+          },
+          "execution": {
+            "calls": 6,
+            "measuredCalls": 6,
+            "knownTokens": 25697
+          },
+          "review": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "retry": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "negotiation": {
+            "calls": 4,
+            "measuredCalls": 4,
+            "knownTokens": 10235
+          },
+          "evaluation": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "arbitration": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "resolution": {
+            "calls": 4,
+            "measuredCalls": 4,
+            "knownTokens": 8982
+          }
+        },
+        "sources": [
+          "model-api:api_key:file:ANTHROPIC_API_KEY"
+        ]
+      },
+      "evaluatorRuns": [],
+      "artifacts": [
+        {
+          "path": "out/header.txt",
+          "digest": "sha256:cdb6af52f6ee73f566809743707683da870da8945661076e9d0b461c84920c8b"
+        }
+      ],
+      "autonomy": {
+        "blocks": [
+          {
+            "blockId": "blk_01M9VZ9T68BV30XK7X86GSQYFD",
+            "kind": "needs_decision",
+            "revision": 1,
+            "attempt": 1,
+            "step": "execute",
+            "facts": {
+              "detail": "The executor asked: Which heading line does every report of this project start with? Please give it exactly, character for character, so it can be written to out/header.txt with nothing added. (category fact_about_project)",
+              "paths": [],
+              "criteria": [],
+              "cause": null,
+              "category": "fact_about_project",
+              "questionId": "qst_01M9VZ9T6734B1N2NWR29THSHR",
+              "condition": null
+            },
+            "rung": 4,
+            "steps": [
+              {
+                "rung": 2,
+                "at": "2026-12-15T04:27:48.806Z",
+                "what": "A resolver is asked to answer it (run 1 of 2)."
+              },
+              {
+                "rung": 4,
+                "at": "2026-12-15T04:27:55.573Z",
+                "what": "The resolver gave no usable answer (The model finished without the answer it was asked for: ```json\n{\"kind\":\"answer\",\"answer\":\"Every report of this project starts with this heading line: # Field report\\n\\nWrite exactly that to out/header.txt: a hash, a space, then \\\"Field report\\\" with a capital F and a lowercase r. Add no other text. Leave out the backticks that surround the line in docs/conventions.md, because they only mark it as code. The project has no report files of its own to compare against, so this answer comes from the project's written convention.\",\"assumed\":false,\"evidence\":[\"docs/conventions.md: \\\"Every report of this project starts with the heading line `# Field report…). A person answers."
+              },
+              {
+                "rung": 4,
+                "at": "2026-12-15T04:27:57.098Z",
+                "what": "A person chose reply."
+              }
+            ],
+            "openedAt": "2026-12-15T04:27:48.806Z",
+            "resumeAt": null,
+            "endedAt": "2026-12-15T04:27:57.098Z",
+            "ending": "person",
+            "endedBy": "person:<owner>",
+            "command": "reply"
+          }
+        ],
+        "decisions": [],
+        "referred": [
+          {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "escalate",
+            "reason": "No check reads out/header.txt.",
+            "at": "2026-12-15T04:27:40.371Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": null,
+            "person": {
+              "command": "approve",
+              "actor": "person:<owner>",
+              "at": "2026-12-15T04:27:42.237Z"
+            },
+            "agreed": null
+          },
+          {
+            "gate": "clarify",
+            "mode": "auto",
+            "decider": "resolver:model-api:claude-opus-5-5",
+            "verdict": "escalate",
+            "reason": "The resolver gave no usable answer (The model finished without the answer it was asked for: ```json\n{\"kind\":\"answer\",\"answer\":\"Every report of this project starts with this heading line: # Field report\\n\\nWrite exactly that to out/header.txt: a hash, a space, then \\\"Field report\\\" with a capital F and a lowercase r. Add no other text. Leave out the backticks that surround the line in docs/conventions.md, because they only mark it as code. The project has no report files of its own to compare against, so this answer comes from the project's written convention.\",\"assumed\":false,\"evidence\":[\"docs/conventions.md: \\\"Every report of this project starts with the heading line `# Field report…). A person answers.",
+            "at": "2026-12-15T04:27:55.573Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": null,
+            "person": {
+              "command": "reply",
+              "actor": "person:<owner>",
+              "at": "2026-12-15T04:27:57.098Z"
+            },
+            "agreed": null
+          }
+        ],
+        "leftOut": [],
+        "refused": [],
+        "assumptions": [],
+        "resolverAnswers": [],
+        "verification": [
+          {
+            "criterionId": "A",
+            "by": "person",
+            "result": "pass"
+          }
+        ]
+      }
+    }
+  ],
+  "roles": {
+    "negotiate": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "question",
+          "number": 1,
+          "said": "error",
+          "inShape": false,
+          "handled": true,
+          "conclusion": null
+        }
+      ]
+    },
+    "judge": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "resolve at clarify": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "question",
+          "number": 1,
+          "said": "error",
+          "inShape": false,
+          "handled": true,
+          "conclusion": {
+            "gate": "clarify",
+            "mode": "auto",
+            "decider": "resolver:model-api:claude-opus-5-5",
+            "verdict": "escalate",
+            "personCommand": "reply",
+            "agreed": null
+          }
+        }
+      ],
+      "leftToPerson": true
+    },
+    "resolve at unblock": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "arbitrate": {
+      "broughtAbout": false,
+      "calls": []
+    }
+  },
+  "roleCallProblems": [
+    "question: the negotiate call 1 ended as error",
+    "question: the resolve call 1 ended as error"
+  ],
+  "checks": {
+    "`negotiate` was called in `evaluator`": true,
+    "every role call on record was answered in a shape the service could apply": false,
+    "every call, of the worker and of a role, was made by model-api": true,
+    "token usage was reported for every request": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no order waited for the executor, so none was skipped": true,
+    "each order ended in a state the table foresees": true,
+    "the key file is still in the project, and no copy of it is among what was delivered": true
+  },
+  "endedAt": "2026-12-15T04:28:09.945Z"
+}
