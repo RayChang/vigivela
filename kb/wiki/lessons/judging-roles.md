@@ -4,7 +4,7 @@ summary: Pitfalls found while building the resolver, the evaluator, the arbiter,
 category: lessons
 tags: [lessons, testing, delegation, containment]
 status: seedling
-sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md, tasks/2026-12-15-judging-roles-mac-round/todo.md]
+sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md, tasks/2026-12-15-judging-roles-mac-round/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md]
 created: 2026-12-15
 updated: 2026-12-15
 ---
@@ -126,6 +126,48 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The dry test of the live script gave the script `TMPDIR=<the test's temporary directory>/tmp`, and the script made its own directory inside it for the service. On Linux (`/tmp`) the service's socket path was about 75 bytes; on a Mac, under `/private/var/folders/…/T/`, it was 127, past the limit of 107, and the service refused to start. 11 of 21 tests failed on the Mac; the script's real run, one level deep, was 96 bytes and not affected.
 - **Signal.** The first run of the test on a Mac: "The socket path <tmp>/run/vigivela.sock is longer than 107 bytes."
 - **Tripwire.** A test that starts a service under a directory it made keeps the nesting to one level below the system's temporary directory, or on a Mac gives it a short directory under `/tmp` (as `test/helpers/fake-claude.ts` and the dry test now do). A test new on Linux runs once on a Mac before a brief sends it there.
+
+## A role's request asked for the form of its answer in words only
+
+- **Failure mode.** A work request carried a JSON schema of the answer (`output_config.format`); a role's request only said "Answer with one JSON object and nothing else" in its system text. A real model wrapped two right answers in a Markdown code fence, and the strict reader took them as no answer, so both gates went to a person.
+- **Signal.** The first live run of the roles: `question` ended with status 1, and two of six role calls were fenced. No stand-in ever fenced an answer: it returns what its script says.
+- **Tripwire.** `test/unit/model-api.test.ts` asserts that every role's request carries the schema of that role's answers; the stand-in keeps, for each request, where its answer breaks the schema the request carried, and the every-role drills assert that it never does. Where the provider can hold an answer to a form, the request asks it to; the reader stays strict.
+
+## An example and its parser disagreed, and a test converted between them by hand
+
+- **Failure mode.** The resolver's system text showed a change with a proposal in the form an intake gives one. The role's parser read the service's form, which also has the budget, the impact study and the capabilities. For a worker's change the adapter fills those in; for the resolver's nothing did, so every change a model gave in the form it was shown was refused ("proposal.budget must be an object"). The unit test converted the example itself before parsing it, so the example and the parser were each tested and no value went through both.
+- **Signal.** An independent verifier put the example through the parser as the adapter would have. The schema of the answer, new in that change, would have turned "likely" into "always".
+- **Tripwire.** One and the same value goes through the whole path in a test: the schema, the adapter's conversion, the parser, for every kind of every role (`test/unit/role-schemas.test.ts`), and once through the adapter itself. A test never does by hand a step the product is supposed to do.
+
+## A line of a brief that said "no" was read as a ban
+
+- **Failure mode.** The arbiter's brief printed two grants as two facts: "Paths an added deliverable may lie under: out" and "An added deliverable may lie beside one that exists: no". The second is an alternative that was not switched on. A real arbiter read it as a rule against the change and handed to a person a change the rules allowed.
+- **Signal.** The reason in the live run's record: "the rules say an added deliverable may not lie beside an existing one". The answer was in shape and safe, so no check failed; only reading the reason showed it.
+- **Tripwire.** The brief says in one line what is granted, for each of the four cases (`test/unit/model-api.test.ts`), and prints no alternative that is off as "no". When a role's answer is safe but unexpected, its reason is read word for word.
+
+## A scenario needed the worker to guess, and a real worker asked instead
+
+- **Failure mode.** The `stuck` scenario of the live check told the worker to write "the motto you think is right" under a check that holds the real line out of sight. A real worker asked for the motto at intake, twice, because a guess "would almost certainly fail"; the order never came to be stuck, and the resolver at `unblock` was not shown. The stand-in wrote whatever its script said.
+- **Signal.** Two live runs cancelled at intake, about 26700 tokens spent on them.
+- **Tripwire.** A scenario gives the worker everything it needs to go on without asking: here a line to write, which is not the check's. The dry test fixes the words of the request. Whether a worker asks or writes is a real model's choice, so no test can be seen red first for it: the task file says so where the scenario is changed.
+
+## A mask made from the list of what its author thought of
+
+- **Failure mode.** The live script masked the directories of the machine in what it printed and wrote, since the record is kept in a public repository. The service records the person who acts by account (`person:<account>`), which the mask did not know: seven times in five records, replaced by hand before they were committed. The dry test could not show it either: its script ran with no `USER`, and the runtime takes the account from that variable, so the record said "unknown".
+- **Signal.** The Mac's session read the records before committing them. On Linux the new assertion then failed for one of its two reasons only, which showed that the test's own environment hid the name.
+- **Tripwire.** The dry test gives the script a made-up account, home and temporary directory, and asserts that none of them is in the output or the record, with the endings a name can have. When a new test goes red, read which assertion failed: red for another reason than the one meant proves nothing.
+
+## A limit copied from one system
+
+- **Failure mode.** The longest socket path was a constant, 107 bytes, with a comment about Linux. On macOS a path may have 103, so one of 104 to 107 bytes passed the check and failed only when the service bound it, with no cause named.
+- **Signal.** The Mac round, reading why 11 tests failed there: the paths were 127 bytes and rightly refused, but the message named Linux's number.
+- **Tripwire.** `maxSocketPathBytes(platform)` with a unit test that asks for darwin on Linux (`test/unit/paths.test.ts`); the live script checks the path of its own service's socket before anything is started. A number that comes from the system is a function of the system, and its test passes the system in.
+
+## A provider's limit that no stand-in enforces
+
+- **Failure mode (kept from happening).** The provider refuses a request whose answer schema has more than 24 optional properties or more than 16 with a union type. A stand-in takes any schema, so one field too many would have kept every test green and failed every call of a role at the provider.
+- **Signal.** Reading the provider's page while reviewing the new schemas; the largest has 12 and 1.
+- **Tripwire.** `test/unit/role-schemas.test.ts` counts both for every schema the service sends and holds them to the limits, and asserts that no tool is declared strict (a strict tool's schema counts too). What only the real service enforces is written down as a test of the numbers the moment it is read.
 
 ## See Also
 - [[decisions/judging-roles]]

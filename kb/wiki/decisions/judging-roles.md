@@ -5,7 +5,7 @@ category: decisions
 tags: [decisions, authorization, acceptance, containment]
 aliases: ["stage 5", "judging roles", resolver, evaluator, arbiter, canaries, "sampled audit", "holdout checks"]
 status: seedling
-sources: [tasks/2026-12-14-judging-roles/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-15
 updated: 2026-12-15
 ---
@@ -20,6 +20,8 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 - **One table holds the calls of all four roles** (`role_calls`), where the design had a table for the resolver only (J2). The roles share the same life cycle: asked, answered, applied, cut short by a restart.
 - **The project's chosen executor plays every role** (J1). A choice per role is not built. The model API executor plays all four; Claude Code plays none yet, so with it every gate stays a person's.
 - **A role is not called where its gate is a person's at the moment of the call** (J29). The gate is read when the request is planned, when the call is made and when the answer is applied. The middle reading was missing at first: a call cut short by a restart was made again with no wall in force.
+- **A role's request carries the schema of that role's answers** (2026-12-15, after the first live run). The provider is asked to return one JSON object of that form; the service's reader stays strict, so an answer that is not plain JSON is still no answer and the gate goes to a person. A schema requires what the parser has a default for and never forbids what a role may need to say; a list of words is the parser's own constant. The schemas are held inside the provider's limits by a test ([[lessons/judging-roles]]).
+- **A resolver's change is converted by the adapter as a worker's is.** The model gives the proposal in the form it is shown; the adapter fills in the budget and the impact study of the agreement in force and its own capabilities, and the parser reads the result. The adapter converts and does not judge.
 
 ## The evaluator
 
@@ -31,6 +33,7 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 
 - **It is a second lock, never a wider door** (J7). It is asked only about a change the rules already allow, so it cannot allow what they do not.
 - **It is shown no text an executor wrote.** The request holds the person's own request, the owner's rules, and the change as structure: paths, IDs, kinds, numbers. What remains is that the worker chooses paths and IDs (J8); an ID that is not a short plain token reaches the arbiter as its position, and a long path as its length.
+- **Its brief says what the rules grant, in one line, and prints no alternative that is off as "no"** (2026-12-15). A real arbiter read "may lie beside one that exists: no" as a ban and handed a change the rules allowed to a person.
 
 ## The resolver
 
@@ -58,8 +61,8 @@ The task file lists them under "Deviations from the design" and "Not built in th
 
 ## Open Questions
 
-- **Open** (2026-12-15) How the roles behave with a real model — needs: a live check, run only on the owner's word. First run on the Mac on 2026-12-15 with `claude-opus-5-5`: `negotiate`, `judge` and `arbitrate` answered in shape and were applied; `resolve` at `clarify` answered out of shape; `resolve` at `unblock` was not brought about (tasks/2026-12-15-judging-roles-mac-round/todo.md, Results, Part 2).
-- **Open** (2026-12-15) A role's answer given as one JSON object inside a Markdown code fence is taken as no answer, and the gate goes to a person: two of the six role calls of the Mac's live run, both right in content — needs: the owner's choice between a schema for the answer in the role's request, accepting one fenced object, or leaving it (the options and a recommendation: tasks/2026-12-15-judging-roles-mac-round/todo.md, "Open points for the user (Part 2)").
+- **Open** (2026-12-15) How the roles behave with a real model — needs: a live run of `question`, `change` and `stuck` again, only on the owner's word. First run on the Mac on 2026-12-15 with `claude-opus-5-5`: `negotiate`, `judge` and `arbitrate` answered in shape and were applied; `resolve` at `clarify` answered out of shape; `resolve` at `unblock` was not brought about (tasks/2026-12-15-judging-roles-mac-round/todo.md, Results, Part 2). The five findings of that run are fixed and not yet seen with a real model (tasks/2026-12-15-judging-roles-live-findings/todo.md, "What the Mac runs again").
+- **Resolved** (2026-12-15) A role's answer inside a Markdown code fence was taken as no answer: the role's request now carries the schema of its answers, and the reader stays strict — [[decisions/judging-roles]] ("A role returns a proposal, the service decides")
 - **Open** (2026-12-15) Whether Claude Code plays the resolver and the arbiter, and how a judge behind the wall could ask the service for a run — needs: the owner's decision on a channel from inside the wall.
 - **Open** (2026-12-15) A different executor or model for the roles than for the work — needs: the task on other model providers.
 
