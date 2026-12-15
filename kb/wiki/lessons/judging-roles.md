@@ -4,7 +4,7 @@ summary: Pitfalls found while building the resolver, the evaluator, the arbiter,
 category: lessons
 tags: [lessons, testing, delegation, containment]
 status: seedling
-sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md]
+sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md, tasks/2026-12-15-judging-roles-mac-round/todo.md]
 created: 2026-12-15
 updated: 2026-12-15
 ---
@@ -102,6 +102,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The live script passed its test against the stand-in model server with faults that only a real model shows: a check a model could pass by guessing a common saying, an order cancelled at a failure of the moment, a service left running and calling when the script is interrupted.
 - **Signal.** One question asked while reading, and again as an item of the verification: what differs between a stand-in that answers at once and always the same, and a model that takes minutes and varies.
 - **Tripwire.** For a script meant for a real service, the brief and the verification each carry that question as an item of its own. The states an order passes while a call is under way are read in the engine before the script acts on any state, and the test interrupts the script and looks for the service it started.
+
+## A split of the suite left 46 test files out without a word
+
+- **Failure mode.** The Mac round's brief ran the suite as three commands and passed `bun test` globs in quotes (`'test/integration/[a-c]*.test.ts'`). Bun 1.4.5 takes such words as filters of file names, not as paths. The first command ran `test/unit` alone, 32 files, and exited 0; its three globs matched nothing and said nothing. The second command matched nothing at all and stopped.
+- **Signal.** The brief's own count: the files run against what `find test -name '*.test.ts'` finds, 32 against 78.
+- **Tripwire.** A split lets the shell expand the globs and gives them as paths (`./test/integration/drill-[m-z]*.test.ts`, no quotes). Before reading any result, the files of "Ran N tests across M files" summed over the commands equal the count of `find`.
+
+## Drills written on Linux asserted what Linux shows of a hidden path
+
+- **Failure mode.** On the first run on a Mac 23 tests failed, and none of them was a leak. Eleven ran the bubblewrap engine, which a Mac does not have, without the skip the other drills use. The rest expected the form a Linux wall gives: a hidden directory that lists as empty (a Mac answers "no such file"), `grep -r` exit 1 (a Mac's lists the hidden name and cannot open it: exit 2), a failed redirection exit 2 (dash; bash, the Mac's `/bin/sh`, exits 1), and "Read-only file system" (the Mac's runtime refuses the write with "Operation not permitted").
+- **Signal.** Every failing output showed the control file and nothing hidden.
+- **Tripwire.** A drill over `ENGINES` is `test.skipIf(engineMissing(engine))`. Where the form of a refusal differs by system, the drill says `MAC ? … : …` beside the line that proves the point (no marker in the output). That the Mac's drills still catch a leak is shown by a mutation: give the Mac's profile the service's directories only, and the drills of the hidden paths fail (tasks/2026-12-15-judging-roles-mac-round/todo.md).
+
+## A probe's output was longer than the tail the service keeps
+
+- **Failure mode.** A drill checked that no process behind the wall has the model key by looking for it in the output of `env`. The service keeps the last 2000 characters of a run. On a Mac the runtime's own variables and the owner's long `PATH` made the environment longer, so its start was never looked at.
+- **Signal.** The assertion `PATH=` failed: the tail began in the middle of the value of `PATH`.
+- **Tripwire.** A probe whose output must be read whole prints it so that it fits (on a Mac the drill prints the environment compressed and unpacks it), and a cut line does not unpack, so the drill fails instead of proving less.
 
 ## See Also
 - [[decisions/judging-roles]]
