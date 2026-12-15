@@ -24,7 +24,7 @@ The design is `design.md` in this folder. The user accepted it on 2026-12-12 by 
 - [x] Record the lessons of the review in the KB
 - [x] The user decides U1–U6 (Open items A): all as recommended, 2026-12-12
 - [x] Keep the user's three questions (Open items D)
-- [ ] Carried by the build task `tasks/2026-12-12-isolated-work-and-import/`: amend `docs/` as listed in design §14.1, capture the decisions in the KB, ingest the sources (Open items C)
+- [x] Carried by the build task `tasks/2026-12-12-isolated-work-and-import/`: amend `docs/` as listed in design §14.1, capture the decisions in the KB, ingest the sources (Open items C). Done there: the documents in `7d24e0a`, the decisions in `kb/wiki/decisions/autonomous-delivery.md` (ticked 2026-12-15 on review)
 
 ## Acceptance criteria
 

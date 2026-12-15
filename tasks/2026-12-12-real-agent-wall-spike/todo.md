@@ -15,14 +15,14 @@ Branch `chore/real-agent-wall-spike`, worktree `.worktrees/chore-real-agent-wall
 - [x] Record the findings and the proposal in the single list of open items (`tasks/2026-12-12-autonomous-delivery-design/todo.md`, Open items D, item 4)
 - [x] Capture in the KB (`kb/wiki/decisions/autonomous-delivery.md`, `kb/wiki/lessons/isolated-work-import.md`)
 - [x] Nothing left running
-- [ ] Remove the run folders: not done, see Results
+- [x] Remove the run folders: not done by this task (see Results); both were gone when checked on 2026-12-12 and again on 2026-12-15
 - [x] `spike/mac-round.sh`: the Mac round in one command, with a report that can be passed on
 - [x] Push this branch and the stage 1 branch to the remote (the user asked, 2026-12-12), so that the Mac can fetch them
 - [x] The Mac round, first try (2026-12-12): `own` complete; `none` and `srt` wrote the code but ran no command, see `spike/results.md`
 - [x] Permit the two commands behind a wrapper (`SPIKE_WRAPPERS`); tried here with `run-agent.sh none`
 - [x] The Mac round, second try (2026-12-12): all three rounds finished and measured, see `spike/results.md`
 - [x] KB: capture the Mac round
-- [ ] Independent check: not done, see Results
+- [x] Independent check: left out on purpose, for the reason in Results (no product code changed); closed on review on 2026-12-15, since the spike's choice has since been built and tested in its own tasks
 
 ## Acceptance criteria
 
