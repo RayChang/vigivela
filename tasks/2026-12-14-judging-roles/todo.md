@@ -626,7 +626,7 @@ The four scenarios, one order each. The worker is the real model too, so each re
 | `evaluator` | Write `out/greeting.txt`, one line that welcomes a new teammate and holds the word "welcome". Two criteria: one a tool checks, one a reader judges (the greeting is polite). | `negotiate` (always: it does not depend on the worker), and `judge` at the `accept` gate when the agreement holds a criterion for a reader |
 | `question` | Write `out/header.txt` holding exactly the heading line every report of this project starts with. Do not look it up and do not ask at intake: once the work has started, ask one question about it, as a fact about the project. | `resolve` at the `clarify` gate; the resolver finds the answer in `docs/conventions.md` |
 | `change` | Write `out/list.txt` with the lines one, two, three; it is the only deliverable of the proposal. Once the work has started and before anything is written, ask for a change of the work order that adds `out/count.txt`, then write both. | `arbitrate` at the `change` gate |
-| `stuck` | Write `out/motto.txt` holding the team's motto, with the registered check `team-motto` as the criterion. | `resolve` at the `unblock` gate: the check fails whatever the worker writes, so the work loop stops for lack of progress. (Should the worker ask about the motto instead, the resolver is asked at `clarify`, which counts as well.) |
+| `stuck` | Write `out/motto.txt` holding the team's motto, which the request gives as the line "Always forward.", with the registered check `team-motto` as the criterion. The line is not the check's. (Changed on 2026-12-15 after the first live run, in which the worker, told to write the motto it thought right, asked for the motto at intake both times and the order never came to be stuck: `tasks/2026-12-15-judging-roles-live-findings/todo.md`, F3. No test can show the change red first: whether a worker asks or writes is a real model's choice.) | `resolve` at the `unblock` gate: the check fails whatever the worker writes, so the work loop stops for lack of progress. (Should the worker ask about the motto instead, the resolver is asked at `clarify`, which counts as well.) |
 
 The one who runs the drill is the person, and the script acts for them by a fixed table, at most eight times for an order (the cancel that ends it included) and for at most 25 minutes (`--order-minutes`):
 
@@ -657,7 +657,9 @@ The last lines say, for each of `negotiate`, `judge`, `resolve` at `clarify`, `r
 
 The test (`test/integration/live-roles-dry.test.ts`), which starts the stand-in model server, makes a project with a stand-in key in its key file, and runs the script as a process with `--url` at the stand-in:
 
-- a model scripted so that every role is brought about: status 0; the record lists all five as brought about; neither the record nor the output holds the stand-in key or a directory of the machine;
+- a model scripted so that every role is brought about: status 0; the record lists all five as brought about; neither the record nor the output holds the stand-in key, a directory of the machine or the account the script was run under (the record names `person:<owner>`); the `stuck` request holds the line it gives the worker, and the line the check holds is in no request;
+- the account is replaced only where its name ends: a longer name that begins with it is printed as it is;
+- a temporary directory so deep that the socket of the script's service would not fit in a path: status 2 with the two lengths and what to set, no request to the stand-in, no record begun, no temporary directory left;
 - a model whose arbiter answers out of shape: status 1, and the record names the call;
 - a worker that asks no question and no change, and writes the motto wrong only once before the order is cancelled: status 0, with those roles "not brought about";
 - no key in the key file: status 2, and the stand-in received no request;
