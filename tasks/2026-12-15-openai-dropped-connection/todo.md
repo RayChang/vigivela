@@ -10,6 +10,10 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 - Cause, found by the Mac with a small program: the stand-in (`test/helpers/openai.ts`, the `pull` that calls `controller.error` right after the first chunk) has the connection reset before the head of the answer arrives on macOS. `fetch()` itself then fails, and the client reports "could not be reached" (`src/executor/openai-responses.ts`, `tell.unreachable`), not an answer that did not arrive whole. The client is right; the stand-in cannot produce on macOS the case the test describes.
 - Second point: a real service that drops the connection after the request was sent and before the head of its answer is reported as "could not be reached", with `unread: false`. The request may have been worked on and paid for.
 
+## Open items
+
+1. **The runtime may resend a request** (D4). Check whether Bun's `fetch` does it for the model API executor in use (`src/executor/model-api.ts`) and for this client against the real service, and whether `connection: close` or another guard is needed. Deferred: beyond the two points the user approved; it needs its own decision.
+
 ## Checklist
 
 - [ ] The stand-in drops a connection the same way on Linux and on macOS, after the head of the answer and a first part of the stream
@@ -34,4 +38,6 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 
 - **D1. Which failures count as "never connected".** The codes the client already treats so (`ConnectionRefused`, `ECONNREFUSED`, `ENOTFOUND`, `FailedToOpenSocket`). Every other failure of `fetch()` may have come after the request was sent, so it is treated as an answer that did not arrive: the safe side, since such a request may have been paid for and is not made again without a word.
 - **D2. No timing in the stand-in.** A delay that happens to work on one machine is what failed here. The stand-in reads the whole request before it answers and closes with an orderly end, not a reset, so what it wrote reaches the client first on every system.
+- **D3. A small wait in the stand-in, against D2 (found by the worker, accepted by the lead).** With Bun 1.3.11 on Linux, a head and a first chunk followed at once by an orderly end makes `fetch()` itself fail in about four fresh processes of five, so no ordering of writes alone gives the hard stop. The stand-in therefore writes the head, lets the event loop turn 20 times (`HEAD_TURNS`, about 20 ms), then writes the chunk and ends. There is no event on the client's side to wait for. It is a heuristic and the Mac's ten runs decide whether it holds; if it does not, the test is changed to assert only what the client now guarantees in both ways (`unread`, `retryable`, `tokens: 'unknown'`). Criterion 3 stands until then.
+- **D4. Bun's `fetch` sends a request again on its own** where a reused connection fails while the body is read (the worker saw 8 requests for 7 turns). The stand-in now asks for `connection: close`, so each test request is sent once. For the product this is a finding, not a fix: a request that may have been paid for could be sent twice by the runtime without the client knowing. Open item 1.
 - **Invariant.** The client is still not reachable from the product; nothing outside its own files and their tests changes.

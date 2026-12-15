@@ -59,7 +59,7 @@ export type Asked =
   // A turn the provider said is complete. `echo` is sent back as it is in the next request.
   | { kind: 'turn'; echo: unknown[]; calls: ToolCall[]; said: string; model: string | null; tokens: Used }
   | { kind: 'unavailable'; reason: 'login' | 'quota'; detail: string; tokens: Used }
-  // `unread`: the answer did not arrive whole. The same request may be made again.
+  // `unread`: the answer did not arrive whole, or none came after the request may have been sent. The same request may be made again.
   | { kind: 'failed'; message: string; retryable: boolean; unread: boolean; tokens: Used };
 
 type Failure = Exclude<Asked, { kind: 'turn' }>;
@@ -206,11 +206,14 @@ function teller(request: ResponsesRequest) {
     ended: (tokens: Used): Failure => failed('The request was ended by the service.', false, tokens),
     unsendable: (): Failure => ({ kind: 'unavailable', reason: 'login', detail: `The key at ${request.credential} cannot be used: it holds a character that no request can carry, such as the end of a line.`, tokens: 'none' }),
     unread: (why: string): Failure => failed(`The model service's answer did not arrive whole: ${short(why)}`, true, 'unknown', true),
-    // No answer at all. Only where no connection was made is it certain that nothing was used.
+    // No answer at all. Only where no connection was made is it certain that nothing was used; any other
+    // failure of the request may have come after it was sent, and is told like an answer that did not arrive.
     unreachable: (error: unknown): Failure => {
       const code = isRecord(error) || error instanceof Error ? str((error as { code?: unknown }).code) : null;
       const never = code !== null && ['ConnectionRefused', 'ECONNREFUSED', 'ENOTFOUND', 'FailedToOpenSocket'].includes(code);
-      return failed(`The model service could not be reached: ${short(error instanceof Error ? error.message : String(error))}`, true, never ? 'none' : 'unknown');
+      const detail = short(error instanceof Error ? error.message : String(error));
+      if (never) return failed(`The model service could not be reached: ${detail}`, true, 'none');
+      return failed(`The model service gave no answer, and the request may have reached it: ${detail}`, true, 'unknown', true);
     },
     // An answer with a status that is no success: the request was not worked on.
     refused: (response: Response, problem: Problem): { code: string | null; failure: Failure } => {

@@ -18,8 +18,9 @@ export type OpenAiTurn =
   | { cut: string; calls?: Call[]; usage?: OpenAiCounts | null }
   // The provider gives up in the middle of the stream, in one of its two ways.
   | { break: { code: string; message: string }; as: 'response.failed' | 'error' }
-  // The stream ends without a last event, or the connection is dropped.
-  | { stop: 'quietly' | 'hard'; calls?: Call[] }
+  // The stream ends without a last event; or the connection is dropped after the head and a first part of the
+  // stream ('hard'); or it is closed, in good order, after the request was read and before anything was written ('silent').
+  | { stop: 'quietly' | 'hard' | 'silent'; calls?: Call[] }
   // Starts to answer and never finishes.
   | { hang: true }
   // An answer that is no stream of events. `stuck`: its body never ends.
@@ -43,6 +44,9 @@ export interface FakeOpenAi {
   answerWith(answers: (seen: OpenAiSeen) => OpenAiTurn): void;
   stop(): Promise<void>;
 }
+
+const HEAD_TURNS = 20;
+const MARK = 'x-stand-in-id';
 
 const event = (value: Record<string, unknown>): string => `event: ${String(value.type)}\ndata: ${JSON.stringify(value)}\n\n`;
 
@@ -86,6 +90,8 @@ export function startFakeOpenAi(): FakeOpenAi {
   let answers: (seen: OpenAiSeen) => OpenAiTurn = () => ({ status: 500, body: { error: { message: 'The stand-in has no script.', type: 'server_error', code: null } } });
   let dropped = 0;
   const requests: OpenAiSeen[] = [];
+  // What the front listener has read and decided, by the id it puts on the request it hands on.
+  const decided = new Map<string, { seen: OpenAiSeen; turn: OpenAiTurn }>();
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -93,9 +99,7 @@ export function startFakeOpenAi(): FakeOpenAi {
     async fetch(req) {
       const url = new URL(req.url);
       const body = (await req.json()) as Record<string, unknown>;
-      const seen: OpenAiSeen = { n: requests.length + 1, path: `${url.pathname}${url.search}`, headers: Object.fromEntries(req.headers.entries()), body };
-      requests.push(seen);
-      const turn = answers(seen);
+      const { seen, turn } = decided.get(req.headers.get(MARK) ?? '') ?? { seen: { n: 0, path: '', headers: {}, body }, turn: { status: 500 } as OpenAiTurn };
       const id = { 'x-request-id': `req_${seen.n}` };
       if ('status' in turn) {
         if (turn.stuck === true) return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{')), cancel() {} }), { status: turn.status, headers: id });
@@ -103,7 +107,6 @@ export function startFakeOpenAi(): FakeOpenAi {
       }
       const sent = new TextEncoder().encode('raw' in turn ? turn.raw : streamOf(turn, String(body.model), seen.n));
       const hang = 'hang' in turn;
-      const hard = 'stop' in turn && turn.stop === 'hard';
       if (hang) req.signal.addEventListener('abort', () => (dropped += 1), { once: true });
       let begun = false;
       return new Response(
@@ -112,8 +115,7 @@ export function startFakeOpenAi(): FakeOpenAi {
             if (!begun && sent.length > 0) {
               begun = true;
               controller.enqueue(sent);
-            } else if (hard) controller.error(new Error('dropped'));
-            else if (!hang) controller.close();
+            } else if (!hang) controller.close();
             else return new Promise(() => {});
           },
         }),
@@ -121,13 +123,93 @@ export function startFakeOpenAi(): FakeOpenAi {
       );
     },
   });
+  // The front listener reads each request whole. Where the turn drops the connection it does so with an orderly
+  // end after what it wrote, so that what was written reaches the client first on every system. Otherwise it
+  // hands the request on to the server above.
+  const head = (id: number): string => `HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\nx-request-id: req_${id}\r\n\r\n`;
+  type Conn = { buf: Buffer; onward: { end(): void } | null };
+  const front = Bun.listen<Conn>({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open(socket) {
+        socket.data = { buf: Buffer.alloc(0), onward: null };
+      },
+      data(socket, chunk) {
+        const conn = socket.data;
+        conn.buf = Buffer.concat([conn.buf, chunk]);
+        for (;;) {
+          const end = conn.buf.indexOf('\r\n\r\n');
+          if (end < 0) return;
+          const text = conn.buf.subarray(0, end).toString('latin1');
+          const length = Number(/^content-length:\s*(\d+)/im.exec(text)?.[1] ?? 0);
+          if (conn.buf.length < end + 4 + length) return;
+          const bodyBytes = conn.buf.subarray(end + 4, end + 4 + length);
+          conn.buf = conn.buf.subarray(end + 4 + length);
+          const [line = '', ...lines] = text.split('\r\n');
+          const path = line.split(' ')[1] ?? '';
+          const headers = Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf(':')).toLowerCase(), l.slice(l.indexOf(':') + 1).trim()]));
+          const seen: OpenAiSeen = { n: requests.length + 1, path, headers, body: JSON.parse(bodyBytes.toString('utf8') || '{}') as Record<string, unknown> };
+          requests.push(seen);
+          const turn = answers(seen);
+          if ('stop' in turn && turn.stop === 'silent') {
+            socket.end();
+            return;
+          }
+          if ('stop' in turn && turn.stop === 'hard') {
+            const sent = Buffer.from(streamOf(turn, String(seen.body.model), seen.n));
+            // Bun's client fails fetch() itself when the end comes in the same moment as the head, on any system.
+            // So the head goes first, and the rest after the event loop has turned a number of times.
+            socket.write(head(seen.n));
+            let turns = 0;
+            const rest = (): void => {
+              if ((turns += 1) < HEAD_TURNS) return void setTimeout(rest, 0);
+              socket.write(Buffer.concat([Buffer.from(`${sent.length.toString(16)}\r\n`), sent, Buffer.from('\r\n')]));
+              socket.end();
+            };
+            rest();
+            return;
+          }
+          const id = String(seen.n);
+          decided.set(id, { seen, turn });
+          conn.onward?.end();
+          const request = Buffer.concat([Buffer.from(`${line}\r\n${MARK}: ${id}\r\nconnection: close\r\n${lines.filter((l) => !/^connection:/i.test(l)).join('\r\n')}\r\n\r\n`, 'latin1'), bodyBytes]);
+          void Bun.connect({
+            hostname: '127.0.0.1',
+            port: Number(server.port),
+            socket: {
+              open(onward) {
+                conn.onward = onward;
+                onward.write(request);
+              },
+              data(_onward, back) {
+                socket.write(back);
+              },
+              // It was asked to close after its answer, so its end is the end of the answer.
+              close() {
+                socket.end();
+              },
+              error() {},
+            },
+          });
+        }
+      },
+      close(socket) {
+        socket.data.onward?.end();
+      },
+      error() {},
+    },
+  });
   return {
-    url: `http://127.0.0.1:${server.port}/v1`,
+    url: `http://127.0.0.1:${front.port}/v1`,
     requests,
     dropped: () => dropped,
     answerWith: (next) => {
       answers = next;
     },
-    stop: () => server.stop(true),
+    stop: async () => {
+      front.stop(true);
+      await server.stop(true);
+    },
   };
 }

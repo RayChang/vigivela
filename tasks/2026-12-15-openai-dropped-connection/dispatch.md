@@ -13,4 +13,5 @@ One chain of steps; no split. Failure ladder as in stage 5: re-dispatch once at 
 
 ## Retries so far
 
-(none)
+- Task 1, first dispatch: `STATUS: DONE`. Red seen: the new test failed against the unchanged client (`unread: false`, "could not be reached"), 23 pass 1 fail; after the change 24 pass. Typecheck, build, 20 runs of the file and the unit tests (379 pass, 5 skip, 0 fail) all pass. Deviation D3 (a wait of 20 turns of the event loop) and finding D4.
+- Task 2, verification in a fresh context: `VERDICT: PASS`, no defect. Typecheck and build exit 0; 20 runs of the file pass (24 tests each); unit tests 379 pass, 5 skip, 0 fail. Red first repeated: with the old `tell.unreachable` the new test fails at its `unread` assertion, 23 pass 1 fail; the file restored exactly. Observation: the hard stop's assertion rests on D3's wait, which a slower machine could still miss.

@@ -197,6 +197,8 @@ test('a stream that ends before the provider said the turn is complete gives not
     const got = await failureOf(send());
     assert.ok(got.kind === 'failed' && got.unread && got.retryable, `${JSON.stringify(turn)} → ${JSON.stringify(got)}`);
     assert.equal(got.tokens, 'unknown');
+    // A failure of fetch() itself must not pass for a stream that broke.
+    if ('stop' in turn && turn.stop === 'hard') assert.match(got.message, /did not arrive whole/);
   }
   assert.equal(model.requests.length, broken.length, 'such a request was paid for: it is not made again without a word');
 });
@@ -365,6 +367,15 @@ test('a provider that cannot be reached used nothing', async () => {
   assert.ok(got.kind === 'failed' && got.retryable);
   assert.match(got.message, /could not be reached/);
   assert.equal(got.tokens, 'none');
+});
+
+test('a connection dropped after the request was received and before any answer may have been paid for', async () => {
+  answered({ stop: 'silent' });
+  const got = await failureOf(send());
+  assert.ok(got.kind === 'failed' && got.retryable && got.unread, JSON.stringify(got));
+  assert.doesNotMatch(got.message, /could not be reached/);
+  assert.match(got.message, /may have reached/);
+  assert.equal(got.tokens, 'unknown');
 });
 
 // --- The shape of the answer ---
