@@ -4,6 +4,16 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
+- Mode: structural (the Mac's checker, newer than the Linux machine's; the 4 warnings and 2 info are all older than this capture: an alias and three Resolved lines of decisions/autonomous-delivery, two long index one-liners, the count of open questions)
+- Pages scanned: 36
+- Issues found: 6
+
+## [2026-12-15] capture | The second live run of the roles on the Mac
+- Lesson: a scenario's request left a real worker a way out it was right to take.
+- Open questions: resolved how the roles behave with a real model (all five brought about and in shape); opened what a role's answer is worth to the worker and to the judge.
+- Pages updated: [[lessons/judging-roles]], [[decisions/judging-roles]]
+
 ## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural (the checker of the Linux machine, which is older than the Mac's: tasks/2026-12-14-judging-roles/todo.md, Open item 9)
 - Pages scanned: 36

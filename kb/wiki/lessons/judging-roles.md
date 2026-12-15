@@ -151,6 +151,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** Two live runs cancelled at intake, about 26700 tokens spent on them.
 - **Tripwire.** A scenario gives the worker everything it needs to go on without asking: here a line to write, which is not the check's. The dry test fixes the words of the request. Whether a worker asks or writes is a real model's choice, so no test can be seen red first for it: the task file says so where the scenario is changed.
 
+## A scenario's request left a real worker a way out it was right to take
+
+- **Failure mode.** Two scenarios of the live check were written so that the worker would take one path, and their words left it another that the product treats as correct. `question` said only "do not look it up in the project": the worker took the resolver's answer, found in the project, for a breach of that and met a stop condition it had written about who answers. `stuck` gave a line the check does not hold: the worker foresaw it in a stop condition and met it, and a met stop condition goes to a person, never to the resolver. Both orders ended as the table foresees, with status 0, and the role each scenario was for was not shown or the order did not succeed.
+- **Signal.** The runs `question-2` (27525 tokens) and `stuck-3` (35616 tokens): status 0, and the record's line for the role or the order's outcome not what the task file expected.
+- **Tripwire.** A scenario's request names every way out the product allows that is not the path it is for, and closes it: who may answer, whether a stop condition may be written, whether to ask or to hand in again. Before a live run, read the request against the gates the role sits behind (`reviewStop` in `src/engine/ladder.ts` for `unblock`; stop conditions go to a person). No test can be seen red first for a real model's choice: the task file says so where the request is changed (tasks/2026-12-15-judging-roles-live-findings/todo.md, L8 and L9).
+
 ## A mask made from the list of what its author thought of
 
 - **Failure mode.** The live script masked the directories of the machine in what it printed and wrote, since the record is kept in a public repository. The service records the person who acts by account (`person:<account>`), which the mask did not know: seven times in five records, replaced by hand before they were committed. The dry test could not show it either: its script ran with no `USER`, and the runtime takes the account from that variable, so the record said "unknown".
