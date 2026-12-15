@@ -15,6 +15,7 @@ import type { ErrorRecord, OrderStatus } from '../../src/core/contracts.ts';
 import { cleanup, isAlive, makeTempDir, queryDb, startService, waitFor } from '../helpers/harness.ts';
 import { cleanRun, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { acceptPolicy, decide, decideOk, inState, pendingKind, policy, policyFile, proposal, report, script, setup as baseSetup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -187,12 +188,14 @@ test('a pass that cites a command the evaluator ran closes the order with no per
     h?.evidence?.runs?.map((x) => [x.runId, x.exitCode, x.timedOut]),
     [
       [runs[0]?.run_id, 0, false],
-      [runs[1]?.run_id, 2, false],
+      // The write is refused: /bin/sh is dash on Linux, which exits 2 when a redirection fails, and bash on a Mac, which exits 1 (the Mac round, tasks/2026-12-15-judging-roles-mac-round/todo.md).
+      [runs[1]?.run_id, MAC ? 1 : 2, false],
     ],
     'both runs the evaluator made are cited; an exit status other than 0 is evidence, not a condition',
   );
   assert.equal(h?.evidence?.runs?.[0]?.outputTail, 'alpha\n');
-  assert.match(h?.evidence?.runs?.[1]?.outputTail ?? '', /Read-only file system/);
+  // The project is shown read-only: a read-only mount on Linux, the runtime's refusal of the write on a Mac.
+  assert.match(h?.evidence?.runs?.[1]?.outputTail ?? '', MAC ? /Operation not permitted/ : /Read-only file system/);
   assert.equal(r?.finalReview?.criteria.find((c) => c.criterionId === 'A')?.reviewer, 'reviewer:vigivela');
   // The report of the closed order lists the evaluator's allow at accept as a decision of the system, and refers nothing.
   assert.deepEqual(

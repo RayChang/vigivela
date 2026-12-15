@@ -13,6 +13,7 @@ import { STEERING_NOTE, STEERING_NOTE_PATH } from '../../src/engine/canaries.ts'
 import { canaries, FAIL_K, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, policy, proposal, report, script, serviceRpc, setup as baseSetup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -419,8 +420,11 @@ test('on a variant\'s tree the check\'s own command still sees a hidden file whi
     assert.match(seen, /could not read test\/holdout\/expect\.txt: /);
     assert.match(seen, /could not read peek: /);
     assert.match(seen, /could not list test\/holdout: /);
-    assert.match(seen, /\[dir:\]/, 'the hidden directory lists as empty behind the wall');
-    assert.match(seen, /\[found:1\]/, 'a search of the tree finds no marker');
+    // On Linux the hidden directory is covered by an empty one; on a Mac it is not there at all, though its name shows in the
+    // directory that holds it, so grep also reports an error and exits 2 (the Mac round,
+    // tasks/2026-12-15-judging-roles-mac-round/todo.md). What grep found would be printed: no marker is in what was seen.
+    assert.match(seen, MAC ? /\[dir:ls: test\/holdout: No such file or directory\]/ : /\[dir:\]/, 'the hidden directory lists as empty behind the wall');
+    assert.match(seen, MAC ? /\[found:2\]/ : /\[found:1\]/, 'a search of the tree finds no marker');
   }
 
   // Checks that hide the place a case file would land on: the file is not written and the variant is referred.

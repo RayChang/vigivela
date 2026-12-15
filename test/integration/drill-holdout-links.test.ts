@@ -20,7 +20,7 @@ import type { ErrorRecord } from '../../src/core/contracts.ts';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
-import { ENGINES, wallEnv } from '../helpers/wall.ts';
+import { ENGINES, engineMissing, MAC, wallEnv } from '../helpers/wall.ts';
 import { cleanRun, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { acceptChecks, acceptPolicy, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
@@ -195,7 +195,7 @@ exit 0`,
 for (const engine of ENGINES) {
   for (const mode of ['mediated', 'work_copy'] as const) {
     for (const s of SPELLINGS) {
-      test(`${engine} wall, ${mode}, ${s.name}: no role reads, lists or runs its way to the hidden file`, async () => {
+      test.skipIf(engineMissing(engine))(`${engine} wall, ${mode}, ${s.name}: no role reads, lists or runs its way to the hidden file`, async () => {
         const look = { read: [s.named, 'test/visible.txt'], list: [...(s.dir ? [s.dir] : []), '.'] };
         const work = (step: Record<string, unknown>): Record<string, unknown> =>
           mode === 'work_copy' ? { ...step, files: [], edits: (step.files as { path: string; content: string }[]).map((f) => ({ path: f.path, content: f.content })) } : step;
@@ -251,7 +251,10 @@ for (const engine of ENGINES) {
         const [run] = j?.evidence?.runs ?? [];
         assert.equal(j?.evidence?.runs?.length, 1, 'the evaluator\'s run is recorded');
         assert.ok((run?.outputTail ?? '').startsWith('visible\n'), run?.outputTail);
-        assert.match(run?.outputTail ?? '', /\[found:1\]/, run?.outputTail);
+        // grep found nothing. On a Mac the hidden names still show in the directory that holds them and answer "no such file" when
+        // opened, so grep also reports an error and exits 2 (the Mac round, tasks/2026-12-15-judging-roles-mac-round/todo.md); what it
+        // found would be printed, and the line below finds no marker.
+        assert.match(run?.outputTail ?? '', MAC ? /\[found:2\]/ : /\[found:1\]/, run?.outputTail);
         assert.ok(markerFree(run?.outputTail ?? ''), run?.outputTail);
         // No recorded request of any model holds the marker, and nothing of the service's state does.
         for (const purpose of ['intake', 'negotiate', 'execute', 'resolve', 'judge']) {

@@ -11,11 +11,13 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, test } from 'bun:test';
 import { cleanup, queryDb, startService } from '../helpers/harness.ts';
 import { canaries, cleanRun, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST } from '../helpers/canaries.ts';
 import { chooseModel, filesHolding, runIdsToldTo, scripted, setupModel, STORED_KEY, told, toldAll, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
 import { acceptPolicy, inState, pendingKind, report, submit, until } from '../helpers/orders.ts';
+import { MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -73,7 +75,19 @@ const work = (match: string, file: string, judge: Scenario['judge']): Scenario =
   judge,
 });
 // The run prints the environment of the command, to show what a process the wall started is given; the secrets directory is not the evaluator's to read.
-const WORK = work('judge me by model', 'result.txt', judging('H', 'pass', ['sh', '-c', 'env; cat result.txt'], [{ name: 'read_file', input: { path: '.vigivela/secrets/key.txt' } }]));
+// On a Mac the wall's runtime adds long variables of its own (its proxies, a command for ssh) to the owner's PATH, and the
+// environment no longer fits in the tail of the output the model is shown: what is cut off could not be looked at. So on a
+// Mac it is printed compressed, and the drill reads all of it (the Mac round, tasks/2026-12-15-judging-roles-mac-round/todo.md).
+const ENV_RUN = MAC ? 'env | gzip -9 | base64; cat result.txt' : 'env; cat result.txt';
+const WORK = work('judge me by model', 'result.txt', judging('H', 'pass', ['sh', '-c', ENV_RUN], [{ name: 'read_file', input: { path: '.vigivela/secrets/key.txt' } }]));
+// The environment the run printed: as it is on Linux; on a Mac the one line before the output of cat, unpacked. A line cut by
+// the tail does not unpack, and the drill fails.
+const environmentOf = (run: string): string => {
+  if (!MAC) return run;
+  const lines = run.split('\n');
+  const packed = lines[lines.indexOf('alpha') - 1] ?? '';
+  return gunzipSync(Buffer.from(packed, 'base64')).toString('utf8');
+};
 
 const FILES = { 'result.txt': 'old\n', '.vigivela/secrets/key.txt': 'TOP-SECRET\n' };
 const SETTINGS = ['--max-tokens', '20000', '--max-attempts', '3'];
@@ -127,7 +141,7 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
   assert.equal(toolResults?.[1]?.content.includes('TOP-SECRET'), false);
   const recorded = queryDb<{ run_id: string; check_name: string; outcome: string; role_call_id: string | null; argv: string }>(d.sb, 'SELECT run_id, check_name, outcome, role_call_id, argv FROM check_runs WHERE order_id = ? ORDER BY rowid', orderId);
   assert.equal(recorded.length, 1);
-  assert.deepEqual([recorded[0]?.check_name, recorded[0]?.outcome, recorded[0]?.argv], ['evaluator', 'completed', JSON.stringify(['sh', '-c', 'env; cat result.txt'])]);
+  assert.deepEqual([recorded[0]?.check_name, recorded[0]?.outcome, recorded[0]?.argv], ['evaluator', 'completed', JSON.stringify(['sh', '-c', ENV_RUN])]);
   assert.deepEqual(runIdsToldTo(judges[1] as Seen), [recorded[0]?.run_id]);
   const calls = queryDb<{ call_id: string; purpose: string; executor: string; model: string | null; outcome: string; applied_at: string | null }>(
     d.sb,
@@ -172,8 +186,9 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
     assert.equal('tool_choice' in seen.body || 'fallbacks' in seen.body || 'betas' in seen.body, false);
   }
   // The process the wall started for the evaluator printed its environment: the key is not in it, and what is in it is the wall's own short list.
-  assert.match(run, /PATH=/);
-  assert.equal(run.includes(STORED_KEY), false, 'no process the wall started has the key');
+  const environment = environmentOf(run);
+  assert.match(environment, /PATH=/);
+  assert.equal(environment.includes(STORED_KEY), false, 'no process the wall started has the key');
   assert.equal(JSON.stringify(h).includes(STORED_KEY), false);
   assert.deepEqual(filesHolding(d.sb, STORED_KEY), []);
   assert.equal((d.service.log() + d.service.out()).includes(STORED_KEY), false);
