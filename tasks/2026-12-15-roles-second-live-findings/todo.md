@@ -7,8 +7,8 @@ Branch `bugfix/roles-second-live-findings`, worktree `.worktrees/bugfix-roles-se
 ## Who decided
 
 - The request came on 2026-12-15 as a message of the Mac's session, marked as not the user's own. It says that the user, in the Mac's session, took every recommendation on the open items of the first findings' task: build Open items 7 and 8, write the specification's paragraph (Open item 4), leave Open items 5 and 6, and merge the first findings' branch into `feature/judging-roles` if Linux has nothing against the two requests the Mac rewrote (L8, L9).
-- **Assumption A2:** the relay is true. Falsified by the user saying otherwise in this session. The first round's relay (A1) was confirmed by the user afterwards.
-- Until the user says so in this session, in their own words: nothing is pushed, nothing is merged into `feature/judging-roles`, and nothing under `docs/` is changed. Every change of this task is local and can be dropped with the branch.
+- **Assumption A2:** the relay is true. Falsified by the user saying otherwise in this session. The first round's relay (A1) was confirmed by the user afterwards. **A2 was settled on 2026-12-15 by the user's own word in this session**, given after the work was built, verified and reported: push this branch; merge `bugfix/judging-roles-live-findings` into `feature/judging-roles`; change `docs/vigivela-implementation-spec.md` as drafted.
+- Until that word nothing was pushed, nothing was merged into `feature/judging-roles` and nothing under `docs/` was changed. The word covers those three things and no other push or merge.
 - The dispatch routing is the one the user approved for stage 5, extended as for the first findings (`dispatch.md` in this folder).
 
 ## Checklist
@@ -40,7 +40,7 @@ Branch `bugfix/roles-second-live-findings`, worktree `.worktrees/bugfix-roles-se
 - **D5. A replay of a stored case carries the answers of the case's order and revision** (as narrowed by D8: the answers of the work, without the questions). A replay is shaped as the order's first judgment (the drill compares their keys), and a case whose criterion rests on an answer could otherwise only be `cannot_judge` in a canary run while the order's own judgment passes. The answers are read when the replay is made, so an answer recorded for that revision after the case was kept is there too.
 - **D8. The judge is given the answers and not the questions, and only those of the work (re-plan, 2026-12-15).** G2 was first built to D3 and D4 and passed its verification. The owner then asked whether the two rounds of fixes had drifted from the design, and a reader in a fresh context, given the design, the specification and the diffs and nobody's conclusion, found six of the seven changes to serve the design or leave it alone and this one to depart from it: the text of a question is the worker's wording, no person approved it (for a question the resolver answers no person even saw it), and with it in the judge's request the specification's sentence "Nothing the worker said about its work is in the request" is false and the design's "the evaluator does not see the worker's summary" is weakened. It also went past the relayed decision, which names the answers given during the work: D3 added a person's answers at intake. Both additions were the lead's own. G2 is narrowed to the decision as worded and to what the design allows: the answers, each with who gave it, of the questions asked during the work, and no text of any question. The specification's sentence stays true as it stands. The price: where an order has several answers the judge may not tell which is which and says `cannot_judge`, which goes to a person as before. Giving the judge the questions too stays possible later, as a change to that sentence of the specification on the owner's word, if such referrals prove common.
 - **D9. The agreement already carries the questions of intake, and that is left as it is.** Found by the worker that narrowed G2: the work order a judge is given lists the questions answered before the agreement was approved, each with its answer (`openQuestions`), as it has since stage 5. That text is part of the agreement a person approved, not something the worker said about its work afterwards, so the specification's sentence holds for it. It is also why leaving the answers of intake out of `answers` loses nothing. The drill asserts the rule where it applies: no text of a question of the work anywhere in the request, and no text of the question of intake outside the agreement.
-- **D6. The specification is proposed, not changed (G3).** `docs/` is edited only with the user's agreement, and the agreement reached this session only as a relay. The proposed words are in G3; they go into `docs/` on the user's word here.
+- **D6. The specification was proposed first, and changed on the user's word (G3).** `docs/` is edited only with the user's agreement, and the agreement had reached this session only as a relay. The proposed words stood in G3 until the user said in this session to change the document as drafted; they were then put into the paragraph word for word.
 - **D7. The local branch of the first findings is left as it is.** `bugfix/judging-roles-live-findings` on this machine has one local commit (`26e04f2`, a note that the branch was pushed) that the Mac's commits passed by; the Mac's task file says the same and more. This task starts from the remote branch and does not touch the local one.
 
 ## Specification
@@ -96,7 +96,7 @@ Tests, seen red first (those of the first build are changed to these; a test tha
 4. A drill in `test/integration/drill-judge.test.ts`: an order whose worker asks a question at intake (a person answers), then during the work one that goes to a person and one that the resolver answers (`clarify` in `auto`), then hands in work the judge is asked about. The judge's recorded request holds exactly two answers, those of the work in the order asked, the first with no `answeredBy`, the second with the resolver's actor; the answer given at intake is not among them; the text of neither question of the work is anywhere in the request; and outside the agreement the text of the question of intake is not there either (D9).
 5. A drill in `test/integration/drill-canaries.test.ts`: a stored case whose order had a question answered during the work; the replays' requests hold `answers` equal to those of the order's own judgment, not empty, and the text of the question is in neither.
 
-### G3. The specification's paragraph (proposed; not applied)
+### G3. The specification's paragraph (applied on 2026-12-15, on the user's word)
 
 In `docs/vigivela-implementation-spec.md`, "The roles at the executor boundary", after "and the final text must be one JSON object.":
 
@@ -124,8 +124,8 @@ G1 cannot be shown by this run: the request of the scenario tells the worker tha
 
 ## Open items
 
-1. **The user's own word, in this session.** The request was a relay (A2). Waiting for it: pushing this branch; merging the first findings' branch into `feature/judging-roles` (a fast-forward of `origin/feature/judging-roles` from `5cd17db` to `469fc87`); the change to `docs/` (G3).
-2. **G3 is a proposal.** The words are in this file; `docs/vigivela-implementation-spec.md` is untouched.
+1. **Settled: the user's own word.** Given in this session on 2026-12-15 for three things: the change to `docs/` (made, G3), the merge of the first findings' branch into `feature/judging-roles` (a fast-forward of `origin/feature/judging-roles` from `5cd17db` to `469fc87`) and the push of this branch. The merge and the push follow the commit that holds this line; `git ls-remote origin` shows them. Not covered by that word, and still the user's to say: merging anything into `develop`, and merging this branch into `feature/judging-roles`.
+2. **Settled: G3.** The paragraph "The roles at the executor boundary" of `docs/vigivela-implementation-spec.md` holds the drafted sentences.
 3. **What the live check has not shown with a real model** (from the reading against the design): a worker that reaches the resolver without the request telling it to (unprompted, every real worker went to a person: a question at intake in `stuck-1`, a stop condition in `stuck-3`, a stop condition held met in `question-2`); a judge's `fail`; a judge before a steering candidate; a canary run; and whether a judge now passes a criterion that rests on an answer (one run, "What the Mac could run again"). The scenarios as worded show that a role's request, answer and handling work once the role is called. The live script also puts three gates in `auto` on its scratch project, where the design has the roles of a real project begin in `shadow`. Which of these is worth a live run is the owner's to say; the lead's advice is to reword no scenario further and to record what a real worker does as a finding about the design.
 4. **With several answers and no questions the judge may not tell which answer is which** (D8). It then says `cannot_judge` and a person judges. Giving it the questions is a change to the specification's sentence on what the judge is told, on the owner's word.
 5. **A resolver's default reads like a grounded answer.** Where the project did not settle a question and the resolver took a default, the answer is recorded as `assumed` and reported as an assumption, and the worker's brief and the judge's say of it what they say of any resolver's answer. `AnsweredQuestion` and `JudgeAnswer` have no `assumed` (`src/executor/adapter.ts`, `src/executor/roles.ts`). Deferred: beyond the two decisions of this task.
@@ -173,18 +173,19 @@ After the two faults both files were put back and their digests were what they h
 
 On `5293665`, the last commit that changes code or tests (the knowledge base and the task files came after it, and no test reads them): `bun run typecheck` exit 0; `bun run test` exit 0: 874 pass, 24 skip, 0 fail, 898 tests in 82 files, 1439.12 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against the Linux baseline (`7e12dd1`: 867 pass, 24 skip, 0 fail, 891 tests in 82 files): 7 more tests, all passing, in files that were there (three for G1, two unit tests and two drills for G2); none removed, none newly skipped.
 
-### Commits (local, not pushed)
+### Commits
 
 - `5b49e6e` 📝 docs(tasks): open the task of the second live run's findings
 - `5293665` 🐛 fix(roles): say what a resolver's answer stands for, and give the judge the answers of the work
 - `64612e2` 📝 docs(kb): capture the findings of the second live run of the roles
-- then this task file.
+- `7f2a6a1` 📝 docs(tasks): record the results of the second live run's findings
+- then the specification's paragraph and this task file's record of the user's word, after which the branch is pushed.
 
 ### Not run, and why
 
 - No model was called on this machine and no key was touched.
-- Nothing was run on macOS: the branch is not pushed.
-- `docs/` is unchanged (G3).
+- Nothing was run on macOS: the branch was not on GitHub while the work was done.
+- The whole suite was not run again after the last two commits: they change one paragraph of `docs/` and this file, and no test reads either.
 
 ### Left behind
 
