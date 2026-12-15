@@ -4,9 +4,9 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md]
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # Real executor lessons
@@ -210,6 +210,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The test of the OpenAI client's reader had the stand-in send its stream a few bytes at a time, so that a cut would fall inside a character. The listener's server joined the small pieces before they went out, and the reader got the stream whole. The test passed with a reader that breaks such characters.
 - **Signal.** A mutation check: the reader was made to decode each piece by itself and no test failed.
 - **Tripwire.** `test/unit/openai-responses.test.ts` hands the reader the pieces itself ("a stream is read the same wherever it is cut"). When a test depends on how something arrives, not only on what arrives, show that the code under test saw it that way, or break the code once to see the test fail.
+
+## A stand-in's dropped connection was merged without a run on the Mac
+
+- **Failure mode.** The OpenAI client and its tests were merged into `develop` after the whole suite passed on Linux only. On a Mac one test failed every time: the stand-in dropped its connection so early there that `fetch()` itself failed, and the client said the service "could not be reached". The first fix, a raw listener in front of the stand-in, then lost a request about once in sixteen runs on the Mac: the front handed back the inner server's head without `connection: close`, so the client reused a connection the front was closing.
+- **Signal.** The Mac's full run after the merge (1 fail, 10 of 10 alone), then its loop of 33 runs of the file (2 fails in two other tests). Both causes were found with a small probe on the Mac, not by reasoning on Linux.
+- **Tripwire.** A test that depends on how a connection ends is run in a loop on both systems before a merge (40 runs on the Mac here), and the merge waits for it. A stand-in that answers in front of another server states `connection: close` in every head it writes; `test/unit/openai-responses.test.ts` ("every answer of the stand-in tells the client that the connection closes") reads the heads over a raw socket.
+
+## A failure before the answer was told as a service never reached
+
+- **Failure mode.** The client reported every failure of `fetch()` as "could not be reached", with the answer marked as read. A connection dropped after the request was sent is the same failure to `fetch()`, and that request may have been worked on and paid for.
+- **Signal.** The Mac's report on the failing test pointed it out as a second point.
+- **Tripwire.** Only a refused or unknown address counts as never connected; every other failure of `fetch()` is an answer that did not arrive, of unknown size (`test/unit/openai-responses.test.ts`, "a connection dropped after the request was received and before any answer may have been paid for"). Bun's `fetch` may also send a request again by itself on a reused connection (open item 1 of the task).
 
 ## See also
 

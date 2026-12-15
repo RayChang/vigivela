@@ -22,8 +22,8 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 - [x] The client tells "never connected" apart from "dropped after the request may have been sent"
 - [x] Independent verification
 - [x] The whole suite on Linux
-- [ ] The Mac: the file 10 times, and the whole suite
-- [ ] Merge into `develop` after the Mac's check, KB capture, Results
+- [x] The Mac: the file 10 times, and the whole suite
+- [x] Merge into `develop` after the Mac's check, KB capture, Results
 
 ## Acceptance criteria
 
@@ -44,11 +44,12 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 
 ## Results
 
-(Being written; the Mac's check and the merge come next.)
-
 - Starting point: `a1afbe9` (`develop`).
 - Task 1 and its verification: see `dispatch.md`, Retries so far. Red seen twice, by the worker and by the verifier.
 - Whole suite on Linux at `6872caf`: `bun run typecheck` exit 0; `bun run test` exit 0: 898 pass, 24 skip, 0 fail, 922 tests in 83 files, 1441.42 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against `develop` (897 / 24 / 0, 921 tests): one more test, passing; none removed, none newly skipped.
 - The Mac's check of `52c9b8f`: build and typecheck exit 0; the file failed 2 times in 33 runs, in two other tests than the hard stop, which held every time. Cause and second fix: `dispatch.md`, Retries so far.
 - Whole suite on Linux at `41271d7`: `bun run typecheck` exit 0; `bun run test` exit 0: 899 pass, 24 skip, 0 fail, 923 tests in 83 files, 1446.65 s; conformance as before. Against `develop`: two more tests, passing; none removed, none newly skipped.
-- Not run: the Mac's check of the second fix (next); no model, no key.
+- The Mac's check of `9a45169` (Bun 1.4.5): build and typecheck exit 0; 40 runs of the file, 25 pass each; `bun run test` exit 0: 897 pass, 26 skip, 0 fail, 923 tests in 83 files, 740 s; conformance as before.
+- Merged into `develop` by a fast-forward on 2026-12-16, on the user's word given before the Mac's check ("Mac 複驗通過再合併").
+- Not run: no model, no key. The client is still not reachable from the product.
+- Lessons captured in `kb/wiki/lessons/real-executors.md`.
