@@ -165,7 +165,10 @@ const masks: [string, string][] = [
 ];
 // The service records the person who acts as `person:<account>`, the account the
 // CLI finds for whoever runs it, which is this script's own. Only that form is
-// replaced, and only where the name ends there, so that no other word is cut.
+// replaced, and only where the name ends there, so that no other word is cut:
+// a letter, a digit, an underscore or a hyphen after it makes it another name,
+// and so does a full stop with one of those behind it; a full stop that ends a
+// sentence does not.
 const account = ((): string => {
   try {
     return userInfo().username;
@@ -173,7 +176,7 @@ const account = ((): string => {
     return '';
   }
 })();
-const person = account === '' ? null : new RegExp(`person:${account.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`, 'g');
+const person = account === '' ? null : new RegExp(`person:${account.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`, 'g');
 const shown = (text: string): string => {
   const masked = [...masks].filter(([path]) => path.length > 1).sort((a, b) => b[0].length - a[0].length).reduce((t, [path, mask]) => t.replaceAll(path, mask), text);
   return person === null ? masked : masked.replace(person, 'person:<owner>');
