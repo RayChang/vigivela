@@ -4,6 +4,16 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 6
+
+## [2026-12-15] capture | Lessons of the Mac round of stage 5
+- Added three entries: a split of the suite that left test files out without a word, drills that asserted what a Linux wall shows of a hidden path, and a probe whose output was longer than the tail the service keeps.
+- Pages updated: [[lessons/judging-roles]]
+- Lint after: 0 errors, 4 warnings, 2 info, none on the page changed (index one-liners over 200 characters, an alias and three resolved questions without a pointer on decisions/autonomous-delivery, open questions); the report was not kept.
+
 ## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 36
