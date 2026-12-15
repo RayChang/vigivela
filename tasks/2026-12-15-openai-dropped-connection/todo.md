@@ -16,12 +16,12 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 
 ## Checklist
 
-- [ ] The stand-in drops a connection the same way on Linux and on macOS, after the head of the answer and a first part of the stream
-- [ ] The test of a hard stop says which way it failed (the answer did not arrive whole)
-- [ ] Red first: a test of a connection dropped after the request was received and before any answer, seen failing
-- [ ] The client tells "never connected" apart from "dropped after the request may have been sent"
-- [ ] Independent verification
-- [ ] The whole suite on Linux
+- [x] The stand-in drops a connection the same way on Linux and on macOS, after the head of the answer and a first part of the stream
+- [x] The test of a hard stop says which way it failed (the answer did not arrive whole)
+- [x] Red first: a test of a connection dropped after the request was received and before any answer, seen failing
+- [x] The client tells "never connected" apart from "dropped after the request may have been sent"
+- [x] Independent verification
+- [x] The whole suite on Linux
 - [ ] The Mac: the file 10 times, and the whole suite
 - [ ] Merge into `develop` after the Mac's check, KB capture, Results
 
@@ -41,3 +41,12 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 - **D3. A small wait in the stand-in, against D2 (found by the worker, accepted by the lead).** With Bun 1.3.11 on Linux, a head and a first chunk followed at once by an orderly end makes `fetch()` itself fail in about four fresh processes of five, so no ordering of writes alone gives the hard stop. The stand-in therefore writes the head, lets the event loop turn 20 times (`HEAD_TURNS`, about 20 ms), then writes the chunk and ends. There is no event on the client's side to wait for. It is a heuristic and the Mac's ten runs decide whether it holds; if it does not, the test is changed to assert only what the client now guarantees in both ways (`unread`, `retryable`, `tokens: 'unknown'`). Criterion 3 stands until then.
 - **D4. Bun's `fetch` sends a request again on its own** where a reused connection fails while the body is read (the worker saw 8 requests for 7 turns). The stand-in now asks for `connection: close`, so each test request is sent once. For the product this is a finding, not a fix: a request that may have been paid for could be sent twice by the runtime without the client knowing. Open item 1.
 - **Invariant.** The client is still not reachable from the product; nothing outside its own files and their tests changes.
+
+## Results
+
+(Being written; the Mac's check and the merge come next.)
+
+- Starting point: `a1afbe9` (`develop`).
+- Task 1 and its verification: see `dispatch.md`, Retries so far. Red seen twice, by the worker and by the verifier.
+- Whole suite on Linux at `6872caf`: `bun run typecheck` exit 0; `bun run test` exit 0: 898 pass, 24 skip, 0 fail, 922 tests in 83 files, 1441.42 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against `develop` (897 / 24 / 0, 921 tests): one more test, passing; none removed, none newly skipped.
+- Not run: nothing on macOS yet; no model, no key.
