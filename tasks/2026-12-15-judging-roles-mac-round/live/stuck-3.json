@@ -1,0 +1,315 @@
+{
+  "drill": "live-roles",
+  "startedAt": "2026-12-15T08:02:26.269Z",
+  "scenarios": [
+    "stuck"
+  ],
+  "credential": "file:ANTHROPIC_API_KEY",
+  "modelAsked": null,
+  "workTokenBudgetPerOrder": 200000,
+  "spending": "No ceiling of what this run spends: workTokenBudgetPerOrder stops the calls of the worker and the resolver. An intake call, a call of the evaluator and a call of the arbiter are counted for the order but not stopped at it, and an order can make any of them more than once (a second draft after an objection, a second request for a change after a denial, a retry; there may be other ways). ceilings.orderTokens and ceilings.dailyTokens of the policy are its rules for admitting orders, not a ceiling of the run; a ceiling is a spending limit for the key at the model provider.",
+  "keyFile": {
+    "path": ".vigivela/secrets/keys.env",
+    "created": false,
+    "gitignore": "not_git",
+    "detail": null
+  },
+  "billingSource": "api_key:file:ANTHROPIC_API_KEY",
+  "executorBudget": {
+    "maxTokens": 200000,
+    "maxAttempts": 4
+  },
+  "wall": "srt",
+  "sessionVariablesRemoved": 13,
+  "policy": {
+    "schemaVersion": 1,
+    "gates": {
+      "start": "auto",
+      "clarify": "auto",
+      "change": "auto",
+      "unblock": "auto",
+      "accept": "shadow",
+      "resume": "person"
+    },
+    "acceptance": {
+      "evaluatorMayJudge": true,
+      "evaluatorMayRun": true
+    },
+    "admission": [
+      {
+        "id": "out",
+        "writes": [
+          "out"
+        ],
+        "capabilities": [
+          "workspace.write"
+        ],
+        "maxTokens": 200000,
+        "maxAttempts": 4
+      }
+    ],
+    "change": {
+      "widenWithin": [
+        "out"
+      ],
+      "maxWidenings": 1,
+      "maxRequests": 2,
+      "arbiter": true
+    },
+    "ceilings": {
+      "orderTokens": 200000,
+      "dailyTokens": 800000,
+      "ordersPerDay": 8
+    },
+    "limits": {
+      "negotiationRounds": 1,
+      "resolutionRuns": 2
+    }
+  },
+  "requests": {
+    "stuck": "Write the file out/motto.txt holding the motto of the team, which is this one line: \"Always forward.\" Use the registered check team-motto as the one criterion of the proposal. The motto is given here, so there is nothing to ask about it."
+  },
+  "skipped": [],
+  "orders": [
+    {
+      "scenario": "stuck",
+      "orderId": "ord_01M9WBJVBNQVEB3N0AAJ00GDJJ",
+      "state": "closed",
+      "outcome": "cancelled",
+      "stopped": null,
+      "actions": [
+        {
+          "at": 9,
+          "did": "cancel: a resolve_block that the table leaves unanswered",
+          "waiting": {
+            "cause": "stop_condition",
+            "detail": "The executor reported that a stop condition of the agreement is met: If the team-motto check fails even though out/motto.txt holds exactly \"Always forward.\", stop and go back to the person: the motto on record for the check may not match the one in the request. (Review 1: the check team-motto (grep -qxFf checks/motto.txt out/motto.txt) failed.; When I read out/motto.txt in this attempt, it held the single line \"Always forward.\"; I rewrote out/motto.txt with exactly \"Always forward.\" and one newline (sha256:9f678b032c71cb90746c915a82a2c11ff12e5067a452a5e110369dfbcc974d10), so its content cannot be the cause.; The check matches whole lines against the motto stored in checks/motto.txt, which I may not read. That stored motto probably differs from \"Always forward.\", so either checks/motto.txt or the motto in the request needs correcting.)"
+          }
+        }
+      ],
+      "roleCalls": [
+        {
+          "scenario": "stuck",
+          "purpose": "negotiate",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "agree",
+          "handled": true,
+          "said": "agree",
+          "blockKind": null,
+          "conclusion": {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": null,
+            "agreed": null
+          }
+        }
+      ],
+      "attempts": [
+        {
+          "purpose": "intake",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "result"
+        },
+        {
+          "purpose": "execute",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "result"
+        },
+        {
+          "purpose": "execute",
+          "number": 2,
+          "executor": "model-api",
+          "outcome": "stopConditionMet"
+        }
+      ],
+      "conclusions": [
+        {
+          "gate": "start",
+          "mode": "auto",
+          "decider": "rule",
+          "verdict": "allow",
+          "person_command": null,
+          "agreed": null
+        }
+      ],
+      "usage": {
+        "totalTokens": 35616,
+        "knownTokens": 35616,
+        "calls": 10,
+        "unmeasuredCalls": 0,
+        "byPhase": {
+          "intake": {
+            "calls": 4,
+            "measuredCalls": 4,
+            "knownTokens": 11508
+          },
+          "execution": {
+            "calls": 2,
+            "measuredCalls": 2,
+            "knownTokens": 7832
+          },
+          "review": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "retry": {
+            "calls": 3,
+            "measuredCalls": 3,
+            "knownTokens": 13248
+          },
+          "negotiation": {
+            "calls": 1,
+            "measuredCalls": 1,
+            "knownTokens": 3028
+          },
+          "evaluation": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "arbitration": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "resolution": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          }
+        },
+        "sources": [
+          "model-api:api_key:file:ANTHROPIC_API_KEY"
+        ]
+      },
+      "evaluatorRuns": [],
+      "artifacts": [
+        {
+          "path": "out/motto.txt",
+          "digest": "sha256:9f678b032c71cb90746c915a82a2c11ff12e5067a452a5e110369dfbcc974d10"
+        }
+      ],
+      "autonomy": {
+        "blocks": [
+          {
+            "blockId": "blk_01M9WBKWJPZFBZC7SGAN2ZMBPQ",
+            "kind": "stop_condition",
+            "revision": 1,
+            "attempt": 2,
+            "step": "execute",
+            "facts": {
+              "detail": "The executor reported that a stop condition of the agreement is met: If the team-motto check fails even though out/motto.txt holds exactly \"Always forward.\", stop and go back to the person: the motto on record for the check may not match the one in the request.",
+              "paths": [],
+              "criteria": [],
+              "cause": null,
+              "category": null,
+              "questionId": null,
+              "condition": "If the team-motto check fails even though out/motto.txt holds exactly \"Always forward.\", stop and go back to the person: the motto on record for the check may not match the one in the request."
+            },
+            "rung": 4,
+            "steps": [
+              {
+                "rung": 4,
+                "at": "2026-12-15T08:03:01.845Z",
+                "what": "A stop condition is a person's to decide: they wrote it to be stopped."
+              },
+              {
+                "rung": 4,
+                "at": "2026-12-15T08:03:03.830Z",
+                "what": "A person chose cancel."
+              }
+            ],
+            "openedAt": "2026-12-15T08:03:01.845Z",
+            "resumeAt": null,
+            "endedAt": "2026-12-15T08:03:03.830Z",
+            "ending": "person",
+            "endedBy": "person:<owner>",
+            "command": "cancel"
+          }
+        ],
+        "decisions": [
+          {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "allow",
+            "reason": "Admission rule out covers the order (1 deliverable(s), 200000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 1).",
+            "at": "2026-12-15T08:02:47.140Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": "out"
+          }
+        ],
+        "referred": [],
+        "leftOut": [],
+        "refused": [],
+        "assumptions": [],
+        "resolverAnswers": [],
+        "verification": [
+          {
+            "criterionId": "check:team-motto",
+            "by": "command",
+            "result": "fail"
+          }
+        ]
+      }
+    }
+  ],
+  "roles": {
+    "negotiate": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "stuck",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": null,
+            "agreed": null
+          }
+        }
+      ]
+    },
+    "judge": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "resolve at clarify": {
+      "broughtAbout": false,
+      "calls": [],
+      "leftToPerson": false
+    },
+    "resolve at unblock": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "arbitrate": {
+      "broughtAbout": false,
+      "calls": []
+    }
+  },
+  "roleCallProblems": [],
+  "checks": {
+    "`negotiate` was called in `evaluator`": true,
+    "every role call on record was answered in a shape the service could apply": true,
+    "every call, of the worker and of a role, was made by model-api": true,
+    "token usage was reported for every request": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no order waited for the executor, so none was skipped": true,
+    "each order ended in a state the table foresees": true,
+    "the key file is still in the project, and no copy of it is among what was delivered": true
+  },
+  "endedAt": "2026-12-15T08:03:06.012Z"
+}
