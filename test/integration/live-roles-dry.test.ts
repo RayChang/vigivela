@@ -275,6 +275,13 @@ test('a model that brings about every role: status 0, the record lists all five 
   // The `stuck` request gives the worker a line to write, so that it has nothing to ask; the line the check holds reaches no request.
   assert.equal(run.model.requests.some((r) => r.brief.includes(`"${GIVEN_MOTTO}"`)), true, 'the line the stuck request gives');
   assert.equal(run.model.requests.some((r) => JSON.stringify(r.body).includes(HIDDEN_MOTTO_START)), false, 'the hidden line');
+  // Every request of a role carried the schema of its answers, and none of the stand-in's answers to a role breaks it.
+  const roleRequests = run.model.requests.filter((r) => r.purpose !== 'intake' && r.purpose !== 'execute');
+  assert.ok(roleRequests.length > 0);
+  for (const seen of roleRequests) {
+    assert.notEqual(seen.schema, null, `request ${seen.n} (${seen.purpose}) carried a schema`);
+    assert.ok(seen.violations === null || seen.violations.length === 0, `request ${seen.n} (${seen.purpose}): ${String(seen.violations)}`);
+  }
   // The script wrote the project's own files and left the key file alone.
   assert.equal(existsSync(join(run.project, '.vigivela', 'policy.json')) && existsSync(join(run.project, 'checks', 'motto.txt')), true);
   assert.equal(readFileSync(join(run.project, '.vigivela', 'secrets', 'keys.env'), 'utf8'), `ANTHROPIC_API_KEY=${STORED_KEY}\n`);

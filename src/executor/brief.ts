@@ -4,7 +4,7 @@
 // reached, and what it is told about its tools, is each adapter's own.
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import type { ExecutorRequest, ExecutorResponse } from './adapter.ts';
-import type { ArbitrateRequest, JudgeRequest, NegotiateRequest, ResolveRequest, RoleRequest } from './roles.ts';
+import { ARBITER_VERDICTS, VERDICTS, type ArbitrateRequest, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest } from './roles.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -184,6 +184,73 @@ export const WORK_SCHEMA = {
   },
   required: ['outcome'],
   additionalProperties: false,
+} as const;
+
+const strings = { type: 'array', items: { type: 'string' } } as const;
+
+// The schema of each judging role's answers, in the form of the worker's: one
+// object whose `kind` is an enum and which holds the fields of every kind of
+// that role. The parsers in roles.ts stay the judges of the shape; a schema is
+// never narrower than its parser, and a list of words is the parser's own.
+export const ROLE_SCHEMAS = {
+  negotiate: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['agree', 'object'] },
+      procedures: {
+        type: 'array',
+        items: { type: 'object', properties: { criterionId: { type: 'string' }, procedure: { type: 'string' } }, required: ['criterionId', 'procedure'], additionalProperties: false },
+      },
+      needsPerson: {
+        type: 'array',
+        items: { type: 'object', properties: { criterionId: { type: 'string' }, reason: { type: 'string' } }, required: ['criterionId', 'reason'], additionalProperties: false },
+      },
+      objections: {
+        type: 'array',
+        items: { type: 'object', properties: { field: { type: 'string', enum: [...WORK_ORDER_FIELDS] }, mustSay: { type: 'string' } }, required: ['field', 'mustSay'], additionalProperties: false },
+      },
+    },
+    required: ['kind'],
+    additionalProperties: false,
+  },
+  judge: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['verdicts'] },
+      verdicts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { criterionId: { type: 'string' }, verdict: { type: 'string', enum: [...VERDICTS] }, runs: strings, note: { type: 'string' } },
+          required: ['criterionId', 'verdict', 'runs', 'note'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['kind', 'verdicts'],
+    additionalProperties: false,
+  },
+  arbitrate: {
+    type: 'object',
+    properties: { kind: { type: 'string', enum: ['decision'] }, verdict: { type: 'string', enum: [...ARBITER_VERDICTS] }, rules: strings, reason: { type: 'string' } },
+    required: ['kind', 'verdict', 'rules', 'reason'],
+    additionalProperties: false,
+  },
+  resolve: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['approach', 'change', 'impossible', 'answer'] },
+      approach: { type: 'string' },
+      evidence: strings,
+      proposal: PROPOSAL_SCHEMA,
+      reason: { type: 'string' },
+      options: strings,
+      answer: { type: 'string' },
+      assumed: { type: 'boolean' },
+    },
+    required: ['kind'],
+    additionalProperties: false,
+  },
 } as const;
 
 export const bullets = (items: readonly string[]): string => (items.length === 0 ? '(none)' : items.map((item) => `- ${item}`).join('\n'));
@@ -438,6 +505,13 @@ export function judgeBrief(request: JudgeRequest): string {
   return parts.join('\n\n');
 }
 
+// Where an added deliverable may lie, in one line that grants: a "no" on a line
+// of its own was read by a real model as a rule against the change.
+function addedDeliverableLine(within: readonly string[], beside: boolean): string {
+  if (within.length === 0) return beside ? 'An added deliverable may lie in the directory of a deliverable the order already has.' : 'An added deliverable may lie nowhere: these rules allow none.';
+  return `An added deliverable may lie under: ${within.join(', ')}${beside ? '; or in the directory of a deliverable the order already has' : ''}.`;
+}
+
 // Exactly the fields of the request, and nothing else: no field of it is left
 // out, and nothing is added from anywhere.
 export function arbitrateBrief(request: ArbitrateRequest): string {
@@ -452,8 +526,7 @@ export function arbitrateBrief(request: ArbitrateRequest): string {
       'The rules',
       [
         `Policy: ${request.rules.policyDigest}`,
-        `Paths an added deliverable may lie under: ${change.widenWithin.length === 0 ? '(none)' : change.widenWithin.join(', ')}`,
-        `An added deliverable may lie beside one that exists: ${change.widenBeside ? 'yes' : 'no'}`,
+        addedDeliverableLine(change.widenWithin, change.widenBeside),
         `Widenings for one order: at most ${change.maxWidenings}`,
         `Change requests for one order: at most ${change.maxRequests}`,
         `Arbiter asked before a change the rules allow: ${change.arbiter ? 'yes' : 'no'}`,

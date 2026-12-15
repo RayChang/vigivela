@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { addCleanup, makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { installFakeSecurity, type FakeSecurity } from './fake-security.ts';
 import { writeFiles, type Drill } from './orders.ts';
+import { violations } from './schema.ts';
 import { wallEnv, type Engine } from './wall.ts';
 
 // A made-up value in the shape of nothing in particular: it is what the store "holds".
@@ -67,6 +68,10 @@ export interface Seen {
   path: string;
   headers: Record<string, string>;
   body: Record<string, unknown>;
+  // The schema the request carried for the answer (`output_config.format.schema`), or null where it carried none.
+  schema: unknown;
+  // Where the answer the stand-in gave breaks that schema: null where the request carried no schema or the turn was no final answer.
+  violations: string[] | null;
 }
 
 export interface FakeModel {
@@ -155,6 +160,15 @@ function stream(turn: Exclude<Turn, { fail: unknown } | { hang: true }>, model: 
   return events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 }
 
+// The schema a request asks the answer to follow, if it names one.
+function formatSchemaOf(body: Record<string, unknown>): unknown {
+  const config = body.output_config;
+  if (typeof config !== 'object' || config === null) return null;
+  const format = (config as { format?: unknown }).format;
+  if (typeof format !== 'object' || format === null) return null;
+  return (format as { schema?: unknown }).schema ?? null;
+}
+
 // Start the stand-in for the model service. It answers every request with
 // `{ fail }` until a test says how.
 export function startFakeModel(): FakeModel {
@@ -179,9 +193,12 @@ export function startFakeModel(): FakeModel {
         path: `${url.pathname}${url.search}`,
         headers: Object.fromEntries(req.headers.entries()),
         body,
+        schema: formatSchemaOf(body),
+        violations: null,
       };
       requests.push(seen);
       const turn = answers(seen);
+      if ('answer' in turn && seen.schema !== null) seen.violations = violations(seen.schema, turn.answer);
       if ('fail' in turn) {
         return new Response(JSON.stringify({ type: 'error', error: { type: turn.fail.type, message: turn.fail.message } }), {
           status: turn.fail.status,

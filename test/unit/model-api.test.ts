@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { INTAKE_SCHEMA, ROLE_EXAMPLES, roleSystem, toProposal, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { INTAKE_SCHEMA, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
-import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, roleBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
+import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, parserAnswer, roleBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
 import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type ArbitrateRequest, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRun, type RoleTools, type JudgeTools } from '../../src/executor/roles.ts';
 import type { Criterion, UsageEntry, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
@@ -21,6 +21,7 @@ import { DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, NO_CHANGE } from '../../src/project
 import { credentialReader } from '../../src/executor/credentials.ts';
 import { writeMachineKey } from '../../src/project/machine-keys.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
+import { violations } from '../helpers/schema.ts';
 import { CREDENTIAL, runIdsToldTo, startFakeModel, STORED_KEY, told, toldAll, type FakeModel, type Seen, type Turn } from '../helpers/model.ts';
 
 afterEach(cleanup);
@@ -510,6 +511,67 @@ test('each role is a call on the route of a work call: its system text, a first 
   );
 });
 
+test('a resolver\'s change, as the model is shown it, goes through the adapter into what the parser reads: the budget and impact study of the agreement in force and the adapter\'s capabilities', async () => {
+  await withRig(
+    () => finish(ROLE_EXAMPLES.resolveChange),
+    async ({ executor, tools }) => {
+      const request = resolveRequest(false);
+      const answer = await executor.resolve(request, tools, noSignal);
+      const parsed = parseResolveResponse(answer, false);
+      assert.equal(parsed.kind, 'change');
+      if (parsed.kind !== 'change') return;
+      assert.deepEqual(parsed.proposal.budget, request.workOrder.budget);
+      assert.deepEqual(parsed.proposal.impactStudy, request.workOrder.impactStudy);
+      assert.deepEqual(parsed.proposal.requiredCapabilities, ['workspace.write']);
+      assert.equal(parsed.proposal.goal, ROLE_EXAMPLES.resolveChange.proposal.goal);
+      assert.equal(parsed.reason, ROLE_EXAMPLES.resolveChange.reason);
+    },
+  );
+});
+
+test('no tool the adapter declares is strict, so that no tool schema counts against the provider\'s limits with the answer\'s', () => {
+  const requests = [
+    requestFor(MODEL_API_DEFAULT_MODEL, 'intake', true),
+    requestFor(MODEL_API_DEFAULT_MODEL, 'execute', true),
+    roleRequestFor(MODEL_API_DEFAULT_MODEL, negotiateRequest(), true),
+    roleRequestFor(MODEL_API_DEFAULT_MODEL, judgeRequest(true), true),
+    roleRequestFor(MODEL_API_DEFAULT_MODEL, judgeRequest(false), true),
+    roleRequestFor(MODEL_API_DEFAULT_MODEL, arbitrateRequest(), true),
+    roleRequestFor(MODEL_API_DEFAULT_MODEL, resolveRequest(false), true),
+  ];
+  let tools = 0;
+  for (const request of requests) {
+    for (const tool of request.tools ?? []) {
+      tools += 1;
+      assert.equal('strict' in tool && tool.strict === true, false, 'name' in tool ? tool.name : '');
+    }
+  }
+  assert.ok(tools > 0);
+  // If one ever is strict, its schema counts with the answer's: the sum is what the provider holds to its limits.
+});
+
+test('a resolver\'s answer the conversion cannot handle reaches the parser as it is and is refused there; every other answer is returned unchanged', () => {
+  const request = resolveRequest(false);
+  for (const proposal of ['a goal', null, [], { ...ROLE_EXAMPLES.resolveChange.proposal, criteria: ['A'] }]) {
+    const answer = { ...ROLE_EXAMPLES.resolveChange, proposal };
+    assert.equal(parserAnswer(request, answer), answer, JSON.stringify(proposal));
+    assert.throws(() => parseResolveResponse(parserAnswer(request, answer), false), /proposal/, JSON.stringify(proposal));
+  }
+  // An unknown check makes toProposal throw AnswerError: also left as it is.
+  const unknown = { ...ROLE_EXAMPLES.resolveChange, proposal: { ...ROLE_EXAMPLES.resolveChange.proposal, criteria: [{ id: 'A', expected: 'x', check: 'telepathy' }] } };
+  assert.equal(parserAnswer(request, unknown), unknown);
+  assert.throws(() => parseResolveResponse(parserAnswer(request, unknown), false), /proposal/);
+  for (const answer of [ROLE_EXAMPLES.resolveApproach, ROLE_EXAMPLES.resolveImpossible, ROLE_EXAMPLES.resolveAnswer, ROLE_EXAMPLES.negotiateAgree, ROLE_EXAMPLES.judge, ROLE_EXAMPLES.arbitrate]) {
+    assert.equal(parserAnswer(request, answer), answer);
+  }
+  // A draft without a budget has none to fill in: the parser says so.
+  const draft = { ...request, workOrder: agreement({ budget: null }) };
+  assert.equal(parserAnswer(draft, ROLE_EXAMPLES.resolveChange), ROLE_EXAMPLES.resolveChange);
+  assert.throws(() => parseResolveResponse(parserAnswer(draft, ROLE_EXAMPLES.resolveChange), false), /proposal\.budget/);
+  // A change asked of another role is no resolver's change.
+  assert.equal(parserAnswer(negotiateRequest(), ROLE_EXAMPLES.resolveChange), ROLE_EXAMPLES.resolveChange);
+});
+
 test('the judge is offered run_command only where the request says it may run; without it a call for one is refused', async () => {
   await withRig(
     (seen) => (seen.turn === 0 ? ask('run_command', { argv: ['ls'] }) : finish({ kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'cannot_judge', runs: [], note: 'No tool to run.' }] })),
@@ -571,6 +633,32 @@ test('the key is read at the moment of use for every role call and sent in the h
   assert.equal('betas' in judge || 'fallbacks' in judge, false);
   assert.deepEqual(roleRequestFor('m', arbitrateRequest(), true).betas, ['server-side-fallback-2026-07-01']);
   assert.equal('tools' in roleRequestFor('m', arbitrateRequest(), true), false);
+});
+
+test('every request of a role carries the schema of that role\'s answers, as a work request does', () => {
+  const requests = [negotiateRequest(), judgeRequest(true), arbitrateRequest(), resolveRequest(false)];
+  assert.deepEqual(requests.map((r) => r.purpose), ['negotiate', 'judge', 'arbitrate', 'resolve']);
+  for (const request of requests) {
+    assert.deepEqual(roleRequestFor('m', request, false).output_config, { effort: 'high', format: { type: 'json_schema', schema: ROLE_SCHEMAS[request.purpose] } }, request.purpose);
+    assert.deepEqual(roleRequestFor('m', request, true).output_config, { effort: 'high', format: { type: 'json_schema', schema: ROLE_SCHEMAS[request.purpose] } }, request.purpose);
+  }
+});
+
+test('the arbiter\'s brief says in one line where an added deliverable may lie, and the line grants and never reads as a ban', () => {
+  const cases: [string[], boolean, string][] = [
+    [['docs', 'out'], false, 'An added deliverable may lie under: docs, out.'],
+    [['docs', 'out'], true, 'An added deliverable may lie under: docs, out; or in the directory of a deliverable the order already has.'],
+    [[], true, 'An added deliverable may lie in the directory of a deliverable the order already has.'],
+    [[], false, 'An added deliverable may lie nowhere: these rules allow none.'],
+  ];
+  for (const [widenWithin, widenBeside, line] of cases) {
+    const request = arbitrateRequest();
+    const brief = roleBrief({ ...request, rules: { ...request.rules, change: { ...request.rules.change, widenWithin, widenBeside } } });
+    assert.ok(brief.split('\n').includes(line), line);
+    assert.equal(brief.split('\n').filter((l) => l.startsWith('An added deliverable may lie')).length, 1);
+    assert.equal(brief.includes('Paths an added deliverable may lie under'), false);
+    assert.equal(/exists: (no|yes)$/m.test(brief), false);
+  }
 });
 
 test('a role call that cannot be made, or that fails, is the failure a work call would be: unavailable (billing, login, quota) or an error, with the usage so far', async () => {
@@ -794,8 +882,9 @@ test('the four system texts are the product text word for word, each ends in the
   assert.equal(parseResolveResponse(ROLE_EXAMPLES.resolveImpossible, false).kind, 'impossible');
   assert.equal(parseResolveResponse(ROLE_EXAMPLES.resolveAnswer, true).kind, 'answer');
   // A change is given as an intake gives a proposal; the owner's limits are filled in by the adapter, as for a work call.
-  const change = { ...ROLE_EXAMPLES.resolveChange, proposal: toProposal(ROLE_EXAMPLES.resolveChange.proposal, { budget: { maxTokens: null, maxAttempts: 2 }, impactStudy: null }, ['workspace.write']) };
-  assert.equal(parseResolveResponse(change, false).kind, 'change');
+  // The value held against the schema is the value the adapter converts and the parser reads.
+  assert.deepEqual(violations(ROLE_SCHEMAS.resolve, ROLE_EXAMPLES.resolveChange), []);
+  assert.equal(parseResolveResponse(parserAnswer(resolveRequest(false), ROLE_EXAMPLES.resolveChange), false).kind, 'change');
 });
 
 test('a role call on an adapter that never made a work call reads the key with the project\'s root it was made with, and is answered', async () => {

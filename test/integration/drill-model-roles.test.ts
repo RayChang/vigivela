@@ -13,6 +13,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, test } from 'bun:test';
+import { ROLE_SCHEMAS } from '../../src/executor/brief.ts';
 import { cleanup, queryDb, startService } from '../helpers/harness.ts';
 import { canaries, cleanRun, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST } from '../helpers/canaries.ts';
 import { chooseModel, filesHolding, runIdsToldTo, scripted, setupModel, STORED_KEY, told, toldAll, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
@@ -178,6 +179,12 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
   assert.deepEqual(rows.map((u) => u.role_call_id !== null), [false, true, false, false, true, true]);
   assert.deepEqual([r?.usage.byPhase.negotiation, r?.usage.byPhase.evaluation], [{ calls: 1, measuredCalls: 1, knownTokens: 790 }, { calls: 2, measuredCalls: 2, knownTokens: 2240 }]);
 
+  // Every request of a role carried the schema of its answers, and the stand-in's in-shape answers keep to it. (A violation in an answer to a work or intake request is not asserted here: it is reported.)
+  for (const seen of d.model.requests.filter((r) => r.purpose !== 'intake' && r.purpose !== 'execute')) {
+    assert.notEqual(seen.schema, null, `request ${seen.n} (${seen.purpose}) carried a schema`);
+    assert.deepEqual(seen.schema, ROLE_SCHEMAS[seen.purpose as 'negotiate' | 'judge' | 'arbitrate' | 'resolve'], `request ${seen.n}`);
+    assert.ok(seen.violations === null || seen.violations.length === 0, `request ${seen.n} (${seen.purpose}): ${String(seen.violations)}`);
+  }
   // The key: in the one header the client uses, for every request of every role, and nowhere in a body.
   for (const seen of d.model.requests) {
     assert.deepEqual(Object.entries(seen.headers).filter(([, value]) => value.includes(STORED_KEY)), [['authorization', `Bearer ${STORED_KEY}`]], `request ${seen.n} (${seen.purpose})`);
