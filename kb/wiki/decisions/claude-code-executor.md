@@ -4,9 +4,9 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 # Claude Code as a project's executor
@@ -34,8 +34,12 @@ Why no command tool: with the wall off a command would run as the user with ever
 ## What stays open
 
 - A used-up quota is mapped from the program's error status and was never observed live.
-- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent finds its login read-only and cannot renew it, and it runs no commands. Both are open items for the user.
+- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent finds its login read-only and cannot renew it, and it runs no commands. Both are open items for the user. The first was seen on a Mac on 2026-12-15: a login that worked behind the wall was dead the next day ([[lessons/mac-wall]]).
 - The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
+
+## Open Questions
+
+- **Open** (2026-12-15) How a subscription's login stays alive for the agent behind the wall; the login itself also ends about four weeks after a sign-in — needs: the user's choice among the four ways in open item 2 of `tasks/2026-12-14-default-wall-and-agent-login/todo.md` (recommended: the unmodified Claude Code renews it before each order in a narrow wall of its own).
 
 ## See also
 

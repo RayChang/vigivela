@@ -4,6 +4,17 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 34
+- Issues found: 0
+
+## [2026-12-15] capture | The second day of the login trial on a Mac
+- Asked for through the session on the Mac, with the user's agreement as it relayed it.
+- Lessons: a login that worked behind the wall on one day was dead the next; advice in an error message was written for Linux only.
+- Open question: how a subscription's login stays alive behind the wall.
+- Pages updated: [[lessons/mac-wall]], [[decisions/claude-code-executor]]
+
 ## [2026-12-14] capture | The first day of the login trial on a Mac
 - Found: the real agent could not start behind the Mac wall, which gave it no place for its temporary files.
 - Lessons:
