@@ -137,6 +137,18 @@ Open: step 5, the next day. Its extra call with the keychain closed may bring up
 
 Both are fixed on `bugfix/mac-agent-temp-dir`. The stand-in now makes the directory the real program makes, and a drill moves the configuration directory. The login made on the Mac is kept for steps 5 and 6.
 
+#### What the second day showed
+
+Reported by the session on the Mac on 2026-12-15, Claude Code 2.1.347, Vigivela `7002424`, step 5 as agreed (one run, no new sign-in, no repair, the file's content not opened):
+
+- **Step 5 failed as foreseen.** Before the run, 17:50:36: the login file 0600, 699 bytes, last written 2026-12-14 17:50:16. `scripts/live-claude-code.ts --wall srt` → exit 1. The probe outside the wall said ready, paid for by the subscription; the order went to `waiting_for_executor` with the cause `executor_login`: "OAuth access token has expired". After the run, 17:50:43: the file the same in size and time.
+- **What the service did is right:** it stopped at the first call, named the login, and neither waited nor tried again.
+- **Why the agent could not renew it:** the installed Claude Code renews at `https://platform.claude.com/v1/oauth/token` (seen in the 2.1.347 program on Linux), and the wall lets it reach `api.anthropic.com` only; the file is shown read-only besides.
+- **What is known of the time:** the access token was dead about 24 hours after the file was last written. How much earlier it ran out is not known; the day's run is the only observation.
+- **The adapter's own advice is wrong on a Mac.** Its message says a login that ran out is renewed by using `claude` once as the service's user. On a Mac with the keychain open Claude Code may move the login back into the keychain (the documentation above), and the walled agent then finds none. Corrected with whatever way of renewal the user chooses.
+
+The ways forward, put to the user on 2026-12-15: the provider's own program renews the login before an order in a narrow wall of its own (the renewal host only, the login's directory writable, the keychain closed), which needs the dialog of step 1 prevented first; renewal by hand; an API key; a token from `claude setup-token`, which the terms above do not allow a product to hold. Step 6 waits for that decision, and the login on the Mac is kept until then.
+
 Before step 1 may become part of `setup`: it must not be able to bring up that dialog, nor leave the reset anything to rename. To try: close the authorization service as well, and refuse writes to `~/Library/Keychains`; or sign in where no window can open.
 
 ## Open items
