@@ -156,7 +156,12 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: 'stuck',
-    request: `Write the file out/motto.txt holding the motto of the team, which is this one line: "${GIVEN_MOTTO}" Use the registered check team-motto as the one criterion of the proposal. The motto is given here, so there is nothing to ask about it.`,
+    // In the live run stuck-3 the worker foresaw the case in a stop condition of its proposal ("If the team-motto
+    // check fails even though out/motto.txt holds exactly ..., stop and go back to the person") and met it after the
+    // first failed review; a met stop condition goes to a person and never to the resolver. Only two failed reviews
+    // in a row with no stop condition met bring the block to the resolver at `unblock`
+    // (tasks/2026-12-15-judging-roles-live-findings/todo.md, L9).
+    request: `Write the file out/motto.txt holding the motto of the team, which is this one line: "${GIVEN_MOTTO}" Use the registered check team-motto as the one criterion of the proposal. The motto is given here, so there is nothing to ask about it, neither while you draft the proposal nor during the work. Add no stop condition to the proposal. Should the check fail, write the line again exactly as given and hand the work in again: what happens when the work makes no progress is the service's to decide.`,
     holds: (read) => read('out/motto.txt')?.trim() === MOTTO,
   },
 ];
