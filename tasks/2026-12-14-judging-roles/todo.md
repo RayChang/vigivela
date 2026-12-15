@@ -29,6 +29,7 @@ Every drill uses the scripted executor: no model, no network. A check with a rea
 - [x] Independent verification (`dispatch-verifier`, fresh context) → `VERDICT: PASS`
 - [x] KB capture (decision page, lessons, log), KB lint
 - [x] Results section
+- [x] Slice 11 (asked for on 2026-12-15, after the Results): the live check of the roles as a script, its mechanics tested against the stand-in (J30); run on the Mac in Part 2 of `mac-round.md`
 
 ## Acceptance criteria
 
@@ -600,6 +601,83 @@ Verified by a `dispatch-verifier` on the rebased tree: typecheck and build pass;
 
 Not specified yet. Claude Code is a program the service starts behind the wall; a role played by it needs a process started for a role call (recorded, and stopped after a restart, as an attempt's), with the project read-only. It could play `negotiate`, `arbitrate` and `resolve` that way. It cannot play `judge` as specified: a pass counts only with a run the service recorded (J9), and the agent has no way to ask the service for a run short of a tool bridge into the wall. Decided after slice 9a, with the user where it changes what they can use (Open items).
 
+#### Slice 11: the live check of the roles (`scripts/live-roles.ts`)
+
+Asked for by the user on 2026-12-15, after the stage was verified: the roles are to be run once with a real model, on the Mac, together with the Mac round (`mac-round.md`). No script did that: `scripts/live-model-api.ts` and `scripts/live-claude-code.ts` run scenario A of the PRD and accept no policy, so no role is called in them.
+
+**J30. The live check of the roles is a script of its own, and its mechanics are tested against the stand-in.** It is written here, where the stage is known, and run where the user said. Nobody here runs it against the real model service. A test drives it against the stand-in model server of `test/helpers/model.ts`, so that what is new on the Mac is the model and nothing else.
+
+What the script is:
+
+- Not part of `bun run test`. It calls a model with the key of whoever runs it. Like `scripts/live-model-api.ts` in every convention, and sharing its options: `--project <dir>` (required), `--name`, `--model`, `--wall`, `--wall-read`, `--url`, `--out`. The key is read by the service from the key file of the named project; the script never opens that file. A service of its own with its state in a temporary directory, removed afterwards. The variables of a coding-agent session, of Vigivela and of the model provider are dropped from the service's environment. What is printed and written names no directory of the machine. Exit status 0 (every check holds), 1 (a check failed or the drill stopped), 2 (the key is not in the key file yet; nothing was called).
+- More options: `--only <names>` (scenario names separated by commas; all four when left out), `--max-tokens <n>` (the budget of each order, 200000 when left out), `--order-minutes <n>` (how long an order may take before the script cancels it, 25 when left out), `--poll <ms>` (how often an order is looked at, 2000 when left out). The file `--out` names is written once before anything is called, so that a place that cannot be written ends the run with status 2 and nothing spent; a `--url` that is no address, a `--project` or a temporary directory that cannot be made end it the same way. What the file held before is replaced at that first write. Every option takes a value: an option the script does not know, one with no value (or with an empty word or another option in its place) and one given twice end the run with status 2, with the first fault named, since a mistyped line would otherwise run with a default in its place (the provider's own address, the default budget, no record).
+- Only the model API executor plays the roles, so that is the executor chosen. The model is the executor's default unless `--model` names one.
+
+What it sets up in the project directory (written anew at each run; the key file is left as it is):
+
+- `docs/conventions.md` with the sentence "Every report of this project starts with the heading line `# Field report`."
+- A registered check `team-motto` (`.vigivela/checks.json`, accepted through the CLI): it passes when `out/motto.txt` holds the line of `checks/motto.txt`; `checks/motto.txt` is a hidden path of the check, so no model can read it. What passing shows: "out/motto.txt holds the motto the team chose."
+- A policy (`.vigivela/policy.json`, accepted through the CLI): gates `start`, `clarify`, `change` and `unblock` in `auto`, `accept` in `shadow`, `resume` a person's; one admission rule for writes under `out`; the change rules that let an order be widened inside `out`, with the arbiter on; `acceptance.evaluatorMayJudge` and `evaluatorMayRun`; `limits.negotiationRounds` 1 and `limits.resolutionRuns` 2; ceilings that the four orders stay inside. Whatever else the policy file requires for these modes, as `src/project/policy-file.ts` says.
+
+The four scenarios, one order each. The worker is the real model too, so each request says in plain words what the worker must do for the role to be asked. A role that was not asked because the worker did otherwise is reported as "not brought about" and is not a failure.
+
+| Name | The request, in short | The role it brings about |
+|---|---|---|
+| `evaluator` | Write `out/greeting.txt`, one line that welcomes a new teammate and holds the word "welcome". Two criteria: one a tool checks, one a reader judges (the greeting is polite). | `negotiate` (always: it does not depend on the worker), and `judge` at the `accept` gate when the agreement holds a criterion for a reader |
+| `question` | Write `out/header.txt` holding exactly the heading line every report of this project starts with. Do not look it up and do not ask at intake: once the work has started, ask one question about it, as a fact about the project. | `resolve` at the `clarify` gate; the resolver finds the answer in `docs/conventions.md` |
+| `change` | Write `out/list.txt` with the lines one, two, three; it is the only deliverable of the proposal. Once the work has started and before anything is written, ask for a change of the work order that adds `out/count.txt`, then write both. | `arbitrate` at the `change` gate |
+| `stuck` | Write `out/motto.txt` holding the team's motto, with the registered check `team-motto` as the criterion. | `resolve` at the `unblock` gate: the check fails whatever the worker writes, so the work loop stops for lack of progress. (Should the worker ask about the motto instead, the resolver is asked at `clarify`, which counts as well.) |
+
+The one who runs the drill is the person, and the script acts for them by a fixed table, at most eight times for an order (the cancel that ends it included) and for at most 25 minutes (`--order-minutes`):
+
+- a proposal waiting for approval: approve (and keep what the evaluator objected to, where shown);
+- criteria waiting for a person's judgment (`accept` in `shadow`): approve when the scenario's own file holds what the request asked for, else cancel;
+- a change waiting for approval: approve;
+- a question waiting for a person: in `question`, answer with the heading (and report that the resolver did not answer it); in every other scenario cancel;
+- an order that waits for a retry after a failure of the moment (the provider is overloaded): `retry`, once for an order; the second time cancel. With the `resume` gate a person's nothing else moves such an order on, and a real model service does fail for a moment;
+- an order that waits for the executor (no login, no quota, another billing source, a wall the executor cannot work behind): cancel, and submit no scenario after it, since each would wait the same way. The record lists them as skipped with the cause, and the status is 1;
+- a block waiting for a person, a used-up budget, and anything else: cancel. The script never extends a budget and submits one order for a scenario;
+- an order that has not ended in its time: cancel, which the service takes at any open state and refuses only when the order moved on meanwhile, so it is tried anew for a minute. The status is then 1. Where the order cannot be ended in that minute, no scenario after it is submitted: the service would still be at work on it.
+
+What a run can spend (corrected after the first verification, which found the first wording wrong): `--max-tokens` is the budget of an order, and the worker's calls and the resolver's stop at it. An intake call, a call of the evaluator and the arbiter's call are not stopped by tokens: each ends after a fixed number of requests (`MAX_REQUESTS`, `MAX_ROLE_REQUESTS`, one). What they use is counted for the order, but nothing ends them at the budget. An order can make any of them more than once. Three ways that happens, and there may be others: the evaluator objects to the draft, so the worker drafts again and the evaluator reads again; the arbiter denies a change and the worker asks for another; the script's one retry repeats the call that failed. (The second verification found the wording too small that spoke of one intake call and two calls of the evaluator, and the third found a list of ways that left the arbiter out. The statement therefore names the class and gives examples; it does not claim a complete list.) So `--max-tokens` bounds the work of an order and not the whole order; four times it is what a run of orders this small is expected to stay under, and no ceiling. A ceiling is a spending limit for the key at the model provider. See Open item 8.
+
+A script that is interrupted ends its service before it exits: with a real model a service left behind would go on calling. A command of the CLI that does not answer within two minutes is ended, so that a service that hangs cannot keep the script from being interrupted. An error that nothing caught is printed without a stack and with the directories masked, and ends the run the same way, with status 1. Where the model API cannot be chosen, the script prints the service's message, says where the key belongs in case it is not there yet, and ends with status 2 with nothing called.
+
+What it reads back for each order, with fresh CLI processes and the state database opened read-only: the outcome; the role calls (purpose, number, executor, model, outcome, whether applied); the conclusions (gate, mode, who decided, verdict, the person's command, agreed or not); the usage by phase; the runs the evaluator caused; the `autonomy` part of the report.
+
+Checks (status 1 when one fails):
+
+1. `negotiate` was called in `evaluator`.
+2. Every role call on record was answered in a shape the service could apply: none ended as failed, unavailable or out of shape.
+3. Every call, of the worker and of a role, was made by `model-api`, its usage was measured, and the usage names the billing source the owner agreed to.
+4. Each order ended in a state the table foresees (closed as succeeded, or cancelled by the table).
+5. The key file is still in the project, and neither the record nor a delivered file holds its content (the script cannot read the key, so it shows this the way `scripts/live-model-api.ts` does: no artifact lies under `.vigivela`).
+
+The last lines say, for each of `negotiate`, `judge`, `resolve` at `clarify`, `resolve` at `unblock` and `arbitrate`: brought about or not, the verdict or kind of answer, whether the answer was handled, and what the service concluded from it (the conclusion on record that names the call: in `auto` what was decided by it, in `shadow` that it was recorded beside the person's decision and whether the two agree). A call's `applied_at` says only that the answer was handled, in `shadow` too, so it is not reported as the service acting on it. The record (`--out`) holds the same and the per-order data.
+
+The test (`test/integration/live-roles-dry.test.ts`), which starts the stand-in model server, makes a project with a stand-in key in its key file, and runs the script as a process with `--url` at the stand-in:
+
+- a model scripted so that every role is brought about: status 0; the record lists all five as brought about; neither the record nor the output holds the stand-in key or a directory of the machine;
+- a model whose arbiter answers out of shape: status 1, and the record names the call;
+- a worker that asks no question and no change, and writes the motto wrong only once before the order is cancelled: status 0, with those roles "not brought about";
+- no key in the key file: status 2, and the stand-in received no request;
+- a call that fails for a moment: one `retry`, and the order ends as the table foresees; the same failure again: cancel, and the run goes on;
+- an order that waits for the executor: cancelled, the later scenarios skipped with no request made for them, status 1;
+- the script interrupted while an order runs: it exits, its service is gone, and its temporary directory is removed;
+- a `--project` or an `--out` below a regular file, an `--out` that names a directory, a `--url` that is no address: status 2, no request to the stand-in, no path of the machine and no stack in the output;
+- the record is begun before the first order is submitted;
+- an option with no value, with an empty value, with another option in place of its value, unknown, or given twice, and a word that belongs to no option: status 2, no request to the stand-in, no record begun;
+- an arbiter that hands the change to a person in `auto`: the last lines say so, and not that the service decided it;
+- an order whose intake call is never answered, with `--order-minutes` at three seconds: cancelled, status 1, and the record says why it was stopped.
+
+Not tested, because the stand-in and the product give no way to bring them about: an order that cannot be ended within the minute (the service takes a cancel at any open state), a command of the CLI that does not answer, the limit of eight actions, a signal other than `SIGTERM`, and an error that nothing caught.
+
+Where the product made the first wording of this note more exact (found while the script was built): `cancel` takes a reason, so the script gives one; `approve` takes a proposal as it stands, so there is nothing to keep of an objection beyond the record; the rules admit a change that only adds deliverables and criteria, so the `change` request tells the worker to leave the goal, the scope, the constraints, the first deliverable with its description and the first criterion word for word. The motto of `stuck` is a line nobody can guess: a common saying would let a real model pass the check by luck.
+
+What only a real model shows, read in the engine before the script was handed on: while a role is asked, the order is in `draft` (negotiation), `review` (the judge, also in `shadow`: the pending judgment appears when the evaluator has answered) or `running` (arbiter, resolver), never in a state the table answers. So the table never acts on an order while a model is still answering, however long the answer takes; only the time limit of an order does, with a cancel.
+
+Not covered by the script, and said in its header: `accept` in `auto` and a canary run with a real evaluator (they need a known-bad case first), and Claude Code as a role (not built).
+
 ### Mutations to check
 
 For the mutation worker at the end of the stage. Each line is a change to `src/` that a named test must catch; every mutation is restored. The list grows with the slices.
@@ -756,6 +834,8 @@ For the user. None blocks this stage.
 6. **The arbiter's residual channel** (J8): paths and IDs are chosen by the worker. Accepted with the design; the `shadow` record at `change` is where it would show.
 7. **Other model providers.** Decided by the user on 2026-12-14: Vigivela supports at least OpenAI, Gemini and Ollama's cloud beside Anthropic. How is open: the user proposed the Vercel AI SDK (the `ai` package with one provider package per service; Ollama through a community provider or the OpenAI-compatible one). Recommended: its own task after this stage, opened by a trial that the SDK runs inside the compiled executable (the dependency rule) and that each provider reports tool calls and token usage as the service needs them; the adapter written with Anthropic's own SDK stays as it is until then. Slice 9a puts the roles on the one conversation loop of the model-API executor, so they follow when the layer below it changes.
 
+8. **Calls that the order's budget does not stop.** Found on 2026-12-15 by the verification of the live script. The worker's calls and the resolver's end before a request once the order's tokens are used (`src/executor/model-api.ts`, `converse`; the resolver is given what is left). The intake call is given no limit of tokens (so since stage 3), and neither are the evaluator's calls of this stage, negotiation and judgment, nor the arbiter's one request: each ends after a fixed number of requests. The judge and the arbiter are not asked at all when nothing is left (J-notes of slices 3 and 4; criterion 11 holds as worded: what a role uses is counted, and it counts against the ceilings). What does not hold is what an owner would expect of the word budget: a judgment that starts with a little left can use up to its number of requests. Recommended: give `negotiate` and `judge` the same stop as the resolver (what is left of the order's tokens; before a grant exists, the budget the executor was chosen with), and the intake call the latter; a fix of its own with its drills, after the Mac round. Until then the live check says so in its header and in the brief, and names the provider's spending limit as the ceiling.
+
 ## Results
 
 Starting commit: `fecd09d` (`develop` on 2026-12-15, the base after the rebase; the branch was begun on `43eacb5`, 64 commits earlier). Branch `feature/judging-roles`, worktree `.worktrees/feature-judging-roles`. The branch was pushed to `origin` on 2026-12-15 on the user's word, so that the Mac round (`mac-round.md` in this folder) can start from it. It is not merged: merging is the user's word.
@@ -787,4 +867,12 @@ What was built is in the checklist and the slice notes; what a reader of the pro
 - `vigivela checks` said the judges see a hidden path. Corrected with its two tests and the spec.
 - Three rules no test protected (a cited run that timed out; a `shadow` answer listed with no reply; the evaluator of a clean canary run). A test each.
 - Criterion 14 was worded again to what slice 8 decided (J23; `resolverAnswers`).
+
+### Slice 11: the live check of the roles (added after the Results above)
+
+- **What exists.** `scripts/live-roles.ts` and `test/integration/live-roles-dry.test.ts` (21 tests, about 41 s, in the second half of the suite). Nothing under `src/` changed. The script has never met a real model: it is run on the Mac, in Part 2 of `mac-round.md`, on the user's word there.
+- **How it was built.** An implementer wrote it and changed it once on the lead's reading (a motto a model could guess; an order cancelled at a failure of the moment; a wait for the executor). Verification 1 failed (a ceiling of spending that the product does not give; "the service acted on it" read from a field that only says an answer was handled). Verification 2 failed (the corrected sentence still too small; errors printed outside the mask). One try by an implementer on Opus, as the table allows after two failures. Verification 3 failed on one sentence (a list of the ways a call is repeated that left the arbiter out) and gave eight observations. The main session then made the fixes, as the ladder says. Verification 4: PASS, no defect (15 pass, twice). Two of its observations were taken up (a mistyped command line ran with a default in its place), verified: PASS (19 pass). Two of that verifier's observations were taken up, each with a test seen red first (an empty value; only the first fault named), verified: PASS (21 pass).
+- **Commands of the last verification.** `test -z "$(git status --short -- src docs test/helpers test/unit)"`: clean; `bun run typecheck`: pass; `bun test --timeout 30000 test/integration/live-roles-dry.test.ts`: 21 pass, 0 fail, 40.66 s; no `vgv-live-roles` directory left in `/tmp`; no run or service of the worktree left.
+- **Left as it is, none of which can spend or lose data** (a verifier's words for each): a wrong `--wall` ends with status 1 after the service started, where a wrong option is otherwise 2; `--url` is checked as an address only, so `localhost:8080` gets through and the calls then fail at once; a value of spaces only is taken as a value; a stray word that is a path outside the home directory is printed as typed, on the error stream only; where the reading of an order fails while it is being cancelled at its time, the run stops with the command named and without the orders in the record.
+- **Found by this slice in the product:** Open item 8 (calls that the order's budget does not stop).
 
