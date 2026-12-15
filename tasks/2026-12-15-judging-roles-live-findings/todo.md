@@ -8,21 +8,21 @@ The first run of the roles with a real model, on the Mac on 2026-12-15, is recor
 
 The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes below, in the way the Linux session had proposed, and that Open item 8 of the stage (calls that an order's budget does not stop) is handled apart. That message is another session's, not the user's own words in this session.
 
-- **Assumption A1:** the relay is true. Falsified by the user saying otherwise here.
-- Until the user says so here, in their own words: nothing is pushed, nothing is merged, and nothing under `docs/` is changed. Every change of this task is local and can be dropped with the branch.
+- **Assumption A1:** the relay is true. Falsified by the user saying otherwise here. **Confirmed by the user in this session on 2026-12-15** (in their words: the relay is right, it was their agreement, go on), after the fixes were built and verified.
+- Pushing, merging and any change under `docs/` still wait for the user's word on each: the confirmation is of the five fixes.
 
 ## Checklist
 
-- [ ] Baseline: `bun run typecheck` and `bun run test` on `c814d7e` on Linux, against `ea2fb7f`
-- [ ] F1: a role's request carries the JSON schema of that role's answers (red first)
-- [ ] F2: the arbiter's brief says where an added deliverable may lie in one sentence that grants and never reads as a ban (red first)
-- [ ] F3: the `stuck` scenario of the live script gives the worker a wrong motto (no test can be seen red first: see L4)
-- [ ] F4: the live script masks the account of the machine where the service names it as the person (red first)
-- [ ] F5: the limit of the socket path depends on the system, 103 bytes on macOS and 107 on Linux (red first); the live script checks its own service's socket path before anything is started (L3)
-- [ ] Independent verification of F1 and F2, and of F3 to F5
-- [ ] The whole suite on the last commit, against the baseline
-- [ ] What the Mac runs again: the three commands, what to expect, an estimate of tokens
-- [ ] Lessons captured in the knowledge base; Results written
+- [x] Baseline: `bun run typecheck` and `bun run test` on `c814d7e` on Linux, against `ea2fb7f`
+- [x] F1: a role's request carries the JSON schema of that role's answers (red first)
+- [x] F2: the arbiter's brief says where an added deliverable may lie in one sentence that grants and never reads as a ban (red first)
+- [x] F3: the `stuck` scenario of the live script gives the worker a wrong motto (no test can be seen red first: see L4)
+- [x] F4: the live script masks the account of the machine where the service names it as the person (red first)
+- [x] F5: the limit of the socket path depends on the system, 103 bytes on macOS and 107 on Linux (red first); the live script checks its own service's socket path before anything is started (L3)
+- [x] Independent verification of F1 and F2, and of F3 to F5
+- [x] The whole suite on the last commit, against the baseline
+- [x] What the Mac runs again: the three commands, what to expect, an estimate of tokens
+- [x] Lessons captured in the knowledge base; Results written
 
 ## Acceptance criteria
 
@@ -44,6 +44,9 @@ The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes bel
 - **L2. The arbiter's sentence.** "Where an added deliverable may lie: under `<paths>`." with ", or beside a deliverable the order already has" where the policy allows that; "beside a deliverable the order already has" alone where no path is listed; "nowhere: these rules allow no added deliverable" where neither. The first live run showed that "An added deliverable may lie beside one that exists: no", on a line of its own, is read as a rule against the change.
 - **L3. The live script says that its socket path is too long; it does not move to a short directory by itself.** The Mac's session left the choice. Saying it keeps the service's files where the owner's `TMPDIR` puts them and gives one message with what to set; a second place for files would have to be cleaned up and shown to the wall. With the Mac's usual temporary directory the path is 96 to 100 bytes of 103, so the check is expected to pass there.
 - **L4. No test of F3 can be seen red first.** Whether the worker asks at intake or writes is a real model's choice; the stand-in writes whatever its script says. The dry test fixes the words of the request, and only the next live run of `stuck` shows the effect.
+- **L5. A resolver's change is converted by the adapter, as a worker's is (found by verification 1).** The resolver's system text shows a change with a proposal in the form an intake gives one (`ROLE_EXAMPLES.resolveChange`), and the schema of F1 now holds the model to that form. The parser of the role reads the service's form, which also has `budget`, `impactStudy` and `requiredCapabilities`: the executor has no say in those. For a worker's change `toProposal` fills them in; for the resolver's nothing did, so `parseResolveResponse` refused every change a model gave in the form it was shown ("proposal.budget must be an object"). The unit test hid it by converting the example itself before parsing. The fault is older than this task; the schema turns "likely" into "always". Fix: the model API adapter converts the proposal of a resolver's `change` with `toProposal`, with the budget and the impact study of the agreement in force (`request.workOrder`) and its own capabilities, before the answer goes to the parser. The adapter converts and does not judge: an answer it cannot convert (the proposal is no object, a criterion is no object) goes on as it is, and the parser names what is wrong, as for every other answer of a role.
+- **L6. "Never narrower than its parser" is about what a role may need to say.** A schema may require a field for which the parser has a default (`runs`, `rules`, `evidence`): the model then always gives it, an empty list included. It may not forbid a kind, a field or a word the parser reads. Fewer optional fields also keeps a schema inside the provider's limits (below).
+- **L7. The provider's limits on a schema are held by a test.** The provider's page on structured outputs gives, for one request, 24 optional parameters (every property not listed in `required`, nested ones included) and 16 parameters with a union type (a list of types, `anyOf`), counted over the answer's schema and the tools declared strict; past them the request is refused with status 400. (Read on 2026-12-15 through a fetch that summarised that part of the page: the numbers are the summary's, not checked word for word.) The service declares no tool strict. The largest schema is the resolver's: 12 optional, 1 union. A stand-in never refuses a schema, so only a test of the counts keeps a later field from breaking every call of a role at the provider.
 
 ### Specification
 
@@ -63,6 +66,8 @@ The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes bel
   4. `test/unit/role-schemas.test.ts`: the set of keywords found in `ROLE_SCHEMAS` is a subset of the set found in `INTAKE_SCHEMA` and `WORK_SCHEMA` (the provider has taken those in live runs).
   5. The stand-in (`test/helpers/model.ts`) keeps, for each request it answers with a final answer, the violations of that answer against the schema the request carried (`null` where the request carried none or the turn was no final answer). The run of `test/integration/drill-model-roles.test.ts` in which every role answers in shape, and the every-role test of `test/integration/live-roles-dry.test.ts`, assert that no request of a role has a violation and that every request of a role carried a schema. A violation found in an answer to a work or intake request is reported in the worker's report and not fixed in this task.
   6. The existing tests in which a role answers out of shape stay as they are and stay green: a provider that ignores the format is what they stand for.
+  7. (L5) `src/executor/model-api.ts`: one exported function converts a role's answer as the model gave it into what the parser reads; the adapter uses it for every role's answer. Today it changes only a resolver's `change`. Tests, the first two seen red before the change: through the adapter (`executor.resolve` with the stand-in answering `ROLE_EXAMPLES.resolveChange` as it is), `parseResolveResponse` takes the answer as a `change` whose proposal has the budget and the impact study of the request's work order and the adapter's capabilities; for every kind of every role, one and the same value has no violation against the role's schema and, after the conversion, is taken by the role's parser (this replaces the two places where a test converted the example by itself: `test/unit/model-api.test.ts` near line 823 and `test/unit/role-schemas.test.ts` near line 110); a `change` whose proposal is no object, or has a criterion that is no object, reaches the parser unconverted and is refused there.
+  8. (L7) `test/unit/role-schemas.test.ts`: for `INTAKE_SCHEMA`, `WORK_SCHEMA` and each of `ROLE_SCHEMAS`, the count of optional properties (nested ones included) is at most 24 and the count of properties with a union type at most 16; the counting function is tested by itself on a small schema with known counts; and no tool the adapter declares is `strict` (if one ever is, its schema must be counted with the answer's).
 
 #### F2. The arbiter's brief on where an added deliverable may lie
 
@@ -85,8 +90,8 @@ The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes bel
 
 #### F4. The account of the machine is not in the record
 
-- `scripts/live-roles.ts`: what is printed and written names `person:<owner>` where the service recorded `person:<the account of the machine>`. Only that form is replaced, and only where the account's name ends there (so that `person:ann` is replaced and `person:anna` is not, for the account `ann`).
-- `test/integration/live-roles-dry.test.ts`, red before the change: neither the output nor the record of the every-role run holds `person:<the account>`, and the record holds `person:<owner>`.
+- `scripts/live-roles.ts`: what is printed and written names `person:<owner>` where the service recorded `person:<the account of the machine>`. Only that form is replaced, and only where the account's name ends there: for the account `ann`, `person:ann` is replaced, also before a full stop that ends a sentence, and `person:anna`, `person:ann-b` and `person:ann.b` are not (verification 1 found that the first rule left `person:ann.` as it was).
+- `test/integration/live-roles-dry.test.ts`, red before the change: neither the output nor the record of the every-role run holds `person:<the account>`, and the record holds `person:<owner>`; the five endings above, each printed through the script's mask. The script is given a made-up account as `USER`: the runtime takes the account from that variable, and with none it reports "unknown", so the test's first form showed nothing of a real name.
 
 #### F5. The limit of the socket path
 
@@ -100,6 +105,87 @@ The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes bel
 - Open item 8 of `tasks/2026-12-14-judging-roles/todo.md` (calls that an order's budget does not stop): apart from this task, by the user's decision as relayed.
 - `docs/vigivela-implementation-spec.md` where it describes a role's request and the arbiter's brief: any sentence these fixes make untrue is listed in Results and changed only with the user's agreement.
 
+## What the Mac runs again
+
+On the Mac first, with no model: `bun run build`, `bun run typecheck`, `bun run test`. Two things this branch changes can only be seen there: the dry test of the live script now gives the script a made-up account (`USER` and `LOGNAME` are `vgv-tester`), and one of its tests gives it a temporary directory 90 characters deeper than the short one. If either fails on macOS, that is a finding for this task and no live run is made.
+
+Then the three scenarios whose role the first run did not show, one command at a time, each only on the user's word, since each spends on the user's key. `<dir>` is the project directory that holds the key (the first run used `~/vigivela-live-roles`), and the records go beside the first run's.
+
+| Scenario | Command | What is expected | Tokens (estimate) |
+|---|---|---|---|
+| `question` | `bun scripts/live-roles.ts --project <dir> --only question --out tasks/2026-12-15-judging-roles-mac-round/live/question-2.json` | Status 0. `negotiate` and `resolve at clarify` both brought about, in shape and handled. The conclusion at `clarify` is the service's (`auto`, decided by the resolver), and the script's table does not answer the question itself (no `reply` among the order's actions). The order succeeds with `out/header.txt` holding "# Field report". | about 50000 (the first run: 48071) |
+| `change` | `bun scripts/live-roles.ts --project <dir> --only change --out tasks/2026-12-15-judging-roles-mac-round/live/change-2.json` | Status 0. `arbitrate` brought about and in shape. Expected verdict: `allow`, since the added `out/count.txt` lies under `out`, which the brief now grants in one line ("An added deliverable may lie under: out."); the change is then the service's (`auto`), with no `approve` of the change among the order's actions. An `escalate` in shape is still a safe answer: record its reason word for word. | about 25000 (the first run: 22361) |
+| `stuck` | `bun scripts/live-roles.ts --project <dir> --only stuck --out tasks/2026-12-15-judging-roles-mac-round/live/stuck-3.json` | Status 0. The worker asks nothing at intake and writes "Always forward."; the check `team-motto` fails; the work loop stops for lack of progress; `resolve at unblock` is brought about, in shape and handled. The order then ends as the table foresees, as a rule cancelled. Should the worker ask about the motto during the work, the resolver is asked at `clarify`: note it, and `resolve at unblock` stays not shown. | 40000 to 70000 (not run to its end before: an intake, the evaluator's reading, two to four attempts of about 12000 each, and the resolver's call of about 9000) |
+
+Together about 115000 to 145000 tokens, which at the list price of `claude-opus-5-5` (4 and 20 US dollars for a million tokens in and out) is about one dollar and under two. This is an estimate from the first run's records, not a ceiling: `--max-tokens` (200000 for an order when left out) bounds the work of an order and not the whole order.
+
+What a record must not hold, to be checked before it is committed: a directory of the machine, the account (`person:<owner>` is what the script now writes), the key.
+
+## Open items
+
+1. **The three scenarios with a real model, on the Mac.** Not run. Each spends on the user's key and is run only on the user's word, one at a time ("What the Mac runs again").
+2. **This branch on a Mac without a model.** `bun run build`, `bun run typecheck`, `bun run test` were run on Linux only. The made-up account the dry test gives the script and the test with a deep temporary directory can only be seen on macOS there.
+3. **Push and merge.** The branch is local: nothing was pushed. Both need the user's word, said in this session.
+4. **One sentence of the specification.** `docs/vigivela-implementation-spec.md`, "The roles at the executor boundary", says that a role's final text must be one JSON object. That is still true. It could add that the request asks the provider for that form by a schema of the role's answers, and that a resolver's change is completed by the adapter as a worker's is. Changed only with the user's agreement.
+5. **Who "the person" is.** The service records whoever acts through the CLI as `person:<account>`, and the runtime takes the account from the `USER` variable of the environment, not from the system's account database: with none set it is "unknown", and anyone can set another (`src/cli/main.ts`, `currentUser`). It is a label and not a check of identity. Found while F4's test was written; not changed here. For the user to decide whether it should be more than a label.
+6. **Calls an order's budget does not stop** (Open item 8 of `tasks/2026-12-14-judging-roles/todo.md`): apart from this task.
+
 ## Results
 
-(Written when the work is done.)
+### Starting point
+
+`c814d7e` (`origin/test/judging-roles-mac-round`: `ea2fb7f` plus the Mac round's six commits), with `7917f59` on top (the local commit of `feature/judging-roles` that records the Mac round's first branch as run on Linux).
+
+### The Mac round's branch at `c814d7e`, checked on Linux
+
+| Check | Result |
+|---|---|
+| `git ls-remote origin refs/heads/test/judging-roles-mac-round` | `c814d7e`; its base against `ea2fb7f` is `ea2fb7f` itself; six commits on top |
+| Both machines' entries in `kb/wiki/lessons/judging-roles.md` and `kb/wiki/log/ray-chang.md` | all there (the Linux lessons first, then the Mac's four) |
+| Scan of everything the branch adds to `ea2fb7f` for private data (2197 added lines, the five records under `tasks/2026-12-15-judging-roles-mac-round/live/` included) | nothing in any category, with the scan's two canaries found. In the records the person is `person:<owner>` (8 times); no directory of a machine, no key |
+| `bun run typecheck` | exit 0 |
+| `bun run test` | exit 0: 845 pass, 24 skip, 0 fail, 869 tests in 80 files, 1455.58 s (other test runs shared the machine); conformance 710 pass and 10 runner incompatibilities for both savers, as before |
+| Against `ea2fb7f` on Linux (844 pass, 22 skip, 0 fail, 866 tests in 79 files) | 1 more pass, 2 more skipped, 1 more file: the new unit test of the macOS profile, and the two drills of the new file that run on a Mac only. Nothing else differs. The Mac's own count for the same commit: 843 pass, 26 skip, 869 tests in 80 files |
+
+### The five fixes, each test seen red before the change
+
+| Fix | Seen red | After |
+|---|---|---|
+| F5, the limit (`src/core/paths.ts`) | `bun test ./test/unit/paths.test.ts` with the function in place and 107 for every system: 1 pass, 2 fail (`107 !== 103`; "Missing expected exception" for a path of 104 bytes on darwin) | 3 pass |
+| F5, the live script | the dry test with a temporary directory 90 characters deeper: `1 !== 2`, "The drill stopped: the service exited with 2: … is longer than 107 bytes" (the service was started and a record begun) | status 2 before anything is started, with the two lengths and `TMPDIR` |
+| F4, the account | the every-role dry test: "the account of this machine: true !== false" | pass; the record names `person:<owner>` |
+| F4, where the name ends (after verification 1) | `person:<account>.` printed as it was: 4 pass, 1 fail | 5 pass |
+| F3, the words of the request | the every-role dry test: "the line the stuck request gives: false !== true" | pass. What the change is for cannot be seen red (L4) |
+| F1, the schema in the request | `roleRequestFor`: `format: { schema: undefined, type: 'json_schema' }` expected and not there, for `negotiate` first | pass for all four roles |
+| F2, the arbiter's line | "AssertionError: An added deliverable may lie under: docs, out." | pass for the four cases |
+| F1 item 7, the resolver's change (L5) | four tests, each "Executor response: proposal.budget must be an object" from `parseResolveResponse`: the two new ones, and two existing ones once they no longer converted the example by themselves | pass |
+
+F4's first red run failed for one of its two reasons only: the record did not hold `person:<the account>` although nothing masked it. The script of the dry test ran with no `USER`, and the runtime reports "unknown" then. The test now gives the script a made-up account, and both assertions were seen red (Open item 5 for what this says about the product).
+
+### Verification
+
+- **Verification 1, of all five: FAIL**, with every command passing. One defect, older than this task and made certain by F1: a resolver's change in the form the model is shown was refused by the role's parser, and a unit test hid it by converting the example itself (L5). Two observations taken up: the mask left `person:<account>.` as it was; a required field where a parser has a default (kept, L6).
+- **Verification 2, of the conversion, the limits and the mask's rule: PASS.** `bun run typecheck` exit 0; `bun run build` exit 0; `bun test ./test/unit` 350 pass, 5 skip, 0 fail; the roles' drill, the resolver's drill and the dry test 67 pass, 0 fail. It found no other answer that holds against a schema and that a parser refuses for its form. One observation taken up afterwards by the lead: an assertion that checked nothing was removed (`test/unit/model-api.test.ts`, the test of strict tools); the three unit files then passed (42 pass) and typecheck passed.
+- Observations left as they are: the counting of the limits would miss a schema that used `anyOf` or `$defs` (none does, and the test of keywords fails if one starts to); a resolver's request whose work order has no budget leaves a change unconverted, and the parser refuses it (an agreement in force has one); the resolver's schema names all four kinds at both gates, so at `clarify` a model can still answer with an approach, which the parser refuses there as before; the arbiter's brief still has the line "Arbiter asked before a change the rules allow: yes/no", which states a fact and grants nothing; the provider's limits were read through a fetch that summarised that part of the page (L7).
+
+### The whole suite on the last commit of the code
+
+On `8987dbd`, the last commit that changes code or tests (the knowledge base and the task files came after it, and no test reads them): `bun run typecheck` exit 0; `bun run test` exit 0: 867 pass, 24 skip, 0 fail, 891 tests in 82 files, 1431.07 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against `c814d7e` on Linux (845 pass, 24 skip, 0 fail, 869 tests in 80 files): 22 more tests, all passing, in 2 more files (`test/unit/paths.test.ts`, `test/unit/role-schemas.test.ts`); none removed, none newly skipped.
+
+### Commits (local, not pushed)
+
+- `e6cf450` 🐛 fix(paths): take the limit of the socket path from the system
+- `59bf2ac` ✅ test(roles): mask the account, check the socket path and give the stuck worker a line in the live check
+- `fe879b6` 📝 docs(tasks): open the task of the live run's findings
+- `13e97fc` ✅ test(roles): replace the account only where its name ends in the live check
+- `8987dbd` 🐛 fix(roles): hold a role's answer to a schema, convert a resolver's change, and say what the arbiter's rules grant
+- then the knowledge base and this task file.
+
+### Not run, and why
+
+- No model was called on this machine and no key was touched: the live scripts spend on the user's key and need the user's word. The three scenarios are for the Mac ("What the Mac runs again").
+- Nothing was run on macOS (Open item 2).
+
+### Left behind
+
+No process of this task is left running. The read-only folder `.worktrees/review-mac-round` is at `c814d7e`, clean, with nothing running in it; whether to remove it is the user's call. Scratch files are under the session's own temporary directory.
