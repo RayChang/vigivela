@@ -4,6 +4,11 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
 ## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
 - Mode: structural (the Mac's checker; all six are older than this capture, as in the Mac's lint before)
 - Pages scanned: 36
