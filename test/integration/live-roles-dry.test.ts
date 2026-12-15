@@ -319,12 +319,21 @@ test('no key in the key file: status 2, and the stand-in received no request', a
   assert.equal(run.output.includes(run.project), false);
 }, LIMIT_MS);
 
-test('the account is replaced only where its name ends: a longer name that begins with it is printed as it is', async () => {
-  const run = await drill(FULL, ['--name', `person:${ACCOUNT}x`], { key: false });
-  assert.equal(run.code, 2, run.output);
-  assert.equal(run.output.includes(`as the line  person:${ACCOUNT}x=<the key>`), true, run.output);
-  assert.equal(run.model.requests.length, 0);
-}, LIMIT_MS);
+// The key's name is printed as it was given, so it carries a made-up "person:" word through the script's mask.
+for (const [tail, masked] of [
+  ['', true],
+  ['.', true],
+  ['x', false],
+  ['-x', false],
+  ['.x', false],
+] as const) {
+  test(`the account is replaced only where its name ends: person:<account>${tail} is ${masked ? 'named as the owner' : 'printed as it is'}`, async () => {
+    const run = await drill(FULL, ['--name', `person:${ACCOUNT}${tail}`], { key: false });
+    assert.equal(run.code, 2, run.output);
+    assert.equal(run.output.includes(`as the line  person:${masked ? '<owner>' : ACCOUNT}${tail}=<the key>`), true, run.output);
+    assert.equal(run.model.requests.length, 0);
+  }, LIMIT_MS);
+}
 
 const actionsOf = (run: Run, scenario: string): string[] =>
   ((run.record.orders as { scenario: string; actions: { did: string }[] }[]).find((o) => o.scenario === scenario)?.actions ?? []).map((a) => a.did.split(':')[0] ?? '');
