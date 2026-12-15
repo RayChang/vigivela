@@ -3,7 +3,7 @@
 You are in the Vigivela repository on a Mac. Stage 5 was built and verified on the project's Linux machine (`tasks/2026-12-14-judging-roles/todo.md`, "Results"). Two things could not be shown there, and this round shows them:
 
 - **Part 1.** That the stage holds behind the wall for macOS. No test of this stage has run on a Mac.
-- **Part 2.** That the judging roles work with a real model. Every test uses a stand-in. Part 2 is added to this brief when its script is in the branch; until this file has a heading "Part 2", there is no Part 2 to run.
+- **Part 2.** That the judging roles work with a real model. Every test uses a stand-in. Part 2 spends the user's money and starts only on the user's word, after Part 1.
 
 Where this brief and the repository disagree, trust the repository and say so in the task file.
 
@@ -72,3 +72,59 @@ Weaken none of these to make something pass. Where one cannot hold on a Mac, do 
 ### Hand back
 
 The Results section of the round's task file: the starting commit, each command with its outcome and counts, each change to shared code, every failing or pending check with the exact command to run later. Then tell the user in plain words what passed, what did not, and what they must decide. Report the branch name and the worktree path; leave pushing and merging to the user.
+
+## Part 2: the judging roles with a real model
+
+### Goal
+
+Each of the four scenarios of `scripts/live-roles.ts` is run once on this Mac against the real model service, with the Mac's wall in force. Its records are kept in the round's task folder. Each of the five role calls (`negotiate`, `judge`, `resolve` at `clarify`, `resolve` at `unblock`, `arbitrate`) is either seen answered in a shape the service applied, or recorded as not brought about with the reason.
+
+### What exists
+
+- `scripts/live-roles.ts`: read its header first. It was written on the Linux machine and has never met a real model: `test/integration/live-roles-dry.test.ts` runs it against the stand-in model server, so its mechanics are tested and the model is what is new here. Its design, with the reason for each scenario, is in `tasks/2026-12-14-judging-roles/todo.md`, "Slice 11".
+- Only the model API executor plays the roles, so the script needs an API key of the model provider, paid by use. A subscription login does not serve: Claude Code does not play a role yet.
+- The worker of each order is the real model too. Each request tells it in plain words what to do for a role to be asked. A model that does otherwise leaves the role "not brought about", which is no failure of the product.
+- What a run can spend: one scenario is one order, and the script never extends a budget or submits a second order for a scenario. `--max-tokens` (200000 when left out) is the budget of an order: the worker's calls and the resolver's stop at it. An intake call, a call of the evaluator and a call of the arbiter are not stopped by tokens; each ends after a fixed number of requests, and an order can make any of them more than once (a second draft after an objection, a second request for a change after a denial, a retry; there may be other ways: Open item 8 of the stage's task file). So 800000 tokens for all four scenarios is what a run of orders this small is expected to stay far under, and not a ceiling; nobody has measured it. A ceiling is a spending limit for the key, set by the user at the model provider.
+- A script that is interrupted ends its service. Do not end it with a signal it cannot handle (`kill -9`): the service would be left running and calling. If that happens, find the service the script started and end it before anything else.
+
+### Before anything is called
+
+1. **Part 1 first.** Its acceptance points 1 and 2 hold. A live run behind a wall whose drills fail pays for finding what the free tests find.
+2. **The script on this Mac.** The script was added to `feature/judging-roles` after Part 1 was written, so the round's branch may not hold it yet. Run `git fetch origin` and check that `git cat-file -e origin/feature/judging-roles:scripts/live-roles.ts` succeeds; where it does not, the branch was not pushed again yet: stop and tell the user. Then bring the round's branch onto it (`git rebase origin/feature/judging-roles` in the round's worktree, which holds only the round's own commits on top), and read this Part 2 again from the file as it is then: it may have changed.
+3. **The dry run on this Mac**: `bun run build`, then `bun test --timeout 30000 test/integration/live-roles-dry.test.ts` passes. It calls no model.
+4. **The user's word.** Do not start a live run on this brief alone. Ask the user once, in plain words: may Part 2 run now, and with which model (the executor's default when they name none). Tell them what it can cost as it is: four small orders, expected to stay far under 800000 tokens together, with no hard ceiling from the product for some of the calls; a spending limit for the key at the provider is the ceiling, if they want one. Wait for the answer.
+5. **The key.** `bun scripts/live-roles.ts --project <dir>` makes the project directory and its key file and stops with status 2, calling nothing. Choose a directory outside the repository (for example `~/vigivela-live-roles`), so that the key can never be committed; where the user names a directory that already holds the key file, use that one. Tell the user the file and the line to put in (`ANTHROPIC_API_KEY=<the key>`), and wait until they say it is there. Never open, print, copy or move that file. Never put a key into a command, a variable, a record or the conversation, and never take a key from anywhere else on this machine.
+
+### Steps
+
+1. One scenario for a command, in this order, each with a record of its own: `bun scripts/live-roles.ts --project <dir> --only evaluator --out tasks/<the round's folder>/live/evaluator.json`, then `question`, `change`, `stuck`. With a real model a scenario takes minutes (the script gives an order at most 25). Where a command may not run that long in the foreground, run it as a background task of your own harness and wait for its end; never two at once, and never start one again while it runs.
+2. After each run read its last lines and its record before the next one.
+   - Status 0 and the role brought about: go on.
+   - Status 0 and a role not brought about: read in the record what the worker did instead. Run that scenario once more. If the role is again not brought about, record it and go on.
+   - Status 1: stop the line. No further live run until the cause is known. Say which it is:
+     - the product is wrong: show it without a model first (a drill with the stand-in, seen red), then fix it;
+     - the script is wrong: fix it and its dry test;
+     - the model answered in a shape the service does not take: keep the call as recorded and say what it answered. Do not loosen what the service accepts to make a run pass; record it as an open point for the user with the options and a recommendation;
+     - the model service failed for a moment (a call ended as `unavailable`, or an order was cancelled after its one retry): run that scenario once more.
+   - Status 2: the key is not in the key file. Nothing was called. Go back to "The key".
+3. **Runs allowed without asking again**: each scenario once, and each once more for the reasons above. Before any run beyond that, tell the user what the runs so far used (the records hold the tokens) and wait for their word.
+4. Before a record is committed, read it for names of people, directories of this machine and anything that looks like a key. The script leaves out the directories it knows.
+
+### What must hold
+
+1. Everything under "What must hold" of Part 1.
+2. The model key never enters the wall, and the script never reads it. Run no other live script (`scripts/live-model-api.ts`, `scripts/live-claude-code.ts`): they are not part of this round.
+3. What the script counts as a failure stays as it is. A change to the script is a correction of a fault, with its dry test, never a way to make a run pass.
+4. Linux stays as it is: a change to the script or to the product is listed in the task file so that the Linux machine can check it.
+
+### Acceptance
+
+1. A record of each of the four scenarios is in the round's task folder, with status 0, or with its cause found and recorded.
+2. For each of the five role calls the task file says: brought about or not; what the role answered, in one plain sentence; whether the service acted on it. For one not brought about after its second run: what the worker did instead.
+3. The task file says what the runs used: the model, and the tokens of each scenario by phase, from the records.
+4. After any change: `bun run typecheck`, `bun run build` and `bun run test` pass on this Mac.
+
+### Hand back
+
+As for Part 1, and in the same plain words: what each role did with a real model, what the runs used, and what is still not shown. Not covered by this script: the `accept` gate in `auto`, a canary run with a real evaluator (both need a known-bad case first), and Claude Code as a role. Remind the user that the project directory still holds their key: they take the key out, or remove the directory, when it is no longer needed.
+
