@@ -4,6 +4,16 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
+- Mode: structural (the Mac's checker; all six are older than this capture, as in the Mac's lint before)
+- Pages scanned: 36
+- Issues found: 6
+
+## [2026-12-15] capture | The judge given the answers, with a real model on the Mac
+- Run `question-4`: the judge said `pass` on a criterion that compares a file with the answer given during the work.
+- Open questions: updated the resolved one on what a role's answer is worth to the worker and to the judge.
+- Pages updated: [[decisions/judging-roles]]
+
 ## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural (the checker of the Linux machine, older than the Mac's: tasks/2026-12-14-judging-roles/todo.md, Open item 9)
 - Pages scanned: 36
