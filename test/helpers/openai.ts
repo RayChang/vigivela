@@ -174,6 +174,11 @@ export function startFakeOpenAi(): FakeOpenAi {
           decided.set(id, { seen, turn });
           conn.onward?.end();
           const request = Buffer.concat([Buffer.from(`${line}\r\n${MARK}: ${id}\r\nconnection: close\r\n${lines.filter((l) => !/^connection:/i.test(l)).join('\r\n')}\r\n\r\n`, 'latin1'), bodyBytes]);
+          // Bun.serve answers a request that asked to close without saying so, and the client would keep the
+          // connection for the next request while the front ends it. So the head that is handed back says that it
+          // closes: the head is found whole first (it may come in several parts), its own `connection` header is
+          // replaced, and what follows is passed on as it is.
+          let headed: Buffer | null = Buffer.alloc(0);
           void Bun.connect({
             hostname: '127.0.0.1',
             port: Number(server.port),
@@ -183,7 +188,15 @@ export function startFakeOpenAi(): FakeOpenAi {
                 onward.write(request);
               },
               data(_onward, back) {
-                socket.write(back);
+                if (headed === null) return void socket.write(back);
+                headed = Buffer.concat([headed, back]);
+                const stop = headed.indexOf('\r\n\r\n');
+                if (stop < 0) return;
+                const [status = '', ...fields] = headed.subarray(0, stop).toString('latin1').split('\r\n');
+                const rewritten = [status, ...fields.filter((l) => !/^connection:/i.test(l)), 'connection: close'].join('\r\n');
+                const rest = headed.subarray(stop);
+                headed = null;
+                socket.write(Buffer.concat([Buffer.from(rewritten, 'latin1'), rest]));
               },
               // It was asked to close after its answer, so its end is the end of the answer.
               close() {
