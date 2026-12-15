@@ -40,8 +40,9 @@ On this Mac `bun run build`, `bun run typecheck` and `bun run test` pass on this
 ### Steps
 
 1. The baseline, read from the full output and not through a wrapper that shortens it: `bun install`, `bun run typecheck`, `bun run build`, then the suite. `bun run test` took 23 minutes on the Linux machine. Where one command may not run that long, run what it runs as three commands, one after the other and never two at once (they share the compiled program):
-   - `bun test --timeout 30000 test/unit 'test/integration/[a-c]*.test.ts' 'test/integration/do*.test.ts' 'test/integration/drill-[a-l]*.test.ts'`
-   - `bun test --timeout 30000 'test/integration/drill-[m-z]*.test.ts' 'test/integration/[e-z]*.test.ts'`
+   - `bash -c 'bun test --timeout 30000 ./test/unit ./test/integration/[a-c]*.test.ts ./test/integration/do*.test.ts ./test/integration/drill-[a-l]*.test.ts'`
+   - `bash -c 'bun test --timeout 30000 ./test/integration/drill-[m-z]*.test.ts ./test/integration/[e-z]*.test.ts'`
+   - (Corrected on 2026-12-15 after the Mac round: these lines first gave each pattern to `bun test` in quotes of its own, and Bun takes a quoted pattern as a filter of file names, so the first command ran `test/unit` alone and said nothing. The shell must expand the patterns. Check the number of files each command says it ran: 79 together on this branch.)
    - `bun run scripts/checkpointer-conformance.ts`
 
    Check that the two halves leave no test file out (the files run are as many as `find test -name '*.test.ts'` finds). On Linux at this branch: 823 pass, 22 skipped (the tests for macOS only), 0 fail, 78 files. Keep the counts, and every failing or skipped test with its reason, in the task file.
