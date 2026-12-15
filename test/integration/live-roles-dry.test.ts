@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { maxSocketPathBytes } from '../../src/core/paths.ts';
 import { addCleanup, cleanup, isAlive, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { runIdsToldTo, scripted, startFakeModel, STORED_KEY, type FakeModel, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
 import { bridgePrefix, MAC } from '../helpers/wall.ts';
@@ -18,6 +19,12 @@ afterEach(cleanup);
 
 const SCRIPT = join(import.meta.dir, '..', '..', 'scripts', 'live-roles.ts');
 const HEADING = '# Field report';
+// The line the `stuck` request gives the worker as the motto, and the start of the line the registered check holds out of sight.
+const GIVEN_MOTTO = 'Always forward.';
+const HIDDEN_MOTTO_START = 'Quiet harbour';
+// The service records the person who acts by the account the runtime reports, which it takes from USER. The
+// script is given a made-up one: with none it would record "unknown", and the test would show nothing of a real name.
+const ACCOUNT = 'vgv-tester';
 const LIMIT_MS = 150_000;
 const REPO = resolve(import.meta.dir, '..', '..');
 // The script gives its service 10 s to end before it kills it; the test waits longer than that.
@@ -113,7 +120,7 @@ function scenarios(b: Behaviour): Scenario[] {
       match: 'out/motto.txt',
       intake: [proposalTurn('out/motto.txt', [{ id: 'C', expected: 'out/motto.txt holds the motto the team chose.', check: 'command', name: 'team-motto' }])],
       negotiate: [agreeNone],
-      execute: (seen) => (seen.turn === 0 ? { calls: [writeCall('out/motto.txt', 'Haste makes waste.\n')], ...(b.burn ? { usage: { input: 1_000_000 } } : {}) } : done),
+      execute: (seen) => (seen.turn === 0 ? { calls: [writeCall('out/motto.txt', `${GIVEN_MOTTO}\n`)], ...(b.burn ? { usage: { input: 1_000_000 } } : {}) } : done),
       resolve: () => ({ answer: { kind: 'approach', approach: 'Look for the motto in the team handbook.', evidence: ['The check reads a file the worker cannot see.'] } }),
     },
   ];
@@ -155,6 +162,8 @@ interface Options {
   dir?: string;
   // What is given as `--url` in place of the stand-in's address.
   url?: string;
+  // The script's temporary directory lies so deep that the socket of its service would not fit in a path.
+  deepTmp?: boolean;
 }
 
 async function shortTempDir(): Promise<string> {
@@ -170,7 +179,8 @@ async function launch(b: Behaviour, extra: string[] = [], options: Options = {})
   // On a Mac the temporary directory is long (/private/var/folders/…), and the script's own directory made inside
   // this test's put the service's socket past the length a path may have: there the script is given a short
   // temporary directory of its own (tasks/2026-12-15-judging-roles-mac-round/todo.md).
-  const tmp = MAC ? await shortTempDir() : join(dir, 'tmp');
+  const shallow = MAC ? await shortTempDir() : join(dir, 'tmp');
+  const tmp = options.deepTmp === true ? join(shallow, 'd'.repeat(90)) : shallow;
   await mkdir(home, { recursive: true });
   await mkdir(tmp, { recursive: true });
   if (options.project === undefined) await mkdir(project, { recursive: true });
@@ -186,7 +196,7 @@ async function launch(b: Behaviour, extra: string[] = [], options: Options = {})
   const outFile = join(dir, options.out ?? 'record.json');
   const read = bridgePrefix();
   const argv = [SCRIPT, '--project', project, '--url', options.url ?? model.url, '--out', outFile, '--poll', '100', '--max-tokens', '20000', ...(read.length > 0 ? ['--wall-read', read.join(':')] : []), ...extra];
-  const child = spawn(process.execPath, argv, { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', TMPDIR: tmp }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, argv, { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', TMPDIR: tmp, USER: ACCOUNT, LOGNAME: ACCOUNT }, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = '';
   child.stdout?.on('data', (c: Buffer) => (text += c.toString('utf8')));
   child.stderr?.on('data', (c: Buffer) => (text += c.toString('utf8')));
@@ -259,7 +269,12 @@ test('a model that brings about every role: status 0, the record lists all five 
     assert.equal(text.includes(run.project), false, 'the project directory');
     assert.equal(text.includes(tmpdir()), false, 'the temporary directory');
     assert.equal(text.includes(run.tmp), false, "the script's temporary directory");
+    assert.equal(text.includes(`person:${ACCOUNT}`), false, 'the account of this machine');
   }
+  assert.equal(run.recordText.includes('person:<owner>'), true, 'the person who acted is named as the owner');
+  // The `stuck` request gives the worker a line to write, so that it has nothing to ask; the line the check holds reaches no request.
+  assert.equal(run.model.requests.some((r) => r.brief.includes(`"${GIVEN_MOTTO}"`)), true, 'the line the stuck request gives');
+  assert.equal(run.model.requests.some((r) => JSON.stringify(r.body).includes(HIDDEN_MOTTO_START)), false, 'the hidden line');
   // The script wrote the project's own files and left the key file alone.
   assert.equal(existsSync(join(run.project, '.vigivela', 'policy.json')) && existsSync(join(run.project, 'checks', 'motto.txt')), true);
   assert.equal(readFileSync(join(run.project, '.vigivela', 'secrets', 'keys.env'), 'utf8'), `ANTHROPIC_API_KEY=${STORED_KEY}\n`);
@@ -302,6 +317,13 @@ test('no key in the key file: status 2, and the stand-in received no request', a
   // The line that names the key file holds the mask and not the directory: this test fails when `shown` returns its input.
   assert.match(run.output, /put the key into <project>\/\.vigivela\/secrets\/keys\.env as the line/);
   assert.equal(run.output.includes(run.project), false);
+}, LIMIT_MS);
+
+test('the account is replaced only where its name ends: a longer name that begins with it is printed as it is', async () => {
+  const run = await drill(FULL, ['--name', `person:${ACCOUNT}x`], { key: false });
+  assert.equal(run.code, 2, run.output);
+  assert.equal(run.output.includes(`as the line  person:${ACCOUNT}x=<the key>`), true, run.output);
+  assert.equal(run.model.requests.length, 0);
 }, LIMIT_MS);
 
 const actionsOf = (run: Run, scenario: string): string[] =>
@@ -393,6 +415,17 @@ test('a record that can be written is begun before anything is called: an interr
   assert.equal(existsSync(l.outFile), true, 'the record was begun before the first order');
   l.child.kill('SIGTERM');
   assert.equal(await l.closed, 1, l.output());
+}, LIMIT_MS);
+
+test("a temporary directory so deep that the socket of the script's service would not fit: status 2 before anything is started, with the two lengths and what to set", async () => {
+  const run = await drill(FULL, [], { deepTmp: true });
+  assert.equal(run.code, 2, run.output);
+  assert.match(run.output, new RegExp(`^TMPDIR: .* \\d+ bytes.* ${maxSocketPathBytes()} bytes.*Set TMPDIR to a shorter directory`, 'm'));
+  assert.equal(run.output.includes(run.tmp), false, 'the temporary directory');
+  assert.doesNotMatch(run.output, /^\s+at /m, 'a line of a stack');
+  assert.equal(run.model.requests.length, 0);
+  assert.equal(run.recordText, '{}', 'no record was begun');
+  assert.deepEqual(readdirSync(run.tmp).filter((e) => e.startsWith('vgv-live-roles')), [], 'no temporary directory left');
 }, LIMIT_MS);
 
 test('a --url that is no address: status 2 with the options named, and nothing is started', async () => {
