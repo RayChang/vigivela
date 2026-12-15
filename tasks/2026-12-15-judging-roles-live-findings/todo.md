@@ -185,7 +185,7 @@ F4's first red run failed for one of its two reasons only: the record did not ho
 
 On `8987dbd`, the last commit that changes code or tests (the knowledge base and the task files came after it, and no test reads them): `bun run typecheck` exit 0; `bun run test` exit 0: 867 pass, 24 skip, 0 fail, 891 tests in 82 files, 1431.07 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against `c814d7e` on Linux (845 pass, 24 skip, 0 fail, 869 tests in 80 files): 22 more tests, all passing, in 2 more files (`test/unit/paths.test.ts`, `test/unit/role-schemas.test.ts`); none removed, none newly skipped.
 
-### Commits (local, not pushed)
+### Commits (pushed, and merged into `develop` on 2026-12-15, each on the user's word)
 
 - `e6cf450` 🐛 fix(paths): take the limit of the socket path from the system
 - `59bf2ac` ✅ test(roles): mask the account, check the socket path and give the stuck worker a line in the live check
