@@ -175,6 +175,30 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** Reading the provider's page while reviewing the new schemas; the largest has 12 and 1.
 - **Tripwire.** `test/unit/role-schemas.test.ts` counts both for every schema the service sends and holds them to the limits, and asserts that no tool is declared strict (a strict tool's schema counts too). What only the real service enforces is written down as a test of the numbers the moment it is read.
 
+## A brief that stated a fact and left out what follows from it
+
+- **Failure mode.** The worker's brief listed a resolver's answers under "no person answered these", which is true. In a live run the request said not to look the answer up in the project, the contract had a stop condition about the person not answering, and a real worker took the resolver's answer for a breach and stopped. The order was cancelled with both roles in shape.
+- **Signal.** The live run `question-2` on the Mac: the roles did their part and the order still failed, and the worker's own words named the line of the brief.
+- **Tripwire.** `shared` adds one sentence under the heading: the owner's rules let a resolver answer in the person's place and the service took the answer under them, so it stands for the person's. Unit tests hold the sentence, word for word, in the work request of both executors and in the resolver's brief. A brief that tells a reader something was not done by a person also says what standing it has.
+
+## The judge was kept from the worker's words, and from the answers with them
+
+- **Failure mode.** The judge's request left out everything the worker said, and the answers to the questions of the work went out with it, though a person or a resolver gave them. A criterion that compares a file with such an answer could then only be `cannot_judge`, and went to a person every time, as in the live run `question-3`.
+- **Signal.** The judge's own note in that run: it ran three commands on the file and said it had nothing to compare the file with.
+- **Tripwire.** The judge's request has `answers`: the answers on record to the questions asked during the work, each with who gave it, for an order's judgment and for the replay of a stored case. Two drills assert them. When a rule keeps one party's words out of a request, list what else travels with those words and decide each on whose words it is.
+
+## A specification that widened the decision it was written for
+
+- **Failure mode.** The decision was to give the judge the answers given during the work. The lead's specification gave it the text of each question as well (the worker's wording) and the person's answers at intake, with reasons that read well: an answer needs its question; one list for both readers is simpler. With the question's text in the judge's request the specification's sentence "Nothing the worker said about its work is in the request" was false, and the design's rule that the evaluator does not see the worker's words was weakened. The build was right to the specification and passed its verification, because a verifier checks the build against the specification and not the specification against the design.
+- **Signal.** The owner asked whether the fixes had drifted from the design. A reader in a fresh context was given the design, the specification and the diffs, and nobody's conclusion, and named this one change of seven.
+- **Tripwire.** A specification for a change to what a role is shown quotes the decision's own words and the sentence of the design or the specification it touches, and says of everything beyond those words that it is beyond them. The reading against the design by a fresh context comes before the build is dispatched, not after it is verified. The contract test of the judge's request holds the exact list of its keys and plants a marker in a question's text that must be nowhere in the request.
+
+## A commit on a branch after it was handed to another machine
+
+- **Failure mode.** After the push of the first findings' branch one more local commit was made on it (a note that the branch was pushed). The Mac's session then pushed ten commits onto the remote branch, and the local branch had a commit the remote did not. Following the remote by discarding the commit was refused by the permission check, as it should be.
+- **Signal.** `git fetch` showed the remote ten commits ahead of a commit that was not the local head.
+- **Tripwire.** A branch another machine works on is not committed to here until its work is fetched: `git fetch origin` and `git status -sb` before a commit, and new work starts on a new branch from the remote (`agent-worktree add <type>/<description> --base origin/<branch>`).
+
 ## See Also
 - [[decisions/judging-roles]]
 - [[lessons/policy-and-rules]]
