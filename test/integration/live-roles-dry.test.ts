@@ -7,12 +7,12 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { addCleanup, cleanup, isAlive, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { runIdsToldTo, scripted, startFakeModel, STORED_KEY, type FakeModel, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
-import { bridgePrefix } from '../helpers/wall.ts';
+import { bridgePrefix, MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -157,11 +157,20 @@ interface Options {
   url?: string;
 }
 
+async function shortTempDir(): Promise<string> {
+  const made = await realpath(await mkdtemp('/tmp/vgv-'));
+  addCleanup(() => rm(made, { recursive: true, force: true }));
+  return made;
+}
+
 async function launch(b: Behaviour, extra: string[] = [], options: Options = {}): Promise<Launched> {
   const dir = await makeTempDir('vgv-live-roles-test-');
   const project = join(dir, options.project ?? 'project');
   const home = join(dir, 'home');
-  const tmp = join(dir, 'tmp');
+  // On a Mac the temporary directory is long (/private/var/folders/…), and the script's own directory made inside
+  // this test's put the service's socket past the length a path may have: there the script is given a short
+  // temporary directory of its own (tasks/2026-12-15-judging-roles-mac-round/todo.md).
+  const tmp = MAC ? await shortTempDir() : join(dir, 'tmp');
   await mkdir(home, { recursive: true });
   await mkdir(tmp, { recursive: true });
   if (options.project === undefined) await mkdir(project, { recursive: true });
@@ -249,6 +258,7 @@ test('a model that brings about every role: status 0, the record lists all five 
     assert.equal(text.includes(STORED_KEY), false, 'the key');
     assert.equal(text.includes(run.project), false, 'the project directory');
     assert.equal(text.includes(tmpdir()), false, 'the temporary directory');
+    assert.equal(text.includes(run.tmp), false, "the script's temporary directory");
   }
   // The script wrote the project's own files and left the key file alone.
   assert.equal(existsSync(join(run.project, '.vigivela', 'policy.json')) && existsSync(join(run.project, 'checks', 'motto.txt')), true);
