@@ -1,6 +1,6 @@
 ---
 title: Judging roles lessons
-summary: Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries and the audit (stage 5), each with its signal and a tripwire.
+summary: Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries, the audit and the live check of the roles (stage 5), each with its signal and a tripwire.
 category: lessons
 tags: [lessons, testing, delegation, containment]
 status: seedling
@@ -84,6 +84,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The brief paraphrased the specification and asked for every variant of an output line through a drill. The verifier failed the slice for variants that only the formatter's unit test asserts.
 - **Signal.** Three of the verifier's defects had no sentence of the specification behind them.
 - **Tripwire.** A brief points at the specification and does not restate it. The task file says where a plain line is tested: every variant in the unit test of the formatter, each line once through the built program.
+
+## A bound on spending was stated from the design and not from the calls
+
+- **Failure mode.** The header of the live script for the roles said that a run of four orders spends at most four times an order's budget, and the lead told the owner the same. Only the worker's calls and the resolver's stop at the budget. The intake call, the evaluator's calls and the arbiter's end after a number of requests, whatever they have used.
+- **Signal.** The verifier's brief asked for the bound to be shown from the product, call by call, with `path:line`.
+- **Tripwire.** `grep -n "remainingLimits: null\|MAX_ROLE_REQUESTS, null" src/engine/engine.ts src/executor/model-api.ts` lists the calls that no budget stops. A number about money is said to the owner only after each call that can spend has its stop named. The corrected statement then failed twice more, each time for a list that left a case out: first that an objection repeats the draft and the evaluator's reading, then that a denied change lets the arbiter be asked again. A statement of what is not bounded names the class and gives examples; it does not claim a complete list.
+
+## A field that says "handled" was reported as "acted on"
+
+- **Failure mode.** The live script read a role call's `applied_at` as "the service acted on it". The field is set for every answer that was handled: a judgment in `shadow`, an `allow` that was then not used, an error.
+- **Signal.** The verifier read every place the field is written.
+- **Tripwire.** What the service did with a role's answer is read from the conclusion on record that names the call, and said in words that fit the mode. `test/integration/live-roles-dry.test.ts` asserts the conclusion of each role.
+
+## A stand-in cannot show what takes time or varies
+
+- **Failure mode.** The live script passed its test against the stand-in model server with faults that only a real model shows: a check a model could pass by guessing a common saying, an order cancelled at a failure of the moment, a service left running and calling when the script is interrupted.
+- **Signal.** One question asked while reading, and again as an item of the verification: what differs between a stand-in that answers at once and always the same, and a model that takes minutes and varies.
+- **Tripwire.** For a script meant for a real service, the brief and the verification each carry that question as an item of its own. The states an order passes while a call is under way are read in the engine before the script acts on any state, and the test interrupts the script and looks for the service it started.
 
 ## See Also
 - [[decisions/judging-roles]]
