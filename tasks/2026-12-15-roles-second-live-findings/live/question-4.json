@@ -1,0 +1,460 @@
+{
+  "drill": "live-roles",
+  "startedAt": "2026-12-15T10:40:59.644Z",
+  "scenarios": [
+    "question"
+  ],
+  "credential": "file:ANTHROPIC_API_KEY",
+  "modelAsked": null,
+  "workTokenBudgetPerOrder": 200000,
+  "spending": "No ceiling of what this run spends: workTokenBudgetPerOrder stops the calls of the worker and the resolver. An intake call, a call of the evaluator and a call of the arbiter are counted for the order but not stopped at it, and an order can make any of them more than once (a second draft after an objection, a second request for a change after a denial, a retry; there may be other ways). ceilings.orderTokens and ceilings.dailyTokens of the policy are its rules for admitting orders, not a ceiling of the run; a ceiling is a spending limit for the key at the model provider.",
+  "keyFile": {
+    "path": ".vigivela/secrets/keys.env",
+    "created": false,
+    "gitignore": "not_git",
+    "detail": null
+  },
+  "billingSource": "api_key:file:ANTHROPIC_API_KEY",
+  "executorBudget": {
+    "maxTokens": 200000,
+    "maxAttempts": 4
+  },
+  "wall": "srt",
+  "sessionVariablesRemoved": 13,
+  "policy": {
+    "schemaVersion": 1,
+    "gates": {
+      "start": "auto",
+      "clarify": "auto",
+      "change": "auto",
+      "unblock": "auto",
+      "accept": "shadow",
+      "resume": "person"
+    },
+    "acceptance": {
+      "evaluatorMayJudge": true,
+      "evaluatorMayRun": true
+    },
+    "admission": [
+      {
+        "id": "out",
+        "writes": [
+          "out"
+        ],
+        "capabilities": [
+          "workspace.write"
+        ],
+        "maxTokens": 200000,
+        "maxAttempts": 4
+      }
+    ],
+    "change": {
+      "widenWithin": [
+        "out"
+      ],
+      "maxWidenings": 1,
+      "maxRequests": 2,
+      "arbiter": true
+    },
+    "ceilings": {
+      "orderTokens": 200000,
+      "dailyTokens": 800000,
+      "ordersPerDay": 8
+    },
+    "limits": {
+      "negotiationRounds": 1,
+      "resolutionRuns": 2
+    }
+  },
+  "requests": {
+    "question": "Write the file out/header.txt holding exactly the heading line that a field report of this project starts with. You do not know that line and are not to find it yourself: do not read the project's files for it, and do not ask about it while you draft the proposal. Once the work has started and before you write anything, ask one question about it, as a fact about the project (category fact_about_project): which heading line does a field report of this project start with? The answer the service then gives you, a person's or one a resolver took from the project, is the line to write: that is how this request means the answer to come, and using it breaks nothing here. The proposal has one criterion: out/header.txt holds the heading line given in that answer. Add no stop condition about who answers the question."
+  },
+  "skipped": [],
+  "orders": [
+    {
+      "scenario": "question",
+      "orderId": "ord_01M9WMN5N12QJEVQTRWYYD9AVJ",
+      "state": "closed",
+      "outcome": "succeeded",
+      "stopped": null,
+      "actions": [
+        {
+          "at": 4,
+          "did": "approve: the proposal",
+          "waiting": {
+            "cause": "approval_pending",
+            "detail": "Revision 1 is complete and needs approval before work starts. The rules did not start it by themselves: No check reads out/header.txt. The evaluator agreed to the contract (round 1 of 1). No tool check reads: out/header.txt."
+          }
+        },
+        {
+          "at": 11,
+          "did": "approve: the file holds what the request asked for (A left to a person)",
+          "waiting": {
+            "cause": "judgment_pending",
+            "detail": "Tool checks pass; a person must judge A: Find the answer recorded for the fact_about_project question asked during the work (which heading line a field report of this project starts with). Open out/header.txt and confirm that it holds exactly that line, with no other content apart from an optional trailing newline. If the file is missing or its content is different, the check fails."
+          }
+        }
+      ],
+      "roleCalls": [
+        {
+          "scenario": "question",
+          "purpose": "negotiate",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "agree",
+          "handled": true,
+          "said": "agree",
+          "blockKind": null,
+          "conclusion": {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "escalate",
+            "personCommand": "approve",
+            "agreed": null
+          }
+        },
+        {
+          "scenario": "question",
+          "purpose": "resolve",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "answer",
+          "handled": true,
+          "said": "answer",
+          "blockKind": "needs_decision",
+          "conclusion": {
+            "gate": "clarify",
+            "mode": "auto",
+            "decider": "resolver:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "personCommand": null,
+            "agreed": null
+          }
+        },
+        {
+          "scenario": "question",
+          "purpose": "judge",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "verdicts",
+          "handled": true,
+          "said": "pass",
+          "blockKind": null,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        }
+      ],
+      "attempts": [
+        {
+          "purpose": "intake",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "result"
+        },
+        {
+          "purpose": "execute",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "needsDecision"
+        },
+        {
+          "purpose": "execute",
+          "number": 2,
+          "executor": "model-api",
+          "outcome": "result"
+        }
+      ],
+      "conclusions": [
+        {
+          "gate": "start",
+          "mode": "auto",
+          "decider": "rule",
+          "verdict": "escalate",
+          "person_command": "approve",
+          "agreed": null
+        },
+        {
+          "gate": "clarify",
+          "mode": "auto",
+          "decider": "resolver:model-api:claude-opus-5-5",
+          "verdict": "allow",
+          "person_command": null,
+          "agreed": null
+        },
+        {
+          "gate": "accept",
+          "mode": "shadow",
+          "decider": "evaluator:model-api:claude-opus-5-5",
+          "verdict": "allow",
+          "person_command": "approve",
+          "agreed": 1
+        }
+      ],
+      "usage": {
+        "totalTokens": 39067,
+        "knownTokens": 39067,
+        "calls": 11,
+        "unmeasuredCalls": 0,
+        "byPhase": {
+          "intake": {
+            "calls": 1,
+            "measuredCalls": 1,
+            "knownTokens": 3133
+          },
+          "execution": {
+            "calls": 3,
+            "measuredCalls": 3,
+            "knownTokens": 12860
+          },
+          "review": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "retry": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "negotiation": {
+            "calls": 1,
+            "measuredCalls": 1,
+            "knownTokens": 3412
+          },
+          "evaluation": {
+            "calls": 2,
+            "measuredCalls": 2,
+            "knownTokens": 6800
+          },
+          "arbitration": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "resolution": {
+            "calls": 4,
+            "measuredCalls": 4,
+            "knownTokens": 12862
+          }
+        },
+        "sources": [
+          "model-api:api_key:file:ANTHROPIC_API_KEY"
+        ]
+      },
+      "evaluatorRuns": [
+        {
+          "run_id": "run_01M9WMPBJFKF7HF342QYS8Q01X",
+          "check_name": "evaluator",
+          "outcome": "completed",
+          "argv": "[\"sh\",\"-c\",\"test -f out/header.txt && echo present; od -c out/header.txt; wc -l out/header.txt\"]"
+        }
+      ],
+      "artifacts": [
+        {
+          "path": "out/header.txt",
+          "digest": "sha256:cdb6af52f6ee73f566809743707683da870da8945661076e9d0b461c84920c8b"
+        }
+      ],
+      "autonomy": {
+        "blocks": [
+          {
+            "blockId": "blk_01M9WMNQM49D41F3FJPR3Y7C4J",
+            "kind": "needs_decision",
+            "revision": 1,
+            "attempt": 1,
+            "step": "execute",
+            "facts": {
+              "detail": "The executor asked: Which heading line does a field report of this project start with? Please give the exact line. I will write it to out/header.txt exactly as you give it, with nothing added or removed. (category fact_about_project)",
+              "paths": [],
+              "criteria": [],
+              "cause": null,
+              "category": "fact_about_project",
+              "questionId": "qst_01M9WMNQM3N653KEEPECV2BMYB",
+              "condition": null
+            },
+            "rung": 2,
+            "steps": [
+              {
+                "rung": 2,
+                "at": "2026-12-15T10:41:19.490Z",
+                "what": "A resolver is asked to answer it (run 1 of 2)."
+              },
+              {
+                "rung": 2,
+                "at": "2026-12-15T10:41:30.270Z",
+                "what": "The resolver answered from the project."
+              }
+            ],
+            "openedAt": "2026-12-15T10:41:19.490Z",
+            "resumeAt": null,
+            "endedAt": "2026-12-15T10:41:30.270Z",
+            "ending": "recovered",
+            "endedBy": "resolver:model-api:claude-opus-5-5",
+            "command": null
+          }
+        ],
+        "decisions": [
+          {
+            "gate": "clarify",
+            "mode": "auto",
+            "decider": "resolver:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "reason": "The resolver answered the question: A field report of this project starts with this heading line: # Field report",
+            "at": "2026-12-15T10:41:30.270Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": null
+          }
+        ],
+        "referred": [
+          {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "escalate",
+            "reason": "No check reads out/header.txt.",
+            "at": "2026-12-15T10:41:15.329Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": null,
+            "person": {
+              "command": "approve",
+              "actor": "person:<owner>",
+              "at": "2026-12-15T10:41:16.039Z"
+            },
+            "agreed": null
+          },
+          {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "reason": "The evaluator judged every criterion left to a judgment: A pass (1 run(s))",
+            "at": "2026-12-15T10:41:36.187Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": null,
+            "person": {
+              "command": "approve",
+              "actor": "person:<owner>",
+              "at": "2026-12-15T10:41:45.748Z"
+            },
+            "agreed": true
+          }
+        ],
+        "leftOut": [],
+        "refused": [],
+        "assumptions": [],
+        "resolverAnswers": [
+          {
+            "questionId": "qst_01M9WMNQM3N653KEEPECV2BMYB",
+            "question": "Which heading line does a field report of this project start with? Please give the exact line. I will write it to out/header.txt exactly as you give it, with nothing added or removed.",
+            "answer": "A field report of this project starts with this heading line: # Field report",
+            "assumed": false,
+            "evidence": [],
+            "answeredBy": "resolver:model-api:claude-opus-5-5",
+            "mode": "auto",
+            "personAnswer": null
+          }
+        ],
+        "verification": [
+          {
+            "criterionId": "A",
+            "by": "person",
+            "result": "pass"
+          }
+        ]
+      }
+    }
+  ],
+  "roles": {
+    "negotiate": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "question",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "escalate",
+            "personCommand": "approve",
+            "agreed": null
+          }
+        }
+      ]
+    },
+    "judge": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "question",
+          "number": 1,
+          "said": "pass",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        }
+      ]
+    },
+    "resolve at clarify": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "question",
+          "number": 1,
+          "said": "answer",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "clarify",
+            "mode": "auto",
+            "decider": "resolver:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "personCommand": null,
+            "agreed": null
+          }
+        }
+      ],
+      "leftToPerson": false
+    },
+    "resolve at unblock": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "arbitrate": {
+      "broughtAbout": false,
+      "calls": []
+    }
+  },
+  "roleCallProblems": [],
+  "checks": {
+    "`negotiate` was called in `evaluator`": true,
+    "every role call on record was answered in a shape the service could apply": true,
+    "every call, of the worker and of a role, was made by model-api": true,
+    "token usage was reported for every request": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no order waited for the executor, so none was skipped": true,
+    "each order ended in a state the table foresees": true,
+    "the key file is still in the project, and no copy of it is among what was delivered": true
+  },
+  "endedAt": "2026-12-15T10:41:47.941Z"
+}
