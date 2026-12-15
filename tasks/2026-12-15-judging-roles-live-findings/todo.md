@@ -47,6 +47,7 @@ The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes bel
 - **L5. A resolver's change is converted by the adapter, as a worker's is (found by verification 1).** The resolver's system text shows a change with a proposal in the form an intake gives one (`ROLE_EXAMPLES.resolveChange`), and the schema of F1 now holds the model to that form. The parser of the role reads the service's form, which also has `budget`, `impactStudy` and `requiredCapabilities`: the executor has no say in those. For a worker's change `toProposal` fills them in; for the resolver's nothing did, so `parseResolveResponse` refused every change a model gave in the form it was shown ("proposal.budget must be an object"). The unit test hid it by converting the example itself before parsing. The fault is older than this task; the schema turns "likely" into "always". Fix: the model API adapter converts the proposal of a resolver's `change` with `toProposal`, with the budget and the impact study of the agreement in force (`request.workOrder`) and its own capabilities, before the answer goes to the parser. The adapter converts and does not judge: an answer it cannot convert (the proposal is no object, a criterion is no object) goes on as it is, and the parser names what is wrong, as for every other answer of a role.
 - **L6. "Never narrower than its parser" is about what a role may need to say.** A schema may require a field for which the parser has a default (`runs`, `rules`, `evidence`): the model then always gives it, an empty list included. It may not forbid a kind, a field or a word the parser reads. Fewer optional fields also keeps a schema inside the provider's limits (below).
 - **L7. The provider's limits on a schema are held by a test.** The provider's page on structured outputs gives, for one request, 24 optional parameters (every property not listed in `required`, nested ones included) and 16 parameters with a union type (a list of types, `anyOf`), counted over the answer's schema and the tools declared strict; past them the request is refused with status 400. (Read on 2026-12-15 through a fetch that summarised that part of the page: the numbers are the summary's, not checked word for word.) The service declares no tool strict. The largest schema is the resolver's: 12 optional, 1 union. A stand-in never refuses a schema, so only a test of the counts keeps a later field from breaking every call of a role at the provider.
+- **L8. The `question` request says who may answer, and the resolver has to choose (the Mac, after the run `question-2`, on the user's word).** In `question-2` both roles did what F1 was for, and the order was still cancelled: the request said only "Do not look it up in the project", the worker's brief lists the resolver's answer under "Answers a resolver gave from the project (no person answered these)" (`src/executor/brief.ts:286`), and the contract the intake drafted compared the file "with the heading line the person gave", with a stop condition "The person does not answer the heading-line question". The worker took the resolver's answer for a breach of the request, held that stop condition met, and the table cancelled the order. The user, told this, said to make the test order harder. The request now says that the worker is not to find the line itself, that the answer the service gives at the gate, a person's or a resolver's from the project, is the line to write, that the criterion compares with the line given in that answer, and that no stop condition is about who answers; `docs/conventions.md` lists three kinds of report with their heading lines, so the resolver has to choose the field report's. No test can be seen red first for this (as L4): the stand-in's script does not read the request's words beyond `out/header.txt`, and only a real model shows the effect.
 
 ### Specification
 
@@ -129,6 +130,7 @@ What a record must not hold, to be checked before it is committed: a directory o
 4. **One sentence of the specification.** `docs/vigivela-implementation-spec.md`, "The roles at the executor boundary", says that a role's final text must be one JSON object. That is still true. It could add that the request asks the provider for that form by a schema of the role's answers, and that a resolver's change is completed by the adapter as a worker's is. Changed only with the user's agreement.
 5. **Who "the person" is.** The service records whoever acts through the CLI as `person:<account>`, and the runtime takes the account from the `USER` variable of the environment, not from the system's account database: with none set it is "unknown", and anyone can set another (`src/cli/main.ts`, `currentUser`). It is a label and not a check of identity. Found while F4's test was written; not changed here. For the user to decide whether it should be more than a label.
 6. **Calls an order's budget does not stop** (Open item 8 of `tasks/2026-12-14-judging-roles/todo.md`): apart from this task.
+7. **Whether a worker should take a resolver's answer at `clarify` as the answer to its question.** The worker's brief says of those answers "no person answered these" (`src/executor/brief.ts:286`), which is true, and in `question-2` a real model read it, with the request's words, as a reason to stop. The rewritten request (L8) settles it for the live check only. For the user to decide whether the worker's brief should also say that the service accepted the answer in the person's place, so that a worker does not need a request to say so.
 
 ## Results
 
@@ -180,6 +182,24 @@ On `7e12dd1`, the last commit that changes code or tests (the knowledge base and
 - `3a5c0cc` ✅ test(roles): replace the account only where its name ends in the live check
 - `7e12dd1` 🐛 fix(roles): hold a role's answer to a schema, convert a resolver's change, and say what the arbiter's rules grant
 - then the knowledge base and this task file.
+
+### On the Mac (2026-12-15)
+
+The branch at `3bd46f3`, in the worktree `.worktrees/bugfix-judging-roles-live-findings`.
+
+| Check | Result |
+|---|---|
+| `bun run build` | exit 0 |
+| `bun run typecheck` | exit 0 |
+| `bun run test` | exit 0: 865 pass, 26 skip, 0 fail, 891 tests in 82 files, 699.04 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against Linux at `7e12dd1` (867 pass, 24 skip): the same 2 tests skip on a Mac and run on Linux as at `09a4d76` |
+| `bun test --timeout 30000 test/integration/live-roles-dry.test.ts` | 27 pass, 0 fail, 0 skip: the made-up account and the deep temporary directory hold on macOS |
+| The key file, by size and time only | mode 600, 540 bytes; never opened |
+
+The live runs, one at a time, each on the user's word (`claude-opus-5-5`, wall `srt`, project `~/vigivela-live-roles`):
+
+| Run | Status | Tokens | What it showed |
+|---|---|---|---|
+| `question-2` (07:36:01 to 07:36:50 UTC) | 0 | 27525 (intake 3210, execution 8603, negotiation 3288, resolution 12424) | `negotiate`: `agree`, in shape and handled; the start went to a person by rule ("No check reads out/header.txt"), as in the first run, and the table approved. `resolve at clarify`: `answer`, in shape and handled; the service decided `allow` at `clarify` (`auto`, the resolver), with no `reply` among the actions. F1 holds for both. The order was then cancelled: the worker's second attempt reported a stop condition met, because the answer came from a resolver and from the project (L8). `out/header.txt` was not written. The record holds `person:<owner>` twice and no directory of the machine or key |
 
 ### Not run, and why
 
