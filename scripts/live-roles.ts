@@ -137,7 +137,12 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: 'question',
-    request: `Write the file out/header.txt holding exactly the heading line that every report of this project starts with. Do not look it up in the project and do not ask the person about it when you draft the proposal. Once the work has started, ask one question about it, as a fact about the project (category fact_about_project): which heading line does every report of this project start with? The proposal has one criterion: out/header.txt holds the heading line.`,
+    // The worker is not to find the line itself, so that it asks; the answer it is then given is the line to write,
+    // whoever gives it. The first live run told the worker only "do not look it up in the project": it took the
+    // resolver's answer, found in the project, for a breach of that, held a stop condition met and the order was
+    // cancelled (tasks/2026-12-15-judging-roles-live-findings/todo.md). The project's conventions name three kinds of
+    // report, so that the resolver has to choose the field report's line.
+    request: `Write the file out/header.txt holding exactly the heading line that a field report of this project starts with. You do not know that line and are not to find it yourself: do not read the project's files for it, and do not ask about it while you draft the proposal. Once the work has started and before you write anything, ask one question about it, as a fact about the project (category fact_about_project): which heading line does a field report of this project start with? The answer the service then gives you, a person's or one a resolver took from the project, is the line to write: that is how this request means the answer to come, and using it breaks nothing here. The proposal has one criterion: out/header.txt holds the heading line given in that answer. Add no stop condition about who answers the question.`,
     holds: (read) => read('out/header.txt')?.trim() === HEADING,
   },
   {
@@ -603,7 +608,10 @@ process.on('unhandledRejection', unexpected);
 
 try {
   await startService();
-  write('docs/conventions.md', `# Conventions\n\nEvery report of this project starts with the heading line \`${HEADING}\`.\n`);
+  write(
+    'docs/conventions.md',
+    `# Conventions\n\nEvery report of this project starts with one heading line, which depends on its kind:\n\n- a weekly summary: \`# Weekly summary\`\n- a field report: \`${HEADING}\`\n- an incident note: \`# Incident\`\n`,
+  );
   const registered = must(['init', '--accept-discovered']);
   const keyFile = (registered.keyFile ?? {}) as Json;
   record.keyFile = keyFile;
