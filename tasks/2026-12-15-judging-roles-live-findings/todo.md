@@ -196,6 +196,7 @@ The branch at `3bd46f3`, in the worktree `.worktrees/bugfix-judging-roles-live-f
 | `bun run typecheck` | exit 0 |
 | `bun run test` | exit 0: 865 pass, 26 skip, 0 fail, 891 tests in 82 files, 699.04 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against Linux at `7e12dd1` (867 pass, 24 skip): the same 2 tests skip on a Mac and run on Linux as at `09a4d76` |
 | `bun test --timeout 30000 test/integration/live-roles-dry.test.ts` | 27 pass, 0 fail, 0 skip: the made-up account and the deep temporary directory hold on macOS |
+| `bun run typecheck`, the dry test and `bun run test` again on `b2b119d`, after the requests of L8 and L9 | typecheck exit 0; the dry test 27 pass, 0 fail after each change; the whole suite exit 0: 865 pass, 26 skip, 0 fail, 891 tests in 82 files, 699.97 s; conformance as before |
 | The key file, by size and time only | mode 600, 540 bytes; never opened |
 
 The live runs, one at a time, each on the user's word (`claude-opus-5-5`, wall `srt`, project `~/vigivela-live-roles`):
