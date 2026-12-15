@@ -4,7 +4,7 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md]
 created: 2026-12-13
 updated: 2026-12-14
 ---
@@ -204,6 +204,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The user was asked to agree to a door in the service that holds a Claude subscription's token and puts it into the agent's requests. It worked in a trial, and Anthropic publishes a setup like it for organizations that run agents for themselves. Anthropic's terms forbid a developer to "collect, store, or intermediate" such a token. The user had agreed before this was known.
 - **Signal.** The user asked whether the same way works for GPT and Gemini. Comparing the providers led to their pages on terms.
 - **Tripwire.** Before proposing that Vigivela handles a credential, read the provider's page on terms and quote the sentence that allows it in the task file. A published technique shows that it works, not that a product may do it. Subscription logins and API keys have different rules.
+
+## A test that cut a stream into pieces cut nothing
+
+- **Failure mode.** The test of the OpenAI client's reader had the stand-in send its stream a few bytes at a time, so that a cut would fall inside a character. The listener's server joined the small pieces before they went out, and the reader got the stream whole. The test passed with a reader that breaks such characters.
+- **Signal.** A mutation check: the reader was made to decode each piece by itself and no test failed.
+- **Tripwire.** `test/unit/openai-responses.test.ts` hands the reader the pieces itself ("a stream is read the same wherever it is cut"). When a test depends on how something arrives, not only on what arrives, show that the code under test saw it that way, or break the code once to see the test fail.
 
 ## See also
 
