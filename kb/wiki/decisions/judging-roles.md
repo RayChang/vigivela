@@ -5,7 +5,7 @@ category: decisions
 tags: [decisions, authorization, acceptance, containment]
 aliases: ["stage 5", "judging roles", resolver, evaluator, arbiter, canaries, "sampled audit", "holdout checks"]
 status: seedling
-sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md, tasks/2026-12-15-roles-second-live-findings/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-15
 updated: 2026-12-15
 ---
@@ -26,7 +26,7 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 ## The evaluator
 
 - **A `pass` counts only with a run the evaluator caused through the service in that same call** (J9). The run must have ended by itself, not at its time limit. The exit status is evidence and not a condition, because a procedure may expect a command to fail. Anything less is stored as pending and a person judges it. The reason is the blind-judge experiment ([[lessons/blind-judge]]): a judge that only reads accepts work it cannot have checked.
-- **The judge is told nothing the worker said about its work.** The request has no summary and no answer text (contract test).
+- **The judge is told nothing the worker said about its work.** The request has no summary, no answer text and no text of a question (contract test). Since 2026-12-15 it carries the answers on record to the questions the worker asked during the work, each with who gave it, a person or the resolver: they are not the worker's words. The questions are, and stay out; where an order has several answers and the judge cannot tell which is which, it says `cannot_judge` and a person judges. A replay of a stored case carries the answers of the case's order and revision.
 - **The procedure is agreed before work and frozen with the revision.** At negotiation the evaluator writes how it will judge each criterion that needs a judgment, or marks it as one a person must judge. The worker can set that mark and cannot remove it. A criterion changed or added during work has no procedure, so a person judges it (J10).
 
 ## The arbiter
@@ -38,6 +38,7 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 ## The resolver
 
 - **It is asked at two gates:** at `unblock` when the work loop stops at a failed review, and at `clarify` for a question the worker asks during work about a fact of the project or a choice inside the agreement. A question at intake always goes to a person, because no agreement is in force yet (J23).
+- **An answer it gives stands for the person's, and the brief says so.** A brief lists a resolver's answers apart from a person's, under a heading that says no person answered them, and since 2026-12-15 adds that the owner's rules let a resolver answer in the person's place and that the service took the answer under them. It is a statement of fact and no instruction: a request that asks for a person's own answer still weighs as the worker reads it.
 - **Its caps are the owner's:** a number of runs and a share of the order's tokens. A change it proposes passes the `change` gate like any other change.
 - **A used-up budget is extended only where the `change` gate is `auto`** (J18). The extension is a change to the agreement made by a rule. In `shadow` a person has no command that does what the rule would, so nothing is compared.
 
@@ -62,7 +63,8 @@ The task file lists them under "Deviations from the design" and "Not built in th
 ## Open Questions
 
 - **Resolved** (2026-12-15) How the roles behave with a real model: on the Mac on 2026-12-15, with `claude-opus-5-5` and the fixes of the first run, every role was brought about and answered in shape — `negotiate` and `judge` in the first run; `resolve` at `clarify` in `question-3` (the service decided `allow` and the order succeeded); `arbitrate` in `change-2` (`allow`, the order succeeded with no person's action); `resolve` at `unblock` in `stuck-4` (`impossible`, with the right cause, and the block went to a person). Two scenario requests had to say more before a real worker took the path they were for: who may answer the question, and no stop condition for a check that fails — tasks/2026-12-15-judging-roles-live-findings/todo.md (Results, "On the Mac"; L8, L9).
-- **Open** (2026-12-15) What a role's answer is worth to the worker and to the judge — the worker's brief lists a resolver's answers as ones "no person answered", and a real worker once stopped on it; the judge is given no answers to the work's questions, so a criterion that compares with one is always `cannot_judge` — needs: the owner's decision (tasks/2026-12-15-judging-roles-live-findings/todo.md, Open items 7 and 8).
+- **Resolved** (2026-12-15) What a role's answer is worth to the worker and to the judge: a brief says that a resolver's answer stands for the person's under the owner's rules, and the judge's request carries the answers of the work without the questions — [[decisions/judging-roles]] ("The resolver", "The evaluator"); tasks/2026-12-15-roles-second-live-findings/todo.md.
+- **Open** (2026-12-15) What the live check has not shown with a real model: a worker that reaches the resolver without the request telling it to, a judge's `fail`, a judge before a steering candidate, a canary run, and whether a judge now passes a criterion that rests on an answer — needs: the owner's decision on which of these is worth a live run (tasks/2026-12-15-roles-second-live-findings/todo.md, Open items).
 - **Resolved** (2026-12-15) A role's answer inside a Markdown code fence was taken as no answer: the role's request now carries the schema of its answers, and the reader stays strict — [[decisions/judging-roles]] ("A role returns a proposal, the service decides")
 - **Open** (2026-12-15) Whether Claude Code plays the resolver and the arbiter, and how a judge behind the wall could ask the service for a run — needs: the owner's decision on a channel from inside the wall.
 - **Open** (2026-12-15) A different executor or model for the roles than for the work — needs: the task on other model providers.

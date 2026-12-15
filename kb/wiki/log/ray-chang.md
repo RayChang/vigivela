@@ -4,6 +4,22 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural (the checker of the Linux machine, older than the Mac's: tasks/2026-12-14-judging-roles/todo.md, Open item 9)
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] capture | The findings of the second live run of the roles
+- Lessons: a brief that stated a fact and left out what follows from it; the judge was kept from the worker's words, and from the answers with them; a specification that widened the decision it was written for; a commit on a branch after it was handed to another machine.
+- Decisions: a resolver's answer stands for the person's and the brief says so; the judge is given the answers of the work and not the questions.
+- Open questions: resolved what a role's answer is worth to the worker and to the judge; opened what the live check has not shown with a real model.
+- Pages updated: [[lessons/judging-roles]], [[decisions/judging-roles]]
+
 ## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
 - Mode: structural (the Mac's checker, newer than the Linux machine's; the 4 warnings and 2 info are all older than this capture: an alias and three Resolved lines of decisions/autonomous-delivery, two long index one-liners, the count of open questions)
 - Pages scanned: 36
