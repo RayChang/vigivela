@@ -10,6 +10,14 @@ The Mac's session wrote on 2026-12-15 that the user agrees to the five fixes bel
 
 - **Assumption A1:** the relay is true. Falsified by the user saying otherwise here. **Confirmed by the user in this session on 2026-12-15** (in their words: the relay is right, it was their agreement, go on), after the fixes were built and verified.
 - Pushing, merging and any change under `docs/` still wait for the user's word on each: the confirmation is of the five fixes.
+- **After the second live run (2026-12-15, in the Mac's session, the user's own words there: "按照你的建議").** The Mac's session explained the open items in plain words, each with a recommendation, and the user took every recommendation:
+  - Open item 7: the worker's brief says that a resolver's answer stands in for the person's under the owner's rules — to be built (on Linux).
+  - Open item 8: the judge's request carries the answers given during the work — to be built.
+  - Open item 4: the sentence in `docs/vigivela-implementation-spec.md` — to be written.
+  - Open item 5: who "the person" is stays a label for now, since one person uses the service on their own machine; to be taken up when the service is shared.
+  - Open item 6: the calls an order's budget does not stop — a task of its own, later. Meanwhile the user is advised to set a monthly spending limit for the key at the provider (the user's to do; no agent touches the key or the account).
+  - Merge: into `feature/judging-roles` after Linux has read the two requests the Mac changed (L8, L9) and found nothing against them.
+  - The Mac's session pushed this branch with the Mac's commits on the user's word.
 
 ## Checklist
 
