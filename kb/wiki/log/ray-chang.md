@@ -9,6 +9,23 @@
 - Pages scanned: 36
 - Issues found: 0
 
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] capture | The live check of the judging roles
+- Lessons:
+  - a bound on what a live run spends was stated from the design, and some calls are not stopped at an order's budget;
+  - a field that says an answer was handled was reported as the service acting on it;
+  - a stand-in cannot show what takes time or varies: a guessable check, a failure of the moment, an interrupted script.
+- Pages updated: [[lessons/judging-roles]]
+
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
 ## [2026-12-15] capture | Stage 5: the judging roles
 - Decisions: a role returns a proposal and the service decides; a pass counts only with a run the evaluator caused; the arbiter is a second lock and is shown no text an executor wrote; no model reads a hidden path; a clean canary run before `accept` acts as `auto`; a role is not called where its gate is a person's at the moment of the call.
 - Lessons:
