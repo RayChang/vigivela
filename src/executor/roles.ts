@@ -138,6 +138,17 @@ export interface JudgeRequest extends RoleRequestBase {
   // Whether the owner's rules let the evaluator run commands on the candidate.
   mayRun: boolean;
   context: ContextDocument[];
+  // The answers on record to the questions the worker asked during the work,
+  // oldest first. A question is the worker's wording and is not in the request.
+  answers: JudgeAnswer[];
+}
+
+// An answer on record to a question asked during the work. `answeredBy` is there
+// only where the resolver answered, and holds its actor.
+export interface JudgeAnswer {
+  questionId: string;
+  answer: string;
+  answeredBy?: string;
 }
 
 export const VERDICTS = ['pass', 'fail', 'cannot_judge'] as const;

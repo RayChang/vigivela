@@ -197,6 +197,25 @@ export function resolverAnswerers(db: Database, orderId: string, revision: numbe
   return new Map(rows.map((r) => [r.question_id, r.answered_by]));
 }
 
+// The answers on record to the questions the worker asked during the work of a
+// revision (not those of intake), oldest first, each with the resolver's actor
+// where the resolver answered. The text of a question is not read.
+export function listWorkAnswers(db: Database, orderId: string, revision: number): { questionId: string; answer: string; answeredBy?: string }[] {
+  const asked = new Set(
+    db
+      .query<{ question_id: string }, [string, number]>("SELECT question_id FROM questions WHERE order_id = ? AND revision = ? AND return_step = 'execute'")
+      .all(orderId, revision)
+      .map((r) => r.question_id),
+  );
+  const byResolver = resolverAnswerers(db, orderId, revision);
+  return listQuestions(db, orderId, revision)
+    .filter((q) => q.answer !== null && asked.has(q.questionId))
+    .map((q) => {
+      const resolver = byResolver.get(q.questionId);
+      return { questionId: q.questionId, answer: q.answer ?? '', ...(resolver ? { answeredBy: resolver } : {}) };
+    });
+}
+
 // Every question of the order the resolver answered, oldest first: in `auto`
 // when it answered, in `shadow` once the person replied.
 export function listResolverAnswers(db: Database, orderId: string): ResolverAnswer[] {

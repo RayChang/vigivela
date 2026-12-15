@@ -824,3 +824,39 @@ test('an order cancelled while the evaluator\'s command runs stops it: the proce
   assert.equal(kindsOf(d, orderId).includes('accepted'), false);
   assert.doesNotMatch(d.service.log(), /engine error/);
 });
+
+// --- The judge is given the answers on record to the questions asked during the work ----------
+
+test('the judge\'s request holds the answers to the questions asked during the work, in the order asked, and neither the answer given at intake nor the text of any question', async () => {
+  const worker = (question: string, category: string): Record<string, unknown> => ({ respond: 'question', question, expectedDecision: 'An answer.', evidence: ['The request names none.'], category });
+  const [atIntake, first, second] = ['Which voice opens the entry, zq1?', 'Which tone is wanted, zq2?', 'Which file holds the result, zq3?'];
+  const base = scenario('ask then judge');
+  const { executorScript, requests } = await recording([
+    {
+      ...base,
+      intake: [worker(atIntake, 'other'), ...(base.intake as Record<string, unknown>[])],
+      execute: [worker(first, 'other'), worker(second, 'fact_about_project'), artifacts('alpha\n')],
+      resolve: [{ respond: 'answer', answer: 'result.txt', assumed: false, evidence: [] }],
+      judge: [{ respond: 'verdicts', run: [['cat', 'result.txt']], verdicts: verdictsFor(passH()) }],
+    },
+  ]);
+  const wanted = rules();
+  const d = await setup(executorScript, { ...wanted, gates: { ...(wanted.gates as object), clarify: 'auto' }, limits: { negotiationRounds: 1, resolutionRuns: 2 } });
+  const orderId = await submit(d, 'ask then judge');
+  const early = await until(d, orderId, 'the question at intake', pendingKind('answer_question'));
+  await decideOk(d, 'reply', orderId, early.stateVersion, 'Plain.');
+  const asked = await until(d, orderId, 'the question that goes to a person during the work', (s) => s.pendingDecision?.kind === 'answer_question' && s.stateVersion > early.stateVersion);
+  await decideOk(d, 'reply', orderId, asked.stateVersion, 'Polite.');
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  const [request] = judgeRequests(requests);
+  const answers = request?.answers as { questionId: string; answer: string; answeredBy?: string }[];
+  assert.equal(answers.length, 2);
+  assert.deepEqual(answers.map((a) => a.answer), ['Polite.', 'result.txt']);
+  assert.equal('answeredBy' in (answers[0] ?? {}), false);
+  assert.equal((answers[1]?.answeredBy ?? '').startsWith('resolver:'), true);
+  // The agreement a person approved lists the questions asked at intake (`openQuestions`, as before this task), with its answer, so both are there; nowhere else.
+  const outside = JSON.stringify({ ...request, workOrder: null });
+  for (const gone of [atIntake, first, second, 'Plain.']) assert.equal(outside.includes(gone), false, gone);
+  const inAgreement = JSON.stringify(request?.workOrder);
+  for (const gone of [first, second]) assert.equal(inAgreement.includes(gone), false, gone);
+});

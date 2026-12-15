@@ -5,7 +5,7 @@
 // and a recorder of runs.
 import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, WorkOrder } from '../core/contracts.ts';
 import type { ContextDocument } from '../executor/adapter.ts';
-import type { CriterionVerdict, JudgeCriterion, JudgeRequest } from '../executor/roles.ts';
+import type { CriterionVerdict, JudgeAnswer, JudgeCriterion, JudgeRequest } from '../executor/roles.ts';
 import type { CheckRunOutcome } from '../store/checks.ts';
 
 // The limits of the `run` tool.
@@ -53,10 +53,12 @@ export interface JudgeInput {
   evidence: CriterionReview[];
   mayRun: boolean;
   context: ContextDocument[];
+  answers: JudgeAnswer[];
 }
 
 // What the evaluator is told. Nothing the worker said about its work is in it:
-// no summary and no answer text. The agreement is what a person approved.
+// no summary, no answer text and no text of a question. The answers on record to
+// its questions are a person's or a resolver's. The agreement is what a person approved.
 export function judgeRequest(input: JudgeInput): JudgeRequest {
   return {
     purpose: 'judge',
@@ -71,6 +73,7 @@ export function judgeRequest(input: JudgeInput): JudgeRequest {
     evidence: input.evidence,
     mayRun: input.mayRun,
     context: input.context,
+    answers: input.answers.map((a) => ({ questionId: a.questionId, answer: a.answer, ...(a.answeredBy !== undefined ? { answeredBy: a.answeredBy } : {}) })),
   };
 }
 

@@ -98,6 +98,7 @@ import {
   listOpenProcessAttempts,
   listOrderAttempts,
   listQuestions,
+  listWorkAnswers,
   answerQuestion,
   approveRevision,
   supersedeRevision,
@@ -2679,6 +2680,7 @@ export class Engine {
           evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
           mayRun,
           context: documents,
+          answers: listWorkAnswers(this.db, row.orderId, row.revision),
         }),
       tools: (callId, signal) => this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun),
       invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
@@ -3987,6 +3989,7 @@ export class Engine {
         evidence: checks.criteria.filter((x) => !askedIds.has(x.criterionId)).map((x) => workerCriterion(x, c.contract.criteria.find((y) => y.id === x.criterionId))),
         mayRun: run.rules.acceptance.evaluatorMayRun,
         context: this.contextFor(projectId).documents,
+        answers: listWorkAnswers(this.db, c.orderId, c.revision),
       });
       const count = (entry: Omit<UsageEntry, 'phase'>): void => {
         if (ledger.seen.has(entry.callId)) return;

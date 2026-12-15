@@ -7,15 +7,16 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { INTAKE_SCHEMA, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { INTAKE_SCHEMA, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
-import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, parserAnswer, roleBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
+import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, parserAnswer, roleBrief, workBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
 import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type ArbitrateRequest, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRun, type RoleTools, type JudgeTools } from '../../src/executor/roles.ts';
 import type { Criterion, UsageEntry, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { arbiterRequest, type ArbiterInput } from '../../src/engine/arbiter.ts';
+import { judgeRequest as judgeRequestOf } from '../../src/engine/judging.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import { DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, NO_CHANGE } from '../../src/project/policy-file.ts';
 import { credentialReader } from '../../src/executor/credentials.ts';
@@ -323,6 +324,7 @@ const judgeRequest = (mayRun: boolean): JudgeRequest => ({
   ],
   mayRun,
   context: CONTEXT,
+  answers: [],
 });
 const resolveRequest = (question: boolean, remainingTokens: number | null = null): ResolveRequest => ({
   ...BASE,
@@ -1091,4 +1093,70 @@ test('a role call reads a key kept for the machine through the real reader, from
   } finally {
     await model.stop();
   }
+});
+
+const RESOLVER_SENTENCE = "The owner's rules let a resolver answer a question of this kind in the person's place, and the service took each answer below under those rules: it stands for the person's answer to the question.";
+const PERSON_ANSWER = { questionId: 'q1', question: 'Which release?', answer: '1.4' };
+const RESOLVER_ANSWER = { questionId: 'q2', question: 'Which command runs the tests?', answer: 'bun test', answeredBy: 'resolver:vigivela' };
+
+test('a resolver\'s answers are said to stand for the person\'s, in one fixed sentence between the heading and the first question', () => {
+  const parts = shared({ originalRequest: 'Do it.', answers: [PERSON_ANSWER, RESOLVER_ANSWER] });
+  assert.equal(parts[1], '# Answers the person gave\n\nQuestion: Which release?\nAnswer: 1.4\n');
+  assert.equal(parts[2], `# Answers a resolver gave from the project (no person answered these)\n\n${RESOLVER_SENTENCE}\n\nQuestion: Which command runs the tests?\nAnswer: bun test\n`);
+  assert.equal(parts.length, 3);
+  assert.equal(shared({ originalRequest: 'Do it.', answers: [PERSON_ANSWER] }).join('\n').includes(RESOLVER_SENTENCE), false);
+});
+
+test('the sentence is in the model API work request and the resolver\'s brief when a resolver answered, and in neither otherwise', () => {
+  const withResolver = { ...intakeRequest([]), purpose: 'execute' as const, answers: [PERSON_ANSWER, RESOLVER_ANSWER] };
+  const without = { ...withResolver, answers: [PERSON_ANSWER] };
+  assert.ok(workBrief(withResolver).includes(RESOLVER_SENTENCE));
+  assert.ok(intakeBrief(withResolver).includes(RESOLVER_SENTENCE));
+  assert.equal(workBrief(without).includes(RESOLVER_SENTENCE), false);
+  assert.equal(intakeBrief(without).includes(RESOLVER_SENTENCE), false);
+  const resolve = { ...resolveRequest(true), answers: [RESOLVER_ANSWER] };
+  assert.ok(roleBrief(resolve).includes(RESOLVER_SENTENCE));
+  assert.equal(roleBrief({ ...resolve, answers: [PERSON_ANSWER] }).includes(RESOLVER_SENTENCE), false);
+});
+
+const JUDGE_ANSWERS_SECTION = `# Answers on record to questions asked during the work
+
+Each is the answer the service recorded to a question the worker asked during the work, oldest first: a person's, or a resolver's where marked. The questions are the worker's wording and are not shown.
+
+Answer 1 (the person's): 1.4
+
+Answer 2 (a resolver's, from the project; under the owner's rules it stands for the person's): bun test
+`;
+const JUDGE_ANSWERS = [
+  { questionId: 'q1', answer: '1.4' },
+  { questionId: 'q2', answer: 'bun test', answeredBy: 'resolver:vigivela' },
+];
+
+test('the judge\'s brief shows the answers on record between the agreement and the criteria, and holds no such section with none', () => {
+  const none = roleBrief(judgeRequest(true));
+  assert.equal(none.includes('# Answers on record'), false);
+  const brief = roleBrief({ ...judgeRequest(true), answers: JUDGE_ANSWERS });
+  assert.ok(brief.includes(JUDGE_ANSWERS_SECTION));
+  assert.ok(brief.indexOf('# The work order') < brief.indexOf('# Answers on record'));
+  assert.ok(brief.indexOf('# Answers on record') < brief.indexOf('# The criteria you are to judge'));
+  assert.equal(brief.replace(`${JUDGE_ANSWERS_SECTION}\n\n`, ''), none);
+});
+
+test('judgeRequest carries the answers it is given, field by field, with answeredBy only where it is set and no text of a question', () => {
+  // A cast: an entry may hold more than the type says, and none of it is passed on.
+  const given = [{ ...JUDGE_ANSWERS[0], question: 'Which release?' }, { ...JUDGE_ANSWERS[1], question: 'Which command?' }] as unknown as typeof JUDGE_ANSWERS;
+  const request = judgeRequestOf({
+    order: { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: PERSON },
+    call: 1,
+    workOrder: agreement(),
+    criteria: [],
+    artifacts: [],
+    evidence: [],
+    mayRun: false,
+    context: [],
+    answers: given,
+  });
+  assert.deepEqual(request.answers, JUDGE_ANSWERS);
+  assert.deepEqual(Object.keys(request.answers[0] ?? {}).sort(), ['answer', 'questionId']);
+  assert.deepEqual(Object.keys(request.answers[1] ?? {}).sort(), ['answer', 'answeredBy', 'questionId']);
 });
