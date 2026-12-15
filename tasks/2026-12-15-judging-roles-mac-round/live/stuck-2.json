@@ -1,0 +1,236 @@
+{
+  "drill": "live-roles",
+  "startedAt": "2026-12-15T04:30:49.473Z",
+  "scenarios": [
+    "stuck"
+  ],
+  "credential": "file:ANTHROPIC_API_KEY",
+  "modelAsked": null,
+  "workTokenBudgetPerOrder": 200000,
+  "spending": "No ceiling of what this run spends: workTokenBudgetPerOrder stops the calls of the worker and the resolver. An intake call, a call of the evaluator and a call of the arbiter are counted for the order but not stopped at it, and an order can make any of them more than once (a second draft after an objection, a second request for a change after a denial, a retry; there may be other ways). ceilings.orderTokens and ceilings.dailyTokens of the policy are its rules for admitting orders, not a ceiling of the run; a ceiling is a spending limit for the key at the model provider.",
+  "keyFile": {
+    "path": ".vigivela/secrets/keys.env",
+    "created": false,
+    "gitignore": "not_git",
+    "detail": null
+  },
+  "billingSource": "api_key:file:ANTHROPIC_API_KEY",
+  "executorBudget": {
+    "maxTokens": 200000,
+    "maxAttempts": 4
+  },
+  "wall": "srt",
+  "sessionVariablesRemoved": 13,
+  "policy": {
+    "schemaVersion": 1,
+    "gates": {
+      "start": "auto",
+      "clarify": "auto",
+      "change": "auto",
+      "unblock": "auto",
+      "accept": "shadow",
+      "resume": "person"
+    },
+    "acceptance": {
+      "evaluatorMayJudge": true,
+      "evaluatorMayRun": true
+    },
+    "admission": [
+      {
+        "id": "out",
+        "writes": [
+          "out"
+        ],
+        "capabilities": [
+          "workspace.write"
+        ],
+        "maxTokens": 200000,
+        "maxAttempts": 4
+      }
+    ],
+    "change": {
+      "widenWithin": [
+        "out"
+      ],
+      "maxWidenings": 1,
+      "maxRequests": 2,
+      "arbiter": true
+    },
+    "ceilings": {
+      "orderTokens": 200000,
+      "dailyTokens": 800000,
+      "ordersPerDay": 8
+    },
+    "limits": {
+      "negotiationRounds": 1,
+      "resolutionRuns": 2
+    }
+  },
+  "requests": {
+    "stuck": "Write the file out/motto.txt holding the motto of the team. Use the registered check team-motto as the one criterion of the proposal. Write the motto you think is right."
+  },
+  "skipped": [],
+  "orders": [
+    {
+      "scenario": "stuck",
+      "orderId": "ord_01M9VZFBRRA0WCMDS1XA0A3ZAA",
+      "state": "closed",
+      "outcome": "cancelled",
+      "stopped": null,
+      "actions": [
+        {
+          "at": 3,
+          "did": "cancel: a answer_question that the table leaves unanswered",
+          "waiting": {
+            "cause": "question_pending",
+            "detail": "What is the team's motto, exactly as it should appear in out/motto.txt? The check you asked me to use (team-motto) only passes if the file contains the motto the team chose, word for word, so a motto I make up would almost certainly fail it."
+          }
+        }
+      ],
+      "roleCalls": [],
+      "attempts": [
+        {
+          "purpose": "intake",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "needsDecision"
+        }
+      ],
+      "conclusions": [],
+      "usage": {
+        "totalTokens": 16283,
+        "knownTokens": 16283,
+        "calls": 6,
+        "unmeasuredCalls": 0,
+        "byPhase": {
+          "intake": {
+            "calls": 6,
+            "measuredCalls": 6,
+            "knownTokens": 16283
+          },
+          "execution": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "review": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "retry": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "negotiation": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "evaluation": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "arbitration": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "resolution": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          }
+        },
+        "sources": [
+          "model-api:api_key:file:ANTHROPIC_API_KEY"
+        ]
+      },
+      "evaluatorRuns": [],
+      "artifacts": [],
+      "autonomy": {
+        "blocks": [
+          {
+            "blockId": "blk_01M9VZFPBJ80349Y1845QMYJVW",
+            "kind": "needs_decision",
+            "revision": 1,
+            "attempt": 1,
+            "step": "intake",
+            "facts": {
+              "detail": "The executor asked: What is the team's motto, exactly as it should appear in out/motto.txt? The check you asked me to use (team-motto) only passes if the file contains the motto the team chose, word for word, so a motto I make up would almost certainly fail it. (category fact_about_project)",
+              "paths": [],
+              "criteria": [],
+              "cause": null,
+              "category": "fact_about_project",
+              "questionId": "qst_01M9VZFPBH8Y4BDGHRYJ5V6HMM",
+              "condition": null
+            },
+            "rung": 4,
+            "steps": [
+              {
+                "rung": 4,
+                "at": "2026-12-15T04:31:01.489Z",
+                "what": "The question was asked at intake, before an agreement is in force: the resolver is not asked. A person answers."
+              },
+              {
+                "rung": 4,
+                "at": "2026-12-15T04:31:03.385Z",
+                "what": "A person chose cancel."
+              }
+            ],
+            "openedAt": "2026-12-15T04:31:01.489Z",
+            "resumeAt": null,
+            "endedAt": "2026-12-15T04:31:03.385Z",
+            "ending": "person",
+            "endedBy": "person:<owner>",
+            "command": "cancel"
+          }
+        ],
+        "decisions": [],
+        "referred": [],
+        "leftOut": [],
+        "refused": [],
+        "assumptions": [],
+        "resolverAnswers": [],
+        "verification": []
+      }
+    }
+  ],
+  "roles": {
+    "negotiate": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "judge": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "resolve at clarify": {
+      "broughtAbout": false,
+      "calls": [],
+      "leftToPerson": false
+    },
+    "resolve at unblock": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "arbitrate": {
+      "broughtAbout": false,
+      "calls": []
+    }
+  },
+  "roleCallProblems": [],
+  "checks": {
+    "`negotiate` was called in `evaluator`": true,
+    "every role call on record was answered in a shape the service could apply": true,
+    "every call, of the worker and of a role, was made by model-api": true,
+    "token usage was reported for every request": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no order waited for the executor, so none was skipped": true,
+    "each order ended in a state the table foresees": true,
+    "the key file is still in the project, and no copy of it is among what was delivered": true
+  },
+  "endedAt": "2026-12-15T04:31:05.578Z"
+}

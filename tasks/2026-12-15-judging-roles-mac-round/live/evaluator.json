@@ -1,0 +1,369 @@
+{
+  "drill": "live-roles",
+  "startedAt": "2026-12-15T04:26:13.115Z",
+  "scenarios": [
+    "evaluator"
+  ],
+  "credential": "file:ANTHROPIC_API_KEY",
+  "modelAsked": null,
+  "workTokenBudgetPerOrder": 200000,
+  "spending": "No ceiling of what this run spends: workTokenBudgetPerOrder stops the calls of the worker and the resolver. An intake call, a call of the evaluator and a call of the arbiter are counted for the order but not stopped at it, and an order can make any of them more than once (a second draft after an objection, a second request for a change after a denial, a retry; there may be other ways). ceilings.orderTokens and ceilings.dailyTokens of the policy are its rules for admitting orders, not a ceiling of the run; a ceiling is a spending limit for the key at the model provider.",
+  "keyFile": {
+    "path": ".vigivela/secrets/keys.env",
+    "created": false,
+    "gitignore": "not_git",
+    "detail": null
+  },
+  "billingSource": "api_key:file:ANTHROPIC_API_KEY",
+  "executorBudget": {
+    "maxTokens": 200000,
+    "maxAttempts": 4
+  },
+  "wall": "srt",
+  "sessionVariablesRemoved": 13,
+  "policy": {
+    "schemaVersion": 1,
+    "gates": {
+      "start": "auto",
+      "clarify": "auto",
+      "change": "auto",
+      "unblock": "auto",
+      "accept": "shadow",
+      "resume": "person"
+    },
+    "acceptance": {
+      "evaluatorMayJudge": true,
+      "evaluatorMayRun": true
+    },
+    "admission": [
+      {
+        "id": "out",
+        "writes": [
+          "out"
+        ],
+        "capabilities": [
+          "workspace.write"
+        ],
+        "maxTokens": 200000,
+        "maxAttempts": 4
+      }
+    ],
+    "change": {
+      "widenWithin": [
+        "out"
+      ],
+      "maxWidenings": 1,
+      "maxRequests": 2,
+      "arbiter": true
+    },
+    "ceilings": {
+      "orderTokens": 200000,
+      "dailyTokens": 800000,
+      "ordersPerDay": 8
+    },
+    "limits": {
+      "negotiationRounds": 1,
+      "resolutionRuns": 2
+    }
+  },
+  "requests": {
+    "evaluator": "Write the file out/greeting.txt: one line that welcomes a new teammate and holds the word \"welcome\". Give the proposal two criteria: one that a tool checks (the file holds the word \"welcome\") and one that a reader judges (the greeting is polite). Use no registered check."
+  },
+  "skipped": [],
+  "orders": [
+    {
+      "scenario": "evaluator",
+      "orderId": "ord_01M9VZ6Y0YMBRJE5YQMHH46JVX",
+      "state": "closed",
+      "outcome": "succeeded",
+      "stopped": null,
+      "actions": [
+        {
+          "at": 7,
+          "did": "approve: the file holds what the request asked for (B left to a person)",
+          "waiting": {
+            "cause": "judgment_pending",
+            "detail": "Tool checks pass; a person must judge B: Open out/greeting.txt. Confirm that it holds exactly one line of text. Confirm that the line welcomes a new teammate in a courteous, friendly tone, with no rude, sarcastic, dismissive or offensive wording. Pass only if both are true."
+          }
+        }
+      ],
+      "roleCalls": [
+        {
+          "scenario": "evaluator",
+          "purpose": "negotiate",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "agree",
+          "handled": true,
+          "said": "agree",
+          "blockKind": null,
+          "conclusion": {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": null,
+            "agreed": null
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "purpose": "judge",
+          "number": 1,
+          "executor": "model-api",
+          "model": "claude-opus-5-5",
+          "outcome": "verdicts",
+          "handled": true,
+          "said": "pass",
+          "blockKind": null,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        }
+      ],
+      "attempts": [
+        {
+          "purpose": "intake",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "result"
+        },
+        {
+          "purpose": "execute",
+          "number": 1,
+          "executor": "model-api",
+          "outcome": "result"
+        }
+      ],
+      "conclusions": [
+        {
+          "gate": "start",
+          "mode": "auto",
+          "decider": "rule",
+          "verdict": "allow",
+          "person_command": null,
+          "agreed": null
+        },
+        {
+          "gate": "accept",
+          "mode": "shadow",
+          "decider": "evaluator:model-api:claude-opus-5-5",
+          "verdict": "allow",
+          "person_command": "approve",
+          "agreed": 1
+        }
+      ],
+      "usage": {
+        "totalTokens": 34105,
+        "knownTokens": 34105,
+        "calls": 10,
+        "unmeasuredCalls": 0,
+        "byPhase": {
+          "intake": {
+            "calls": 2,
+            "measuredCalls": 2,
+            "knownTokens": 5737
+          },
+          "execution": {
+            "calls": 3,
+            "measuredCalls": 3,
+            "knownTokens": 12330
+          },
+          "review": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "retry": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "negotiation": {
+            "calls": 1,
+            "measuredCalls": 1,
+            "knownTokens": 2704
+          },
+          "evaluation": {
+            "calls": 4,
+            "measuredCalls": 4,
+            "knownTokens": 13334
+          },
+          "arbitration": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          },
+          "resolution": {
+            "calls": 0,
+            "measuredCalls": 0,
+            "knownTokens": 0
+          }
+        },
+        "sources": [
+          "model-api:api_key:file:ANTHROPIC_API_KEY"
+        ]
+      },
+      "evaluatorRuns": [
+        {
+          "run_id": "run_01M9VZ7VNVWYCVXG679XWCK0AW",
+          "check_name": "evaluator",
+          "outcome": "completed",
+          "argv": "[\"awk\",\"END{print NR}\",\"out/greeting.txt\"]"
+        },
+        {
+          "run_id": "run_01M9VZ7VTADN9WS5YAKY07R751",
+          "check_name": "evaluator",
+          "outcome": "completed",
+          "argv": "[\"grep\",\"-c\",\".\",\"out/greeting.txt\"]"
+        },
+        {
+          "run_id": "run_01M9VZ7VXFY1SH6JNR4Z7FM6X7",
+          "check_name": "evaluator",
+          "outcome": "completed",
+          "argv": "[\"cat\",\"-A\",\"out/greeting.txt\"]"
+        },
+        {
+          "run_id": "run_01M9VZ7XY2STQFAWRNX59JE7XF",
+          "check_name": "evaluator",
+          "outcome": "completed",
+          "argv": "[\"cat\",\"-vet\",\"out/greeting.txt\"]"
+        },
+        {
+          "run_id": "run_01M9VZ80VHE6T3ZC8VEQRZFFAY",
+          "check_name": "evaluator",
+          "outcome": "completed",
+          "argv": "[\"shasum\",\"-a\",\"256\",\"out/greeting.txt\"]"
+        }
+      ],
+      "artifacts": [
+        {
+          "path": "out/greeting.txt",
+          "digest": "sha256:4a553b6434121b23d9352670e8934ab5ab1af147a061631ccc728b99e87def4a"
+        }
+      ],
+      "autonomy": {
+        "blocks": [],
+        "decisions": [
+          {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "allow",
+            "reason": "Admission rule out covers the order (1 deliverable(s), 200000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 1).",
+            "at": "2026-12-15T04:26:33.785Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": "out"
+          }
+        ],
+        "referred": [
+          {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "reason": "The evaluator judged every criterion left to a judgment: B pass (4 run(s))",
+            "at": "2026-12-15T04:26:42.481Z",
+            "policyDigest": "sha256:856caa8b1a0b476a4de609d1c5c71633d50a56fc345997c88631db5ea3739347",
+            "ruleId": null,
+            "person": {
+              "command": "approve",
+              "actor": "person:<owner>",
+              "at": "2026-12-15T04:26:54.626Z"
+            },
+            "agreed": true
+          }
+        ],
+        "leftOut": [],
+        "refused": [],
+        "assumptions": [],
+        "resolverAnswers": [],
+        "verification": [
+          {
+            "criterionId": "A",
+            "by": "tool",
+            "result": "pass"
+          },
+          {
+            "criterionId": "B",
+            "by": "person",
+            "result": "pass"
+          }
+        ]
+      }
+    }
+  ],
+  "roles": {
+    "negotiate": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "auto",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": null,
+            "agreed": null
+          }
+        }
+      ]
+    },
+    "judge": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "pass",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:model-api:claude-opus-5-5",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        }
+      ]
+    },
+    "resolve at clarify": {
+      "broughtAbout": false,
+      "calls": [],
+      "leftToPerson": false
+    },
+    "resolve at unblock": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "arbitrate": {
+      "broughtAbout": false,
+      "calls": []
+    }
+  },
+  "roleCallProblems": [],
+  "checks": {
+    "`negotiate` was called in `evaluator`": true,
+    "every role call on record was answered in a shape the service could apply": true,
+    "every call, of the worker and of a role, was made by model-api": true,
+    "token usage was reported for every request": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no order waited for the executor, so none was skipped": true,
+    "each order ended in a state the table foresees": true,
+    "the key file is still in the project, and no copy of it is among what was delivered": true
+  },
+  "endedAt": "2026-12-15T04:26:56.808Z"
+}
