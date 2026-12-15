@@ -181,10 +181,27 @@ On `5293665`, the last commit that changes code or tests (the knowledge base and
 - `7f2a6a1` 📝 docs(tasks): record the results of the second live run's findings
 - then the specification's paragraph and this task file's record of the user's word, after which the branch is pushed.
 
+### On the Mac (2026-12-15)
+
+The branch at `4f07140`, in the worktree `.worktrees/bugfix-roles-second-live-findings`.
+
+| Check | Result |
+|---|---|
+| `git ls-remote origin` | `bugfix/roles-second-live-findings` at `4f07140`; `feature/judging-roles` at `469fc87` |
+| `bun run build` | exit 0 |
+| `bun run typecheck` | exit 0 |
+| `bun run test` | exit 0: 872 pass, 26 skip, 0 fail, 898 tests in 82 files, 702.36 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against Linux at `5293665` (874 pass, 24 skip): the same 2 tests skip on a Mac and run on Linux as before |
+| `git diff 469fc87 HEAD -- scripts/` | empty: the live script is the one the Mac ran before |
+
+The live run, on the user's word (`claude-opus-5-5`, wall `srt`, project `~/vigivela-live-roles`):
+
+| Run | Status | Tokens | What it showed |
+|---|---|---|---|
+| `question-4` (10:40:59 to 10:41:47 UTC) | 0 | 39067 (intake 3133, execution 12860, negotiation 3412, evaluation 6800, resolution 12862) | **G2 shown.** The intake again wrote a criterion that compares the file with the answer: "A: Find the answer recorded for the fact_about_project question asked during the work (which heading line a field report of this project starts with). Open out/header.txt and confirm that it holds exactly that line …". The judge ran one command (`test -f out/header.txt && echo present; od -c out/header.txt; wc -l out/header.txt`) and answered `pass`, in shape and handled; the service concluded `allow` at `accept` in `shadow`, beside the person's `approve`, and the two agree. In `question-3` the same kind of criterion could only be `cannot_judge`. The order succeeded with `out/header.txt` holding `# Field report`. `negotiate` (`agree`; the start went to a person by rule, as before) and `resolve at clarify` (`answer`; `allow` at `clarify`, the resolver) in shape and handled, as in `question-3`. No role call out of shape. The record holds `person:<owner>` twice and no directory of the machine or key |
+
 ### Not run, and why
 
-- No model was called on this machine and no key was touched.
-- Nothing was run on macOS: the branch was not on GitHub while the work was done.
+- No model was called on the Linux machine and no key was touched there. On the Mac, after the branch was pushed, the checks and the run `question-4` were made ("On the Mac").
 - The whole suite was not run again after the last two commits: they change one paragraph of `docs/` and this file, and no test reads either.
 
 ### Left behind
