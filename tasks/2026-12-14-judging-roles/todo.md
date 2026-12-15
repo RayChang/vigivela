@@ -758,7 +758,7 @@ For the user. None blocks this stage.
 
 ## Results
 
-Starting commit: `fecd09d` (`develop` on 2026-12-15, the base after the rebase; the branch was begun on `43eacb5`, 64 commits earlier). Branch `feature/judging-roles`, worktree `.worktrees/feature-judging-roles`. Nothing is pushed: merging is the user's word.
+Starting commit: `fecd09d` (`develop` on 2026-12-15, the base after the rebase; the branch was begun on `43eacb5`, 64 commits earlier). Branch `feature/judging-roles`, worktree `.worktrees/feature-judging-roles`. The branch was pushed to `origin` on 2026-12-15 on the user's word, so that the Mac round (`mac-round.md` in this folder) can start from it. It is not merged: merging is the user's word.
 
 Commands and what they showed, on the final tree, run by the main session on 2026-12-15:
 
@@ -777,7 +777,7 @@ What was built is in the checklist and the slice notes; what a reader of the pro
 
 ### Checks that did not run
 
-- **macOS.** 22 tests are skipped on Linux (`skipIf(!MAC)`: the Mac wall and file names that differ only by case). The drills of this stage that depend on a wall have not run on a Mac. To run there: `bun run build && bun test --timeout 30000 test/integration/drill-holdout.test.ts test/integration/drill-holdout-links.test.ts test/integration/drill-judge.test.ts test/integration/drill-canaries.test.ts` (Open item 0a).
+- **macOS** (the brief for the round is `mac-round.md` in this folder). 22 tests are skipped on Linux (`skipIf(!MAC)`: the Mac wall and file names that differ only by case). The drills of this stage that depend on a wall have not run on a Mac. To run there: `bun run build && bun test --timeout 30000 test/integration/drill-holdout.test.ts test/integration/drill-holdout-links.test.ts test/integration/drill-judge.test.ts test/integration/drill-canaries.test.ts` (Open item 0a).
 - **The roles with a real model.** Every test uses the scripted executor or the stand-in model server. A live check spends the owner's key or subscription and is run only on the user's word (Open item 1).
 - **Claude Code as a role** (slice 9b) is not built (Open item 0).
 
