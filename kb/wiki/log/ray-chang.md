@@ -4,6 +4,27 @@
 
 ---
 
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural (the checker of the Linux machine, which is older than the Mac's: tasks/2026-12-14-judging-roles/todo.md, Open item 9)
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-15] capture | The fixes after the first live run of the roles
+- Lessons: a role's request asked for the form of its answer in words only; an example and its parser disagreed, with a test converting between them by hand; a line of a brief that said "no" was read as a ban; a scenario needed the worker to guess; a mask made from the list of what its author thought of; a limit copied from one system; a provider's limit that no stand-in enforces.
+- Decisions: a role's request carries the schema of its answers; a resolver's change is converted by the adapter; the arbiter's brief says what is granted in one line.
+- Open questions: resolved the one on a fenced answer; updated the live check of the roles.
+- Pages updated: [[lessons/judging-roles]], [[decisions/judging-roles]]
+
 ## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
 - Mode: structural
 - Pages scanned: 36
