@@ -1,0 +1,173 @@
+// The schemas of the judging roles' answers (F1 of tasks/2026-12-15-judging-roles-live-findings): the validator the tests hold them to, the examples and the edges of each parser against them, and the keywords they use.
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { INTAKE_SCHEMA, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { parserAnswer } from '../../src/executor/model-api.ts';
+import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type RoleRequest } from '../../src/executor/roles.ts';
+import { keywordsOf, limitsOf, violations } from '../helpers/schema.ts';
+
+test('the validator: for each keyword a value that holds and one that does not, and an unknown keyword throws', () => {
+  assert.deepEqual(violations({ type: 'string' }, 'a'), []);
+  assert.equal(violations({ type: 'string' }, 1).length, 1);
+  assert.deepEqual(violations({ type: ['string', 'null'] }, null), []);
+  assert.equal(violations({ type: ['string', 'null'] }, true).length, 1);
+  assert.deepEqual(violations({ type: 'boolean' }, false), []);
+  assert.equal(violations({ type: 'boolean' }, 'no').length, 1);
+  assert.deepEqual(violations({ type: 'array' }, []), []);
+  assert.equal(violations({ type: 'array' }, {}).length, 1);
+  assert.deepEqual(violations({ type: 'object' }, {}), []);
+  assert.equal(violations({ type: 'object' }, []).length, 1);
+  assert.deepEqual(violations({ enum: ['a', 'b'] }, 'b'), []);
+  assert.equal(violations({ enum: ['a', 'b'] }, 'c').length, 1);
+  const object = { type: 'object', properties: { a: { type: 'string' } }, required: ['a'], additionalProperties: false };
+  assert.deepEqual(violations(object, { a: 'x' }), []);
+  assert.deepEqual(violations(object, {}), ['$: "a" is required']);
+  assert.deepEqual(violations(object, { a: 1 }), ['$.a: expected string, got other']);
+  assert.deepEqual(violations(object, { a: 'x', b: 'y' }), ['$: "b" is not a property of the schema']);
+  assert.deepEqual(violations({ type: 'object', properties: { a: { type: 'string' } } }, { a: 'x', b: 1 }), [], 'an extra property is free where additionalProperties is not false');
+  const items = { type: 'array', items: { type: 'string' } };
+  assert.deepEqual(violations(items, ['a', 'b']), []);
+  assert.deepEqual(violations(items, ['a', 2]), ['$[1]: expected string, got other']);
+  for (const schema of [{ anyOf: [] }, { $ref: '#/x' }, { minLength: 1 }, { type: 'string', maxLength: 3 }, { type: 'number' }]) {
+    assert.throws(() => violations(schema, 'x'), /not supported/, JSON.stringify(schema));
+  }
+  assert.throws(() => violations({ type: 'object', properties: { a: { pattern: 'x' } } }, { a: 'x' }), /not supported/, 'a nested keyword too');
+});
+
+test('every example of a role holds against the schema of that role', () => {
+  const role = {
+    negotiateAgree: 'negotiate',
+    negotiateObject: 'negotiate',
+    judge: 'judge',
+    arbitrate: 'arbitrate',
+    resolveApproach: 'resolve',
+    resolveChange: 'resolve',
+    resolveImpossible: 'resolve',
+    resolveAnswer: 'resolve',
+  } as const;
+  assert.deepEqual(Object.keys(role).sort(), Object.keys(ROLE_EXAMPLES).sort());
+  for (const [name, purpose] of Object.entries(role)) assert.deepEqual(violations(ROLE_SCHEMAS[purpose], ROLE_EXAMPLES[name as keyof typeof ROLE_EXAMPLES]), [], name);
+});
+
+test('an answer with an unknown kind, an unnamed property or a value of the wrong type has a violation, for each role', () => {
+  const base = { negotiate: ROLE_EXAMPLES.negotiateAgree, judge: ROLE_EXAMPLES.judge, arbitrate: ROLE_EXAMPLES.arbitrate, resolve: ROLE_EXAMPLES.resolveApproach } as const;
+  const wrongType = { negotiate: { procedures: 'none' }, judge: { verdicts: {} }, arbitrate: { rules: 'change.widenWithin' }, resolve: { evidence: 'src/parse.ts' } } as const;
+  for (const purpose of ['negotiate', 'judge', 'arbitrate', 'resolve'] as const) {
+    const schema = ROLE_SCHEMAS[purpose];
+    assert.deepEqual(violations(schema, base[purpose]), [], purpose);
+    assert.equal(violations(schema, { ...base[purpose], kind: 'unknown' }).length, 1, `${purpose}: kind`);
+    assert.equal(violations(schema, { ...base[purpose], extra: 'x' }).length, 1, `${purpose}: property`);
+    assert.equal(violations(schema, { ...base[purpose], ...wrongType[purpose] }).length, 1, `${purpose}: type`);
+  }
+});
+
+// The proposal of a worker's schema with a criterion of every check, and a null scope.
+const EVERY_CHECK = {
+  goal: 'Write the entry.',
+  scope: null,
+  constraints: [],
+  deliverables: [],
+  criteria: [
+    { id: 'A', expected: 'exists', check: 'file_exists', path: 'docs/a.md' },
+    { id: 'B', expected: 'has text', check: 'text_contains', path: 'docs/a.md', text: 'x' },
+    { id: 'C', expected: 'no text', check: 'text_absent', path: 'docs/a.md', text: 'y' },
+    { id: 'D', expected: 'lints', check: 'command', name: 'lint' },
+    { id: 'E', expected: 'reads well', check: 'human', instructions: 'Read it.' },
+    { id: 'F', expected: 'looks right', check: 'human', instructions: 'Look at it.', needsPerson: true },
+  ],
+  stopConditions: [],
+} as const;
+
+// Only what the conversion reads of a request: its purpose and, for a resolver, the agreement in force.
+const requestOf = (purpose: RoleRequest['purpose']): RoleRequest => ({ purpose, workOrder: { budget: { maxTokens: null, maxAttempts: 2 }, impactStudy: null } }) as unknown as RoleRequest;
+
+// One and the same value: it has no violation against the schema of its role, and it is what goes through the conversion into the parser.
+function taken(purpose: RoleRequest['purpose'], answer: unknown): Record<string, unknown> {
+  assert.deepEqual(violations(ROLE_SCHEMAS[purpose], answer), [], JSON.stringify(answer).slice(0, 120));
+  return parserAnswer(requestOf(purpose), answer as Record<string, unknown>);
+}
+
+test('the answers each parser takes at its edges hold against its schema, so that no schema is narrower than its parser', () => {
+  const human = new Set(['H1']);
+  // negotiate
+  for (const answer of [
+    { kind: 'agree' },
+    { kind: 'agree', procedures: [], needsPerson: [] },
+    { kind: 'agree', procedures: [{ criterionId: 'H1', procedure: 'Read it.' }] },
+    { kind: 'object', objections: [{ field: 'criteria', mustSay: 'Name the file.' }] },
+  ]) {
+    assert.notEqual(parseNegotiateResponse(taken('negotiate', answer), human).kind, 'error', JSON.stringify(answer));
+  }
+  // judge
+  for (const answer of [
+    { kind: 'verdicts', verdicts: [] },
+    { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'cannot_judge', runs: [], note: 'No way to tell.' }] },
+    { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'fail', runs: ['run_1', 'run_2'], note: 'It does not.' }] },
+  ]) {
+    assert.equal(parseJudgeResponse(taken('judge', answer), new Set(['H1'])).kind, 'verdicts', JSON.stringify(answer));
+  }
+  // arbitrate
+  for (const verdict of ['allow', 'deny', 'escalate']) {
+    assert.equal(parseArbitrateResponse(taken('arbitrate', { kind: 'decision', verdict, rules: [], reason: 'Because.' })).kind, 'decision', verdict);
+  }
+  // resolve: a change is given as the model is shown it, and the adapter converts it for the parser.
+  for (const [answer, question] of [
+    [{ kind: 'approach', approach: 'Fix it.' }, false],
+    [{ kind: 'approach', approach: 'Fix it.', evidence: [] }, false],
+    [{ kind: 'change', proposal: EVERY_CHECK, reason: 'The agreement must change.' }, false],
+    [{ kind: 'impossible', reason: 'No.', options: [] }, false],
+    [{ kind: 'impossible', reason: 'No.' }, true],
+    [{ kind: 'answer', answer: 'bun test', assumed: true }, true],
+    [{ kind: 'answer', answer: 'bun test', assumed: false, evidence: [] }, true],
+  ] as const) {
+    const parsed = parseResolveResponse(taken('resolve', answer), question);
+    assert.equal(parsed.kind, answer.kind, JSON.stringify(answer));
+  }
+});
+
+test('every example of every kind of every role is taken by the role\'s parser after the conversion, as the value that holds against the schema', () => {
+  const human = new Set(['H1', 'H2']);
+  assert.notEqual(parseNegotiateResponse(taken('negotiate', ROLE_EXAMPLES.negotiateAgree), human).kind, 'error');
+  assert.notEqual(parseNegotiateResponse(taken('negotiate', ROLE_EXAMPLES.negotiateObject), human).kind, 'error');
+  assert.equal(parseJudgeResponse(taken('judge', ROLE_EXAMPLES.judge), new Set(['H1']), true).kind, 'verdicts');
+  assert.equal(parseArbitrateResponse(taken('arbitrate', ROLE_EXAMPLES.arbitrate)).kind, 'decision');
+  assert.equal(parseResolveResponse(taken('resolve', ROLE_EXAMPLES.resolveApproach), false).kind, 'approach');
+  assert.equal(parseResolveResponse(taken('resolve', ROLE_EXAMPLES.resolveChange), false).kind, 'change');
+  assert.equal(parseResolveResponse(taken('resolve', ROLE_EXAMPLES.resolveImpossible), false).kind, 'impossible');
+  assert.equal(parseResolveResponse(taken('resolve', ROLE_EXAMPLES.resolveAnswer), true).kind, 'answer');
+});
+
+test('the counting of the provider\'s limits, on a schema with counts known by hand', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      a: { type: 'string' },
+      b: { type: ['string', 'null'] },
+      c: { type: 'object', properties: { d: { type: 'string' }, e: { type: 'object', properties: { f: { type: 'boolean' } } } }, required: ['d'] },
+      g: { type: 'array', items: { type: 'object', properties: { h: { type: 'string' }, i: { type: ['string', 'null'] } }, required: ['h'] } },
+    },
+    required: ['a'],
+  };
+  // Optional: b, c, e, f, g, i. Union: b, i.
+  assert.deepEqual(limitsOf(schema), { optional: 6, union: 2 });
+  assert.deepEqual(limitsOf({ type: 'object', properties: { a: { type: 'string' } }, required: ['a'] }), { optional: 0, union: 0 });
+  assert.deepEqual(limitsOf({ type: 'object', properties: { a: { type: 'string' } } }), { optional: 1, union: 0 });
+  assert.deepEqual(limitsOf({ type: 'string' }), { optional: 0, union: 0 });
+});
+
+test('every answer schema stays inside the provider\'s limits of 24 optional properties and 16 properties with a union type', () => {
+  const schemas = { intake: INTAKE_SCHEMA, work: WORK_SCHEMA, ...ROLE_SCHEMAS };
+  for (const [name, schema] of Object.entries(schemas)) {
+    const { optional, union } = limitsOf(schema);
+    assert.ok(optional <= 24, `${name}: ${optional} optional properties`);
+    assert.ok(union <= 16, `${name}: ${union} properties with a union type`);
+  }
+});
+
+test('the schemas of the roles use only the keywords that the intake and work schemas use, which the provider has taken in live runs', () => {
+  const known = new Set([...keywordsOf(INTAKE_SCHEMA), ...keywordsOf(WORK_SCHEMA)]);
+  const used = new Set<string>();
+  for (const schema of Object.values(ROLE_SCHEMAS)) keywordsOf(schema, used);
+  assert.ok(used.size > 0);
+  for (const keyword of used) assert.ok(known.has(keyword), keyword);
+});

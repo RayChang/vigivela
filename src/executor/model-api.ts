@@ -32,12 +32,14 @@ import {
   objectionsSection,
   orderSection,
   PROPOSAL_RULES,
+  ROLE_SCHEMAS,
   resolveBrief,
   returnedSection,
   roleSystem,
   section,
   shared,
   text,
+  toProposal,
   toResponse,
   WORK_SCHEMA,
   bullets,
@@ -84,6 +86,26 @@ export const MODEL_API_ROLE_TOOLS = {
 
 // The most requests one call of a role may make. The arbiter makes one.
 export const MAX_ROLE_REQUESTS = 12;
+
+// A role's answer as the model gave it, turned into what the role's parser reads.
+// A resolver's change carries a proposal in the form the model is shown; the limits
+// are the owner's, as for a worker's change: those of the agreement in force, and
+// the capabilities of this adapter. It converts and does not judge: an answer it
+// cannot convert (no proposal object, a criterion that is no object, an unknown
+// check) goes on as it is, and the parser names what is wrong. Every other answer
+// is returned unchanged.
+export function parserAnswer(request: RoleRequest, answer: Record<string, unknown>): Record<string, unknown> {
+  if (request.purpose !== 'resolve' || answer.kind !== 'change' || !isRecord(answer.proposal)) return answer;
+  // An agreement in force has a budget; a draft without one has none to fill in, and the parser says so.
+  const budget = request.workOrder.budget;
+  if (budget === null) return answer;
+  try {
+    return { ...answer, proposal: toProposal(answer.proposal, { budget, impactStudy: request.workOrder.impactStudy }, CAPABILITIES) };
+  } catch (error) {
+    if (!(error instanceof AnswerError)) throw error;
+    return answer;
+  }
+}
 
 const CAPABILITIES = ['workspace.write'] as const;
 const PROVIDER_URL = 'https://api.anthropic.com';
@@ -259,7 +281,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return this.play(request, tools, signal, MAX_ROLE_REQUESTS, request.remainingTokens) as Promise<ResolveResponse>;
   }
 
-  // The answer of a role is returned as the model gave it, with the usage of
+  // The answer of a role is returned as the model gave it (see parserAnswer), with the usage of
   // the call, and not validated: the engine's parser of the role does that.
   // The `as` of the four methods above says which role was asked; what the
   // answer is, the parser decides.
@@ -280,7 +302,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
           // Failures are the service's to name: a model that writes one would put an order to wait on a login or a quota it never met.
           if (answer.kind === 'unavailable' || answer.kind === 'error') return failure(`The model's answer names a kind only the service gives: ${short(String(answer.kind))}.`, usage);
           // Unvalidated by design: the shape is the parser's to check. The usage is the service's, whatever the model wrote.
-          return { ...answer, usage } as unknown as RoleResponse;
+          return { ...parserAnswer(request, answer), usage } as unknown as RoleResponse;
         },
       };
       return this.converse(c, plan);
@@ -608,7 +630,7 @@ export function roleRequestFor(model: string, request: RoleRequest, own: boolean
     model,
     max_tokens: MAX_OUTPUT_TOKENS,
     thinking: { type: 'adaptive' },
-    output_config: { effort: 'high' },
+    output_config: { effort: 'high', format: { type: 'json_schema', schema: ROLE_SCHEMAS[request.purpose] } },
     cache_control: { type: 'ephemeral' },
     system: roleSystem(request),
     ...(tools.length > 0 ? { tools } : {}),
