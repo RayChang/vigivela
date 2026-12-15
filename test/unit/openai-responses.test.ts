@@ -423,3 +423,33 @@ test('an answer in the strict form reads back as the answer the other adapters g
   assert.deepEqual(withoutAbsent({ outcome: null, proposal: 'text', extra: null }, INTAKE_SCHEMA), { outcome: null, proposal: 'text', extra: null });
   assert.equal(withoutAbsent('text', INTAKE_SCHEMA), 'text');
 });
+
+// What a client does with a connection depends on the head of the answer, so the head is read from the wire.
+async function headOf(path: string): Promise<string> {
+  const { hostname, port } = new URL(model.url);
+  const body = '{"model":"a-model"}';
+  const net = await import('node:net');
+  return new Promise((resolve, reject) => {
+    let text = '';
+    const socket = net.connect({ host: hostname, port: Number(port) }, () => socket.write(`POST ${path} HTTP/1.1\r\nhost: ${hostname}\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n${body}`));
+    socket.on('data', (chunk) => {
+      text += chunk.toString('latin1');
+      const end = text.indexOf('\r\n\r\n');
+      if (end >= 0) {
+        socket.destroy();
+        resolve(text.slice(0, end));
+      }
+    });
+    socket.on('error', reject);
+    socket.on('close', () => reject(new Error(`closed before a head: ${text}`)));
+  });
+}
+
+test('every answer of the stand-in tells the client that the connection closes', async () => {
+  for (const turn of [{ say: 'Hello.' }, { status: 429, body: { error: { message: 'Busy.' } } }, { status: 500, headers: { connection: 'keep-alive' } }] as OpenAiTurn[]) {
+    answered(turn);
+    const head = await headOf('/v1/responses');
+    const lines = head.split('\r\n').slice(1).map((l) => l.toLowerCase());
+    assert.deepEqual(lines.filter((l) => l.startsWith('connection:')), ['connection: close'], `${JSON.stringify(turn)}: ${head}`);
+  }
+});
