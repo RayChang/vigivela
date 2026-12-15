@@ -14,8 +14,13 @@ export interface VigivelaPaths {
   tokenPath: string;
 }
 
-// Linux sun_path holds 108 bytes including the terminating NUL.
-const MAX_SOCKET_PATH_BYTES = 107;
+// The longest path a Unix socket may have: `sun_path` holds 108 bytes on Linux
+// and 104 on macOS and the BSDs, each with the terminating NUL. A system this
+// does not know gets the smaller number: a path refused here names the cause,
+// and one the system refuses when the service binds it does not.
+export function maxSocketPathBytes(platform: NodeJS.Platform = process.platform): number {
+  return platform === 'linux' ? 107 : 103;
+}
 
 function absoluteOrUndefined(value: string | undefined): string | undefined {
   // The XDG base directory spec says relative paths in these variables are invalid.
@@ -38,7 +43,7 @@ function currentUid(): number {
 // Durable data goes under the XDG state directory and the socket under the XDG
 // runtime directory. VIGIVELA_STATE_DIR and VIGIVELA_RUNTIME_DIR override both,
 // which is how tests run a service with temporary storage.
-export function resolvePaths(env: NodeJS.ProcessEnv = process.env): VigivelaPaths {
+export function resolvePaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): VigivelaPaths {
   const stateHome = absoluteOrUndefined(env.XDG_STATE_HOME) ?? join(homedir(), '.local', 'state');
   const stateDir = override(env, 'VIGIVELA_STATE_DIR') ?? join(stateHome, 'vigivela');
 
@@ -48,10 +53,11 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): VigivelaPath
     (xdgRuntime ? join(xdgRuntime, 'vigivela') : join(tmpdir(), `vigivela-${currentUid()}`));
 
   const socketPath = join(runtimeDir, 'vigivela.sock');
-  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+  const limit = maxSocketPathBytes(platform);
+  if (Buffer.byteLength(socketPath) > limit) {
     throw new VigivelaError(
       'usage',
-      `The socket path ${socketPath} is longer than ${MAX_SOCKET_PATH_BYTES} bytes. Set VIGIVELA_RUNTIME_DIR to a shorter directory.`,
+      `The socket path ${socketPath} is longer than ${limit} bytes. Set VIGIVELA_RUNTIME_DIR to a shorter directory.`,
     );
   }
 
