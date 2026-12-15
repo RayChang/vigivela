@@ -9,6 +9,16 @@
 - Pages scanned: 36
 - Issues found: 6
 
+## [2026-12-15] capture | The live check of the roles on the Mac
+- Lesson: a test that nests temporary directories broke the service's socket path on a Mac.
+- Open questions: updated the live check of the roles with the Mac's run; opened one on a role's answer inside a Markdown code fence.
+- Pages updated: [[lessons/judging-roles]], [[decisions/judging-roles]]
+
+## [2026-12-15] lint | Health check: 0 errors, 4 warnings, 2 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 6
+
 ## [2026-12-15] capture | Lessons of the Mac round of stage 5
 - Added three entries: a split of the suite that left test files out without a word, drills that asserted what a Linux wall shows of a hidden path, and a probe whose output was longer than the tail the service keeps.
 - Pages updated: [[lessons/judging-roles]]
