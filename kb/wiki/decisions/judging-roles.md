@@ -58,7 +58,8 @@ The task file lists them under "Deviations from the design" and "Not built in th
 
 ## Open Questions
 
-- **Open** (2026-12-15) How the roles behave with a real model — needs: a live check, run only on the owner's word.
+- **Open** (2026-12-15) How the roles behave with a real model — needs: a live check, run only on the owner's word. First run on the Mac on 2026-12-15 with `claude-opus-5-5`: `negotiate`, `judge` and `arbitrate` answered in shape and were applied; `resolve` at `clarify` answered out of shape; `resolve` at `unblock` was not brought about (tasks/2026-12-15-judging-roles-mac-round/todo.md, Results, Part 2).
+- **Open** (2026-12-15) A role's answer given as one JSON object inside a Markdown code fence is taken as no answer, and the gate goes to a person: two of the six role calls of the Mac's live run, both right in content — needs: the owner's choice between a schema for the answer in the role's request, accepting one fenced object, or leaving it (the options and a recommendation: tasks/2026-12-15-judging-roles-mac-round/todo.md, "Open points for the user (Part 2)").
 - **Open** (2026-12-15) Whether Claude Code plays the resolver and the arbiter, and how a judge behind the wall could ask the service for a run — needs: the owner's decision on a channel from inside the wall.
 - **Open** (2026-12-15) A different executor or model for the roles than for the work — needs: the task on other model providers.
 

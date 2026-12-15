@@ -121,6 +121,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The assertion `PATH=` failed: the tail began in the middle of the value of `PATH`.
 - **Tripwire.** A probe whose output must be read whole prints it so that it fits (on a Mac the drill prints the environment compressed and unpacks it), and a cut line does not unpack, so the drill fails instead of proving less.
 
+## A test that nests temporary directories broke a socket path on a Mac
+
+- **Failure mode.** The dry test of the live script gave the script `TMPDIR=<the test's temporary directory>/tmp`, and the script made its own directory inside it for the service. On Linux (`/tmp`) the service's socket path was about 75 bytes; on a Mac, under `/private/var/folders/…/T/`, it was 127, past the limit of 107, and the service refused to start. 11 of 21 tests failed on the Mac; the script's real run, one level deep, was 96 bytes and not affected.
+- **Signal.** The first run of the test on a Mac: "The socket path <tmp>/run/vigivela.sock is longer than 107 bytes."
+- **Tripwire.** A test that starts a service under a directory it made keeps the nesting to one level below the system's temporary directory, or on a Mac gives it a short directory under `/tmp` (as `test/helpers/fake-claude.ts` and the dry test now do). A test new on Linux runs once on a Mac before a brief sends it there.
+
 ## See Also
 - [[decisions/judging-roles]]
 - [[lessons/policy-and-rules]]
