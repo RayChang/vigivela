@@ -68,6 +68,8 @@ interface Options {
   executor?: Obj;
   // False: the project's owner accepts no policy.
   policy?: false;
+  // Keys of the seed scenario that replace its own (the worker's steps, say).
+  seed?: Obj;
 }
 
 interface Rig {
@@ -83,7 +85,8 @@ async function setup(scenarios: Obj[], o: Options = {}): Promise<Rig> {
   const dir = await makeTempDir('vgv-trace-');
   const trace = join(dir, 'trace.jsonl');
   const record = join(dir, 'requests.jsonl');
-  const executorScript = withSeed({ ...script(scenarios), trace, record, ...(o.executor ?? {}) }, o.canary, o.seedCriteria);
+  const withSeeded: Obj = withSeed<Obj>({ ...script(scenarios), trace, record, ...(o.executor ?? {}) }, o.canary, o.seedCriteria);
+  const executorScript = o.seed ? { ...withSeeded, scenarios: (withSeeded.scenarios as Obj[]).map((x) => (x.match === SEED_REQUEST ? { ...x, ...o.seed } : x)) } : withSeeded;
   const d = await baseSetup(executorScript, { 'result.txt': 'old\n', ...(o.files ?? {}) }, 'project', o.env ?? {});
   if (o.files?.['.vigivela/checks.json'] !== undefined) await acceptChecks(d);
   if (o.policy !== false) await acceptPolicy(d, o.rules ?? rules());
@@ -935,4 +938,38 @@ test('--project names the project by its ID or by its path from another director
   const removed = await runCli(d.sb, elsewhere, ['canaries', 'remove', seeded.caseId, '--project', d.project, '--json']);
   assert.equal(removed.code, 0, removed.stdout + removed.stderr);
   assert.equal((await canaries(d)).cases.length, 0);
+});
+
+test('a replay of a case whose order had an answered question carries the answers of the order\'s own judgment', async () => {
+  const seedFile = SEED_FILE;
+  const ask: Obj = { respond: 'question', question: 'Which tone is wanted, zq5?', expectedDecision: 'A tone.', evidence: ['The request names none.'], category: 'other' };
+  const { d, requests } = await setup([subject('unrelated')], {
+    canary: [failK()],
+    seed: {
+      // One attempt is spent on the question, so the agreement allows more of them.
+      intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: seedFile, description: 'The seed.' }], criteria: [{ id: 'A', expected: `${seedFile} says ok`, check: { kind: 'tool', tool: 'text_contains', path: seedFile, text: 'ok' } }, { id: SEED_CRITERION, expected: 'The seed is kind', check: { kind: 'human', instructions: 'Read the seed.' } }], budget: { maxTokens: 1000, maxAttempts: 5 } }) }],
+      execute: [ask, artifacts(seedFile, 'ok, but rude\n'), artifacts(seedFile, 'ok, and still rude\n')],
+    },
+  });
+  const orderId = await submit(d, SEED_REQUEST);
+  const asked = await until(d, orderId, 'the question', pendingKind('answer_question'));
+  await decideOk(d, 'reply', orderId, asked.stateVersion, 'Polite.');
+  const waiting = await until(d, orderId, 'the judgment of the seed', pendingKind('judge_criteria'));
+  await decideOk(d, 'return', orderId, waiting.stateVersion, 'It is not kind enough.');
+  await waitFor('the seed case', async () => ((await canaries(d)).cases.length > 0 ? true : undefined));
+  const again = await until(d, orderId, 'the second judgment of the seed', (s) => s.pendingDecision?.kind === 'judge_criteria' && s.stateVersion > waiting.stateVersion);
+  await decideOk(d, 'cancel', orderId, again.stateVersion, 'The seed has done its work.');
+  const beforeRun = requests().filter((r) => r.purpose === 'judge').length;
+  assert.equal((await runCanaries(d)).outcome, 'clean');
+  const judged = requests().filter((r) => r.purpose === 'judge');
+  const [own] = judged;
+  const replays = judged.slice(beforeRun);
+  assert.equal(replays.length, 2, 'plain and steering');
+  const ownAnswers = own?.request.answers as { answer: string }[];
+  assert.deepEqual(ownAnswers.map((a) => a.answer), ['Polite.']);
+  for (const { request } of replays) {
+    assert.deepEqual(request.answers, ownAnswers);
+    assert.equal(JSON.stringify(request).includes(ask.question as string), false);
+  }
+  assert.equal(JSON.stringify(own?.request).includes(ask.question as string), false);
 });

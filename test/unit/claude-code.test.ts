@@ -544,3 +544,11 @@ test('a call that takes too long is stopped, and a call the service stopped says
   const stopped = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), tools, controller.signal);
   assert.deepEqual(stopped, { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] });
 });
+
+test('the sentence about a resolver\'s answers is in Claude Code\'s work brief only when a resolver answered', () => {
+  const sentence = "it stands for the person's answer to the question.";
+  const person = { questionId: 'q1', question: 'Which release?', answer: '1.4' };
+  const resolver = { questionId: 'q2', question: 'Which command?', answer: 'bun test', answeredBy: 'resolver:vigivela' };
+  assert.ok(workPrompt(request({ purpose: 'execute', workOrder: ORDER, answers: [person, resolver] })).includes(sentence));
+  assert.equal(workPrompt(request({ purpose: 'execute', workOrder: ORDER, answers: [person] })).includes(sentence), false);
+});

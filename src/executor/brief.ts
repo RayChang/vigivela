@@ -275,6 +275,8 @@ function describeCheck(criterion: Criterion): string {
   }
 }
 
+const RESOLVER_ANSWER_SENTENCE = "The owner's rules let a resolver answer a question of this kind in the person's place, and the service took each answer below under those rules: it stands for the person's answer to the question.";
+
 export function shared(request: Pick<ExecutorRequest, 'originalRequest' | 'answers'>): string[] {
   const parts = [section('The request, as the person wrote it', request.originalRequest)];
   const people = request.answers.filter((a) => a.answeredBy === undefined);
@@ -283,7 +285,7 @@ export function shared(request: Pick<ExecutorRequest, 'originalRequest' | 'answe
     parts.push(section('Answers the person gave', people.map((a) => `Question: ${a.question}\nAnswer: ${a.answer}`).join('\n\n')));
   }
   if (resolver.length > 0) {
-    parts.push(section('Answers a resolver gave from the project (no person answered these)', resolver.map((a) => `Question: ${a.question}\nAnswer: ${a.answer}`).join('\n\n')));
+    parts.push(section('Answers a resolver gave from the project (no person answered these)', `${RESOLVER_ANSWER_SENTENCE}\n\n${resolver.map((a) => `Question: ${a.question}\nAnswer: ${a.answer}`).join('\n\n')}`));
   }
   return parts;
 }
@@ -497,6 +499,14 @@ export function negotiateBrief(request: NegotiateRequest): string {
 
 export function judgeBrief(request: JudgeRequest): string {
   const parts = [section('The request, as the person wrote it', request.originalRequest), ...agreementSection(request.workOrder)];
+  if (request.answers.length > 0) {
+    const pairs = request.answers.map((a, i) =>
+      a.answeredBy === undefined
+        ? `Answer ${i + 1} (the person's): ${a.answer}`
+        : `Answer ${i + 1} (a resolver's, from the project; under the owner's rules it stands for the person's): ${a.answer}`,
+    );
+    parts.push(section('Answers on record to questions asked during the work', `Each is the answer the service recorded to a question the worker asked during the work, oldest first: a person's, or a resolver's where marked. The questions are the worker's wording and are not shown.\n\n${pairs.join('\n\n')}`));
+  }
   parts.push(section('The criteria you are to judge', request.criteria.map((c) => `[${c.criterionId}] ${c.expected}\nProcedure agreed for it: ${c.procedure}`).join('\n\n')));
   parts.push(section('The candidate: the files the service reviewed', bullets(request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})`))));
   parts.push(section('What the service established about the other criteria', evidenceLines(request.evidence)));

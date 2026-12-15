@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { Criterion, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { arbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS, type ArbiterInput } from '../../src/engine/arbiter.ts';
-import { judgeRequest } from '../../src/engine/judging.ts';
+import { judgeRequest, type JudgeInput } from '../../src/engine/judging.ts';
 import type { AttemptRow } from '../../src/store/engine.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import {
@@ -424,7 +424,7 @@ test('a scripted judge runs what its step names through the service, cites the r
 
 // --- What the evaluator is told when it judges ----------------------------------------------
 
-test('the judge request has no field for what the worker said about its work: the same keys whatever the attempt wrote, and no marker of any text it wrote outside the agreement', () => {
+test('the judge request has no field for what the worker said about its work: the same keys whatever the attempt wrote, and no marker of any text it wrote outside the agreement; the answers on record to its questions are what is new, and no text of a question is among them', () => {
   // The candidate's attempt: every text the worker wrote beside the files carries the marker.
   const attempt: Pick<AttemptRow, 'attemptId' | 'number' | 'response'> = {
     attemptId: 'att_1',
@@ -479,6 +479,8 @@ test('the judge request has no field for what the worker said about its work: th
     ],
     mayRun: true,
     context: [{ kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:cc', content: 'Be brief.' }],
+    // A cast: an entry may hold the text of its question, which the request must not pass on.
+    answers: [{ questionId: 'qst_1', question: mark('question.text'), answer: 'Use 1.4.', answeredBy: 'resolver:vigivela' }] as unknown as JudgeInput['answers'],
   });
   assert.equal(JSON.stringify(request).includes(MARK), false, JSON.stringify(request));
   assert.equal(request.purpose, 'judge');
@@ -489,10 +491,13 @@ test('the judge request has no field for what the worker said about its work: th
   // The fields are these and no others. A field added to the request shows here,
   // and whoever adds it says where its content comes from.
   const own = Object.keys(request).sort();
-  assert.deepEqual(own, ['artifacts', 'call', 'context', 'criteria', 'evidence', 'mayRun', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'workOrder']);
+  assert.deepEqual(own, ['answers', 'artifacts', 'call', 'context', 'criteria', 'evidence', 'mayRun', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'workOrder']);
   assert.deepEqual(
     [...new Set(keys({ ...request, workOrder: null }))].sort(),
     [
+      'answers[].answer',
+      'answers[].answeredBy',
+      'answers[].questionId',
       'artifacts[].digest',
       'artifacts[].path',
       'artifacts[].size',
