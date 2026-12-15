@@ -49,4 +49,6 @@ The user, in this session on 2026-12-15, after the Mac's report on `develop` at 
 - Starting point: `a1afbe9` (`develop`).
 - Task 1 and its verification: see `dispatch.md`, Retries so far. Red seen twice, by the worker and by the verifier.
 - Whole suite on Linux at `6872caf`: `bun run typecheck` exit 0; `bun run test` exit 0: 898 pass, 24 skip, 0 fail, 922 tests in 83 files, 1441.42 s; conformance 710 pass and 10 runner incompatibilities for both savers, as before. Against `develop` (897 / 24 / 0, 921 tests): one more test, passing; none removed, none newly skipped.
-- Not run: nothing on macOS yet; no model, no key.
+- The Mac's check of `52c9b8f`: build and typecheck exit 0; the file failed 2 times in 33 runs, in two other tests than the hard stop, which held every time. Cause and second fix: `dispatch.md`, Retries so far.
+- Whole suite on Linux at `41271d7`: `bun run typecheck` exit 0; `bun run test` exit 0: 899 pass, 24 skip, 0 fail, 923 tests in 83 files, 1446.65 s; conformance as before. Against `develop`: two more tests, passing; none removed, none newly skipped.
+- Not run: the Mac's check of the second fix (next); no model, no key.
