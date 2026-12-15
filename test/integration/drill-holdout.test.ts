@@ -15,7 +15,7 @@ import type { ErrorRecord, Review } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
-import { ENGINES, wallEnv, type Engine } from '../helpers/wall.ts';
+import { ENGINES, engineMissing, MAC, wallEnv, type Engine } from '../helpers/wall.ts';
 import { cleanRun, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { acceptChecks, acceptPolicy, checks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
@@ -183,7 +183,7 @@ exit 0`,
 
 for (const engine of ENGINES) {
   for (const mode of ['mediated', 'work_copy'] as const) {
-    test(`${engine} wall, ${mode}: a spawned command that lists and reads the hidden directory and file sees nothing of them`, async () => {
+    test.skipIf(engineMissing(engine))(`${engine} wall, ${mode}: a spawned command that lists and reads the hidden directory and file sees nothing of them`, async () => {
       const work = { ...CORRECT, spawn: WALL_PROBE, ...(mode === 'work_copy' ? { files: [], edits: [{ path: 'result.txt', content: `${SECRET}\n` }] } : {}) };
       const scenario = { match: 'wall hidden', intake: [{ respond: 'proposal', proposal: holdoutProposal(), spawn: WALL_PROBE }], execute: [work] };
       const d = await setup({ ...script([scenario]), ...(mode === 'work_copy' ? { writes: 'work_copy' } : {}) }, FILES, null, wallEnv(engine));
@@ -202,7 +202,7 @@ for (const engine of ENGINES) {
 const EVALUATOR_PROBE = 'cat test/visible.txt; cat test/holdout/expect.txt holdout.key peek 2>&1; echo "[dir:$(ls test/holdout 2>&1)]"; ls test/holdout/expect.txt 2>&1';
 
 for (const engine of ENGINES) {
-  test(`${engine} wall: the evaluator's run, which reads the hidden file and the hidden directory, shows nothing of them`, async () => {
+  test.skipIf(engineMissing(engine))(`${engine} wall: the evaluator's run, which reads the hidden file and the hidden directory, shows nothing of them`, async () => {
     const rules = { gates: { start: 'auto', accept: 'auto' }, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true }, admission: EVALUATOR.admission, limits: { negotiationRounds: 1 } };
     const { executorScript, requests } = await recording([
       {
@@ -225,7 +225,8 @@ for (const engine of ENGINES) {
     const out = run?.outputTail ?? '';
     // It ran: it read the visible file, and what it asked of the hidden ones was refused or empty.
     assert.ok(out.startsWith('visible\n'), out);
-    assert.match(out, /\[dir:\]/, 'the hidden directory lists as empty');
+    // On Linux the hidden directory is covered by an empty one; on a Mac it is not there at all (the Mac round, tasks/2026-12-15-judging-roles-mac-round/todo.md).
+    assert.match(out, MAC ? /\[dir:ls: test\/holdout: No such file or directory\]/ : /\[dir:\]/, 'the hidden directory lists as empty');
     assert.match(out, /expect\.txt: No such file or directory/, out);
     assert.ok(markerFree(out), out);
     assert.ok(markerFree(j?.evidence?.observed ?? ''), j?.evidence?.observed);

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, macAdditions, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
@@ -399,4 +399,31 @@ test('the additions cover a hidden file with an empty file and a hidden director
   const copy = join(state, 'work', 'att_1', 'tree');
   mkdirSync(copy, { recursive: true });
   assert.deepEqual(additions(options, ['/usr', copy, helper, agent], { root: project, source: copy, writable: true, hidden: [join(project, 'test/holdout'), join(project, 'holdout.key')] }), fixed);
+});
+
+// On a Mac a hidden path of a check reaches the profile as `hidden`, where it
+// really lies (at the call of `macAdditions` in src/engine/sandbox-runtime.ts).
+// The lines held here are the ones the drills showed to keep a hidden file and
+// a hidden directory from a process behind the Mac's wall, by their own names,
+// through links and in another case (drill-holdout, drill-holdout-links,
+// drill-holdout-case-names; the Mac round,
+// tasks/2026-12-15-judging-roles-mac-round/todo.md). The function is pure, so
+// this runs on every system.
+test('on a Mac the profile closes a hidden file and a hidden directory of a check to reading and writing, as if they were not there; with no hidden path it is what it was', () => {
+  const project = '/private/var/vgv-test/project';
+  const state = '/private/var/vgv-test/state';
+  const shown = ['/usr', '/bin', project];
+  const own = [project, join(state, 'wall', 'scratch', 'run')];
+  const closed = (path: string): string => `(deny file-read* file-read-data file-read-metadata file-write* file-write-create file-write-unlink file-write-data (subpath "${path}") (with errno 2))`;
+  const dir = join(project, 'test/holdout');
+  const file = join(project, 'holdout.key');
+  // The service's own directory lies outside what is shown: nothing is added for it.
+  const plain = macAdditions(shown, [state], own);
+  assert.equal(plain.includes(project + '/'), false, plain);
+  // A hidden directory and a hidden file: each is closed to every read and write, and answers "no such file".
+  assert.equal(macAdditions(shown, [state, dir], own), `${plain}${closed(dir)}\n`);
+  assert.equal(macAdditions(shown, [state, file], own), `${plain}${closed(file)}\n`);
+  assert.equal(macAdditions(shown, [state, dir, file], own), `${plain}${closed(dir)}\n${closed(file)}\n`);
+  // Named twice, closed once; a hidden path outside what is shown adds nothing.
+  assert.equal(macAdditions(shown, [state, dir, file, dir, '/private/var/vgv-test/outside/other.key'], own), `${plain}${closed(dir)}\n${closed(file)}\n`);
 });
