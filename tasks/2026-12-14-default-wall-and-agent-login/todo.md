@@ -64,10 +64,21 @@ Read on 2026-12-14, after the door below was proposed. It should have been read 
 
 - **Claude.** "Legal and compliance" (code.claude.com/docs/en/legal-and-compliance): "developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow", and no routing of "requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users". Allowed on the same page: "an end user ... signing in to the unmodified Claude Code binary with their own Claude subscription", and an API key of the owner's, kept and managed by the owner.
 - **GPT (Codex CLI).** Signs in with a ChatGPT plan or an API key. `cli_auth_credentials_store = "file"` keeps the login in a file on every system, a Mac too. Codex renews it when it is older than about 8 days and writes it back, so a login shown read-only would not be renewed. "The right way to authenticate automation is with an API key." Access tokens for automation exist for Business and Enterprise workspaces only.
-- **Gemini.** Personal plans moved from Gemini CLI to Antigravity CLI on 2026-06-18. That program keeps its login in the system's keychain, and its page names an API key for "headless and CI runs". The terms page of Gemini CLI calls it a violation to access its services directly "using third-party software, tools, or services" with its login. The terms of Antigravity were not read.
+- **Gemini.** Personal plans moved from Gemini CLI to Antigravity CLI on 2026-06-18. That program keeps its login in the system's keychain, and its page names an API key for "headless and CI runs". The terms page of Gemini CLI calls it a violation to access its services directly "using third-party software, tools, or services" with its login. Its terms were read later the same day; see below.
 - **Ollama.** The local server asks for no credential. Cloud models take an API key, or `ollama signin` on the local server. It has an interface like Anthropic's ("a subset"); Vigivela was not tried with it.
 
 Vigivela has two executors that use a model today, Claude Code and the Claude API. None of the others is built.
+
+#### Read later the same day, while planning the other providers
+
+Nothing here is decided. No login was used.
+
+- **A ChatGPT plan can be used by the service itself.** "Sign in with ChatGPT" lets "open-source projects, personal projects that run locally" ask for the use of a person's plan (developers.openai.com/cookbook/articles/sign-in-with-chatgpt; terms at openai.com/policies/sign-in-with-chatgpt-terms, section 3.1). Conditions: requests come from "the user's local runtime or a remote runtime only that user controls"; "Obtain express consent before background use"; tokens are kept locally under the user's control; no charge for it. The app registers itself during the sign-in, without a secret. So a subscription is not tied to a provider's own program, as it is with Claude.
+- Its limits (developers.openai.com/siwc/token-sharing-open-source/preview-limitations): a preview; the Responses API only, with `store: false` and `stream: true`; `max_output_tokens` is refused, so a ceiling for one answer cannot be asked for. An access token lasts an hour, a refresh token 30 days and is replaced at each renewal (token-reference). The app renews and stores them, which the Secrets rule of `AGENTS.md` does not foresee: the service would keep a credential of its own and write it. Whether an answer by JSON schema works on this route is not stated and was not tried.
+- **Antigravity.** Its terms (antigravity.google/terms, no date on the page) permit "running the unmodified Antigravity harness through its supported interfaces", headless and "as a tool or subagent from another harness" among them, and forbid using its tokens in other software. Answers of Google's people on its forum differ: yes for an open source tool (2026-09-17, topic 183429), no for a paid app (2026-10-19, topic 190447). Both name an API key as the way for a product.
+- **Gemini with a key.** The compatible interface is shown for `/chat/completions` only (ai.google.dev/gemini-api/docs/openai).
+- **Ollama.** Its Anthropic-like interface has no place for the answer's JSON schema: `OutputConfig` in its source holds `effort` only. The model API adapter asks for one in every call, so it would connect and not be held to the form. `/v1/chat/completions` takes `response_format`; `tool_choice` is in neither. Cloud models do not support structured outputs (docs.ollama.com/cloud).
+- **Codex without its command tool, tried.** Codex 0.177.1 on Linux, an empty `CODEX_HOME`, a stand-in for the model on the loopback that wrote down the tools offered. With `features.shell_tool=false` and `gpt-6-astra` the definitions of `exec_command` and `write_stdin` are gone, `apply_patch` stays, and no tool reads a text file. So Codex could edit and not read, unless it gets a reading tool from outside (it can use MCP). Not tried: whether a call to the missing tool is refused, a real model, a Mac. An unknown model name gives another set of tools, so the check is made with a known one.
 
 ### The door to the model (proposed first, withdrawn for a subscription)
 
@@ -126,6 +137,18 @@ Open: step 5, the next day. Its extra call with the keychain closed may bring up
 
 Both are fixed on `bugfix/mac-agent-temp-dir`. The stand-in now makes the directory the real program makes, and a drill moves the configuration directory. The login made on the Mac is kept for steps 5 and 6.
 
+#### What the second day showed
+
+Reported by the session on the Mac on 2026-12-15, Claude Code 2.1.347, Vigivela `7002424`, step 5 as agreed (one run, no new sign-in, no repair, the file's content not opened):
+
+- **Step 5 failed as foreseen.** Before the run, 17:50:36: the login file 0600, 699 bytes, last written 2026-12-14 17:50:16. `scripts/live-claude-code.ts --wall srt` → exit 1. The probe outside the wall said ready, paid for by the subscription; the order went to `waiting_for_executor` with the cause `executor_login`: "OAuth access token has expired". After the run, 17:50:43: the file the same in size and time.
+- **What the service did is right:** it stopped at the first call, named the login, and neither waited nor tried again.
+- **Why the agent could not renew it:** the installed Claude Code renews at `https://platform.claude.com/v1/oauth/token` (seen in the 2.1.347 program on Linux), and the wall lets it reach `api.anthropic.com` only; the file is shown read-only besides.
+- **What is known of the time:** the access token was dead about 24 hours after the file was last written. How much earlier it ran out is not known; the day's run is the only observation.
+- **The adapter's own advice is wrong on a Mac.** Its message says a login that ran out is renewed by using `claude` once as the service's user. On a Mac with the keychain open Claude Code may move the login back into the keychain (the documentation above), and the walled agent then finds none. Corrected with whatever way of renewal the user chooses.
+
+The ways forward, put to the user on 2026-12-15: the provider's own program renews the login before an order in a narrow wall of its own (the renewal host only, the login's directory writable, the keychain closed), which needs the dialog of step 1 prevented first; renewal by hand; an API key; a token from `claude setup-token`, which the terms above do not allow a product to hold. Step 6 waits for that decision, and the login on the Mac is kept until then.
+
 Before step 1 may become part of `setup`: it must not be able to bring up that dialog, nor leave the reset anything to rename. To try: close the authorization service as well, and refuse writes to `~/Library/Keychains`; or sign in where no window can open.
 
 ## Open items
@@ -134,6 +157,14 @@ Before step 1 may become part of `setup`: it must not be able to bring up that d
    - *A subscription*: the provider's own unmodified program signs in by its own flow and calls its provider itself. Vigivela never holds, reads or replaces that login. The rule "never reads, copies or passes on the login" stays as it is. On a Mac this is option (d) of the Mac round: a configuration directory for Vigivela, to which the owner signs in with Claude Code's own command, with the login in a file. Not tried: whether the login becomes a file at all, and what happens when it is renewed. It needs a trial on the user's Mac with their login, so their consent.
    - *An API key*: the door, or the call made by the service as the model API executor does it now. The key stays outside the wall.
    - What stays open with a login file: it is inside the wall, it runs out, and the allowed host serves every account. The agent therefore keeps having no command tool.
+2. **Keeping a subscription's login alive.** *Waiting for the user's decision. Put to the user on 2026-12-15; they asked for it to be recorded and handled later.* The second day of the trial showed that a login file works behind the wall only until its access token runs out (gone within about 24 hours; the exact time is not known), and that the walled agent cannot renew it. The login itself ends about four weeks after a sign-in, whatever is chosen here. The ways, recommended first:
+   - (a) *The provider's program renews it before an order, in a wall of its own.* The service starts the unmodified Claude Code once in a narrow wall: the renewal host (`platform.claude.com` in 2.1.347) only, the login's directory writable, the keychain closed. Vigivela never reads the login, so the rule of item 1 holds. To find out first: a command that renews without working for the model (or spending the plan); how to keep the keychain dialog of step 1 from coming up; whether the refresh token is replaced at each renewal. Then a trial on the user's Mac with their login, which needs their consent at that time.
+   - (a′) *The working agent renews it itself*: the renewal host added to the order's wall and the login's directory writable. Simpler, but the agent could then change its own login and settings for its next runs. Not recommended.
+   - (b) *By hand*: the owner opens Claude Code outside the wall each day. Not recommended: a person every day, and with the keychain open Claude Code may move the login back into the keychain, which ends the file.
+   - (c) *An API key*: no renewal, paid by use. Works today through the model API executor (the service calls the model; not Claude Code).
+   - (d) *A token from `claude setup-token`*: a year long, but the terms read on 2026-12-14 do not allow a product to hold and pass on a subscription's token. Not recommended unless Anthropic says otherwise.
+
+   With the choice, also: correct the advice in the adapter's login message (`src/executor/claude-code.ts`, the 401 branch), which tells an owner to renew by running `claude` outside the wall; run step 6 (log out with the keychain closed, remove the directory) when the login on the Mac is no longer needed.
 
 ## Results
 

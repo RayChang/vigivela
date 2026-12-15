@@ -7,7 +7,7 @@ aliases: ["Mac round lessons", "sandbox-exec lessons"]
 status: seedling
 sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Mac wall lessons
@@ -121,6 +121,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** Every drill of the Mac wall passed, and the real Claude Code ended at its start: it makes `/tmp/claude-<uid>` on a Mac whatever `TMPDIR` says. The stand-in wrote down `TMPDIR` and never used a temporary directory the way the program does.
 - **Signal.** The first run of the real agent behind the Mac wall.
 - **Tripwire.** `test/helpers/fake-claude.ts` makes that directory at its start behind a wall and ends when it cannot. For a program the wall is to run, read its documented variables for every place it writes to, per system, before calling the wall ready for it.
+
+## A login that worked behind the wall on one day was dead the next
+
+- **Failure mode.** The real Claude Code worked an order behind the Mac wall with a subscription's login kept as a file, and the trial of that day passed. The walled agent cannot renew that login: the wall lets it reach the model's host only (`CLAUDE_CODE_HOSTS` in `src/executor/claude-code.ts`), the program renews at another one (`https://platform.claude.com/v1/oauth/token` in version 2.1.347), and the file is shown read-only besides. A run on the day of a sign-in cannot show this. When the access token runs out is not known; it was dead about 24 hours after the file was last written.
+- **Signal.** The same order the next day (2026-12-15, step 5 of the trial in `tasks/2026-12-14-default-wall-and-agent-login/todo.md`): the order waited with the cause `executor_login`, "OAuth access token has expired", and the login file was unchanged in size and time. The service stopped at the first call, as it should.
+- **Tripwire.** A login is called usable behind a wall only after the same order has passed again past the access token's lifetime, at the earliest the next day. The renewal host of an installed version is found with `strings "$(readlink -f "$(command -v claude)")" | grep -o 'https://[a-z.]*/v1/oauth/token'`; while it is not among `CLAUDE_CODE_HOSTS`, whatever keeps the login alive has to renew it outside the order's wall.
+
+## Advice in an error message was written for Linux only
+
+- **Failure mode.** When Claude Code's login is refused, the adapter's message (`src/executor/claude-code.ts`, the 401 branch) tells the owner that a login that ran out is renewed by using `claude` once as the service's user. On Linux the login is a file in any case. On a Mac Claude Code's documentation says that once the keychain is writable again it moves the credentials back the next time it writes one: a renewal outside the wall may end the file, and the walled agent then finds no login at all. On the first day a start outside the wall rewrote the file and it stayed a file; why is not known.
+- **Signal.** The message of the next-day run, read against that documentation, when the session on the Mac proposed renewing outside the wall as a way forward.
+- **Tripwire.** Advice in a message that differs by system is written and tested per system. Here it comes with the way of renewal the user chooses (open item 2 of the task file): a unit test that the message on darwin does not send the owner to run `claude` outside the wall. Not built yet; until then the open item names the correction.
 
 ## See Also
 - [[decisions/sandbox-runtime-wall]]
