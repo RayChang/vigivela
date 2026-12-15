@@ -4,6 +4,22 @@
 
 ---
 
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 36
+- Issues found: 0
+
+## [2026-12-16] capture | A dropped connection in the OpenAI client and its stand-in
+- Asked for by the user after the Mac's run of `develop`; checked on the Mac before the merge.
+- Lessons: a stand-in's dropped connection merged without a run on the Mac; a failure before the answer told as a service never reached.
+- Open question: whether Bun's `fetch` sends a paid request again by itself (task open item 1).
+- Pages updated: [[lessons/real-executors]]
+
 ## [2026-12-15] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 36
