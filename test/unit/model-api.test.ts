@@ -415,6 +415,7 @@ async function withRig(answers: (seen: Seen) => Turn, use: (rig: Rig) => Promise
     );
     const tools: JudgeTools = {
       reportUsage: (entry) => reported.push({ ...entry, phase: 'evaluation' }),
+      spawn: async () => { throw new Error('not used'); },
       read:
         over.read ??
         (async (path) => {
@@ -485,7 +486,7 @@ test('each role is a call on the route of a work call: its system text, a first 
   await withRig(
     () => finish(DECISION),
     async ({ model, executor, reported }) => {
-      const answer = await executor.arbitrate(arbitrateRequest(), { reportUsage: (e) => reported.push({ ...e, phase: 'arbitration' }) }, noSignal);
+      const answer = await executor.arbitrate(arbitrateRequest(), { reportUsage: (e) => reported.push({ ...e, phase: 'arbitration' }), spawn: async () => { throw new Error('not used'); } }, noSignal);
       assert.equal(model.requests.length, 1);
       assert.deepEqual(model.requests[0]?.tools, []);
       assert.equal('tools' in model.requests[0]!.body, false, 'no tool is sent at all');
@@ -703,7 +704,7 @@ test('a role call that cannot be made, or that fails, is the failure a work call
       },
       { VIGIVELA_MODEL_API_URL: model.url },
     );
-    const answer = await executor.judge(judgeRequest(true), { reportUsage: () => {}, read: async () => '', list: async () => ({ entries: [], more: 0 }), run: async () => ({ runId: 'x', exitCode: 0, signal: null, timedOut: false, outputTail: '' }) }, noSignal);
+    const answer = await executor.judge(judgeRequest(true), { reportUsage: () => {}, spawn: async () => { throw new Error('not used'); }, read: async () => '', list: async () => ({ entries: [], more: 0 }), run: async () => ({ runId: 'x', exitCode: 0, signal: null, timedOut: false, outputTail: '' }) }, noSignal);
     assert.deepEqual([answer.kind, answer.kind === 'unavailable' ? answer.reason : null, model.requests.length], ['unavailable', 'login', 0]);
   } finally {
     await model.stop();
@@ -914,6 +915,7 @@ function spyTools(): { tools: JudgeTools; calls: string[] } {
   const calls: string[] = [];
   const tools: JudgeTools = {
     reportUsage: () => {},
+    spawn: async () => { throw new Error('not used'); },
     read: async (path) => {
       calls.push(`read ${path}`);
       return `content of ${path}`;
@@ -1083,7 +1085,7 @@ test('a role call reads a key kept for the machine through the real reader, from
       callTimeoutSeconds: 30,
     };
     const executor = new ModelApiExecutor(settings, join(base, 'project'), credentialReader(env, stateDir), { VIGIVELA_MODEL_API_URL: model.url, PATH: process.env.PATH });
-    const answer = await executor.arbitrate(arbitrateRequest(), { reportUsage: () => undefined }, noSignal);
+    const answer = await executor.arbitrate(arbitrateRequest(), { reportUsage: () => undefined, spawn: async () => { throw new Error('not used'); } }, noSignal);
     assert.equal(answer.kind, 'decision');
     assert.equal(model.requests.length, 1);
     assert.deepEqual(model.requests[0]?.purpose, 'arbitrate');

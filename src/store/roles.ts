@@ -3,6 +3,7 @@
 // it starts, given its validated response when it returns, and marked once the
 // service acted on it. A row without a response after a restart is a call that
 // was cut short.
+import type { ProcessRecord } from '../executor/process.ts';
 import type { RolePurpose, RoleResponse } from '../executor/roles.ts';
 import type { Database } from './database.ts';
 
@@ -29,6 +30,9 @@ export interface RoleCallRow {
   outcome: string | null;
   response: RoleResponse | null;
   appliedAt: string | null;
+  // The process the call started, if any, and when it was seen to end.
+  process: ProcessRecord | null;
+  processEndedAt: string | null;
 }
 
 interface RawRoleCall {
@@ -47,6 +51,8 @@ interface RawRoleCall {
   outcome: string | null;
   response: string | null;
   applied_at: string | null;
+  process: string | null;
+  process_ended_at: string | null;
 }
 
 function toRoleCall(r: RawRoleCall): RoleCallRow {
@@ -66,10 +72,12 @@ function toRoleCall(r: RawRoleCall): RoleCallRow {
     outcome: r.outcome,
     response: r.response ? (JSON.parse(r.response) as RoleResponse) : null,
     appliedAt: r.applied_at,
+    process: r.process ? (JSON.parse(r.process) as ProcessRecord) : null,
+    processEndedAt: r.process_ended_at,
   };
 }
 
-export function insertRoleCall(db: Database, c: Omit<RoleCallRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt'>): void {
+export function insertRoleCall(db: Database, c: Omit<RoleCallRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt'>): void {
   db.query(
     `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -82,6 +90,19 @@ export function finishRoleCall(db: Database, callId: string, outcome: string, re
 
 export function markRoleCallApplied(db: Database, callId: string, now: string): void {
   db.query('UPDATE role_calls SET applied_at = ? WHERE call_id = ?').run(now, callId);
+}
+
+export function recordRoleCallProcess(db: Database, callId: string, record: ProcessRecord): void {
+  db.query('UPDATE role_calls SET process = ?, process_ended_at = NULL WHERE call_id = ?').run(JSON.stringify(record), callId);
+}
+
+export function markRoleCallProcessEnded(db: Database, callId: string, now: string): void {
+  db.query('UPDATE role_calls SET process_ended_at = ? WHERE call_id = ? AND process IS NOT NULL AND process_ended_at IS NULL').run(now, callId);
+}
+
+// Role calls whose process was not seen to end.
+export function listOpenProcessRoleCalls(db: Database): RoleCallRow[] {
+  return db.query<RawRoleCall, []>('SELECT * FROM role_calls WHERE process IS NOT NULL AND process_ended_at IS NULL ORDER BY started_at, rowid').all().map(toRoleCall);
 }
 
 export function getRoleCall(db: Database, callId: string): RoleCallRow | undefined {

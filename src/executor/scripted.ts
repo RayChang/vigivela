@@ -72,6 +72,18 @@
 //              { "respond": "change", "proposal": WorkOrderProposal, "reason" }
 //              { "respond": "impossible", "reason", "options"?: [text] }
 //              { "respond": "answer", "answer", "assumed"?: true, "evidence"? }
+//   any role:  "spawn"?: [argv...]  -- first run this process through the role's own `spawn` and wait for it
+//                                (negotiate, judge, arbitrate and resolve all have one; a canary run's judge calls
+//                                refuse it); its exit status and output ("spawned <argv>: exit <n>: <output>"), or
+//                                why the service refused it ("could not spawn <argv>: <why>"), are added to what the
+//                                step returns as "run" and "read" results are: to a verdict's note, a procedure, the
+//                                evidence of an approach or an answer; for every role also to the "trace" file.
+//                "hosts"?: [host, ...]   -- what the process must reach, as for an attempt's
+//                "spawnAlso"?: [argv...] -- try to start this one while the first still runs; whether the
+//                                service started or refused it is added to what the step returns
+//                "spawnDetached"?: true  -- do not wait for the process: the step answers while it runs, 1.5 s
+//                                after it started (the service ends it with the call)
+//                "spawnThen"?: [argv...] -- once the first has ended, run this one too
 //   any list:  a step with "forever": true, last in its list, serves every call after it.
 //   usage:     "$seq" in the callId of a usage entry (of a role step) is replaced by the number of
 //              role calls this executor has been given so far, so that each call reports its own.
@@ -288,6 +300,38 @@ export class ScriptedExecutor implements ExecutorAdapter {
     return step;
   }
 
+  // The process of a role step, run through the role's own `spawn`, and what came of it in words: its exit
+  // status and output, or why the service refused it.
+  private async spawnFor(step: Step, tools: Partial<JudgeTools>, seen: string[]): Promise<void> {
+    const argv = (step.spawn as unknown[]).map(String);
+    const hosts = Array.isArray(step.hosts) ? { hosts: step.hosts.map(String) } : {};
+    try {
+      const child = await (tools.spawn?.(argv, hosts) ?? Promise.reject(new Error('this role has no spawn tool')));
+      if (Array.isArray(step.spawnAlso)) {
+        try {
+          await tools.spawn?.((step.spawnAlso as unknown[]).map(String));
+          seen.push('A second process was started beside the first.');
+        } catch (error) {
+          seen.push(`A second process beside the first was refused: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (step.spawnDetached === true) {
+        // Returns while the process runs (after a moment, so that the wall has really started it): ending it is the service's job.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        seen.push(`spawned ${argv.join(' ')}: running as process ${child.pid}`);
+        return;
+      }
+      const exit = await child.exited;
+      seen.push(`spawned ${argv.join(' ')}: exit ${exit.code ?? exit.signal}: ${`${exit.stdout}${exit.stderr}`.trim().slice(-4000)}`);
+      if (Array.isArray(step.spawnThen)) {
+        const next = await (await (tools.spawn?.((step.spawnThen as unknown[]).map(String)) ?? Promise.reject(new Error('this role has no spawn tool')))).exited;
+        seen.push(`then spawned ${(step.spawnThen as unknown[]).join(' ')}: exit ${next.code ?? next.signal}: ${`${next.stdout}${next.stderr}`.trim().slice(-4000)}`);
+      }
+    } catch (error) {
+      seen.push(`could not spawn ${argv.join(' ')}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   // One call of a judging role. `tools` is what the service gave that role: the
   // arbiter has no `read`, and only the judge has `run`.
   private async role(request: RoleRequest, tools: Partial<JudgeTools>, signal: AbortSignal): Promise<unknown> {
@@ -333,6 +377,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         }
       }
     }
+    if (Array.isArray(step.spawn)) await this.spawnFor(step, tools, seen);
     if (this.traceTo !== null) appendFileSync(this.traceTo, `${JSON.stringify({ purpose: request.purpose, call: request.call, originalRequest: request.originalRequest, seen })}\n`);
     const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
     switch (step.respond) {

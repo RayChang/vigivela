@@ -86,7 +86,7 @@ const REQUEST: ArbitrateRequest = {
 };
 const arbitrate = async (adapter: ExecutorAdapter | null): Promise<string> => {
   assert.ok(adapter?.arbitrate, 'the model API adapter plays the arbiter');
-  const answer = await adapter.arbitrate(REQUEST, { reportUsage: () => {} }, new AbortController().signal);
+  const answer = await adapter.arbitrate(REQUEST, { reportUsage: () => {}, spawn: async () => { throw new Error('not used'); } }, new AbortController().signal);
   return answer.kind;
 };
 

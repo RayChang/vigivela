@@ -712,6 +712,18 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE questions ADD COLUMN resolver_mode TEXT CHECK (resolver_mode IN ('auto', 'shadow'));
     `,
   },
+  {
+    // A judging role may start a process (`spawn`), recorded on its call as an
+    // attempt's process is (attempts.process): the process group and the start
+    // time the kernel gave it, as JSON, and when it was seen to end. The next
+    // start of the service stops one that a crash left running. Additive: NULL
+    // for every call that started none.
+    version: 16,
+    sql: `
+      ALTER TABLE role_calls ADD COLUMN process TEXT;
+      ALTER TABLE role_calls ADD COLUMN process_ended_at TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

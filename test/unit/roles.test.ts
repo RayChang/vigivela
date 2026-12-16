@@ -335,7 +335,7 @@ async function scripted(script: Record<string, unknown>): Promise<{ executor: Sc
   return { executor: ScriptedExecutor.load(path), dir };
 }
 
-const noTools = { reportUsage: () => {}, read: async () => 'content of the file', list: async () => ({ path: '.', entries: [] }) as never };
+const noTools = { reportUsage: () => {}, read: async () => 'content of the file', list: async () => ({ path: '.', entries: [] }) as never, spawn: async () => { throw new Error('not used'); } };
 const never = new AbortController().signal;
 const base = { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: 'Please do the thing.' };
 
@@ -361,7 +361,7 @@ test('the scripted executor plays the roles a scenario has steps for, by the num
   assert.equal(parseResolveResponse(await resolve(2, 'rounds'), false).kind, 'approach');
   // A call the script has no step for is an error of the role, not a guess.
   assert.deepEqual(await resolve(3, 'rounds'), { kind: 'error', message: 'Scripted executor: the scenario "the thing" has no resolve step 3.', retryable: false, usage: [] });
-  const arbitrate = (call: number): Promise<unknown> => executor.arbitrate?.({ ...base, purpose: 'arbitrate', call } as unknown as ArbitrateRequest, { reportUsage: () => {} }, never) as Promise<unknown>;
+  const arbitrate = (call: number): Promise<unknown> => executor.arbitrate?.({ ...base, purpose: 'arbitrate', call } as unknown as ArbitrateRequest, { reportUsage: () => {}, spawn: async () => { throw new Error('not used'); } }, never) as Promise<unknown>;
   assert.equal(parseArbitrateResponse(await arbitrate(1)).kind, 'decision');
   // An answer out of shape is returned as it is; the service refuses it.
   const raw = await arbitrate(2);

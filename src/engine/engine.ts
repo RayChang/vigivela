@@ -6,7 +6,7 @@
 // acts, because LangGraph may run a node again on resume; the graph pauses with
 // interrupt() whenever the order waits for a person or an executor, and a
 // decision recorded by a handler resumes it.
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
@@ -116,7 +116,7 @@ import {
   type OrderEvent,
 } from '../store/engine.ts';
 import { getBlock, listBlocks, listPendingResumes, setBlockResume, type BlockRow } from '../store/blocks.ts';
-import { finishRoleCall, getRoleCall, insertRoleCall, listRoleCalls, markRoleCallApplied, type RoleCallRow } from '../store/roles.ts';
+import { finishRoleCall, getRoleCall, insertRoleCall, listOpenProcessRoleCalls, listRoleCalls, markRoleCallApplied, markRoleCallProcessEnded, recordRoleCallProcess, type RoleCallRow } from '../store/roles.ts';
 import {
   activeAuthorization,
   activeClaim,
@@ -167,6 +167,19 @@ export type Logger = (message: string) => void;
 
 // Where the commands a review (or a canary replay) starts are recorded: for an
 // order, check_runs; for a canary, nowhere but the run's own memory.
+// What a call's process is recorded on: an attempt, or a role call. One process
+// at a time per home, and the service stops it as the call ends or is stopped.
+interface ProcessHome {
+  orderId: string;
+  // The ID of the attempt or the role call.
+  id: string;
+  what: 'attempt' | 'role call';
+  // A process is on record that was not seen to end.
+  open(): boolean;
+  record(record: ProcessRecord): void;
+  ended(now: string): void;
+}
+
 interface RunRecorder {
   started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null }): void;
   ended(runId: string, outcome: CheckRunOutcome, result: CommandRun | null, at: string): void;
@@ -475,6 +488,27 @@ export class Engine {
         transaction(this.db, () => markAttemptProcessEnded(this.db, attempt.attemptId, now));
       }),
     );
+    // The same for the processes of role calls: the call a restart cut short is
+    // recorded as of unknown size when its step runs again, and nothing it
+    // started may still be running by then.
+    await Promise.all(
+      listOpenProcessRoleCalls(this.db).map(async (call) => {
+        const record = call.process;
+        if (!record) return;
+        const label = `executor process ${record.pid} of role call ${call.callId} (${call.purpose})`;
+        if (!isRunning(record)) {
+          this.log(`order ${call.orderId}: ${label} already ended`);
+        } else if (await stopGroup(record)) {
+          this.log(`order ${call.orderId}: stopped leftover ${label}`);
+        } else {
+          // Left recorded as open, so the next start tries again.
+          this.log(`order ${call.orderId}: could not stop leftover ${label}`);
+          return;
+        }
+        const now = this.now();
+        transaction(this.db, () => markRoleCallProcessEnded(this.db, call.callId, now));
+      }),
+    );
     // The same for check commands: a review that was cut short runs again from
     // the start, so its command must not still be running beside the new run.
     await Promise.all(
@@ -545,9 +579,46 @@ export class Engine {
   }
 
   private async spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): Promise<ExecutorChild> {
+    return this.startIn(this.attemptHome(orderId, attemptId), view, argv, options);
+  }
+
+  // Where the process of an attempt is recorded.
+  private attemptHome(orderId: string, attemptId: string): ProcessHome {
+    return {
+      orderId,
+      id: attemptId,
+      what: 'attempt',
+      open: () => {
+        const recorded = getAttempt(this.db, attemptId);
+        return recorded?.process != null && recorded.processEndedAt === null;
+      },
+      record: (record) => transaction(this.db, () => recordAttemptProcess(this.db, attemptId, record)),
+      ended: (now) => transaction(this.db, () => markAttemptProcessEnded(this.db, attemptId, now)),
+    };
+  }
+
+  // Where the process of a role call is recorded.
+  private roleHome(orderId: string, callId: string): ProcessHome {
+    return {
+      orderId,
+      id: callId,
+      what: 'role call',
+      open: () => {
+        const recorded = getRoleCall(this.db, callId);
+        return recorded?.process != null && recorded.processEndedAt === null;
+      },
+      record: (record) => transaction(this.db, () => recordRoleCallProcess(this.db, callId, record)),
+      ended: (now) => transaction(this.db, () => markRoleCallProcessEnded(this.db, callId, now)),
+    };
+  }
+
+  // Start the process behind the wall, record it on its home (an attempt, or a
+  // role call) before it can matter, and stop its group when the call is stopped.
+  private async startIn(home: ProcessHome, view: WallView, argv: readonly string[], options: SpawnOptions): Promise<ExecutorChild> {
+    const { orderId } = home;
     const before = this.calls.get(orderId);
     if (!before || before.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
-    await this.endPrevious(orderId, attemptId);
+    await this.endPrevious(home);
     const walled = await this.wall.wrap(argv, view, process.env, {
       hosts: options.hosts ?? [],
       ...(options.read === undefined ? {} : { read: options.read }),
@@ -562,7 +633,7 @@ export class Engine {
       walled.release();
       throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
     }
-    if (this.children.has(attemptId)) {
+    if (this.children.has(home.id)) {
       walled.release();
       throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
     }
@@ -576,15 +647,15 @@ export class Engine {
     // What the wall set up for this one process goes when the process does.
     void started.exited.then(walled.release, walled.release);
     try {
-      transaction(this.db, () => recordAttemptProcess(this.db, attemptId, started.record));
+      home.record(started.record);
     } catch (error) {
       // An unrecorded process could not be found after a restart: stop it now.
       void stopGroup(started.record, 0);
       throw error;
     }
-    this.children.set(attemptId, started);
+    this.children.set(home.id, started);
     void started.ended.then(() => this.exitedChildren.add(started));
-    this.log(`order ${orderId}: attempt ${attemptId} started executor process ${started.record.pid} (${started.record.executable})`);
+    this.log(`order ${orderId}: ${home.what} ${home.id} started executor process ${started.record.pid} (${started.record.executable})`);
     // Stopping the call starts stopping the group at once; the call itself
     // returns only once the group is gone (settleChild).
     controller.signal.addEventListener('abort', () => void stopGroup(started.record), { once: true });
@@ -599,37 +670,37 @@ export class Engine {
 
   // A call runs one process at a time. Once a process has ended, the next may
   // start; what the ended one left running in its group is stopped first, as
-  // at the end of a call, and the attempt then records the next.
-  private async endPrevious(orderId: string, attemptId: string): Promise<void> {
-    const previous = this.children.get(attemptId);
+  // at the end of a call, and the home then records the next.
+  private async endPrevious(home: ProcessHome): Promise<void> {
+    const previous = this.children.get(home.id);
     if (!previous) {
       // A process on record that this service did not start is one a crash left: the start-up pass stops those.
-      const recorded = getAttempt(this.db, attemptId);
-      if (recorded?.process && recorded.processEndedAt === null) throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
+      if (home.open()) throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
       return;
     }
     if (!this.exitedChildren.has(previous)) throw new VigivelaError('invalid_request', ONE_AT_A_TIME);
-    await this.settleChild(orderId, attemptId);
-    if (this.children.has(attemptId)) throw new VigivelaError('invalid_request', 'What the previous process of this call left running could not be stopped, so no other is started.');
+    await this.settleChild(home);
+    if (this.children.has(home.id)) throw new VigivelaError('invalid_request', 'What the previous process of this call left running could not be stopped, so no other is started.');
   }
 
   // At the end of a call, nothing the call started may keep running: not the
   // process, and not a process it left behind in its group after it exited.
   // Only then does the call return, so no later step of the order can start
   // beside it. A group that cannot be stopped stays recorded as open, and the
-  // next start tries again.
-  private async settleChild(orderId: string, attemptId: string): Promise<void> {
-    const child = this.children.get(attemptId);
-    if (!child) return;
-    const label = `executor process ${child.record.pid} of attempt ${attemptId}`;
+  // next start tries again. Whether the group is gone.
+  private async settleChild(home: ProcessHome): Promise<boolean> {
+    const child = this.children.get(home.id);
+    if (!child) return true;
+    const label = `executor process ${child.record.pid} of ${home.what} ${home.id}`;
     const outlived = isRunning(child.record);
     if (!(await stopGroup(child.record))) {
-      this.log(`order ${orderId}: could not stop ${label} after its call`);
-      return;
+      this.log(`order ${home.orderId}: could not stop ${label} after its call`);
+      return false;
     }
-    this.children.delete(attemptId);
-    if (outlived) this.log(`order ${orderId}: stopped ${label}, which outlived its call`);
-    transaction(this.db, () => markAttemptProcessEnded(this.db, attemptId, this.now()));
+    this.children.delete(home.id);
+    if (outlived) this.log(`order ${home.orderId}: stopped ${label}, which outlived its call`);
+    home.ended(this.now());
+    return true;
   }
 
   // Abort executor calls in flight and wait for the runners. An aborted call is
@@ -1089,12 +1160,13 @@ export class Engine {
         round,
         rounds,
       }),
-      tools: (callId): RoleTools => ({
+      tools: (callId): RoleTools & { dispose: () => Promise<void> } => ({
         reportUsage: (entry) => {
           recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
         },
         read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
         list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
+        ...this.projectSpawn(row.orderId, callId, row.projectId, project.root),
       }),
       invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools as RoleTools, signal),
       parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
@@ -2757,7 +2829,97 @@ export class Engine {
         recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
       },
       label: `order ${row.orderId}`,
+      orderId: row.orderId,
     });
+  }
+
+  // What a process of a role is shown as the project: what a work copy would
+  // hold, read-only, with the hidden paths of the accepted checks (and the
+  // places links lead to) covered, worked out for `source`, the copy it is.
+  private readOnlyView(projectId: ProjectId, projectRoot: string, source: string): WallView {
+    return this.view(projectRoot, source, false, this.holdoutAt(projectId, [source], source));
+  }
+
+  // The copy of a tree that a role's commands and processes see, made when the
+  // call first needs one and kept for the call: the secrets directories and
+  // `.git` are not in it. Where the tree is a copy already (a canary's), it is
+  // that. `drop` removes what was made.
+  private copyHolder(projectId: ProjectId, tree: string, copy: boolean): { shown: () => string; drop: () => void } {
+    let held: WorkCopy | null = null;
+    return {
+      shown: () => {
+        if (copy) return tree;
+        if (held === null) {
+          const made = workCopyAt(this.workBase, newId('att'));
+          try {
+            // As a canary's copy is made: the hidden paths are in it and the wall covers them, so that they answer here as they always did.
+            createWorkCopy(tree, made, this.kept(projectId).dirs);
+          } catch (error) {
+            this.dropWorkCopy(made);
+            throw new Error(`the copy of the project to run in could not be made: ${(error as Error).message}`);
+          }
+          held = made;
+        }
+        return held.tree;
+      },
+      drop: () => {
+        if (held !== null) this.dropWorkCopy(held);
+        held = null;
+      },
+    };
+  }
+
+  // The `spawn` of a role's tools, recorded on its call, and the end of what it
+  // started. `view` is asked at the first process. `settle` stops the process
+  // and what it left running and records its end; it says whether they are gone.
+  private roleSpawn(orderId: OrderId, callId: string, view: () => WallView): { spawn: RoleTools['spawn']; settle: () => Promise<boolean> } {
+    const home = this.roleHome(orderId, callId);
+    return {
+      spawn: async (argv, options) => this.startIn(home, view(), argv, options ?? {}),
+      settle: () => this.settleChild(home),
+    };
+  }
+
+  // The tools' `spawn` of a role that reads the project itself (the resolver,
+  // the evaluator at negotiation): a read-only view of a copy of the project,
+  // made at the first process and removed when the call ends.
+  private projectSpawn(orderId: OrderId, callId: string, projectId: ProjectId, projectRoot: string): { spawn: RoleTools['spawn']; dispose: () => Promise<void> } {
+    const holder = this.copyHolder(projectId, projectRoot, false);
+    const roles = this.roleSpawn(orderId, callId, () => this.readOnlyView(projectId, projectRoot, holder.shown()));
+    return {
+      spawn: roles.spawn,
+      dispose: async () => {
+        if (await roles.settle()) holder.drop();
+      },
+    };
+  }
+
+  // The `spawn` of the arbiter: its process starts in an empty directory the
+  // service makes at the first process and removes with the call, and it sees
+  // nothing of the project (R2: no file content reaches the arbiter).
+  private emptySpawn(orderId: OrderId, callId: string): { spawn: ArbiterTools['spawn']; dispose: () => Promise<void> } {
+    let held: WorkCopy | null = null;
+    const roles = this.roleSpawn(orderId, callId, () => {
+      if (held === null) {
+        const made = workCopyAt(this.workBase, newId('att'));
+        try {
+          mkdirSync(made.tree, { recursive: true, mode: 0o700 });
+        } catch (error) {
+          this.dropWorkCopy(made);
+          throw new Error(`the empty directory to run in could not be made: ${(error as Error).message}`);
+        }
+        held = made;
+      }
+      return this.view(held.tree, held.tree, false);
+    });
+    return {
+      spawn: roles.spawn,
+      dispose: async () => {
+        if (!(await roles.settle())) return;
+        if (held !== null) this.dropWorkCopy(held);
+        held = null;
+      },
+    };
   }
 
   // The tools of a judge call on a tree: `read` and `list` of the tree, and
@@ -2782,36 +2944,28 @@ export class Engine {
     recorder: RunRecorder;
     reportUsage: JudgeTools['reportUsage'];
     label: string;
-  }): JudgeTools & { dispose: () => void } {
+    // The order whose call this is, where the call is recorded and a process of
+    // the evaluator is too; null for a canary run's call, which has no `spawn` yet.
+    orderId: OrderId | null;
+  }): JudgeTools & { dispose: () => Promise<void> } {
     let started = 0;
-    let held: WorkCopy | null = null;
-    // Where the commands of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
-    const shown = (): string => {
-      if (input.copy) return input.tree;
-      if (held === null) {
-        const copy = workCopyAt(this.workBase, newId('att'));
-        try {
-          // As a canary's copy is made: the hidden paths are in it and the wall covers them, so that they answer here as they always did.
-          createWorkCopy(input.tree, copy, this.kept(input.projectId).dirs);
-        } catch (error) {
-          this.dropWorkCopy(copy);
-          throw new Error(`the copy of the project to run in could not be made: ${(error as Error).message}`);
-        }
-        held = copy;
-      }
-      return held.tree;
-    };
+    // Where the commands and the processes of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
+    const holder = this.copyHolder(input.projectId, input.tree, input.copy);
+    const shown = holder.shown;
+    const roles = input.orderId === null ? null : this.roleSpawn(input.orderId, input.callId, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
     const { projectId, projectRoot, tree, recorder } = input;
     const dirs = this.dirsAt(tree, input.copy);
     const holdout = this.holdoutAt(projectId, [tree], tree);
     return {
-      dispose: () => {
-        if (held !== null) this.dropWorkCopy(held);
-        held = null;
+      // The processes first: the copy they run in goes only once they are gone.
+      dispose: async () => {
+        if (roles !== null && !(await roles.settle())) return;
+        holder.drop();
       },
       reportUsage: input.reportUsage,
       read: async (path) => readProjectFile(tree, path, dirs, holdout),
       list: async (path) => listProjectDir(tree, path, dirs, holdout),
+      spawn: (argv, options) => (roles === null ? Promise.reject(new Error(SPAWN_NOT_IN_CANARY)) : roles.spawn(argv, options)),
       run: async (argv, options): Promise<RoleRun> => {
         if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
         if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
@@ -2822,8 +2976,7 @@ export class Engine {
         // As a check's command: behind the wall, the project read-only, the environment of a check.
         let walled;
         try {
-          const source = shown();
-          walled = await this.wall.wrap(argv, this.view(projectRoot, source, false, this.holdoutAt(projectId, [source], source)), checkEnvironment(process.env));
+          walled = await this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, shown()), checkEnvironment(process.env));
         } catch (error) {
           throw new Error(`The command could not be started: ${(error as Error).message}`);
         }
@@ -3086,12 +3239,13 @@ export class Engine {
         checks: base.checks,
         remainingTokens,
       }),
-      tools: (callId): RoleTools => ({
+      tools: (callId): RoleTools & { dispose: () => Promise<void> } => ({
         reportUsage: (entry) => {
           recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
         },
         read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout),
         list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
+        ...this.projectSpawn(row.orderId, callId, row.projectId, project.root),
       }),
       invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
       parse: (raw) => parseResolveResponse(raw, clarifying !== null),
@@ -3111,7 +3265,7 @@ export class Engine {
     // `callId` is the ID the call is recorded under; the request carries it (roleCallId).
     make: (call: number, callId: string) => RoleRequest;
     // The tools of the call; where they hold something to give back, they have `dispose`, called when the call ends.
-    tools: (callId: string, signal: AbortSignal) => (RoleTools | ArbiterTools) & { dispose?: () => void };
+    tools: (callId: string, signal: AbortSignal) => (RoleTools | ArbiterTools) & { dispose?: () => void | Promise<void> };
     invoke: (request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal) => Promise<unknown>;
     parse: (raw: unknown) => RoleResponse;
   }): Promise<RoleCallRow> {
@@ -3138,7 +3292,7 @@ export class Engine {
     this.calls.set(row.orderId, controller);
     let response: RoleResponse = { kind: 'error', message: 'The role did not answer.', retryable: false, usage: [] };
     let outcome = 'error';
-    let held: { dispose?: () => void } | null = null;
+    let held: { dispose?: () => void | Promise<void> } | null = null;
     try {
       const tools = input.tools(callId, controller.signal);
       held = tools;
@@ -3156,7 +3310,8 @@ export class Engine {
       outcome = 'error';
     } finally {
       this.calls.delete(row.orderId);
-      held?.dispose?.();
+      // What the role started is stopped, and what was made for it removed, before the call returns.
+      await held?.dispose?.();
     }
     if (this.stopping) throw new Error('The service is stopping.');
     const now = this.now();
@@ -3544,10 +3699,11 @@ export class Engine {
             requests: events.filter((e) => CHANGE_REQUESTS.includes(e.kind)).length,
           },
         }),
-      tools: (callId): ArbiterTools => ({
+      tools: (callId): ArbiterTools & { dispose: () => Promise<void> } => ({
         reportUsage: (entry) => {
           recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.arbitrate }, this.now(), callId);
         },
+        ...this.emptySpawn(row.orderId, callId),
       }),
       invoke: (request, tools, signal) => (executor.arbitrate as NonNullable<ExecutorAdapter['arbitrate']>)(request as ArbitrateRequest, tools, signal),
       parse: (raw) => parseArbitrateResponse(raw),
@@ -4048,6 +4204,7 @@ export class Engine {
         recorder,
         reportUsage: count,
         label,
+        orderId: null,
       });
       let response: JudgeResponse;
       try {
@@ -4201,7 +4358,7 @@ export class Engine {
       };
     } finally {
       this.calls.delete(orderId);
-      await this.settleChild(orderId, attemptId);
+      await this.settleChild(this.attemptHome(orderId, attemptId));
     }
     const refused = this.refused.get(attemptId);
     this.refused.delete(attemptId);
@@ -4588,6 +4745,9 @@ export class Engine {
 const MAX_TIMER_MS = 2_000_000_000;
 
 // Why the service ended a call, as a sentence.
+// What a canary run's judge tools say to `spawn` until the run records the processes of its calls.
+const SPAWN_NOT_IN_CANARY = 'spawn is not available in a canary run.';
+
 const ONE_AT_A_TIME = 'An executor call runs one process at a time: the one before has not ended.';
 
 function endedBecause(refusals: AttemptRefusals): string {
