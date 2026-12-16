@@ -1,0 +1,77 @@
+// Storage for what is true of the machine: the executor new projects get by
+// default and the directories the wall shows besides the system's. Every
+// change is a new row with who made it and when; the latest row is in force
+// and a row is never updated or removed. Each row carries both parts, so a
+// change of one part keeps the other as it was.
+import type { Database } from './database.ts';
+import type { ChoiceSettings } from './executors.ts';
+
+export const MACHINE_PARTS = ['default_executor', 'wall_directories'] as const;
+export type MachinePart = (typeof MACHINE_PARTS)[number];
+
+export interface MachineSettingsRow {
+  settingId: string;
+  // The default executor's name, with the settings the owner agreed to; both null when there is none.
+  executor: string | null;
+  settings: ChoiceSettings | null;
+  // The directories the wall shows besides the system's, absolute; null when none were set.
+  wallRead: string[] | null;
+  // The parts this row changed (the others were kept from the row before).
+  changed: MachinePart[];
+  changedBy: string;
+  changedAt: string;
+}
+
+interface RawSetting {
+  setting_id: string;
+  executor: string | null;
+  settings: string | null;
+  wall_read: string | null;
+  changed: string;
+  changed_by: string;
+  changed_at: string;
+}
+
+const COLUMNS = 'setting_id, executor, settings, wall_read, changed, changed_by, changed_at';
+
+function toRow(raw: RawSetting): MachineSettingsRow {
+  return {
+    settingId: raw.setting_id,
+    executor: raw.executor,
+    settings: raw.settings === null ? null : (JSON.parse(raw.settings) as ChoiceSettings),
+    wallRead: raw.wall_read === null ? null : (JSON.parse(raw.wall_read) as string[]),
+    changed: JSON.parse(raw.changed) as MachinePart[],
+    changedBy: raw.changed_by,
+    changedAt: raw.changed_at,
+  };
+}
+
+// The settings in force: the latest row. Undefined on a machine nobody set up.
+export function latestMachineSettings(db: Database): MachineSettingsRow | undefined {
+  const raw = db.query<RawSetting, []>(`SELECT ${COLUMNS} FROM machine_settings ORDER BY rowid DESC LIMIT 1`).get();
+  return raw ? toRow(raw) : undefined;
+}
+
+// The row that last changed a part: who set it as it stands, and when.
+export function lastChangeOf(db: Database, part: MachinePart): MachineSettingsRow | undefined {
+  const raw = db
+    .query<RawSetting, [string]>(`SELECT ${COLUMNS} FROM machine_settings WHERE EXISTS (SELECT 1 FROM json_each(changed) WHERE value = ?) ORDER BY rowid DESC LIMIT 1`)
+    .get(part);
+  return raw ? toRow(raw) : undefined;
+}
+
+export function listMachineSettings(db: Database): MachineSettingsRow[] {
+  return db.query<RawSetting, []>(`SELECT ${COLUMNS} FROM machine_settings ORDER BY rowid`).all().map(toRow);
+}
+
+export function insertMachineSettings(db: Database, row: MachineSettingsRow): void {
+  db.query(`INSERT INTO machine_settings (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+    row.settingId,
+    row.executor,
+    row.settings === null ? null : JSON.stringify(row.settings),
+    row.wallRead === null ? null : JSON.stringify(row.wallRead),
+    JSON.stringify(row.changed),
+    row.changedBy,
+    row.changedAt,
+  );
+}

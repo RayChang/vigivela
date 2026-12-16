@@ -17,6 +17,8 @@ import {
   parseObserveParams,
   parseInitParams,
   parseListParams,
+  parseMachineChangeParams,
+  parseMachineShowParams,
   parseStatusParams,
   parseSubmitParams,
   PROTOCOL_VERSION,
@@ -29,7 +31,7 @@ import {
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
-import { detectWall, realPath } from '../engine/wall.ts';
+import { detectWall, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE_INHERIT, probeClaudeCode } from '../executor/claude-code.ts';
 import { credentialReader } from '../executor/credentials.ts';
@@ -38,7 +40,11 @@ import { callerOf, issueControlToken, requirePerson, type Caller, type ControlTo
 import { handleDecision } from './decisions.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
+import { listOpenProcessRuns } from '../store/canaries.ts';
+import { listOpenCheckRuns } from '../store/checks.ts';
+import { listOpenProcessAttempts } from '../store/engine.ts';
 import { latestPolicySet } from '../store/policy.ts';
+import { listOpenProcessRoleCalls } from '../store/roles.ts';
 import {
   handleAuditsDone,
   handleAuditsShow,
@@ -53,17 +59,33 @@ import {
   handlePolicyShow,
   handleInit,
   handleList,
+  handleMachineChange,
+  handleMachineShow,
+  handleWallLook,
   handleObserve,
   handleReport,
   handleStatus,
   handleSubmit,
+  wallInputsNow,
+  wallReadValue,
   type ServiceContext,
+  type WallInputs,
+  type WallKeeper,
 } from './handlers.ts';
 import { handleDoctorShow } from './doctor.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { acquireServiceLock } from './lock.ts';
 
 export type Logger = (message: string) => void;
+
+// The wall in force, in a line of the service's log.
+function describeWall(wall: Wall): string {
+  return wall.containment.mode === 'bwrap'
+    ? 'wall: in force (bubblewrap)'
+    : wall.containment.mode === 'srt'
+      ? 'wall: in force (sandbox runtime)'
+      : `wall: ${wall.containment.mode}: ${wall.containment.detail}`;
+}
 
 export interface RunningService {
   health: HealthResult;
@@ -108,6 +130,14 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleDoctorShow(ctx, parseListParams(body));
     case 'config.executor':
       return handleConfigExecutor(ctx, parseConfigExecutorParams(body));
+    case 'machine.show':
+      parseMachineShowParams(body);
+      return handleMachineShow(ctx);
+    case 'machine.change':
+      return handleMachineChange(ctx, parseMachineChangeParams(body));
+    case 'wall.look':
+      parseMachineShowParams(body);
+      return handleWallLook(ctx);
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body));
     case 'order.list':
@@ -173,6 +203,20 @@ function admitPerson(caller: Caller, method: RpcMethod, log: Logger): Interface 
   }
 }
 
+// What runs behind the wall now that the wall itself does not know of: a
+// process the service has on record and has not seen end (an attempt's, a role
+// call's, a canary run's, a check command's). A process is recorded before
+// its call can use it and marked ended only once nothing it started is left,
+// so this covers what a process left running in its group. The sentence, or
+// null when nothing runs.
+function workRunning(db: Database): string | null {
+  if (listOpenProcessAttempts(db).length > 0) return "an attempt's process";
+  if (listOpenProcessRoleCalls(db).length > 0) return "a role call's process";
+  if (listOpenProcessRuns(db).length > 0) return "a canary run's process";
+  if (listOpenCheckRuns(db).length > 0) return "a check command's process";
+  return null;
+}
+
 async function readJson(req: Request): Promise<unknown> {
   const text = await req.text();
   if (text === '') return {};
@@ -223,14 +267,22 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
-  // Decided once, before anything is issued: what confines executor processes
-  // and check commands. The service's own directories are never shown behind
-  // it, judged by where they really are (a project's files are copied and
-  // shown by location). A setting it does not know keeps the service from starting.
+  // Decided when the service starts, and again when a person asks it to look
+  // (wall.look): what confines executor processes and check commands. The
+  // service's own directories are never shown behind it, judged by where they
+  // really are (a project's files are copied and shown by location). The
+  // directories it shows besides the system's come from VIGIVELA_WALL_READ
+  // where the service's environment sets it, else from the machine's
+  // settings; the two are never merged. A setting it does not know keeps the
+  // service from starting.
   const hidden = [paths.stateDir, paths.runtimeDir].map(realPath);
-  let wall;
+  const detect = (inputs: WallInputs): Promise<Wall> =>
+    detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
+  const NOTHING: WallInputs = { source: 'none', directories: [] };
+  let wall: SwitchableWall<WallInputs>;
   try {
-    wall = await detectWall({ mode: process.env.VIGIVELA_WALL, read: process.env.VIGIVELA_WALL_READ, hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
+    const inputs = wallInputsNow(db, process.env);
+    wall = new SwitchableWall(await detect(inputs), inputs);
   } catch (error) {
     db.close();
     lock.release();
@@ -246,13 +298,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
-  log(
-    wall.containment.mode === 'bwrap'
-      ? 'wall: in force (bubblewrap)'
-      : wall.containment.mode === 'srt'
-        ? 'wall: in force (sandbox runtime)'
-        : `wall: ${wall.containment.mode}: ${wall.containment.detail}`,
-  );
+  log(describeWall(wall));
   const health: HealthResult = {
     service: SERVICE_NAME,
     protocolVersion: PROTOCOL_VERSION,
@@ -262,7 +308,14 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     socketPath: paths.socketPath,
     startedAt: new Date().toISOString(),
     containment: wall.containment,
+    wallReadFrom: wall.madeFrom.source,
   };
+  // What the service says of its wall is read from the wall in force each time, not copied: a look, whether it
+  // succeeds or not, cannot leave it saying what the wall was.
+  Object.defineProperties(health, {
+    containment: { enumerable: true, get: () => wall.containment },
+    wallReadFrom: { enumerable: true, get: () => wall.madeFrom.source },
+  });
   const now = (): string => new Date().toISOString();
   // What is installed is looked for in the service's own environment, and
   // asked who pays in the one its process is started with: the service's own
@@ -288,7 +341,27 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lock.release();
     throw error;
   }
-  const ctx: ServiceContext = { db, health, engine, executors, now };
+  // Looking for the wall again: with the inputs of now, only while no process
+  // of any call runs. A call that starts meanwhile waits for the new wall
+  // (SwitchableWall), and everything that answers about the wall reads it
+  // from the same place, so health says what the wall in force is.
+  const wallKeeper: WallKeeper = {
+    builtFrom: () => wall.madeFrom,
+    look: async () => {
+      const inputs = wallInputsNow(db, process.env);
+      try {
+        await wall.replace(() => detect(inputs), () => workRunning(db), inputs, NOTHING);
+      } catch (error) {
+        // A refusal changed nothing. Anything else means the wall in force is now one that starts nothing.
+        if (error instanceof VigivelaError && error.code === 'claim_conflict') throw error;
+        const cause = (error as Error).message;
+        log(`wall: could not be looked for again: ${cause}; ${describeWall(wall)}`);
+        throw new VigivelaError('internal', `The wall could not be set up again: ${cause} The wall in force is now one that starts nothing. Mend that, then ask the service to look for the wall again.`, { cause });
+      }
+      log(`wall: looked for again (directories from ${inputs.source === 'none' ? 'nowhere' : inputs.source === 'machine' ? "the machine's settings" : 'VIGIVELA_WALL_READ'}): ${describeWall(wall)}`);
+    },
+  };
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {

@@ -736,6 +736,44 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE canary_runs ADD COLUMN process_ended_at TEXT;
     `,
   },
+  {
+    // Setting up a machine, slice 3: what is true of the machine, kept by the
+    // service. Every change is a new row with who made it and when; the latest
+    // row is in force, as for a project's executor (project_executor_choices),
+    // and a row is never updated or removed (the triggers). A row carries both
+    // parts: the executor new projects get by default (executor and settings,
+    // both NULL when there is none; the settings are those of an executor
+    // choice, with the credential as a reference, never a key), and the
+    // directories the wall shows besides the system's (wall_read, a JSON list
+    // of absolute paths, NULL when none were set). A change of one part keeps
+    // the other as it was; "changed" lists the parts this row changed, so that
+    // the answer can say who set each part and when. Additive: a new table.
+    version: 18,
+    sql: `
+      CREATE TABLE machine_settings (
+        setting_id TEXT PRIMARY KEY,
+        executor TEXT,
+        settings TEXT,
+        wall_read TEXT,
+        changed TEXT NOT NULL,
+        changed_by TEXT NOT NULL,
+        changed_at TEXT NOT NULL,
+        CHECK ((executor IS NULL) = (settings IS NULL))
+      );
+
+      CREATE TRIGGER machine_settings_are_not_updated
+      BEFORE UPDATE ON machine_settings
+      BEGIN
+        SELECT RAISE(ABORT, 'machine settings are kept as they were: a change is a new row');
+      END;
+
+      CREATE TRIGGER machine_settings_are_not_deleted
+      BEFORE DELETE ON machine_settings
+      BEGIN
+        SELECT RAISE(ABORT, 'machine settings are kept as they were: a change is a new row');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

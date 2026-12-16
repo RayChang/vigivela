@@ -1,0 +1,77 @@
+// Contract: the machine's settings and the wall looked for again are public
+// records. Their shape is fixed here: a field may be added, never removed or
+// renamed, without a new schema version (AGENTS.md, "Public contracts").
+// The records are those the built service answers, on a machine with no wall
+// (VIGIVELA_WALL=off) and no tool of its own.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { SCHEMA_VERSION, type MachineSettingsView, type WallLookResult } from '../../src/core/contracts.ts';
+import type { HealthResult } from '../../src/core/protocol.ts';
+import { cleanup, makeSandbox, runCli, startService } from '../helpers/harness.ts';
+import { BILLING, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
+import { serviceRpc } from '../helpers/orders.ts';
+
+afterEach(cleanup);
+
+const keys = (value: object): string[] => Object.keys(value).sort();
+
+const WALL = ['changedSince', 'containment', 'directories', 'readFrom', 'remedy'];
+
+test('machine.show, machine.change and wall.look answer records of this shape, with the schema version', async () => {
+  const sb = await makeSandbox();
+  sb.env.VIGIVELA_WALL = 'off';
+  await startService(sb);
+
+  // Nothing set: every part is absent and says so.
+  const empty = (await serviceRpc<MachineSettingsView>(sb, 'machine.show', {})).body;
+  assert.equal(empty.schemaVersion, SCHEMA_VERSION);
+  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'defaultExecutor', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual([empty.defaultExecutor, empty.wallDirectories, empty.changedBy, empty.changedAt], [null, null, null, null]);
+  assert.deepEqual(keys(empty.wall), WALL);
+  assert.deepEqual(empty.wall.containment.mode, 'off');
+  assert.equal(typeof empty.wall.containment.detail, 'string');
+  assert.deepEqual([empty.wall.remedy, empty.wall.readFrom, empty.wall.changedSince], [null, 'environment', false]);
+  assert.ok(Array.isArray(empty.wall.directories));
+
+  // The directories part, as a person sets it.
+  const set = await serviceRpc<MachineSettingsView>(sb, 'machine.change', { wallRead: ['/opt/tools'], requester: 'ann' });
+  assert.equal(set.status, 200);
+  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'defaultExecutor', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual(keys(set.body.wallDirectories ?? {}), ['directories', 'setAt', 'setBy']);
+  assert.deepEqual(set.body.wallDirectories?.directories, ['/opt/tools']);
+  assert.equal(set.body.wallDirectories?.setBy, 'person:ann');
+  assert.equal(set.body.changedBy, 'person:ann');
+  assert.match(set.body.changedAt ?? '', /^\d{4}-\d\d-\d\dT/);
+
+  // The wall asked for again.
+  const looked = await serviceRpc<WallLookResult>(sb, 'wall.look', {});
+  assert.equal(looked.status, 200);
+  assert.deepEqual(keys(looked.body), ['schemaVersion', 'wall']);
+  assert.equal(looked.body.schemaVersion, SCHEMA_VERSION);
+  assert.deepEqual(keys(looked.body.wall), WALL);
+  assert.equal(looked.body.wall.containment.mode, 'off');
+
+  // Where the wall's directories came from is in the service's status too, beside the wall.
+  const health = (await runCli(sb, sb.base, ['service', 'status', '--json'])).json<HealthResult>();
+  assert.ok(['environment', 'machine', 'none'].includes(health.wallReadFrom));
+  assert.deepEqual(keys(health.containment), ['detail', 'mode']);
+});
+
+test('the default executor is a record of this shape, and its credential is a reference or null', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [] }, {}, { choose: false });
+  const set = await serviceRpc<MachineSettingsView>(d.sb, 'machine.change', { requester: 'ann', defaultExecutor: { executor: 'claude-code', billing: BILLING, model: 'a-model', maxTokens: 1000, maxAttempts: 2, callTimeoutSeconds: 300 } });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const chosen = set.body.defaultExecutor;
+  assert.deepEqual(keys(chosen ?? {}), ['billingSource', 'budget', 'callTimeoutSeconds', 'credential', 'executor', 'model', 'setAt', 'setBy']);
+  assert.deepEqual(chosen && { ...chosen, setAt: 'x' }, {
+    executor: 'claude-code',
+    model: 'a-model',
+    billingSource: BILLING,
+    credential: null,
+    budget: { maxTokens: 1000, maxAttempts: 2 },
+    callTimeoutSeconds: 300,
+    setBy: 'person:ann',
+    setAt: 'x',
+  });
+  assert.equal(set.body.wallDirectories, null);
+});
