@@ -13,6 +13,7 @@ Step 2 of the first version (`docs/vigivela-implementation-plan.md`, "The first 
 - [x] A reader who did not write it checks it against the design of autonomous delivery and the specification (D2 of the first version): two rounds, 2026-12-16, drift found both times
 - [x] The design corrected for every finding of both rounds
 - [x] Dispatch table (`dispatch.md`), approved by the user (D1)
+- [x] Task 1 of `dispatch.md`: the two faults of the model API route, red first (implementer, then verifier `VERDICT: PASS`, 2026-12-16)
 - [ ] Slice 1: the service lets a role start a process
 - [ ] Slice 2: Claude Code as resolver, arbiter and evaluator at negotiation
 - [ ] Slice 3: Claude Code as evaluator at judgment, in two steps
@@ -23,3 +24,5 @@ Step 2 of the first version (`docs/vigivela-implementation-plan.md`, "The first 
 ## Open items
 
 1. **Other stores of committed files** (`.jj`, `.hg`, `.svn`) are not left out of a work copy or of the evaluator's view; only `.git` is. Deferred: no project of the user's uses them; a hidden file committed there would reach a role. Recommended: one shared list of such directories, after the first version.
+2. **A test that fails under load.** "retries by the service stop when the next wait would pass the time allowance" (`test/integration/drill-ladder.test.ts`, a `waitFor` timeout in `test/helpers/harness.ts:275`) failed once in the verifier's whole-suite run of task 1 (901 pass, 24 skip, 1 fail; about 24 minutes, alongside other runs) and passed when its file was run alone (26 pass). Not caused by task 1 (retry timing). Deferred to the whole-suite run of slice 4: if it fails again there, it goes to `tasks/2026-12-14-flaky-lock-and-bridge-tests/`.
+
