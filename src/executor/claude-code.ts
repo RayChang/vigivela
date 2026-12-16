@@ -21,14 +21,20 @@ import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse,
 import {
   AnswerError,
   checksSection,
+  CLAUDE_TOOL_WORDS,
   contextSection,
+  failureKindIn,
   INTAKE_SCHEMA,
   isRecord,
   limitsSection,
   objectionsSection,
   orderSection,
+  parserAnswer,
   PROPOSAL_RULES,
   returnedSection,
+  ROLE_SCHEMAS,
+  roleBrief,
+  roleSystem,
   section,
   shared,
   text,
@@ -36,6 +42,19 @@ import {
   WORK_SCHEMA,
   bullets,
 } from './brief.ts';
+import {
+  PHASE_OF,
+  type ArbiterTools,
+  type ArbitrateRequest,
+  type ArbitrateResponse,
+  type NegotiateRequest,
+  type NegotiateResponse,
+  type ResolveRequest,
+  type ResolveResponse,
+  type RoleRequest,
+  type RoleResponse,
+  type RoleTools,
+} from './roles.ts';
 
 export { INTAKE_SCHEMA, WORK_SCHEMA };
 
@@ -76,6 +95,21 @@ export const CLAUDE_CODE_TOOLS = {
   intake: ['Read', 'Glob', 'Grep'],
   execute: ['Read', 'Glob', 'Grep', 'Edit', 'Write'],
 } as const;
+
+// What the agent is given for a judging role: the evaluator at negotiation and the resolver read the
+// project through the program's own tools, in the read-only view the service gives; the arbiter has
+// none, and starts in an empty directory.
+export const CLAUDE_CODE_ROLE_TOOLS = {
+  negotiate: ['Read', 'Glob', 'Grep'],
+  resolve: ['Read', 'Glob', 'Grep'],
+  arbitrate: [],
+} as const;
+
+// What a role's process is started with besides what a work call's is: no settings of the project
+// (a worker may have left some in the view), no servers but the service's own (none), and the
+// most turns one role call may take (R10: 12 model requests; the program counts turns).
+export const CLAUDE_CODE_ROLE_TURNS = 12;
+const ROLE_OPTIONS = ['--setting-sources', 'user', '--strict-mcp-config', '--max-turns', String(CLAUDE_CODE_ROLE_TURNS)] as const;
 
 const CAPABILITIES = ['workspace.write'] as const;
 const PROBE_TIMEOUT_MS = 15_000;
@@ -262,9 +296,11 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     return host;
   }
 
-  async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
+  // The program that may be started for a call, and the source its usage names; or why none is. Who pays is
+  // asked each time (a fresh probe), and the program is not started where it is not who the owner chose.
+  private async ready(): Promise<{ program: string; source: string } | Extract<ExecutorResponse, { kind: 'unavailable' }>> {
     const host = await this.currentHost();
-    const unavailable = (reason: Extract<ExecutorResponse, { kind: 'unavailable' }>['reason'], detail: string): ExecutorResponse => ({ kind: 'unavailable', reason, detail, usage: [] });
+    const unavailable = (reason: Extract<ExecutorResponse, { kind: 'unavailable' }>['reason'], detail: string): Extract<ExecutorResponse, { kind: 'unavailable' }> => ({ kind: 'unavailable', reason, detail, usage: [] });
     if (host.status === 'not_installed') return unavailable('not_installed', host.detail ?? 'Claude Code is not installed.');
     if (host.status === 'login_required') return unavailable('login', host.detail ?? 'Claude Code is not logged in.');
     if (host.status !== 'ready' || host.program === null || host.billingSource === null) return unavailable('other', host.detail ?? 'Claude Code did not answer as expected.');
@@ -274,17 +310,20 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
         `Claude Code would now be paid for by ${host.billingSource}; this project's executor was chosen with ${this.settings.billingSource}. The agent was not started. Restore that billing source, or choose the executor again to agree to the new one (vigivela config executor ${CLAUDE_CODE}).`,
       );
     }
-    const source = `${CLAUDE_CODE}:${host.billingSource}`;
-    const intake = request.purpose === 'intake';
-    const argv = [
-      host.program,
+    return { program: host.program, source: `${CLAUDE_CODE}:${host.billingSource}` };
+  }
+
+  // The options every call of the program has, a work call's and a role's: the tools it may use and the schema of its answer.
+  private argvFor(program: string, toolNames: readonly string[], schema: unknown, more: readonly string[] = []): string[] {
+    return [
+      program,
       '-p',
       // No instruction files, hooks, plugins or servers of the machine's user:
       // what the agent knows of the project is what the service selected and
       // what it reads in the project.
       '--safe-mode',
       '--tools',
-      (intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute).join(','),
+      toolNames.join(','),
       // Edits inside its working directory need no question; anything else it
       // would ask about is refused, since nobody is there to answer.
       '--permission-mode',
@@ -294,15 +333,27 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       '--output-format',
       'json',
       '--json-schema',
-      JSON.stringify(intake ? INTAKE_SCHEMA : WORK_SCHEMA),
+      JSON.stringify(schema),
       '--no-session-persistence',
       ...(this.settings.model === null ? [] : ['--model', this.settings.model]),
+      ...more,
     ];
+  }
+
+  // Start the program once with `prompt` as its input and wait for it, in the time one call may take.
+  // `stopped` says why there is no output to read: the service stopped the call, or it ran out of time.
+  private async start(
+    spawn: ExecutorTools['spawn'],
+    argv: string[],
+    prompt: string,
+    program: string,
+    signal: AbortSignal,
+  ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }> } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
     let child: ExecutorChild;
     try {
-      child = await tools.spawn(argv, { stdin: intake ? intakePrompt(request) : workPrompt(request), ...claudeCodeNeeds(this.env, host.program) });
+      child = await spawn(argv, { stdin: prompt, ...claudeCodeNeeds(this.env, program) });
     } catch (error) {
-      if (error instanceof WallRefusal) return unavailable('confinement', error.message);
+      if (error instanceof WallRefusal) return { refused: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
       throw error;
     }
     let timedOut = false;
@@ -317,11 +368,50 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     } finally {
       clearTimeout(timer);
     }
-    if (signal.aborted) return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] };
+    if (signal.aborted) return { stopped: { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] } };
     if (timedOut) {
-      return { kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] };
+      return { stopped: { kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] } };
     }
-    return readAnswer(exit, request, source, this.settings.budget);
+    return { exit };
+  }
+
+  async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
+    const ready = await this.ready();
+    if ('kind' in ready) return ready;
+    const intake = request.purpose === 'intake';
+    const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, intake ? INTAKE_SCHEMA : WORK_SCHEMA);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, intake ? intakePrompt(request) : workPrompt(request), ready.program, signal);
+    if ('refused' in started) return started.refused;
+    if ('stopped' in started) return started.stopped;
+    return readAnswer(started.exit, request, ready.source, this.settings.budget);
+  }
+
+  // The judging roles it plays. Each is one run of the same program, started through the role's `spawn`: the
+  // evaluator at negotiation and the resolver in the read-only view of the project, with the program's own
+  // reading tools; the arbiter in an empty directory, with none. The check of who pays is a work call's.
+  negotiate(request: NegotiateRequest, tools: RoleTools, signal: AbortSignal): Promise<NegotiateResponse> {
+    return this.play(request, tools, signal, CLAUDE_CODE_ROLE_TOOLS.negotiate) as Promise<NegotiateResponse>;
+  }
+
+  // The resolver's share of the order's tokens is checked by the service before the call; the program is
+  // not stopped at a number of tokens, and what it used is counted when it ends.
+  resolve(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse> {
+    return this.play(request, tools, signal, CLAUDE_CODE_ROLE_TOOLS.resolve) as Promise<ResolveResponse>;
+  }
+
+  arbitrate(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse> {
+    return this.play(request, tools, signal, CLAUDE_CODE_ROLE_TOOLS.arbitrate) as Promise<ArbitrateResponse>;
+  }
+
+  // One role call: one run of the program, whose answer is the structured output, read as the model API's is.
+  private async play(request: NegotiateRequest | ResolveRequest | ArbitrateRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, toolNames: readonly string[]): Promise<RoleResponse> {
+    const ready = await this.ready();
+    if ('kind' in ready) return ready;
+    const argv = this.argvFor(ready.program, toolNames, ROLE_SCHEMAS[request.purpose], ROLE_OPTIONS);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, rolePrompt(request), ready.program, signal);
+    if ('refused' in started) return started.refused;
+    if ('stopped' in started) return started.stopped;
+    return readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
   }
 }
 
@@ -329,34 +419,40 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
 const count = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
 
-// What one call used. Input counts every token the model read: new input and
+// What one run used. Input counts every token the model read: new input and
 // what was written to or read from the prompt cache. Null where the program
 // reported no usage.
-export function usageOf(result: Record<string, unknown>, request: Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'>, source: string): UsageEntry {
+function counts(result: Record<string, unknown>): Pick<UsageEntry, 'inputTokens' | 'outputTokens' | 'totalTokens'> {
   const usage = isRecord(result.usage) ? result.usage : {};
   const read = [usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens].map(count);
   const fresh = read[0] ?? null;
   const input = fresh === null ? null : fresh + (read[1] ?? 0) + (read[2] ?? 0);
   const output = count(usage.output_tokens);
+  return { inputTokens: input, outputTokens: output, totalTokens: input === null || output === null ? null : input + output };
+}
+
+// What one work call used.
+export function usageOf(result: Record<string, unknown>, request: Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'>, source: string): UsageEntry {
   return {
     callId: `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}`,
     phase: request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry',
     source,
-    inputTokens: input,
-    outputTokens: output,
-    totalTokens: input === null || output === null ? null : input + output,
+    ...counts(result),
   };
 }
 
-// Turn what the program wrote into the adapter's response. Anything that is
-// not the agreed shape is a failed call with the reason, never a result.
-// `budget` is what a proposal is given where no agreement is in force yet.
-export function readAnswer(
-  exit: { code: number | null; signal: string | null; stdout: string; stderr: string },
-  request: ExecutorRequest,
-  source: string,
-  budget: Budget,
-): ExecutorResponse {
+// What one run of a role used. The ID holds the role call, which no other call has (a canary run's calls are
+// all the first of their revision), and the number of the run within the call. The service names the phase
+// from the purpose, as it does for the model API's roles.
+export function roleUsageOf(result: Record<string, unknown>, request: Pick<RoleRequest, 'purpose' | 'roleCallId'>, source: string, run: number): UsageEntry {
+  return { callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}`, phase: PHASE_OF[request.purpose], source, ...counts(result) };
+}
+
+type Exit = { code: number | null; signal: string | null; stdout: string; stderr: string };
+type Failed = Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }>;
+
+// What the program wrote as its one result, or the failed call that its not having written one is.
+function resultOf(exit: Exit): Record<string, unknown> | Failed {
   let result: unknown;
   try {
     result = JSON.parse(exit.stdout);
@@ -368,15 +464,29 @@ export function readAnswer(
     const said = masked(exit.stderr.trim() || exit.stdout.trim());
     return { kind: 'error', message: `Claude Code ${ended} without the result it was asked for${said ? `: ${short(said)}` : '.'}`, retryable: false, usage: [] };
   }
-  const usage = [usageOf(result, request, source)];
+  return result;
+}
+
+// The failed call a result that says it failed is, with what the run used; null for a result that succeeded.
+function failedResult(result: Record<string, unknown>, usage: UsageEntry[]): Failed | null {
+  if (result.is_error !== true && result.subtype === 'success') return null;
   const said = short(masked(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
-  if (result.is_error === true || result.subtype !== 'success') {
-    const status = count(result.api_error_status);
-    if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage };
-    if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} A login that ran out is renewed by using "claude" once as the user the service runs as; behind a wall the agent cannot renew it.`, usage };
-    const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
-    return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
-  }
+  const status = count(result.api_error_status);
+  if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage };
+  if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} A login that ran out is renewed by using "claude" once as the user the service runs as; behind a wall the agent cannot renew it.`, usage };
+  const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
+  return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
+}
+
+// Turn what the program wrote into the adapter's response. Anything that is
+// not the agreed shape is a failed call with the reason, never a result.
+// `budget` is what a proposal is given where no agreement is in force yet.
+export function readAnswer(exit: Exit, request: ExecutorRequest, source: string, budget: Budget): ExecutorResponse {
+  const result = resultOf(exit);
+  if ('kind' in result) return result as Failed;
+  const usage = [usageOf(result, request, source)];
+  const failed = failedResult(result, usage);
+  if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
   try {
@@ -385,6 +495,26 @@ export function readAnswer(
     if (!(error instanceof AnswerError)) throw error;
     return { kind: 'error', message: `Claude Code's answer is not in the agreed shape: ${error.message}`, retryable: false, usage };
   }
+}
+
+// The same for a role's run: the structured output is one JSON object, which goes to the service's parser
+// as the model API's answer does (the same step), with the usage of the run, which is the service's to
+// name whatever the agent wrote. `report` tells the service the usage as soon as it is known.
+export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string, run: number, report: (entry: UsageEntry) => void): RoleResponse {
+  const result = resultOf(exit);
+  if ('kind' in result) return result as Failed;
+  const entry = roleUsageOf(result, request, source, run);
+  report(entry);
+  const usage = [entry];
+  const failed = failedResult(result, usage);
+  if (failed !== null) return failed;
+  const answer = result.structured_output;
+  if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
+  // Failures are the service's to name: an agent that writes one would put an order to wait on a login or a quota it never met.
+  const problem = failureKindIn(answer);
+  if (problem !== null) return { kind: 'error', message: `Claude Code's answer ${problem}`, retryable: false, usage };
+  // Unvalidated by design: the shape is the parser's to check.
+  return { ...parserAnswer(request, answer, CAPABILITIES), usage } as unknown as RoleResponse;
 }
 
 export function intakePrompt(request: ExecutorRequest): string {
@@ -419,4 +549,11 @@ How your work is taken:
   parts.push(section('If you propose a change', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer as the structured output: outcome "done" with "summary", "question" with "question", "stop" with "stop", or "change" with "change".');
   return parts.join('\n\n');
+}
+
+// What a judging role is given on its standard input: the instructions of the role, written for the program's own tools
+// (what the role is and must do is the model API's text; only the sentences about tools differ), and its request, field
+// by field. The arbiter's holds nothing but its request: no field of it carries text an executor wrote (R2).
+export function rolePrompt(request: NegotiateRequest | ResolveRequest | ArbitrateRequest): string {
+  return [roleSystem(request, CLAUDE_TOOL_WORDS), roleBrief(request), 'Give your answer as the structured output, in the shape described above.'].join('\n\n');
 }

@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { ConfigView } from '../../src/core/contracts.ts';
-import { makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
+import { makeProject, makeSandbox, queryDb, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { writeFiles, type Drill } from './orders.ts';
 import { MAC, wallEnv, type Engine } from './wall.ts';
 
@@ -16,7 +16,10 @@ export interface FakeScript {
   auth?: Record<string, unknown>;
   // The status when ANTHROPIC_API_KEY is among the program's variables.
   authWithKey?: Record<string, unknown>;
-  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
+  // The steps of each purpose; see the stand-in for how one is chosen. `negotiate`, `resolve` and `arbitrate` are the judging roles.
+  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[] }[];
+  // Words that a run reports it found in its standard input, arguments or variables (`markersFound` of what it saw).
+  markers?: string[];
   // Where the program keeps its login. "keychain": not in a file, as the real
   // program does on a Mac; the stand-in then finds no login when it runs
   // where the keychain cannot be reached (behind a wall), and says so as the
@@ -26,7 +29,7 @@ export interface FakeScript {
 
 export interface FakeCall {
   kind: 'auth' | 'print';
-  purpose?: 'intake' | 'execute';
+  purpose?: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate';
   n?: number;
   argv?: string[];
   cwd?: string;
@@ -157,3 +160,52 @@ export const proposalAnswer = (overrides: Record<string, unknown> = {}): Record<
 });
 
 export const doneAnswer = (summary = 'Wrote the file.'): Record<string, unknown> => ({ outcome: 'done', summary });
+
+// What one run of the program saw, as it wrote it in its answer for `{{seen}}` (see the stand-in): a walled run can write
+// nowhere a drill reads, so the service's record of the role call holds it.
+export interface Seen {
+  purpose: string;
+  argv: string[];
+  cwd: string;
+  entries: string[] | string;
+  writeError: string | null;
+  env: string[];
+  stdinLength: number;
+  markersFound: string[];
+  stdin: string;
+  stdinCut?: boolean;
+}
+
+// The runs of the judging roles of an order, in the order they were asked: each role call with what its run saw (the answer
+// of a step that holds {{seen}} in `where`), its answer as the service recorded it, and its ID.
+export interface RoleRun {
+  callId: string;
+  purpose: string;
+  outcome: string | null;
+  response: Record<string, unknown> | null;
+  seen: Seen | null;
+}
+
+export function roleRuns(d: Pick<ClaudeDrill, 'sb'>, orderId: string): RoleRun[] {
+  const rows = queryDb<{ call_id: string; purpose: string; outcome: string | null; response: string | null }>(d.sb, 'SELECT call_id, purpose, outcome, response FROM role_calls WHERE order_id = ? ORDER BY rowid', orderId);
+  return rows.map((row) => {
+    const response = row.response === null ? null : (JSON.parse(row.response) as Record<string, unknown>);
+    // The record is the one text of the answer that parses as a JSON object with the run's arguments.
+    let seen: Seen | null = null;
+    const look = (value: unknown): void => {
+      if (seen !== null) return;
+      if (typeof value === 'string') {
+        if (!value.startsWith('{"purpose"')) return;
+        try {
+          const parsed = JSON.parse(value) as Seen;
+          if (Array.isArray(parsed.argv)) seen = parsed;
+        } catch {
+          // Not it.
+        }
+      } else if (Array.isArray(value)) value.forEach(look);
+      else if (typeof value === 'object' && value !== null) Object.values(value).forEach(look);
+    };
+    look(response);
+    return { callId: row.call_id, purpose: row.purpose, outcome: row.outcome, response, seen };
+  });
+}
