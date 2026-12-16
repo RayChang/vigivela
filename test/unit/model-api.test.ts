@@ -310,7 +310,7 @@ function agreement(over: Partial<WorkOrder> = {}): WorkOrder {
 }
 
 const CONTEXT: ContextDocument[] = [{ kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:cc', content: 'Be brief.' }];
-const BASE = { projectId: 'prj_1', orderId: 'ord_1', revision: 1, call: 1, originalRequest: PERSON };
+const BASE = { projectId: 'prj_1', orderId: 'ord_1', revision: 1, call: 1, roleCallId: 'rcl_1', originalRequest: PERSON };
 
 const negotiateRequest = (): NegotiateRequest => ({ ...BASE, purpose: 'negotiate', draft: agreement(), context: CONTEXT, checks: [{ name: 'lint', expected: 'the linter is quiet', appliesTo: ['src'] }], round: 1, rounds: 2 });
 const judgeRequest = (mayRun: boolean): JudgeRequest => ({
@@ -366,6 +366,7 @@ function arbitrateRequest(): ArbitrateRequest {
   const input: ArbiterInput = {
     order: { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: PERSON },
     call: 1,
+    roleCallId: 'rcl_1',
     gate: 'change',
     rules: RULES,
     current,
@@ -456,9 +457,9 @@ test('each role is a call on the route of a work call: its system text, a first 
       assert.deepEqual(told(model.requests[2] as Seen), [{ content: 'content of docs/changelog.md', isError: false }]);
       assert.equal(answer.kind, 'agree');
       assert.deepEqual(answer.usage.map((u) => [u.callId, u.inputTokens, u.outputTokens, u.totalTokens]), [
-        ['model-api:negotiate:r1:1:1', 100, 20, 120],
-        ['model-api:negotiate:r1:1:2', 100, 20, 120],
-        ['model-api:negotiate:r1:1:3', 50, 10, 60],
+        ['model-api:negotiate:rcl_1:1', 100, 20, 120],
+        ['model-api:negotiate:rcl_1:2', 100, 20, 120],
+        ['model-api:negotiate:rcl_1:3', 50, 10, 60],
       ]);
       // Reported as it came: the same records, by the same names.
       assert.deepEqual(reported.map((u) => u.callId), answer.usage.map((u) => u.callId));
@@ -477,7 +478,7 @@ test('each role is a call on the route of a work call: its system text, a first 
       assert.equal(told(model.requests[1] as Seen)[0]?.content, 'Run run_01EXAMPLE\nexit status: 0\nsignal: (none)\ntimed out: no\nthe end of the output:\npolite\n');
       const parsed = parseJudgeResponse(answer, new Set(['H']), true);
       assert.deepEqual(parsed.kind === 'verdicts' ? parsed.verdicts[0]?.runs : null, ['run_01EXAMPLE']);
-      assert.equal(parsed.usage.every((u) => u.phase === 'evaluation' && u.callId.startsWith('model-api:judge:r1:1:')), true);
+      assert.equal(parsed.usage.every((u) => u.phase === 'evaluation' && u.callId.startsWith('model-api:judge:rcl_1:')), true);
     },
   );
   // arbitrate: one request, no tool.
@@ -489,7 +490,7 @@ test('each role is a call on the route of a work call: its system text, a first 
       assert.deepEqual(model.requests[0]?.tools, []);
       assert.equal('tools' in model.requests[0]!.body, false, 'no tool is sent at all');
       assert.equal(parseArbitrateResponse(answer).usage[0]?.phase, 'arbitration');
-      assert.deepEqual(reported.map((u) => u.callId), ['model-api:arbitrate:r1:1:1']);
+      assert.deepEqual(reported.map((u) => u.callId), ['model-api:arbitrate:rcl_1:1']);
     },
   );
   // resolve: reads, answers a block with an approach, and a question with an answer.
@@ -717,7 +718,7 @@ test('a refusal, text that is not one JSON object, the request cap, the call\'s 
       const answer = await executor.judge(judgeRequest(true), tools, noSignal);
       assert.equal(answer.kind, 'error');
       assert.match(answer.kind === 'error' ? answer.message : '', /The model declined the request \(cyber\)/);
-      assert.deepEqual(answer.usage.map((u) => u.callId), ['model-api:judge:r1:1:1']);
+      assert.deepEqual(answer.usage.map((u) => u.callId), ['model-api:judge:rcl_1:1']);
       assert.equal(reported.length, 1);
     },
   );
@@ -748,7 +749,7 @@ test('a refusal, text that is not one JSON object, the request cap, the call\'s 
     () => finish({ ...DECISION, usage: [{ callId: 'mine', source: 'x', inputTokens: 1, outputTokens: 1, totalTokens: 2 }] }),
     async ({ executor, tools }) => {
       const answer = await executor.arbitrate(arbitrateRequest(), tools, noSignal);
-      assert.deepEqual(answer.usage.map((u) => u.callId), ['model-api:arbitrate:r1:1:1']);
+      assert.deepEqual(answer.usage.map((u) => u.callId), ['model-api:arbitrate:rcl_1:1']);
     },
   );
   // The cap: 12 requests for a role, and one for the arbiter.
@@ -811,9 +812,9 @@ test('the arbiter\'s system text and first message, built from the contract test
   const brief = roleBrief(request);
   const system = roleSystem(request);
   assert.equal(`${system}\n${brief}`.includes(MARK), false);
-  // Every value of the request is in the message, apart from the purpose it is asked for.
+  // Every value of the request is in the message, apart from the purpose it is asked for and the ID of its role call (the service's own, for the usage it counts: the model is not told it).
   const leaves = (value: unknown): (string | number)[] => (Array.isArray(value) ? value.flatMap(leaves) : typeof value === 'object' && value !== null ? Object.values(value).flatMap(leaves) : typeof value === 'boolean' || value === null || value === undefined ? [] : [value as string | number]);
-  for (const leaf of leaves({ ...request, purpose: undefined })) assert.ok(brief.includes(String(leaf)), `the message holds ${String(leaf)}`);
+  for (const leaf of leaves({ ...request, purpose: undefined, roleCallId: undefined })) assert.ok(brief.includes(String(leaf)), `the message holds ${String(leaf)}`);
   assert.match(brief, /Paths added:\n- docs\/notes\.md/);
   assert.match(brief, /criterion-4: kind human, check \(none\)/, 'an identifier that is not a plain token reaches it as its position');
   assert.deepEqual(roleRequestFor('m', request, false).tools, undefined);
@@ -1148,6 +1149,7 @@ test('judgeRequest carries the answers it is given, field by field, with answere
   const request = judgeRequestOf({
     order: { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: PERSON },
     call: 1,
+    roleCallId: 'rcl_1',
     workOrder: agreement(),
     criteria: [],
     artifacts: [],

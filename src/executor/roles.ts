@@ -78,6 +78,9 @@ interface RoleRequestBase {
   // 1-based count of calls with this purpose for this order, so a
   // deterministic executor can pick its scripted response after a restart.
   call: number;
+  // The ID of the role call that carries this request: one per call, whatever the order, the revision and the number of the call. A
+  // canary run makes its role calls with no order's call number, so only this ID tells the calls apart in what they are counted by.
+  roleCallId: string;
   // The person's own words: the anchor of every judgment.
   originalRequest: string;
 }
@@ -181,6 +184,8 @@ export interface ArbitrateRequest {
   orderId: string;
   revision: number;
   call: number;
+  // The ID of the role call that carries this request (see RoleRequestBase).
+  roleCallId: string;
   gate: Gate;
   // The person's own words.
   originalRequest: string;

@@ -36,6 +36,7 @@ function structure(criterion: Criterion, position: number): ArbiterCriterion {
 export interface ArbiterInput {
   order: { projectId: string; orderId: string; revision: number; originalRequest: string };
   call: number;
+  roleCallId: string;
   gate: Gate;
   rules: Rules;
   // The agreement in force and the one proposed in its place.
@@ -63,6 +64,7 @@ export function arbiterRequest(input: ArbiterInput): ArbitrateRequest {
     orderId: input.order.orderId,
     revision: input.order.revision,
     call: input.call,
+    roleCallId: input.roleCallId,
     gate: input.gate,
     originalRequest: input.order.originalRequest,
     rules: { policyDigest: input.rules.digest, change: input.rules.change, ceilings: input.rules.ceilings },

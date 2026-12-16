@@ -46,6 +46,7 @@ export function leftToPerson(workOrder: WorkOrder): { criterionId: string; why: 
 export interface JudgeInput {
   order: { projectId: string; orderId: string; revision: number; originalRequest: string };
   call: number;
+  roleCallId: string;
   workOrder: WorkOrder;
   criteria: JudgeCriterion[];
   artifacts: ArtifactRef[];
@@ -66,6 +67,7 @@ export function judgeRequest(input: JudgeInput): JudgeRequest {
     orderId: input.order.orderId,
     revision: input.order.revision,
     call: input.call,
+    roleCallId: input.roleCallId,
     originalRequest: input.order.originalRequest,
     workOrder: input.workOrder,
     criteria: input.criteria.map((c) => ({ criterionId: c.criterionId, expected: c.expected, procedure: c.procedure })),

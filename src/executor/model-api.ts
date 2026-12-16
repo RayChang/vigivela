@@ -768,11 +768,13 @@ function answerOf(said: string): Record<string, unknown> | null {
 // and what was written to or read from the prompt cache. Where a fallback
 // model took the request over, each attempt the provider reports is counted,
 // and the source names the model that answered.
-// A role's call is named by its purpose, the revision and its number.
-type Counted = Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'> | Pick<RoleRequest, 'purpose' | 'revision' | 'call'>;
+// A work call is named by its purpose, the revision and its attempt; a role's call by its purpose and the ID of its role call, which no
+// other call has: a canary run's calls are all the first of their revision, so a number would name several of them alike.
+type Counted = Pick<ExecutorRequest, 'purpose' | 'revision' | 'attempt' | 'priorReview'> | Pick<RoleRequest, 'purpose' | 'call' | 'roleCallId'>;
 
 // The n-th request of a call, by a name that is the same if it is reported twice.
-const callIdOf = (request: Counted, n: number): string => `${MODEL_API}:${request.purpose}:r${request.revision}:${'call' in request ? request.call : request.attempt}:${n}`;
+const callIdOf = (request: Counted, n: number): string =>
+  'roleCallId' in request ? `${MODEL_API}:${request.purpose}:${request.roleCallId}:${n}` : `${MODEL_API}:${request.purpose}:r${request.revision}:${request.attempt}:${n}`;
 const phaseOf = (request: Counted): UsageEntry['phase'] =>
   'call' in request ? PHASE_OF[request.purpose] : request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry';
 

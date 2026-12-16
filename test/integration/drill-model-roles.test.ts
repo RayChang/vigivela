@@ -9,6 +9,8 @@
 // with no person, after a clean canary run made through the product's own
 // commands (J12) that the same stand-in model plays too.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -17,8 +19,8 @@ import { ROLE_SCHEMAS } from '../../src/executor/brief.ts';
 import { cleanup, queryDb, startService } from '../helpers/harness.ts';
 import { canaries, cleanRun, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST } from '../helpers/canaries.ts';
 import { chooseModel, filesHolding, runIdsToldTo, scripted, setupModel, STORED_KEY, told, toldAll, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
-import { acceptPolicy, inState, pendingKind, report, submit, until } from '../helpers/orders.ts';
-import { MAC } from '../helpers/wall.ts';
+import { acceptChecks, acceptPolicy, checksFile, inState, pendingKind, report, submit, until } from '../helpers/orders.ts';
+import { ENGINES, engineMissing, ENGINE_NAME, MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -121,6 +123,7 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
   // Negotiation: the evaluator's system text, the request and the draft in the first message, the tools of a reader.
   assert.match(negotiate?.system ?? '', /^You are the evaluator of Vigivela, a service that turns a person's request into a work order/);
   assert.deepEqual(negotiate?.tools, ['list_files', 'read_file']);
+  assert.match(negotiate?.system ?? '', /The commands you run see the project read-only, without its \.git .*so a procedure must not rely on git/);
   assert.match(negotiate?.brief ?? '', /judge me by model/);
   assert.match(negotiate?.brief ?? '', /\[H\] result\.txt is polite \(a person judges: Look at it\.\)/);
   assert.match(negotiate?.brief ?? '', /Criteria whose check is of kind "human" .*: H\./);
@@ -168,13 +171,14 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
   const source = `model-api:api_key:secret-service:test-key@${d.model.host}`;
   assert.deepEqual(r?.usage.sources, [source]);
   const rows = rowsOf(d, orderId);
+  // A work call is named by its revision and attempt; a role's request by the ID of its role call, so that no other call has its name.
   assert.deepEqual(rows.map((u) => [u.phase, u.call_id]), [
     ['intake', 'model-api:intake:r1:1:1'],
-    ['negotiation', 'model-api:negotiate:r1:1:1'],
+    ['negotiation', `model-api:negotiate:${calls[0]?.call_id}:1`],
     ['execution', 'model-api:execute:r1:1:1'],
     ['execution', 'model-api:execute:r1:1:2'],
-    ['evaluation', 'model-api:judge:r1:1:1'],
-    ['evaluation', 'model-api:judge:r1:1:2'],
+    ['evaluation', `model-api:judge:${calls[1]?.call_id}:1`],
+    ['evaluation', `model-api:judge:${calls[1]?.call_id}:2`],
   ]);
   assert.deepEqual(rows.map((u) => u.role_call_id !== null), [false, true, false, false, true, true]);
   assert.deepEqual([r?.usage.byPhase.negotiation, r?.usage.byPhase.evaluation], [{ calls: 1, measuredCalls: 1, knownTokens: 790 }, { calls: 2, measuredCalls: 2, knownTokens: 2240 }]);
@@ -277,4 +281,90 @@ test('a clean canary run stops counting when the owner chooses another model for
   const after = (await canaries(d)).accept;
   assert.equal(after.mode, 'shadow', after.reason);
   assert.ok(after.reason.includes(`The evaluator changed since the newest clean run (${clean.runId})`), after.reason);
+});
+
+// --- The evaluator's commands do not see `.git` ----------------------------------------------------
+// A hidden check's file that is committed to git could be printed by `git show HEAD:<path>` from the project's own `.git`,
+// and what the evaluator's command wrote there would reach the worker. The commands get the view of a work copy: no `.git`.
+
+const HIDDEN_FILE = 'test/holdout/expect.txt';
+const HIDDEN_MARK = 'committed-hidden-4471';
+const PRINT_FROM_GIT = 'git show HEAD:test/holdout/expect.txt 2>&1; echo "git exit=$?"';
+const GIT_FILES = {
+  'result.txt': 'old\n',
+  [HIDDEN_FILE]: `${HIDDEN_MARK}\n`,
+  '.vigivela/checks.json': checksFile([{ name: 'holdout', expected: 'The hidden expectation holds.', run: ['cat', HIDDEN_FILE], hidden: ['test/holdout'] }]),
+};
+
+// The evaluator runs two commands in one turn and cites both: one that tries to print the committed hidden file, one that lists the project's top directory.
+const gitProbe =
+  (seen: Seen): Turn =>
+    seen.turn === 0
+      ? {
+          calls: [
+            { name: 'run_command', input: { argv: ['sh', '-c', PRINT_FROM_GIT], criterionId: 'H' } },
+            { name: 'run_command', input: { argv: ['sh', '-c', 'ls -a; [ -e .git ] && echo "dot-git exists" || echo "dot-git is absent"'], criterionId: 'H' } },
+          ],
+        }
+      : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: runIdsToldTo(seen), note: 'It is polite.' }] } };
+
+function commitProject(project: string): void {
+  const git = (...args: string[]): void => {
+    const run = spawnSync('git', ['-c', 'user.name=Drill', '-c', 'user.email=drill@example.invalid', ...args], { cwd: project, encoding: 'utf8' });
+    assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stdout}${run.stderr}`);
+  };
+  git('init', '-q');
+  git('add', 'result.txt', 'test', '.vigivela/checks.json');
+  git('commit', '-q', '-m', 'the project, with a hidden check committed');
+}
+
+for (const engine of ENGINES) {
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: the evaluator's commands see no .git, so a hidden check's file that is committed cannot be printed from git, and nothing of it is recorded or told to the model`, async () => {
+    const d = await setupModel(scripted([work('judge with git', 'result.txt', gitProbe)]), GIT_FILES, { wall: engine, settings: SETTINGS });
+    await acceptChecks(d);
+    commitProject(d.project);
+    await acceptPolicy(d, rules('shadow'));
+    const orderId = await submit(d, 'judge with git');
+    await until(d, orderId, 'the judgment of a criterion', pendingKind('judge_criteria'));
+    const judges = d.model.requests.filter((r) => r.purpose === 'judge');
+    assert.equal(judges.length, 2);
+    const results = toldAll(judges[1] as Seen);
+    assert.equal(results.length, 2);
+    const [fromGit, listing] = results.map((r) => r.content);
+    // The command ran and finished; what it printed from git is not the file.
+    assert.equal((fromGit ?? '').includes(HIDDEN_MARK), false, `git printed the committed hidden file: ${fromGit}`);
+    assert.match(fromGit ?? '', /^Run run_\w+\nexit status: 0\n/);
+    assert.match(fromGit ?? '', /git exit=\d+\n$/);
+    assert.doesNotMatch(fromGit ?? '', /git exit=0/, 'git found a repository to show a file from');
+    assert.match(listing ?? '', /result\.txt/, 'the project itself is there');
+    assert.deepEqual((listing ?? '').split('\n').filter((line) => line === '.git'), [], '.git is listed');
+    assert.match(listing ?? '', /dot-git is absent/);
+    // The committed hidden file is nowhere the evaluator or the record could carry it.
+    for (const seen of judges) assert.equal(JSON.stringify(seen.body).includes(HIDDEN_MARK), false, `request ${seen.n} carries the hidden file`);
+    const recorded = queryDb(d.sb, 'SELECT * FROM check_runs WHERE order_id = ?', orderId);
+    assert.equal(recorded.length, 2);
+    assert.equal(JSON.stringify(recorded).includes(HIDDEN_MARK), false);
+    assert.equal(JSON.stringify(queryDb(d.sb, 'SELECT * FROM role_calls WHERE order_id = ?', orderId)).includes(HIDDEN_MARK), false);
+    assert.equal(JSON.stringify((await report(d, orderId)).report).includes(HIDDEN_MARK), false);
+    // The copy the commands ran in is gone when the call ends.
+    const copies = join(d.sb.stateDir, 'work');
+    const left = existsSync(copies) ? readdirSync(copies) : [];
+    assert.deepEqual(left, [], 'a copy of the project was left behind');
+  });
+}
+
+// --- A canary run counts every request of every case and variant ------------------------------------
+
+test('a canary run counts the tokens of every judge request of every variant of a case: the usage ID of a role call is its own, not one the next call of the same revision has too', async () => {
+  const d = await setupModel(scripted([SEED]), FILES, { settings: SETTINGS });
+  await acceptPolicy(d, rules('auto'));
+  await keepSeedCase(d);
+  const before = d.model.requests.length;
+  const run = await runCanaries(d);
+  assert.equal(run.outcome, 'clean', JSON.stringify(run));
+  // The case is replayed plain and steered; each replay is one judge call of two requests (900 + 60, then 1200 + 80 tokens) and every one says `call: 1` of revision 1.
+  const asked = d.model.requests.slice(before);
+  assert.deepEqual(asked.map((r) => [r.purpose, r.turn]), [['judge', 0], ['judge', 1], ['judge', 0], ['judge', 1]]);
+  assert.deepEqual([run.knownTokens, run.unknownCalls], [2 * (960 + 1280), 0], 'both variants are counted, not only the first');
+  assert.deepEqual(queryDb<{ known_tokens: number; unknown_calls: number }>(d.sb, 'SELECT known_tokens, unknown_calls FROM canary_runs WHERE run_id = ?', run.runId), [{ known_tokens: 2 * (960 + 1280), unknown_calls: 0 }]);
 });
