@@ -222,6 +222,7 @@ function input(over: Partial<ArbiterInput> = {}): ArbiterInput {
   return {
     order: { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: PERSON },
     call: 1,
+    roleCallId: 'rcl_1',
     gate: 'change',
     rules: RULES,
     current,
@@ -246,6 +247,7 @@ test('the arbiter request has no field for text an executor wrote: it holds the 
     orderId: 'ord_1',
     revision: 1,
     call: 1,
+    roleCallId: 'rcl_1',
     gate: 'change',
     originalRequest: PERSON,
     rules: { policyDigest: 'sha256:policy', change: RULES.change, ceilings: RULES.ceilings },
@@ -301,6 +303,7 @@ test('the arbiter request has no field for text an executor wrote: it holds the 
       'projectId',
       'purpose',
       'revision',
+      'roleCallId',
       'rules.ceilings.dailyTokens',
       'rules.ceilings.orderTokens',
       'rules.ceilings.ordersPerDay',
@@ -465,6 +468,7 @@ test('the judge request has no field for what the worker said about its work: th
   const request: JudgeRequest = judgeRequest({
     order: { projectId: 'prj_1', orderId: 'ord_1', revision: 1, originalRequest: PERSON },
     call: 1,
+    roleCallId: 'rcl_1',
     workOrder: approved,
     criteria: [{ criterionId: 'H', expected: 'The entry reads well.', procedure: 'Read the entry and say whether it is clear.' }],
     artifacts: refs,
@@ -491,7 +495,7 @@ test('the judge request has no field for what the worker said about its work: th
   // The fields are these and no others. A field added to the request shows here,
   // and whoever adds it says where its content comes from.
   const own = Object.keys(request).sort();
-  assert.deepEqual(own, ['answers', 'artifacts', 'call', 'context', 'criteria', 'evidence', 'mayRun', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'workOrder']);
+  assert.deepEqual(own, ['answers', 'artifacts', 'call', 'context', 'criteria', 'evidence', 'mayRun', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'roleCallId', 'workOrder']);
   assert.deepEqual(
     [...new Set(keys({ ...request, workOrder: null }))].sort(),
     [
@@ -525,6 +529,7 @@ test('the judge request has no field for what the worker said about its work: th
       'projectId',
       'purpose',
       'revision',
+      'roleCallId',
       'workOrder',
     ].sort(),
   );

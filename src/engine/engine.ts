@@ -1075,12 +1075,13 @@ export class Engine {
       executor,
       purpose: 'negotiate',
       subject: String(row.revision),
-      make: (number): NegotiateRequest => ({
+      make: (number, roleCallId): NegotiateRequest => ({
         purpose: 'negotiate',
         projectId: row.projectId,
         orderId: row.orderId,
         revision: row.revision,
         call: number,
+        roleCallId,
         originalRequest: row.originalRequest,
         draft,
         context: base.context,
@@ -2670,10 +2671,11 @@ export class Engine {
       executor,
       purpose: 'judge',
       subject: attempt.attemptId,
-      make: (number) =>
+      make: (number, roleCallId) =>
         judgeRequest({
           order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
           call: number,
+          roleCallId,
           workOrder: { ...workOrder, authorization: grant },
           criteria: asked,
           artifacts,
@@ -2759,10 +2761,16 @@ export class Engine {
   }
 
   // The tools of a judge call on a tree: `read` and `list` of the tree, and
-  // `run` behind the wall with the tree as the project. The tree is the project
-  // itself at a review, and a copy of it for a canary (`copy`); the hidden
-  // paths of the holdout checks are worked out for the tree and kept from the
-  // evaluator in both. Where the runs are recorded is the recorder's.
+  // `run` behind the wall. The tree is the project itself at a review, and a
+  // copy of it for a canary (`copy`); the hidden paths of the holdout checks are
+  // worked out for the tree and kept from the evaluator in both. Where the runs
+  // are recorded is the recorder's.
+  //
+  // What a command is shown as the project is what a work copy would hold, read-only
+  // (a copy of the tree, made when the call first runs one): not the secrets
+  // directories, the hidden paths covered by the wall, and not `.git`, from which `git show` would print a
+  // hidden file that is committed, and where what the evaluator wrote would reach the
+  // worker. A canary's tree is such a copy already. The caller ends the call with `dispose`.
   private judgeToolsOn(input: {
     projectId: ProjectId;
     projectRoot: string;
@@ -2774,12 +2782,33 @@ export class Engine {
     recorder: RunRecorder;
     reportUsage: JudgeTools['reportUsage'];
     label: string;
-  }): JudgeTools {
+  }): JudgeTools & { dispose: () => void } {
     let started = 0;
+    let held: WorkCopy | null = null;
+    // Where the commands of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
+    const shown = (): string => {
+      if (input.copy) return input.tree;
+      if (held === null) {
+        const copy = workCopyAt(this.workBase, newId('att'));
+        try {
+          // As a canary's copy is made: the hidden paths are in it and the wall covers them, so that they answer here as they always did.
+          createWorkCopy(input.tree, copy, this.kept(input.projectId).dirs);
+        } catch (error) {
+          this.dropWorkCopy(copy);
+          throw new Error(`the copy of the project to run in could not be made: ${(error as Error).message}`);
+        }
+        held = copy;
+      }
+      return held.tree;
+    };
     const { projectId, projectRoot, tree, recorder } = input;
     const dirs = this.dirsAt(tree, input.copy);
     const holdout = this.holdoutAt(projectId, [tree], tree);
     return {
+      dispose: () => {
+        if (held !== null) this.dropWorkCopy(held);
+        held = null;
+      },
       reportUsage: input.reportUsage,
       read: async (path) => readProjectFile(tree, path, dirs, holdout),
       list: async (path) => listProjectDir(tree, path, dirs, holdout),
@@ -2793,7 +2822,8 @@ export class Engine {
         // As a check's command: behind the wall, the project read-only, the environment of a check.
         let walled;
         try {
-          walled = await this.wall.wrap(argv, this.view(projectRoot, tree, false, this.holdoutAt(projectId, [tree], tree)), checkEnvironment(process.env));
+          const source = shown();
+          walled = await this.wall.wrap(argv, this.view(projectRoot, source, false, this.holdoutAt(projectId, [source], source)), checkEnvironment(process.env));
         } catch (error) {
           throw new Error(`The command could not be started: ${(error as Error).message}`);
         }
@@ -3039,12 +3069,13 @@ export class Engine {
       executor,
       purpose: 'resolve',
       subject: block.blockId,
-      make: (number): ResolveRequest => ({
+      make: (number, roleCallId): ResolveRequest => ({
         purpose: 'resolve',
         projectId: row.projectId,
         orderId: row.orderId,
         revision: row.revision,
         call: number,
+        roleCallId,
         originalRequest: row.originalRequest,
         workOrder: { ...revision.workOrder, authorization: grant },
         block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
@@ -3077,15 +3108,17 @@ export class Engine {
     executor: ExecutorAdapter;
     purpose: RolePurpose;
     subject: string | null;
-    make: (call: number) => RoleRequest;
-    tools: (callId: string, signal: AbortSignal) => RoleTools | ArbiterTools;
+    // `callId` is the ID the call is recorded under; the request carries it (roleCallId).
+    make: (call: number, callId: string) => RoleRequest;
+    // The tools of the call; where they hold something to give back, they have `dispose`, called when the call ends.
+    tools: (callId: string, signal: AbortSignal) => (RoleTools | ArbiterTools) & { dispose?: () => void };
     invoke: (request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal) => Promise<unknown>;
     parse: (raw: unknown) => RoleResponse;
   }): Promise<RoleCallRow> {
     const { row, executor, purpose } = input;
     const number = listRoleCalls(this.db, row.orderId, purpose).length + 1;
-    const request = input.make(number);
     const callId = newId('rcl');
+    const request = input.make(number, callId);
     transaction(this.db, () =>
       insertRoleCall(this.db, {
         callId,
@@ -3105,8 +3138,11 @@ export class Engine {
     this.calls.set(row.orderId, controller);
     let response: RoleResponse = { kind: 'error', message: 'The role did not answer.', retryable: false, usage: [] };
     let outcome = 'error';
+    let held: { dispose?: () => void } | null = null;
     try {
-      const raw = await input.invoke(request, input.tools(callId, controller.signal), controller.signal);
+      const tools = input.tools(callId, controller.signal);
+      held = tools;
+      const raw = await input.invoke(request, tools, controller.signal);
       try {
         response = input.parse(raw);
         outcome = response.kind;
@@ -3120,6 +3156,7 @@ export class Engine {
       outcome = 'error';
     } finally {
       this.calls.delete(row.orderId);
+      held?.dispose?.();
     }
     if (this.stopping) throw new Error('The service is stopping.');
     const now = this.now();
@@ -3489,10 +3526,11 @@ export class Engine {
       executor,
       purpose: 'arbitrate',
       subject: String(proposal.next),
-      make: (number): ArbitrateRequest =>
+      make: (number, roleCallId): ArbitrateRequest =>
         arbiterRequest({
           order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
           call: number,
+          roleCallId,
           gate: 'change',
           rules: gate.rules,
           current,
@@ -3983,6 +4021,7 @@ export class Engine {
       const request = judgeRequest({
         order: { projectId, orderId: c.orderId, revision: c.revision, originalRequest: c.originalRequest },
         call: 1,
+        roleCallId: callId,
         workOrder: c.contract,
         criteria: asked,
         artifacts,

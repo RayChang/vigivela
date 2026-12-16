@@ -76,6 +76,7 @@ const REQUEST: ArbitrateRequest = {
   orderId: 'ord_1',
   revision: 1,
   call: 1,
+  roleCallId: 'rcl_1',
   gate: 'change',
   originalRequest: 'Please add a changelog entry for the release.',
   rules: { policyDigest: 'sha256:policy', change: { ...NO_CHANGE, widenWithin: ['docs'] }, ceilings: null },
