@@ -22,11 +22,13 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
   - [x] What the documentation says (a probe with a made-up login on this server was refused by the permission check and not tried another way)
   - [ ] A trial on the user's Mac with their login (allowed, D6)
   - [ ] Built, with drills, on Linux and on a Mac
-- [ ] Step 2: Claude Code plays the three roles
-  - [ ] The resolver and the arbiter (slice 9b of stage 5)
+- [x] Step 2: Claude Code plays the three roles (branch `feature/claude-code-roles`, 03c062a, unmerged; `tasks/2026-12-16-claude-code-roles/todo.md`), 2026-12-17
+  - [x] The resolver and the arbiter (slice 9b of stage 5)
   - [x] The design, checked twice against the design of autonomous delivery by a fresh reader, every finding answered
-  - [ ] The evaluator in two steps: build
-- [ ] Step 3: the rest of setting up a machine (tasks 3 to 7 of `tasks/2026-12-14-machine-setup/dispatch.md`, approved 2026-12-14)
+  - [x] The evaluator in two steps: build
+  - [x] The whole suite: Linux 944 pass, 0 fail (b5fa9c0); Mac 930 pass, 0 fail (4225959)
+- [x] Step 3: the rest of setting up a machine (tasks 3 to 7 of `tasks/2026-12-14-machine-setup/dispatch.md`, approved 2026-12-14; branch `feature/machine-settings-tryout`, 4b1b251, stacked on step 2's branch, unmerged), 2026-12-17
+  - [x] The ten acceptance criteria, on Linux and on a Mac; the whole suite at 1d0125e: Linux 1011 pass, 0 fail; Mac 992 pass, 0 fail
 - [ ] Step 4: the roles in the basic policy, in `shadow`
 - [ ] Step 5: live runs on the subscription, Linux and Mac (the user's word for each)
 - [ ] Step 6: the Acme pilot
