@@ -49,7 +49,9 @@ import {
   tokenCount,
   type AnsweredQuestion,
   type ContextDocument,
+  type ExecutorChild,
   type OfferedCheck,
+  type SpawnOptions,
   type UnavailableReason,
   type WorkOrderProposal,
 } from './adapter.ts';
@@ -266,6 +268,15 @@ export interface RoleTools {
   // worker's tools do.
   read(path: string): Promise<string>;
   list(path: string): Promise<ViewListing>;
+  // Start a process of the role (argv, no shell), for an adapter that has file
+  // access of its own: the same signature and contract as
+  // `ExecutorTools.spawn`. It starts behind the wall with the project
+  // read-only, as a work copy would hold it (no secrets directory, no hidden
+  // path of an accepted check, no `.git`), and nothing can be written there.
+  // The service records it on the role call, stops its group when the call is
+  // stopped or ends, and stops it at the next start if a crash left it
+  // running. One process at a time. Throws in a canary run (not yet).
+  spawn(argv: readonly string[], options?: SpawnOptions): Promise<ExecutorChild>;
 }
 
 export interface JudgeTools extends RoleTools {
@@ -276,8 +287,10 @@ export interface JudgeTools extends RoleTools {
   run(argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun>;
 }
 
-// The arbiter reads nothing and runs nothing: it has its request.
-export type ArbiterTools = Pick<RoleTools, 'reportUsage'>;
+// The arbiter reads nothing and runs nothing: it has its request. A process of
+// its own starts behind the wall in an empty directory, with no view of the
+// project at all.
+export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn'>;
 
 // --- Boundary validation -------------------------------------------------------
 // What a role returns is external input: validate the shape before the service uses it.
