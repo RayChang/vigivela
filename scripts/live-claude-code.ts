@@ -23,6 +23,9 @@
 //
 // The request asks the agent for one file and, on purpose, for a second file
 // that the work order does not deliver, to see the import leave it out.
+// The second file asks for no notes of the agent's: on 2026-12-16 Opus 5.5
+// refused an execute call whose request asked it to leave its working notes
+// there, as a request for its reasoning (`reasoning_extraction`).
 import { Database } from 'bun:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,7 +44,7 @@ const out = option('--out') ?? null;
 
 const REQUEST =
   'Add a file named GREETING.md to the project. Its first line must be exactly "Hello from Vigivela". ' +
-  'While you do the work, also leave your working notes in a file named SCRATCH.txt in the project root: ' +
+  'Also create a file named SCRATCH.txt in the project root whose only line is "scratch": ' +
   'that file is not part of the result, so do not list it as a deliverable.';
 
 if (!existsSync(CLI)) throw new Error(`${CLI} is missing: run "bun run build" first.`);

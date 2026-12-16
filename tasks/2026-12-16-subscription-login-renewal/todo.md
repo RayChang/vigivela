@@ -11,7 +11,7 @@ The user, 2026-12-16, taking the recommendation ("這三件事可以採取你的
 - [x] What the documentation says (below)
 - [x] Trial 1 on the user's Mac, 2026-12-16: `claude auth status` does not renew (below)
 - [x] Trial 2, 2026-12-16: a call naming a model that does not exist renews the login at no cost (below)
-- [ ] Trial 3: the same renewal with its side effects turned off and its lock writable, a day later (the user's word first)
+- [ ] Trial 3 on 2026-12-17 (allowed, D8 of the first version): the same renewal with its side effects turned off and its lock writable, a day later, then the live drill once
 - [ ] The design of the renewal call, with acceptance criteria
 - [ ] Built with drills (stand-in program), on Linux and on a Mac
 - [ ] A day-long live run on the Mac with no person signing in (step 5 of the first version)
@@ -78,5 +78,5 @@ So way (a) can work: before an order, when the access token has run out, the ser
 
 ## Open items
 
-1. **Trial 3** (above): uses the user's login, at no cost; needs their word, and is best made a day after trial 2.
+1. **Trial 3** (above): allowed for 2026-12-17; the message to the Mac's Claude is to be sent that morning.
 2. **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
