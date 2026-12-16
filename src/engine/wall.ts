@@ -397,3 +397,120 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
   }
   return bwrapWall(options);
 }
+
+// --- The wall, looked for again ---------------------------------------------------
+//
+// The service holds its wall in one of these. A call asks it, as it asked the
+// wall itself; the one thing it adds is that the wall behind it can be
+// replaced while the service runs, under two rules:
+//   - It is replaced only while nothing uses the wall. A wrap that has not
+//     returned, and a command from a wrap whose `release` has not been called,
+//     each hold a lease; `replace` also asks the caller what else is running
+//     (a process the service has on record). A lease or a process refuses the
+//     replacement, and the wall in force is as it was.
+//   - A call that starts meanwhile waits. From the moment `replace` takes
+//     the decision to the moment the new wall is in place, `wrap` does not
+//     go on: it waits for the replacement to end and then asks the wall that
+//     is in force. The decision and the first line of `wrap` are both
+//     synchronous, so a `wrap` is either before the decision (and holds a
+//     lease, which refuses it) or after it (and waits).
+// What answers about the wall (containment, refuses, environment) reads the
+// wall in force as one object: before the replacement the old one, after it
+// the new one, never a mixture.
+export class SwitchableWall<T = undefined> implements Wall {
+  private current: Wall;
+  // What the wall in force was made from: set together with the wall, by the same assignment, so the two never disagree.
+  private made: T;
+  private leases = 0;
+  private replacing: Promise<void> | null = null;
+
+  constructor(initial: Wall, made: T) {
+    this.current = initial;
+    this.made = made;
+  }
+
+  // What the wall in force was made from.
+  get madeFrom(): T {
+    return this.made;
+  }
+
+  get containment(): Containment {
+    return this.current.containment;
+  }
+
+  async wrap(argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv, needs?: WallNeeds): Promise<WalledCommand> {
+    // The wall of a replacement in progress is not yet there to ask.
+    while (this.replacing !== null) await this.replacing;
+    const wall = this.current;
+    this.leases++;
+    let held = true;
+    const drop = (): void => {
+      if (!held) return;
+      held = false;
+      this.leases--;
+    };
+    let walled: WalledCommand;
+    try {
+      walled = await wall.wrap(argv, view, env, needs);
+    } catch (error) {
+      drop();
+      throw error;
+    }
+    // Held until the command's own `release`: the process is the wall's user until it has ended.
+    return {
+      ...walled,
+      release: () => {
+        drop();
+        walled.release();
+      },
+    };
+  }
+
+  refuses(program: string, needs: WallNeeds): string | null {
+    return this.current.refuses(program, needs);
+  }
+
+  environment(env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv {
+    return this.current.environment(env, needs);
+  }
+
+  // Replace the wall in force by the one `next` makes. `running` says what else, beyond what this holds, runs behind
+  // the wall now: a sentence, or null when nothing does. It is asked at the moment of the decision. A refusal leaves
+  // the wall in force untouched. The old wall is closed before the new one is made (the sandbox runtime has one
+  // instance in a process, which making a new wall ends); if `next` throws, the wall in force is one that starts
+  // nothing, and the error goes on.
+  // `made` is what the new wall is made from, and `failed` what the wall that stands in for it when it cannot be made is.
+  async replace(next: () => Promise<Wall>, running: () => string | null, made: T, failed: T): Promise<void> {
+    if (this.replacing !== null) {
+      throw new VigivelaError('claim_conflict', 'The service is already looking for its wall; try again when it has finished.');
+    }
+    const busy = this.leases > 0 ? 'a process of a call or a command is being started or runs behind it' : running();
+    if (busy !== null) {
+      throw new VigivelaError('claim_conflict', `The wall is not looked for again while work runs behind it (${busy}). Try again when the running work ends; the wall in force is unchanged.`);
+    }
+    let done!: () => void;
+    this.replacing = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    try {
+      await this.current.close().catch(() => {});
+      try {
+        const wall = await next();
+        this.current = wall;
+        this.made = made;
+      } catch (error) {
+        this.current = unavailableWall(`the wall could not be set up again: ${(error as Error).message}`, 'Mend that, then ask the service to look for the wall again');
+        this.made = failed;
+        throw error;
+      }
+    } finally {
+      this.replacing = null;
+      done();
+    }
+  }
+
+  async close(): Promise<void> {
+    while (this.replacing !== null) await this.replacing;
+    await this.current.close();
+  }
+}

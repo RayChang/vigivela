@@ -31,6 +31,9 @@ export const RPC_METHODS = [
   'config.show',
   'config.executor',
   'doctor.show',
+  'machine.show',
+  'machine.change',
+  'wall.look',
   'order.submit',
   'order.list',
   'order.status',
@@ -43,7 +46,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'order.list', 'order.status', 'order.report'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -71,6 +74,10 @@ export interface HealthResult {
   // checks: "bwrap" (in force), "off" (turned off by the owner) or
   // "unavailable" (no such process is started); detail says why.
   containment: { mode: 'bwrap' | 'srt' | 'off' | 'unavailable'; detail: string | null };
+  // Where the directories the wall was built with came from: the service's
+  // environment (VIGIVELA_WALL_READ), the machine's settings, or nowhere (none
+  // were named).
+  wallReadFrom: 'environment' | 'machine' | 'none';
 }
 
 export interface InitParams {
@@ -140,8 +147,7 @@ export interface CanariesRemoveParams extends CanariesParams {
 // Choose the executor that works the project's orders, or take it away with
 // "none". `billing` is the billing source the person saw (`vigivela config`)
 // and agrees to; a choice made on another one is refused.
-export interface ConfigExecutorParams {
-  cwd: string;
+export interface ExecutorChoiceParams {
   executor: string;
   billing: string | null;
   model: string | null;
@@ -152,6 +158,22 @@ export interface ConfigExecutorParams {
   maxTokens: number | null;
   maxAttempts: number | null;
   callTimeoutSeconds: number | null;
+}
+
+export interface ConfigExecutorParams extends ExecutorChoiceParams {
+  cwd: string;
+  requester: string | null;
+}
+
+// Change the machine's settings: the executor new projects get by default and
+// the directories the wall shows. A part that is null is kept as it was.
+// `defaultExecutor` is a choice as `config executor` takes it (its `cwd` is
+// not needed), and is checked the same way; the executor "none" takes the
+// default away. `wallRead` is the whole list of directories, absolute; an
+// empty list means no more than the system's.
+export interface MachineChangeParams {
+  defaultExecutor: ExecutorChoiceParams | null;
+  wallRead: string[] | null;
   requester: string | null;
 }
 
@@ -351,8 +373,8 @@ function optionalCount(obj: Record<string, unknown>, key: string, min: number, m
 
 export const EXECUTOR_NAMES = ['claude-code', 'model-api'] as const;
 
-export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
-  const obj = asObject(raw);
+// What a choice of executor is made of, validated where it enters; the same for a project's choice and the machine's default.
+function parseExecutorChoice(obj: Record<string, unknown>): ExecutorChoiceParams {
   const executor = str(obj, 'executor');
   if (executor !== 'none' && !(EXECUTOR_NAMES as readonly string[]).includes(executor)) {
     throw invalid(`"executor" must be one of ${EXECUTOR_NAMES.join(', ')}, or "none".`);
@@ -363,10 +385,7 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   if (model !== null && !/^[A-Za-z0-9_.:\[\]-]{1,100}$/.test(model)) throw invalid('"model" must be a model name of 1-100 letters, digits, ".", "_", ":", "-", "[" or "]".');
   const credential = optionalStr(obj, 'credential');
   if (credential !== null && !/^[A-Za-z0-9_.:-]{1,120}$/.test(credential)) throw invalid('"credential" must be a credential reference, <store>:<name>.');
-  const requester = optionalStr(obj, 'requester');
-  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
   return {
-    cwd: absPath(obj, 'cwd'),
     executor,
     billing,
     model,
@@ -374,8 +393,46 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
     maxTokens: optionalCount(obj, 'maxTokens', 1, 1_000_000_000_000),
     maxAttempts: optionalCount(obj, 'maxAttempts', 1, 100),
     callTimeoutSeconds: optionalCount(obj, 'callTimeoutSeconds', 1, 86_400),
-    requester,
   };
+}
+
+export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
+  const obj = asObject(raw);
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  return { cwd: absPath(obj, 'cwd'), ...parseExecutorChoice(obj), requester };
+}
+
+// The most directories the machine lists for the wall to show, and the longest path.
+export const MAX_WALL_DIRECTORIES = 64;
+const MAX_PATH_CHARS = 4096;
+
+// The machine's request takes no parameter: any object, and its absence, is a read.
+export function parseMachineShowParams(raw: unknown): Record<string, never> {
+  asObject(raw);
+  return {};
+}
+
+export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
+  const obj = asObject(raw);
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  const defaultExecutor = obj.defaultExecutor === undefined || obj.defaultExecutor === null ? null : parseExecutorChoice(asObject(obj.defaultExecutor));
+  let wallRead: string[] | null = null;
+  if (obj.wallRead !== undefined && obj.wallRead !== null) {
+    const list = obj.wallRead;
+    if (!Array.isArray(list) || list.length > MAX_WALL_DIRECTORIES) throw invalid(`"wallRead" must be a list of at most ${MAX_WALL_DIRECTORIES} absolute directories.`);
+    wallRead = list.map((entry) => {
+      if (typeof entry !== 'string' || !entry.startsWith('/') || entry.length > MAX_PATH_CHARS || entry.includes('\0')) throw invalid('Each of "wallRead" must be an absolute path.');
+      // The list is passed on as a list of paths separated like PATH: a path with the separator in it would be two.
+      if (entry.includes(':')) throw invalid(`"wallRead" lists directories one by one; "${entry}" has a ":" in it, which a list of paths like PATH cannot hold.`);
+      return entry;
+    });
+  }
+  if (defaultExecutor === null && wallRead === null) {
+    throw invalid('Nothing to change: give "defaultExecutor" or "wallRead" (a part that is left out is kept as it was).');
+  }
+  return { defaultExecutor, wallRead, requester };
 }
 
 const OBSERVATION_KINDS = new Set(['missed_defect', 'false_rejection', 'impact_measurement']);

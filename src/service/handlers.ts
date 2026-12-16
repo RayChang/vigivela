@@ -2,7 +2,7 @@
 // requests never interleave inside a handler; writes also run in a transaction
 // so a crash leaves either the whole change or none of it.
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { delimiter, resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
   type Audit,
@@ -13,6 +13,7 @@ import {
   type ChecksView,
   type ConfigView,
   type InitPreview,
+  type MachineSettingsView,
   type InitResult,
   type NextAction,
   type Observation,
@@ -27,10 +28,12 @@ import {
   type SourceSet,
   type SubmissionResult,
   type WaitingReason,
+  type WallLookResult,
+  type WallStatus,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId } from '../core/ids.ts';
-import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, HealthResult, InitParams, ListParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -63,14 +66,16 @@ import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
-import { insertExecutorChoice, latestExecutorChoice } from '../store/executors.ts';
-import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, type Connections, type ExecutorRegistry } from './executors.ts';
+import { insertExecutorChoice, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
+import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
+import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
 
 export interface ServiceContext {
   db: Database;
   health: HealthResult;
   engine: Engine;
   executors: ExecutorRegistry;
+  wall: WallKeeper;
   now: () => string;
 }
 
@@ -734,6 +739,27 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
     });
     return configView(ctx, project, connections);
   }
+  const { settings } = await agreedChoice(ctx, params, project.root, connections);
+  transaction(ctx.db, () => {
+    insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
+  });
+  // Orders that waited for an executor to be chosen start now.
+  ctx.engine.executorChanged(project.projectId);
+  // The model API is asked again: its key was just agreed to and may be the first one it can use.
+  return configView(ctx, project, params.executor === MODEL_API ? await ctx.executors.connections(project.projectId) : connections);
+}
+
+// What the owner agrees to with a choice of executor, checked against what the
+// service finds on this machine: the same for the choice of a project and for
+// the machine's default (`projectRoot` is null there: no project's own key file
+// can be named). Returns the settings to keep, or throws the reason the choice
+// is refused. A key is read to see that it can be, and dropped at once.
+export async function agreedChoice(
+  ctx: ServiceContext,
+  params: ExecutorChoiceParams,
+  projectRoot: string | null,
+  connections: Connections,
+): Promise<{ executor: string; settings: ChoiceSettings }> {
   const limits = { budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS }, callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS };
   if (params.executor === MODEL_API) {
     // The owner names where the key is kept, and agrees to who pays: the key
@@ -744,9 +770,13 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
     const endpoint = modelEndpoint(ctx.executors.env);
     if ('problem' in endpoint) throw new VigivelaError('executor_unavailable', `The model API cannot be chosen: ${endpoint.problem}`, { executor: params.executor });
     try {
-      parseCredentialReference(params.credential);
+      const reference = parseCredentialReference(params.credential);
+      // The machine has no project whose key file could be meant.
+      if (projectRoot === null && reference.store === 'file') {
+        throw new VigivelaError('invalid_request', `${params.credential} is a key in one project's key file, and the machine's default belongs to no project. Keep the key on the machine (machine:<NAME>, in the machine's key file) or name another store: ${CREDENTIAL_STORES.filter((store) => store !== 'file').join(', ')}.`);
+      }
       // Read now, and dropped at once: a reference nothing can be read from is not a choice.
-      await ctx.executors.readCredential(params.credential, project.root);
+      await ctx.executors.readCredential(params.credential, projectRoot ?? '');
     } catch (error) {
       if (!(error instanceof CredentialError)) throw error;
       throw new VigivelaError('executor_unavailable', `The model API cannot be chosen: ${error.message}`, { executor: params.executor, credential: params.credential });
@@ -762,12 +792,7 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
       });
     }
     // The model is recorded by name, so that a later default does not change what was agreed to.
-    const settings = { model: params.model ?? MODEL_API_DEFAULT_MODEL, billingSource: source, credential: params.credential, ...limits };
-    transaction(ctx.db, () => {
-      insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
-    });
-    ctx.engine.executorChanged(project.projectId);
-    return configView(ctx, project, await ctx.executors.connections(project.projectId));
+    return { executor: params.executor, settings: { model: params.model ?? MODEL_API_DEFAULT_MODEL, billingSource: source, credential: params.credential, ...limits } };
   }
   if (params.credential !== null) {
     throw new VigivelaError('invalid_request', 'Claude Code brings its own login: --credential belongs to the model API.');
@@ -786,13 +811,131 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
       { agreed: params.billing, found: host.billingSource },
     );
   }
-  const settings = { model: params.model, billingSource: host.billingSource, ...limits };
+  return { executor: params.executor, settings: { model: params.model, billingSource: host.billingSource, ...limits } };
+}
+
+// --- The machine's settings and its wall ---------------------------------------------
+
+// Where the directories a wall is built from come from, and what they are.
+export interface WallInputs {
+  source: 'environment' | 'machine' | 'none';
+  directories: string[];
+}
+
+// The directories the wall would be built from now: the service's environment
+// where it sets VIGIVELA_WALL_READ (whatever it is, an empty list included),
+// otherwise the machine's settings, otherwise none. The two lists are never merged.
+export function wallInputsNow(db: Database, env: NodeJS.ProcessEnv): WallInputs {
+  if (env.VIGIVELA_WALL_READ !== undefined) return { source: 'environment', directories: env.VIGIVELA_WALL_READ.split(delimiter).filter((entry) => entry !== '') };
+  const listed = latestMachineSettings(db)?.wallRead;
+  return listed ? { source: 'machine', directories: [...listed] } : { source: 'none', directories: [] };
+}
+
+// What the wall hears as VIGIVELA_WALL_READ.
+export function wallReadValue(inputs: WallInputs, env: NodeJS.ProcessEnv): string | undefined {
+  if (inputs.source === 'environment') return env.VIGIVELA_WALL_READ;
+  return inputs.source === 'machine' ? inputs.directories.join(delimiter) : undefined;
+}
+
+// What the service needs to look for its wall again, and to say what it was built from.
+export interface WallKeeper {
+  // What the wall in force was built from.
+  builtFrom(): WallInputs;
+  // Detect the wall again with the inputs of now and put it in force for the calls that start afterwards. Throws a
+  // claim_conflict, and changes nothing, while a process of any call runs.
+  look(): Promise<void>;
+}
+
+export function wallStatus(ctx: ServiceContext): WallStatus {
+  const built = ctx.wall.builtFrom();
+  const now = wallInputsNow(ctx.db, ctx.executors.env);
+  const { mode, detail } = ctx.health.containment;
+  let remedy: string | null = null;
+  if (mode === 'unavailable') {
+    // The wall's own words: the cause in brackets, then what to install or do.
+    const refused = withoutWallOff(ctx.engine.wallRefuses('Vigivela', []) ?? detail ?? 'No wall can be set up.');
+    const after = refused.indexOf(').');
+    remedy = (after >= 0 ? refused.slice(after + 2).trim() : refused) || refused;
+    // Where the environment does not decide, the machine's settings are the other place to list a directory.
+    if (built.source !== 'environment' && remedy.includes('VIGIVELA_WALL_READ')) {
+      remedy = `${remedy} Or list the directory as a wall directory of the machine's settings, and ask the service to look for the wall again.`;
+    }
+  }
+  return {
+    containment: { mode, detail },
+    remedy,
+    readFrom: built.source,
+    directories: built.directories,
+    changedSince: built.directories.length !== now.directories.length || built.directories.some((dir, index) => dir !== now.directories[index]),
+  };
+}
+
+export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
+  const latest = latestMachineSettings(ctx.db);
+  const executorSet = lastChangeOf(ctx.db, 'default_executor');
+  const directoriesSet = lastChangeOf(ctx.db, 'wall_directories');
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    defaultExecutor:
+      latest?.executor != null && latest.settings != null
+        ? {
+            executor: latest.executor,
+            model: latest.settings.model,
+            billingSource: latest.settings.billingSource,
+            credential: latest.settings.credential ?? null,
+            budget: latest.settings.budget,
+            callTimeoutSeconds: latest.settings.callTimeoutSeconds,
+            setBy: (executorSet ?? latest).changedBy,
+            setAt: (executorSet ?? latest).changedAt,
+          }
+        : null,
+    wallDirectories: latest?.wallRead != null ? { directories: latest.wallRead, setBy: (directoriesSet ?? latest).changedBy, setAt: (directoriesSet ?? latest).changedAt } : null,
+    changedBy: latest?.changedBy ?? null,
+    changedAt: latest?.changedAt ?? null,
+    wall: wallStatus(ctx),
+  };
+}
+
+export function handleMachineShow(ctx: ServiceContext): MachineSettingsView {
+  return machineSettingsView(ctx);
+}
+
+// A person changes the machine's settings. The default executor is checked the
+// way `config executor` checks a project's choice; a part that is not given is
+// kept as it was, and the new row carries it. Nothing here changes the wall in
+// force or any project's choice.
+export async function handleMachineChange(ctx: ServiceContext, params: MachineChangeParams): Promise<MachineSettingsView> {
+  let chosen: { executor: string; settings: ChoiceSettings } | null | undefined;
+  if (params.defaultExecutor !== null) {
+    chosen = params.defaultExecutor.executor === 'none' ? null : await agreedChoice(ctx, params.defaultExecutor, null, await ctx.executors.connections(null));
+  }
+  const requester = params.requester ?? 'unknown';
   transaction(ctx.db, () => {
-    insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
+    const was = latestMachineSettings(ctx.db);
+    const changed: MachinePart[] = [];
+    let executor = was?.executor ?? null;
+    let settings = was?.settings ?? null;
+    let wallRead = was?.wallRead ?? null;
+    // "none" where there is no default is nothing to take away.
+    if (chosen !== undefined && !(chosen === null && executor === null)) {
+      executor = chosen?.executor ?? null;
+      settings = chosen?.settings ?? null;
+      changed.push('default_executor');
+    }
+    if (params.wallRead !== null) {
+      wallRead = [...new Set(params.wallRead.map((dir) => resolve(dir)))];
+      changed.push('wall_directories');
+    }
+    if (changed.length === 0) return;
+    insertMachineSettings(ctx.db, { settingId: newId('mst'), executor, settings, wallRead, changed, changedBy: `person:${requester}`, changedAt: ctx.now() });
   });
-  // Orders that waited for an executor to be chosen start now.
-  ctx.engine.executorChanged(project.projectId);
-  return configView(ctx, project, connections);
+  return machineSettingsView(ctx);
+}
+
+// A person asks the service to look for its wall again (a tool was installed, or the wall directories were changed).
+export async function handleWallLook(ctx: ServiceContext): Promise<WallLookResult> {
+  await ctx.wall.look();
+  return { schemaVersion: SCHEMA_VERSION, wall: wallStatus(ctx) };
 }
 
 // --- Canaries ---------------------------------------------------------------------------

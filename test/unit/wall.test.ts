@@ -3,7 +3,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bwrapCommand, detectWall, findProgram, walledEnvironment, WallRefusal, type BwrapOptions, type WallView } from '../../src/engine/wall.ts';
+import { bwrapCommand, detectWall, findProgram, SwitchableWall, walledEnvironment, WallRefusal, type BwrapOptions, type Wall, type WalledCommand, type WallView } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -334,4 +334,112 @@ test('the secrets directory a view names is covered wherever it is shown, and a 
   chmodSync(join(secrets, 'tool'), 0o755);
   assert.throws(() => bwrapCommand(p.options, ['.vigivela/secrets/tool'], { root: p.root, source: p.root, writable: false, hidden }), /it lies in a directory of the service/);
   assert.throws(() => bwrapCommand({ ...p.options, path: `${secrets}:/usr/bin` }, ['tool'], { root: p.root, source: p.root, writable: false, hidden }), /it lies in a directory of the service/);
+});
+
+
+// --- The wall looked for again -----------------------------------------------------
+
+// A wall of stand-in: it says what it is, counts what it was asked and what ended, and can be held back.
+function standIn(name: string, hold?: Promise<void>): Wall & { wrapped: string[]; released: number; closed: number } {
+  const wall = {
+    wrapped: [] as string[],
+    released: 0,
+    closed: 0,
+    containment: { mode: 'off' as const, detail: name },
+    wrap: async (argv: readonly string[], view: WallView, env: NodeJS.ProcessEnv): Promise<WalledCommand> => {
+      wall.wrapped.push(`${name}:${argv.join(' ')}`);
+      if (hold) await hold;
+      return { argv: [...argv], cwd: view.source, env, label: name, release: () => void wall.released++ };
+    },
+    refuses: () => null,
+    environment: (env: NodeJS.ProcessEnv) => ({ ...env, WALL: name }),
+    close: async () => void wall.closed++,
+  };
+  return wall;
+}
+
+const VIEW: WallView = { root: '/p', source: '/p', writable: false };
+
+test('the wall is replaced only while nothing runs behind it: a command not yet released refuses it, and the wall in force stays', async () => {
+  const old = standIn('old');
+  const kept = new SwitchableWall(old, 'first');
+  const command = await kept.wrap(['a'], VIEW, {});
+  let asked = 0;
+  await assert.rejects(
+    kept.replace(async () => {
+      asked++;
+      return standIn('new');
+    }, () => null, 'made', 'failed'),
+    (error: Error & { code?: string }) => error.code === 'claim_conflict' && /try again when the running work ends/i.test(error.message),
+  );
+  assert.equal(asked, 0, 'the new wall was not even made');
+  assert.equal(old.closed, 0, 'the old wall was not closed');
+  assert.equal(kept.containment.detail, 'old');
+  assert.equal(kept.madeFrom, 'first', 'a refusal changes neither');
+  // Released twice is released once.
+  command.release();
+  command.release();
+  assert.equal(old.released, 2, 'the wall itself is told each time, as it would be without this');
+  await kept.replace(async () => standIn('new'), () => null, 'made', 'failed');
+  assert.equal(kept.containment.detail, 'new');
+  assert.equal(old.closed, 1);
+});
+
+test('a process the caller knows of refuses the replacement too, and a wrap that fails holds nothing', async () => {
+  const kept = new SwitchableWall(standIn('old'), 'first');
+  await assert.rejects(kept.replace(async () => standIn('new'), () => "an attempt's process", 'made', 'failed'), /an attempt's process/);
+  assert.equal(kept.containment.detail, 'old');
+  const broken = standIn('old');
+  broken.wrap = () => Promise.reject(new WallRefusal('no'));
+  const other = new SwitchableWall(broken, 'first');
+  await assert.rejects(other.wrap(['a'], VIEW, {}), WallRefusal);
+  await other.replace(async () => standIn('new'), () => null, 'made', 'failed');
+  assert.equal(other.containment.detail, 'new');
+});
+
+test('a call that starts while the wall is made again waits for it and gets the new wall; none gets the old one, and none sees a half-made one', async () => {
+  const old = standIn('old');
+  const kept = new SwitchableWall(old, 'first');
+  let finish!: () => void;
+  const made = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const fresh = standIn('new');
+  const replacing = kept.replace(async () => {
+    await made;
+    return fresh;
+  }, () => null, 'made', 'failed');
+  // The old wall is closed and the new one is not there yet: a call that starts now is held.
+  const started = kept.wrap(['late'], VIEW, {});
+  const second = kept.replace(async () => standIn('third'), () => null, 'made', 'failed');
+  await assert.rejects(second, /already looking for its wall/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(old.wrapped, [], 'not started behind the wall that is being replaced');
+  assert.deepEqual(fresh.wrapped, []);
+  // What answers meanwhile answers as the wall in force, one object whole.
+  assert.equal(kept.containment.detail, 'old');
+  assert.equal(kept.environment({}).WALL, 'old');
+  finish();
+  await replacing;
+  const command = await started;
+  assert.equal(command.label, 'new');
+  assert.deepEqual(fresh.wrapped, ['new:late']);
+  assert.deepEqual(old.wrapped, []);
+  assert.equal(kept.containment.detail, 'new');
+  assert.equal(kept.environment({}).WALL, 'new');
+});
+
+test('a wall that cannot be made leaves the wall in force one that starts nothing, and the error goes on', async () => {
+  const kept = new SwitchableWall(standIn('old'), 'first');
+  await assert.rejects(
+    kept.replace(() => Promise.reject(new Error('it broke')), () => null, 'made', 'failed'),
+    /it broke/,
+  );
+  assert.equal(kept.containment.mode, 'unavailable');
+  assert.equal(kept.madeFrom, 'failed', 'what it was made from changes with the wall, in the same step');
+  assert.match(kept.refuses('x', { hosts: [] }) ?? '', /could not be set up again: it broke/);
+  // And a later look can still mend it.
+  await kept.replace(async () => standIn('mended'), () => null, 'made', 'failed');
+  assert.equal(kept.containment.detail, 'mended');
+  assert.equal(kept.madeFrom, 'made');
 });

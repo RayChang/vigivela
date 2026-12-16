@@ -42,6 +42,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'gate_holds',
       'lg_checkpoints',
       'lg_writes',
+      'machine_settings',
       'observations',
       'operation_intents',
       'order_events',
@@ -511,5 +512,44 @@ test('a version 14 database opens with the resolver\'s answer kept with a questi
   assert.deepEqual(db.query('SELECT project_id, root FROM projects').all(), [{ project_id: 'prj_1', root: '/p' }]);
   const columns = db.query<{ name: string }, []>('PRAGMA table_info(questions)').all().map((c) => c.name);
   for (const column of ['resolver_answer', 'resolver_assumed', 'resolver_evidence', 'resolver_by', 'resolver_mode']) assert.ok(columns.includes(column), column);
+  db.close();
+});
+
+test('a version 17 database opens with the machine settings table added, every row as it was, and a row never updated or removed', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 17)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 17');
+  const at = '2026-12-16T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(`INSERT INTO project_executor_choices (choice_id, project_id, executor, settings, chosen_by, chosen_at) VALUES ('exc_1', 'prj_1', 'claude-code', '{}', 'person:a', '${at}')`);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 18);
+  assert.deepEqual(db.query('SELECT project_id, root FROM projects').all(), [{ project_id: 'prj_1', root: '/p' }]);
+  assert.deepEqual(db.query('SELECT choice_id, executor FROM project_executor_choices').all(), [{ choice_id: 'exc_1', executor: 'claude-code' }]);
+  assert.deepEqual(db.query('SELECT count(*) AS n FROM machine_settings').get(), { n: 0 });
+
+  const insert = (id: string, executor: string | null, settings: string | null): void => {
+    db.run('INSERT INTO machine_settings (setting_id, executor, settings, wall_read, changed, changed_by, changed_at) VALUES (?, ?, ?, NULL, ?, ?, ?)', [id, executor, settings, '["wall_directories"]', 'person:a', at]);
+  };
+  insert('mst_1', null, null);
+  insert('mst_2', 'claude-code', '{"billingSource":"subscription:max"}');
+  // An executor and its settings come together or not at all.
+  assert.throws(() => insert('mst_3', 'claude-code', null), /CHECK constraint failed/);
+  assert.throws(() => insert('mst_4', null, '{}'), /CHECK constraint failed/);
+  // A change is a new row: nothing is updated or removed.
+  assert.throws(() => db.run("UPDATE machine_settings SET changed_by = 'x' WHERE setting_id = 'mst_1'"), /a change is a new row/);
+  assert.throws(() => db.run('DELETE FROM machine_settings'), /a change is a new row/);
+  assert.deepEqual(
+    db.query('SELECT setting_id, changed_by FROM machine_settings ORDER BY rowid').all(),
+    [
+      { setting_id: 'mst_1', changed_by: 'person:a' },
+      { setting_id: 'mst_2', changed_by: 'person:a' },
+    ],
+  );
   db.close();
 });

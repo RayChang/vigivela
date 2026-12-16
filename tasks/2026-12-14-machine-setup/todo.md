@@ -29,6 +29,14 @@ Decided while batch 1 was built:
 - The writer of the machine's key file refuses a line that would make the file larger than its reader takes.
 - The prompt without echo (`src/cli/secret-prompt.ts`) and the writer (`src/project/machine-keys.ts`) have no command yet: `setup` is their first user. Until then an owner writes the file by hand.
 
+Decided while task 3 was built (2026-12-17, by the implementer, checked by two verifiers):
+
+- `VIGIVELA_WALL_READ` counts as set whenever the service's environment defines it, an empty value included; the machine's wall directories are then not used, and the two lists are never merged. Answers say which source is in force (`readFrom`, `health.wallReadFrom`).
+- A machine default refuses a `file:` credential: `file:<NAME>` names a line of a project's key file, which no machine default can mean.
+- A look for the wall closes the old wall before it builds the new one (the sandbox runtime has one instance per process). When the build throws, the wall in force is one that starts nothing, the look answers `internal` with the cause, and everything that reports the wall says so; a later look mends it.
+- A look is refused (`claim_conflict`) while any process of a call runs, by two signals: leases taken by every `wrap`, and processes still recorded as open in the database.
+- `machine.change` writes a row for every explicit change, also an identical one, so the person who agreed is on record; taking away a default that does not exist writes nothing.
+
 Follow-ups:
 
 - On a Mac the line of Claude Code says "cannot be used (login required)" and then "Claude Code is logged in, but its login is not a file": both are true, and together they read as a contradiction (`src/service/doctor.ts`, `claudeFinding`). Deferred to the decision on the agent's login on a Mac (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, Open item 1), which changes what the line has to say.
@@ -51,3 +59,8 @@ On a Mac, 2026-12-14, `4a8dc71`, reported by the user:
 Merged: the user said so on 2026-12-14, after the check on the Mac. `develop` went from `d651898` to `10e451b` by a fast-forward, with the default wall, its fix and this batch. Since `4a8dc71`, which both systems tested, only task files changed.
 
 Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped once because the table lacked `src/service/server.ts`; task 2 stopped at three assertions outside its files, which the main session changed. The main session corrected the texts of `doctor` after its review.
+- The spec's "Walls" paragraph names only `VIGIVELA_WALL_READ` for the wall's extra directories; the machine setting, its precedence and "never merged" go into it with task 7.
+- `machine.change` stores the wall directories without checking that they exist; a missing one is logged and skipped at the next look. `setup` (task 5) should say so when a directory is missing.
+- The drill of a failed look (`test/integration/machine-settings.test.ts`) catches a stale wall, but not a stale source of the directories, since it starts with none: taken into task 4.
+- `wallStatus` (`src/service/handlers.ts`) works out the wall's inputs from `ctx.executors.env`, the service from `process.env`; the same object today. Taken into task 4: one source.
+

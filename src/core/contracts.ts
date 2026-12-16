@@ -737,6 +737,66 @@ export interface ConfigView {
   notes: string[];
 }
 
+// The executor new projects get by default, as the owner agreed to it on this
+// machine. A project keeps the choice it has: a default is only offered.
+export interface MachineDefaultExecutor {
+  executor: string;
+  // The model asked for; null leaves the executor's own default.
+  model: string | null;
+  // The billing source the owner saw and agreed to.
+  billingSource: string;
+  // Where the key is kept, as `<store>:<name>`: a reference, never a key. Null for an executor that brings its own login.
+  credential: string | null;
+  // The limits proposed for each order.
+  budget: Budget;
+  callTimeoutSeconds: number;
+  // Who set this default and when (not who changed another part later).
+  setBy: string;
+  setAt: string;
+}
+
+// The directories the wall shows besides the system's, as the machine's settings list them.
+export interface MachineWallDirectories {
+  directories: string[];
+  setBy: string;
+  setAt: string;
+}
+
+// The wall in force, and what it was built from.
+export interface WallStatus {
+  // In force (bwrap, srt), turned off by its owner (off), or unavailable (detail says what is missing).
+  containment: { mode: 'bwrap' | 'srt' | 'off' | 'unavailable'; detail: string | null };
+  // What to do when it is unavailable; null otherwise.
+  remedy: string | null;
+  // Where the directories this wall was built with came from: the service's
+  // environment (VIGIVELA_WALL_READ, which wins whenever it is set), the
+  // machine's settings, or nowhere (none were named).
+  readFrom: 'environment' | 'machine' | 'none';
+  // Those directories.
+  directories: string[];
+  // True when the wall would now be built from other directories than those it
+  // was: a change of the settings or of nothing else. The wall in force stays
+  // as it is until the service is asked to look again (`wall.look`).
+  changedSince: boolean;
+}
+
+// The machine's settings in force, with who changed them and when, and the wall.
+export interface MachineSettingsView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  defaultExecutor: MachineDefaultExecutor | null;
+  wallDirectories: MachineWallDirectories | null;
+  // Who made the latest change of any part, and when; null when nothing was ever set.
+  changedBy: string | null;
+  changedAt: string | null;
+  wall: WallStatus;
+}
+
+// The answer to a request to look for the wall again: the wall now in force.
+export interface WallLookResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  wall: WallStatus;
+}
+
 // What `vigivela doctor` found: one finding per thing that stands in the way of
 // an order on this machine and, in a registered project, of that project's
 // orders. `remedy` is the one thing to do; it is null exactly when the level is ok.
