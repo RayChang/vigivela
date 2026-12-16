@@ -10,7 +10,8 @@ The user, 2026-12-16, taking the recommendation ("這三件事可以採取你的
 
 - [x] What the documentation says (below)
 - [x] Trial 1 on the user's Mac, 2026-12-16: `claude auth status` does not renew (below)
-- [ ] Trial 2: a command that renews (allowed, D7)
+- [x] Trial 2, 2026-12-16: a call naming a model that does not exist renews the login at no cost (below)
+- [ ] Trial 3: the same renewal with its side effects turned off and its lock writable, a day later (the user's word first)
 - [ ] The design of the renewal call, with acceptance criteria
 - [ ] Built with drills (stand-in program), on Linux and on a Mac
 - [ ] A day-long live run on the Mac with no person signing in (step 5 of the first version)
@@ -61,7 +62,21 @@ The same narrow wall with the model's host (`api.anthropic.com`) let through as 
 2. Only if 1 did not change the file: one call with the smallest model, no tools and a one-line prompt; it spends a few thousand tokens of the plan.
 3. If either changed the file: the order of trial 1's step 3 (about 40 to 50 thousand tokens), to see the renewed login work behind the full wall.
 
+## What trial 2 showed (2026-12-16)
+
+Run by the Mac's Claude, which the user confirmed in its pane; reported through Herdr. The wall of trial 1, its proxy letting through `platform.claude.com:443` and `api.anthropic.com:443`, tested again without the login first. Calls were run with stdin from `/dev/null` (`claude -p` otherwise waits three seconds for it). `--max-turns` is accepted though `--help` does not list it.
+
+- **Step 1 renews, at no cost.** `claude -p --tools "" --no-session-persistence --output-format json --model claude-no-such-model-0 "Reply with OK"`: no dialog, exit 1, "There's an issue with the selected model (claude-no-such-model-0). It may not exist or you may not have access to it." (API status 404; stderr `[claude-code:unrecognized_model]`), usage 0 tokens, cost 0. The first host it reached was `platform.claude.com`, once; then `api.anthropic.com` 14 times, `mcp-proxy.anthropic.com` (refused), `api.anthropic.com` 13 times, `http-intake.logs.us5.datadoghq.com` (refused). The login file: before 699 bytes, 2026-12-14 17:50:16; after 699 bytes, 2026-12-16 20:43:04. Renewed, before the model's request failed. Step 2 was not needed.
+- **It wrote much else into the login's directory.** `.claude.json` grew from 6,595 to 186,196 bytes (the old one went into `backups/`), and `cache/model-catalog`, `plugins/` (29 entries), `skills/` (367 entries, synced from the account), `projects/` and `sessions/` appeared: 5 entries became 409, 7.1 MB. The call had none of the work call's options (`--safe-mode` and the others), and nothing kept it from traffic beyond the renewal.
+- **It ran without its lock.** The wall refused its writes to `<login directory>.lock` (a file beside the directory), to `~/.local/state/claude/locks/` and to `~/Library/Caches/claude-cli-nodejs/`. Renewal is "coordinated" by that lock across processes; a renewal design must let it be taken.
+- **It reads the `ant` sign-in even when it has a login.** Reads of `~/.config/anthropic/active_config` and `configs/default.json` were refused while the directory held a login.
+- **The keychain stayed closed and quiet.** `mach-lookup` refused to the program (`SecurityServer`, `securityd.xpc`) and to its `security` child (`SecurityServer` 16 times, `com.apple.authd` once). No `SecurityAgent` process came up. Closing `authd` mattered.
+- **Renewal does not extend the login.** `auth status` afterwards: `loginExpiresAt` 2027-01-11T15:54:37.166Z, the same day as before. A person signs in again about once a month, whatever the way of renewal.
+- **The renewed login works behind the full wall.** `scripts/live-claude-code.ts --wall srt` from a detached checkout of `develop` at `6b84641`: the probe said ready (2.1.348, the subscription), the intake call ran behind the wall and proposed `GREETING.md` with three criteria, which the drill approved. The execute call then failed, and the order was blocked with `executor_error`: "API Error: Opus 5.5's safeguards flagged this message … It looked like a request for Claude's internal reasoning. Asking for its thinking, a context dump or a session transcript can trigger this. … [reasoning_extraction]". No model was named, so the program's default (Opus 5.5) was used. The tokens are not known: the drill ended before the report, and its database went with its directory. The login file was unchanged by the order (the wall shows it read-only). See the first version's open items for the refusal.
+
+So way (a) can work: before an order, when the access token has run out, the service starts the unmodified program once, in a narrow wall, with a call that cannot reach the model; the program renews its own login. Undocumented: that the program renews before a request that fails, and that a model that does not exist costs nothing; both are behaviours of 2.1.348, checked again by a drill of the design against each new version. To find out before the design is settled (trial 3): whether `--safe-mode`, `--strict-mcp-config`, `--setting-sources user` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` keep the directory to the login alone and the hosts to the two; whether a writable lock beside the directory is taken; and whether the renewed login renews again a day later.
+
 ## Open items
 
-1. **Trial 2** (above): sent to the Mac's Claude on 2026-12-16; waiting for its report.
+1. **Trial 3** (above): uses the user's login, at no cost; needs their word, and is best made a day after trial 2.
 2. **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
