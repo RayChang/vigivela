@@ -367,6 +367,17 @@ test.skipIf(MAC)('when the wall cannot be made again, the wall in force is an un
   await startService(sb);
   assert.deepEqual((await health(sb)).containment, { mode: 'bwrap', detail: null });
 
+  // Directories are in force from the machine's settings before the look that fails, so that a stale source of them
+  // could not pass for a true one: both the wall's status and the service's health say where they came from.
+  const set = await change(sb, { wallRead: ['/opt/tools'] });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const first = await look(sb);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.wall.readFrom, 'machine');
+  assert.deepEqual(first.body.wall.directories, ['/opt/tools']);
+  assert.equal((await health(sb)).wallReadFrom, 'machine');
+  assert.equal((await show(sb)).body.wall.readFrom, 'machine');
+
   const { Database } = await import('bun:sqlite');
   const put = (id: string, wallRead: string): void => {
     const raw = new Database(sb.dbPath);
@@ -390,6 +401,7 @@ test.skipIf(MAC)('when the wall cannot be made again, the wall in force is an un
   assert.match(shown.remedy ?? '', /look for the wall again/);
   assert.equal(shown.readFrom, 'none', 'it was built from nothing');
   assert.deepEqual(shown.directories, []);
+  assert.equal(after.wallReadFrom, 'none', 'the health says the same: the directories of before are not what the wall is built from');
   const doctor = (await runCli(sb, sb.base, ['doctor', '--json'])).json<{ ready: boolean; findings: { check: string; level: string; summary: string }[] }>();
   const wallLine = doctor.findings.find((f) => f.check === 'wall');
   assert.equal(wallLine?.level, 'problem');
@@ -402,6 +414,7 @@ test.skipIf(MAC)('when the wall cannot be made again, the wall in force is an un
   assert.equal(again.status, 200, JSON.stringify(again.body));
   assert.deepEqual(again.body.wall.containment, { mode: 'bwrap', detail: null });
   assert.deepEqual(again.body.wall.directories, ['/opt/tools']);
+  assert.equal(again.body.wall.readFrom, 'machine');
   assert.deepEqual((await health(sb)).containment, { mode: 'bwrap', detail: null });
   assert.equal((await health(sb)).wallReadFrom, 'machine');
 });

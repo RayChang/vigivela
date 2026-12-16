@@ -14,7 +14,8 @@ import { afterEach, describe, test } from 'bun:test';
 import { cleanup, isAlive, queryDb, waitFor } from '../helpers/harness.ts';
 import { BILLING, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill, type FakeScript } from '../helpers/claude.ts';
 import { setupModel, type ModelDrill, type Seen, type Turn } from '../helpers/model.ts';
-import { decideOk, inState, pendingKind, report, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { decideOk, inState, pendingKind, report, serviceRpc, status, submit, until, type Drill } from '../helpers/orders.ts';
+import type { ErrorRecord, TryoutResult } from '../../src/core/contracts.ts';
 
 afterEach(cleanup);
 
@@ -41,8 +42,15 @@ interface Play {
   execute?: Step[];
 }
 
+// One answer of a try-out, in words that fit any executor.
+type TryStep = { say: string } | { quota: string } | { hang: true };
+
 interface Kit<D extends Drill = Drill> {
   name: string;
+  // A machine to try the executor out on: no project is chosen for, and the stand-in plays `step` for every try-out.
+  trySetup(step: TryStep): Promise<D>;
+  // The candidate default executor, as the owner agrees to it.
+  candidate(d: D): Record<string, unknown>;
   // The billing source the owner agreed to.
   billing(d: D): string;
   setup(plays: Play[], settings: string[]): Promise<D>;
@@ -60,6 +68,12 @@ const PROPOSAL = proposalAnswer();
 const claudeKit: Kit<ClaudeDrill> = {
   name: 'claude-code',
   billing: () => BILLING,
+  trySetup: (step) => {
+    const usage = { input_tokens: COUNTS.input, cache_creation_input_tokens: COUNTS.cacheWrite, cache_read_input_tokens: COUNTS.cacheRead, output_tokens: COUNTS.output };
+    const played = 'say' in step ? { text: step.say, usage } : 'quota' in step ? { failure: { status: 429, text: step.quota } } : { wait: true };
+    return setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [played] }] }, {}, { choose: false });
+  },
+  candidate: () => ({ executor: 'claude-code', billing: BILLING }),
   setup: (plays, settings) => {
     const usage = { input_tokens: COUNTS.input, cache_creation_input_tokens: COUNTS.cacheWrite, cache_read_input_tokens: COUNTS.cacheRead, output_tokens: COUNTS.output };
     const step = (s: Step): unknown => {
@@ -86,6 +100,11 @@ const claudeKit: Kit<ClaudeDrill> = {
 const modelKit: Kit<ModelDrill> = {
   name: 'model-api',
   billing: (d) => d.billing,
+  trySetup: (step) => {
+    const turn = (): Turn => ('say' in step ? { say: step.say, usage: COUNTS } : 'quota' in step ? { fail: { status: 429, type: 'rate_limit_error', message: step.quota } } : { hang: true });
+    return setupModel(turn, {}, { choose: false });
+  },
+  candidate: (d) => ({ executor: 'model-api', credential: 'secret-service:test-key', billing: d.billing }),
   setup: (plays, settings) => {
     // A call of this executor is a conversation: it starts with a request that holds no turn of the model yet.
     const calls = new Map<string, number>();
@@ -229,6 +248,41 @@ function contract<D extends Drill>(kit: Kit<D>): void {
       await decideOk(d, 'approve', orderId, proposed.stateVersion);
       assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
       assert.equal(kit.inputs(d, 'intake').length, 2);
+    });
+
+    test('a try-out: one request outside any order, on the payer agreed to; it answers with what it used, and counts against no order', async () => {
+      const d = await kit.trySetup({ say: 'ready' });
+      const asked = await serviceRpc<TryoutResult & ErrorRecord>(d.sb, 'tryout.run', { requester: 'ann', defaultExecutor: kit.candidate(d), saveAsDefault: false });
+      assert.equal(asked.status, 200, JSON.stringify(asked.body));
+      assert.equal(asked.body.outcome, 'answered');
+      assert.equal(asked.body.answer, 'ready');
+      assert.equal(asked.body.billingSource, kit.billing(d));
+      assert.deepEqual(asked.body.tokens, { inputTokens: EACH.input, outputTokens: EACH.output, totalTokens: EACH.input + EACH.output });
+      assert.equal(kit.served(d), 1, 'one request');
+      assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records')[0]?.n, 0);
+      assert.deepEqual(
+        queryDb<{ outcome: string; total_tokens: number }>(d.sb, 'SELECT outcome, total_tokens FROM tryouts'),
+        [{ outcome: 'answered', total_tokens: EACH.input + EACH.output }],
+      );
+    });
+
+    test('a try-out of an executor that cannot be used fails with the kind and the reason, and saves nothing', async () => {
+      const d = await kit.trySetup({ quota: 'usage limit reached' });
+      const asked = await serviceRpc<TryoutResult & ErrorRecord>(d.sb, 'tryout.run', { requester: 'ann', defaultExecutor: kit.candidate(d), saveAsDefault: true });
+      assert.equal(asked.body.outcome, 'failed', JSON.stringify(asked.body));
+      assert.equal(asked.body.failure?.kind, 'quota');
+      assert.match(asked.body.failure?.reason ?? '', /usage limit reached/);
+      assert.equal(asked.body.savedAsDefault, false);
+      assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM machine_settings')[0]?.n, 0);
+    });
+
+    test('a try-out that does not answer within its limit is ended, and fails as a timeout', async () => {
+      const d = await kit.trySetup({ hang: true });
+      const asked = await serviceRpc<TryoutResult & ErrorRecord>(d.sb, 'tryout.run', { requester: 'ann', defaultExecutor: { ...kit.candidate(d), callTimeoutSeconds: 2 }, saveAsDefault: true });
+      assert.equal(asked.body.outcome, 'failed', JSON.stringify(asked.body));
+      assert.equal(asked.body.failure?.kind, 'timeout');
+      await kit.ended(d);
+      assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM machine_settings')[0]?.n, 0);
     });
   });
 }

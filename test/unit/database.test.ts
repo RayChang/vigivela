@@ -59,6 +59,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'role_calls',
       'sqlite_sequence',
       'system_decisions',
+      'tryouts',
       'usage_records',
     ],
   );
@@ -550,6 +551,39 @@ test('a version 17 database opens with the machine settings table added, every r
       { setting_id: 'mst_1', changed_by: 'person:a' },
       { setting_id: 'mst_2', changed_by: 'person:a' },
     ],
+  );
+  db.close();
+});
+
+test('a version 18 database opens with the try-outs table and the machine settings column added, every row as it was', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 18)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 18');
+  const at = '2026-12-16T00:00:00.000Z';
+  seed.run(`INSERT INTO machine_settings (setting_id, executor, settings, wall_read, changed, changed_by, changed_at) VALUES ('mst_1', 'claude-code', '{"billingSource":"subscription:max"}', NULL, '["default_executor"]', 'person:a', '${at}')`);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 19);
+  // The earlier row is as it was, and no try-out saved it.
+  assert.deepEqual(db.query('SELECT setting_id, executor, tryout_id FROM machine_settings').all(), [{ setting_id: 'mst_1', executor: 'claude-code', tryout_id: null }]);
+  assert.deepEqual(db.query('SELECT count(*) AS n FROM tryouts').get(), { n: 0 });
+  const columns = db.query<{ name: string }, []>('PRAGMA table_info(tryouts)').all().map((c) => c.name);
+  for (const column of ['tryout_id', 'candidate', 'requested_by', 'save_as_default', 'started_at', 'process', 'process_ended_at', 'ended_at', 'outcome', 'failure_kind', 'detail', 'answer', 'duration_ms', 'input_tokens', 'output_tokens', 'total_tokens']) assert.ok(columns.includes(column), column);
+
+  db.run(`INSERT INTO tryouts (tryout_id, candidate, requested_by, save_as_default, started_at) VALUES ('try_1', '{}', 'person:a', 1, '${at}')`);
+  // A try-out is over, with an outcome, or it is not.
+  assert.throws(() => db.run("UPDATE tryouts SET ended_at = '2026-12-16T00:00:01.000Z' WHERE tryout_id = 'try_1'"), /CHECK constraint failed/);
+  assert.throws(() => db.run("UPDATE tryouts SET outcome = 'maybe', ended_at = '2026-12-16T00:00:01.000Z' WHERE tryout_id = 'try_1'"), /CHECK constraint failed/);
+  db.run("UPDATE tryouts SET outcome = 'answered', ended_at = '2026-12-16T00:00:01.000Z' WHERE tryout_id = 'try_1'");
+  // A machine setting names a try-out that exists, or none.
+  db.run(`INSERT INTO machine_settings (setting_id, executor, settings, wall_read, changed, changed_by, changed_at, tryout_id) VALUES ('mst_2', 'claude-code', '{}', NULL, '["default_executor"]', 'person:a', '${at}', 'try_1')`);
+  assert.throws(
+    () => db.run(`INSERT INTO machine_settings (setting_id, executor, settings, wall_read, changed, changed_by, changed_at, tryout_id) VALUES ('mst_3', 'claude-code', '{}', NULL, '["default_executor"]', 'person:a', '${at}', 'try_nowhere')`),
+    /FOREIGN KEY constraint failed/,
   );
   db.close();
 });

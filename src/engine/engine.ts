@@ -47,6 +47,7 @@ import {
   type AnsweredQuestion,
   type ContextDocument,
   type ExecutorAdapter,
+  type TryoutResponse,
   type ExecutorChild,
   type ExecutorRequest,
   type ExecutorResponse,
@@ -136,6 +137,7 @@ import {
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
+import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutProcess, tryoutProcessOpen } from '../store/tryouts.ts';
 import { allCaseIds, deleteCase, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
@@ -173,7 +175,7 @@ interface ProcessHome {
   orderId: string;
   // The ID of the attempt or the role call.
   id: string;
-  what: 'attempt' | 'role call' | 'canary run';
+  what: 'attempt' | 'role call' | 'canary run' | 'try-out';
   // How the logs name whose it is, where that is not an order: `order <orderId>` is used without one.
   label?: string;
   // A process is on record that was not seen to end.
@@ -371,6 +373,8 @@ export class Engine {
   private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // The canary run in flight for a project, by project ID: one at a time.
   private readonly canaryRuns = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  // The try-outs in flight, by ID.
+  private readonly tryouts = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // Blocks whose retry could not be armed at the last try, so that each is reported once.
   private readonly unarmable = new Set<string>();
   private stopping = false;
@@ -534,6 +538,48 @@ export class Engine {
         transaction(this.db, () => markRunProcessEnded(this.db, found.runId, now));
       }),
     );
+    // The same for the process of a try-out: it belongs to no order, and nothing it started may still be
+    // running once the service takes requests. A try-out that was not ended is over now: it is ended as a
+    // failure (never as an answer, and nothing was saved by it).
+    await Promise.all(
+      listOpenProcessTryouts(this.db).map(async (found) => {
+        const record = found.process;
+        const label = `executor process ${record.pid} of try-out ${found.tryoutId}`;
+        if (!isRunning(record)) {
+          this.log(`${label} already ended`);
+        } else if (await stopGroup(record)) {
+          this.log(`stopped leftover ${label}`);
+        } else {
+          // Left recorded as open, so the next start tries again.
+          this.log(`could not stop leftover ${label}`);
+          return;
+        }
+        const now = this.now();
+        transaction(this.db, () => markTryoutProcessEnded(this.db, found.tryoutId, now));
+      }),
+    );
+    for (const open of listOpenTryouts(this.db)) {
+      if (tryoutProcessOpen(this.db, open.tryoutId)) continue;
+      const now = this.now();
+      transaction(this.db, () =>
+        endTryout(
+          this.db,
+          open.tryoutId,
+          {
+            outcome: 'failed',
+            failureKind: 'error',
+            detail: 'The service stopped while the try-out was under way.',
+            answer: null,
+            durationMs: Math.max(0, Date.parse(now) - Date.parse(open.startedAt)),
+            inputTokens: null,
+            outputTokens: null,
+            totalTokens: null,
+          },
+          now,
+        ),
+      );
+      this.log(`try-out ${open.tryoutId}: ended as failed (the service stopped while it was under way)`);
+    }
     // The same for check commands: a review that was cut short runs again from
     // the start, so its command must not still be running beside the new run.
     await Promise.all(
@@ -652,6 +698,69 @@ export class Engine {
     };
   }
 
+  // Where the process of a try-out is recorded: on its own row, one at a time.
+  private tryoutHome(tryoutId: string, call: { signal: AbortSignal; ended: () => boolean }): ProcessHome {
+    return {
+      orderId: tryoutId,
+      id: tryoutId,
+      what: 'try-out',
+      label: `try-out ${tryoutId}`,
+      call,
+      open: () => tryoutProcessOpen(this.db, tryoutId),
+      record: (record) => transaction(this.db, () => recordTryoutProcess(this.db, tryoutId, record)),
+      ended: (now) => transaction(this.db, () => markTryoutProcessEnded(this.db, tryoutId, now)),
+    };
+  }
+
+  // One try-out of an executor, outside any order: the adapter's own `tryout`, with a `spawn` that starts its
+  // process behind the wall in force (or without one where the owner turned it off) in an empty directory the
+  // service makes at the first process, shows read-only, and removes when the try-out ends. A wall that is
+  // unavailable starts nothing. The caller has made the try-out's row; its process is recorded on it. Stopping
+  // the service stops the try-out. It never raises: a failure is the response.
+  async runTryout(tryoutId: string, adapter: ExecutorAdapter, limitSeconds: number): Promise<TryoutResponse> {
+    if (!adapter.tryout) return { kind: 'failed', failure: 'other', detail: 'This executor cannot be tried out.', tokens: null };
+    if (this.stopping) return { kind: 'failed', failure: 'error', detail: 'The service is stopping.', tokens: null };
+    const controller = new AbortController();
+    let finished!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    this.tryouts.set(tryoutId, { controller, done });
+    const empty: { made: WorkCopy | null } = { made: null };
+    const spawned = this.homeSpawn(
+      (call) => this.tryoutHome(tryoutId, call),
+      controller.signal,
+      () => {
+        if (empty.made === null) {
+          const made = workCopyAt(this.workBase, tryoutId);
+          try {
+            mkdirSync(made.tree, { recursive: true, mode: 0o700 });
+          } catch (error) {
+            this.dropWorkCopy(made);
+            throw new Error(`the empty directory to run in could not be made: ${(error as Error).message}`);
+          }
+          empty.made = made;
+        }
+        return this.view(empty.made.tree, empty.made.tree, false);
+      },
+    );
+    try {
+      return await adapter.tryout(limitSeconds, { spawn: spawned.spawn }, controller.signal);
+    } catch (error) {
+      return { kind: 'failed', failure: 'error', detail: (error as Error).message, tokens: null };
+    } finally {
+      // Nothing the try-out started may keep running, and its directory goes only once that is so.
+      if ((await spawned.settle()) && empty.made !== null) this.dropWorkCopy(empty.made);
+      this.tryouts.delete(tryoutId);
+      finished();
+    }
+  }
+
+  // Stop every try-out in flight: the service is closing, and a request that waits for an answer must not hold it up.
+  abortTryouts(): void {
+    for (const t of this.tryouts.values()) t.controller.abort();
+  }
+
   // Start the process behind the wall, record it on its home (an attempt, or a
   // role call) before it can matter, and stop its group when the call is stopped.
   private async startIn(home: ProcessHome, view: WallView, argv: readonly string[], options: SpawnOptions): Promise<ExecutorChild> {
@@ -763,9 +872,10 @@ export class Engine {
     this.resumeTimers.clear();
     for (const controller of this.calls.values()) controller.abort();
     for (const run of this.canaryRuns.values()) run.controller.abort();
+    this.abortTryouts();
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
-    await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done)]);
+    await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done), ...[...this.tryouts.values()].map((t) => t.done)]);
   }
 
   // Stop the executor call for one order (cancellation, revocation). Its claim

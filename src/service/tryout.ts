@@ -1,0 +1,121 @@
+// The try-out: one short message to an executor, outside any order, the way a work call would run on this
+// machine now, on the payer the owner agreed to, in an empty directory. A try-out that answers can be saved
+// as the machine's default; one that fails changes nothing (the former default stays in force).
+//
+// The candidate is checked by the code that checks a choice of executor (`agreedChoice`). A choice that is not one
+// at all (who pays is not said, a key for an executor that has none) is refused as a request. A choice the
+// machine cannot honour now (another payer than the one agreed to, a login that is gone, a key that cannot
+// be read, a program that is not there) is a try-out that failed, with the kind: it is what setup shows and
+// goes back from. The call itself is the adapter's, started by the engine behind the wall in force.
+import {
+  SCHEMA_VERSION,
+  type TryoutFailureKind,
+  type TryoutResult,
+} from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { newId } from '../core/ids.ts';
+import type { ExecutorChoiceParams, TryoutRunParams } from '../core/protocol.ts';
+import type { TryoutResponse, TryoutTokens } from '../executor/adapter.ts';
+import { masked, short } from '../executor/claude-code.ts';
+import { transaction } from '../store/database.ts';
+import { endTryout, insertTryout } from '../store/tryouts.ts';
+import { DEFAULT_CALL_TIMEOUT_SECONDS, withoutWallOff } from './executors.ts';
+import { agreedChoice, writeMachineSettings, type ServiceContext } from './handlers.ts';
+
+// The longest a try-out may take, whatever call limit the candidate has.
+export const TRYOUT_MAX_SECONDS = 120;
+// How much of the answer is kept: it is one word, and a reply that is more is cut.
+const ANSWER_CHARS = 2000;
+
+const limitOf = (choice: ExecutorChoiceParams): number => Math.min(choice.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS, TRYOUT_MAX_SECONDS);
+
+// What a choice the machine cannot honour now comes to, from the reason `agreedChoice` refused it; null for a
+// refusal that is about the request itself (the choice is not one).
+function unmet(error: unknown): { kind: TryoutFailureKind; reason: string } | null {
+  if (!(error instanceof VigivelaError) || error.code !== 'executor_unavailable') return null;
+  const details = error.details ?? {};
+  if ('agreed' in details && 'found' in details) return { kind: 'billing', reason: error.message };
+  // The key at the reference cannot be read.
+  if ('credential' in details) return { kind: 'login', reason: error.message };
+  if (details.status === 'not_installed') return { kind: 'not_installed', reason: error.message };
+  if (details.status === 'login_required') return { kind: 'login', reason: error.message };
+  return { kind: 'other', reason: error.message };
+}
+
+// Words as they may be kept and shown: no key or address, and not long.
+const plain = (words: string): string => short(masked(words));
+
+function tokensOf(tokens: TryoutTokens | null): TryoutResult['tokens'] {
+  return tokens === null ? null : { inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens, totalTokens: tokens.totalTokens };
+}
+
+// A person asks for an executor to be tried out. The control token was checked by the caller.
+export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunParams): Promise<TryoutResult> {
+  const candidate = params.defaultExecutor;
+  const tryoutId = newId('try');
+  const startedAt = ctx.now();
+  const began = Date.now();
+  const limitSeconds = limitOf(candidate);
+
+  let chosen: Awaited<ReturnType<typeof agreedChoice>> | null = null;
+  let refused: { kind: TryoutFailureKind; reason: string } | null = null;
+  try {
+    chosen = await agreedChoice(ctx, candidate, null, await ctx.executors.connections(null));
+  } catch (error) {
+    refused = unmet(error);
+    if (refused === null) throw error;
+  }
+  transaction(ctx.db, () =>
+    insertTryout(ctx.db, { tryoutId, candidate: JSON.stringify(candidate), requestedBy: `person:${params.requester ?? 'unknown'}`, saveAsDefault: params.saveAsDefault, startedAt }),
+  );
+
+  let response: TryoutResponse;
+  if (chosen === null) {
+    response = { kind: 'failed', failure: refused?.kind ?? 'other', detail: refused?.reason ?? 'The candidate was refused.', tokens: null };
+  } else {
+    const adapter = ctx.adapterFor(chosen.executor, chosen.settings);
+    response = adapter === null ? { kind: 'failed', failure: 'other', detail: `The service has no way to try out ${chosen.executor}.`, tokens: null } : await ctx.engine.runTryout(tryoutId, adapter, limitSeconds);
+  }
+
+  const durationMs = Date.now() - began;
+  const answered = response.kind === 'answered';
+  const answer = response.kind === 'answered' ? masked(response.answer).slice(0, ANSWER_CHARS) : null;
+  const failure = response.kind === 'failed' ? { kind: response.failure, reason: plain(response.failure === 'confinement' ? withoutWallOff(response.detail) : response.detail) } : null;
+  const tokens = tokensOf(response.tokens);
+  const saved = answered && params.saveAsDefault && chosen !== null;
+  const endedAt = ctx.now();
+  transaction(ctx.db, () => {
+    endTryout(
+      ctx.db,
+      tryoutId,
+      {
+        outcome: answered ? 'answered' : 'failed',
+        failureKind: failure?.kind ?? null,
+        detail: failure?.reason ?? null,
+        answer,
+        durationMs,
+        inputTokens: tokens?.inputTokens ?? null,
+        outputTokens: tokens?.outputTokens ?? null,
+        totalTokens: tokens?.totalTokens ?? null,
+      },
+      endedAt,
+    );
+    // Only an answer saves a default, and it carries the try-out: what was agreed to is what was tried.
+    if (saved && chosen !== null) writeMachineSettings(ctx, { chosen, wallRead: null, requester: params.requester, tryoutId });
+  });
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    tryoutId,
+    executor: candidate.executor,
+    billingSource: chosen?.settings.billingSource ?? candidate.billing,
+    startedAt,
+    endedAt,
+    outcome: answered ? 'answered' : 'failed',
+    durationMs,
+    limitSeconds,
+    tokens,
+    answer,
+    failure,
+    savedAsDefault: saved,
+  };
+}

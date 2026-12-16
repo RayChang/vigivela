@@ -21,6 +21,7 @@ import {
   parseMachineShowParams,
   parseStatusParams,
   parseSubmitParams,
+  parseTryoutRunParams,
   PROTOCOL_VERSION,
   READ_METHODS,
   SERVICE_NAME,
@@ -33,7 +34,8 @@ import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { CLAUDE_CODE_INHERIT, probeClaudeCode } from '../executor/claude-code.ts';
+import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode } from '../executor/claude-code.ts';
+import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
@@ -44,7 +46,9 @@ import { listOpenProcessRuns } from '../store/canaries.ts';
 import { listOpenCheckRuns } from '../store/checks.ts';
 import { listOpenProcessAttempts } from '../store/engine.ts';
 import { latestPolicySet } from '../store/policy.ts';
+import type { ChoiceSettings } from '../store/executors.ts';
 import { listOpenProcessRoleCalls } from '../store/roles.ts';
+import { listOpenProcessTryouts } from '../store/tryouts.ts';
 import {
   handleAuditsDone,
   handleAuditsShow,
@@ -73,6 +77,7 @@ import {
   type WallKeeper,
 } from './handlers.ts';
 import { handleDoctorShow } from './doctor.ts';
+import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { acquireServiceLock } from './lock.ts';
 
@@ -138,6 +143,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'wall.look':
       parseMachineShowParams(body);
       return handleWallLook(ctx);
+    case 'tryout.run':
+      return handleTryoutRun(ctx, parseTryoutRunParams(body));
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body));
     case 'order.list':
@@ -205,7 +212,7 @@ function admitPerson(caller: Caller, method: RpcMethod, log: Logger): Interface 
 
 // What runs behind the wall now that the wall itself does not know of: a
 // process the service has on record and has not seen end (an attempt's, a role
-// call's, a canary run's, a check command's). A process is recorded before
+// call's, a canary run's, a try-out's, a check command's). A process is recorded before
 // its call can use it and marked ended only once nothing it started is left,
 // so this covers what a process left running in its group. The sentence, or
 // null when nothing runs.
@@ -213,6 +220,7 @@ function workRunning(db: Database): string | null {
   if (listOpenProcessAttempts(db).length > 0) return "an attempt's process";
   if (listOpenProcessRoleCalls(db).length > 0) return "a role call's process";
   if (listOpenProcessRuns(db).length > 0) return "a canary run's process";
+  if (listOpenProcessTryouts(db).length > 0) return "a try-out's process";
   if (listOpenCheckRuns(db).length > 0) return "a check command's process";
   return null;
 }
@@ -320,14 +328,11 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // What is installed is looked for in the service's own environment, and
   // asked who pays in the one its process is started with: the service's own
   // where no wall is in force, the few variables a wall lets through otherwise.
-  const executors = new ExecutorRegistry(
-    db,
-    loadExecutor(log),
-    // The Mac wall closes the keychain, where Claude Code keeps its login on a Mac: behind it the login must be a file.
-    () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
-    credentialReader(process.env, paths.stateDir),
-    process.env,
-  );
+  // The Mac wall closes the keychain, where Claude Code keeps its login on a Mac: behind it the login must be a file.
+  const probe = (): ReturnType<typeof probeClaudeCode> =>
+    probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' });
+  const readCredential = credentialReader(process.env, paths.stateDir);
+  const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
   let engine: Engine;
   try {
     engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db) });
@@ -347,8 +352,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // from the same place, so health says what the wall in force is.
   const wallKeeper: WallKeeper = {
     builtFrom: () => wall.madeFrom,
+    inputsNow: () => wallInputsNow(db, process.env),
     look: async () => {
-      const inputs = wallInputsNow(db, process.env);
+      const inputs = wallKeeper.inputsNow();
       try {
         await wall.replace(() => detect(inputs), () => workRunning(db), inputs, NOTHING);
       } catch (error) {
@@ -361,7 +367,14 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       log(`wall: looked for again (directories from ${inputs.source === 'none' ? 'nowhere' : inputs.source === 'machine' ? "the machine's settings" : 'VIGIVELA_WALL_READ'}): ${describeWall(wall)}`);
     },
   };
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, now };
+  // The adapter of a candidate executor, for a try-out: the kinds the registry makes for a project's choice, with the
+  // same probe and the same way to read a key. The model API has no project, so its key is never a project's.
+  const adapterFor = (executor: string, settings: ChoiceSettings): ExecutorAdapter | null => {
+    if (executor === CLAUDE_CODE) return new ClaudeCodeExecutor(settings, probe);
+    if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
+    return null;
+  };
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -374,7 +387,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     closing ??= (async () => {
       // A graceful stop lets in-flight responses (including a shutdown reply)
       // finish. Then remove the socket, the database and finally the lock: the
-      // next service can only start once all of this is done.
+      // next service can only start once all of this is done. A try-out under way is a request that waits for
+      // an answer: it is stopped first, so that it does not hold the stop up for its time limit.
+      engine.abortTryouts();
       await server?.stop();
       await engine.stop();
       // After the last process behind it ended: what the wall itself keeps running.

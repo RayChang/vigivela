@@ -17,7 +17,7 @@ export interface FakeScript {
   // The status when ANTHROPIC_API_KEY is among the program's variables.
   authWithKey?: Record<string, unknown>;
   // The steps of each purpose; see the stand-in for how one is chosen. `negotiate`, `resolve`, `arbitrate`, `commands` and `judge` are the judging roles.
-  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[]; commands?: unknown[]; judge?: unknown[] }[];
+  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[]; commands?: unknown[]; judge?: unknown[]; tryout?: unknown[] }[];
   // Words that a run reports it found in its standard input, arguments or variables (`markersFound` of what it saw).
   markers?: string[];
   // Where the program keeps its login. "keychain": not in a file, as the real
@@ -29,7 +29,7 @@ export interface FakeScript {
 
 export interface FakeCall {
   kind: 'auth' | 'print';
-  purpose?: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge';
+  purpose?: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge' | 'tryout';
   n?: number;
   argv?: string[];
   cwd?: string;

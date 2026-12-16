@@ -27,6 +27,7 @@ import {
   type ProjectRecord,
   type SourceSet,
   type SubmissionResult,
+  type TriedDefault,
   type WaitingReason,
   type WallLookResult,
   type WallStatus,
@@ -60,6 +61,7 @@ import {
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
+import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision } from '../store/engine.ts';
@@ -68,6 +70,7 @@ import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialRefer
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import { insertExecutorChoice, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
+import { getTryout } from '../store/tryouts.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
 
 export interface ServiceContext {
@@ -76,6 +79,10 @@ export interface ServiceContext {
   engine: Engine;
   executors: ExecutorRegistry;
   wall: WallKeeper;
+  // The adapter that plays an executor with the settings the owner agreed to, for a try-out: the same kinds the
+  // registry makes for a project's choice, made for a candidate that is not anyone's choice yet. Null for a
+  // name the service has no adapter for.
+  adapterFor: (executor: string, settings: ChoiceSettings) => ExecutorAdapter | null;
   now: () => string;
 }
 
@@ -841,6 +848,8 @@ export function wallReadValue(inputs: WallInputs, env: NodeJS.ProcessEnv): strin
 export interface WallKeeper {
   // What the wall in force was built from.
   builtFrom(): WallInputs;
+  // What the wall would be built from now: the one place that is worked out, for the look and for what is said of it.
+  inputsNow(): WallInputs;
   // Detect the wall again with the inputs of now and put it in force for the calls that start afterwards. Throws a
   // claim_conflict, and changes nothing, while a process of any call runs.
   look(): Promise<void>;
@@ -848,7 +857,7 @@ export interface WallKeeper {
 
 export function wallStatus(ctx: ServiceContext): WallStatus {
   const built = ctx.wall.builtFrom();
-  const now = wallInputsNow(ctx.db, ctx.executors.env);
+  const now = ctx.wall.inputsNow();
   const { mode, detail } = ctx.health.containment;
   let remedy: string | null = null;
   if (mode === 'unavailable') {
@@ -870,6 +879,14 @@ export function wallStatus(ctx: ServiceContext): WallStatus {
   };
 }
 
+// Whether the default executor in force was tried out: the row that set it names the try-out whose answer saved it.
+function triedDefault(ctx: ServiceContext, row: { tryoutId: string | null }): TriedDefault | null {
+  if (row.tryoutId === null) return null;
+  const found = getTryout(ctx.db, row.tryoutId);
+  if (found?.outcome !== 'answered' || found.endedAt === null) return null;
+  return { tryoutId: found.tryoutId, at: found.endedAt, outcome: 'answered', durationMs: found.durationMs, totalTokens: found.totalTokens };
+}
+
 export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
   const latest = latestMachineSettings(ctx.db);
   const executorSet = lastChangeOf(ctx.db, 'default_executor');
@@ -887,6 +904,7 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
             callTimeoutSeconds: latest.settings.callTimeoutSeconds,
             setBy: (executorSet ?? latest).changedBy,
             setAt: (executorSet ?? latest).changedAt,
+            tried: triedDefault(ctx, executorSet ?? latest),
           }
         : null,
     wallDirectories: latest?.wallRead != null ? { directories: latest.wallRead, setBy: (directoriesSet ?? latest).changedBy, setAt: (directoriesSet ?? latest).changedAt } : null,
@@ -909,27 +927,43 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
   if (params.defaultExecutor !== null) {
     chosen = params.defaultExecutor.executor === 'none' ? null : await agreedChoice(ctx, params.defaultExecutor, null, await ctx.executors.connections(null));
   }
-  const requester = params.requester ?? 'unknown';
-  transaction(ctx.db, () => {
-    const was = latestMachineSettings(ctx.db);
-    const changed: MachinePart[] = [];
-    let executor = was?.executor ?? null;
-    let settings = was?.settings ?? null;
-    let wallRead = was?.wallRead ?? null;
-    // "none" where there is no default is nothing to take away.
-    if (chosen !== undefined && !(chosen === null && executor === null)) {
-      executor = chosen?.executor ?? null;
-      settings = chosen?.settings ?? null;
-      changed.push('default_executor');
-    }
-    if (params.wallRead !== null) {
-      wallRead = [...new Set(params.wallRead.map((dir) => resolve(dir)))];
-      changed.push('wall_directories');
-    }
-    if (changed.length === 0) return;
-    insertMachineSettings(ctx.db, { settingId: newId('mst'), executor, settings, wallRead, changed, changedBy: `person:${requester}`, changedAt: ctx.now() });
-  });
+  transaction(ctx.db, () => writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, requester: params.requester, tryoutId: null }));
   return machineSettingsView(ctx);
+}
+
+// A new row of the machine's settings: the executor to keep as the default (undefined keeps it, null takes it
+// away) and the wall's directories (null keeps them). A part that is not changed is carried over from the row in
+// force. `tryoutId` names the try-out whose answer saved the default executor, when one did. Call inside a transaction.
+export function writeMachineSettings(
+  ctx: ServiceContext,
+  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; requester: string | null; tryoutId: string | null },
+): void {
+  const was = latestMachineSettings(ctx.db);
+  const changed: MachinePart[] = [];
+  let executor = was?.executor ?? null;
+  let settings = was?.settings ?? null;
+  let wallRead = was?.wallRead ?? null;
+  // "none" where there is no default is nothing to take away.
+  if (change.chosen !== undefined && !(change.chosen === null && executor === null)) {
+    executor = change.chosen?.executor ?? null;
+    settings = change.chosen?.settings ?? null;
+    changed.push('default_executor');
+  }
+  if (change.wallRead !== null) {
+    wallRead = [...new Set(change.wallRead.map((dir) => resolve(dir)))];
+    changed.push('wall_directories');
+  }
+  if (changed.length === 0) return;
+  insertMachineSettings(ctx.db, {
+    settingId: newId('mst'),
+    executor,
+    settings,
+    wallRead,
+    changed,
+    changedBy: `person:${change.requester ?? 'unknown'}`,
+    changedAt: ctx.now(),
+    tryoutId: changed.includes('default_executor') ? change.tryoutId : null,
+  });
 }
 
 // A person asks the service to look for its wall again (a tool was installed, or the wall directories were changed).

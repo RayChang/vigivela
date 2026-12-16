@@ -753,6 +753,49 @@ export interface MachineDefaultExecutor {
   // Who set this default and when (not who changed another part later).
   setBy: string;
   setAt: string;
+  // Whether this default was tried out: the try-out whose answer saved it. Null for a default that was set and
+  // never tried (`vigivela machine change` alone, or a change of the executor's settings).
+  tried: TriedDefault | null;
+}
+
+// The try-out that saved a default executor, and how it ended: only an answered try-out saves one.
+export interface TriedDefault {
+  tryoutId: string;
+  // When the try-out ended.
+  at: string;
+  outcome: 'answered';
+  durationMs: number | null;
+  totalTokens: number | null;
+}
+
+// Why a try-out failed, in a word: the executor's login, its plan's limit, who pays not being the one agreed to,
+// the wall not giving the process what it needs, the time limit, the program not being installed, or another error.
+export const TRYOUT_FAILURE_LIST = ['login', 'quota', 'billing', 'confinement', 'timeout', 'not_installed', 'error', 'other'] as const;
+export type TryoutFailureKind = (typeof TRYOUT_FAILURE_LIST)[number];
+
+// The answer to a request to try an executor out (`tryout.run`): one short message to it, outside any order, the way
+// a work call would run on this machine now, on the payer the owner agreed to, in an empty directory. A try-out that
+// answered may have saved the choice as the machine's default; one that failed changed nothing.
+export interface TryoutResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  tryoutId: string;
+  // The candidate's executor, and who pays for it as the owner agreed (null where the request did not get so far as to say).
+  executor: string;
+  billingSource: string | null;
+  startedAt: string;
+  endedAt: string;
+  outcome: 'answered' | 'failed';
+  // How long it took, and the longest it was given (the candidate's call limit, at most 120 seconds).
+  durationMs: number;
+  limitSeconds: number;
+  // What the one request used, where it is known (a field is null where the executor did not say); null when nothing was asked.
+  tokens: { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null } | null;
+  // What the executor answered, shortened and with no key or address in it; null for a try-out that failed.
+  answer: string | null;
+  // Why it failed, in a word and in words, with no key or address in either; null for a try-out that answered.
+  failure: { kind: TryoutFailureKind; reason: string } | null;
+  // Whether the choice was saved as the machine's default (only an answered try-out asked to save does).
+  savedAsDefault: boolean;
 }
 
 // The directories the wall shows besides the system's, as the machine's settings list them.

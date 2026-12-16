@@ -13,7 +13,7 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] The user approves the dispatch table (2026-12-14)
 - [x] Batch 1: `doctor`, the machine's key file, on Linux
 - [x] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
-- [ ] Machine settings and the try-out (task 3, then task 4; implementers at effort high per D6, on `feature/machine-settings-tryout` from `feature/claude-code-roles`)
+- [x] Machine settings and the try-out (task 3, then task 4; implementers at effort high per D6, on `feature/machine-settings-tryout` from `feature/claude-code-roles`). Task 3: first verifier FAIL (a failed rebuild left the reported wall stale), fixed by the same implementer, second verifier `VERDICT: PASS` (whole suite 961 pass, 24 skip, 0 fail), 01522e3. Task 4: verifier `VERDICT: PASS` (whole suite 992 pass, 24 skip, 0 fail), 2026-12-17
 - [ ] `setup` and the question in `init`
 - [ ] The ten acceptance criteria of `design.md`, on Linux
 - [ ] The same on a Mac
@@ -36,6 +36,13 @@ Decided while task 3 was built (2026-12-17, by the implementer, checked by two v
 - A look for the wall closes the old wall before it builds the new one (the sandbox runtime has one instance per process). When the build throws, the wall in force is one that starts nothing, the look answers `internal` with the cause, and everything that reports the wall says so; a later look mends it.
 - A look is refused (`claim_conflict`) while any process of a call runs, by two signals: leases taken by every `wrap`, and processes still recorded as open in the database.
 - `machine.change` writes a row for every explicit change, also an identical one, so the person who agreed is on record; taking away a default that does not exist writes nothing.
+
+Decided while task 4 was built (2026-12-17, by the implementer, checked by a verifier):
+
+- `tryout.run` (control token) takes a candidate default in the shape of `machine.change` and whether to save it. A candidate the machine cannot honour (another payer, no login, a key that cannot be read, no program) is a failed try-out of that kind, recorded, and starts nothing; a request that is wrong in itself records nothing.
+- Both executors are sent "Reply with the single word: ready". Claude Code runs with no tool, one turn and no schema, in an empty read-only directory behind the wall in force; the model API makes one request from the service with an output limit of 64 tokens. The limit is the candidate's call limit, at most 120 s.
+- Only an answered try-out asked to save writes a `machine_settings` row, carrying the try-out's ID; `machine.show` says whether the default in force was tried. A later change of the wall directories alone leaves it tried.
+- A try-out's process is recorded on its row (migration 19, table `tryouts`), stopped when it ends, when the service stops, and after a crash; one cut short by a crash ends as `failed`/`error`.
 
 Follow-ups:
 
@@ -63,4 +70,7 @@ Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped on
 - `machine.change` stores the wall directories without checking that they exist; a missing one is logged and skipped at the next look. `setup` (task 5) should say so when a directory is missing.
 - The drill of a failed look (`test/integration/machine-settings.test.ts`) catches a stale wall, but not a stale source of the directories, since it starts with none: taken into task 4.
 - `wallStatus` (`src/service/handlers.ts`) works out the wall's inputs from `ctx.executors.env`, the service from `process.env`; the same object today. Taken into task 4: one source.
+- The try-out prompt is written twice (`TRYOUT_PROMPT` in `src/executor/claude-code.ts`, `MODEL_API_TRYOUT_PROMPT` in `src/executor/model-api.ts`); one constant would keep them alike.
+- A try-out ended by a crash is recorded as `error`, with no kind of its own; `setup` reads it as failed, which is what matters.
+- Claude Code's check of the payer just before the start (`ready()`) has no drill for a payer that changes between the first check and the start: the stand-in cannot change its answer between two probes.
 
