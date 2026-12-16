@@ -6,7 +6,7 @@ tags: [lessons, claude-code, containment, testing, delegation]
 status: seedling
 sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md]
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Claude Code roles lessons
@@ -48,6 +48,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The design had been read over by the session that wrote it and still drifted from the decision and the specification: a reader in a fresh context found drift in the first draft and again in the revision, among it the two real gaps above (the `.git` view and the canary usage) and wording that said more than the decision the user had made.
 - **Signal.** Two rounds of a read-only reader given the design, the specification, the earlier stage's records and the code, not the author's view ("drift found" both times; "The check against the design" at the end of the design).
 - **Tripwire.** A design that leads to code is read by a fresh reader against the decision's own words and the code before the dispatch table is shown; each point is answered in the design, not only in the conversation.
+
+## A test of whether a process runs read a directory a Mac does not have
+
+- **Failure mode.** The role process drills asked `/proc` whether a process ran. A Mac has no `/proc`, so every process looked ended there: the drills that a process runs failed, and the ones that a process is gone passed without looking.
+- **Signal.** The whole suite on the user's Mac: three drills of the sandbox runtime failed the same way, and the Mac's Claude traced them to the helper.
+- **Tripwire.** The helper asks `ps -o stat= -p <pid>`, which both systems have. A new helper that reads `/proc` gets a Mac branch or a skip with its reason.
+
+## A drill passed alone and failed in every whole suite, because the runner lengthened PATH
+
+- **Failure mode.** On a Mac the evaluator drill prints the walled command's environment compressed on one line, which must fit in the 2000 characters of output the service keeps. The service's PATH is the test runner's, and `bun run test` adds `node_modules/.bin` of the checkout and of every directory above it (915 to 1243 characters on the user's Mac). The line no longer fit, and the drill failed in all three whole suites while it passed alone every time.
+- **Signal.** The same test failing in every whole suite, including one with the machine awake, and passing alone; then the Mac's Claude ran it alone with PATH lengthened the way `bun run` does and saw the same failure.
+- **Tripwire.** The drill prints PATH by its length. A test that passes alone and fails in the whole suite is run alone with the whole suite's environment (`bun run` adds to PATH) before anything else is suspected.
+
+## A suite on a Mac that was asleep counted sleep as failures
+
+- **Failure mode.** Two whole suites on the Mac took 74 and 55 minutes with 40 and 41 sleeps, and timed out in a dozen places. The second ran under `caffeinate -i`, which does not keep awake a Mac that is already asleep and running only in its dark wakes.
+- **Signal.** Every failing file passed when run alone with the Mac awake, but two that were real faults (the two lessons above); `pmset` logged the sleeps.
+- **Tripwire.** A suite on the Mac runs under `caffeinate -is` (on mains power), and a failure is run alone before it counts.
 
 ## See Also
 
