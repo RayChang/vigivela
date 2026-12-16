@@ -33,7 +33,7 @@ What it costs: each order gains up to two reviews of its draft, one judgment per
 
 - [x] The user agrees to the proposal (D1)
 - [x] The design with acceptance criteria (`design.md`)
-- [ ] A reader who did not write it checks it against the design of autonomous delivery and the specification
+- [x] A reader who did not write it checks it against the design of autonomous delivery, the specification and the code (2026-12-17): claim 1 holds in the code; four findings changed the design (the specification's second sentence on the basic policy, the two settings that are not shadow and the order of the work said plainly, what the person reads at `start` and how its counts change, criteria for the limits, the ceilings and the way to the new version)
 - [ ] Dispatch table, approved by the user
 - [ ] Build: the new basic policy text and digest, red first; drills that an owner who accepted the old one keeps it, and that the new one calls every role in shadow with the scripted executor and with the stand-in of Claude Code
 - [ ] The specification's paragraph "The basic policy", with the user's agreement
@@ -42,4 +42,4 @@ What it costs: each order gains up to two reviews of its draft, one judgment per
 
 ## Open items
 
-1. **An owner is not told that a newer basic policy exists.** The specification says a later version changes nothing until it is accepted; nothing says it is there. Recommended: `vigivela policy` and `doctor` name it as attention. Not in this proposal unless the user wants it.
+1. **Corrected (2026-12-17): an owner is told that a newer basic policy exists.** The proposal said nothing told the owner; the fresh reader found that `vigivela policy` says the basic policy of this version differs from the accepted one, which stays in force, and offers it (`src/cli/format.ts`), and `vigivela doctor` names the policy as attention (`src/service/doctor.ts`). Criterion 4 of `design.md` drills it.
