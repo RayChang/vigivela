@@ -832,6 +832,36 @@ export interface MachineSettingsView {
   changedBy: string | null;
   changedAt: string | null;
   wall: WallStatus;
+  // The registered projects whose own choice of executor differs from the default (all of those with a choice, when
+  // the machine has no default). A project keeps its choice when the default changes; this says who does.
+  projectsWithOtherChoice: ProjectWithOtherChoice[];
+}
+
+// A project's own choice of executor, as `machine.show` lists it where the machine's default is another.
+export interface ProjectWithOtherChoice {
+  projectId: ProjectId;
+  root: string;
+  executor: string;
+  // Who pays, as the project's owner agreed to.
+  billingSource: string;
+  model: string | null;
+  credential: string | null;
+}
+
+// What `vigivela setup` reports when it ends (with --json, and outside a terminal): the machine as it is set now.
+// `result` is "ready" (a wall is in force or was turned off by its owner, and the default executor answered a
+// try-out), "set_not_tried" (a default executor is set and was not tried) or "not_ready" (no wall, or no default).
+export interface SetupOutcome {
+  schemaVersion: typeof SCHEMA_VERSION;
+  result: 'ready' | 'set_not_tried' | 'not_ready';
+  wall: WallStatus;
+  defaultExecutor: MachineDefaultExecutor | null;
+  wallDirectories: MachineWallDirectories | null;
+  // The try-out this run made; null when it made none (declined, or none asked for).
+  tryout: TryoutResult | null;
+  // What will not run, when the result is "not_ready"; empty otherwise.
+  wontRun: string[];
+  projectsWithOtherChoice: ProjectWithOtherChoice[];
 }
 
 // The answer to a request to look for the wall again: the wall now in force.

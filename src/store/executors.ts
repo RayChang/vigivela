@@ -58,3 +58,28 @@ export function insertExecutorChoice(db: Database, choice: ExecutorChoiceRow): v
     choice.chosenAt,
   );
 }
+
+// What a project's own choice is, with the project's root: every project whose latest choice is an executor (not "none").
+export interface ProjectChoiceRow extends ExecutorChoiceRow {
+  root: string;
+}
+
+export function latestChoicesOfProjects(db: Database): ProjectChoiceRow[] {
+  const rows = db
+    .query<RawChoice & { root: string }, []>(
+      `SELECT c.choice_id, c.project_id, c.executor, c.settings, c.chosen_by, c.chosen_at, p.root
+         FROM project_executor_choices c JOIN projects p ON p.project_id = c.project_id
+        WHERE c.rowid = (SELECT max(rowid) FROM project_executor_choices WHERE project_id = c.project_id) AND c.executor <> 'none'
+        ORDER BY p.root`,
+    )
+    .all();
+  return rows.map((row) => ({
+    choiceId: row.choice_id,
+    projectId: row.project_id,
+    executor: row.executor,
+    settings: JSON.parse(row.settings) as ChoiceSettings | null,
+    chosenBy: row.chosen_by,
+    chosenAt: row.chosen_at,
+    root: row.root,
+  }));
+}

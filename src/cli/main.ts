@@ -29,6 +29,7 @@ import { resolvePaths } from '../core/paths.ts';
 import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
+import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import * as format from './format.ts';
 import { confirmDecision, reviewSources } from './interactive.ts';
@@ -36,14 +37,32 @@ import { confirmDecision, reviewSources } from './interactive.ts';
 const USAGE = `vigivela ${VERSION}: manage project work orders through a local service.
 
 Usage:
-  vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]... [--json]
+  vigivela setup [--executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>]
+          [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]
+          (--try | --no-try)] [--wall-dir <path>]... [--json]
+      Set up this machine, once, and change it later: the sandbox (the wall),
+      which AI works new projects with who pays (nothing is chosen for you,
+      also when only one is found), and a try-out of it. In a terminal it asks;
+      each confirmed step is saved by itself. Outside one it needs these flags
+      and, without them, changes nothing. A key is never a flag: name where it
+      is kept (machine:<NAME> and the others of "vigivela config executor"), or
+      type it at the prompt of a terminal. Ends "ready", "set, not tried" or
+      "not ready" (exit 1). No project is changed.
+  vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
+          [--use-default-executor --billing <source>] [--json]
       Register the project root (the current directory, the registered project
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
       --accept-discovered. Returns the project ID; repeating init keeps it.
       It also makes the project's key file, .vigivela/secrets/keys.env,
       without a key in it, and in a git project adds the directory to
-      .gitignore. No executor is ever given that directory.
+      .gitignore. No executor is ever given that directory. Where the machine
+      has a default executor (vigivela setup), a terminal asks whether this
+      project uses it; --use-default-executor with --billing (the default's
+      payer) does so for a script, and --accept-discovered alone chooses no
+      executor. A project that has another choice is asked once whether to
+      change to the default; Enter keeps its own. init accepts no checks and
+      no policy.
   vigivela checks [--json]
       Show the checks that run a command: the ones you accepted, and the
       project's checks file (.vigivela/checks.json) as it is now.
@@ -198,6 +217,8 @@ async function cmdInit(args: string[]): Promise<number> {
         'accept-discovered': { type: 'boolean' },
         add: { type: 'string', multiple: true },
         exclude: { type: 'string', multiple: true },
+        'use-default-executor': { type: 'boolean' },
+        billing: { type: 'string' },
       },
     }),
   );
@@ -205,6 +226,9 @@ async function cmdInit(args: string[]): Promise<number> {
   if (values.preview && values['accept-discovered']) {
     throw new VigivelaError('usage', 'Use either --preview or --accept-discovered, not both.');
   }
+  const useDefault = values['use-default-executor'] ?? false;
+  if (values.billing !== undefined && !useDefault) throw new VigivelaError('usage', '--billing belongs to --use-default-executor.');
+  if (useDefault && values.preview) throw new VigivelaError('usage', '--use-default-executor cannot go with --preview: nothing is saved then.');
   const json = values.json ?? false;
   const base = {
     cwd: process.cwd(),
@@ -218,9 +242,11 @@ async function cmdInit(args: string[]): Promise<number> {
     emit(json, result, () => format.preview(result));
     return EXIT.ok;
   }
+  if (useDefault) await checkUseDefault(values.billing);
   if (values['accept-discovered']) {
     const result = await call<InitResult>('project.init', { ...base, mode: 'accept' });
     emit(json, result, () => format.initResult(result));
+    await afterInit(result.root, useDefault ? 'flag' : 'quiet', json);
     return EXIT.ok;
   }
   if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
@@ -243,6 +269,7 @@ async function cmdInit(args: string[]): Promise<number> {
     exclude: [...base.exclude, ...choices.exclude],
   });
   emit(false, result, () => format.initResult(result));
+  await afterInit(result.root, useDefault ? 'flag' : 'ask', false);
   return EXIT.ok;
 }
 
@@ -679,6 +706,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdConfig(rest);
     case 'doctor':
       return cmdDoctor(rest);
+    case 'setup':
+      return cmdSetup(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':

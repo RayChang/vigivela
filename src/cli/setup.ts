@@ -1,0 +1,615 @@
+// `vigivela setup`: set up the machine once (the sandbox, which AI works new projects and who pays, a try-out) and
+// change it later. Everything is a request to the service; the one thing done here is writing a key the owner types
+// into the machine's key file, because a key goes through no socket. Setup runs no program of its own: it shows what
+// to do and looks again. Each confirmed step is saved by itself, so a setup that was broken off goes on.
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { userInfo } from 'node:os';
+import { parseArgs } from 'node:util';
+import { connect, readControlToken, rpc } from '../client/client.ts';
+import {
+  SCHEMA_VERSION,
+  type ChecksView,
+  type ConfigView,
+  type DoctorFinding,
+  type ExecutorChoice,
+  type PolicyView,
+  type DoctorView,
+  type MachineDefaultExecutor,
+  type MachineSettingsView,
+  type ProjectWithOtherChoice,
+  type SetupOutcome,
+  type TryoutResult,
+  type WallLookResult,
+  type WallStatus,
+} from '../core/contracts.ts';
+import { EXIT, VigivelaError } from '../core/errors.ts';
+import { resolvePaths } from '../core/paths.ts';
+import type { RpcMethod } from '../core/protocol.ts';
+import { KeyFileProblem } from '../project/secrets.ts';
+import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
+import { ask, yesNo } from './interactive.ts';
+import { promptSecret } from './secret-prompt.ts';
+
+const CLAUDE_CODE = 'claude-code';
+const MODEL_API = 'model-api';
+const DEFAULT_KEY_NAME = 'ANTHROPIC_API_KEY';
+// A try-out may take as long as the service allows it, and the answer comes when it has ended.
+const TRYOUT_WAIT_MS = 150_000;
+const WONT_RUN = ['a coding agent', 'a check', 'a comparison'];
+
+// What the owner chose or what a script passed: the shape the service takes for an executor.
+interface Candidate {
+  executor: string;
+  billing: string | null;
+  model: string | null;
+  credential: string | null;
+  maxTokens: number | null;
+  maxAttempts: number | null;
+  callTimeoutSeconds: number | null;
+}
+
+// The input ended or was interrupted: nothing more is asked, and what was saved stays.
+class Stopped extends Error {}
+
+function currentUser(): string | null {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
+  }
+}
+
+async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: number): Promise<T> {
+  const paths = resolvePaths();
+  await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
+  return rpc<T>(paths.socketPath, method, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
+}
+
+const out = (text = ''): void => void process.stdout.write(`${text}\n`);
+
+// Who pays, in words.
+export function payer(billing: string): string {
+  if (billing.startsWith('subscription:')) return `your subscription (${billing.slice('subscription:'.length)})`;
+  return `use of a key (${billing})`;
+}
+
+const executorName = (executor: string): string => (executor === CLAUDE_CODE ? 'Claude Code' : executor === MODEL_API ? 'the model API' : executor);
+
+export function limitsLine(d: Pick<MachineDefaultExecutor, 'budget' | 'callTimeoutSeconds'>): string {
+  const minutes = d.callTimeoutSeconds % 60 === 0 ? `${d.callTimeoutSeconds / 60} minutes` : `${d.callTimeoutSeconds} seconds`;
+  const tokens = d.budget.maxTokens === null ? 'no token limit' : `${d.budget.maxTokens} tokens`;
+  return `up to ${d.budget.maxAttempts} attempts, ${minutes} a call, ${tokens}`;
+}
+
+const candidateOf = (d: MachineDefaultExecutor): Candidate => ({
+  executor: d.executor,
+  billing: d.billingSource,
+  model: d.model,
+  credential: d.credential,
+  maxTokens: d.budget.maxTokens,
+  maxAttempts: d.budget.maxAttempts,
+  callTimeoutSeconds: d.callTimeoutSeconds,
+});
+
+const wallWords = (w: WallStatus): string => {
+  const { mode, detail } = w.containment;
+  if (mode === 'bwrap') return 'in force (bubblewrap)';
+  if (mode === 'srt') return 'in force (sandbox runtime)';
+  if (mode === 'off') return 'turned off by its owner';
+  return `not in force (${detail ?? 'no wall can be set up'})`;
+};
+
+const wallUp = (w: WallStatus): boolean => w.containment.mode !== 'unavailable';
+
+export function outcomeOf(view: MachineSettingsView, tryout: TryoutResult | null, failedTry = false): SetupOutcome {
+  const def = view.defaultExecutor;
+  const up = wallUp(view.wall);
+  let result: SetupOutcome['result'] = 'not_ready';
+  if (up && def !== null && !failedTry) result = def.tried !== null ? 'ready' : 'set_not_tried';
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    result,
+    wall: view.wall,
+    defaultExecutor: def,
+    wallDirectories: view.wallDirectories,
+    tryout,
+    wontRun: up ? [] : WONT_RUN,
+    projectsWithOtherChoice: view.projectsWithOtherChoice,
+  };
+}
+
+function otherChoiceLines(list: ProjectWithOtherChoice[]): string[] {
+  if (list.length === 0) return [];
+  const lines = ['', 'These projects keep their own choice, which is not the machine\'s default:'];
+  for (const p of list) lines.push(`  ${p.root}: ${executorName(p.executor)}, paid for by ${payer(p.billingSource)}`);
+  lines.push('A project changes to the default when you run "vigivela init" in it again and say yes.');
+  return lines;
+}
+
+// The last screen: what the machine is now, and the next command.
+export function renderEnd(o: SetupOutcome): string {
+  const lines: string[] = [];
+  if (o.result === 'ready') lines.push('This machine is ready.');
+  else if (o.result === 'set_not_tried') lines.push('This machine is set, but the AI was not tried: nothing proves yet that it answers.');
+  else lines.push('This machine is not ready.');
+  lines.push(`  sandbox     ${wallWords(o.wall)}`);
+  const def = o.defaultExecutor;
+  lines.push(`  AI          ${def === null ? 'none chosen: new projects get no executor' : `${executorName(def.executor)}${def.credential === null ? '' : `, key at ${def.credential}`}`}`);
+  if (def !== null) {
+    lines.push(`  paid by     ${payer(def.billingSource)}`);
+    lines.push(`  each order  ${limitsLine(def)} (vigivela config changes them)`);
+  }
+  if (o.wontRun.length > 0) lines.push(`  Without a wall, ${o.wontRun.slice(0, -1).join(', ')} and ${o.wontRun.at(-1)} will not run.`);
+  lines.push(...otherChoiceLines(o.projectsWithOtherChoice));
+  lines.push('Next, in a project: vigivela init');
+  return lines.join('\n');
+}
+
+// --- Scripts ----------------------------------------------------------------------------------------
+
+const FLAGS = 'Flags: --executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] (--try | --no-try) [--wall-dir <path>]... [--json]. A key is never taken in a flag: name where it is kept (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>).';
+
+function wholeNumber(value: string | undefined, flag: string): number | null {
+  if (value === undefined) return null;
+  if (!/^[1-9][0-9]{0,14}$/.test(value)) throw new VigivelaError('usage', `${flag} takes a whole number above zero.`);
+  return Number(value);
+}
+
+async function scripted(values: ReturnType<typeof setupValues>['values']): Promise<number> {
+  const json = values.json ?? false;
+  const dirs = values['wall-dir'] ?? [];
+  const executor = values.executor;
+  if (executor === undefined && dirs.length === 0) {
+    throw new VigivelaError('usage', `Outside a terminal, vigivela setup needs flags, and without them it changes nothing. ${FLAGS}`);
+  }
+  if (values.try && values['no-try']) throw new VigivelaError('usage', 'Use either --try or --no-try, not both.');
+  const settings = [values.billing, values.model, values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
+  let candidate: Candidate | null = null;
+  if (executor === undefined) {
+    if (settings.some((v) => v !== undefined) || values.try || values['no-try']) throw new VigivelaError('usage', `These flags belong with --executor. ${FLAGS}`);
+  } else if (executor === 'none') {
+    if (settings.some((v) => v !== undefined) || values.try || values['no-try']) throw new VigivelaError('usage', '"--executor none" takes no other setting.');
+  } else {
+    if (executor !== CLAUDE_CODE && executor !== MODEL_API) throw new VigivelaError('usage', `--executor is claude-code, model-api or none, not "${executor}".`);
+    if (values.billing === undefined) throw new VigivelaError('usage', `Pass --billing <source>: who pays, as you agree to (vigivela config shows it). ${FLAGS}`);
+    if (!values.try && !values['no-try']) throw new VigivelaError('usage', `Say whether to try it out: --try (one short message, which uses a little of your plan or key) or --no-try. ${FLAGS}`);
+    candidate = {
+      executor,
+      billing: values.billing,
+      model: values.model ?? null,
+      credential: values.credential ?? null,
+      maxTokens: wholeNumber(values['max-tokens'], '--max-tokens'),
+      maxAttempts: wholeNumber(values['max-attempts'], '--max-attempts'),
+      callTimeoutSeconds: wholeNumber(values['call-timeout'], '--call-timeout'),
+    };
+  }
+  for (const dir of dirs) if (dir === '' || dir.includes(delimiter)) throw new VigivelaError('usage', `--wall-dir names one directory, not a list: "${dir}".`);
+  const requester = currentUser();
+
+  let view = await call<MachineSettingsView>('machine.show', {});
+  if (dirs.length > 0) {
+    const have = view.wallDirectories?.directories ?? [];
+    const wanted = [...new Set([...have, ...dirs.map((d) => resolve(process.cwd(), d))])];
+    if (wanted.length !== have.length) {
+      view = await call<MachineSettingsView>('machine.change', { wallRead: wanted, requester });
+      if (view.wall.changedSince) view = { ...view, wall: (await call<WallLookResult>('wall.look', {})).wall };
+    }
+  }
+  let tryout: TryoutResult | null = null;
+  let failed = false;
+  if (executor === 'none') view = await call<MachineSettingsView>('machine.change', { defaultExecutor: { executor: 'none', billing: null, model: null, credential: null, maxTokens: null, maxAttempts: null, callTimeoutSeconds: null }, requester });
+  else if (candidate !== null) {
+    if (values.try) {
+      tryout = await call<TryoutResult>('tryout.run', { defaultExecutor: candidate, saveAsDefault: true, requester }, TRYOUT_WAIT_MS);
+      failed = tryout.outcome !== 'answered';
+      view = await call<MachineSettingsView>('machine.show', {});
+    } else view = await call<MachineSettingsView>('machine.change', { defaultExecutor: candidate, requester });
+  }
+  const outcome = outcomeOf(view, tryout, failed);
+  if (json) out(JSON.stringify(outcome, null, 2));
+  else {
+    if (tryout?.failure) out(`The try-out failed (${tryout.failure.kind}): ${tryout.failure.reason}\nThe machine's default is as it was.\n`);
+    out(renderEnd(outcome));
+  }
+  return outcome.result === 'not_ready' ? EXIT.failure : EXIT.ok;
+}
+
+// --- In a terminal ----------------------------------------------------------------------------------
+
+// The directory a tool lies in, as this shell finds it: where the wall may be told to show it. A package manager's
+// own prefix (".../Cellar/<tool>/...") is the prefix; otherwise the tool's directory's parent.
+function directoryOf(tool: string): string | null {
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const candidate = join(dir, tool);
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      accessSync(candidate, constants.X_OK);
+      const real = realpathSync(candidate);
+      const cellar = real.indexOf('/Cellar/');
+      return cellar > 0 ? real.slice(0, cellar) : dirname(dirname(real));
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+// The names (never the values) of the lines of the machine's key file, for the owner to see what is already kept.
+function machineKeyNames(): string[] {
+  let text: string;
+  try {
+    text = readFileSync(machineKeyFileOf(resolvePaths().stateDir), 'utf8');
+  } catch {
+    return [];
+  }
+  const names: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line === '' || line.startsWith('#')) continue;
+    const name = /^(?:export\s+)?([^=\s]+)\s*=/.exec(line)?.[1];
+    if (name !== undefined) names.push(name);
+  }
+  return names;
+}
+
+async function answer(question: string): Promise<string> {
+  const line = await ask(question);
+  if (line === null) throw new Stopped();
+  return line.trim();
+}
+
+async function agree(question: string, defaultYes: boolean): Promise<boolean> {
+  const yes = await yesNo(question, defaultYes);
+  if (yes === null) throw new Stopped();
+  return yes;
+}
+
+const requesterNow = currentUser();
+
+async function stepSandbox(view: MachineSettingsView): Promise<MachineSettingsView> {
+  out('1 of 3  Sandbox');
+  let now = view;
+  for (;;) {
+    const w = now.wall;
+    if (w.containment.mode === 'bwrap' || w.containment.mode === 'srt') {
+      out(`  ok    ${wallWords(w)}`);
+      if (w.directories.length > 0) out(`        also shown to it: ${w.directories.join(', ')}`);
+      return now;
+    }
+    if (w.containment.mode === 'off') {
+      out('  attention  The wall is turned off by its owner (the service was started so): every gate of every order is a person\'s.');
+      return now;
+    }
+    out(`  problem  No wall can be set up (${w.containment.detail ?? 'the reason is not known'}).`);
+    if (w.remedy !== null) out(`           ${w.remedy}`);
+    let tool: string | null = null;
+    const outside = /^(\S+) is installed outside what the wall shows/.exec(w.containment.detail ?? '');
+    if (outside) tool = outside[1] ?? null;
+    if (tool !== null) {
+      // The tool lies where the wall shows nothing: the owner may let it show that one directory.
+      let dir = directoryOf(tool);
+      if (dir !== null) {
+        if (!(await agree(`  ${tool} lies under ${dir}. Let the wall show that directory? [Y/n] `, true))) dir = null;
+      } else {
+        const typed = await answer('  Type the directory ' + tool + ' lies under, to let the wall show it (Enter to skip): ');
+        dir = typed === '' ? null : resolve(typed);
+      }
+      if (dir !== null) {
+        const have = now.wallDirectories?.directories ?? [];
+        try {
+          now = await call<MachineSettingsView>('machine.change', { wallRead: [...new Set([...have, dir])], requester: requesterNow });
+          out(`  saved   the wall shows ${dir}`);
+          now = { ...now, wall: (await call<WallLookResult>('wall.look', {})).wall };
+          continue;
+        } catch (error) {
+          if (!(error instanceof VigivelaError)) throw error;
+          out(`  ${error.message}`);
+        }
+      }
+    }
+    const reply = await answer('  Put it right as the line above says, then press Enter to look again (type s to go on without a wall): ');
+    if (reply.toLowerCase() === 's') {
+      out(`  Without a wall, ${WONT_RUN.slice(0, -1).join(', ')} and ${WONT_RUN.at(-1)} will not run, and this machine will not be ready.`);
+      return now;
+    }
+    try {
+      now = { ...(await call<MachineSettingsView>('machine.show', {})), wall: (await call<WallLookResult>('wall.look', {})).wall };
+    } catch (error) {
+      if (!(error instanceof VigivelaError)) throw error;
+      out(`  ${error.message}`);
+    }
+  }
+}
+
+type Probe = { ok: true; payer: string } | { ok: false; status: string | null; message: string };
+
+// Ask the service whether an executor can be chosen now, and who would pay: a choice without a payer is refused with it named.
+async function probe(candidate: Candidate): Promise<Probe> {
+  try {
+    await call('machine.change', { defaultExecutor: { ...candidate, billing: null }, requester: requesterNow });
+  } catch (error) {
+    if (!(error instanceof VigivelaError)) throw error;
+    const named = error.code === 'invalid_request' ? error.details?.billingSource : undefined;
+    if (typeof named === 'string') return { ok: true, payer: named };
+    if (error.code === 'executor_unavailable') return { ok: false, status: typeof error.details?.status === 'string' ? error.details.status : null, message: error.message };
+    throw error;
+  }
+  return { ok: false, status: null, message: 'The service did not say who pays.' };
+}
+
+const findingOf = (doctor: DoctorView, executor: string): DoctorFinding | undefined => doctor.findings.find((f) => f.check === 'executor' && f.subject === executor);
+
+const blank = (executor: string): Candidate => ({ executor, billing: null, model: null, credential: null, maxTokens: null, maxAttempts: null, callTimeoutSeconds: null });
+
+// Which AI works new projects. Nothing is chosen until the owner answers, also when one is found.
+async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { keep: boolean }> {
+  out();
+  out('2 of 3  Which AI does the work?');
+  const kept = view.defaultExecutor;
+  if (kept !== null) {
+    out(`  Set now: ${executorName(kept.executor)}, paid for by ${payer(kept.billingSource)}${kept.credential === null ? '' : `, key at ${kept.credential}`}; ${kept.tried === null ? 'not tried' : 'tried: it answered'}.`);
+    if (await agree('  Keep it? [Y/n] ', true)) return { ...candidateOf(kept), keep: true };
+  }
+  for (;;) {
+    const doctor = await call<DoctorView>('doctor.show', { cwd: '/' });
+    const claude = await probe(blank(CLAUDE_CODE));
+    const finding = findingOf(doctor, CLAUDE_CODE);
+    const behind = finding?.level === 'ok';
+    if (claude.ok) {
+      out(`  1  Claude Code   signed in, paid for by ${payer(claude.payer)}; ${behind ? 'works behind the wall here' : 'cannot work behind the wall here'}`);
+      if (!behind && finding?.remedy) out(`                   ${finding.remedy}`);
+    } else {
+      out(`  1  Claude Code   ${claude.status === 'login_required' ? 'not signed in' : claude.status === 'not_installed' ? 'not installed' : 'cannot be used'}`);
+    }
+    out(`  2  Model API     needs a key, paid for by use of that key`);
+    const kept = machineKeyNames();
+    if (kept.length > 0) out(`                   Kept in this machine's key file: ${kept.map((n) => `machine:${n}`).join(', ')}`);
+    const found = process.env[DEFAULT_KEY_NAME];
+    if (found !== undefined && found !== '') out(`                   A key is in this shell's environment (${DEFAULT_KEY_NAME}). It is used only if you name it: env:${DEFAULT_KEY_NAME}`);
+    let pick = await answer('  Choose (no default): ');
+    while (pick !== '1' && pick !== '2') pick = await answer('  Type 1 or 2: ');
+    if (pick === '1') {
+      let state = claude;
+      while (!state.ok && state.status === 'login_required' && !/keychain/i.test(state.message)) {
+        // Vigivela never signs in: it shows what the program says and looks again.
+        out(`  ${finding?.remedy ?? state.message}`);
+        const reply = await answer('  Sign in as it says, then press Enter to look again (b: go back): ');
+        if (reply.toLowerCase() === 'b') break;
+        state = await probe(blank(CLAUDE_CODE));
+        if (state.ok) out('  ok    signed in');
+      }
+      if (!state.ok) {
+        out(`  ${state.message}`);
+        out();
+        continue;
+      }
+      if (!behind && wallUp(view.wall)) {
+        out('  Claude Code cannot work behind the wall here, so it is not offered.');
+        out();
+        continue;
+      }
+      return { ...blank(CLAUDE_CODE), billing: state.payer, keep: false };
+    }
+    const chosen = await chooseKey();
+    if (chosen === null) {
+      out();
+      continue;
+    }
+    const state = await probe({ ...blank(MODEL_API), credential: chosen });
+    if (!state.ok) {
+      out(`  ${state.message}`);
+      out();
+      continue;
+    }
+    out(`  The model API, with the key at ${chosen}, is paid for by ${state.payer}.`);
+    if (!(await agree('  Agree to that payer? [Y/n] ', true))) {
+      out();
+      continue;
+    }
+    return { ...blank(MODEL_API), credential: chosen, billing: state.payer, keep: false };
+  }
+}
+
+// Where the key is kept: a reference the owner names, or a key typed here (not shown, written to the machine's key file).
+async function chooseKey(): Promise<string | null> {
+  const reference = await answer(`  Where is the key kept? Type a reference (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>), or press Enter to type the key itself: `);
+  if (reference !== '') return reference;
+  const name = (await answer(`  Name to keep it under in this machine's key file (Enter: ${DEFAULT_KEY_NAME}): `)) || DEFAULT_KEY_NAME;
+  const typed = await promptSecret('  Key (it is not shown): ');
+  if (typed === null) throw new Stopped();
+  if (typed === '') {
+    out('  No key was typed.');
+    return null;
+  }
+  try {
+    const done = await writeMachineKey(resolvePaths().stateDir, name, typed);
+    out(`  saved   the key is in this machine's key file as ${name} (${done}); the service keeps only the reference machine:${name}`);
+  } catch (error) {
+    if (error instanceof KeyFileProblem) {
+      out(`  The key was not saved: ${error.message}.`);
+      return null;
+    }
+    throw error;
+  }
+  return `machine:${name}`;
+}
+
+async function stepTry(candidate: Candidate & { keep: boolean }, view: MachineSettingsView): Promise<{ view: MachineSettingsView; tryout: TryoutResult | null; again: boolean }> {
+  out();
+  out('3 of 3  Try it');
+  const billing = candidate.billing ?? '';
+  if (candidate.keep && view.defaultExecutor?.tried) {
+    out('  ok    it answered a try-out already');
+    return { view, tryout: null, again: false };
+  }
+  // The coding agent starts only behind the wall: with none, a try-out cannot run.
+  if (!wallUp(view.wall) && candidate.executor === CLAUDE_CODE) {
+    out('  Without a wall in force Claude Code is not started, so it cannot be tried. It is saved as set, not tried.');
+    return { view: await call<MachineSettingsView>('machine.change', { defaultExecutor: candidate, requester: requesterNow }), tryout: null, again: false };
+  }
+  out(`  One short message to ${executorName(candidate.executor)}${wallUp(view.wall) && view.wall.containment.mode !== 'off' ? ', behind the wall' : ''}. It uses a little of ${billing.startsWith('subscription:') ? 'your subscription' : 'your key'}.`);
+  if (!(await agree('  Send it? [Y/n] ', true))) {
+    const saved = await call<MachineSettingsView>('machine.change', { defaultExecutor: candidate, requester: requesterNow });
+    out('  saved   set, not tried');
+    return { view: saved, tryout: null, again: false };
+  }
+  const result = await call<TryoutResult>('tryout.run', { defaultExecutor: candidate, saveAsDefault: true, requester: requesterNow }, TRYOUT_WAIT_MS);
+  const now = await call<MachineSettingsView>('machine.show', {});
+  if (result.outcome === 'answered') {
+    out(`  ok    answered in ${Math.max(1, Math.round(result.durationMs / 1000))} s; saved as this machine's default`);
+    return { view: now, tryout: result, again: false };
+  }
+  out(`  problem  It did not answer (${result.failure?.kind ?? 'unknown'}): ${result.failure?.reason ?? ''}`);
+  out('           The default is as it was. Choose again.');
+  return { view: now, tryout: result, again: true };
+}
+
+async function interactive(): Promise<number> {
+  out('Sets up this machine. No project is changed.');
+  out();
+  let view = await call<MachineSettingsView>('machine.show', {});
+  view = await stepSandbox(view);
+  let tryout: TryoutResult | null = null;
+  for (;;) {
+    const candidate = await stepWhichAi(view);
+    const step = await stepTry(candidate, view);
+    view = step.view;
+    tryout = step.tryout;
+    if (!step.again) break;
+    // Back to step 2: a failure leaves the former default, and the owner picks again.
+    out();
+  }
+  view = await call<MachineSettingsView>('machine.show', {});
+  out();
+  const outcome = outcomeOf(view, tryout);
+  out(renderEnd(outcome));
+  return outcome.result === 'not_ready' ? EXIT.failure : EXIT.ok;
+}
+
+// --- The command ------------------------------------------------------------------------------------
+
+function setupValues(args: string[]) {
+  try {
+    return parseArgs({
+      args,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        json: { type: 'boolean' },
+        executor: { type: 'string' },
+        billing: { type: 'string' },
+        credential: { type: 'string' },
+        model: { type: 'string' },
+        'max-attempts': { type: 'string' },
+        'max-tokens': { type: 'string' },
+        'call-timeout': { type: 'string' },
+        try: { type: 'boolean' },
+        'no-try': { type: 'boolean' },
+        'wall-dir': { type: 'string', multiple: true },
+      },
+    });
+  } catch (error) {
+    throw new VigivelaError('usage', `${(error as Error).message} Run "vigivela help".`);
+  }
+}
+
+export async function cmdSetup(args: string[]): Promise<number> {
+  const parsed = setupValues(args);
+  if (parsed.positionals.length > 0) throw new VigivelaError('usage', 'vigivela setup takes no arguments.');
+  const values = parsed.values;
+  const anyFlag = Object.entries(values).some(([name, value]) => name !== 'json' && value !== undefined);
+  const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  if (anyFlag || values.json || !terminal) return scripted(values);
+  try {
+    return await interactive();
+  } catch (error) {
+    if (!(error instanceof Stopped)) throw error;
+    out();
+    out('Stopped. What was saved stays; run "vigivela setup" again to go on.');
+    return EXIT.failure;
+  }
+}
+
+// --- `vigivela init`: the machine's default offered to a project -------------------------------------
+
+// Whether a project's own choice is the machine's default: the same executor, model, payer and key.
+export function sameChoice(own: Pick<ExecutorChoice, 'executor' | 'model' | 'billingSource' | 'credential'>, def: MachineDefaultExecutor): boolean {
+  return own.executor === def.executor && own.model === def.model && own.billingSource === def.billingSource && own.credential === def.credential;
+}
+
+// Before a project is registered: `--use-default-executor` needs a default and the payer it names.
+export async function checkUseDefault(billing: string | undefined): Promise<void> {
+  if (billing === undefined) throw new VigivelaError('usage', '--use-default-executor needs --billing <source>: the payer of the machine\'s default, which you agree to (vigivela setup shows it).');
+  const machine = await call<MachineSettingsView>('machine.show', {});
+  const def = machine.defaultExecutor;
+  if (def === null) throw new VigivelaError('usage', 'This machine has no default executor. Run "vigivela setup" first.');
+  if (def.billingSource !== billing) {
+    throw new VigivelaError('usage', `The machine's default is paid for by ${def.billingSource}, not ${billing}. Agree to it with --billing ${def.billingSource}, or choose another executor with "vigivela config executor".`);
+  }
+}
+
+async function recordDefault(root: string, def: MachineDefaultExecutor): Promise<ConfigView> {
+  return call<ConfigView>('config.executor', {
+    cwd: root,
+    executor: def.executor,
+    billing: def.billingSource,
+    model: def.model,
+    credential: def.credential,
+    maxTokens: def.budget.maxTokens,
+    maxAttempts: def.budget.maxAttempts,
+    callTimeoutSeconds: def.callTimeoutSeconds,
+    requester: currentUser(),
+  });
+}
+
+const defaultWords = (def: MachineDefaultExecutor): string => `${executorName(def.executor)}, paid for by ${payer(def.billingSource)}${def.credential === null ? '' : ` (key ${def.credential})`}`;
+
+// What `init` says and asks about the project's executor after the sources are saved, and the commands that are left.
+// `mode`: "ask" in a terminal, "flag" with --use-default-executor, "quiet" for a script that chose nothing.
+export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', json: boolean): Promise<void> {
+  if (json && mode === 'quiet') return;
+  const say = (text: string): void => {
+    if (!json) out(text);
+  };
+  const machine = await call<MachineSettingsView>('machine.show', {});
+  const def = machine.defaultExecutor;
+  let config = await call<ConfigView>('config.show', { cwd: root });
+  if (def === null) {
+    say('\nThis machine has no default executor, so no executor is chosen for this project. "vigivela setup" sets one up for every project; "vigivela config executor" chooses one for this project only.');
+  } else {
+    const own = config.executor;
+    if (own !== null && sameChoice(own, def)) {
+      // Nothing to ask.
+    } else if (mode === 'flag') {
+      config = await recordDefault(root, def);
+      say(`\nThis project's orders are worked by ${defaultWords(def)}: the machine's default.`);
+    } else if (mode === 'ask') {
+      out();
+      if (own === null) {
+        out("Who works this project's orders?");
+        out(`  ${defaultWords(def)}: this machine's default`);
+        if ((await yesNo('  Use it? [Y/n] ', true)) === true) {
+          config = await recordDefault(root, def);
+          out('  Recorded: this is the project\'s own choice now.');
+        } else out('  No executor is chosen for this project: its orders wait. "vigivela config executor" chooses one.');
+      } else {
+        out(`This project's AI:       ${executorName(own.executor)}, paid for by ${payer(own.billingSource)}${own.credential === null ? '' : ` (key ${own.credential})`}`);
+        out(`This machine's default:  ${defaultWords(def)}`);
+        if ((await yesNo('Change to the default? [y/N] ', false)) === true) {
+          config = await recordDefault(root, def);
+          out('Recorded: the default is now the project\'s own choice.');
+        } else out("Kept: the project's own choice.");
+      }
+    } else if (own === null) {
+      say(`\nThe machine's default is ${defaultWords(def)}. To use it here: vigivela init --use-default-executor --billing ${def.billingSource}`);
+    }
+  }
+  if (json) return;
+  const [checks, policy] = await Promise.all([call<ChecksView>('checks.show', { cwd: root }), call<PolicyView>('policy.show', { cwd: root })]);
+  const left: string[] = [];
+  if (checks.accepted === null) left.push('  checks it may run         vigivela checks');
+  if (policy.accepted === null) left.push('  what it may decide alone  vigivela policy');
+  if (left.length > 0) out(`\nUntil you set these, orders ask you:\n${left.join('\n')}`);
+}

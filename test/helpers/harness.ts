@@ -198,6 +198,71 @@ export function runInTerminal(sandbox: Sandbox, cwd: string, args: string[], inp
   return collect(child);
 }
 
+// A command in a pseudo-terminal that a test talks to as a person does: it waits for a question to be shown and
+// then types the answer. What the terminal shows (the questions and the echo of what is typed) is the transcript.
+// Linux script(1) only: where `hasScript` is false or the system is a Mac, a drill that needs it is skipped.
+export interface TerminalSession {
+  // Everything the terminal showed so far.
+  transcript(): string;
+  // Wait until the pattern is shown after what an earlier wait matched; returns what was shown up to its end.
+  waitFor(pattern: RegExp | string, timeoutMs?: number): Promise<string>;
+  send(text: string): void;
+  // Close the input, wait for the command to end (or end it after a while) and return what it printed.
+  end(timeoutMs?: number): Promise<CliResult>;
+}
+
+export const canTalk = hasScript && !BSD_SCRIPT;
+
+export function openTerminal(sandbox: Sandbox, cwd: string, args: string[]): TerminalSession {
+  assert.ok(canTalk, 'a terminal to talk to needs util-linux script(1)');
+  const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+  const command = [CLI, ...args].map(quote).join(' ');
+  // The sandbox's PATH may hold nothing but the tools of one drill: script(1) is found on the test's own.
+  const child = spawn(Bun.which('script') ?? 'script', ['-qec', command, '/dev/null'], { cwd, env: { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let shown = '';
+  let cursor = 0;
+  child.stdout.on('data', (chunk: Buffer) => (shown += chunk.toString('utf8')));
+  child.stdin.on('error', () => {});
+  const closed = new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code)));
+  cleanups.push(async () => {
+    child.kill('SIGKILL');
+  });
+  return {
+    transcript: () => shown,
+    waitFor: async (pattern, timeoutMs = 15_000) => {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const rest = shown.slice(cursor);
+        const found = typeof pattern === 'string' ? (rest.includes(pattern) ? { end: rest.indexOf(pattern) + pattern.length } : null) : (() => {
+          const m = pattern.exec(rest);
+          return m ? { end: m.index + m[0].length } : null;
+        })();
+        if (found) {
+          cursor += found.end;
+          return rest.slice(0, found.end);
+        }
+        if (Date.now() > deadline) throw new Error(`The terminal did not show ${String(pattern)} within ${timeoutMs} ms. It showed:\n${rest}`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+    send: (text) => void child.stdin.write(text),
+    end: async (timeoutMs = 15_000) => {
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+      const code = await closed;
+      clearTimeout(timer);
+      return {
+        code,
+        stdout: shown,
+        stderr: '',
+        json<T>(): T {
+          return JSON.parse(shown) as T;
+        },
+      };
+    },
+  };
+}
+
 // Launch the foreground service and wait for its ready line.
 export function startService(sandbox: Sandbox): Promise<ServiceHandle> {
   const child = spawn(CLI, ['service', 'run'], { cwd: sandbox.base, env: sandbox.env, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -3,8 +3,9 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { appendFile, chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, test } from 'bun:test';
-import type { ErrorRecord, InitPreview, InitResult } from '../../src/core/contracts.ts';
+import type { ChecksView, ConfigView, ErrorRecord, InitPreview, InitResult, PolicyView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
+import { BILLING, SUBSCRIPTION, useFakeClaude } from '../helpers/claude.ts';
 import {
   cleanup,
   countRows,
@@ -296,4 +297,66 @@ test('in a git project init adds the secrets directory to .gitignore once; the k
   }
   const saved = (await runCli(sb, project, ['init', '--preview', '--json'])).json<InitPreview>();
   assert.deepEqual(saved.saved?.contextSources.map((source) => source.path), ['AGENTS.md']);
+});
+
+// --- The machine's default executor, offered to a project ---------------------------------------------------------
+
+test('without a default on the machine init works as before, names vigivela setup, chooses no executor and accepts no checks and no policy', async () => {
+  const sb = await makeSandbox();
+  const project = await makeProject(sb, 'project');
+  await startService(sb);
+  const words = await runCli(sb, project, ['init', '--accept-discovered']);
+  assert.equal(words.code, 0, words.stderr);
+  assert.match(words.stdout, /This machine has no default executor, so no executor is chosen for this project\. "vigivela setup" sets one up for every project/);
+  assert.match(words.stdout, /Until you set these, orders ask you:\n {2}checks it may run {9}vigivela checks\n {2}what it may decide alone {2}vigivela policy/);
+  assert.equal((await runCli(sb, project, ['config', '--json'])).json<ConfigView>().executor, null);
+  assert.equal((await runCli(sb, project, ['checks', '--json'])).json<ChecksView>().accepted, null);
+  assert.equal((await runCli(sb, project, ['policy', '--json'])).json<PolicyView>().accepted, null);
+  // The record a script reads is the one it always was: nothing is added to it, and nothing is printed besides.
+  const json = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
+  assert.equal(json.json<InitResult>().schemaVersion, 1);
+  assert.ok(!json.stdout.includes('setup'));
+  // --use-default-executor needs a default to take.
+  const refused = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING, '--json']);
+  assert.equal(refused.code, EXIT.usage, refused.stdout);
+  assert.match(refused.json<ErrorRecord>().error.message, /no default executor.*vigivela setup/);
+});
+
+test('--use-default-executor with --billing takes the machine\'s default as the project\'s own choice; --accept-discovered alone chooses none; nothing is registered by a refusal', async () => {
+  const sb = await makeSandbox();
+  sb.env.VIGIVELA_WALL = 'off';
+  await useFakeClaude(sb, { auth: SUBSCRIPTION, scenarios: [] });
+  await startService(sb);
+  const set = await runCli(sb, sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--model', 'a-model', '--max-attempts', '2', '--max-tokens', '900000', '--call-timeout', '600', '--no-try']);
+  assert.equal(set.code, 0, set.stdout + set.stderr);
+
+  const project = await makeProject(sb, 'project');
+  // Refused before anything is saved: no payer, another payer, a preview.
+  for (const args of [['--use-default-executor'], ['--use-default-executor', '--billing', 'subscription:pro'], ['--billing', BILLING], ['--use-default-executor', '--billing', BILLING, '--preview']]) {
+    const result = await runCli(sb, project, ['init', '--accept-discovered', ...args, '--json']);
+    assert.equal(result.code, EXIT.usage, `${args.join(' ')} -> ${result.stdout}`);
+  }
+  assert.equal(countRows(sb, 'projects'), 0, 'a refusal registers nothing');
+
+  // Alone, --accept-discovered chooses no executor, and says what the default is.
+  const alone = await runCli(sb, project, ['init', '--accept-discovered']);
+  assert.equal(alone.code, 0, alone.stderr);
+  assert.match(alone.stdout, /The machine's default is Claude Code, paid for by your subscription \(max\)\. To use it here: vigivela init --use-default-executor --billing subscription:max/);
+  assert.equal((await runCli(sb, project, ['config', '--json'])).json<ConfigView>().executor, null);
+
+  const taken = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING]);
+  assert.equal(taken.code, 0, taken.stdout + taken.stderr);
+  assert.match(taken.stdout, /This project's orders are worked by Claude Code, paid for by your subscription \(max\): the machine's default\./);
+  const executor = (await runCli(sb, project, ['config', '--json'])).json<ConfigView>().executor;
+  assert.deepEqual([executor?.executor, executor?.model, executor?.billingSource, executor?.credential, executor?.budget, executor?.callTimeoutSeconds], ['claude-code', 'a-model', BILLING, null, { maxTokens: 900000, maxAttempts: 2 }, 600]);
+  assert.match(executor?.chosenBy ?? '', /^person:/);
+  // The same choice asks nothing, and nothing else is changed: checks and policy stay unaccepted.
+  const again = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING]);
+  assert.equal(again.code, 0);
+  assert.doesNotMatch(again.stdout, /worked by|To use it here/);
+  assert.equal((await runCli(sb, project, ['checks', '--json'])).json<ChecksView>().accepted, null);
+  assert.equal((await runCli(sb, project, ['policy', '--json'])).json<PolicyView>().accepted, null);
+  // With --json the record is the same as ever.
+  const json = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING, '--json']);
+  assert.equal(json.json<InitResult>().projectId, (await runCli(sb, project, ['init', '--preview', '--json'])).json<InitPreview>().projectId);
 });

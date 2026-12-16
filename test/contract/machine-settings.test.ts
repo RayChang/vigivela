@@ -25,7 +25,7 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   // Nothing set: every part is absent and says so.
   const empty = (await serviceRpc<MachineSettingsView>(sb, 'machine.show', {})).body;
   assert.equal(empty.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'defaultExecutor', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'defaultExecutor', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
   assert.deepEqual([empty.defaultExecutor, empty.wallDirectories, empty.changedBy, empty.changedAt], [null, null, null, null]);
   assert.deepEqual(keys(empty.wall), WALL);
   assert.deepEqual(empty.wall.containment.mode, 'off');
@@ -36,7 +36,7 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   // The directories part, as a person sets it.
   const set = await serviceRpc<MachineSettingsView>(sb, 'machine.change', { wallRead: ['/opt/tools'], requester: 'ann' });
   assert.equal(set.status, 200);
-  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'defaultExecutor', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'defaultExecutor', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
   assert.deepEqual(keys(set.body.wallDirectories ?? {}), ['directories', 'setAt', 'setBy']);
   assert.deepEqual(set.body.wallDirectories?.directories, ['/opt/tools']);
   assert.equal(set.body.wallDirectories?.setBy, 'person:ann');
@@ -76,4 +76,23 @@ test('the default executor is a record of this shape, and its credential is a re
     tried: null,
   });
   assert.equal(set.body.wallDirectories, null);
+});
+
+test('projectsWithOtherChoice lists the projects whose own choice is not the default: all with a choice when there is no default, then those that differ', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [] });
+  const none = (await serviceRpc<MachineSettingsView>(d.sb, 'machine.show', {})).body;
+  assert.equal(none.projectsWithOtherChoice.length, 1);
+  const [one] = none.projectsWithOtherChoice;
+  assert.deepEqual(keys(one ?? {}), ['billingSource', 'credential', 'executor', 'model', 'projectId', 'root']);
+  assert.deepEqual(one && { ...one, projectId: 'x' }, { projectId: 'x', root: d.project, executor: 'claude-code', billingSource: BILLING, model: null, credential: null });
+  assert.match(one?.projectId ?? '', /^prj_/);
+
+  // A default that is the project's own choice: nobody keeps another one.
+  const same = await serviceRpc<MachineSettingsView>(d.sb, 'machine.change', { requester: 'ann', defaultExecutor: { executor: 'claude-code', billing: BILLING } });
+  assert.equal(same.status, 200, JSON.stringify(same.body));
+  assert.deepEqual(same.body.projectsWithOtherChoice, []);
+  // Another model: the project keeps what it had, and is named.
+  const other = await serviceRpc<MachineSettingsView>(d.sb, 'machine.change', { requester: 'ann', defaultExecutor: { executor: 'claude-code', billing: BILLING, model: 'a-model' } });
+  assert.equal(other.body.projectsWithOtherChoice.length, 1);
+  assert.deepEqual((await serviceRpc<MachineSettingsView>(d.sb, 'machine.show', {})).body.projectsWithOtherChoice, other.body.projectsWithOtherChoice);
 });
