@@ -19,6 +19,11 @@
 - Pages scanned: 39
 - Issues found: 0
 
+## [2026-12-17] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 39
+- Issues found: 0
+
 ## [2026-12-17] capture | Setting up a machine
 - Source: tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-14-machine-setup/design.md
 - Pages created: [[decisions/machine-setup]], [[lessons/machine-setup]]
