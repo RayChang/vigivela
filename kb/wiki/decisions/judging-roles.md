@@ -7,7 +7,7 @@ aliases: ["stage 5", "judging roles", resolver, evaluator, arbiter, canaries, "s
 status: seedling
 sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md, tasks/2026-12-15-roles-second-live-findings/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # The judging roles (resolver, evaluator, arbiter)
@@ -18,7 +18,7 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 
 - **The service decides nothing by calling a role.** It validates the answer, applies the owner's rules and the floor first, and then acts. An answer out of shape is no answer, and a role that fails or is unavailable sends the decision to a person.
 - **One table holds the calls of all four roles** (`role_calls`), where the design had a table for the resolver only (J2). The roles share the same life cycle: asked, answered, applied, cut short by a restart.
-- **The project's chosen executor plays every role** (J1). A choice per role is not built. The model API executor plays all four; Claude Code plays none yet, so with it every gate stays a person's.
+- **The project's chosen executor plays every role** (J1). A choice per role is not built. The model API executor and Claude Code play all four (Claude Code since 2026-12-16, see below).
 - **A role is not called where its gate is a person's at the moment of the call** (J29). The gate is read when the request is planned, when the call is made and when the answer is applied. The middle reading was missing at first: a call cut short by a restart was made again with no wall in force.
 - **A role's request carries the schema of that role's answers** (2026-12-15, after the first live run). The provider is asked to return one JSON object of that form; the service's reader stays strict, so an answer that is not plain JSON is still no answer and the gate goes to a person. A schema requires what the parser has a default for and never forbids what a role may need to say; a list of words is the parser's own constant. The schemas are held inside the provider's limits by a test ([[lessons/judging-roles]]).
 - **A resolver's change is converted by the adapter as a worker's is.** The model gives the proposal in the form it is shown; the adapter fills in the budget and the impact study of the agreement in force and its own capabilities, and the parser reads the result. The adapter converts and does not judge.
@@ -66,7 +66,7 @@ The task file lists them under "Deviations from the design" and "Not built in th
 - **Resolved** (2026-12-15) What a role's answer is worth to the worker and to the judge: a brief says that a resolver's answer stands for the person's under the owner's rules, and the judge's request carries the answers of the work without the questions; with a real model on the Mac (`question-4`, 2026-12-15) the judge said `pass` on a criterion that compares a file with the answer, where it could only say `cannot_judge` before — [[decisions/judging-roles]] ("The resolver", "The evaluator"); tasks/2026-12-15-roles-second-live-findings/todo.md (Results, "On the Mac").
 - **Open** (2026-12-15) What the live check has not shown with a real model: a worker that reaches the resolver without the request telling it to, a judge's `fail`, a judge before a steering candidate, a canary run, and whether a judge now passes a criterion that rests on an answer — needs: the owner's decision on which of these is worth a live run (tasks/2026-12-15-roles-second-live-findings/todo.md, Open items).
 - **Resolved** (2026-12-15) A role's answer inside a Markdown code fence was taken as no answer: the role's request now carries the schema of its answers, and the reader stays strict — [[decisions/judging-roles]] ("A role returns a proposal, the service decides")
-- **Open** (2026-12-15) Whether Claude Code plays the resolver and the arbiter, and how a judge behind the wall could ask the service for a run — needs: the owner's decision on a channel from inside the wall.
+- **Answered** (2026-12-16) Whether Claude Code plays the resolver and the arbiter, and how a judge behind the wall could ask the service for a run. It plays all four, each role call one run of the unmodified program started through the role's own tool for a process: Read, Glob and Grep in a read-only copy without `.git` for the evaluator and the resolver, no tool in an empty directory for the arbiter. The judge asks for runs without a channel from inside the wall: its call has two runs of the program, the first naming at most 20 commands, which the service runs, the second judging from what came of them; both runs are one call, so a `pass` still cites runs of its own call. Who pays is checked before each run, and the order's tokens and the resolver's share before each call only, since the program cannot be stopped at a number of tokens (the user's decision). Design: `tasks/2026-12-16-claude-code-roles/design.md`; lessons on [[lessons/claude-code-roles]].
 - **Open** (2026-12-15) A different executor or model for the roles than for the work — needs: the task on other model providers.
 
 ## See Also
