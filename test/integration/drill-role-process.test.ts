@@ -113,13 +113,13 @@ async function setup(engine: Engine, executorScript: Record<string, unknown>, ru
 }
 
 // A zombie has exited: only its exit status is left for its parent to collect.
+// `ps` rather than /proc, which a Mac does not have: there a check of /proc
+// answered "not running" for every process, so a drill that a process is gone
+// passed without looking, and one that it runs failed.
 function running(pid: number): boolean {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) !== 'Z';
-  } catch {
-    return false;
-  }
+  const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  const state = ps.stdout.trim();
+  return ps.status === 0 && state !== '' && !state.startsWith('Z');
 }
 
 // Whether a process of the machine has `text` in its command line.
