@@ -9,7 +9,8 @@ The user, 2026-12-16, taking the recommendation ("這三件事可以採取你的
 ## Checklist
 
 - [x] What the documentation says (below)
-- [ ] The three unknowns, settled by a trial on the user's Mac (their word first)
+- [x] Trial 1 on the user's Mac, 2026-12-16: `claude auth status` does not renew (below)
+- [ ] Trial 2: a command that renews (the user's word first)
 - [ ] The design of the renewal call, with acceptance criteria
 - [ ] Built with drills (stand-in program), on Linux and on a Mac
 - [ ] A day-long live run on the Mac with no person signing in (step 5 of the first version)
@@ -42,6 +43,25 @@ What each outcome means: a changed file and a working order settle unknowns 1 an
 
 The sign-in of 2026-12-14 brought up a keychain dialog with "Reset To Defaults" (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, step 1). A renewal writes the login as a sign-in does, so the narrow wall also closes the authorization services and refuses every write under `~/Library/Keychains` (a reset then has nothing it can rename), and is tested without the login before it is used. If a dialog still comes up, nobody presses anything but "Cancel"; the Mac's Claude stops its own process and reports.
 
+## What trial 1 showed (2026-12-16)
+
+Run by the Mac's Claude in the Vigivela pane, which the user confirmed there; reported through Herdr. Claude Code 2.1.348 (updated by itself that day); the program still names `https://platform.claude.com/v1/oauth/token` for renewal.
+
+- **The narrow wall it built.** `sandbox-exec` with a local proxy outside it: the proxy lets through `platform.claude.com:443` only and logs host and port only. Writes only to the login directory and a scratch directory (`TMPDIR` and `CLAUDE_CODE_TMPDIR`), every write under `~/Library/Keychains` refused as the profile's last rule. `mach-lookup` refused for `com.apple.SecurityServer`, `com.apple.securityd.*`, `com.apple.authd` (an XPC service inside Security.framework, refused both as a global name and as an XPC service name), `com.apple.security.agent`, `com.apple.security.agent.login`, `com.apple.security.authhost`, `com.apple.security.authtrampoline`, `com.apple.UNCUserNotification` (and its agent), `com.apple.CoreAuthentication.*`, `com.apple.LocalAuthentication.*` and `com.apple.windowserver*`. The environment emptied (`env -i`) but for `HOME`, `USER`, `PATH`, the two scratch variables, `HTTPS_PROXY`, an empty `NO_PROXY` and `CLAUDE_CONFIG_DIR`. Reads of `~/.config/anthropic` refused (next point). Tested without the login first: other hosts refused by the proxy, a direct connection refused by the sandbox, the renewal host reached, a write under `~/Library/Keychains` refused, and `auth status` with an empty directory ended without a dialog (no `SecurityAgent` process before, during or after). The wall's files are kept in the Mac session's scratch directory.
+- **A second login the program finds by itself.** With an empty `CLAUDE_CONFIG_DIR`, before that directory was hidden, `auth status` answered `loggedIn: true`, `authMethod: oauth_token`. The source was `~/.config/anthropic/credentials/default.json` (found by refusing reads one directory at a time; not opened): the sign-in of Anthropic's `ant` command line, which bills a Console organization, not the subscription. A login file in `CLAUDE_CONFIG_DIR` takes precedence over it; it fills in only where the directory holds no login. So a wall that leaves that directory visible hides a missing login behind a paid one. In Vigivela today: both walls show nothing of the home directory but the login file, so the walled agent cannot reach it; the adapter's probe, which runs outside the wall, would report `oauth_token`, a billing source no project chose, so the call is refused as `billing` (`billingSourceOf`, `src/executor/claude-code.ts`). With the wall off nothing stands between a run and that login: an open item for the design of the renewal.
+- **The trial.** Login file before: mode 0600, 699 bytes, modified 2026-12-14 17:50:16. One run of `claude auth status --json` in the wall with that directory: no dialog, exit 0, `loggedIn: true`, `authMethod: claude.ai`, `loginExpiresAt` 2027-01-11T15:54:37Z. The proxy logged no host at all. The sandbox refused `com.apple.SecurityServer` to the program's `security` child four times. After: the same mode, size and time; nothing in the directory changed.
+- **So:** `auth status` reads the file and reports the login and its end, without looking at the access token or reaching any host. It renews nothing. The order of step 3 was not run, as agreed.
+- **The end of the login itself** is 2027-01-11, about four weeks after the sign-in of 2026-12-14: renewal keeps the access token alive within that, and a person signs in again about once a month whatever the way of renewal. To be said in the plan's gate ("no re-sign-in for more than a day" holds; "never" does not).
+
+## Trial 2 (proposed; needs the user's word)
+
+The same narrow wall with the model's host (`api.anthropic.com`) let through as well, and the same login directory:
+
+1. One call of Claude Code that names a model that does not exist, with no tools and one line of prompt. If the program renews an access token that ran out before it sends a request, the file changes and the request is then refused without any work of the model (no tokens). Note the file's size and time, the hosts tried and the exit status.
+2. Only if 1 did not change the file: one call with the smallest model, no tools and a one-line prompt; it spends a few thousand tokens of the plan.
+3. If either changed the file: the order of trial 1's step 3 (about 40 to 50 thousand tokens), to see the renewed login work behind the full wall.
+
 ## Open items
 
-(none)
+1. **Trial 2** (above) needs the user's word: it uses their login, and its step 2 or 3 spends their plan.
+2. **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
