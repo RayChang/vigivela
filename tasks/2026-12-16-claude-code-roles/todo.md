@@ -20,8 +20,8 @@ Step 2 of the first version (`docs/vigivela-implementation-plan.md`, "The first 
 - [x] Slice 2 (task 3): Claude Code as resolver, arbiter and evaluator at negotiation; verifier `VERDICT: PASS` with the whole suite (928 pass, 24 skip, 0 fail; conformance same as MemorySaver), 2026-12-16
 - [x] Slice 3 (task 4): Claude Code as evaluator at judgment, in two steps; a canary run's process recorded on the run (migration 17); a judge call's end stops a command in flight (open item 4). Verifier `VERDICT: PASS` with the whole suite (944 pass, 24 skip, 0 fail; conformance same as MemorySaver), d815324, 2026-12-16
 - [x] Slice 4: the specification (b5fa9c0), the knowledge base (40f54d4), the whole suite on Linux (944 pass, 24 skip, 0 fail on b5fa9c0), 2026-12-16
-- [ ] The whole suite on a Mac
-- [ ] Results
+- [x] The whole suite on a Mac: 930 pass, 38 skip, 0 fail on 4225959 under `caffeinate -is`, 2026-12-17
+- [x] Results
 
 ## Open items
 
@@ -41,5 +41,7 @@ Started from `develop` at `9609172`; the branch ends at `4225959` (unmerged, unp
 - Mac, first whole suite on b5fa9c0 (`caffeinate -i`): 917 pass, 38 skip, 13 fail, 4 errors, 4434 s. The Mac slept 40 times. Run alone and awake, 8 of the 9 failing files passed. The ninth, `drill-role-process`, failed three tests because its helper read `/proc`, which a Mac lacks; its "gone" checks had passed without looking. Fixed in cb3d5cd with `ps` (Linux drill 22 pass; Mac 11 pass, 11 skip).
 - Mac, cb3d5cd: under `caffeinate -i` 922 pass, 38 skip, 8 fail, 3 errors (41 sleeps: `-i` does not keep a Mac that is already asleep awake through its dark wakes); under `caffeinate -is` with no sleep, 929 pass, 38 skip, 1 fail, no errors, 809 s. Every failing file passed alone. The one failure in every run was open item 7. The conformance run alone: same results as MemorySaver (710 pass, 10 fail for both savers).
 - Mac, point 4 of the first request (read-only): macOS has no middle layer that opens a session of its own. `sandbox-exec` execs in place, and the whole chain stays in the process group Vigivela records; the reaper's sweep and `endRun` catch a process that leaves it. Open item 3 does not apply on a Mac.
-- Pending: the Mac's whole suite on 4225959.
+- Mac, 4225959 (2026-12-17, the Mac's Claude): `bun run build` → exit 0; `drill-model-roles` alone with PATH lengthened as `bun run` does (915 to 1243 characters) → 7 pass, 1 skip, 0 fail; `caffeinate -is bun run test` → exit 0, 930 pass, 38 skip, 0 fail, no unhandled error, 968 tests in 85 files, 812 s, "checkpointer conformance: same results as MemorySaver" (710 pass, 10 fail for both savers). No sleep while it ran.
+- Left on the Mac: the detached checkout `.worktrees/review-claude-code-roles` at 4225959, for the user to remove or keep.
+- Not done here: the open items above, each with its reason; merging is the user's word.
 
