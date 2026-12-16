@@ -14,7 +14,7 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] Batch 1: `doctor`, the machine's key file, on Linux
 - [x] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
 - [x] Machine settings and the try-out (task 3, then task 4; implementers at effort high per D6, on `feature/machine-settings-tryout` from `feature/claude-code-roles`). Task 3: first verifier FAIL (a failed rebuild left the reported wall stale), fixed by the same implementer, second verifier `VERDICT: PASS` (whole suite 961 pass, 24 skip, 0 fail), 01522e3. Task 4: verifier `VERDICT: PASS` (whole suite 992 pass, 24 skip, 0 fail), 2026-12-17
-- [ ] `setup` and the question in `init`
+- [x] `setup` and the question in `init` (task 5, implementer at medium as approved, verifier `VERDICT: PASS` with the whole suite: 1008 pass, 24 skip, 0 fail), 2026-12-17
 - [ ] The ten acceptance criteria of `design.md`, on Linux
 - [ ] The same on a Mac
 
@@ -43,6 +43,15 @@ Decided while task 4 was built (2026-12-17, by the implementer, checked by a ver
 - Both executors are sent "Reply with the single word: ready". Claude Code runs with no tool, one turn and no schema, in an empty read-only directory behind the wall in force; the model API makes one request from the service with an output limit of 64 tokens. The limit is the candidate's call limit, at most 120 s.
 - Only an answered try-out asked to save writes a `machine_settings` row, carrying the try-out's ID; `machine.show` says whether the default in force was tried. A later change of the wall directories alone leaves it tried.
 - A try-out's process is recorded on its row (migration 19, table `tryouts`), stopped when it ends, when the service stops, and after a crash; one cut short by a crash ends as `failed`/`error`.
+
+Decided while task 5 was built (2026-12-17, by the implementer, checked by a verifier):
+
+- `setup` is scripted when it gets any flag, `--json`, or no terminal. Scripted, `--executor` needs `--billing` and an explicit `--try` or `--no-try`, so a script never spends the plan by default; `--wall-dir` adds to the saved directories. A key is never a flag.
+- With no wall in force, Claude Code can still be chosen; the try-out is skipped, the default is "set, not tried" and the result "not ready".
+- Run again, `setup` shows the default and asks "Keep it? [Y/n]"; keeping a default that was tried skips the try-out.
+- A project's choice differs from the machine's default when the executor, model, payer or credential differ; limits do not count. `machine.show` lists such projects (`projectsWithOtherChoice`), and `setup` names them whenever there are any.
+- `init` asks about the default only in a terminal; a script without `--use-default-executor` gets a hint with the exact command, and `init --json` is unchanged.
+- The model API asks one question more than Claude Code: after the key is named or typed, "Agree to that payer? [Y/n]".
 
 Follow-ups:
 
@@ -73,4 +82,7 @@ Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped on
 - The try-out prompt is written twice (`TRYOUT_PROMPT` in `src/executor/claude-code.ts`, `MODEL_API_TRYOUT_PROMPT` in `src/executor/model-api.ts`); one constant would keep them alike.
 - A try-out ended by a crash is recorded as `error`, with no kind of its own; `setup` reads it as failed, which is what matters.
 - Claude Code's check of the payer just before the start (`ready()`) has no drill for a payer that changes between the first check and the start: the stand-in cannot change its answer between two probes.
+- The interactive payer is found by sending `machine.change` with no payer and reading its refusal: it writes nothing today, but a write request serves as a question. Task 7 adds a test that such a change writes no row; a read-only request for the payer is recommended later.
+- A key pasted at the question "Where is the key kept?" is sent to the service as a reference and repeated in the refusal. Task 7 checks the reference's form in the CLI first and does not repeat it.
+- The drill of criterion 5 searches the terminal, the log, the database and every file, but not the socket requests or process arguments.
 

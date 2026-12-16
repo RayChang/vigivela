@@ -94,3 +94,28 @@ export async function confirmDecision(summary: string, question: string): Promis
     rl.close();
   }
 }
+
+// One line from the terminal after a question; null when the person ends the input (Ctrl+D) or interrupts (Ctrl+C).
+// Each question has a reader of its own: what is typed ahead stays in the terminal until the next question reads it.
+export async function ask(question: string): Promise<string | null> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl.on('SIGINT', () => rl.close());
+  try {
+    return await lineReader(rl)(question);
+  } finally {
+    rl.close();
+  }
+}
+
+// A question with a yes or a no for an answer; Enter takes the default. Null when the input ends.
+export async function yesNo(question: string, defaultYes: boolean): Promise<boolean | null> {
+  for (;;) {
+    const answer = await ask(question);
+    if (answer === null) return null;
+    const word = answer.trim().toLowerCase();
+    if (word === '') return defaultYes;
+    if (word === 'y' || word === 'yes') return true;
+    if (word === 'n' || word === 'no') return false;
+    process.stdout.write('Answer y or n.\n');
+  }
+}

@@ -14,6 +14,7 @@ import {
   type ConfigView,
   type InitPreview,
   type MachineSettingsView,
+  type ProjectWithOtherChoice,
   type InitResult,
   type NextAction,
   type Observation,
@@ -33,7 +34,7 @@ import {
   type WallStatus,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import { newId, newOrderId, newProjectId } from '../core/ids.ts';
+import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
@@ -68,7 +69,7 @@ import { getQuestion, getRevision } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
-import { insertExecutorChoice, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
+import { insertExecutorChoice, latestChoicesOfProjects, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
 import { getTryout } from '../store/tryouts.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
@@ -911,7 +912,27 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
     changedBy: latest?.changedBy ?? null,
     changedAt: latest?.changedAt ?? null,
     wall: wallStatus(ctx),
+    projectsWithOtherChoice: projectsWithOtherChoice(ctx, latest?.executor != null && latest.settings != null ? { executor: latest.executor, settings: latest.settings } : null),
   };
+}
+
+// The projects whose own choice is not the machine's default: another executor, model, payer or key. A project keeps
+// its choice when the default changes, so this is who keeps another one.
+function projectsWithOtherChoice(ctx: ServiceContext, standard: { executor: string; settings: ChoiceSettings } | null): ProjectWithOtherChoice[] {
+  const out: ProjectWithOtherChoice[] = [];
+  for (const row of latestChoicesOfProjects(ctx.db)) {
+    const own = row.settings;
+    if (own === null) continue;
+    const same =
+      standard !== null &&
+      row.executor === standard.executor &&
+      own.billingSource === standard.settings.billingSource &&
+      own.model === standard.settings.model &&
+      (own.credential ?? null) === (standard.settings.credential ?? null);
+    if (same) continue;
+    out.push({ projectId: row.projectId as ProjectId, root: row.root, executor: row.executor, billingSource: own.billingSource, model: own.model, credential: own.credential ?? null });
+  }
+  return out;
 }
 
 export function handleMachineShow(ctx: ServiceContext): MachineSettingsView {
