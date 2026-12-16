@@ -43,6 +43,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The verifier of task 5 said so, and the criterion's words were read against the drill's assertions.
 - **Tripwire.** The CLI talks to the service through a relay that keeps every byte, and the list of processes is read while the key is typed; breaking setup on purpose so that it sends the key made the drill fail at that assertion.
 
+## Drills that skipped on a Mac left their criteria unchecked there
+
+- **Failure mode.** Every drill of `vigivela setup` and of the question in `init` skipped on a Mac, because the terminal helper used util-linux `script`. The whole suite on the Mac passed, and "the ten criteria on a Mac" would have been ticked with none of the terminal criteria run there. One drill that did run there expected the Linux reason of an unavailable wall and failed.
+- **Signal.** The Mac's skip count (51) against Linux's (24), and the one failure, read in the Mac's report.
+- **Tripwire.** The helper talks to the BSD `script` through `cat`, and the drills run on both systems (the Mac's skips went from 51 to 43). A criterion is ticked for a system only after the drills that prove it ran there, by name, not only after the suite passed.
+
 ## A verifier reported before its own acceptance had ended
 
 - **Failure mode.** A verifier handed back while the whole suite was still running, with a provisional verdict, and its final report was then refused by the harness as a second report.

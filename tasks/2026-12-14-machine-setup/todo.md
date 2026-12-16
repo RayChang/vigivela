@@ -16,7 +16,7 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] Machine settings and the try-out (task 3, then task 4; implementers at effort high per D6, on `feature/machine-settings-tryout` from `feature/claude-code-roles`). Task 3: first verifier FAIL (a failed rebuild left the reported wall stale), fixed by the same implementer, second verifier `VERDICT: PASS` (whole suite 961 pass, 24 skip, 0 fail), 01522e3. Task 4: verifier `VERDICT: PASS` (whole suite 992 pass, 24 skip, 0 fail), 2026-12-17
 - [x] `setup` and the question in `init` (task 5, implementer at medium as approved, verifier `VERDICT: PASS` with the whole suite: 1008 pass, 24 skip, 0 fail), 2026-12-17
 - [x] The ten acceptance criteria of `design.md`, on Linux (task 7, 2026-12-17: two gaps found and closed, below; the whole suite 1011 pass, 24 skip, 0 fail)
-- [ ] The same on a Mac
+- [x] The same on a Mac (2197c62, 2026-12-17: 992 pass, 43 skip, 0 fail; the drills that talk to a terminal now run there too)
 
 ## Working notes
 
@@ -91,5 +91,13 @@ Tasks 3 to 7, on Linux, 2026-12-17, branch `feature/machine-settings-tryout` (st
 - Task 7 found two gaps after task 5's verifier had passed. Criterion 2: the remedy named the package ("Install socat"), not the command that installs it; it now names this system's package manager command, and the drill checks with stand-ins for the package manager and `sudo` that neither ran. Criterion 5: the drill did not search socket requests or arguments; it does now, and setup broken on purpose to send the key made it fail at that assertion.
 - The criteria and their drills: 1 `setup.test.ts` (1); 2 `setup.test.ts` (2), (2, 6); 3 `setup.test.ts` (3) twice; 4 `setup.test.ts` (4, 10) and `init.test.ts` (the default does not change a project); 5 `setup.test.ts` (5) twice; 6 `setup.test.ts` (6) three times; 7 `setup.test.ts` (7) twice; 8 `doctor.test.ts` (doctor changes no row and no file); 9 `drill-tryout.test.ts` (the payer, the time limit, the wall) and `setup.test.ts` (6, a try-out that fails); 10 `setup.test.ts` (4, 10) and `init.test.ts` (`--use-default-executor`). The drills that talk to a terminal skip on a Mac, whose BSD `script` lacks what the helper needs.
 - `bun run build` → exit 0. `bun run typecheck` → exit 0. `bun run test` on `b49559b` → exit 0: 1011 pass, 24 skip, 0 fail, 1035 tests in 92 files, 1715 s; checkpointer conformance: same results as MemorySaver.
-- Pending: the whole suite on a Mac.
+- On `2197c62` (after the rebase and the two Mac fixes below): `bun run test` → exit 0: 1011 pass, 24 skip, 0 fail, 1035 tests in 92 files, 1710 s; checkpointer conformance: same results as MemorySaver.
+
+On a Mac, 2026-12-17, run by the Mac's Claude with the machine kept awake (`caffeinate -is`):
+
+- `4fb0771`: 983 pass, 51 skip, 1 fail. The failure, also alone: `drill-tryout.test.ts` expected the Linux reason of an unavailable bubblewrap wall; on a Mac that wall refuses first because it is built for Linux. Fixed in 2197c62. The drills that talk to a terminal had skipped: the helper used util-linux `script`. The Mac's Claude probed the BSD `script`: it passes the command's exit status on, takes the command after the file, and reads its input when that stays open (it types ^D at the end of the input, ahead of what it has not read). The helper now feeds it through `cat` (0ca5732).
+- `2197c62`: `setup.test.ts`, `init.test.ts`, `drill-tryout.test.ts` → 44 pass, 2 skip (the drill of a missing socat, which needs Linux, and the one of a tool the wall does not show, which needs a machine with such a tool), 0 fail. The whole suite → exit 0: 992 pass, 43 skip, 0 fail, no unhandled error, 1035 tests in 92 files, 865 s; checkpointer conformance: same results as MemorySaver. No sleep while it ran.
+- Left on the Mac: the detached checkout `.worktrees/review-claude-code-roles` at 2197c62, for the user to remove or keep.
+
+Not done here, and why: merging is the user's word (this branch is stacked on `feature/claude-code-roles`, which is unmerged too). The follow-ups above that are not marked done stay open.
 
