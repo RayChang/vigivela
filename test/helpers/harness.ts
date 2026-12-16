@@ -200,7 +200,7 @@ export function runInTerminal(sandbox: Sandbox, cwd: string, args: string[], inp
 
 // A command in a pseudo-terminal that a test talks to as a person does: it waits for a question to be shown and
 // then types the answer. What the terminal shows (the questions and the echo of what is typed) is the transcript.
-// Linux script(1) only: where `hasScript` is false or the system is a Mac, a drill that needs it is skipped.
+// Where `hasScript` is false, a drill that needs it is skipped.
 export interface TerminalSession {
   // Everything the terminal showed so far.
   transcript(): string;
@@ -211,14 +211,21 @@ export interface TerminalSession {
   end(timeoutMs?: number): Promise<CliResult>;
 }
 
-export const canTalk = hasScript && !BSD_SCRIPT;
+export const canTalk = hasScript;
 
 export function openTerminal(sandbox: Sandbox, cwd: string, args: string[]): TerminalSession {
   assert.ok(canTalk, 'a terminal to talk to needs util-linux script(1)');
   const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
   const command = [CLI, ...args].map(quote).join(' ');
   // The sandbox's PATH may hold nothing but the tools of one drill: script(1) is found on the test's own.
-  const child = spawn(Bun.which('script') ?? 'script', ['-qec', command, '/dev/null'], { cwd, env: { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const script = Bun.which('script') ?? 'script';
+  const env = { ...sandbox.env, VIGIVELA_NO_AUTOSTART: '1' };
+  // The BSD script(1) of a Mac takes the command after the file and wants a pipe on its input, which Node's socket
+  // pair is not: a cat between them gives it one. When the input ends, cat ends, and script types ^D, as a person
+  // would; what the test typed before was answered to the question shown, so nothing is waiting behind it.
+  const child = BSD_SCRIPT
+    ? spawn('/bin/sh', ['-c', 'cat=$1; script=$2; shift 2; "$cat" | "$script" -q /dev/null "$@"', 'sh', Bun.which('cat') ?? '/bin/cat', script, CLI, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    : spawn(script, ['-qec', command, '/dev/null'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let shown = '';
   let cursor = 0;
   child.stdout.on('data', (chunk: Buffer) => (shown += chunk.toString('utf8')));
