@@ -6,6 +6,26 @@
 
 ## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 37
+- Issues found: 0
+
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 37
+- Issues found: 0
+
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 37
+- Issues found: 0
+
+## [2026-12-16] capture | Claude Code as the judging roles
+- Source: tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md
+- Pages created: [[lessons/claude-code-roles]]
+- Pages updated: [[decisions/judging-roles]], [[index]]
+
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 36
 - Issues found: 0
 

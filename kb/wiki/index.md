@@ -49,6 +49,7 @@
 - [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out, each with its signal and a tripwire.
 - [[lessons/mac-wall|Mac wall lessons]] — Pitfalls found while building the sandbox runtime wall for macOS, each with its signal and a tripwire.
 - [[lessons/judging-roles|Judging roles lessons]] — Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries, the audit and the live check of the roles, each with its signal and a tripwire.
+- [[lessons/claude-code-roles|Claude Code roles lessons]] — Pitfalls found while letting Claude Code play the resolver, the arbiter and the evaluator, each with its signal and a tripwire.
 
 ## Sources (4)
 
