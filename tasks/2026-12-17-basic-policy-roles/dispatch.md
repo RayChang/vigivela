@@ -1,6 +1,6 @@
 # Dispatch: the roles in the basic policy
 
-From `design.md`. Proposed 2026-12-17; waiting for the user's approval.
+From `design.md`. Proposed and approved by the user on 2026-12-17 (D2 of `todo.md`).
 
 | # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
 |---|---|---|---|---|---|---|---|
