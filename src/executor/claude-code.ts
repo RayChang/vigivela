@@ -19,7 +19,7 @@ import type { Budget, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, SpawnOptions } from './adapter.ts';
+import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
   checksSection,
@@ -128,6 +128,12 @@ export const CLAUDE_CODE_JUDGE_TURNS = 6;
 const roleOptions = (turns: number): string[] => ['--setting-sources', 'user', '--strict-mcp-config', '--max-turns', String(turns)];
 const ROLE_OPTIONS = roleOptions(CLAUDE_CODE_ROLE_TURNS);
 
+// What a try-out says to the program, and the most turns it may take: one, with no tools. It asks for one fixed
+// word and nothing else: a request for notes, reasoning or an explanation was refused by the program's default
+// model as a request for its reasoning (kb/wiki/lessons/subscription-login.md).
+export const TRYOUT_PROMPT = 'Reply with the single word: ready';
+export const CLAUDE_CODE_TRYOUT_TURNS = 1;
+
 const CAPABILITIES = ['workspace.write'] as const;
 const PROBE_TIMEOUT_MS = 15_000;
 // A probe made for `prepare` serves the call that follows it.
@@ -179,9 +185,9 @@ function isExecutable(path: string): boolean {
   }
 }
 
-const short = (value: string): string => (value.length > DETAIL_CHARS ? `${value.slice(0, DETAIL_CHARS)}…` : value);
+export const short = (value: string): string => (value.length > DETAIL_CHARS ? `${value.slice(0, DETAIL_CHARS)}…` : value);
 // What a program printed, as it may be repeated in a message: without a key or an address in it.
-const masked = (value: string): string =>
+export const masked = (value: string): string =>
   value
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<address>')
     .replace(/\bBearer\s+\S+/g, 'Bearer <key>')
@@ -331,7 +337,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   }
 
   // The options every call of the program has, a work call's and a role's: the tools it may use and the schema of its answer.
-  private argvFor(program: string, toolNames: readonly string[], schema: unknown, more: readonly string[] = []): string[] {
+  // A call that asks for no structured answer (a try-out) gives no schema.
+  private argvFor(program: string, toolNames: readonly string[], schema: unknown | null, more: readonly string[] = []): string[] {
     return [
       program,
       '-p',
@@ -349,8 +356,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       'none',
       '--output-format',
       'json',
-      '--json-schema',
-      JSON.stringify(schema),
+      ...(schema === null ? [] : ['--json-schema', JSON.stringify(schema)]),
       '--no-session-persistence',
       ...(this.settings.model === null ? [] : ['--model', this.settings.model]),
       ...more,
@@ -366,7 +372,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     program: string,
     signal: AbortSignal,
     limitMs: number = this.settings.callTimeoutSeconds * 1000,
-  ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }> } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
+  ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }>; late: boolean } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
     let child: ExecutorChild;
     try {
       child = await spawn(argv, { stdin: prompt, ...claudeCodeNeeds(this.env, program) });
@@ -386,9 +392,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     } finally {
       clearTimeout(timer);
     }
-    if (signal.aborted) return { stopped: { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] } };
+    if (signal.aborted) return { stopped: { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] }, late: false };
     if (timedOut) {
-      return { stopped: { kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] } };
+      return { stopped: { kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] }, late: true };
     }
     return { exit };
   }
@@ -402,6 +408,24 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return started.stopped;
     return readAnswer(started.exit, request, ready.source, this.settings.budget);
+  }
+
+  // One try-out: one run of the same program, by the same path as a work call (who pays is asked first and the
+  // program is not started where it is not who the owner agreed to; then the argument vector and `start`), in print
+  // mode with a work call's options, no tools, one turn, only the settings of the user, no servers but the
+  // service's own (none), and the prompt on its standard input. A plain answer, no schema.
+  async tryout(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {
+    const ready = await this.ready();
+    if ('kind' in ready) return failedTryout(ready.reason, ready.detail);
+    const argv = this.argvFor(ready.program, [], null, roleOptions(CLAUDE_CODE_TRYOUT_TURNS));
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, TRYOUT_PROMPT, ready.program, signal, limitSeconds * 1000);
+    if ('refused' in started) return failedTryout('confinement', started.refused.detail);
+    if ('stopped' in started) {
+      return started.late
+        ? failedTryout('timeout', `Claude Code did not answer within ${limitSeconds} second(s) and was stopped.`)
+        : failedTryout('error', 'The try-out was stopped by the service.');
+    }
+    return readTryout(started.exit);
   }
 
   // The judging roles it plays. Each is one run of the same program, started through the role's `spawn`: the
@@ -504,6 +528,25 @@ function counts(result: Record<string, unknown>): Pick<UsageEntry, 'inputTokens'
   const input = fresh === null ? null : fresh + (read[1] ?? 0) + (read[2] ?? 0);
   const output = count(usage.output_tokens);
   return { inputTokens: input, outputTokens: output, totalTokens: input === null || output === null ? null : input + output };
+}
+
+const noTokens = (tokens: TryoutTokens): TryoutTokens | null => (tokens.inputTokens === null && tokens.outputTokens === null ? null : tokens);
+
+// A try-out that did not come to an answer, in a word and in words. Whatever the program printed was masked where it was read.
+function failedTryout(failure: Extract<TryoutResponse, { kind: 'failed' }>['failure'], detail: string, tokens: TryoutTokens | null = null): TryoutResponse {
+  return { kind: 'failed', failure, detail, tokens };
+}
+
+// What the program wrote as its one result, as a try-out's outcome: the text it answered with and what the run used, or why there is none.
+function readTryout(exit: Exit): TryoutResponse {
+  const result = resultOf(exit);
+  if ('kind' in result) return failedTryout('error', (result as Failed).kind === 'error' ? (result as Extract<Failed, { kind: 'error' }>).message : (result as Extract<Failed, { kind: 'unavailable' }>).detail);
+  const tokens = counts(result);
+  const failed = failedResult(result, []);
+  if (failed !== null) return failedTryout(failed.kind === 'unavailable' ? failed.reason : 'error', failed.kind === 'unavailable' ? failed.detail : failed.message, noTokens(tokens));
+  const said = text(result.result);
+  if (said === null) return failedTryout('error', 'Claude Code gave no answer: its result was empty.', noTokens(tokens));
+  return { kind: 'answered', answer: masked(said), tokens };
 }
 
 // What one work call used.

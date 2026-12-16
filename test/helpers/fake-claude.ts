@@ -12,6 +12,7 @@
 //   { "failure": { "status": 429, "text": "..." } }      an error result
 //   { "raw": "text", "exit": 1 }                          not the agreed output at all
 //   { "wait": true, "edits": [...] }                      makes the edits, then runs until it is stopped
+//   { "text": "..." }                                     a try-out's answer (a call with no schema: "tryout" steps); {{seen}} is replaced as below
 // A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve",
 // "arbitrate" and, for the evaluator at judgment, "commands" (the first run of a judgment: what to run) and "judge"
 // (the second: the verdicts). A role is told from the schema it is given (`--json-schema`). A step of a role may hold
@@ -51,7 +52,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   version?: string;
   auth?: Record<string, unknown>;
   authWithKey?: Record<string, unknown>;
-  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[]; commands?: unknown[]; judge?: unknown[] }[];
+  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[]; commands?: unknown[]; judge?: unknown[]; tryout?: unknown[] }[];
   // Words a run reports it found in its standard input.
   markers?: string[];
   login?: 'keychain';
@@ -96,7 +97,9 @@ const kindsOf = (): string[] => {
   }
 };
 const kinds = kindsOf();
-const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge' = kinds.includes('agree')
+const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge' | 'tryout' = !args.includes('--json-schema')
+  ? 'tryout'
+  : kinds.includes('agree')
   ? 'negotiate'
   : kinds.includes('commands')
     ? 'commands'
@@ -151,7 +154,8 @@ const holds = (step: Record<string, unknown>): boolean => {
   const when = step.when as { promptHas?: string[]; promptLacks?: string[] } | undefined;
   return (when?.promptHas ?? []).every((t) => prompt.includes(t)) && !(when?.promptLacks ?? []).some((t) => prompt.includes(t));
 };
-const step = steps.some((s) => s.when !== undefined) ? steps.find(holds) : steps[n - 1];
+// A try-out is asked for as often as a drill likes: its last step is played again.
+const step = steps.some((s) => s.when !== undefined) ? steps.find(holds) : steps[purpose === 'tryout' ? Math.min(n, steps.length) - 1 : n - 1];
 const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 };
 
 function result(fields: Record<string, unknown>): never {
@@ -355,5 +359,8 @@ if (step.wait === true) {
     return value;
   };
   const answer = answerJson === undefined ? undefined : withRuns(JSON.parse(answerJson));
-  result({ result: 'done', ...(answer === undefined ? {} : { structured_output: answer }) });
+  // A try-out's answer is plain text, as the program's own is where it was given no schema.
+  let said = 'done';
+  if (typeof step.text === 'string') said = step.text.split('{{seen}}').join(JSON.stringify(seenBy()));
+  result({ result: said, ...(answer === undefined ? {} : { structured_output: answer }) });
 }

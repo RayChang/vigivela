@@ -774,6 +774,41 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // Setting up a machine, slice 4: the try-out, one short message to an executor outside any order. A row
+    // is made when it starts and ended when it is over: the candidate choice as it was asked for (a credential is
+    // a reference, never a key), who asked, whether it was asked to save the choice as the machine's default,
+    // the process while it runs (the process group and the start time the kernel gave it, as JSON, and when it
+    // was seen to end: as attempts, role calls and canary runs record theirs, so the next start of the service
+    // stops one a crash left running), and how it ended: answered or failed, the kind and the reason of a
+    // failure, the answer (cut), how long it took and what it used. What it used belongs to no project or
+    // order. A machine setting that was saved by a try-out names it (tryout_id; NULL for a setting no try-out
+    // answered, "set, not tried"). Additive: a new table and a new column that is NULL for every earlier row.
+    version: 19,
+    sql: `
+      CREATE TABLE tryouts (
+        tryout_id TEXT PRIMARY KEY,
+        candidate TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        save_as_default INTEGER NOT NULL CHECK (save_as_default IN (0, 1)),
+        started_at TEXT NOT NULL,
+        process TEXT,
+        process_ended_at TEXT,
+        ended_at TEXT,
+        outcome TEXT CHECK (outcome IN ('answered', 'failed')),
+        failure_kind TEXT,
+        detail TEXT,
+        answer TEXT,
+        duration_ms INTEGER,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        total_tokens INTEGER,
+        CHECK ((ended_at IS NULL) = (outcome IS NULL))
+      );
+
+      ALTER TABLE machine_settings ADD COLUMN tryout_id TEXT REFERENCES tryouts(tryout_id);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

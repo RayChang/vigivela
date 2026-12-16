@@ -18,7 +18,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
+import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
   checksSection,
@@ -85,6 +85,11 @@ export const MODEL_API_ROLE_TOOLS = {
 
 // The most requests one call of a role may make. The arbiter makes one.
 export const MAX_ROLE_REQUESTS = 12;
+
+// What a try-out says to the model, and the most it may write: one fixed word and nothing else, as the coding
+// agent's is (see TRYOUT_PROMPT in claude-code.ts: the same text, kept here so that the adapters do not import each other).
+export const MODEL_API_TRYOUT_PROMPT = 'Reply with the single word: ready';
+const TRYOUT_MAX_TOKENS = 64;
 
 const CAPABILITIES = ['workspace.write'] as const;
 const PROVIDER_URL = 'https://api.anthropic.com';
@@ -160,6 +165,8 @@ interface Context {
   signal: AbortSignal;
   // Why the call is over, once the service stopped it or its time ran out.
   ended: () => string | null;
+  // Whether the call's time ran out.
+  late: () => boolean;
 }
 
 // What differs between the calls the one conversation loop carries.
@@ -260,6 +267,40 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return this.play(request, tools, signal, MAX_ROLE_REQUESTS, request.remainingTokens) as Promise<ResolveResponse>;
   }
 
+  // One try-out: one request from the service, outside the wall as the calls of this executor are, by the same
+  // route as a work call (who pays is checked, the key is read at the moment of use from its reference, and
+  // dropped after), with the same short prompt as the coding agent's and a small output limit. No tool, no
+  // thinking, no schema: a plain answer. It runs no process.
+  async tryout(limitSeconds: number, _tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {
+    const made = await this.call<TryoutResponse>(
+      this.projectRoot,
+      signal,
+      async (c) => {
+        let message: Message;
+        try {
+          message = await c.client.beta.messages.stream({ model: this.model, max_tokens: TRYOUT_MAX_TOKENS, messages: [{ role: 'user', content: MODEL_API_TRYOUT_PROMPT }] }, { signal: c.signal }).finalMessage();
+        } catch (error) {
+          if (c.late()) return tryoutFailed('timeout', c.ended() ?? 'The model did not answer in time.');
+          const why = c.ended();
+          if (why !== null) return tryoutFailed('error', why);
+          if (error instanceof Anthropic.APIError) {
+            const found = failureOf(error, this.settings.credential, c.mask);
+            return found.kind === 'unavailable' ? tryoutFailed(found.reason, found.detail) : tryoutFailed('error', found.message);
+          }
+          return tryoutFailed('error', `The model service's answer could not be read (${short(c.mask(error instanceof Error ? error.message : String(error)))}).`);
+        }
+        const tokens = tokenCountsOf(message);
+        if (message.stop_reason === 'refusal') return tryoutFailed('error', 'The model declined the request.', tokens);
+        const said = c.mask(afterFallback(message.content).text.trim());
+        if (said === '') return tryoutFailed('error', 'The model gave no answer: its reply was empty.', tokens);
+        return { kind: 'answered', answer: said, tokens };
+      },
+      limitSeconds,
+    );
+    if (made.kind === 'answered' || made.kind === 'failed') return made;
+    return made.kind === 'unavailable' ? tryoutFailed(made.reason, made.detail) : tryoutFailed('error', made.message);
+  }
+
   // The answer of a role is returned as the model gave it (see parserAnswer), with the usage of
   // the call, and not validated: the engine's parser of the role does that.
   // The `as` of the four methods above says which role was asked; what the
@@ -292,7 +333,8 @@ export class ModelApiExecutor implements ExecutorAdapter {
   // One call: who pays is checked, the key is read, and the model is asked until
   // `go` is done, in the time the call may take. Nothing is asked before the
   // owner's agreement on who pays is seen to hold.
-  private async call<R>(projectRoot: string, signal: AbortSignal, go: (c: Context) => Promise<R | Failed>): Promise<R | Failed> {
+  // `limitSeconds` is the time the call may take: the owner's call limit unless a call is held to less (a try-out).
+  private async call<R>(projectRoot: string, signal: AbortSignal, go: (c: Context) => Promise<R | Failed>, limitSeconds: number = this.settings.callTimeoutSeconds): Promise<R | Failed> {
     const unavailable = (reason: Unavailable['reason'], detail: string): Failed => ({ kind: 'unavailable', reason, detail, usage: [] });
     const endpoint = modelEndpoint(this.env);
     if ('problem' in endpoint) return unavailable('other', endpoint.problem);
@@ -322,7 +364,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, this.settings.callTimeoutSeconds * 1000);
+    }, limitSeconds * 1000);
     try {
       return await go({
         client,
@@ -334,8 +376,9 @@ export class ModelApiExecutor implements ExecutorAdapter {
           signal.aborted
             ? 'The call was stopped by the service.'
             : timedOut
-              ? `The model did not give its answer within ${this.settings.callTimeoutSeconds} second(s); the request under way was ended.`
+              ? `The model did not give its answer within ${limitSeconds} second(s); the request under way was ended.`
               : null,
+        late: () => timedOut,
       });
     } finally {
       clearTimeout(timer);
@@ -751,7 +794,8 @@ export function unmeasured(request: Counted, source: string, n: number): UsageEn
   return { callId: callIdOf(request, n), phase: phaseOf(request), source, inputTokens: null, outputTokens: null, totalTokens: null };
 }
 
-export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Counted, source: string, n: number): UsageEntry {
+// What one request used, counted as `usageOf` counts it: every token the model read, and what it wrote.
+function tokenCountsOf(message: Pick<Message, 'usage'>): { inputTokens: number; outputTokens: number; totalTokens: number } {
   const attempts = message.usage.iterations ?? [];
   const counted = attempts.length > 0 ? attempts : [message.usage];
   let input = 0;
@@ -760,6 +804,16 @@ export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Coun
     input += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     output += u.output_tokens;
   }
+  return { inputTokens: input, outputTokens: output, totalTokens: input + output };
+}
+
+function tryoutFailed(failure: Extract<TryoutResponse, { kind: 'failed' }>['failure'], detail: string, tokens: TryoutTokens | null = null): TryoutResponse {
+  return { kind: 'failed', failure, detail, tokens };
+}
+
+export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Counted, source: string, n: number): UsageEntry {
+  const attempts = message.usage.iterations ?? [];
+  const { inputTokens: input, outputTokens: output } = tokenCountsOf(message);
   const fellBack = attempts.some((i) => i.type === 'fallback_message');
   return {
     callId: callIdOf(request, n),

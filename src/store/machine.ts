@@ -20,6 +20,8 @@ export interface MachineSettingsRow {
   changed: MachinePart[];
   changedBy: string;
   changedAt: string;
+  // The try-out whose answer saved this row's default executor; null for a row no try-out answered ("set, not tried").
+  tryoutId: string | null;
 }
 
 interface RawSetting {
@@ -30,9 +32,10 @@ interface RawSetting {
   changed: string;
   changed_by: string;
   changed_at: string;
+  tryout_id: string | null;
 }
 
-const COLUMNS = 'setting_id, executor, settings, wall_read, changed, changed_by, changed_at';
+const COLUMNS = 'setting_id, executor, settings, wall_read, changed, changed_by, changed_at, tryout_id';
 
 function toRow(raw: RawSetting): MachineSettingsRow {
   return {
@@ -43,6 +46,7 @@ function toRow(raw: RawSetting): MachineSettingsRow {
     changed: JSON.parse(raw.changed) as MachinePart[],
     changedBy: raw.changed_by,
     changedAt: raw.changed_at,
+    tryoutId: raw.tryout_id,
   };
 }
 
@@ -65,7 +69,7 @@ export function listMachineSettings(db: Database): MachineSettingsRow[] {
 }
 
 export function insertMachineSettings(db: Database, row: MachineSettingsRow): void {
-  db.query(`INSERT INTO machine_settings (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+  db.query(`INSERT INTO machine_settings (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
     row.settingId,
     row.executor,
     row.settings === null ? null : JSON.stringify(row.settings),
@@ -73,5 +77,6 @@ export function insertMachineSettings(db: Database, row: MachineSettingsRow): vo
     JSON.stringify(row.changed),
     row.changedBy,
     row.changedAt,
+    row.tryoutId,
   );
 }

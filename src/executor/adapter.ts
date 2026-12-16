@@ -13,6 +13,7 @@ import {
   type NeedsDecisionCategory,
   type Review,
   type ToolCheck,
+  type TryoutFailureKind,
   type UsageEntry,
   type WorkOrder,
 } from '../core/contracts.ts';
@@ -154,6 +155,24 @@ export type ExecutorResponse =
 export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASON_LIST)[number];
 
+// What one try-out of an executor came to: one short message, outside any order. An answer says what it used; a
+// failure says why in a word and in words (with no key or address in them), and what the request used where that is known.
+export interface TryoutTokens {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+}
+
+export type TryoutResponse =
+  | { kind: 'answered'; answer: string; tokens: TryoutTokens }
+  | { kind: 'failed'; failure: TryoutFailureKind; detail: string; tokens: TryoutTokens | null };
+
+// The one thing a try-out is given to start a process with: the service's `spawn`, which starts it behind the wall
+// in force, in an empty read-only directory made for the try-out and removed after it.
+export interface TryoutTools {
+  spawn: ExecutorTools['spawn'];
+}
+
 // What a process an executor starts gets besides its arguments.
 export interface SpawnOptions {
   // Written to its standard input, which is then closed.
@@ -220,6 +239,10 @@ export interface ExecutorAdapter {
   // executor that cannot be used says so in the call's response.
   prepare?(): Promise<void>;
   run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse>;
+  // One short message to the executor, outside any order, the way a work call would run on this machine now: who
+  // pays is checked first, and the executor is started (or asked) with no tools and one turn. `limitSeconds` is the
+  // most it may take. It never raises: a failure is the response.
+  tryout?(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse>;
   // The model the adapter's calls go to, where it knows: records name a role
   // by it (`evaluator:<adapter>:<model>`).
   readonly model?: string;

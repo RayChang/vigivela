@@ -34,6 +34,7 @@ export const RPC_METHODS = [
   'machine.show',
   'machine.change',
   'wall.look',
+  'tryout.run',
   'order.submit',
   'order.list',
   'order.status',
@@ -174,6 +175,15 @@ export interface ConfigExecutorParams extends ExecutorChoiceParams {
 export interface MachineChangeParams {
   defaultExecutor: ExecutorChoiceParams | null;
   wallRead: string[] | null;
+  requester: string | null;
+}
+
+// Try an executor out: one short message to it, outside any order. `defaultExecutor` is the candidate, in the shape
+// the machine's change takes (and checked the same way); `saveAsDefault` saves it as the machine's default when it
+// answers. It spends a little of the owner's plan or key, so it needs the control token.
+export interface TryoutRunParams {
+  defaultExecutor: ExecutorChoiceParams;
+  saveAsDefault: boolean;
   requester: string | null;
 }
 
@@ -433,6 +443,17 @@ export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
     throw invalid('Nothing to change: give "defaultExecutor" or "wallRead" (a part that is left out is kept as it was).');
   }
   return { defaultExecutor, wallRead, requester };
+}
+
+export function parseTryoutRunParams(raw: unknown): TryoutRunParams {
+  const obj = asObject(raw);
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  if (obj.defaultExecutor === undefined || obj.defaultExecutor === null) throw invalid('"defaultExecutor" is the choice to try out, as the machine\'s change takes it.');
+  const choice = parseExecutorChoice(asObject(obj.defaultExecutor));
+  if (choice.executor === 'none') throw invalid('Nothing to try out: "none" takes the default away.');
+  if (obj.saveAsDefault !== undefined && typeof obj.saveAsDefault !== 'boolean') throw invalid('"saveAsDefault" must be true or false.');
+  return { defaultExecutor: choice, saveAsDefault: obj.saveAsDefault === true, requester };
 }
 
 const OBSERVATION_KINDS = new Set(['missed_defect', 'false_rejection', 'impact_measurement']);
