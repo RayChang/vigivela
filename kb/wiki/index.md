@@ -54,6 +54,7 @@
 - [[lessons/claude-code-roles|Claude Code roles lessons]] — Pitfalls found while letting Claude Code play the resolver, the arbiter and the evaluator, each with its signal and a tripwire.
 - [[lessons/machine-setup|Machine setup lessons]] — Pitfalls found while building the machine settings, the try-out and vigivela setup, and while running the suite on a Mac, each with its signal and a tripwire.
 - [[lessons/agent-coordination|Agent coordination lessons]] — Pitfalls found while the main session waited on workers, verifiers and the agent on the Mac, each with its signal and a tripwire.
+- [[lessons/subscription-login|Subscription login lessons]] — Pitfalls found while finding out how Claude Code's subscription login can stay alive behind the wall, each with its signal and a tripwire.
 
 ## Sources (4)
 
