@@ -1,6 +1,6 @@
 # Vigivela implementation plan
 
-**Start with phase 1.** Build the core in the Vigivela repository and follow its worktree instructions. Read the [implementation specification](vigivela-implementation-spec.md) for command behavior and data ownership. The [PRD](vigivela-PRD.md) defines M1 release scenarios A–E. This plan breaks M1 into five increments. The stages of autonomous delivery are set out after phase 5; three of them come before phase 3. The present deliverables are documents. Each gate below is a test for the future implementation.
+**Start with phase 1.** Build the core in the Vigivela repository and follow its worktree instructions. Read the [implementation specification](vigivela-implementation-spec.md) for command behavior and data ownership. The [PRD](vigivela-PRD.md) defines M1 release scenarios A–E. This plan breaks M1 into five increments. The stages of autonomous delivery are set out after phase 5; three of them come before phase 3. What the first version must do was set by the user on 2026-12-16 (see [The first version](#the-first-version)); where it differs from M1, it replaces it. The present deliverables are documents. Each gate below is a test for the future implementation.
 
 ## 1. Project registration, orders and the CLI
 
@@ -125,6 +125,23 @@ Agreed with the user on 2026-12-14 (`tasks/2026-12-14-machine-setup/design.md`).
 **Gate.** On a machine with a working wall and a signed-in executor, `setup` and then `init` in a new project ask two questions and one confirmation besides the review of the sources, and the next order is worked with no further configuration. The ten acceptance criteria of the design pass as drills with stand-ins, on Linux and on a Mac. One run with a real executor is the user's to allow.
 
 Left out: an installer and released programs, starting the service with the machine, further executors, and the login on a Mac, which setup reports early and does not solve.
+
+## The first version
+
+Set by the user on 2026-12-16: "我現在將 Vigivela 的第一版驗收標準定義在 要能使用 Claude Code 訂閱制方式完整運行" (the first version is accepted when Vigivela runs fully with Claude Code on a subscription). No model key is needed for it. Where this differs from M1 it replaces it: the Claude Code plugin (phase 4) comes after the first version, and the Hodmi pilot (phase 5) is the first version's last test, submitted from the CLI and run on the subscription alone. The record of the work is `tasks/2026-12-16-first-version/todo.md`.
+
+**Work, in order.** The user took each recommendation on 2026-12-16.
+
+1. *The walled agent's login stays alive.* A login file behind the wall works only until its access token runs out, within about a day, and the walled agent cannot renew it (Open item 2 of `tasks/2026-12-14-default-wall-and-agent-login/todo.md`). Chosen: way (a) there. The unmodified Claude Code renews its login before an order, in a narrow wall of its own: the renewal host only, the login's directory writable, the keychain closed. Vigivela never reads, copies or passes on the login. First found out: a command that renews without working for the model; how to keep the keychain dialog from coming up on a Mac; whether the refresh token is replaced at each renewal. Then a trial on the user's Mac with their login, on their word at that time. On a Mac the login is kept in a directory of Vigivela's, signed in with Claude Code's own command; setup guides the owner to it, which the section above left out.
+2. *Claude Code plays the three judging roles.* The resolver and the arbiter: a process started behind the wall for a role call, the project read-only, recorded and stopped after a restart as an attempt's (slice 9b of `tasks/2026-12-14-judging-roles/todo.md`). The evaluator, in two steps: the walled evaluator writes what it will run, the service runs those commands behind the wall and records them, and a second call judges from those records. No channel from inside the wall to the service. Before it is built, a reader who did not write its specification checks it against the design.
+3. *The rest of [setting up a machine](#setting-up-a-machine).*
+4. *The roles in the basic policy, in `shadow`.*
+5. *Live runs on the subscription, on Linux and on a Mac*, each on the user's word: an order from `submit` to a closed order with every role called by the real program, an evaluator's `fail`, and a candidate that tries to steer the evaluator.
+6. *The Hodmi pilot* of phase 5.
+
+**Gate.** On Linux and on a Mac, with Claude Code signed in on a subscription and no model key on the machine: `setup` and `init` as in the section above; an order closes with every role played by Claude Code, and the evaluator's pass cites runs the service recorded; and orders are worked across more than a day with no person signing in again. The Hodmi pilot's criteria are judged as phase 5 says. The login itself ends about four weeks after a sign-in whatever is chosen; signing in again then is the owner's.
+
+**Not in the first version.** The Claude Code plugin. Two faults of the model API route that can cost money, recommended right after: calls that an order's budget does not stop (Open item 8 of `tasks/2026-12-14-judging-roles/todo.md`), and a request Bun's fetch may send twice (Open item 1 of `tasks/2026-12-15-openai-dropped-connection/todo.md`). Stages 6 and 7, and further providers.
 
 ## Handoff after each phase
 
