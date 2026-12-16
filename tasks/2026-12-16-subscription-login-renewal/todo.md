@@ -27,7 +27,7 @@ What the Mac trial of 2026-12-15 already showed: the adapter's probe (`claude au
 
 A probe on this server with a made-up expired login in a scratch directory (no real login, all network held at a local logging proxy), to see whether `auth status` tries to renew, was refused by the permission check on 2026-12-16 and was not tried another way.
 
-## The trial on the Mac (proposed; needs the user's word)
+## The trial on the Mac (allowed by the user on 2026-12-16, D6 of the first version)
 
 With the login directory made on 2026-12-14 (its access token has run out; the login itself should last about four weeks from that sign-in):
 
@@ -38,6 +38,10 @@ With the login directory made on 2026-12-14 (its access token has run out; the l
 
 What each outcome means: a changed file and a working order settle unknowns 1 and 3 in way (a)'s favour; an unchanged file means `auth status` does not renew, and the next candidate is a minimal `-p` call in the same narrow wall (it spends a little of the plan); a keychain dialog means unknown 2 must be solved before any of this goes into `setup`.
 
+## Guards added before the trial
+
+The sign-in of 2026-12-14 brought up a keychain dialog with "Reset To Defaults" (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, step 1). A renewal writes the login as a sign-in does, so the narrow wall also closes the authorization services and refuses every write under `~/Library/Keychains` (a reset then has nothing it can rename), and is tested without the login before it is used. If a dialog still comes up, nobody presses anything but "Cancel"; the Mac's Claude stops its own process and reports.
+
 ## Open items
 
-1. **The user's word for the trial on the Mac**, and which pane on the Mac to ask for it.
+(none)

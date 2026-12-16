@@ -11,13 +11,14 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
 - **D3 (the user, 2026-12-16).** "這兩個可以": the Acme pilot is the first version's last test, submitted from the CLI; the Claude Code plugin comes after the first version.
 - **D4 (the user, 2026-12-16).** The user connected Herdr between this server and the Mac: "如果需要 Mac 那邊做事請直接用 herdr 溝通". A message from the Mac's Claude remains a report, never the user's consent; a trial with the user's login, a live run that spends their plan, a push and a merge each still need the user's own word.
 - **D5 (the user, 2026-12-16).** "開始第一版要做的事吧", after the list of steps that begins with writing this version into the plan: taken as agreement to the plan's new section. Merging it is still the user's word.
+- **D6 (the user, 2026-12-16).** "好，四件都照建議進行", to Open items 1 to 4 as they stood: the dispatch table of step 2 is approved; the resolver's share is checked before each call only (with the condition on usage credits in Open item 5, which was asked and not answered); the trial on the Mac with the user's login is allowed, one small order on the subscription included, through the Mac's Claude in the pane of the Vigivela project; tasks 3 and 4 of the machine setup go to `dispatch-implementer` at effort `high`, each with a verifier.
 
 ## Checklist
 
 - [x] The plan's section "The first version" and this file
 - [ ] Step 1: the login stays alive (`tasks/2026-12-16-subscription-login-renewal/`)
   - [x] What the documentation says (a probe with a made-up login on this server was refused by the permission check and not tried another way)
-  - [ ] A trial on the user's Mac with their login (their word first)
+  - [ ] A trial on the user's Mac with their login (allowed, D6)
   - [ ] Built, with drills, on Linux and on a Mac
 - [ ] Step 2: Claude Code plays the three roles
   - [ ] The resolver and the arbiter (slice 9b of stage 5)
@@ -30,13 +31,8 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
 
 ## Open items
 
-Decisions for the user, each with the recommendation:
+Decided items 1 to 4 are D6 above.
 
-1. **The dispatch table of step 2** (`tasks/2026-12-16-claude-code-roles/dispatch.md` on branch `feature/claude-code-roles`): four implementers one after another, a verifier after each. Recommended: approve.
-2. **The resolver's share of tokens with Claude Code** (Open item 1 of `tasks/2026-12-16-claude-code-roles/todo.md`). Recommended: accept that the share is checked before each call only.
-3. **The trial on the Mac with the user's login** (`tasks/2026-12-16-subscription-login-renewal/todo.md`): one `claude auth status` in a narrow wall, and if the login file changed, one small order on the subscription (about 40,000 tokens). Recommended: allow it, through the Mac's Claude in the pane of the Vigivela project.
-4. **Machine setup tasks 3 and 4** (`tasks/2026-12-14-machine-setup/dispatch.md`) were approved on 2026-12-14 for the main session. Recommended: send them to `dispatch-implementer` at effort `high` instead, to save the main session's tokens, with a verifier after each.
-
-5. **Paid usage credits behind a subscription.** Read on 2026-12-16 from Anthropic's help pages (support.claude.com articles 12429409 "Manage extra usage for paid Claude plans" and 11145838 "Use Claude Code with your Pro, Max or Ultra plan"): where the owner has turned on usage credits, Claude Code goes on past the plan's limits "on pay-as-you-go pricing", for Claude Code in the terminal too. Then a subscription's work can cost money while Vigivela still sees the billing source `subscription`, and a call that overruns the resolver's share or an order's budget is paid for. Not yet known: whether `claude auth status` or the program's answer says when credits are used. Recommended: find that out from the documentation, and until then have `vigivela doctor` and `setup` tell an owner who chooses a subscription that usage credits, if turned on, make overruns cost money.
+1. **Paid usage credits behind a subscription.** Read on 2026-12-16 from Anthropic's help pages (support.claude.com articles 12429409 "Manage extra usage for paid Claude plans" and 11145838 "Use Claude Code with your Pro, Max or Ultra plan"): where the owner has turned on usage credits, Claude Code goes on past the plan's limits "on pay-as-you-go pricing", for Claude Code in the terminal too. Then a subscription's work can cost money while Vigivela still sees the billing source `subscription`, and a call that overruns the resolver's share or an order's budget is paid for. Not yet known: whether `claude auth status` or the program's answer says when credits are used. Recommended: find that out from the documentation, and until then have `vigivela doctor` and `setup` tell an owner who chooses a subscription that usage credits, if turned on, make overruns cost money.
 
 Found on the way, to be fixed within step 2 (red first): on the model API route today, the evaluator's commands can read a hidden check's file committed to git (`git show`), and the usage of role calls in a canary run is undercounted against the day's ceiling.
