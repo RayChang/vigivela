@@ -84,6 +84,9 @@
 //                "spawnDetached"?: true  -- do not wait for the process: the step answers while it runs, 1.5 s
 //                                after it started (the service ends it with the call)
 //                "spawnThen"?: [argv...] -- once the first has ended, run this one too
+//                "lateSpawn"?: [argv...], "lateRun"?: [argv...], "lateAfterMs"?: number
+//                              -- keep the tools and use them `lateAfterMs` (1000) after the step, when its call
+//                                 has ended; what came of it is a "late-<purpose>" line of the "trace" file
 //   any list:  a step with "forever": true, last in its list, serves every call after it.
 //   usage:     "$seq" in the callId of a usage entry (of a role step) is replaced by the number of
 //              role calls this executor has been given so far, so that each call reports its own.
@@ -332,6 +335,37 @@ export class ScriptedExecutor implements ExecutorAdapter {
     }
   }
 
+  // A step that keeps its tools and uses them after the call has ended (an adapter whose background work outlives
+  // its answer): after `lateAfterMs` it tries `lateSpawn` and `lateRun` and writes what came of it to the trace
+  // file as a call of the purpose `late-<purpose>`. It starts nothing itself that the service must not allow.
+  private useToolsLater(request: RoleRequest, tools: Partial<JudgeTools>, step: Step): void {
+    const timer = setTimeout(() => {
+      void (async () => {
+        const seen: string[] = [];
+        if (Array.isArray(step.lateSpawn)) {
+          const argv = step.lateSpawn.map(String);
+          try {
+            const child = await (tools.spawn?.(argv) ?? Promise.reject(new Error('this role has no spawn tool')));
+            seen.push(`late spawn ${argv.join(' ')}: started as process ${child.pid}`);
+          } catch (error) {
+            seen.push(`late spawn ${argv.join(' ')} refused: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (Array.isArray(step.lateRun)) {
+          const argv = step.lateRun.map(String);
+          try {
+            const run = await (tools.run?.(argv) ?? Promise.reject(new Error('this role has no run tool')));
+            seen.push(`late run ${argv.join(' ')}: exit ${run.exitCode ?? run.signal}: ${run.outputTail.trim()}`);
+          } catch (error) {
+            seen.push(`late run ${argv.join(' ')} refused: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (this.traceTo !== null) appendFileSync(this.traceTo, `${JSON.stringify({ purpose: `late-${request.purpose}`, call: request.call, originalRequest: request.originalRequest, seen })}\n`);
+      })();
+    }, typeof step.lateAfterMs === 'number' ? step.lateAfterMs : 1000);
+    timer.unref();
+  }
+
   // One call of a judging role. `tools` is what the service gave that role: the
   // arbiter has no `read`, and only the judge has `run`.
   private async role(request: RoleRequest, tools: Partial<JudgeTools>, signal: AbortSignal): Promise<unknown> {
@@ -379,6 +413,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     }
     if (Array.isArray(step.spawn)) await this.spawnFor(step, tools, seen);
     if (this.traceTo !== null) appendFileSync(this.traceTo, `${JSON.stringify({ purpose: request.purpose, call: request.call, originalRequest: request.originalRequest, seen })}\n`);
+    if (Array.isArray(step.lateSpawn) || Array.isArray(step.lateRun)) this.useToolsLater(request, tools, step);
     const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
     switch (step.respond) {
       case 'raw':
