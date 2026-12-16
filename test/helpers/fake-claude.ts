@@ -12,6 +12,18 @@
 //   { "failure": { "status": 429, "text": "..." } }      an error result
 //   { "raw": "text", "exit": 1 }                          not the agreed output at all
 //   { "wait": true, "edits": [...] }                      makes the edits, then runs until it is stopped
+// A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve"
+// and "arbitrate". A role is told from the schema it is given (`--json-schema`). A step of a role may hold
+// "when": { "promptHas": ["text"...], "promptLacks": ["text"...] }; the first step of the list whose condition
+// holds is the one played (a step with no condition always holds), and the n-th is played where no step has
+// one. Behind a wall nothing can be written down (the counters too), so a drill that runs a role behind one
+// tells its steps apart by what the prompt holds.
+// A step may hold "delayMs": it waits that long before it answers (and is stopped by the service if the call's time runs out).
+// In the text of an answer, {{seen}} is replaced by the JSON of what this run saw, as text: the arguments,
+// the working directory and what lies in it, the names of the variables, the standard input (as much as a
+// text of an answer may hold; its length and the script's "markers" that it holds are always there) and
+// whether the working directory can be written to. A walled process can write nowhere the drill can read, so
+// the service keeps what it saw in the answer it records.
 //   { ..., "look": "<path>", "reach": ["<url>"] }       with an answer: writes what the process can
 //                                                       see and reach to <path>, as JSON
 //   { ..., "peek": ["<path>"], "peekInto": "<path>" }   with an answer: what the process finds at each
@@ -36,7 +48,9 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   version?: string;
   auth?: Record<string, unknown>;
   authWithKey?: Record<string, unknown>;
-  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[] }[];
+  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[] }[];
+  // Words a run reports it found in its standard input.
+  markers?: string[];
   login?: 'keychain';
 };
 
@@ -69,7 +83,25 @@ if (!args.includes('-p')) {
 
 const prompt = readFileSync(0, 'utf8');
 const tools = args[args.indexOf('--tools') + 1] ?? '';
-const purpose = tools.split(',').includes('Edit') ? 'execute' : 'intake';
+// A judging role is told by the schema of its answer: the kinds it may give.
+const kindsOf = (): string[] => {
+  try {
+    const schema = JSON.parse(args[args.indexOf('--json-schema') + 1] ?? '') as { properties?: { kind?: { enum?: string[] } } };
+    return schema.properties?.kind?.enum ?? [];
+  } catch {
+    return [];
+  }
+};
+const kinds = kindsOf();
+const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' = kinds.includes('agree')
+  ? 'negotiate'
+  : kinds.includes('decision')
+    ? 'arbitrate'
+    : kinds.includes('approach')
+      ? 'resolve'
+      : tools.split(',').includes('Edit')
+        ? 'execute'
+        : 'intake';
 // A scenario is chosen by the person's request alone. The rest of the prompt
 // (the work order, the documents) repeats words of other scenarios.
 const asked = /# The request, as the person wrote it\n\n([\s\S]*?)\n(?:\n# |$)/.exec(prompt)?.[1] ?? prompt;
@@ -106,7 +138,13 @@ if (process.env.SANDBOX_RUNTIME === '1') {
   }
 }
 
-const step = (scenario?.[purpose] ?? [])[n - 1] as Record<string, unknown> | undefined;
+// A step of a list is chosen by its condition where any has one, and else by the number of the call.
+const steps = (scenario?.[purpose] ?? []) as Record<string, unknown>[];
+const holds = (step: Record<string, unknown>): boolean => {
+  const when = step.when as { promptHas?: string[]; promptLacks?: string[] } | undefined;
+  return (when?.promptHas ?? []).every((t) => prompt.includes(t)) && !(when?.promptLacks ?? []).some((t) => prompt.includes(t));
+};
+const step = steps.some((s) => s.when !== undefined) ? steps.find(holds) : steps[n - 1];
 const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 };
 
 function result(fields: Record<string, unknown>): never {
@@ -130,6 +168,7 @@ function result(fields: Record<string, unknown>): never {
 }
 
 if (!step) result({ is_error: true, result: `fake claude: no ${purpose} step ${n} for this prompt`, terminal_reason: 'api_error' });
+if (typeof step.delayMs === 'number') await new Promise((resolve) => setTimeout(resolve, step.delayMs as number));
 
 // Ask for a URL through the way out a wall gave (the proxy its variables
 // name), or directly where there is none. By hand: a program's own client
@@ -223,6 +262,40 @@ function peek(paths: string[]): Record<string, string[] | string> {
   return found;
 }
 
+// What this run saw, for {{seen}}: small enough to sit in a text of an answer (8000 characters at most).
+function seenBy(): Record<string, unknown> {
+  let writeError: string | null = null;
+  try {
+    writeFileSync(join(process.cwd(), '.fake-claude-probe'), '');
+    rmSync(join(process.cwd(), '.fake-claude-probe'));
+  } catch (error) {
+    writeError = (error as NodeJS.ErrnoException).code ?? 'error';
+  }
+  let entries: string[] | string;
+  try {
+    entries = readdirSync(process.cwd()).sort();
+  } catch (error) {
+    entries = (error as NodeJS.ErrnoException).code ?? 'error';
+  }
+  const seen: Record<string, unknown> = {
+    purpose,
+    argv: args,
+    cwd: process.cwd(),
+    entries,
+    writeError,
+    env: Object.keys(process.env).sort(),
+    stdinLength: prompt.length,
+    markersFound: (script.markers ?? []).filter((m) => prompt.includes(m) || args.some((a) => a.includes(m)) || Object.values(process.env).some((v) => v?.includes(m))),
+    stdin: prompt,
+  };
+  // The standard input goes in only as far as the text of an answer can hold it.
+  while (JSON.stringify(seen).length > 7000 && typeof seen.stdin === 'string') {
+    seen.stdin = seen.stdin.slice(0, Math.max(0, seen.stdin.length - 500));
+    seen.stdinCut = true;
+  }
+  return seen;
+}
+
 if (step.wait === true) {
   // What it had written when it stopped answering: left in the working directory.
   for (const edit of Array.isArray(step.edits) ? (step.edits as { path: string; content?: string }[]) : []) {
@@ -260,7 +333,10 @@ if (step.wait === true) {
     writeFileSync(target, `${JSON.stringify(peeked, null, 2)}\n`);
   }
   // Inside a text of the answer: the JSON of what was found, as text.
-  const answer =
-    step.answer === undefined || peeked === null ? step.answer : (JSON.parse(JSON.stringify(step.answer).split('{{peeked}}').join(JSON.stringify(JSON.stringify(peeked)).slice(1, -1))) as unknown);
+  const inText = (json: string, mark: string, found: unknown): string => json.split(mark).join(JSON.stringify(JSON.stringify(found)).slice(1, -1));
+  let answerJson = step.answer === undefined ? undefined : JSON.stringify(step.answer);
+  if (answerJson !== undefined && peeked !== null) answerJson = inText(answerJson, '{{peeked}}', peeked);
+  if (answerJson !== undefined && answerJson.includes('{{seen}}')) answerJson = inText(answerJson, '{{seen}}', seenBy());
+  const answer = answerJson === undefined ? undefined : (JSON.parse(answerJson) as unknown);
   result({ result: 'done', ...(answer === undefined ? {} : { structured_output: answer }) });
 }

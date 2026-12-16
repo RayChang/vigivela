@@ -1,10 +1,12 @@
 // The schemas of the judging roles' answers (F1 of tasks/2026-12-15-judging-roles-live-findings): the validator the tests hold them to, the examples and the edges of each parser against them, and the keywords they use.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { INTAKE_SCHEMA, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
-import { parserAnswer } from '../../src/executor/model-api.ts';
+import { INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type RoleRequest } from '../../src/executor/roles.ts';
 import { keywordsOf, limitsOf, violations } from '../helpers/schema.ts';
+
+// The step the adapters share, with the capabilities of the adapters that play a role.
+const parserAnswer = (request: RoleRequest, answer: Record<string, unknown>): Record<string, unknown> => parseAnswer(request, answer, ['workspace.write']);
 
 test('the validator: for each keyword a value that holds and one that does not, and an unknown keyword throws', () => {
   assert.deepEqual(violations({ type: 'string' }, 'a'), []);

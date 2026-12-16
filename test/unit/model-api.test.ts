@@ -7,12 +7,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { INTAKE_SCHEMA, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
-import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, parserAnswer, roleBrief, workBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
-import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type ArbitrateRequest, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRun, type RoleTools, type JudgeTools } from '../../src/executor/roles.ts';
+import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, roleBrief, workBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
+import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type ArbitrateRequest, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun, type RoleTools, type JudgeTools } from '../../src/executor/roles.ts';
 import type { Criterion, UsageEntry, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { arbiterRequest, type ArbiterInput } from '../../src/engine/arbiter.ts';
@@ -24,6 +24,9 @@ import { writeMachineKey } from '../../src/project/machine-keys.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 import { violations } from '../helpers/schema.ts';
 import { CREDENTIAL, runIdsToldTo, startFakeModel, STORED_KEY, told, toldAll, type FakeModel, type Seen, type Turn } from '../helpers/model.ts';
+
+// The step the adapters share, with this adapter's capabilities.
+const parserAnswer = (request: RoleRequest, answer: Record<string, unknown>): Record<string, unknown> => parseAnswer(request, answer, ['workspace.write']);
 
 afterEach(cleanup);
 
