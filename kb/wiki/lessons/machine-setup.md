@@ -1,10 +1,10 @@
 ---
 title: Machine setup lessons
-summary: Pitfalls found while building the machine settings, the wall looked for again, the try-out and vigivela setup, and while running the suite on the user's Mac, each with its signal and a tripwire.
+summary: Pitfalls found while building the machine settings, the wall looked for again, the try-out and vigivela setup, each with its signal and a tripwire; the lessons of the Mac's whole suites are on the page of the roles.
 category: lessons
-tags: [lessons, setup, testing, delegation, macos]
+tags: [lessons, setup, testing, delegation]
 status: seedling
-sources: [tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-14-machine-setup/dispatch.md, tasks/2026-12-16-claude-code-roles/todo.md]
+sources: [tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-14-machine-setup/dispatch.md]
 created: 2026-12-17
 updated: 2026-12-17
 ---
@@ -31,17 +31,17 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The verifier of task 5, following the reference question to the service's parser.
 - **Tripwire.** The refusal never quotes what was given (a unit test pastes a made-up key and searches the message), and `setup` checks the form before anything is sent (a drill counts the made-up key once in the terminal, its own echo).
 
-## A test of whether a process runs read a directory a Mac does not have
+## Setup named a package, not the command that installs it
 
-- **Failure mode.** The role process drills asked `/proc` whether a process ran. A Mac has no `/proc`, so every process looked ended there: the drills that a process runs failed, and the ones that a process is gone passed without looking.
-- **Signal.** The whole suite on the user's Mac: three drills of the sandbox runtime failed the same way, and the Mac's Claude traced them to the helper.
-- **Tripwire.** The helper asks `ps -o stat= -p <pid>`, which both systems have, and other helpers that read `/proc` are skipped on a Mac by name. A new helper that reads `/proc` gets a Mac branch or a skip with its reason.
+- **Failure mode.** Criterion 2 asks setup to name the command that installs a missing tool; the remedy said only "Install socat". The brief had taken the service's remedy to be that command, and the drill checked only for the words "Install socat".
+- **Signal.** Going through the ten criteria one by one, against what the terminal showed, after the verifier had passed the task.
+- **Tripwire.** The remedy names this system's package manager command (`installRemedy`, unit-tested per manager), and the drill puts stand-ins for the package manager and `sudo` on the service's PATH: the command must be named, and neither may run.
 
-## A suite run on a laptop that slept counted sleep as failures
+## A drill of a criterion searched fewer places than the criterion names
 
-- **Failure mode.** The first whole suite on the Mac took 74 minutes, during which the machine slept 40 times; 13 tests failed and 4 errored, nearly all on time limits.
-- **Signal.** Each failing file passed when run alone with the machine kept awake, but one, which was the real fault above.
-- **Tripwire.** A suite on the Mac runs under `caffeinate -i`, and a failure is re-run alone before it counts.
+- **Failure mode.** Criterion 5 names arguments and socket requests among the places a typed key must not be; the drill searched the terminal, the log, the database and every file, but neither of those two.
+- **Signal.** The verifier of task 5 said so, and the criterion's words were read against the drill's assertions.
+- **Tripwire.** The CLI talks to the service through a relay that keeps every byte, and the list of processes is read while the key is typed; breaking setup on purpose so that it sends the key made the drill fail at that assertion.
 
 ## A verifier reported before its own acceptance had ended
 
