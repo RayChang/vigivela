@@ -724,6 +724,18 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE role_calls ADD COLUMN process_ended_at TEXT;
     `,
   },
+  {
+    // The judge calls of a canary run have no role call: a process the evaluator
+    // starts for one is recorded on the run, in the same two columns (the process
+    // group and start time the kernel gave it, as JSON, and when it was seen to
+    // end). The next start of the service stops one that a crash left running.
+    // Additive: NULL for every run that started none.
+    version: 17,
+    sql: `
+      ALTER TABLE canary_runs ADD COLUMN process TEXT;
+      ALTER TABLE canary_runs ADD COLUMN process_ended_at TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

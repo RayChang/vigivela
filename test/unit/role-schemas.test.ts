@@ -1,8 +1,8 @@
 // The schemas of the judging roles' answers (F1 of tasks/2026-12-15-judging-roles-live-findings): the validator the tests hold them to, the examples and the edges of each parser against them, and the keywords they use.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
-import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type RoleRequest } from '../../src/executor/roles.ts';
+import { INTAKE_SCHEMA, JUDGE_COMMANDS_EXAMPLE, JUDGE_COMMANDS_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { parseArbitrateResponse, parseJudgeCommands, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type RoleRequest } from '../../src/executor/roles.ts';
 import { keywordsOf, limitsOf, violations } from '../helpers/schema.ts';
 
 // The step the adapters share, with the capabilities of the adapters that play a role.
@@ -49,6 +49,33 @@ test('every example of a role holds against the schema of that role', () => {
   } as const;
   assert.deepEqual(Object.keys(role).sort(), Object.keys(ROLE_EXAMPLES).sort());
   for (const [name, purpose] of Object.entries(role)) assert.deepEqual(violations(ROLE_SCHEMAS[purpose], ROLE_EXAMPLES[name as keyof typeof ROLE_EXAMPLES]), [], name);
+});
+
+test('the first step of a judgment by Claude Code: its example holds against its schema and its parser, and the parser refuses what is out of shape', () => {
+  // The test validator knows no number type (the other schemas hold none): the one number, the time limit, is held apart.
+  const { timeoutSeconds, ...others } = JUDGE_COMMANDS_SCHEMA.properties.commands.items.properties;
+  assert.deepEqual(timeoutSeconds, { type: 'number' });
+  const withoutTimeout = { ...JUDGE_COMMANDS_SCHEMA, properties: { ...JUDGE_COMMANDS_SCHEMA.properties, commands: { ...JUDGE_COMMANDS_SCHEMA.properties.commands, items: { ...JUDGE_COMMANDS_SCHEMA.properties.commands.items, properties: others } } } };
+  assert.deepEqual(violations(withoutTimeout, { ...JUDGE_COMMANDS_EXAMPLE, commands: JUDGE_COMMANDS_EXAMPLE.commands.map(({ criterionId, argv }) => ({ criterionId, argv })) }), []);
+  assert.equal(violations(withoutTimeout, { kind: 'commands', commands: [{ criterionId: 'H1', argv: 'cat' }] }).length, 1);
+  const asked = new Set(['H1']);
+  assert.deepEqual(parseJudgeCommands(JUDGE_COMMANDS_EXAMPLE, asked), [{ criterionId: 'H1', argv: ['cat', 'RELEASE-NOTES.md'], timeoutSeconds: 30 }]);
+  assert.deepEqual(parseJudgeCommands({ kind: 'commands', commands: [] }, asked), [], 'no command is an answer');
+  const one = { criterionId: 'H1', argv: ['echo', 'x'] };
+  assert.equal(parseJudgeCommands({ kind: 'commands', commands: Array.from({ length: 20 }, () => one) }, asked).length, 20);
+  for (const bad of [
+    null,
+    { kind: 'verdicts', commands: [] },
+    { kind: 'error', message: 'x', retryable: false },
+    { kind: 'commands' },
+    { kind: 'commands', commands: Array.from({ length: 21 }, () => one) },
+    { kind: 'commands', commands: [{ criterionId: 'Z', argv: ['echo'] }] },
+    { kind: 'commands', commands: [{ criterionId: 'H1', argv: [] }] },
+    { kind: 'commands', commands: [{ criterionId: 'H1', argv: [''] }] },
+    { kind: 'commands', commands: [{ criterionId: 'H1', argv: ['echo', 1] }] },
+    { kind: 'commands', commands: [{ criterionId: 'H1', argv: ['echo'], timeoutSeconds: 0 }] },
+    { kind: 'commands', commands: [{ criterionId: 'H1', argv: ['echo'], timeoutSeconds: '5' }] },
+  ]) assert.throws(() => parseJudgeCommands(bad, asked), /Executor response/, JSON.stringify(bad)?.slice(0, 80));
 });
 
 test('an answer with an unknown kind, an unnamed property or a value of the wrong type has a violation, for each role', () => {

@@ -16,16 +16,22 @@ import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import type { Budget, UsageEntry } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, SpawnOptions } from './adapter.ts';
 import {
   AnswerError,
   checksSection,
   CLAUDE_TOOL_WORDS,
+  commandOutcomesSection,
+  commandsSystem,
   contextSection,
   failureKindIn,
   INTAKE_SCHEMA,
   isRecord,
+  JUDGE_COMMANDS_SCHEMA,
+  judgeBrief,
   limitsSection,
   objectionsSection,
   orderSection,
@@ -44,13 +50,20 @@ import {
 } from './brief.ts';
 import {
   PHASE_OF,
+  parseJudgeCommands,
   type ArbiterTools,
   type ArbitrateRequest,
   type ArbitrateResponse,
+  type CommandOutcome,
+  type JudgeCommand,
+  type JudgeRequest,
+  type JudgeResponse,
+  type JudgeTools,
   type NegotiateRequest,
   type NegotiateResponse,
   type ResolveRequest,
   type ResolveResponse,
+  type RoleFailure,
   type RoleRequest,
   type RoleResponse,
   type RoleTools,
@@ -101,6 +114,7 @@ export const CLAUDE_CODE_TOOLS = {
 // none, and starts in an empty directory.
 export const CLAUDE_CODE_ROLE_TOOLS = {
   negotiate: ['Read', 'Glob', 'Grep'],
+  judge: ['Read', 'Glob', 'Grep'],
   resolve: ['Read', 'Glob', 'Grep'],
   arbitrate: [],
 } as const;
@@ -109,7 +123,10 @@ export const CLAUDE_CODE_ROLE_TOOLS = {
 // (a worker may have left some in the view), no servers but the service's own (none), and the
 // most turns one role call may take (R10: 12 model requests; the program counts turns).
 export const CLAUDE_CODE_ROLE_TURNS = 12;
-const ROLE_OPTIONS = ['--setting-sources', 'user', '--strict-mcp-config', '--max-turns', String(CLAUDE_CODE_ROLE_TURNS)] as const;
+// A judgment is two runs of the program in one call, so each gets half: 6 turns (12 where no command may run and one run judges).
+export const CLAUDE_CODE_JUDGE_TURNS = 6;
+const roleOptions = (turns: number): string[] => ['--setting-sources', 'user', '--strict-mcp-config', '--max-turns', String(turns)];
+const ROLE_OPTIONS = roleOptions(CLAUDE_CODE_ROLE_TURNS);
 
 const CAPABILITIES = ['workspace.write'] as const;
 const PROBE_TIMEOUT_MS = 15_000;
@@ -348,6 +365,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     prompt: string,
     program: string,
     signal: AbortSignal,
+    limitMs: number = this.settings.callTimeoutSeconds * 1000,
   ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }> } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
     let child: ExecutorChild;
     try {
@@ -361,7 +379,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       timedOut = true;
       // A stop that fails leaves the process to the service, which ends it with the call.
       child.stop().catch(() => {});
-    }, this.settings.callTimeoutSeconds * 1000);
+    }, Math.max(0, limitMs));
     let exit;
     try {
       exit = await child.exited;
@@ -401,6 +419,63 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   arbitrate(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse> {
     return this.play(request, tools, signal, CLAUDE_CODE_ROLE_TOOLS.arbitrate) as Promise<ArbitrateResponse>;
+  }
+
+  // The evaluator at judgment: two runs of the program in one call, with the service's commands between them.
+  // First the program is asked what to run (only where the owner's rules let the evaluator run commands), then the
+  // service runs each command through the evaluator's own `run` (behind the wall, read-only, no network, recorded:
+  // this adapter never runs one itself), then the program is given what came of them and judges. The time limit
+  // covers all of it. The service validates the verdicts and counts a `pass` only for a run of this call.
+  async judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
+    const limitMs = this.settings.callTimeoutSeconds * 1000;
+    const deadline = Date.now() + limitMs;
+    const left = (): number => deadline - Date.now();
+    const usage: UsageEntry[] = [];
+    const report = (entry: UsageEntry): void => {
+      usage.push(entry);
+      tools.reportUsage(entry);
+    };
+    const late = (): RoleFailure => ({ kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [...usage] });
+    const halted = (): RoleFailure => ({ kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [...usage] });
+    const spawn: ExecutorTools['spawn'] = (a, o) => tools.spawn(a, o);
+    const outcomes: CommandOutcome[] = [];
+    let run = 1;
+    if (request.mayRun) {
+      const first = await this.ready();
+      if ('kind' in first) return first;
+      const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_JUDGE_TURNS));
+      const started = await this.start(spawn, argv, commandsPrompt(request), first.program, signal, left());
+      if ('refused' in started) return started.refused;
+      if ('stopped' in started) return started.stopped;
+      const named = readCommandsAnswer(started.exit, request, first.source, run, report);
+      if ('kind' in named) return named;
+      for (const command of named) {
+        if (signal.aborted) return halted();
+        const seconds = Math.floor(left() / 1000);
+        if (seconds < 1) return late();
+        try {
+          // Each command gets the time the call has left at most: a command that outlasts it ends by its own limit.
+          const made = await tools.run(command.argv, { criterionId: command.criterionId, timeoutSeconds: Math.min(runSeconds(command.timeoutSeconds), seconds) });
+          outcomes.push({ command, run: made });
+        } catch (error) {
+          if (signal.aborted) return halted();
+          outcomes.push({ command, notRun: error instanceof Error ? error.message : String(error) });
+        }
+        if (left() <= 0) return late();
+      }
+      run = 2;
+    }
+    if (left() <= 0) return late();
+    // Who pays is asked again before the second start, as before the first.
+    const second = await this.ready();
+    if ('kind' in second) return { ...second, usage: [...usage, ...second.usage] };
+    const turns = request.mayRun ? CLAUDE_CODE_JUDGE_TURNS : CLAUDE_CODE_ROLE_TURNS;
+    const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, roleOptions(turns));
+    const started = await this.start(spawn, argv, judgePrompt(request, outcomes), second.program, signal, left());
+    if ('refused' in started) return { ...started.refused, usage: [...usage] };
+    if ('stopped' in started) return { ...started.stopped, usage: [...usage] };
+    const answered = readRoleAnswer(started.exit, request, second.source, run, report) as JudgeResponse;
+    return { ...answered, usage: [...usage, ...answered.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
   }
 
   // One role call: one run of the program, whose answer is the structured output, read as the model API's is.
@@ -517,6 +592,29 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
   return { ...parserAnswer(request, answer, CAPABILITIES), usage } as unknown as RoleResponse;
 }
 
+// The same for the first run of a judgment: the commands the evaluator named, or the failed call that its not having
+// named any is. The usage is the service's to name, as for any run of a role. An answer out of shape (a kind only the
+// service gives, more than 20 commands, a criterion that was not asked about) fails the call.
+export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: string, run: number, report: (entry: UsageEntry) => void): JudgeCommand[] | Failed {
+  const result = resultOf(exit);
+  if ('kind' in result) return result as Failed;
+  const entry = roleUsageOf(result, request, source, run);
+  report(entry);
+  const usage = [entry];
+  const failed = failedResult(result, usage);
+  if (failed !== null) return failed;
+  const answer = result.structured_output;
+  if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
+  const problem = failureKindIn(answer);
+  if (problem !== null) return { kind: 'error', message: `Claude Code's answer ${problem}`, retryable: false, usage };
+  try {
+    return parseJudgeCommands(answer, new Set(request.criteria.map((c) => c.criterionId)));
+  } catch (error) {
+    if (!(error instanceof VigivelaError)) throw error;
+    return { kind: 'error', message: `Claude Code's answer is not in the agreed shape: ${error.message}`, retryable: false, usage };
+  }
+}
+
 export function intakePrompt(request: ExecutorRequest): string {
   const parts = [
     `You are the intake step of Vigivela, a service that turns a person's request into a work order, has the work done, and checks the result itself. You are not doing the work now, and you cannot change files. The current directory is the project; read what you need to understand the request.
@@ -556,4 +654,17 @@ How your work is taken:
 // by field. The arbiter's holds nothing but its request: no field of it carries text an executor wrote (R2).
 export function rolePrompt(request: NegotiateRequest | ResolveRequest | ArbitrateRequest): string {
   return [roleSystem(request, CLAUDE_TOOL_WORDS), roleBrief(request), 'Give your answer as the structured output, in the shape described above.'].join('\n\n');
+}
+
+// What the evaluator is given in the first step of a judgment: the instructions for naming commands, and the request
+// as the model API's evaluator is given it (nothing the worker said, R3).
+export function commandsPrompt(request: JudgeRequest): string {
+  const named = 'You name the commands in your answer; the service runs them, and you judge in a second step.';
+  return [commandsSystem(CLAUDE_TOOL_WORDS), judgeBrief(request, named), 'Give your answer as the structured output, in the shape described above.'].join('\n\n');
+}
+
+// The second step: the evaluator's instructions with only the sentences about tools written for the program, the
+// request, and what came of each command (where commands may be run).
+export function judgePrompt(request: JudgeRequest, outcomes: readonly CommandOutcome[]): string {
+  return [roleSystem(request, CLAUDE_TOOL_WORDS), roleBrief(request, CLAUDE_TOOL_WORDS), ...(request.mayRun ? [commandOutcomesSection(outcomes)] : []), 'Give your answer as the structured output, in the shape described above.'].join('\n\n');
 }

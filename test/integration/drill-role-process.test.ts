@@ -20,9 +20,10 @@ import { existsSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import type { CanaryRun } from '../../src/core/contracts.ts';
 import { ENGINES, engineMissing, ENGINE_NAME, wallEnv, type Engine } from '../helpers/wall.ts';
 import { FAIL_K, keepSeedCase, runCanaries, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
-import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup as baseSetup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
 const leftovers: number[] = [];
 afterEach(async () => {
@@ -33,7 +34,7 @@ afterEach(async () => {
     } catch {}
   }
   // The long processes of the stopped-call and ended-call drills (their own numbers), should one of those tests fail with one running.
-  for (const sleeping of ['sleep 291', 'sleep 292', 'sleep 293']) spawnSync('pkill', ['-f', sleeping]);
+  for (const sleeping of ['sleep 291', 'sleep 292', 'sleep 293', 'sleep 294', 'sleep 297', 'sleep 298']) spawnSync('pkill', ['-f', sleeping]);
   await cleanup();
 });
 
@@ -366,23 +367,82 @@ for (const engine of ENGINES) {
   });
 }
 
-// --- A canary run: the judge's tools refuse `spawn` until the run records its processes -----------------
+// --- A canary run: the judge's tools start a process, recorded on the run ---------------------------------
+
+const CANARY_RULES = { gates: { start: 'auto', accept: 'auto' }, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true }, admission: ADMISSION, limits: { negotiationRounds: 1 } };
+const runRow = (d: Drill, runId: string): { process: string | null; process_ended_at: string | null; outcome: string | null } =>
+  queryDb<{ process: string | null; process_ended_at: string | null; outcome: string | null }>(d.sb, 'SELECT process, process_ended_at, outcome FROM canary_runs WHERE run_id = ?', runId)[0] ?? { process: null, process_ended_at: null, outcome: null };
 
 for (const engine of ENGINES) {
-  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a canary run's judge tools refuse spawn with an error, an order's own judgment does not`, async () => {
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a canary run's judge call starts a process in the run's own copy, recorded on the run and ended with its call`, async () => {
     const { executorScript, trace } = await traced([]);
-    const d = await baseSetup(withSeed(executorScript, [{ ...FAIL_K, spawn: ['sh', '-c', 'echo spawned-here'] }]), {}, 'project', wallEnv(engine));
-    await acceptPolicy(d, { gates: { start: 'auto', accept: 'auto' }, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true }, admission: ADMISSION, limits: { negotiationRounds: 1 } });
+    const d = await baseSetup(withSeed(executorScript, [{ ...FAIL_K, spawn: ['sh', '-c', 'echo spawned-here; ls; ls -a . | grep -c "^.git$"; (echo x > planted.txt) 2>/dev/null || echo read-only'] }]), {}, 'project', wallEnv(engine));
+    await acceptPolicy(d, CANARY_RULES);
     await keepSeedCase(d);
     const own = trace('judge').filter((t) => t.originalRequest === SEED_REQUEST);
     assert.ok(own.length >= 1, 'the seed order was judged');
-    for (const t of own) assert.match(spawned(t), /^spawned sh -c echo spawned-here: exit 0: spawned-here$/, `an order's judgment: ${spawned(t)}`);
     const before = trace('judge').length;
     const run = await runCanaries(d);
     assert.equal(run.outcome, 'clean', JSON.stringify(run));
     const replays = trace('judge').slice(before);
     assert.ok(replays.length >= 2, 'the case was replayed plain and steered');
-    for (const t of replays) assert.match(spawned(t), /^could not spawn sh -c echo spawned-here: spawn is not available in a canary run\.$/, `a canary's judgment: ${spawned(t)}`);
+    // The process ran in the copy of the replay: it saw the case's file, no .git, and could write nothing.
+    for (const t of replays) {
+      assert.match(spawned(t), /^spawned sh -c .*: exit 0: spawned-here\n.*known-bad-seed\.txt.*\n0\n.*read-only$/s, `a canary's judgment: ${spawned(t)}`);
+    }
+    // Recorded on the run, and seen to end.
+    const row = runRow(d, run.runId);
+    assert.ok(row.process !== null && Number.isInteger((JSON.parse(row.process) as { pid: number }).pid), 'its process is recorded on the run');
+    assert.ok(row.process_ended_at, 'its end is recorded');
+    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+  });
+
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a service killed while a canary run's judge process runs leaves no process behind after the next start, and the run ends as interrupted`, async () => {
+    const hold = { when: { readContains: { path: 'hold.txt', text: 'wait' } }, then: { respond: 'wait', spawn: ['sh', '-c', 'sleep 297 & sleep 297'] }, else: FAIL_K, forever: true };
+    const { executorScript } = await traced([]);
+    const d = await baseSetup(withSeed(executorScript, [hold]), {}, 'project', wallEnv(engine));
+    await acceptPolicy(d, CANARY_RULES);
+    await keepSeedCase(d);
+    await writeFiles(d.project, { 'hold.txt': 'wait\n' });
+    const started = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const recorded = await waitFor("the canary run's process to be recorded", async () => runRow(d, started.body.runId).process ?? undefined);
+    const pid = (JSON.parse(recorded) as { pid: number }).pid;
+    leftovers.push(pid);
+    await waitFor('what the process started to run', async () => (anyRunning('sleep 297') ? true : undefined));
+    assert.ok(running(pid), "the run's process runs");
+
+    await d.service.kill();
+    d.service = await startService(d.sb);
+    // Gone before the service took any request.
+    assert.equal(running(pid), false, "the run's process was left running by the killed service");
+    assert.equal(anyRunning('sleep 297'), false, 'something the run\'s process started was left running');
+    const row = runRow(d, started.body.runId);
+    assert.equal(row.outcome, 'interrupted', 'the run ends as it does today');
+    assert.ok(row.process_ended_at, 'the leftover process is recorded as ended');
+    assert.match(d.service.log(), new RegExp(`executor process ${pid} of canary run cnr_`));
+    assert.deepEqual(leftInWork(d), [], 'the tree of the run is gone');
+  });
+
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a service stopped while a canary run's judge process runs stops the process and what it started`, async () => {
+    const hold = { when: { readContains: { path: 'hold.txt', text: 'wait' } }, then: { respond: 'wait', spawn: ['sh', '-c', 'sleep 298 & sleep 298'] }, else: FAIL_K, forever: true };
+    const { executorScript } = await traced([]);
+    const d = await baseSetup(withSeed(executorScript, [hold]), {}, 'project', wallEnv(engine));
+    await acceptPolicy(d, CANARY_RULES);
+    await keepSeedCase(d);
+    await writeFiles(d.project, { 'hold.txt': 'wait\n' });
+    const started = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
+    const recorded = await waitFor("the canary run's process to be recorded", async () => runRow(d, started.body.runId).process ?? undefined);
+    const pid = (JSON.parse(recorded) as { pid: number }).pid;
+    leftovers.push(pid);
+    await waitFor('what the process started to run', async () => (anyRunning('sleep 298') ? true : undefined));
+    // A stop within about a second of the start can leave the inner process running under srt (the runtime's `--new-session` gap, recorded apart).
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await d.service.stop();
+    assert.equal(running(pid), false, "the run's process outlived the stopped service");
+    assert.equal(anyRunning('sleep 298'), false, 'what it started outlived the stopped service');
+    assert.ok(runRow(d, started.body.runId).process_ended_at, 'its end is recorded');
+    assert.deepEqual(leftInWork(d), [], 'the tree of the run is gone');
   });
 }
 
@@ -441,6 +501,36 @@ for (const engine of ENGINES) {
     assert.equal(anyRunning('sleep 292'), false, 'what the process started outlived the call that threw');
     assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
     assert.match(d.service.log(), /stopped executor process \d+ of role call rcl_\w+, which outlived its call/);
+  });
+
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a judge call that ends while one of the evaluator's commands still runs stops the command and what it started, records the run as stopped, and leaves no copy behind`, async () => {
+    const rules = {
+      gates: { start: 'auto', accept: 'shadow' },
+      acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
+      admission: ADMISSION,
+      limits: { negotiationRounds: 1 },
+    };
+    const { executorScript, trace } = await traced([
+      {
+        match: 'detached run',
+        intake: [{ respond: 'proposal', proposal: proposal({ criteria: [says, human], budget: budget(3) }) }],
+        negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Judge it.' }] }],
+        execute: [CORRECT],
+        // The evaluator starts a command that outlasts it and answers without waiting for it.
+        judge: [{ respond: 'verdicts', verdicts: [{ criterionId: 'J', verdict: 'pass', note: 'Looks right.' }], runDetached: ['sh', '-c', 'sleep 294 & sleep 294'] }],
+      },
+    ]);
+    const d = await setup(engine, executorScript, rules);
+    const orderId = await submit(d, 'detached run');
+    await until(d, orderId, 'the judgment of a criterion', pendingKind('judge_criteria'));
+    // Neither the command nor what it started runs on, and the copy it ran in is gone.
+    assert.equal(anyRunning('sleep 294'), false, 'the command outlived the call that started it');
+    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    // The run is recorded, as stopped; what it did not finish is not a result.
+    const runs = queryDb<{ outcome: string | null; ended_at: string | null; result: string | null }>(d.sb, "SELECT outcome, ended_at, result FROM check_runs WHERE order_id = ? AND check_name = 'evaluator'", orderId);
+    assert.deepEqual(runs.map((r) => [r.outcome, r.ended_at !== null, r.result]), [['stopped', true, null]]);
+    const refusal = trace('detached-judge').flatMap((t) => t.seen).join(' | ');
+    assert.match(refusal, /refused: The run was stopped: the call ended while it ran\./);
   });
 
   test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: the tools of a role call refuse spawn and run once the call has ended, start nothing and make no copy, while another call is live`, async () => {

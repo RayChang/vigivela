@@ -169,6 +169,22 @@ export interface CriterionVerdict {
 
 export type JudgeResponse = { kind: 'verdicts'; verdicts: CriterionVerdict[]; usage: UsageEntry[] } | RoleFailure;
 
+// A command the evaluator names to be run, for an adapter whose evaluator names them first and is given what came of
+// them after (Claude Code at judgment): the criterion it serves, the argument vector (no shell) and, optionally, how
+// long it may run.
+export interface JudgeCommand {
+  criterionId: string;
+  argv: string[];
+  timeoutSeconds?: number;
+}
+
+// The most commands one judgment names: the number the service lets the evaluator run in one call.
+export const MAX_JUDGE_COMMANDS = 20;
+
+// What came of one such command: the service's record of the run, or why it did not run (refused by the owner's
+// rules, could not start, stopped).
+export type CommandOutcome = { command: JudgeCommand; run: RoleRun } | { command: JudgeCommand; notRun: string };
+
 // --- Arbiter -------------------------------------------------------------------
 
 // A criterion as the arbiter is told of it: its identifier, the kind of its
@@ -275,7 +291,7 @@ export interface RoleTools {
   // path of an accepted check, no `.git`), and nothing can be written there.
   // The service records it on the role call, stops its group when the call is
   // stopped or ends, and stops it at the next start if a crash left it
-  // running. One process at a time. Throws in a canary run (not yet).
+  // running. One process at a time. A canary run's judge calls have no role call: their process is recorded on the run.
   spawn(argv: readonly string[], options?: SpawnOptions): Promise<ExecutorChild>;
 }
 
@@ -417,6 +433,30 @@ export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>, c
     if (missing.length > 0) fail(`verdicts must give a verdict for every criterion asked; none is given for ${missing.map((id) => `"${id.slice(0, 80)}"`).join(', ')}`);
   }
   return { kind: 'verdicts', verdicts, usage };
+}
+
+// The commands the evaluator named, from its answer: `asked` are the criteria it was asked about. An answer out of
+// shape (more commands than a call may run included) is no answer.
+export function parseJudgeCommands(value: unknown, asked: ReadonlySet<string>): JudgeCommand[] {
+  if (!isRecord(value)) fail('must be an object');
+  if (value.kind !== 'commands') fail(`kind must be "commands", not ${JSON.stringify(value.kind)}`);
+  if (!Array.isArray(value.commands)) fail('commands must be an array');
+  if (value.commands.length > MAX_JUDGE_COMMANDS) fail(`commands must name at most ${MAX_JUDGE_COMMANDS} commands, not ${value.commands.length}`);
+  return value.commands.map((item, i): JudgeCommand => {
+    if (!isRecord(item)) fail(`commands[${i}] must be an object`);
+    const id = str(item.criterionId, `commands[${i}].criterionId`);
+    if (!asked.has(id)) fail(`commands[${i}].criterionId "${id.slice(0, 80)}" is not a criterion of the request`);
+    if (!Array.isArray(item.argv) || item.argv.length === 0 || item.argv.length > MAX_ITEMS) fail(`commands[${i}].argv must be an array of 1 to ${MAX_ITEMS} strings`);
+    const argv = item.argv.map((a, j) => {
+      const part = str(a, `commands[${i}].argv[${j}]`);
+      if (part.length > MAX_TEXT) fail(`commands[${i}].argv[${j}] must be at most ${MAX_TEXT} characters`);
+      return part;
+    });
+    if (argv[0] === '') fail(`commands[${i}].argv must start with the program to run`);
+    const timeout = item.timeoutSeconds;
+    if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0)) fail(`commands[${i}].timeoutSeconds must be a positive number of seconds`);
+    return { criterionId: id, argv, ...(timeout === undefined ? {} : { timeoutSeconds: timeout as number }) };
+  });
 }
 
 export function parseArbitrateResponse(value: unknown): ArbitrateResponse {

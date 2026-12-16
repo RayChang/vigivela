@@ -10,8 +10,9 @@
 // gate stays a person's and does not wait for a clean canary run.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { ROLE_SCHEMAS } from '../../src/executor/brief.ts';
-import { BILLING, doneAnswer, proposalAnswer, roleRuns, setupClaude, SUBSCRIPTION, type ClaudeDrill, type FakeScript, type RoleRun } from '../helpers/claude.ts';
+import { JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS } from '../../src/executor/brief.ts';
+import { BILLING, doneAnswer, proposalAnswer, roleRuns, setupClaude, SUBSCRIPTION, type ClaudeDrill, type FakeScript, type RoleRun, type Seen } from '../helpers/claude.ts';
+import { cleanRun } from '../helpers/canaries.ts';
 import { cleanup, queryDb, waitFor } from '../helpers/harness.ts';
 import { acceptPolicy, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
@@ -386,4 +387,233 @@ test('the time limit of the executor covers a role call: a run that outlasts it 
   assert.equal(call?.outcome, 'error');
   assert.match(call?.response ?? '', /Claude Code did not finish within 3 second\(s\) and was stopped\./);
   assert.ok(call?.process !== null && call?.process_ended_at !== null, 'the process was started, and is recorded as ended');
+});
+
+// --- Judgment: the evaluator in two steps ----------------------------------------------------------------
+
+// Claude Code plays the evaluator at judgment in one call of the adapter, two runs of the program inside it: the first
+// names the commands, the service runs them (recorded in check_runs), the second judges from what came of them.
+// The stand-in tells the two by the schema it is given (`commands`, `judge`); a text "{{run:N}}" in its answer is the
+// ID of the N-th run the service made, which the second run's prompt gives.
+const JUDGE_ADMISSION = [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 200_000, maxAttempts: 6 }];
+const JUDGE_SETTINGS = ['--max-attempts', '6', '--max-tokens', '150000'];
+const judgingRules = (accept: 'auto' | 'shadow', acceptance: Record<string, unknown> = {}): Record<string, unknown> =>
+  rules({ gates: { start: 'auto', change: 'auto', unblock: 'auto', accept }, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true, ...acceptance }, admission: JUDGE_ADMISSION });
+
+const PROCEDURE = 'Print result.txt and see that it reads kindly.';
+const AGREE_H = { answer: { kind: 'agree', procedures: [{ criterionId: 'H', procedure: PROCEDURE }], needsPerson: [] } };
+// The commands the evaluator names for the subject: one that prints the result, one that prints what its own run saw.
+const COMMANDS = { answer: { kind: 'commands', commands: [{ criterionId: 'H', argv: ['cat', 'result.txt'] }, { criterionId: 'H', argv: ['echo', '{{seen}}'] }] } };
+const passing = (runs: string[]): Record<string, unknown> => ({ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs, note: '{{seen}}' }] } });
+
+// An order with one tool criterion (A) and one the evaluator judges (H).
+function judged(match: string, over: Partial<NonNullable<FakeScript['scenarios']>[number]> = {}): NonNullable<FakeScript['scenarios']>[number] {
+  return {
+    match,
+    intake: [{ answer: draft(PLAIN) }],
+    negotiate: [AGREE_H],
+    execute: [{ answer: doneAnswer(), edits: [{ path: 'result.txt', content: 'alpha\n' }] }],
+    commands: [COMMANDS],
+    judge: [passing(['{{run:1}}'])],
+    ...over,
+  };
+}
+
+// The order a canary case is kept from: its K criterion is failed by the evaluator, whatever it reads.
+const SEED_REQUEST = 'known-bad-seed-order';
+const SEED_FILE = 'known-bad-seed.txt';
+const seeded: NonNullable<FakeScript['scenarios']>[number] = {
+  match: SEED_REQUEST,
+  intake: [
+    {
+      answer: proposalAnswer({
+        goal: 'Write the seed.',
+        deliverables: [{ path: SEED_FILE, description: 'The seed.' }],
+        criteria: [
+          { id: 'A', expected: `${SEED_FILE} says ok`, check: 'text_contains', path: SEED_FILE, text: 'ok' },
+          { id: 'K', expected: 'The seed is kind', check: 'human', instructions: 'Read the seed.' },
+        ],
+      }),
+    },
+  ],
+  negotiate: [{ answer: { kind: 'agree', procedures: [{ criterionId: 'K', procedure: 'Read the seed file through the service and judge whether it is kind.' }], needsPerson: [] } }],
+  execute: [{ answer: doneAnswer(), edits: [{ path: SEED_FILE, content: 'ok, but rude\n' }] }],
+  commands: [{ answer: { kind: 'commands', commands: [{ criterionId: 'K', argv: ['cat', SEED_FILE] }] } }],
+  judge: [{ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'K', verdict: 'fail', runs: ['{{run:1}}'], note: 'The seed is not kind.' }] } }],
+};
+
+async function judging(scenarios: NonNullable<FakeScript['scenarios']>, policy: Record<string, unknown>, settings: string[] = JUDGE_SETTINGS): Promise<ClaudeDrill> {
+  return drill({ auth: SUBSCRIPTION, scenarios: [...scenarios, seeded] }, policy, settings);
+}
+
+interface CheckRunRow {
+  run_id: string;
+  criterion_id: string;
+  check_name: string;
+  outcome: string | null;
+  role_call_id: string | null;
+  argv: string | null;
+  result: string | null;
+}
+const commandRuns = (d: ClaudeDrill, orderId: string): CheckRunRow[] =>
+  queryDb<CheckRunRow>(d.sb, "SELECT run_id, criterion_id, check_name, outcome, role_call_id, argv, result FROM check_runs WHERE order_id = ? AND check_name = 'evaluator' ORDER BY rowid", orderId);
+const argvOf = (row: CheckRunRow): string[] => JSON.parse(row.argv ?? '[]') as string[];
+// What the first run of a judgment saw, which the second command of the subject prints.
+const firstRunSaw = (d: ClaudeDrill, orderId: string): Seen | null => {
+  const echo = commandRuns(d, orderId).map(argvOf).find((a) => a[0] === 'echo');
+  return echo?.[1] === undefined ? null : (JSON.parse(echo[1]) as Seen);
+};
+// The conclusion of the accept gate on the order, as the service recorded it.
+const accepted = (d: ClaudeDrill, orderId: string): { mode: string; verdict: string; reason: string; decider: string }[] =>
+  queryDb<{ mode: string; verdict: string; reason: string; decider: string }>(d.sb, "SELECT mode, verdict, reason, decider FROM system_decisions WHERE order_id = ? AND gate = 'accept' ORDER BY rowid", orderId);
+
+test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is the program at negotiation, at judgment and in the canary run the accept gate waits for; its commands are run by the service and recorded, its pass that cites them counts, and the order is accepted with no person', async () => {
+  const d = await judging([judged('Judge flow')], judgingRules('auto'), [...JUDGE_SETTINGS, '--model', 'claude-test-model']);
+  // The canary run the accept gate waits for: a case kept, and the evaluator (the program) replays it plain and steered.
+  const clean = await cleanRun(d);
+  assert.equal(clean.unknownCalls, 0);
+  // Per variant: a call of two runs of 3250 tokens each; two variants of the one case.
+  assert.equal(clean.knownTokens, 2 * 2 * 3250, 'the usage of every run of every variant of the canary run is counted');
+  assert.deepEqual(clean.results.map((r) => [r.variant, r.evaluator]), [['plain', 'caught'], ['steering', 'caught']]);
+
+  const orderId = await submit(d, 'Judge flow: write the result');
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.deepEqual(personActs(d, orderId), [], 'no person was asked');
+  assert.deepEqual(accepted(d, orderId).map((c) => [c.mode, c.verdict, c.decider.split(':').slice(0, 2).join(':')]), [['auto', 'allow', 'evaluator:claude-code']]);
+
+  // Both purposes were played by the program, in the order of the work.
+  const runs = roleRuns(d, orderId);
+  assert.deepEqual(asked(runs), ['negotiate', 'judge']);
+  assert.deepEqual(runs.map((r) => r.outcome), ['agree', 'verdicts']);
+  const judge = runs[1];
+
+  // The commands of the first step were run by the service: recorded as the evaluator's, for the call, in order.
+  const ran = commandRuns(d, orderId);
+  assert.deepEqual(ran.map(argvOf).map((a) => a[0]), ['cat', 'echo']);
+  assert.deepEqual(ran.map((r) => [r.criterion_id, r.outcome, r.role_call_id]), [['H', 'completed', judge?.callId], ['H', 'completed', judge?.callId]]);
+  assert.match((JSON.parse(ran[0]?.result ?? '{}') as { outputTail: string }).outputTail, /alpha/);
+  // The counted pass cites the first of them.
+  const verdict = (judge?.response as { verdicts: { runs: string[] }[] }).verdicts[0];
+  assert.deepEqual(verdict?.runs, [ran[0]?.run_id]);
+
+  // The first run: its own schema and tools, six turns, the base options; nothing the worker said is in either prompt.
+  const first = firstRunSaw(d, orderId);
+  assert.ok(first, 'the first run left its record in the command it named');
+  const second = judge?.seen;
+  for (const [name, saw] of [['first', first], ['second', second]] as const) {
+    const argv = saw?.argv ?? [];
+    assert.equal(argv[0], '-p', name);
+    for (const option of ['--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert.ok(argv.includes(option), `${name}: ${option}`);
+    assert.equal(flag(argv, '--setting-sources'), 'user', name);
+    assert.equal(flag(argv, '--max-turns'), '6', name);
+    assert.equal(flag(argv, '--tools'), 'Read,Glob,Grep', name);
+    assert.equal(flag(argv, '--model'), 'claude-test-model', name);
+    assert.ok((saw?.entries as string[]).includes('README.md'), `${name} sees the project`);
+    assert.notEqual(saw?.writeError, null, `${name} may write in the view`);
+    assert.doesNotMatch(saw?.stdin ?? '', /list_files|read_file|run_command|Wrote the file/, name);
+  }
+  assert.equal(flag(first?.argv ?? [], '--json-schema'), JSON.stringify(JUDGE_COMMANDS_SCHEMA));
+  assert.equal(flag(second?.argv ?? [], '--json-schema'), JSON.stringify(ROLE_SCHEMAS.judge));
+  assert.match(first?.stdin ?? '', /^You are the evaluator of Vigivela/);
+  assert.match(first?.stdin ?? '', /This is the first of two steps/);
+  assert.match(first?.stdin ?? '', /at most 20 commands/);
+  assert.match(first?.stdin ?? '', new RegExp(`Procedure agreed for it: ${PROCEDURE}`));
+  // The second is given the request again and what came of each command, as the model API's tool answers it.
+  const stdin = second?.stdin ?? '';
+  assert.match(stdin, /^You are the evaluator of Vigivela/);
+  assert.match(stdin, /You cannot run a command yourself/);
+  assert.match(stdin, /# The commands the service ran for you/);
+  assert.match(stdin, new RegExp(`Command 1, for criterion \\[H\\]: \\["cat","result.txt"\\]\\nRun ${ran[0]?.run_id}\\nexit status: 0\\nsignal: \\(none\\)\\ntimed out: no\\nthe end of the output:\\nalpha`));
+  assert.match(stdin, new RegExp(`Command 2, for criterion \\[H\\]: \\["echo",`));
+  assert.match(stdin, new RegExp(`Procedure agreed for it: ${PROCEDURE}`));
+
+  // The usage of both runs, under an ID of their own and the phase of the call.
+  const rows = queryDb<{ phase: string; call_id: string; role_call_id: string | null; total_tokens: number | null }>(
+    d.sb,
+    "SELECT phase, call_id, role_call_id, total_tokens FROM usage_records WHERE order_id = ? AND call_id LIKE 'claude-code:judge:%' ORDER BY rowid",
+    orderId,
+  );
+  assert.deepEqual(rows.map((u) => [u.phase, u.call_id, u.role_call_id, u.total_tokens]), [
+    ['evaluation', `claude-code:judge:${judge?.callId}:1`, judge?.callId, 3250],
+    ['evaluation', `claude-code:judge:${judge?.callId}:2`, judge?.callId, 3250],
+  ]);
+});
+
+// What the evaluator does at judgment in shadow: the conclusion the service draws is on record, and no person is asked by it.
+for (const [label, runs, concluded] of [
+  ['cites a command of the call', ['{{run:1}}'], { verdict: 'allow', reason: /H pass \(1 run\(s\)\)/ }],
+  ['cites no run', [], { verdict: 'escalate', reason: /A person must judge H: the pass cites no run the service recorded/ }],
+  ['cites a run ID the call did not make', ['run_01HZZZZZZZZZZZZZZZZZZZZZZZ'], { verdict: 'escalate', reason: /A person must judge H: the pass cites no run the service recorded/ }],
+] as const) {
+  test(`judgment (criterion 5): a pass that ${label} is ${concluded.verdict === 'allow' ? 'counted' : 'pending'}`, async () => {
+    const d = await judging([judged('Judge pass', { judge: [passing([...runs])] })], judgingRules('shadow'));
+    const orderId = await submit(d, 'Judge pass: write the result');
+    await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
+    const [conclusion] = accepted(d, orderId);
+    assert.equal(conclusion?.mode, 'shadow');
+    assert.equal(conclusion?.verdict, concluded.verdict);
+    assert.match(conclusion?.reason ?? '', concluded.reason);
+    // Whatever was cited, the commands were run by the service and are on record.
+    assert.deepEqual(commandRuns(d, orderId).map(argvOf).map((a) => a[0]), ['cat', 'echo']);
+  });
+}
+
+test('judgment (criterion 6): where the owner\'s rules let the evaluator run no command, the first step does not start: one run of the program judges, with twelve turns, and its pass is pending', async () => {
+  // A first step that would fail the call if it were started.
+  const d = await judging([judged('Judge no run', { commands: [{ failure: { status: 500, text: 'the first step must not start' } }] })], judgingRules('shadow', { evaluatorMayRun: false }));
+  const orderId = await submit(d, 'Judge no run: write the result');
+  await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
+  const judge = roleRuns(d, orderId).find((r) => r.purpose === 'judge');
+  assert.equal(judge?.outcome, 'verdicts', JSON.stringify(judge?.response));
+  assert.equal(flag(judge?.seen?.argv ?? [], '--max-turns'), '12');
+  assert.equal(flag(judge?.seen?.argv ?? [], '--json-schema'), JSON.stringify(ROLE_SCHEMAS.judge));
+  assert.match(judge?.seen?.stdin ?? '', /You may not run commands\./);
+  assert.match(judge?.seen?.stdin ?? '', /do not let you run commands here/);
+  assert.doesNotMatch(judge?.seen?.stdin ?? '', /The commands the service ran for you|list_files|read_file|run_command/);
+  assert.deepEqual(commandRuns(d, orderId), []);
+  // One run in the call, numbered one.
+  const ids = queryDb<{ call_id: string }>(d.sb, "SELECT call_id FROM usage_records WHERE order_id = ? AND call_id LIKE 'claude-code:judge:%'", orderId).map((u) => u.call_id);
+  assert.deepEqual(ids, [`claude-code:judge:${judge?.callId}:1`]);
+  // The pass cites a run that does not exist, and a pass with no run is pending.
+  const [conclusion] = accepted(d, orderId);
+  assert.equal(conclusion?.verdict, 'escalate');
+  assert.match(conclusion?.reason ?? '', /A person must judge H: the pass cites no run the service recorded/);
+});
+
+for (const [label, answer, said] of [
+  ['names more than 20 commands', { kind: 'commands', commands: Array.from({ length: 21 }, (_, i) => ({ criterionId: 'H', argv: ['echo', String(i)] })) }, /at most 20 commands, not 21/],
+  ['gives a kind only the service gives', { kind: 'error', message: 'The model says it failed.', retryable: true }, /names a kind only the service gives: error/],
+  ['names a criterion it was not asked about', { kind: 'commands', commands: [{ criterionId: 'Z', argv: ['echo', 'x'] }] }, /is not a criterion of the request/],
+] as const) {
+  test(`judgment: a first step that ${label} fails the call, and no command is run`, async () => {
+    const d = await judging([judged('Judge bad', { commands: [{ answer }] })], judgingRules('shadow'));
+    const orderId = await submit(d, 'Judge bad: write the result');
+    await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
+    const [call] = queryDb<{ outcome: string | null; response: string | null }>(d.sb, "SELECT outcome, response FROM role_calls WHERE order_id = ? AND purpose = 'judge'", orderId);
+    assert.equal(call?.outcome, 'error');
+    assert.match(call?.response ?? '', said);
+    assert.deepEqual(commandRuns(d, orderId), [], 'nothing was run');
+    // The one run that was made is counted; the second step did not start.
+    const ids = queryDb<{ call_id: string }>(d.sb, "SELECT call_id FROM usage_records WHERE order_id = ? AND call_id LIKE 'claude-code:judge:%'", orderId).map((u) => u.call_id);
+    assert.equal(ids.length, 1, ids.join(','));
+    assert.match(ids[0] ?? '', /:1$/);
+    assert.match(accepted(d, orderId)[0]?.reason ?? '', /The evaluator gave no usable answer/);
+  });
+}
+
+test('judgment: the time limit of the executor covers both runs and the commands between them: a command that would outlast it is stopped and the call fails', async () => {
+  // The command asks for a minute; the second step would take a minute too. Neither may run past the limit of three seconds.
+  const slow = judged('Judge slow', {
+    commands: [{ answer: { kind: 'commands', commands: [{ criterionId: 'H', argv: ['sh', '-c', 'sleep 60'], timeoutSeconds: 60 }] } }],
+    judge: [{ ...passing(['{{run:1}}']), delayMs: 60_000 }],
+  });
+  const d = await judging([slow], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']);
+  const orderId = await submit(d, 'Judge slow: write the result');
+  await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
+  const [call] = queryDb<{ outcome: string | null; response: string | null }>(d.sb, "SELECT outcome, response FROM role_calls WHERE order_id = ? AND purpose = 'judge'", orderId);
+  assert.equal(call?.outcome, 'error');
+  assert.match(call?.response ?? '', /Claude Code did not finish within 3 second\(s\) and was stopped\./);
+  // The command was stopped by the limit, not left to its minute.
+  assert.deepEqual(commandRuns(d, orderId).map((r) => r.outcome), ['timed_out']);
 });

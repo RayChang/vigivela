@@ -35,6 +35,7 @@ import {
   returnedSection,
   roleBrief,
   roleSystem,
+  runResultText,
   section,
   shared,
   text,
@@ -468,7 +469,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         try {
           const ran = await run(argv, { ...(criterionId === undefined ? {} : { criterionId }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) });
           return {
-            content: `Run ${ran.runId}\nexit status: ${ran.exitCode === null ? '(none)' : ran.exitCode}\nsignal: ${ran.signal ?? '(none)'}\ntimed out: ${ran.timedOut ? 'yes' : 'no'}\nthe end of the output:\n${ran.outputTail}`,
+            content: runResultText(ran),
             isError: false,
           };
         } catch (error) {
