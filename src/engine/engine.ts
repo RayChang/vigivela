@@ -136,7 +136,7 @@ import {
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
-import { allCaseIds, deleteCase, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenRuns, saveRunProgress } from '../store/canaries.ts';
+import { allCaseIds, deleteCase, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
@@ -173,7 +173,9 @@ interface ProcessHome {
   orderId: string;
   // The ID of the attempt or the role call.
   id: string;
-  what: 'attempt' | 'role call';
+  what: 'attempt' | 'role call' | 'canary run';
+  // How the logs name whose it is, where that is not an order: `order <orderId>` is used without one.
+  label?: string;
   // A process is on record that was not seen to end.
   open(): boolean;
   record(record: ProcessRecord): void;
@@ -182,6 +184,8 @@ interface ProcessHome {
   // while that very call is live, whatever other call the order has meanwhile.
   call?: { signal: AbortSignal; ended: () => boolean };
 }
+
+const whose = (home: ProcessHome): string => home.label ?? `order ${home.orderId}`;
 
 interface RunRecorder {
   started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null }): void;
@@ -512,6 +516,24 @@ export class Engine {
         transaction(this.db, () => markRoleCallProcessEnded(this.db, call.callId, now));
       }),
     );
+    // The same for the processes of a canary run's judge calls, which have no role call: recorded on the run.
+    await Promise.all(
+      listOpenProcessRuns(this.db).map(async (found) => {
+        const record = found.process;
+        const label = `executor process ${record.pid} of canary run ${found.runId}`;
+        if (!isRunning(record)) {
+          this.log(`${label} already ended`);
+        } else if (await stopGroup(record)) {
+          this.log(`stopped leftover ${label}`);
+        } else {
+          // Left recorded as open, so the next start tries again.
+          this.log(`could not stop leftover ${label}`);
+          return;
+        }
+        const now = this.now();
+        transaction(this.db, () => markRunProcessEnded(this.db, found.runId, now));
+      }),
+    );
     // The same for check commands: a review that was cut short runs again from
     // the start, so its command must not still be running beside the new run.
     await Promise.all(
@@ -616,6 +638,20 @@ export class Engine {
     };
   }
 
+  // Where the process of a canary run's judge calls is recorded: on the run, one at a time.
+  private canaryHome(runId: string, call: { signal: AbortSignal; ended: () => boolean }): ProcessHome {
+    return {
+      orderId: runId,
+      id: runId,
+      what: 'canary run',
+      label: `canary run ${runId}`,
+      call,
+      open: () => runProcessOpen(this.db, runId),
+      record: (record) => transaction(this.db, () => recordRunProcess(this.db, runId, record)),
+      ended: (now) => transaction(this.db, () => markRunProcessEnded(this.db, runId, now)),
+    };
+  }
+
   // Start the process behind the wall, record it on its home (an attempt, or a
   // role call) before it can matter, and stop its group when the call is stopped.
   private async startIn(home: ProcessHome, view: WallView, argv: readonly string[], options: SpawnOptions): Promise<ExecutorChild> {
@@ -670,7 +706,7 @@ export class Engine {
     }
     this.children.set(home.id, started);
     void started.ended.then(() => this.exitedChildren.add(started));
-    this.log(`order ${orderId}: ${home.what} ${home.id} started executor process ${started.record.pid} (${started.record.executable})`);
+    this.log(`${whose(home)}: ${home.what} ${home.id} started executor process ${started.record.pid} (${started.record.executable})`);
     // Stopping the call starts stopping the group at once; the call itself
     // returns only once the group is gone (settleChild).
     signal.addEventListener('abort', () => void stopGroup(started.record), { once: true });
@@ -709,11 +745,11 @@ export class Engine {
     const label = `executor process ${child.record.pid} of ${home.what} ${home.id}`;
     const outlived = isRunning(child.record);
     if (!(await stopGroup(child.record))) {
-      this.log(`order ${home.orderId}: could not stop ${label} after its call`);
+      this.log(`${whose(home)}: could not stop ${label} after its call`);
       return false;
     }
     this.children.delete(home.id);
-    if (outlived) this.log(`order ${home.orderId}: stopped ${label}, which outlived its call`);
+    if (outlived) this.log(`${whose(home)}: stopped ${label}, which outlived its call`);
     home.ended(this.now());
     return true;
   }
@@ -2844,7 +2880,7 @@ export class Engine {
         recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
       },
       label: `order ${row.orderId}`,
-      orderId: row.orderId,
+      home: (call) => this.roleHome(row.orderId, callId, call),
     });
   }
 
@@ -2896,8 +2932,13 @@ export class Engine {
   // current): once the call has ended, `settle` having run, or has been stopped,
   // `spawn` refuses, and what it would have made (the view) is not made.
   private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; settle: () => Promise<boolean> } {
+    return this.homeSpawn((call) => this.roleHome(orderId, callId, call), signal, view);
+  }
+
+  // The same where the process is recorded on another home (a canary run's).
+  private homeSpawn(homeOf: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; settle: () => Promise<boolean> } {
     let ended = false;
-    const home = this.roleHome(orderId, callId, { signal, ended: () => ended });
+    const home = homeOf({ signal, ended: () => ended });
     return {
       spawn: async (argv, options) => {
         if (ended || signal.aborted) throw new Error(CALL_ENDED_START);
@@ -2974,83 +3015,99 @@ export class Engine {
     recorder: RunRecorder;
     reportUsage: JudgeTools['reportUsage'];
     label: string;
-    // The order whose call this is, where the call is recorded and a process of
-    // the evaluator is too; null for a canary run's call, which has no `spawn` yet.
-    orderId: OrderId | null;
+    // Where a process of the evaluator is recorded: on the call's own row for an
+    // order's call, on the run for a canary run's.
+    home: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome;
   }): JudgeTools & { dispose: () => Promise<void> } {
     let started = 0;
-    // Set when the call ends (`dispose`); a canary's call has no `roles` to say it.
+    // Set when the call ends (`dispose`).
     let over = false;
+    // The commands of this call in flight. The end of the call stops them: a command left to its own
+    // time limit would go on in a copy that is gone.
+    const running = new Set<Promise<unknown>>();
+    const ending = new AbortController();
+    if (input.signal.aborted) ending.abort();
+    else input.signal.addEventListener('abort', () => ending.abort(), { once: true });
     // Where the commands and the processes of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
     const holder = this.copyHolder(input.projectId, input.tree, input.copy);
     const shown = holder.shown;
-    const roles = input.orderId === null ? null : this.roleSpawn(input.orderId, input.callId, input.signal, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
+    const roles = this.homeSpawn(input.home, input.signal, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
     const { projectId, projectRoot, tree, recorder } = input;
     const dirs = this.dirsAt(tree, input.copy);
     const holdout = this.holdoutAt(projectId, [tree], tree);
+    // One command of the call. `ending` is the call's own signal and the call's end both: the end stops what is in flight.
+    const ran = async (argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun> => {
+      if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
+      if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
+      if (started >= RUNS_PER_CALL) throw new Error(RUN_CAP);
+      started++;
+      const runId = newId('run');
+      const startedAt = this.now();
+      // As a check's command: behind the wall, the project read-only, the environment of a check.
+      let walled;
+      try {
+        walled = await this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, shown()), checkEnvironment(process.env));
+      } catch (error) {
+        throw new Error(`The command could not be started: ${(error as Error).message}`);
+      }
+      // Building a wall takes time: the call may have ended meanwhile.
+      if (over || ending.signal.aborted) {
+        walled.release();
+        throw new Error(CALL_ENDED_RUN);
+      }
+      const result = await runCommand(walled.argv, {
+        cwd: walled.cwd,
+        env: walled.env,
+        label: walled.label,
+        timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
+        signal: ending.signal,
+        startedAt,
+        onStart: (record) => {
+          recorder.started({ runId, criterionId: options?.criterionId ?? '', checkName: 'evaluator', process: record, startedAt, roleCallId: input.callId, argv: [...argv] });
+          this.log(`${input.label}: the evaluator started ${argv[0]} as process ${record.pid} (${record.executable})`);
+        },
+      }).finally(walled.release);
+      if (result.kind === 'not_started') throw new Error(`The command could not be started: ${result.reason}`);
+      const run: CommandRun = {
+        runId,
+        exitCode: result.exitCode,
+        signal: result.signal,
+        timedOut: result.timedOut,
+        durationMs: result.durationMs,
+        outputBytes: result.outputBytes,
+        outputDigest: result.outputDigest,
+        outputTail: result.outputTail,
+      };
+      if (!result.groupGone) {
+        // Left recorded as open, so the next start tries again.
+        this.log(`${input.label}: could not stop a process the evaluator's command left running`);
+      } else {
+        recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
+      }
+      if (result.stopped) throw new Error(over ? 'The run was stopped: the call ended while it ran.' : 'The run was stopped: the order was cancelled or the service is stopping.');
+      return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: run.outputTail };
+    };
     return {
-      // The processes first: the copy they run in goes only once they are gone.
+      // The commands and the processes first: the copy they run in goes only once they are gone.
       dispose: async () => {
         over = true;
-        if (roles !== null && !(await roles.settle())) return;
+        ending.abort();
+        await Promise.allSettled([...running]);
+        if (!(await roles.settle())) return;
         holder.drop();
       },
       reportUsage: input.reportUsage,
       read: async (path) => readProjectFile(tree, path, dirs, holdout),
       list: async (path) => listProjectDir(tree, path, dirs, holdout),
-      spawn: (argv, options) => (roles === null ? Promise.reject(new Error(SPAWN_NOT_IN_CANARY)) : roles.spawn(argv, options)),
-      run: async (argv, options): Promise<RoleRun> => {
+      spawn: (argv, options) => roles.spawn(argv, options),
+      run: (argv, options): Promise<RoleRun> => {
         // The tools are the call's: once it has ended or been stopped, nothing runs through them.
-        if (over || input.signal.aborted) throw new Error(CALL_ENDED_RUN);
-        if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
-        if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
-        if (started >= RUNS_PER_CALL) throw new Error(RUN_CAP);
-        started++;
-        const runId = newId('run');
-        const startedAt = this.now();
-        // As a check's command: behind the wall, the project read-only, the environment of a check.
-        let walled;
-        try {
-          walled = await this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, shown()), checkEnvironment(process.env));
-        } catch (error) {
-          throw new Error(`The command could not be started: ${(error as Error).message}`);
-        }
-        // Building a wall takes time: the call may have ended meanwhile.
-        if (over || input.signal.aborted) {
-          walled.release();
-          throw new Error(CALL_ENDED_RUN);
-        }
-        const result = await runCommand(walled.argv, {
-          cwd: walled.cwd,
-          env: walled.env,
-          label: walled.label,
-          timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
-          signal: input.signal,
-          startedAt,
-          onStart: (record) => {
-            recorder.started({ runId, criterionId: options?.criterionId ?? '', checkName: 'evaluator', process: record, startedAt, roleCallId: input.callId, argv: [...argv] });
-            this.log(`${input.label}: the evaluator started ${argv[0]} as process ${record.pid} (${record.executable})`);
-          },
-        }).finally(walled.release);
-        if (result.kind === 'not_started') throw new Error(`The command could not be started: ${result.reason}`);
-        const run: CommandRun = {
-          runId,
-          exitCode: result.exitCode,
-          signal: result.signal,
-          timedOut: result.timedOut,
-          durationMs: result.durationMs,
-          outputBytes: result.outputBytes,
-          outputDigest: result.outputDigest,
-          outputTail: result.outputTail,
-        };
-        if (!result.groupGone) {
-          // Left recorded as open, so the next start tries again.
-          this.log(`${input.label}: could not stop a process the evaluator's command left running`);
-        } else {
-          recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
-        }
-        if (result.stopped) throw new Error('The run was stopped: the order was cancelled or the service is stopping.');
-        return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: run.outputTail };
+        if (over || input.signal.aborted) return Promise.reject(new Error(CALL_ENDED_RUN));
+        const made = ran(argv, options);
+        running.add(made);
+        const forget = (): void => void running.delete(made);
+        made.then(forget, forget);
+        return made;
       },
     };
   }
@@ -4244,13 +4301,16 @@ export class Engine {
         recorder,
         reportUsage: count,
         label,
-        orderId: null,
+        home: (call) => this.canaryHome(run.runId, call),
       });
       let response: JudgeResponse;
       try {
         response = parseJudgeResponse(await run.executor.judge(request, tools, signal), askedIds, true);
       } catch (error) {
         response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
+      } finally {
+        // What the evaluator started (a command, a process) is stopped before the copy it ran in goes.
+        await tools.dispose();
       }
       if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
       for (const entry of response.usage) count(entry);
@@ -4785,9 +4845,6 @@ export class Engine {
 const MAX_TIMER_MS = 2_000_000_000;
 
 // Why the service ended a call, as a sentence.
-// What a canary run's judge tools say to `spawn` until the run records the processes of its calls.
-const SPAWN_NOT_IN_CANARY = 'spawn is not available in a canary run.';
-
 const CALL_ENDED_START = 'The call has ended: no process can start.';
 const CALL_ENDED_RUN = 'The call has ended: no command can run.';
 const CALL_ENDED_COPY = 'The call has ended: the copy of the project it ran in is gone.';

@@ -84,6 +84,9 @@
 //                "spawnDetached"?: true  -- do not wait for the process: the step answers while it runs, 1.5 s
 //                                after it started (the service ends it with the call)
 //                "spawnThen"?: [argv...] -- once the first has ended, run this one too
+//                "runDetached"?: [argv...]  -- (judge) start this command through `run` and do not wait for it: the step answers
+//                              1.5 s later, while it runs (the service ends it with the call); what came of it is a
+//                              "detached-<purpose>" line of the "trace" file
 //                "lateSpawn"?: [argv...], "lateRun"?: [argv...], "lateAfterMs"?: number
 //                              -- keep the tools and use them `lateAfterMs` (1000) after the step, when its call
 //                                 has ended; what came of it is a "late-<purpose>" line of the "trace" file
@@ -412,6 +415,18 @@ export class ScriptedExecutor implements ExecutorAdapter {
       }
     }
     if (Array.isArray(step.spawn)) await this.spawnFor(step, tools, seen);
+    if (Array.isArray(step.runDetached)) {
+      const argv = step.runDetached.map(String);
+      const note = (line: string): void => {
+        if (this.traceTo !== null) appendFileSync(this.traceTo, `${JSON.stringify({ purpose: `detached-${request.purpose}`, call: request.call, originalRequest: request.originalRequest, seen: [line] })}\n`);
+      };
+      (tools.run?.(argv) ?? Promise.reject(new Error('this role has no run tool'))).then(
+        (run) => note(`detached run ${argv.join(' ')}: ${run.runId}: exit ${run.exitCode ?? run.signal}`),
+        (error: unknown) => note(`detached run ${argv.join(' ')} refused: ${error instanceof Error ? error.message : String(error)}`),
+      );
+      // So that the wall has really started it before the step answers.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     if (this.traceTo !== null) appendFileSync(this.traceTo, `${JSON.stringify({ purpose: request.purpose, call: request.call, originalRequest: request.originalRequest, seen })}\n`);
     if (Array.isArray(step.lateSpawn) || Array.isArray(step.lateRun)) this.useToolsLater(request, tools, step);
     const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);

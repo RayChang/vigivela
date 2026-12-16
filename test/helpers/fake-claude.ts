@@ -12,13 +12,16 @@
 //   { "failure": { "status": 429, "text": "..." } }      an error result
 //   { "raw": "text", "exit": 1 }                          not the agreed output at all
 //   { "wait": true, "edits": [...] }                      makes the edits, then runs until it is stopped
-// A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve"
-// and "arbitrate". A role is told from the schema it is given (`--json-schema`). A step of a role may hold
+// A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve",
+// "arbitrate" and, for the evaluator at judgment, "commands" (the first run of a judgment: what to run) and "judge"
+// (the second: the verdicts). A role is told from the schema it is given (`--json-schema`). A step of a role may hold
 // "when": { "promptHas": ["text"...], "promptLacks": ["text"...] }; the first step of the list whose condition
 // holds is the one played (a step with no condition always holds), and the n-th is played where no step has
 // one. Behind a wall nothing can be written down (the counters too), so a drill that runs a role behind one
 // tells its steps apart by what the prompt holds.
 // A step may hold "delayMs": it waits that long before it answers (and is stopped by the service if the call's time runs out).
+// In an answer, a text that is exactly "{{run:N}}" is the ID of the N-th run the service's commands made, as the
+// prompt of the second run of a judgment gives them ("Run <id>"); where there is none, "run_none".
 // In the text of an answer, {{seen}} is replaced by the JSON of what this run saw, as text: the arguments,
 // the working directory and what lies in it, the names of the variables, the standard input (as much as a
 // text of an answer may hold; its length and the script's "markers" that it holds are always there) and
@@ -48,7 +51,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   version?: string;
   auth?: Record<string, unknown>;
   authWithKey?: Record<string, unknown>;
-  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[] }[];
+  scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[]; commands?: unknown[]; judge?: unknown[] }[];
   // Words a run reports it found in its standard input.
   markers?: string[];
   login?: 'keychain';
@@ -93,15 +96,19 @@ const kindsOf = (): string[] => {
   }
 };
 const kinds = kindsOf();
-const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' = kinds.includes('agree')
+const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge' = kinds.includes('agree')
   ? 'negotiate'
-  : kinds.includes('decision')
-    ? 'arbitrate'
-    : kinds.includes('approach')
-      ? 'resolve'
-      : tools.split(',').includes('Edit')
-        ? 'execute'
-        : 'intake';
+  : kinds.includes('commands')
+    ? 'commands'
+    : kinds.includes('verdicts')
+      ? 'judge'
+      : kinds.includes('decision')
+        ? 'arbitrate'
+        : kinds.includes('approach')
+          ? 'resolve'
+          : tools.split(',').includes('Edit')
+            ? 'execute'
+            : 'intake';
 // A scenario is chosen by the person's request alone. The rest of the prompt
 // (the work order, the documents) repeats words of other scenarios.
 const asked = /# The request, as the person wrote it\n\n([\s\S]*?)\n(?:\n# |$)/.exec(prompt)?.[1] ?? prompt;
@@ -337,6 +344,16 @@ if (step.wait === true) {
   let answerJson = step.answer === undefined ? undefined : JSON.stringify(step.answer);
   if (answerJson !== undefined && peeked !== null) answerJson = inText(answerJson, '{{peeked}}', peeked);
   if (answerJson !== undefined && answerJson.includes('{{seen}}')) answerJson = inText(answerJson, '{{seen}}', seenBy());
-  const answer = answerJson === undefined ? undefined : (JSON.parse(answerJson) as unknown);
+  const runs = [...prompt.matchAll(/^Run (run_\w+)$/gm)].map((m) => m[1] ?? '');
+  const withRuns = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      const n = /^\{\{run:(\d+)\}\}$/.exec(value)?.[1];
+      return n === undefined ? value : (runs[Number(n) - 1] ?? 'run_none');
+    }
+    if (Array.isArray(value)) return value.map(withRuns);
+    if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withRuns(v)]));
+    return value;
+  };
+  const answer = answerJson === undefined ? undefined : withRuns(JSON.parse(answerJson));
   result({ result: 'done', ...(answer === undefined ? {} : { structured_output: answer }) });
 }

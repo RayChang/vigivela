@@ -17,6 +17,7 @@ import {
   type WorkOrder,
 } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
+import type { ProcessRecord } from '../executor/process.ts';
 import type { Database } from './database.ts';
 
 // --- Cases --------------------------------------------------------------------------
@@ -165,6 +166,31 @@ export function latestRun(db: Database, projectId: string): CanaryRun | undefine
 // Runs a restart found open: the service that made them is gone.
 export function listOpenRuns(db: Database): CanaryRun[] {
   return db.query<RawRun, []>('SELECT * FROM canary_runs WHERE ended_at IS NULL ORDER BY rowid').all().map(toRun);
+}
+
+// --- The processes of a run's judge calls -------------------------------------------
+
+// The process a canary run's judge call started, recorded as an attempt's is: the process group and the kernel's start
+// time. One at a time per run; the next replaces it once the one before has ended.
+export function recordRunProcess(db: Database, runId: string, record: ProcessRecord): void {
+  db.query('UPDATE canary_runs SET process = ?, process_ended_at = NULL WHERE run_id = ?').run(JSON.stringify(record), runId);
+}
+
+export function markRunProcessEnded(db: Database, runId: string, now: string): void {
+  db.query('UPDATE canary_runs SET process_ended_at = ? WHERE run_id = ? AND process IS NOT NULL AND process_ended_at IS NULL').run(now, runId);
+}
+
+// Whether a process of the run is on record that was not seen to end.
+export function runProcessOpen(db: Database, runId: string): boolean {
+  return (db.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM canary_runs WHERE run_id = ? AND process IS NOT NULL AND process_ended_at IS NULL').get(runId)?.n ?? 0) > 0;
+}
+
+// Runs (open or ended) whose process was not seen to end: a crash left it.
+export function listOpenProcessRuns(db: Database): { runId: string; process: ProcessRecord }[] {
+  return db
+    .query<{ run_id: string; process: string }, []>('SELECT run_id, process FROM canary_runs WHERE process IS NOT NULL AND process_ended_at IS NULL ORDER BY rowid')
+    .all()
+    .map((r) => ({ runId: r.run_id, process: JSON.parse(r.process) as ProcessRecord }));
 }
 
 // Known tokens of the project's runs started since `since`: they count against
