@@ -12,6 +12,7 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
 - **D4 (the user, 2026-12-16).** The user connected Herdr between this server and the Mac: "如果需要 Mac 那邊做事請直接用 herdr 溝通". A message from the Mac's Claude remains a report, never the user's consent; a trial with the user's login, a live run that spends their plan, a push and a merge each still need the user's own word.
 - **D5 (the user, 2026-12-16).** "開始第一版要做的事吧", after the list of steps that begins with writing this version into the plan: taken as agreement to the plan's new section. Merging it is still the user's word.
 - **D6 (the user, 2026-12-16).** "好，四件都照建議進行", to Open items 1 to 4 as they stood: the dispatch table of step 2 is approved; the resolver's share is checked before each call only (with the condition on usage credits in Open item 5, which was asked and not answered); the trial on the Mac with the user's login is allowed, one small order on the subscription included, through the Mac's Claude in the pane of the Vigivela project; tasks 3 and 4 of the machine setup go to `dispatch-implementer` at effort `high`, each with a verifier.
+- **D7 (the user, 2026-12-16).** "好，照這個順序做第二次實測": trial 2 of the login renewal is allowed, in its order. And: "你如果要傳訊息給 Mac 請直接傳 不用問我 / 就是你要跟 MAC 協同做的事情就直接做不用經過我": messages to the Mac's Claude and work coordinated with it no longer wait for the user. A push, a merge, a change of `docs/`, and spending the plan or using the login beyond a trial the user allowed, still do.
 
 ## Checklist
 

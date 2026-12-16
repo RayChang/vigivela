@@ -10,7 +10,7 @@ The user, 2026-12-16, taking the recommendation ("這三件事可以採取你的
 
 - [x] What the documentation says (below)
 - [x] Trial 1 on the user's Mac, 2026-12-16: `claude auth status` does not renew (below)
-- [ ] Trial 2: a command that renews (the user's word first)
+- [ ] Trial 2: a command that renews (allowed, D7)
 - [ ] The design of the renewal call, with acceptance criteria
 - [ ] Built with drills (stand-in program), on Linux and on a Mac
 - [ ] A day-long live run on the Mac with no person signing in (step 5 of the first version)
@@ -53,7 +53,7 @@ Run by the Mac's Claude in the Vigivela pane, which the user confirmed there; re
 - **So:** `auth status` reads the file and reports the login and its end, without looking at the access token or reaching any host. It renews nothing. The order of step 3 was not run, as agreed.
 - **The end of the login itself** is 2027-01-11, about four weeks after the sign-in of 2026-12-14: renewal keeps the access token alive within that, and a person signs in again about once a month whatever the way of renewal. To be said in the plan's gate ("no re-sign-in for more than a day" holds; "never" does not).
 
-## Trial 2 (proposed; needs the user's word)
+## Trial 2 (allowed by the user on 2026-12-16, D7 of the first version)
 
 The same narrow wall with the model's host (`api.anthropic.com`) let through as well, and the same login directory:
 
@@ -63,5 +63,5 @@ The same narrow wall with the model's host (`api.anthropic.com`) let through as 
 
 ## Open items
 
-1. **Trial 2** (above) needs the user's word: it uses their login, and its step 2 or 3 spends their plan.
+1. **Trial 2** (above): sent to the Mac's Claude on 2026-12-16; waiting for its report.
 2. **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
