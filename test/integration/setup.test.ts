@@ -7,6 +7,8 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { createServer, connect as connectSocket } from 'node:net';
+import { spawnSync } from 'node:child_process';
 import type { ConfigView, ErrorRecord, InitPreview, MachineSettingsView, OrderList, SetupOutcome } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, SUBSCRIPTION, standInPaths, useFakeClaude, type FakeClaude, type FakeScript } from '../helpers/claude.ts';
@@ -325,9 +327,22 @@ function filesUnder(dir: string): string[] {
   return out;
 }
 
-test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key file and the model, and is in no other file, in the service log, the database or the CLI\'s output; it is shown nowhere', async () => {
+test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key file and the model, and is in no other file, in the service log, the database, the CLI\'s output, a request to the service or a process\'s arguments; it is shown nowhere', async () => {
   const d = await setupModel(() => ({ say: 'ready' }), {}, { choose: false });
-  const t = openTerminal(d.sb, d.sb.base, ['setup']);
+  // Every byte the CLI sends to the service passes a relay that keeps it: the CLI is given the relay's socket.
+  const relayDir = join(d.sb.base, 'relay');
+  mkdirSync(relayDir, { mode: 0o700 });
+  const sent: Buffer[] = [];
+  const relay = createServer((client) => {
+    const upstream = connectSocket(join(d.sb.runtimeDir, 'vigivela.sock'));
+    client.on('data', (chunk: Buffer) => sent.push(Buffer.from(chunk)));
+    client.pipe(upstream);
+    upstream.pipe(client);
+    client.on('error', () => upstream.destroy());
+    upstream.on('error', () => client.destroy());
+  });
+  await new Promise<void>((resolve) => relay.listen(join(relayDir, 'vigivela.sock'), resolve));
+  const t = openTerminal({ ...d.sb, env: { ...d.sb.env, VIGIVELA_RUNTIME_DIR: relayDir } }, d.sb.base, ['setup']);
   const list = await t.waitFor('Choose (no default): ');
   assert.match(list, /2 {2}Model API {5}needs a key, paid for by use of that key/);
   t.send('2\n');
@@ -341,6 +356,11 @@ test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key 
   t.send(`${KEY}\n`);
   const saved = await t.waitFor('Agree to that payer? [Y/n] ');
   assert.match(saved, /saved {3}the key is in this machine's key file as ANTHROPIC_API_KEY \(added\); the service keeps only the reference machine:ANTHROPIC_API_KEY/);
+  // While the CLI waits with the key typed, no process of the machine has it among its arguments.
+  const processes = spawnSync('ps', ['axww', '-o', 'args='], { encoding: 'utf8' });
+  assert.equal(processes.status, 0, processes.stderr);
+  assert.match(processes.stdout, /vigivela/, 'the list of processes was read');
+  assert.equal(processes.stdout.includes(KEY), false, 'not in the arguments of any process');
   assert.match(saved, /The model API, with the key at machine:ANTHROPIC_API_KEY, is paid for by api_key:machine:ANTHROPIC_API_KEY@/);
   t.send('\n');
   await t.waitFor('Send it? [Y/n] ');
@@ -349,6 +369,12 @@ test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key 
   assert.equal(done.code, EXIT.ok, done.stdout);
   assert.match(done.stdout, /This machine is ready\./);
   assert.match(done.stdout, /key at machine:ANTHROPIC_API_KEY/);
+  await new Promise<void>((resolve) => relay.close(() => resolve()));
+  // The CLI's requests went through the relay, and none of them carried the key: only its reference.
+  const requests = Buffer.concat(sent).toString('utf8');
+  assert.match(requests, /tryout\.run/, 'the requests passed the relay');
+  assert.match(requests, /machine:ANTHROPIC_API_KEY/);
+  assert.equal(requests.includes(KEY), false, 'not in any request to the service');
 
   // The key was used: the model service got it in the call of the try-out.
   assert.equal(d.model.requests.length, 1);
