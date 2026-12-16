@@ -2,6 +2,10 @@
 
 Step 4 of the first version (`docs/vigivela-implementation-plan.md`, "The first version"; record of the version: `tasks/2026-12-16-first-version/todo.md` on branch `docs/first-version-plan`). Branch `feature/basic-policy-roles`, from `feature/machine-settings-tryout` at `9b97d94` (stacked on steps 2 and 3, all unmerged).
 
+## Decisions
+
+- **D1 (the user, 2026-12-17).** "好，照這個做第四步", to the proposal below as it was explained in plain words: the resolver and the evaluator in `shadow`, the review of the draft before work up to two rounds (A) and the arbiter before an autonomous change (B) on, and the specification's paragraph changed accordingly. The explanation said the calls use the subscription's allowance; that on the model API they are the key's money was not said, and is recorded in `design.md` and told to the user with the next report.
+
 ## Why it needs the user first
 
 - Decision J16 of stage 5 (`tasks/2026-12-14-judging-roles/todo.md`) kept the basic policy unchanged: turning the roles on in it, even in `shadow`, makes every project that accepts it spend on calls it did not ask for, and that is the user's to decide. Open item 3 there recommended doing it "after the first live check, as a new version of it that each owner accepts". The plan of the first version puts it before the live runs (step 4 before step 5), and the user took that order on 2026-12-16.
@@ -27,7 +31,8 @@ What it costs: each order gains up to two reviews of its draft, one judgment per
 
 ## Checklist
 
-- [ ] The user agrees to the proposal, or changes A, B or the numbers
+- [x] The user agrees to the proposal (D1)
+- [x] The design with acceptance criteria (`design.md`)
 - [ ] A reader who did not write it checks it against the design of autonomous delivery and the specification
 - [ ] Dispatch table, approved by the user
 - [ ] Build: the new basic policy text and digest, red first; drills that an owner who accepted the old one keeps it, and that the new one calls every role in shadow with the scripted executor and with the stand-in of Claude Code
