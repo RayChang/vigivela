@@ -5,6 +5,7 @@ Step 4 of the first version (`docs/vigivela-implementation-plan.md`, "The first 
 ## Decisions
 
 - **D1 (the user, 2026-12-17).** "好，照這個做第四步", to the proposal below as it was explained in plain words: the resolver and the evaluator in `shadow`, the review of the draft before work up to two rounds (A) and the arbiter before an autonomous change (B) on, and the specification's paragraph changed accordingly. The explanation said the calls use the subscription's allowance; that on the model API they are the key's money was not said, and is recorded in `design.md` and told to the user with the next report.
+- **D2 (the user, 2026-12-17).** "好，照這個分工開工", to the dispatch table in `dispatch.md` as explained in plain words: task 1 to an implementer on the scoped tier at high effort, task 2 to a verifier, task 3 in the main session.
 
 ## Why it needs the user first
 
