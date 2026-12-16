@@ -22,7 +22,7 @@ import type { HealthResult } from '../../src/core/protocol.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { ENGINES, engineMissing, ENGINE_NAME, wallEnv, type Engine } from '../helpers/wall.ts';
 import { FAIL_K, keepSeedCase, runCanaries, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
-import { acceptChecks, acceptPolicy, checksFile, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, report, script, setup as baseSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 const leftovers: number[] = [];
 afterEach(async () => {
@@ -32,6 +32,8 @@ afterEach(async () => {
       process.kill(-pid, 'SIGKILL');
     } catch {}
   }
+  // The long processes of the stopped-call and ended-call drills (their own numbers), should one of those tests fail with one running.
+  for (const sleeping of ['sleep 291', 'sleep 292', 'sleep 293']) spawnSync('pkill', ['-f', sleeping]);
   await cleanup();
 });
 
@@ -381,5 +383,94 @@ for (const engine of ENGINES) {
     const replays = trace('judge').slice(before);
     assert.ok(replays.length >= 2, 'the case was replayed plain and steered');
     for (const t of replays) assert.match(spawned(t), /^could not spawn sh -c echo spawned-here: spawn is not available in a canary run\.$/, `a canary's judgment: ${spawned(t)}`);
+  });
+}
+
+// --- A call that is stopped or throws while its process runs, and tools used after their call ended --------
+
+// The directory the service makes its copies in: nothing may be left in it once the calls are over.
+const leftInWork = (d: Drill): string[] => {
+  const copies = join(d.sb.stateDir, 'work');
+  return existsSync(copies) ? readdirSync(copies) : [];
+};
+const callOutcomes = (d: Drill, orderId: string, purpose: string): CallProcess[] => callProcesses(d, orderId).filter((c) => c.purpose === purpose);
+
+for (const engine of ENGINES) {
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: an order cancelled while a role's process runs stops the process and what it started, and leaves no copy behind`, async () => {
+    // The process starts a second one in its group and waits for it.
+    const { executorScript } = await traced([lone([{ respond: 'agree', spawn: ['sh', '-c', 'sleep 291 & sleep 291'] }])]);
+    const d = await setup(engine, executorScript, LONE_RULES);
+    const orderId = await submit(d, 'lone');
+    const recorded = await waitFor("the role's process to be recorded", async () => callProcesses(d, orderId).find((c) => c.process !== null)?.process ?? undefined);
+    const pid = (JSON.parse(recorded) as { pid: number }).pid;
+    leftovers.push(pid);
+    await waitFor('what the process started to run', async () => (anyRunning('sleep 291') ? true : undefined));
+    assert.ok(running(pid), "the role's process runs");
+    // A stop within about a second of the start can leave the inner process running under srt (the runtime's
+    // `--new-session` gap, recorded apart): stop it after that.
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const state = await until(d, orderId, 'the order is under way', (s) => s.state !== 'closed');
+    await decideOk(d, 'cancel', orderId, state.stateVersion, 'Not needed.');
+    await waitFor("the role's process to end", async () => (running(pid) ? undefined : true), 10_000);
+    const closed = await until(d, orderId, 'closure', inState('closed'));
+    assert.equal(closed.outcome, 'cancelled');
+    const [call] = await waitFor('the call to be recorded as ended', async () => {
+      const calls = callOutcomes(d, orderId, 'negotiate');
+      return calls[0]?.process_ended_at && calls[0].outcome !== null ? calls : undefined;
+    });
+    assert.ok(call?.process_ended_at, 'the end of the process is recorded');
+    assert.equal(anyRunning('sleep 291'), false, 'what the process started outlived its call');
+    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    assert.equal(call?.outcome, 'agree', 'the call is recorded as the script answered it once stopped');
+  });
+
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a role step that starts a long process and then throws leaves no process and no copy behind`, async () => {
+    const { executorScript } = await traced([
+      lone([{ respond: 'throw', message: 'the adapter fell over', spawn: ['sh', '-c', 'sleep 292 & sleep 292'], spawnDetached: true }, { respond: 'agree' }]),
+    ]);
+    const d = await setup(engine, executorScript, LONE_RULES);
+    const orderId = await submit(d, 'lone');
+    const call = await waitFor('the call that threw to be recorded', async () => {
+      const found = callOutcomes(d, orderId, 'negotiate').find((c) => c.outcome === 'error');
+      return found?.process_ended_at ? found : undefined;
+    });
+    const pid = (JSON.parse(call.process ?? '{"pid":0}') as { pid: number }).pid;
+    leftovers.push(pid);
+    assert.ok(pid > 1, 'the process was recorded');
+    assert.equal(running(pid), false, 'the process outlived the call that threw');
+    assert.equal(anyRunning('sleep 292'), false, 'what the process started outlived the call that threw');
+    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    assert.match(d.service.log(), /stopped executor process \d+ of role call rcl_\w+, which outlived its call/);
+  });
+
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: the tools of a role call refuse spawn and run once the call has ended, start nothing and make no copy, while another call is live`, async () => {
+    const rules = {
+      gates: { start: 'auto', accept: 'shadow' },
+      acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
+      admission: ADMISSION,
+      limits: { negotiationRounds: 1 },
+    };
+    const { executorScript, trace } = await traced([
+      {
+        match: 'ended call',
+        intake: [{ respond: 'proposal', proposal: proposal({ criteria: [says, human], budget: budget(3) }) }],
+        // The evaluator keeps its tools and uses them a second after it answered, while the worker's attempt (which runs a few seconds) is live.
+        negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Judge it.' }], lateSpawn: ['sh', '-c', 'sleep 293'], lateAfterMs: 1000 }],
+        execute: [{ ...CORRECT, spawn: ['sh', '-c', 'sleep 4'] }],
+        judge: [{ respond: 'verdicts', verdicts: [{ criterionId: 'J', verdict: 'pass', note: 'Looks right.' }], lateRun: ['sh', '-c', 'echo late-ran'], lateSpawn: ['sh', '-c', 'sleep 293'], lateAfterMs: 1000 }],
+      },
+    ]);
+    const d = await setup(engine, executorScript, rules);
+    const orderId = await submit(d, 'ended call');
+    await until(d, orderId, 'the judgment of a criterion', pendingKind('judge_criteria'));
+    const later = await waitFor('both late attempts to be written', async () => (trace('late-negotiate').length > 0 && trace('late-judge').length > 0 ? [...trace('late-negotiate'), ...trace('late-judge')] : undefined), 15_000);
+    const seen = later.flatMap((t) => t.seen);
+    for (const line of seen) assert.match(line, /refused: The call has ended/, `a use of the tools after their call: ${line}`);
+    assert.equal(seen.filter((l) => l.startsWith('late spawn')).length, 2, seen.join(' | '));
+    assert.equal(seen.filter((l) => l.startsWith('late run')).length, 1, seen.join(' | '));
+    assert.equal(anyRunning('sleep 293'), false, 'a process started after its call ended');
+    assert.deepEqual(leftInWork(d), [], 'a copy was made after the call ended');
+    // Only the one process of each call is on record.
+    for (const c of callProcesses(d, orderId)) assert.equal(c.process, null, `${c.purpose}: no process was recorded`);
   });
 }
