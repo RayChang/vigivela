@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-17] capture | Agent coordination lessons
+- New page: [[lessons/agent-coordination]]: waiting loops that searched for their own command line, a peer's state reported as current from an old report, a report that waited on the Mac
+- Index: the page added under lessons
+
 ## [2026-12-17] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 39
