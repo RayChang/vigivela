@@ -369,6 +369,28 @@ test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key 
   assert.notEqual(view.defaultExecutor?.tried, null);
 });
 
+test.skipIf(!canTalk)('(5) a key pasted where its reference is asked for is not sent to the service and not shown again', async () => {
+  const pasted = 'sk-made-up-pasted-at-reference-4d2a';
+  const d = await setupModel(() => ({ say: 'ready' }), {}, { choose: false });
+  const t = openTerminal(d.sb, d.sb.base, ['setup']);
+  await t.waitFor('Choose (no default): ');
+  t.send('2\n');
+  await t.waitFor('or press Enter to type the key itself: ');
+  t.send(`${pasted}\n`);
+  const told = await t.waitFor('Choose (no default): ');
+  assert.match(told, /What was given is not a credential reference, and is not repeated here in case it is a key\./);
+  assert.match(told, /If that was the key itself, it was not saved or sent anywhere/);
+  t.send('\x04');
+  const done = await t.end();
+  // Once: the terminal's own echo of what was typed, and nothing after it.
+  assert.equal(done.stdout.split(pasted).length - 1, 1, done.stdout);
+  assert.equal(d.service.log().includes(pasted), false, 'not in the service log');
+  assert.equal(d.model.requests.length, 0);
+  const holding = filesUnder(d.sb.base).filter((file) => readFileSync(file).includes(pasted));
+  assert.deepEqual(holding, [], 'in no file under the sandbox');
+  assert.equal((await show(d.sb)).defaultExecutor, null);
+});
+
 // --- 6. Broken off: the next run shows what was saved and goes on ----------------------------------------------
 
 test.skipIf(!canTalk)('(6) broken off after the key is typed, the next setup shows the key that was saved and goes on; broken off at the try-out, the default is not saved', async () => {

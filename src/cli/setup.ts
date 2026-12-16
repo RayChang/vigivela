@@ -27,6 +27,7 @@ import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import type { RpcMethod } from '../core/protocol.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
+import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { ask, yesNo } from './interactive.ts';
 import { promptSecret } from './secret-prompt.ts';
@@ -415,7 +416,18 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
 // Where the key is kept: a reference the owner names, or a key typed here (not shown, written to the machine's key file).
 async function chooseKey(): Promise<string | null> {
   const reference = await answer(`  Where is the key kept? Type a reference (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>), or press Enter to type the key itself: `);
-  if (reference !== '') return reference;
+  if (reference !== '') {
+    // Checked here, so that a key pasted at this question is neither sent to the service nor shown again.
+    try {
+      parseCredentialReference(reference);
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      out(`  ${error.message}`);
+      out('  If that was the key itself, it was not saved or sent anywhere: press Enter at this question to type it unseen.');
+      return null;
+    }
+    return reference;
+  }
   const name = (await answer(`  Name to keep it under in this machine's key file (Enter: ${DEFAULT_KEY_NAME}): `)) || DEFAULT_KEY_NAME;
   const typed = await promptSecret('  Key (it is not shown): ');
   if (typed === null) throw new Stopped();
