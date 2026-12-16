@@ -36,6 +36,7 @@
 - [[decisions/model-api-executor|The model API as a project's executor]] — The service calls the model outside the wall and carries out what it asks for through its own checks; the key is a reference read at each call, who pays includes the address called, and an authorization does not carry over to another executor.
 - [[decisions/key-stores|Where a key is kept]] — A key stays where its owner keeps it and the service holds a reference: no store is required over another, and the directory of the project's key file is kept from every executor.
 - [[decisions/judging-roles|The judging roles (resolver, evaluator, arbiter)]] — Stage 5 gives three gates to roles that judge: each is a separate call, the service checks what it returns, and a person stays the fallback.
+- [[decisions/machine-setup|Setting up a machine (setup, doctor, the try-out)]] — What is true of a machine is settled once and kept as machine settings with their history; the payer is always the owner's word, and a default is saved only after a try-out answered or was declined.
 
 ## lessons
 
@@ -50,6 +51,7 @@
 - [[lessons/mac-wall|Mac wall lessons]] — Pitfalls found while building the sandbox runtime wall for macOS, each with its signal and a tripwire.
 - [[lessons/judging-roles|Judging roles lessons]] — Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries, the audit and the live check of the roles, each with its signal and a tripwire.
 - [[lessons/claude-code-roles|Claude Code roles lessons]] — Pitfalls found while letting Claude Code play the resolver, the arbiter and the evaluator, each with its signal and a tripwire.
+- [[lessons/machine-setup|Machine setup lessons]] — Pitfalls found while building the machine settings, the try-out and vigivela setup, and while running the suite on a Mac, each with its signal and a tripwire.
 
 ## Sources (4)
 
