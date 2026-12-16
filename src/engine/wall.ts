@@ -250,6 +250,27 @@ function offWall(): Wall {
   };
 }
 
+// How a missing package is installed on this system, named for the owner to
+// run: the service runs no such command. The system's own package manager comes
+// first, since what it installs lies in a directory the wall shows.
+const INSTALLERS: readonly (readonly [string, (pkg: string) => string])[] = [
+  ['apt-get', (pkg) => `apt-get install ${pkg}`],
+  ['dnf', (pkg) => `dnf install ${pkg}`],
+  ['yum', (pkg) => `yum install ${pkg}`],
+  ['zypper', (pkg) => `zypper install ${pkg}`],
+  ['pacman', (pkg) => `pacman -S ${pkg}`],
+  ['apk', (pkg) => `apk add ${pkg}`],
+];
+
+export function installRemedy(pkg: string, path: string | undefined): string {
+  const admin = process.getuid?.() === 0 ? '' : 'sudo ';
+  for (const [program, command] of INSTALLERS) {
+    if (findProgram(program, path) !== null) return `Install ${pkg} (on this system: ${admin}${command(pkg)})`;
+  }
+  if (findProgram('brew', path) !== null) return `Install ${pkg} (on this system: brew install ${pkg})`;
+  return `Install ${pkg}`;
+}
+
 export function unavailableWall(detail: string, remedy = 'Install bubblewrap'): Wall {
   const message = `No process can be started: this system cannot confine it (${detail}). ${remedy}, or run the service with VIGIVELA_WALL=off to work without confinement.`;
   return {
@@ -381,7 +402,7 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
   // bubblewrap is a program of Linux: on a Mac the remedy is the wall that system has, not a Linux tool.
   if (process.platform === 'darwin') return unavailableWall('the bubblewrap wall is built for Linux, and this system is darwin', 'Run the service with VIGIVELA_WALL=srt for the wall this system has');
   const bwrap = findProgram('bwrap', config.path);
-  if (bwrap === null) return unavailableWall('bwrap is not installed');
+  if (bwrap === null) return unavailableWall('bwrap is not installed', installRemedy('bubblewrap', config.path));
   const options: BwrapOptions = { bwrap, home: homedir(), read, hidden: config.hidden, path: config.path };
   // One trial run: namespaces may be forbidden on this system even though the program exists.
   let trial;
