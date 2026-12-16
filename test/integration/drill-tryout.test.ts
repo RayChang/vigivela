@@ -13,7 +13,7 @@ import { BILLING, SUBSCRIPTION, useFakeClaude, standInPaths, type FakeClaude, ty
 import { cleanup, isAlive, makeSandbox, queryDb, startService, waitFor, type Sandbox, type ServiceHandle } from '../helpers/harness.ts';
 import { filesHolding, setupModel, type ModelDrill } from '../helpers/model.ts';
 import { serviceRpc } from '../helpers/orders.ts';
-import { wallEnv } from '../helpers/wall.ts';
+import { MAC, wallEnv } from '../helpers/wall.ts';
 
 const leftovers: number[] = [];
 afterEach(async () => {
@@ -293,7 +293,8 @@ test('the wall is unavailable: nothing starts, and it fails as confinement with 
   assert.equal(failed.status, 200, JSON.stringify(failed.body));
   assert.equal(failed.body.outcome, 'failed');
   assert.equal(failed.body.failure?.kind, 'confinement');
-  assert.match(failed.body.failure?.reason ?? '', /bwrap is not installed/);
+  // The wall's own reason: on a Mac the bubblewrap wall refuses before it looks for a program, since it is built for Linux.
+  assert.match(failed.body.failure?.reason ?? '', MAC ? /the bubblewrap wall is built for Linux, and this system is darwin/ : /bwrap is not installed/);
   assert.doesNotMatch(failed.body.failure?.reason ?? '', /VIGIVELA_WALL=off/, 'never a way to turn the wall off');
   assert.equal(fake.prints().length, 0, 'nothing was started');
   assert.equal(settings(sb).length, 0);
