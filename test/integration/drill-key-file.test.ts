@@ -154,7 +154,7 @@ test('a key file that would give the key away is not used: nothing can be chosen
   assert.equal(d.model.requests.length, 0, 'choosing calls no model');
   // What is no name of a line: no file is looked for.
   for (const [reference, code, message] of [
-    ['file:', 1, /"file:" is not a credential reference\. Give <store>:<name>, with one of these stores: file, machine, env, command, secret-service, keychain\./],
+    ['file:', 1, /What was given is not a credential reference, and is not repeated here in case it is a key\. Give <store>:<name>, with one of these stores: file, machine, env, command, secret-service, keychain\./],
     ['file:../keys', 2, /"credential" must be a credential reference, <store>:<name>\./],
     ['file:.vigivela/secrets/keys.env', 2, /"credential" must be a credential reference, <store>:<name>\./],
   ] as const) {

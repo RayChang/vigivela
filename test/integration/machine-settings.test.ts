@@ -178,6 +178,12 @@ test('a default executor that "config executor" would refuse is refused here wit
     assert.equal(machine.body.error.message, project.body.error.message, JSON.stringify(params));
   }
   assert.deepEqual(rows(d.sb), []);
+  // `vigivela setup` asks who pays by sending a change that does not say it: the refusal names the payer
+  // and nothing is written. If such a change were ever accepted, setup would save a default unasked.
+  const unsaid = await asMachine({ ...base, executor: 'claude-code' });
+  assert.equal(unsaid.status >= 400, true, JSON.stringify(unsaid.body));
+  assert.equal(unsaid.body.error.details?.billingSource, BILLING, JSON.stringify(unsaid.body));
+  assert.deepEqual(rows(d.sb), [], 'a change that does not say who pays writes nothing');
   // And what `config executor` accepts is accepted here, with the same payer.
   const ok = await asMachine({ ...base, executor: 'claude-code', billing: BILLING });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));

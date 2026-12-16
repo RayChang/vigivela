@@ -58,7 +58,7 @@ test('a reference is <store>:<name>, with a store the service can read and a pla
   const refused = (reference: string, message: RegExp): void => {
     assert.throws(() => parseCredentialReference(reference), (error: unknown) => error instanceof CredentialError && message.test(error.message), reference);
   };
-  refused('anthropic', /is not a credential reference\. Give <store>:<name>, with one of these stores: file, machine, env, command, secret-service, keychain\./);
+  refused('anthropic', /is not a credential reference, and is not repeated here in case it is a key\. Give <store>:<name>, with one of these stores: file, machine, env, command, secret-service, keychain\./);
   refused('vault:anthropic', /names the store "vault", which the service cannot read\. The stores it can read: file, machine, env, command, secret-service, keychain\./);
   // The three stores that need nothing installed.
   assert.deepEqual(parseCredentialReference('file:ANTHROPIC_API_KEY'), { store: 'file', name: 'ANTHROPIC_API_KEY' });
@@ -69,6 +69,10 @@ test('a reference is <store>:<name>, with a store the service can read and a pla
   // A name is one word: it becomes an argument of the store's program.
   for (const name of ['', '-w', 'a b', 'a;b', '$(id)', 'a/b', '../x', 'x'.repeat(65), 'a\nb']) refused(`secret-service:${name}`, /is not a credential reference/);
   refused('constructor:x', /names the store "constructor", which the service cannot read/);
+  // A key pasted where a reference belongs is not repeated in the message, which may be shown, logged or sent on.
+  for (const pasted of ['sk-made-up-pasted-key-7c1e', 'made-up key with spaces']) {
+    assert.throws(() => parseCredentialReference(pasted), (error: unknown) => error instanceof CredentialError && /is not a credential reference/.test(error.message) && !error.message.includes(pasted), pasted);
+  }
 });
 
 test('the value is what the store\'s program prints for the entry filed under vigivela, asked in the service\'s environment', async () => {

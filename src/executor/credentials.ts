@@ -180,7 +180,9 @@ export interface CredentialReference {
 export function parseCredentialReference(reference: string): CredentialReference {
   const match = /^([a-z][a-z-]*):([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/.exec(reference);
   if (!match || match[1] === undefined || match[2] === undefined) {
-    throw new CredentialError(`"${reference}" is not a credential reference. Give <store>:<name>, with one of these stores: ${CREDENTIAL_STORES.join(', ')}.`);
+    // What was given is not repeated: a key pasted where its reference belongs
+    // would otherwise reach a terminal, an answer or a record.
+    throw new CredentialError(`What was given is not a credential reference, and is not repeated here in case it is a key. Give <store>:<name>, with one of these stores: ${CREDENTIAL_STORES.join(', ')}.`);
   }
   const store = Object.hasOwn(STORES, match[1]) ? STORES[match[1]] : undefined;
   if (!store) {
