@@ -81,7 +81,12 @@ const work = (match: string, file: string, judge: Scenario['judge']): Scenario =
 // On a Mac the wall's runtime adds long variables of its own (its proxies, a command for ssh) to the owner's PATH, and the
 // environment no longer fits in the tail of the output the model is shown: what is cut off could not be looked at. So on a
 // Mac it is printed compressed, and the drill reads all of it (the Mac round, tasks/2026-12-15-judging-roles-mac-round/todo.md).
-const ENV_RUN = MAC ? 'env | gzip -9 | base64; cat result.txt' : 'env; cat result.txt';
+// PATH is printed by its length alone: it is the service's, taken from the test runner's, and `bun run test` adds a directory
+// for every one above the checkout. On the Mac that took it from 915 to 1243 characters, and the line no longer fit
+// (tasks/2026-12-16-claude-code-roles/todo.md). The key is not looked for in PATH, which the service never changes.
+const ENV_RUN = MAC
+  ? `env | awk '/^PATH=/ { print "PATH=(" (length($0) - 5) " characters)"; next } { print }' | gzip -9 | base64; cat result.txt`
+  : 'env; cat result.txt';
 const WORK = work('judge me by model', 'result.txt', judging('H', 'pass', ['sh', '-c', ENV_RUN], [{ name: 'read_file', input: { path: '.vigivela/secrets/key.txt' } }]));
 // The environment the run printed: as it is on Linux; on a Mac the one line before the output of cat, unpacked. A line cut by
 // the tail does not unpack, and the drill fails.
