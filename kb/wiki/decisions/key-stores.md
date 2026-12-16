@@ -6,7 +6,7 @@ tags: [decisions, secrets, executors, containment, open-source]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-machine-setup/design.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # Where a key is kept
@@ -58,6 +58,7 @@ Every registered project's directory is listed for each call, not only that of t
 
 ## See also
 
+- [[decisions/machine-setup]]
 - [[decisions/model-api-executor]]
 - [[decisions/sandbox-runtime-wall]]
 - [[lessons/real-executors]]
