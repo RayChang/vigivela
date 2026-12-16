@@ -13,7 +13,7 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] The user approves the dispatch table (2026-12-14)
 - [x] Batch 1: `doctor`, the machine's key file, on Linux
 - [x] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
-- [ ] Machine settings and the try-out (after the judging roles are merged)
+- [ ] Machine settings and the try-out (task 3, then task 4; implementers at effort high per D6, on `feature/machine-settings-tryout` from `feature/claude-code-roles`)
 - [ ] `setup` and the question in `init`
 - [ ] The ten acceptance criteria of `design.md`, on Linux
 - [ ] The same on a Mac

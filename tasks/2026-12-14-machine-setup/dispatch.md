@@ -17,3 +17,5 @@ Approved by the user on 2026-12-14, batch 1 to start at once. The design is `des
 - **Waits:** tasks 3 to 5 for the judging roles, which add migrations 11 and 12 and are changing `src/engine/wall.ts` now. Task 1 changes `contracts.ts` and `handlers.ts`, which that branch changes too; whoever merges second resolves it.
 - **Cannot be done here:** the drills on a Mac, and one run of `setup` with a real executor. Both are the user's.
 - **Changed after the start:** task 1 also adds two lines to `src/service/server.ts` (the import and the `case` of `doctor.show`), where requests are routed; the table had missed that. Task 2 changes one other line of that file.
+- **Changed on 2026-12-16 (user decision D6 of `tasks/2026-12-16-first-version/todo.md`):** tasks 3 and 4 go to `dispatch-implementer` at effort high, each followed by `dispatch-verifier`, instead of the main session. They are built on branch `feature/machine-settings-tryout`, started from `feature/claude-code-roles` (40f54d4, not yet merged), because that branch takes migrations 16 and 17 and changes the engine's process handling; this branch merges after it.
+
