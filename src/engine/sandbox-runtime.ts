@@ -34,7 +34,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { findProgram, isExecutableFile, keptFrom, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
+import { findProgram, installRemedy, isExecutableFile, keptFrom, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
 export interface SandboxRuntimeConfigForWall {
   home: string;
@@ -298,13 +298,13 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
   const isShown = (file: string): boolean => shown.some((dir) => within(realPath(file), dir));
   for (const name of ['bwrap', 'socat', 'rg'] as const) {
     const found = (name === 'socat' ? findProgram(name, config.path, isShown) : null) ?? findProgram(name, config.path);
-    if (found === null) return unavailableWall(`${name} is not installed`, `Install ${PACKAGE[name]}`);
+    if (found === null) return unavailableWall(`${name} is not installed`, installRemedy(PACKAGE[name], config.path));
     tools[name] = found;
   }
   const socat = realPath(tools.socat);
   if (!isShown(socat)) {
     config.log(`wall: socat is installed in ${dirname(socat)}, which the wall does not show`);
-    return unavailableWall('socat is installed outside what the wall shows', 'List the directory it is installed under in VIGIVELA_WALL_READ (the service log names it)');
+    return unavailableWall('socat is installed outside what the wall shows', `Install the system's socat, or add the directory it is installed under to the machine's wall directories ("vigivela setup" offers it) or to VIGIVELA_WALL_READ; the service log names the directory`);
   }
   let helper: string;
   let agent: string;

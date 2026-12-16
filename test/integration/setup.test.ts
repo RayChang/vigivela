@@ -5,7 +5,7 @@
 // (`openTerminal`), so a key typed at the prompt is typed when the prompt is shown, as a person types it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer, connect as connectSocket } from 'node:net';
 import { spawnSync } from 'node:child_process';
@@ -130,6 +130,8 @@ async function withoutSocat(): Promise<Machine> {
   const bin = join(sb.base, 'bin');
   mkdirSync(bin);
   for (const tool of ['sh', 'ps', 'bwrap', 'rg']) symlinkSync(findProgram(tool, process.env.PATH) ?? `/usr/bin/${tool}`, join(bin, tool));
+  // This system's package manager and sudo, as stand-ins that note any run: the remedy names them, and nothing runs them.
+  for (const tool of ['apt-get', 'sudo']) writeFileSync(join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> '${join(sb.base, 'ran-as-installer')}'\n`, { mode: 0o755 });
   sb.env.PATH = bin;
   const fake = await useFakeClaude(sb, { auth: SUBSCRIPTION, scenarios: TRYOUT });
   const service = await startService(sb);
@@ -143,7 +145,7 @@ test.skipIf(!canTalk || MAC)('(2) with socat missing, setup shows the remedy, lo
   const t = openTerminal(m.sb, m.sb.base, ['setup']);
   const first = await t.waitFor('(type s to go on without a wall): ');
   assert.match(first, /problem {2}No wall can be set up \(socat is not installed\)\./);
-  assert.match(first, /Install socat/);
+  assert.match(first, /Install socat \(on this system: sudo apt-get install socat\)/, 'the command that installs it here');
   assert.doesNotMatch(first, /VIGIVELA_WALL=off/, 'it never offers to turn the wall off');
   // Enter: the service looks again; socat is still missing, and the owner is told so.
   t.send('\n');
@@ -158,8 +160,8 @@ test.skipIf(!canTalk || MAC)('(2) with socat missing, setup shows the remedy, lo
   assert.equal(done.code, EXIT.failure, done.stdout);
   assert.match(done.stdout, /This machine is not ready\./);
   assert.match(done.stdout, /Without a wall, a coding agent, a check and a comparison will not run\./);
-  // Nothing was run by it: no privileged command, no install, no other user.
-  assert.doesNotMatch(done.stdout, /sudo|apt-get|brew install/);
+  // Nothing was run by it: the command is named for the owner, and neither the package manager nor sudo ran.
+  assert.equal(existsSync(join(m.sb.base, 'ran-as-installer')), false, 'no install, no command as another user');
   assert.equal(existsSync(join(m.sb.base, 'bin', 'socat')), false);
   assert.equal(m.fake.prints().length, 0, 'the agent was not started: there is no wall to start it behind');
   const view = await show(m.sb);
