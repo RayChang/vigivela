@@ -15,7 +15,7 @@ Started 2026-12-14 on branch `docs/machine-setup-design`, on top of `feature/def
 - [x] Batch 1 on a Mac: the whole suite, with the checkpointer conformance
 - [x] Machine settings and the try-out (task 3, then task 4; implementers at effort high per D6, on `feature/machine-settings-tryout` from `feature/claude-code-roles`). Task 3: first verifier FAIL (a failed rebuild left the reported wall stale), fixed by the same implementer, second verifier `VERDICT: PASS` (whole suite 961 pass, 24 skip, 0 fail), 01522e3. Task 4: verifier `VERDICT: PASS` (whole suite 992 pass, 24 skip, 0 fail), 2026-12-17
 - [x] `setup` and the question in `init` (task 5, implementer at medium as approved, verifier `VERDICT: PASS` with the whole suite: 1008 pass, 24 skip, 0 fail), 2026-12-17
-- [ ] The ten acceptance criteria of `design.md`, on Linux
+- [x] The ten acceptance criteria of `design.md`, on Linux (task 7, 2026-12-17: two gaps found and closed, below; the whole suite 1011 pass, 24 skip, 0 fail)
 - [ ] The same on a Mac
 
 ## Working notes
@@ -75,14 +75,21 @@ On a Mac, 2026-12-14, `4a8dc71`, reported by the user:
 Merged: the user said so on 2026-12-14, after the check on the Mac. `develop` went from `d651898` to `10e451b` by a fast-forward, with the default wall, its fix and this batch. Since `4a8dc71`, which both systems tested, only task files changed.
 
 Routes: both tasks `dispatch-implementer`, no second dispatch. Task 1 stopped once because the table lacked `src/service/server.ts`; task 2 stopped at three assertions outside its files, which the main session changed. The main session corrected the texts of `doctor` after its review.
-- The spec's "Walls" paragraph names only `VIGIVELA_WALL_READ` for the wall's extra directories; the machine setting, its precedence and "never merged" go into it with task 7.
+- Done in task 7: the spec's "Walls" paragraph named only `VIGIVELA_WALL_READ` for the wall's extra directories; it now names the machine settings, and "Machine settings" gives the precedence and "never merged".
 - `machine.change` stores the wall directories without checking that they exist; a missing one is logged and skipped at the next look. `setup` (task 5) should say so when a directory is missing.
 - The drill of a failed look (`test/integration/machine-settings.test.ts`) catches a stale wall, but not a stale source of the directories, since it starts with none: taken into task 4.
 - `wallStatus` (`src/service/handlers.ts`) works out the wall's inputs from `ctx.executors.env`, the service from `process.env`; the same object today. Taken into task 4: one source.
 - The try-out prompt is written twice (`TRYOUT_PROMPT` in `src/executor/claude-code.ts`, `MODEL_API_TRYOUT_PROMPT` in `src/executor/model-api.ts`); one constant would keep them alike.
 - A try-out ended by a crash is recorded as `error`, with no kind of its own; `setup` reads it as failed, which is what matters.
 - Claude Code's check of the payer just before the start (`ready()`) has no drill for a payer that changes between the first check and the start: the stand-in cannot change its answer between two probes.
-- The interactive payer is found by sending `machine.change` with no payer and reading its refusal: it writes nothing today, but a write request serves as a question. Task 7 adds a test that such a change writes no row; a read-only request for the payer is recommended later.
-- A key pasted at the question "Where is the key kept?" is sent to the service as a reference and repeated in the refusal. Task 7 checks the reference's form in the CLI first and does not repeat it.
-- The drill of criterion 5 searches the terminal, the log, the database and every file, but not the socket requests or process arguments.
+- Done in task 7: a drill that a machine change with no payer names the payer and writes no row (`test/integration/machine-settings.test.ts`). Still open: the interactive payer is found by sending `machine.change` with no payer and reading its refusal, so a write request serves as a question; a read-only request for the payer is recommended later.
+- Done in task 7: a key pasted at the question "Where is the key kept?" was sent to the service as a reference and repeated in the refusal. The refusal no longer repeats what was given, and `setup` checks the form before sending it.
+- Done in task 7: the drill of criterion 5 searched the terminal, the log, the database and every file, but not the socket requests or process arguments. It now passes every request through a relay that keeps it, and reads every process's arguments while the key is typed.
+
+Tasks 3 to 7, on Linux, 2026-12-17, branch `feature/machine-settings-tryout` (stacked on `feature/claude-code-roles`, rebased onto its `e89bec1` after the run below; the rebase brought only the roles' Mac test fix and records):
+
+- Task 7 found two gaps after task 5's verifier had passed. Criterion 2: the remedy named the package ("Install socat"), not the command that installs it; it now names this system's package manager command, and the drill checks with stand-ins for the package manager and `sudo` that neither ran. Criterion 5: the drill did not search socket requests or arguments; it does now, and setup broken on purpose to send the key made it fail at that assertion.
+- The criteria and their drills: 1 `setup.test.ts` (1); 2 `setup.test.ts` (2), (2, 6); 3 `setup.test.ts` (3) twice; 4 `setup.test.ts` (4, 10) and `init.test.ts` (the default does not change a project); 5 `setup.test.ts` (5) twice; 6 `setup.test.ts` (6) three times; 7 `setup.test.ts` (7) twice; 8 `doctor.test.ts` (doctor changes no row and no file); 9 `drill-tryout.test.ts` (the payer, the time limit, the wall) and `setup.test.ts` (6, a try-out that fails); 10 `setup.test.ts` (4, 10) and `init.test.ts` (`--use-default-executor`). The drills that talk to a terminal skip on a Mac, whose BSD `script` lacks what the helper needs.
+- `bun run build` → exit 0. `bun run typecheck` → exit 0. `bun run test` on `b49559b` → exit 0: 1011 pass, 24 skip, 0 fail, 1035 tests in 92 files, 1715 s; checkpointer conformance: same results as MemorySaver.
+- Pending: the whole suite on a Mac.
 
