@@ -78,6 +78,21 @@
 
 ## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
+- Pages scanned: 37
+- Issues found: 0
+
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
+- Pages scanned: 37
+- Issues found: 0
+
+## [2026-12-16] capture | Lessons of the subscription login trials
+- Source: tasks/2026-12-16-subscription-login-renewal/todo.md, tasks/2026-12-16-first-version/todo.md
+- Pages created: [[lessons/subscription-login]]
+- Pages updated: [[decisions/claude-code-executor]], [[index]]
+
+## [2026-12-16] lint | Health check: 0 errors, 0 warnings, 0 info
+- Mode: structural
 - Pages scanned: 36
 - Issues found: 0
 

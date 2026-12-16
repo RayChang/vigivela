@@ -54,7 +54,7 @@ Rejected:
 
 ## Open Questions
 
-- **Answered** (2026-12-17) How a subscription's login stays alive for the agent behind the wall: the unmodified program renews it before each walled run, in a narrow wall of its own, on a login of Vigivela's own (above).
+- **Answered** (2026-12-17) How a subscription's login stays alive for the agent behind the wall: the unmodified program renews it before each walled run, in a narrow wall of its own, on a login of Vigivela's own (above). The trials that found the way are on [[lessons/subscription-login]].
 
 ## See also
 
