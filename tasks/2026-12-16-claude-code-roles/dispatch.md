@@ -1,6 +1,6 @@
 # Dispatch table: Claude Code plays the judging roles
 
-Proposed 2026-12-16; waits for the user's approval. The design is `design.md`. One file-editing worker at a time (the workers share this worktree and its built program). Every worker brief forbids running the `claude` program, a live script or a real model call, and touching `~/vigivela-live-test`.
+Proposed and approved by the user on 2026-12-16 (D1 of `todo.md`). The design is `design.md`. One file-editing worker at a time (the workers share this worktree and its built program). Every worker brief forbids running the `claude` program, a live script or a real model call, and touching `~/vigivela-live-test`.
 
 | # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
 |---|---|---|---|---|---|---|---|
