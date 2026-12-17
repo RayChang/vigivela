@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import type { ConfigView } from '../../src/core/contracts.ts';
 import { makeProject, makeSandbox, queryDb, runCli, startService, type CliResult, type Sandbox } from './harness.ts';
 import { writeFiles, type Drill } from './orders.ts';
@@ -47,8 +47,9 @@ export interface FakeScript {
   // Where the program keeps its login. "keychain": not in a file, as the real
   // program does on a Mac; the stand-in then finds no login when it runs
   // where the keychain cannot be reached (behind a wall), and says so as the
-  // real program does. Unset: in the file `.claude/.credentials.json`.
-  login?: 'keychain';
+  // real program does. "none": no login of Vigivela's own to start with, on a Mac too. Unset: in the file
+  // `.credentials.json` of the program's directory.
+  login?: 'keychain' | 'none';
   // Opt in to the login that runs out. The stand-in then keeps the state of its login in the file
   // `<CLAUDE_CONFIG_DIR>/.credentials.json`, a made-up JSON { fake, marker, freshUntil (epoch ms | null), ended }, which a drill
   // writes to start with. The status says logged out where the file is missing or `ended`. A run (any -p call that is not
@@ -140,8 +141,10 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
   sb.env.VIGIVELA_CLAUDE = program;
   // On a Mac the wall shows the agent its login only as a file: a stand-in whose login is a file has one, made up,
   // where the service keeps Vigivela's own login (beside its state directory, in an enclosing directory of mode 0700).
-  if (MAC && script.login !== 'keychain') {
-    const own = sb.env.VIGIVELA_CLAUDE_LOGIN_DIR ?? join(dirname(sb.stateDir), 'vigivela-claude', 'login');
+  // Not where the drill keeps the login itself (`tokens`), wants none (`login`), or names a place the service refuses
+  // as not absolute: there the Mac starts as Linux does, with no login.
+  const own = sb.env.VIGIVELA_CLAUDE_LOGIN_DIR ?? join(dirname(sb.stateDir), 'vigivela-claude', 'login');
+  if (MAC && script.login === undefined && script.tokens === undefined && isAbsolute(own)) {
     await mkdir(own, { recursive: true });
     await chmod(dirname(own), 0o700);
     if (!existsSync(join(own, '.credentials.json'))) await writeFile(join(own, '.credentials.json'), '{"made-up":"not a login"}\n');
