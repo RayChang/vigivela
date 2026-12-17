@@ -31,7 +31,10 @@ const real = (path: string): string => {
 
 // Check the place, and make its enclosing directory (0700) where it is missing; never `login` itself.
 // Safe to run again: the service does so at its start and before each renewal.
-export function checkClaudeLogin(env: NodeJS.ProcessEnv, paths: { stateDir: string; runtimeDir: string }): ClaudeLoginCheck {
+//
+// `create: false` is for a look that changes nothing (doctor, `login.show`): a missing enclosing directory is then
+// no login yet, not a refused place, and nothing is made.
+export function checkClaudeLogin(env: NodeJS.ProcessEnv, paths: { stateDir: string; runtimeDir: string }, options: { create?: boolean } = {}): ClaudeLoginCheck {
   const named = claudeLoginDir(env, paths.stateDir);
   const refused = (reason: string): ClaudeLoginCheck => ({ ok: false, reason });
   if (!isAbsolute(named)) return refused('The directory for the login is not an absolute path.');
@@ -49,6 +52,7 @@ export function checkClaudeLogin(env: NodeJS.ProcessEnv, paths: { stateDir: stri
     try {
       lstatSync(enclosing);
     } catch {
+      if (options.create === false) return { ok: true, dir, enclosing };
       mkdirSync(enclosing, { recursive: true, mode: 0o700 });
       made = true;
     }

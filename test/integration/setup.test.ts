@@ -78,6 +78,11 @@ test.skipIf(!canTalk)('(1) a working wall and a signed-in Claude Code: setup ask
   assert.match(list, /1 {2}Claude Code {3}signed in, paid for by your subscription \(max\); works behind the wall here/);
   assert.equal(settingsRows(m.sb), 0, 'nothing is chosen before the owner answers');
   setup.send('1\n');
+  // The second choice: who pays. A subscription is signed in for Vigivela, with the stand-in's own sign-in.
+  const how = await setup.waitFor('Choose (b: go back): ');
+  assert.match(how, /1 {2}A subscription {3}your subscription \(max\) pays; Vigivela signs Claude Code in for itself/);
+  assert.match(how, /2 {2}A key {12}use of a key pays/);
+  setup.send('1\n');
   await setup.waitFor('3 of 3  Try it');
   const ask = await setup.waitFor('Send it? [Y/n] ');
   assert.match(ask, /One short message to Claude Code, behind the wall\. It uses a little of your subscription\./);
@@ -155,9 +160,12 @@ test.skipIf(!canTalk || MAC)('(2) with socat missing, setup shows the remedy, lo
   const gone = await t.waitFor('Choose (no default): ');
   assert.match(gone, /Without a wall, a coding agent, a check and a comparison will not run, and this machine will not be ready\./);
   t.send('1\n');
+  await t.waitFor('Choose (b: go back): ');
+  t.send('1\n');
   await t.waitFor('3 of 3  Try it');
   const done = await t.end();
   assert.equal(done.code, EXIT.failure, done.stdout);
+  assert.equal(m.fake.logins().length, 1, 'Vigivela\'s login is used with no wall too, so the sign-in is started');
   assert.match(done.stdout, /This machine is not ready\./);
   assert.match(done.stdout, /Without a wall, a coding agent, a check and a comparison will not run\./);
   // Nothing was run by it: the command is named for the owner, and neither the package manager nor sudo ran.
@@ -357,7 +365,8 @@ test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key 
   await new Promise((resolve) => setTimeout(resolve, 200));
   t.send(`${KEY}\n`);
   const saved = await t.waitFor('Agree to that payer? [Y/n] ');
-  assert.match(saved, /saved {3}the key is in this machine's key file as ANTHROPIC_API_KEY \(added\); the service keeps only the reference machine:ANTHROPIC_API_KEY/);
+  assert.match(saved, /saved {3}the key is in this machine's key file \(/);
+  assert.ok(saved.includes(`(${join(d.sb.stateDir, 'secrets', 'keys.env')}) as ANTHROPIC_API_KEY (added); the service keeps only the reference machine:ANTHROPIC_API_KEY`), 'the place of the key is named');
   // While the CLI waits with the key typed, no process of the machine has it among its arguments.
   const processes = spawnSync('ps', ['axww', '-o', 'args='], { encoding: 'utf8' });
   assert.equal(processes.status, 0, processes.stderr);
@@ -574,4 +583,179 @@ test('the machine\'s default does not change a project that chose before it: its
   const before = (await config({ sb: m.sb, project })) as ConfigView;
   assert.equal((await runCli(m.sb, m.sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--model', 'x', '--no-try'])).code, 0);
   assert.deepEqual((await config({ sb: m.sb, project })).executor, before.executor);
+});
+
+// --- Step 2 and Claude Code's sign-in for Vigivela (login renewal, task 6, criterion 13) -------------------------
+
+const TOKENS = { lifetimeMs: 3_600_000 };
+const loginDirOf = (sb: Sandbox): string => join(sb.base, 'vigivela-claude', 'login');
+
+test.skipIf(!canTalk)('(13) the choice has two levels: what is found, then who pays; a key leads to the key questions, and nothing is saved before an answer', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
+  writeLogin(m.sb);
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  const list = await t.waitFor('Choose (no default): ');
+  assert.match(list, /1 {2}Claude Code {3}signed in, paid for by your subscription \(max\)/);
+  assert.match(list, /2 {2}Model API {5}needs a key/);
+  t.send('1\n');
+  const how = await t.waitFor('Choose (b: go back): ');
+  assert.match(how, /Who pays for Claude Code\?/);
+  assert.match(how, /1 {2}A subscription {3}your subscription \(max\) pays/);
+  assert.match(how, /2 {2}A key {12}use of a key pays\. With a key Vigivela calls the model itself \(the model API\); Claude Code is not used/);
+  assert.equal(settingsRows(m.sb), 0);
+  // The key leads to the questions about where it is kept.
+  t.send('2\n');
+  await t.waitFor('or press Enter to type the key itself: ');
+  t.send('\x04');
+  const done = await t.end();
+  assert.equal(done.code, EXIT.failure);
+  assert.equal(settingsRows(m.sb), 0);
+  assert.equal(m.fake.logins().length, 0, 'the login was there: no sign-in');
+});
+
+function writeLogin(sb: Sandbox): void {
+  mkdirSync(loginDirOf(sb), { recursive: true });
+  writeFileSync(join(loginDirOf(sb), '.credentials.json'), '{"fake":true,"marker":"made-up-login-marker","freshUntil":null,"ended":false}\n');
+}
+
+test.skipIf(!canTalk)('(13) a subscription with Vigivela\'s login missing: setup starts the program\'s sign-in in the terminal with Vigivela\'s directory, looks again, names the place and the credits note, and reads nothing of it', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
+  const own = loginDirOf(m.sb);
+  assert.equal(existsSync(own), false);
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  const list = await t.waitFor('Choose (no default): ');
+  assert.match(list, /1 {2}Claude Code {3}not signed in/);
+  t.send('1\n');
+  await t.waitFor('Choose (b: go back): ');
+  assert.equal(m.fake.logins().length, 0, 'nothing starts before the owner chooses a subscription');
+  t.send('1\n');
+  const signed = await t.waitFor('3 of 3  Try it');
+  assert.ok(signed.includes(`Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`), signed);
+  assert.match(signed, /fake claude: open https:\/\/example\.invalid\/oauth\/authorize to sign in/, 'the program\'s own words reached the terminal');
+  assert.ok(signed.includes(`ok    signed in for Vigivela; the login is kept at ${own}`), signed);
+  assert.match(signed, /If the account has usage credits turned on, work past the plan's limits is paid for, and Vigivela cannot tell when\./);
+  assert.match(signed, /Turn the credits off, or give them a monthly limit, at claude\.ai\./);
+  // The stand-in ran once, with Vigivela's directory, and its login is a file there.
+  const logins = m.fake.logins();
+  assert.equal(logins.length, 1);
+  assert.equal(logins[0]?.configDir, own);
+  assert.ok(existsSync(join(own, '.credentials.json')));
+  assert.equal(statSync(join(m.sb.base, 'vigivela-claude')).mode & 0o777, 0o700);
+  assert.equal(signed.includes('made-up-login-marker'), false, 'setup shows nothing of the login');
+  t.send('\x04');
+  const done = await t.end();
+  assert.equal(done.code, EXIT.failure);
+  assert.equal(done.stdout.includes('made-up-login-marker'), false);
+  assert.equal(m.service.log().includes('made-up-login-marker'), false);
+  assert.equal(settingsRows(m.sb), 0, 'nothing is saved before the try-out question is answered');
+});
+
+test.skipIf(!canTalk)('(13) a sign-in that fails: setup says so, changes nothing and goes back to the choice', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT, authLogin: { fail: true } }, { wall: 'srt' });
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  await t.waitFor('Choose (no default): ');
+  t.send('1\n');
+  await t.waitFor('Choose (b: go back): ');
+  t.send('1\n');
+  const failed = await t.waitFor('Choose (no default): ');
+  assert.match(failed, /fake claude: the sign-in failed/);
+  assert.match(failed, /problem {2}The sign-in did not finish, so nothing was changed\./);
+  assert.equal(m.fake.logins().length, 1);
+  assert.equal(existsSync(join(loginDirOf(m.sb), '.credentials.json')), false);
+  t.send('\x04');
+  const done = await t.end();
+  assert.equal(done.code, EXIT.failure);
+  assert.equal(settingsRows(m.sb), 0);
+  assert.equal((await show(m.sb)).defaultExecutor, null);
+});
+
+test('(13) outside a terminal setup starts no sign-in: it names the one it would start and exits non-zero, changing nothing', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
+  const own = loginDirOf(m.sb);
+  const bare = await runCli(m.sb, m.sb.base, ['setup']);
+  assert.equal(bare.code, EXIT.usage, bare.stdout + bare.stderr);
+  assert.match(bare.stderr, /It starts no sign-in without a terminal\./);
+  assert.ok(bare.stderr.includes(`CLAUDE_CONFIG_DIR=${own} ${m.fake.program} auth login`), bare.stderr);
+  assert.match(bare.stderr, /--executor/, 'the flags are still named');
+  assert.equal(m.fake.logins().length, 0, 'no sign-in was started');
+  assert.equal(existsSync(join(own, '.credentials.json')), false);
+  assert.equal(settingsRows(m.sb), 0);
+  // With the login in place there is nothing to name.
+  writeLogin(m.sb);
+  const again = await runCli(m.sb, m.sb.base, ['setup']);
+  assert.equal(again.code, EXIT.usage);
+  assert.doesNotMatch(again.stderr, /sign-in/);
+});
+
+test.skipIf(!MAC || !canTalk)('(6, 13) on a Mac the sign-in runs under a profile that closes the keychain: the stand-in\'s try at the keychain folder is refused', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT, authLogin: { tryKeychain: true } }, { wall: 'srt' });
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  await t.waitFor('Choose (no default): ');
+  t.send('1\n');
+  await t.waitFor('Choose (b: go back): ');
+  t.send('1\n');
+  await t.waitFor('3 of 3  Try it');
+  const [login] = m.fake.logins();
+  assert.notEqual(login?.keychain, 'ok', 'the write under Library/Keychains was refused');
+  assert.ok(existsSync(join(loginDirOf(m.sb), '.credentials.json')));
+  t.send('\x04');
+  await t.end();
+});
+
+test.skipIf(!canTalk)('(13) the sign-in is started with the wall off too: Vigivela\'s login is the one Claude Code uses', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT });
+  const own = loginDirOf(m.sb);
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  await t.waitFor('Choose (no default): ');
+  t.send('1\n');
+  await t.waitFor('Choose (b: go back): ');
+  t.send('1\n');
+  const signed = await t.waitFor('3 of 3  Try it');
+  assert.ok(signed.includes(`ok    signed in for Vigivela; the login is kept at ${own}`), signed);
+  assert.deepEqual(m.fake.logins().map((l) => l.configDir), [own]);
+  assert.ok(existsSync(join(own, '.credentials.json')));
+  t.send('\x04');
+  await t.end();
+});
+
+test.skipIf(!canTalk)('(13) a login whose file is there while the program says it is not logged in is signed in again by setup', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
+  const own = loginDirOf(m.sb);
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, '.credentials.json'), '{"fake":true,"marker":"made-up-login-marker","freshUntil":null,"ended":true}\n');
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  const list = await t.waitFor('Choose (no default): ');
+  assert.match(list, /1 {2}Claude Code {3}not signed in/);
+  t.send('1\n');
+  await t.waitFor('Choose (b: go back): ');
+  t.send('1\n');
+  const signed = await t.waitFor('3 of 3  Try it');
+  assert.ok(signed.includes(`ok    signed in for Vigivela; the login is kept at ${own}`), signed);
+  assert.equal(m.fake.logins().length, 1, 'the login file existed, and the sign-in was started all the same');
+  assert.equal(JSON.parse(readFileSync(join(own, '.credentials.json'), 'utf8')).ended, false);
+  assert.doesNotMatch(signed, /Sign in as it says/);
+  t.send('\x04');
+  await t.end();
+});
+
+test.skipIf(!canTalk)('(13) a key under Claude Code means the model API: setup says Vigivela calls the model itself, and the default saved is the model API with that key', async () => {
+  const d = await setupModel(() => ({ say: 'ready' }), {}, { choose: false, env: { MODEL_KEY: KEY } });
+  const t = openTerminal(d.sb, d.sb.base, ['setup']);
+  await t.waitFor('Choose (no default): ');
+  t.send('1\n');
+  const how = await t.waitFor('Choose (b: go back): ');
+  assert.match(how, /With a key Vigivela calls the model itself \(the model API\); Claude Code is not used/);
+  t.send('2\n');
+  const told = await t.waitFor('or press Enter to type the key itself: ');
+  assert.match(told, /With a key Vigivela calls the model itself: the machine's default will be the model API, not Claude Code\./);
+  t.send('env:MODEL_KEY\n');
+  await t.waitFor('Agree to that payer? [Y/n] ');
+  t.send('\n');
+  await t.waitFor('Send it? [Y/n] ');
+  t.send('n\n');
+  const done = await t.end();
+  assert.equal(done.code, EXIT.ok, done.stdout);
+  const view = await show(d.sb);
+  assert.equal(view.defaultExecutor?.executor, 'model-api');
+  assert.equal(view.defaultExecutor?.credential, 'env:MODEL_KEY');
 });

@@ -4,14 +4,19 @@
 // changes nothing: no file, no row. No finding names a directory of the
 // machine, a key's value or an account; a credential appears as its
 // reference, and who pays as `vigivela config` shows it.
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { SCHEMA_VERSION, type DoctorFinding, type DoctorView, type ExecutorChoice } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import type { ListParams } from '../core/protocol.ts';
+import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
+import { checkClaudeLogin } from '../executor/claude-login.ts';
 import { MODEL_API } from '../executor/model-api.ts';
 import { CHECKS_FILE } from '../project/checks-file.ts';
 import { POLICY_FILE } from '../project/policy-file.ts';
+import { activeHold } from '../store/login-holds.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
 import type { ProjectRow } from '../store/projects.ts';
 import { checksView, policyView, requireProject, type ServiceContext } from './handlers.ts';
@@ -117,6 +122,65 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   return { findings, executorOk };
 }
 
+const inForce = (ctx: ServiceContext): boolean => ctx.health.containment.mode === 'bwrap' || ctx.health.containment.mode === 'srt';
+const loginPaths = (ctx: ServiceContext): { stateDir: string; runtimeDir: string } => ({ stateDir: ctx.health.stateDir, runtimeDir: dirname(ctx.health.socketPath) });
+
+// Vigivela's own login of Claude Code, as setup asks for it: where it is and whether the place may be used. The
+// login file is looked for and never opened.
+export async function handleLoginShow(ctx: ServiceContext): Promise<LoginShowResult> {
+  const program = (await ctx.executors.connections(null)).claudeCode.program;
+  const check = checkClaudeLogin(process.env, loginPaths(ctx), { create: false });
+  const walled = inForce(ctx);
+  if (!check.ok) return { schemaVersion: SCHEMA_VERSION, ok: false, dir: null, reason: check.reason, present: false, program, walled };
+  return { schemaVersion: SCHEMA_VERSION, ok: true, dir: check.dir, reason: null, present: existsSync(join(check.dir, '.credentials.json')), program, walled };
+}
+
+const HOLD_LIFT = 'To lift it, retry an order that waits on it ("vigivela retry <order>"), or run the try-out in "vigivela setup".';
+
+// What stands between Claude Code and the login Vigivela uses for it (with the wall on or off: D11). `blocks`: an order
+// would wait. A login file that is missing while the program still says it is logged in is only a thing to look at.
+function loginFindings(ctx: ServiceContext, loginRequired: boolean): { findings: DoctorFinding[]; blocks: boolean } {
+  const findings: DoctorFinding[] = [];
+  let blocks = false;
+  const check = checkClaudeLogin(process.env, loginPaths(ctx), { create: false });
+  if (!check.ok) {
+    blocks = true;
+    findings.push(found('executor', 'claude-code-login', 'problem', `Vigivela has no usable login of its own for Claude Code: ${check.reason}`, 'Put that right, then run "vigivela setup" to sign in.'));
+  } else if (!existsSync(join(check.dir, '.credentials.json'))) {
+    blocks = loginRequired;
+    findings.push(found('executor', 'claude-code-login', loginRequired ? 'problem' : 'attention', 'Vigivela has no login of its own for Claude Code yet.', 'Run "vigivela setup" to sign in.'));
+  }
+  const hold = activeHold(ctx.db);
+  if (hold !== null && inForce(ctx)) {
+    blocks = true;
+    const c = hold.cause;
+    const where = c.orderId !== null ? `order ${c.orderId}` : c.tryoutId !== null ? `try-out ${c.tryoutId}` : c.canaryRunId != null ? `canary run ${c.canaryRunId}` : 'a call of the service';
+    findings.push(
+      found('executor', 'claude-code-login-hold', 'problem', `A renewal of Claude Code's login reached a model (set in ${where}), so Vigivela holds the login: no run of Claude Code on a subscription is made until a person decides.`, HOLD_LIFT),
+    );
+  }
+  return { findings, blocks };
+}
+
+// The sign-in of `ant` (a Console organization pays for it) is what Claude Code falls back on with the wall off.
+function antFinding(ctx: ServiceContext): DoctorFinding | null {
+  if (ctx.health.containment.mode !== 'off') return null;
+  let entries: string[];
+  try {
+    entries = readdirSync(join(process.env.HOME ?? homedir(), '.config', 'anthropic', 'credentials'));
+  } catch {
+    return null;
+  }
+  if (entries.length === 0) return null;
+  return found(
+    'wall',
+    'ant-sign-in',
+    'attention',
+    'The wall is off and the "ant" command line holds a sign-in for this user: when its own login is missing or has ended, Claude Code falls back on that sign-in, which a Console organization pays for.',
+    'Sign out of it ("ant auth logout"), or keep the wall on.',
+  );
+}
+
 export async function handleDoctorShow(ctx: ServiceContext, params: ListParams): Promise<DoctorView> {
   let project: ProjectRow | null = null;
   try {
@@ -138,5 +202,18 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
     findings.push(...mine.findings);
     ready = wallUp && mine.executorOk;
   }
+  // Claude Code on a subscription: the usage credits, and the login of Vigivela's own.
+  const host = connections.claudeCode;
+  const concerned = ctx.executors.fixed === null && (project === null || choice?.executor === CLAUDE_CODE);
+  const subscription = concerned && host.status === 'ready' && (host.billingSource ?? '').startsWith('subscription:');
+  if (subscription) findings.push(found('executor', 'claude-code-credits', 'attention', `Claude Code is paid for by a subscription. ${USAGE_CREDITS_NOTE}`, USAGE_CREDITS_REMEDY));
+  // Without a login the program cannot say who pays, so the login is looked at then too.
+  if (subscription || (concerned && host.status === 'login_required')) {
+    const mine = loginFindings(ctx, host.status === 'login_required');
+    findings.push(...mine.findings);
+    if (mine.blocks) ready = false;
+  }
+  const ant = antFinding(ctx);
+  if (ant !== null) findings.push(ant);
   return { schemaVersion: SCHEMA_VERSION, ready, projectId: project?.projectId ?? null, findings };
 }

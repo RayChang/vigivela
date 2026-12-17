@@ -228,6 +228,37 @@ Worth considering, also taken:
     - **Mac only.** The Mac closures and `write` are checked by reading only, until task 8's Mac suite.
     - **No red run on record** for two drills: the count of role renewals, and the lift by an order that only met the hold.
 
+- **Task 6, the warnings and setup's sign-in (2026-12-17).** An implementer built it red first (`task6/red.txt`).
+  - **Doctor.** New findings:
+    - the D9 note for a subscription;
+    - Vigivela's login missing or its place refused, with the check's reason, pointing to `vigivela setup`, no directory, the wall on or off;
+    - the hold, naming where it was set and both ways to lift it;
+    - D10's `ant` sign-in with the wall off.
+
+    They reuse the checks `executor` and `wall` with subjects of their own, because `DoctorFinding.check` is in contracts.ts.
+  - **The read request `login.show`.** It gives setup Vigivela's login directory and the result of its check.
+  - **Setup's step 2 follows D15.**
+    - The list is always ticked. For Claude Code, the owner then chooses a subscription or a key.
+    - A typed key: setup names the key file's place.
+    - A subscription: setup starts `<program> auth login` in the owner's terminal, with `CLAUDE_CONFIG_DIR` naming Vigivela's directory; on a Mac, under a `sandbox-exec` profile that closes the keychain. It then looks again, names the place, and shows the D9 note.
+    - Outside a terminal it starts no sign-in and names the one it would start.
+  - **The stand-in** gains `auth login`.
+  - **Defects I found before verification.** The implementer fixed them (`task6/red2.txt`).
+    - The sign-in started only behind a wall and only for a missing login file. That contradicts D11, and left an ended login with no way to sign in again: the loop's remedy named `vigivela setup` itself.
+    - Doctor and `login.show` created the enclosing directory; `checkClaudeLogin` gained `create: false`.
+    - The key option's wording.
+  - **Assumption: a key under Claude Code means the model API.** A key never enters the wall, so Vigivela makes the calls itself. Setup says so, and the default saved is the model API with that key. Falsified if the user wants the key option left out under Claude Code; it was told to the user on 2026-12-17.
+  - **Verifier: `VERDICT: PASS`.**
+    - build: pass;
+    - typecheck: pass;
+    - unit and contract tests: 460 pass, 5 skip, 0 fail;
+    - the six named integration files: 110 pass, 1 skip (the Mac sign-in);
+    - the other 50 integration files: 463 pass, 19 skip, 0 fail.
+  - **Left open:**
+    - the Mac sign-in under `sandbox-exec` runs only in task 8;
+    - doctor's hold wording for a canary run has no test;
+    - `LoginShowResult.walled` is answered but no longer read.
+
 ## Open items
 
 1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.
