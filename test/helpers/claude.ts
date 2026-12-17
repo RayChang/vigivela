@@ -11,6 +11,30 @@ import { MAC, wallEnv, type Engine } from './wall.ts';
 
 const STAND_IN = join(import.meta.dir, 'fake-claude.ts');
 
+// A step of the renewal of the login, by the n-th renewal; see the stand-in. No field: renew when the login ran out.
+export interface RenewalStep {
+  // "always": renew even if the login is fresh. false: answer the unknown-model error and touch nothing.
+  renew?: 'always' | false;
+  // Exit 0 with a success result and usage above 0, as a renewal that reached a model would.
+  reached?: true;
+  // An error result with this status, and the text on standard error. For 400 the text may hold `invalid_grant`.
+  failure?: { status: 401 | 403 | 400 | 429 | 503; text: string };
+  // Set `ended` in the login file, then fail with 401: the status afterwards says not logged in.
+  end?: true;
+  // Wait this long before anything else.
+  delayMs?: number;
+}
+
+// What a renewal tries while it runs, for a drill of its wall. Each path is recorded by name as `ok` or the error's code.
+export interface RenewalProbe {
+  // Paths to create a small file at (made with an exclusive create and removed again).
+  write: string[];
+  // Directories to list or files to read.
+  read: string[];
+  // The file in the login directory that gets the record: { write, read, rename, lockExists }.
+  into: string;
+}
+
 export interface FakeScript {
   version?: string;
   auth?: Record<string, unknown>;
@@ -25,6 +49,20 @@ export interface FakeScript {
   // where the keychain cannot be reached (behind a wall), and says so as the
   // real program does. Unset: in the file `.claude/.credentials.json`.
   login?: 'keychain';
+  // Opt in to the login that runs out. The stand-in then keeps the state of its login in the file
+  // `<CLAUDE_CONFIG_DIR>/.credentials.json`, a made-up JSON { fake, marker, freshUntil (epoch ms | null), ended }, which a drill
+  // writes to start with. The status says logged out where the file is missing or `ended`. A run (any -p call that is not
+  // a renewal) fails with 401, as a run whose login ran out does, while `freshUntil` is past. `lifetimeMs` is how long
+  // a renewal makes the login last. Without this field none of that is played.
+  tokens?: { lifetimeMs: number };
+  // The renewal is the -p call whose model is `claude-no-such-model-0`. It is played, by the n-th renewal (counted in
+  // `<CLAUDE_CONFIG_DIR>/fake-renewals.jsonl`, so the count holds behind a wall that lets the renewal write there),
+  // from this list; after the list, and with `tokens` alone, the step is {}.
+  renewal?: RenewalStep[];
+  // How long a renewal holds the lock `<CLAUDE_CONFIG_DIR>.lock` (a directory) that it takes before it renews. Default 0.
+  renewalLockHoldMs?: number;
+  // What a renewal tries and records while it holds the lock.
+  renewalProbe?: RenewalProbe;
 }
 
 export interface FakeCall {
@@ -36,6 +74,8 @@ export interface FakeCall {
   prompt?: string;
   pid?: number;
   hasApiKey?: boolean;
+  // A run that was refused because its login ran out (`tokens`): it is noted with n 0 and does not use up a step.
+  stale?: boolean;
 }
 
 export interface FakeClaude {

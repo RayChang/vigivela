@@ -39,9 +39,51 @@
 // With "authWithKey" in the script, the status is that one when ANTHROPIC_API_KEY
 // is among the variables, as the real program's is.
 //
+// The login that runs out and is renewed (all opt-in; without "tokens" and "renewal" none of it is played):
+//   "tokens": { "lifetimeMs": n }   the state of the login is kept in the stand-in's own login file,
+//                                   <CLAUDE_CONFIG_DIR>/.credentials.json, a made-up JSON
+//                                   { "fake": true, "marker": "...", "freshUntil": <epoch ms> | null, "ended": false },
+//                                   which a drill writes to start with. The status says loggedIn false where the file is
+//                                   missing or "ended". A run (any -p call that is not a renewal) fails with 401, as a
+//                                   run whose login ran out does, while "freshUntil" is past, and makes no edits. A run
+//                                   with no login file, or an ended one, says it is not logged in. Such a run is noted
+//                                   with "stale": true and n 0, and uses up no step. The stand-in alone may read the
+//                                   file; its marker is in no answer, no standard error and no log line.
+//   "renewal": [step...]            the renewal is the -p call whose model is claude-no-such-model-0. It is played by the
+//                                   n-th renewal. The count lives in <CLAUDE_CONFIG_DIR>/fake-renewals.jsonl, so it holds
+//                                   behind a wall that lets the renewal write there. After the list the step is {}.
+//     {}                            renew if "freshUntil" is past (with "tokens"); else answer as a current login does
+//     { "renew": "always" }         renew even if fresh
+//     { "renew": false }            answer as a current login does, without touching the file
+//     { "reached": true }           exit 0 with a success result and usage above 0 (it reached a model)
+//     { "failure": { "status": 401 | 403 | 400 | 429 | 503, "text": "..." } }
+//                                   an error result with that status and the text on standard error (for 400 the text may hold invalid_grant)
+//     { "end": true }               sets "ended" in the login file, then fails with 401
+//     { "delayMs": n }              waits first, with any of the above
+//   To renew is to write the login file anew by a rename (a temporary file in the login directory, renamed over
+//   .credentials.json), with "freshUntil" now + lifetimeMs and the marker kept. Then the renewal answers as the real
+//   program does for a model that does not exist: exit 1, an error result with api_error_status 404 and usage 0, and
+//   [claude-code:unrecognized_model] on standard error. A login that is missing or ended is not renewed: the
+//   renewal says it is not logged in.
+//   Only a renewal that renews takes the lock the real program takes: it makes the directory
+//   <CLAUDE_CONFIG_DIR>.lock, holds it for "renewalLockHoldMs" (default 0) and removes it. Where it cannot take it,
+//   it goes on. A renewal that does not renew (a current login, "renew": false, "reached", "failure", "end", a login
+//   that is missing or ended) takes no lock.
+//   Each renewal appends one line to fake-renewals.jsonl: n, startedAt, endedAt, argv, the step, what it answered,
+//   whether it renewed, whether it took the lock, the CLAUDE_CONFIG_DIR it saw and the names (not the values) of its
+//   variables. Where the directory cannot be written there is no line.
+//   "renewalProbe": { "write": [path...], "read": [path...], "into": "<file in the login directory>" }
+//                                   only on a renewal that answers the unknown-model error (renewed or current;
+//                                   not "reached", "failure", "end" or a login that is missing or ended, which
+//                                   write no such file): while it holds the lock, if it took one, it tries each write (a small file is made at the
+//                                   path with an exclusive create, and removed again) and each read (a directory is
+//                                   listed, a file is read), and writes by path "ok" or the error's code, with whether
+//                                   the rename of the login file worked ("rename"; null where it did not renew) and whether the lock directory
+//                                   existed at its real path ("lockExists"), as JSON to that file.
+//
 // Behind a wall the directory is read-only: the calls are then not noted, and
 // every call is the first of its kind.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -56,6 +98,10 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   // Words a run reports it found in its standard input.
   markers?: string[];
   login?: 'keychain';
+  tokens?: { lifetimeMs: number };
+  renewal?: Record<string, unknown>[];
+  renewalLockHoldMs?: number;
+  renewalProbe?: { write?: string[]; read?: string[]; into: string };
 };
 
 function note(record: Record<string, unknown>): void {
@@ -66,6 +112,33 @@ function note(record: Record<string, unknown>): void {
   }
 }
 
+// The login of the stand-in, where a script has "tokens": its own file in the login directory.
+const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? homedir(), '.claude');
+const loginPath = join(configDir, '.credentials.json');
+type Login = { fake?: boolean; marker?: string; freshUntil?: number | null; ended?: boolean };
+function readLogin(): Login | null {
+  try {
+    return JSON.parse(readFileSync(loginPath, 'utf8')) as Login;
+  } catch {
+    return null;
+  }
+}
+const loggedOut = (login: Login | null): boolean => login === null || login.ended === true;
+const ranOut = (login: Login): boolean => typeof login.freshUntil === 'number' && login.freshUntil <= Date.now();
+// Written as the real program writes its login: a file beside it, renamed over it.
+function writeLogin(login: Login): void {
+  const temporary = join(configDir, `.credentials.json.tmp-${process.pid}`);
+  writeFileSync(temporary, `${JSON.stringify(login)}\n`, { mode: 0o600 });
+  try {
+    renameSync(temporary, loginPath);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'error';
+
 if (args[0] === '--version') {
   process.stdout.write(`${script.version ?? '9.9.9'} (Claude Code)\n`);
   process.exit(0);
@@ -74,7 +147,9 @@ if (args[0] === '--version') {
 if (args[0] === 'auth' && args[1] === 'status') {
   note({ kind: 'auth' });
   const auth =
-    (process.env.ANTHROPIC_API_KEY !== undefined ? script.authWithKey : undefined) ?? script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' };
+    script.tokens !== undefined && loggedOut(readLogin())
+      ? { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }
+      : ((process.env.ANTHROPIC_API_KEY !== undefined ? script.authWithKey : undefined) ?? script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' });
   // The real program prints the account too; the service must not carry it anywhere.
   process.stdout.write(`${JSON.stringify({ ...auth, email: 'someone@example.invalid', orgName: 'Example Org' })}\n`);
   process.exit(auth.loggedIn === true ? 0 : 1);
@@ -83,6 +158,128 @@ if (args[0] === 'auth' && args[1] === 'status') {
 if (!args.includes('-p')) {
   process.stderr.write('fake claude: only --version, auth status and -p are played\n');
   process.exit(2);
+}
+
+const NOT_LOGGED_IN = 'Not logged in · Please run /login';
+const RAN_OUT = 'OAuth token has expired. Please obtain a new token or refresh your existing token.';
+const UNKNOWN_MODEL = "There's an issue with the selected model (claude-no-such-model-0). It may not exist or you may not have access to it.";
+const NO_USAGE = { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 };
+
+// One result of the program, as it writes it.
+function resultLine(fields: Record<string, unknown>): string {
+  return `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: 'fake-session', total_cost_usd: 0.01, permission_denials: [], api_error_status: null, terminal_reason: 'completed', ...fields })}\n`;
+}
+const failedLine = (status: number | null, text: string, usage: Record<string, number> | null = NO_USAGE): string =>
+  resultLine({ is_error: true, result: text, api_error_status: status, terminal_reason: 'api_error', total_cost_usd: 0, ...(usage === null ? {} : { usage }) });
+
+// The renewal of the login: a print call that names a model that does not exist. It is told before anything is read.
+if (args.includes('-p') && args[args.indexOf('--model') + 1] === 'claude-no-such-model-0' && (script.tokens !== undefined || script.renewal !== undefined)) {
+  const startedAt = Date.now();
+  const lines = existsSync(join(configDir, 'fake-renewals.jsonl')) ? readFileSync(join(configDir, 'fake-renewals.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
+  const n = lines + 1;
+  const played = (script.renewal?.[n - 1] ?? {}) as { renew?: unknown; reached?: unknown; failure?: { status?: number; text?: string }; end?: unknown; delayMs?: number };
+  if (typeof played.delayMs === 'number') await sleep(played.delayMs);
+  const login = readLogin();
+  let renewed = false;
+  let lockTaken = false;
+  let answered = 'unknown_model';
+  let stdout = '';
+  let stderr = '';
+  let code = 1;
+  if (played.reached === true) {
+    answered = 'reached';
+    stdout = resultLine({ result: 'OK', usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 4 } });
+    code = 0;
+  } else if (played.failure !== undefined && typeof played.failure === 'object') {
+    answered = 'failure';
+    const text = played.failure.text ?? 'failed';
+    stdout = failedLine(played.failure.status ?? null, text);
+    stderr = `${text}\n`;
+  } else if (played.end === true) {
+    answered = 'ended';
+    if (login !== null) {
+      try {
+        writeLogin({ ...login, ended: true });
+      } catch {
+        // Not writable: the status goes on saying what it said.
+      }
+    }
+    stdout = failedLine(401, RAN_OUT);
+    stderr = `${RAN_OUT}\n`;
+  } else if (script.tokens !== undefined && loggedOut(login)) {
+    answered = 'not_logged_in';
+    stdout = failedLine(null, NOT_LOGGED_IN);
+  } else {
+    answered = 'unknown_model';
+    stdout = failedLine(404, UNKNOWN_MODEL);
+    stderr = `[claude-code:unrecognized_model] ${UNKNOWN_MODEL}\n`;
+    const wantsRenewal = script.tokens !== undefined && login !== null && (played.renew === 'always' || (played.renew !== false && ranOut(login)));
+    const probe = script.renewalProbe;
+    const recorded: Record<string, unknown> = { write: {}, read: {}, rename: null, lockExists: false };
+    if (wantsRenewal) {
+      // The program takes its lock as a directory beside the login directory, and goes on without it where it cannot.
+      try {
+        mkdirSync(`${configDir}.lock`);
+        lockTaken = true;
+      } catch {
+        // Held by another, or not writable.
+      }
+    }
+    if (probe !== undefined) {
+      for (const path of probe.write ?? []) {
+        try {
+          writeFileSync(path, 'x', { flag: 'wx' });
+          rmSync(path, { force: true });
+          (recorded.write as Record<string, string>)[path] = 'ok';
+        } catch (error) {
+          (recorded.write as Record<string, string>)[path] = errorCode(error);
+        }
+      }
+      for (const path of probe.read ?? []) {
+        try {
+          if (statSync(path).isDirectory()) readdirSync(path);
+          else readFileSync(path);
+          (recorded.read as Record<string, string>)[path] = 'ok';
+        } catch (error) {
+          (recorded.read as Record<string, string>)[path] = errorCode(error);
+        }
+      }
+      try {
+        recorded.lockExists = statSync(`${configDir}.lock`).isDirectory();
+      } catch {
+        recorded.lockExists = false;
+      }
+    }
+    if (lockTaken) await sleep(script.renewalLockHoldMs ?? 0);
+    if (wantsRenewal && login !== null) {
+      try {
+        writeLogin({ ...login, freshUntil: Date.now() + (script.tokens?.lifetimeMs ?? 0), ended: false });
+        renewed = true;
+        recorded.rename = 'ok';
+      } catch (error) {
+        recorded.rename = errorCode(error);
+      }
+    }
+    if (lockTaken) rmSync(`${configDir}.lock`, { recursive: true, force: true });
+    if (probe !== undefined) {
+      try {
+        writeFileSync(join(configDir, probe.into), `${JSON.stringify(recorded, null, 2)}\n`);
+      } catch {
+        // Not writable: the drill then sees no record.
+      }
+    }
+  }
+  try {
+    appendFileSync(
+      join(configDir, 'fake-renewals.jsonl'),
+      `${JSON.stringify({ n, startedAt, endedAt: Date.now(), argv: args, step: played, answered, renewed, lockTaken, configDir, env: Object.keys(process.env).sort() })}\n`,
+    );
+  } catch {
+    // Not writable: no line.
+  }
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+  process.exit(code);
 }
 
 const prompt = readFileSync(0, 'utf8');
@@ -112,6 +309,16 @@ const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'c
           : tools.split(',').includes('Edit')
             ? 'execute'
             : 'intake';
+// A login that ran out (or is not there) fails a run as the real program's does, before it counts or edits anything.
+if (script.tokens !== undefined) {
+  const login = readLogin();
+  const refused = loggedOut(login) ? failedLine(null, NOT_LOGGED_IN, null) : ranOut(login as Login) ? failedLine(401, RAN_OUT, null) : null;
+  if (refused !== null) {
+    note({ kind: 'print', purpose, n: 0, stale: true, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
+    process.stdout.write(refused);
+    process.exit(1);
+  }
+}
 // A scenario is chosen by the person's request alone. The rest of the prompt
 // (the work order, the documents) repeats words of other scenarios.
 const asked = /# The request, as the person wrote it\n\n([\s\S]*?)\n(?:\n# |$)/.exec(prompt)?.[1] ?? prompt;
