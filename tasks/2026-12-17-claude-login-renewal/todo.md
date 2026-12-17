@@ -334,7 +334,7 @@ Worth considering, also taken:
      - (b) `vigivela doctor` warns on a Mac when the login lies outside the home;
      - (c) leave it, since the default is not affected.
    - **Recommended: (a).** It keeps the agent's view the same wherever the owner keeps state. It changes a rule of the Mac wall (today `FAR_DIR` stays, `test/unit/sandbox-runtime.test.ts:301`), so it needs the user's word.
-4. **A file the tests left on the Mac.** Before 877d967, the Mac's test helper resolved the relative login directory of a doctor drill against the checkout. That left `relative/login/.credentials.json` (a made-up line, 26 bytes) as an untracked `relative/` in the Mac's review checkout `.worktrees/review-claude-code-roles`. 877d967 stops the helper from writing there. Removing the leftover is the user's to decide.
+4. **A file the tests left on the Mac.** Before 877d967, the Mac's test helper resolved the relative login directory of a doctor drill against the checkout. That left `relative/login/.credentials.json` (a made-up line, 26 bytes) as an untracked `relative/` in the Mac's review checkout `.worktrees/review-claude-code-roles`. 877d967 stops the helper from writing there. Closed (2026-12-17): the user asked the Mac's Claude in the Mac pane to delete it; it checked that `relative/` was untracked and held only that file, removed it, and the review checkout's `git status --short` is empty at `3272f76`.
 
 ## Results
 
@@ -389,5 +389,5 @@ The test files changed in `877d967` and `3272f76` change nothing on Linux. They 
 - The merge, on the user's word.
 - The live checks of step 5 of the first version: a renewal with a real login of Vigivela's own on Linux and on a Mac, and a day-long run on the Mac.
 - The natural B2 on the Mac, on 2026-12-18 at 09:07.
-- Open items 3 and 4.
+- Open item 3 (item 4 closed).
 
