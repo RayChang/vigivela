@@ -110,12 +110,12 @@ Worth considering, also taken:
 ## Checklist
 
 - [x] The design with acceptance criteria (`design.md`)
-- [ ] A reader who did not write it checks it against the design of autonomous delivery, the specification, the trials and the code
-- [ ] Dispatch table, approved by the user
-- [ ] Build, red first: the renewal call and its wall, the outcomes, the event, the two warnings; drills with the stand-in
-- [ ] The specification, with the user's agreement
-- [ ] The whole suite on Linux and on a Mac
-- [ ] Results
+- [x] A reader who did not write it checks it against the design of autonomous delivery, the specification, the trials and the code (four readers; see Design checks)
+- [x] Dispatch table, approved by the user (D13)
+- [x] Build, red first: the renewal call and its wall, the outcomes, the event, the two warnings; drills with the stand-in (tasks 1 to 6, Build log)
+- [ ] The specification, with the user's agreement (written in a1a6a83; to be shown to the user before merge)
+- [x] The whole suite on Linux and on a Mac (Results)
+- [x] Results
 
 ## Build log
 
@@ -335,3 +335,59 @@ Worth considering, also taken:
      - (c) leave it, since the default is not affected.
    - **Recommended: (a).** It keeps the agent's view the same wherever the owner keeps state. It changes a rule of the Mac wall (today `FAR_DIR` stays, `test/unit/sandbox-runtime.test.ts:301`), so it needs the user's word.
 4. **A file the tests left on the Mac.** Before 877d967, the Mac's test helper resolved the relative login directory of a doctor drill against the checkout. That left `relative/login/.credentials.json` (a made-up line, 26 bytes) as an untracked `relative/` in the Mac's review checkout `.worktrees/review-claude-code-roles`. 877d967 stops the helper from writing there. Removing the leftover is the user's to decide.
+
+## Results
+
+Starting commit: `7f3a350`, on top of the basic policy roles (`480460b`). The branch is `feature/claude-login-renewal`. The code is in `bf6c0e0`, `180d932`, `3c44454`, `89444e2` and `22686b3`; the specification in `a1a6a83`; the knowledge base in `219579e`; the Mac fixes of the tests in `877d967` and `3272f76`.
+
+**The criteria.**
+
+| Criterion | Evidence |
+|---|---|
+| 1, one renewal before each run | `drill-claude-login-renewal`: intake, work, the two runs of a judgment, the review of the draft, the try-out and a canary run; none with the wall off or a key (task 5) |
+| 2, the login in force | `drill-claude-login` (task 3) |
+| 3, where the login may be | `drill-claude-login`, `doctor.test.ts` (tasks 3 and 6) |
+| 4, the renewal's process | `sandbox-runtime.test.ts`, `wall.test.ts`, `drill-claude-login-renewal` (tasks 2 and 5) |
+| 5, the hosts | `claude-code.test.ts` (task 5) |
+| 6, the Mac closures | unit tests of the profile; the Mac's run of the setup drill under `sandbox-exec`, where the stand-in's write under `Library/Keychains` was refused |
+| 7, a token that runs out | the first drill of `drill-claude-login-renewal`; red at the code before task 5 (`task5/red-c7.txt`) |
+| 8, a login that ended | `drill-claude-login-renewal`, `claude-code.test.ts` |
+| 9, a renewal that reached a model, and the hold | `drill-claude-login-renewal`: the hold met in a second order, two orders spending once, a retry by either order, a retry that lifts nothing, the try-out, the hold in a role call; `doctor.test.ts` for doctor |
+| 10, other failures, and a token that runs out during a run | `drill-claude-login-renewal` |
+| 11, one renewal at a time | `drill-claude-login-renewal` |
+| 12, the login never opened | the marker searched in the log, the database and its WAL, status and report |
+| 13, the warnings | `doctor.test.ts`, `setup.test.ts` (task 6) |
+| 14, the records | `test/contract/login-renewal.test.ts`, `login-holds.test.ts`, the migration check (task 4) |
+| 15, the specification | `a1a6a83`, to be shown to the user before merge |
+| 16, the checks | below |
+
+**Mutation check.**
+- **The outcome function.** Each of 12 changes to `readRenewal` and `renewalExpected` turned `test/unit/claude-code.test.ts` red. The changes: exit 0, a non-error answer, the cost, `modelUsage`, the output tokens, a timeout, the 404, renewed and current swapped, the third failure off by one, the status, 403, `invalid_grant`.
+- **The engine.** A hold not met at the renewal's turn turned 4 drills of `drill-claude-login-renewal` red. A retry that never lifts turned 5 red.
+- Output: `mutation/result.txt` and `mutation/engine-result.txt`, in the session's scratch folder.
+
+**Linux.** At `219579e`, the code of `22686b3`:
+- `bun run build`: exit 0.
+- `bun run typecheck`: exit 0.
+- `bun run test`: 1133 pass, 25 skip, 0 fail; 1158 tests in 99 files, 1967 s. Conformance gave the same results as MemorySaver.
+
+The test files changed in `877d967` and `3272f76` change nothing on Linux. They were run again there:
+- the five files of `877d967`: 64 pass, 1 skip, 0 fail;
+- `drill-claude-code` at `3272f76`: 13 pass, 0 fail.
+
+**The Mac**, run by the Mac's Claude in its review checkout from bundles:
+- **At `22686b3`.** build and typecheck exit 0. `caffeinate -is bun run test`: 1100 pass, 49 skip, 9 fail. All nine came from the Mac's test helper: it made a login for every drill, including the drills of a missing login. Fixed in `877d967`.
+- **At `877d967`.** The five files: 60 pass, 4 skip, 1 fail. `caffeinate -is bun run test`: 1108 pass, 49 skip, 1 fail, 0 unhandled errors; 1158 tests in 99 files, 1024 s.
+  - Conformance, run alone, gave the same results as MemorySaver.
+  - The failure was `drill-claude-code`: on a Mac the agent cannot write beside a login that lies outside the home (Open item 3). The drill states that in `3272f76`.
+  - The keychain drill of setup ran and passed.
+  - The skips new since `480460b` are six, each by an explicit condition: the bubblewrap engine, and a real wall on Linux.
+- **At `3272f76`.** build and typecheck exit 0. `drill-claude-code`: 12 pass, 1 skip (the bubblewrap engine), 0 fail, 0 unhandled. Since `877d967` only this test file and the task file changed, so the Mac's whole suite passes but for nothing.
+
+**Pending.**
+- The specification, shown to the user before merge.
+- The merge, on the user's word.
+- The live checks of step 5 of the first version: a renewal with a real login of Vigivela's own on Linux and on a Mac, and a day-long run on the Mac.
+- The natural B2 on the Mac, on 2026-12-18 at 09:07.
+- Open items 3 and 4.
+
