@@ -5,9 +5,9 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, macAdditions, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, linkNeeded, macAdditions, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, srtFilesystem, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
@@ -426,4 +426,431 @@ test('on a Mac the profile closes a hidden file and a hidden directory of a chec
   assert.equal(macAdditions(shown, [state, dir, file], own), `${plain}${closed(dir)}\n${closed(file)}\n`);
   // Named twice, closed once; a hidden path outside what is shown adds nothing.
   assert.equal(macAdditions(shown, [state, dir, file, dir, '/private/var/vgv-test/outside/other.key'], own), `${plain}${closed(dir)}\n${closed(file)}\n`);
+});
+
+// --- What the renewal of a login needs from the walls (write, closeServices, refuseKeychainWrites) ---
+
+// A run of a script behind a wall, from outside: the process's status and what it printed.
+function runBehind(walled: { argv: string[]; cwd: string; env: NodeJS.ProcessEnv; release(): void }): { status: number | null; stdout: string; stderr: string } {
+  const ran = spawnSync(walled.argv[0] ?? '', walled.argv.slice(1), { cwd: walled.cwd, env: walled.env, encoding: 'utf8', timeout: 30_000 });
+  walled.release();
+  return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+}
+
+test('the runtime is told to show each path a process writes, and to let it write there; a process that writes none is told what it was', () => {
+  const read = ['/usr', '/work/tree'];
+  const before = { denyRead: ['/'], allowRead: [{ path: '/usr', literal: true }, { path: '/work/tree', literal: true }], allowWrite: [{ path: '/work/tree', literal: true }], denyWrite: [] };
+  assert.deepEqual(srtFilesystem(read, ['/work/tree']), before);
+  assert.deepEqual(srtFilesystem(read, []), { ...before, allowWrite: [] });
+  // A path of the user's that is written: shown and writable at its real path, and nothing else is.
+  const login = '/home/u/.vigivela/claude';
+  const config = srtFilesystem([...read, login], [login]);
+  assert.deepEqual(config.allowRead, [...before.allowRead, { path: login, literal: true }]);
+  assert.deepEqual(config.allowWrite, [{ path: login, literal: true }]);
+  assert.deepEqual(config.denyRead, ['/']);
+});
+
+test('a path a process needs is shown where it lies inside a hidden directory, and the rest of that directory stays covered', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const helper = join(state, 'wall', 'apply-seccomp-x64');
+  const agent = join(state, 'wall', 'srt-proxy-agent.jar');
+  const project = join(base, 'project');
+  const secret = join(base, 'secret');
+  for (const dir of [join(state, 'wall'), project, join(secret, 'login'), join(secret, 'other')]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(secret, 'login', 'credentials'), 'x\n');
+  writeFileSync(join(secret, 'sibling.txt'), 'x\n');
+  const options = { home: join(base, 'home'), hidden: [state, secret], helper, javaAgent: agent };
+  const view = { root: project, source: project, writable: false };
+  const fixed = additions(options, ['/usr', project], view);
+  // The directory around everything is shown by the machine's wall list: the directory is covered, as it always was.
+  const covered = ['--tmpfs', state, '--tmpfs', secret, '--ro-bind', helper, helper, '--ro-bind', agent, agent];
+  assert.deepEqual(additions(options, ['/usr', base], view).slice(fixed.length), covered);
+  // A file it reads, inside the covered directory, is put back read-only after the cover; nothing else of that directory is.
+  const file = join(secret, 'login', 'credentials');
+  assert.deepEqual(additions(options, ['/usr', base, file], view, { read: [file], write: [] }).slice(fixed.length), [...covered, '--ro-bind', file, file]);
+  // A directory it writes, inside it, comes back writable.
+  const dir = join(secret, 'login');
+  // A directory it writes is mounted again before the covers (what the machine's wall shows around it would otherwise be put over it) and after them.
+  assert.deepEqual(additions(options, ['/usr', base, dir], view, { read: [], write: [dir] }).slice(fixed.length), ['--bind', dir, dir, ...covered, '--bind', dir, dir]);
+  // Both, the directory first: what lies in a mount comes after the mount.
+  assert.deepEqual(additions(options, ['/usr', base, file, dir], view, { read: [file], write: [dir] }).slice(fixed.length), ['--bind', dir, dir, ...covered, '--bind', dir, dir, '--ro-bind', file, file]);
+  // The hidden directory itself is the path it writes: it is shown, and is not covered.
+  assert.deepEqual(additions(options, ['/usr', base, secret], view, { read: [], write: [secret] }).slice(fixed.length), ['--bind', secret, secret, '--tmpfs', state, '--ro-bind', helper, helper, '--ro-bind', agent, agent]);
+  // A path it needs that lies in no covered directory adds nothing.
+  assert.deepEqual(additions(options, ['/usr', project, file], view, { read: [file], write: [] }), fixed);
+});
+
+test('a directory the machine\'s wall shows that holds a hidden directory does not show it', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const wide = join(base, 'wide');
+  const keep = join(wide, 'keep');
+  for (const dir of [state, keep]) mkdirSync(dir, { recursive: true });
+  const options = { home: join(base, 'home'), hidden: [keep], helper: join(state, 'h'), javaAgent: join(state, 'a.jar') };
+  const view = { root: wide, source: wide, writable: false };
+  assert.deepEqual(additions(options, ['/usr', wide], view).slice(-2), ['--tmpfs', keep]);
+  // Neither a process that writes its own path beside it, nor one that reads another file in the directory, shows it.
+  const mine = join(wide, 'mine');
+  mkdirSync(mine);
+  assert.deepEqual(additions(options, ['/usr', wide, mine], view, { read: [], write: [mine] }).slice(-2), ['--tmpfs', keep]);
+  assert.deepEqual(additions(options, ['/usr', wide, mine], view, { read: [], write: [mine] }).slice(-5, -2), ['--bind', mine, mine]);
+  // On a Mac, in the profile.
+  const profile = macAdditions(['/usr', wide], [keep], [wide]);
+  assert.ok(profile.includes(`(deny file-read* file-read-data file-read-metadata file-write* file-write-create file-write-unlink file-write-data (subpath "${keep}") (with errno 2))`), profile);
+});
+
+// A real wall, where this machine has one: a process writes the path it asked for.
+test.skipIf(MAC)('behind a real wall a process writes the directory it asked for, where it really is, and no other path of the user\'s', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const project = join(base, 'project');
+  const enclosing = join(base, 'enclosing');
+  const home = join(base, 'home');
+  const outside = join(base, 'outside');
+  for (const dir of [project, join(enclosing, 'login'), home, outside]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(enclosing, 'login', 'credentials'), 'old\n');
+  writeFileSync(join(enclosing, 'login', 'credentials.tmp'), 'new\n');
+  writeFileSync(join(project, 'run.sh'), 'touch "$1/login.lock" || echo lock-failed\nmkdir "$1/login/sub" && echo y > "$1/login/sub/x" || echo create-failed\nmv "$1/login/credentials.tmp" "$1/login/credentials" || echo rename-failed\ntouch "$2/x" "$3/x" "$1/../x" 2>/dev/null; echo ran\n');
+  const lines: string[] = [];
+  const wall = await sandboxRuntimeWall({ home, read: bridgePrefix(), hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+  try {
+    assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
+    assert.equal(wall.refuses('Claude Code', { hosts: ['platform.claude.com'], write: [enclosing] }), null);
+    const walled = await wall.wrap(['sh', 'run.sh', enclosing, home, outside], { root: project, source: project, writable: false }, { PATH: process.env.PATH }, { hosts: [], write: [enclosing] });
+    const ran = runBehind(walled);
+    assert.equal(ran.stdout, 'ran\n', `${ran.stdout}${ran.stderr}`);
+    // Seen from outside the wall: the entry beside the directory, a new entry in it, and the rename over the real file.
+    assert.equal(existsSync(join(enclosing, 'login.lock')), true);
+    assert.equal(readFileSync(join(enclosing, 'login', 'sub', 'x'), 'utf8'), 'y\n');
+    assert.equal(readFileSync(join(enclosing, 'login', 'credentials'), 'utf8'), 'new\n');
+    assert.equal(existsSync(join(enclosing, 'login', 'credentials.tmp')), false);
+    // Nothing else of the user's was written: not the home directory, not a directory beside it, not the one around it.
+    for (const path of [join(home, 'x'), join(outside, 'x'), join(base, 'x')]) assert.equal(existsSync(path), false, path);
+    // The same process without the need is shown none of it.
+    const without = runBehind(await wall.wrap(['sh', 'run.sh', enclosing, home, outside], { root: project, source: project, writable: false }, { PATH: process.env.PATH }, { hosts: [] }));
+    assert.match(without.stdout, /lock-failed/);
+  } finally {
+    await wall.close();
+  }
+});
+
+test.skipIf(MAC)('behind a real wall a path a process needs inside a hidden directory is shown, and nothing else in that directory', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const project = join(base, 'project');
+  const wide = join(base, 'wide');
+  const secret = join(wide, 'secret');
+  const home = join(base, 'home');
+  for (const dir of [project, join(secret, 'login'), join(secret, 'other'), home]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(secret, 'login', 'credentials'), 'the login\n');
+  writeFileSync(join(secret, 'sibling.txt'), 'sibling\n');
+  writeFileSync(join(secret, 'other', 'file.txt'), 'other\n');
+  writeFileSync(join(wide, 'plain.txt'), 'plain\n');
+  writeFileSync(join(project, 'look.sh'), 'cat "$1/plain.txt"\ncat "$1/secret/login/credentials" 2>/dev/null || echo no-login\ncat "$1/secret/sibling.txt" 2>/dev/null || echo no-sibling\ncat "$1/secret/other/file.txt" 2>/dev/null || echo no-other\necho hacked >> "$1/secret/login/credentials" 2>/dev/null\ntouch "$1/secret/login/new" 2>/dev/null\ntrue\n');
+  const lines: string[] = [];
+  const wall = await sandboxRuntimeWall({ home, read: [...bridgePrefix(), wide], hidden: [state, secret], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+  const view = { root: project, source: project, writable: false };
+  const look = async (needs?: { hosts: string[]; read?: string[]; write?: string[] }): Promise<string> => {
+    const ran = runBehind(await wall.wrap(['sh', 'look.sh', wide], view, { PATH: process.env.PATH }, needs));
+    assert.equal(ran.status, 0, ran.stderr);
+    return ran.stdout;
+  };
+  try {
+    assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
+    // The directory the machine's wall shows holds the hidden one, which stays hidden.
+    assert.equal(await look(), 'plain\nno-login\nno-sibling\nno-other\n');
+    assert.equal(existsSync(join(secret, 'login', 'new')), false);
+    // A file it reads there is shown, read-only, and no other.
+    assert.equal(await look({ hosts: [], read: [join(secret, 'login', 'credentials')] }), 'plain\nthe login\nno-sibling\nno-other\n');
+    assert.equal(existsSync(join(secret, 'login', 'new')), false, 'what it was shown read-only it did not write');
+    assert.equal(readFileSync(join(secret, 'login', 'credentials'), 'utf8'), 'the login\n', 'a file it was shown read-only it did not change');
+    // A directory it writes there is shown and writable, and no other.
+    assert.equal(await look({ hosts: [], write: [join(secret, 'login')] }), 'plain\nthe login\nno-sibling\nno-other\n');
+    assert.equal(existsSync(join(secret, 'login', 'new')), true);
+    assert.equal(readFileSync(join(secret, 'login', 'credentials'), 'utf8'), 'the login\nhacked\n');
+    // The hidden directory is itself what it writes: it is shown whole.
+    rmSync(join(secret, 'login', 'new'));
+    writeFileSync(join(secret, 'login', 'credentials'), 'the login\n');
+    assert.equal(await look({ hosts: [], write: [secret] }), 'plain\nthe login\nsibling\nother\n');
+    assert.equal(existsSync(join(secret, 'login', 'new')), true);
+  } finally {
+    await wall.close();
+  }
+});
+
+// --- A Mac's profile for the renewal (the functions are pure: they run on every system) ---
+
+test('on a Mac a service is closed to a process as a global name and as an XPC service name, and a name ending in a star by its prefix', () => {
+  const shown = ['/usr', '/bin', '/private/var/vgv-test/project'];
+  const own = ['/private/var/vgv-test/project'];
+  const plain = macAdditions(shown, [], own);
+  const closed = ['com.apple.authd', 'com.apple.securityd.*', 'com.apple.windowserver*'];
+  const profile = macAdditions(shown, [], own, { closed });
+  const rules = profile.split('\n').filter((line) => line.startsWith('(deny mach-lookup'));
+  assert.equal(rules.length, 2, 'what every process is denied stays in its own rule, as it was');
+  assert.equal(rules[0], plain.split('\n').find((line) => line.startsWith('(deny mach-lookup')));
+  assert.equal(rules[1], '(deny mach-lookup (global-name "com.apple.authd") (xpc-service-name "com.apple.authd") (global-name-prefix "com.apple.securityd.") (xpc-service-name-prefix "com.apple.securityd.") (global-name-prefix "com.apple.windowserver") (xpc-service-name-prefix "com.apple.windowserver"))');
+  // Nothing else changed.
+  assert.equal(profile.replace(`${rules[1]}\n`, ''), plain);
+});
+
+test('on a Mac a process told to refuse the keychain has every write under the real home\'s keychains refused, as the last rule of its profile', () => {
+  const shown = ['/usr', '/bin', '/private/var/vgv-test/project', '/Users/u/.vigivela/claude'];
+  const own = ['/private/var/vgv-test/project'];
+  const hidden = ['/Users/u/.vigivela'];
+  const rule = '(deny file-write* file-write-create file-write-unlink file-write-data (subpath "/Users/u/Library/Keychains"))';
+  const profile = macAdditions(shown, hidden, own, { needed: ['/Users/u/.vigivela/claude'], closed: ['com.apple.authd'], keychains: '/Users/u' });
+  assert.equal(profile.trimEnd().split('\n').at(-1), rule);
+  assert.equal(profile.split('\n').filter((line) => line.includes('Keychains')).length, 1);
+  // Only when asked.
+  assert.equal(macAdditions(shown, hidden, own, { needed: ['/Users/u/.vigivela/claude'], closed: ['com.apple.authd'] }).includes('Keychains'), false);
+});
+
+test('on a Mac a process that asks for none of it gets the profile it got before', () => {
+  const shown = ['/usr', '/bin', '/private/var/vgv-test/project'];
+  const hidden = ['/private/var/vgv-test/state', '/private/var/vgv-test/project/test/holdout'];
+  const own = ['/private/var/vgv-test/project'];
+  const before = macAdditions(shown, hidden, own);
+  for (const empty of [{}, { needed: [], closed: [] }, { keychains: undefined }]) assert.equal(macAdditions(shown, hidden, own, empty), before);
+  assert.equal(before.includes('xpc-service-name'), false);
+  assert.equal(before.includes('Keychains'), false);
+});
+
+test('on a Mac a path a process needs inside a hidden directory is put back, and a hidden directory it is given whole is not closed', () => {
+  const project = '/private/var/vgv-test/project';
+  const secret = '/private/var/vgv-test/wide/secret';
+  const shown = ['/usr', '/private/var/vgv-test/wide', project];
+  const own = [project];
+  const closes = (profile: string, path: string): boolean => profile.includes(`file-write-data (subpath "${path}") (with errno 2))`);
+  // Closed whole, as before.
+  assert.equal(closes(macAdditions(shown, [secret], own), secret), true);
+  // A file it reads, a directory it writes: the rest of the directory is closed, the path is not.
+  const file = `${secret}/login/credentials`;
+  const dir = `${secret}/login`;
+  const kept = macAdditions(shown, [secret], own, { needed: [file, dir] });
+  assert.ok(kept.includes(`(require-all (subpath "${secret}") (require-not (subpath "${file}")) (require-not (subpath "${dir}"))`), kept);
+  assert.ok(kept.includes(`(allow file-read-metadata (literal "${secret}/login")`), kept);
+  // The hidden directory is itself what it writes: nothing is closed.
+  const whole = macAdditions(shown, [secret], own, { needed: [secret] });
+  assert.equal(whole.includes(secret), false, whole);
+});
+
+test('on a Mac a variable that names a path the process writes is left as it is, and a file inside that path is not linked', async () => {
+  const env = { PATH: '/usr/bin', CFG: '/Users/u/.vigivela/claude', INSIDE: '/Users/u/.vigivela/claude/sub', ELSE: '/Users/u/other', BESIDE: '/Users/u/.vigivela/claude-2' };
+  const needs = { inherit: ['CFG', 'INSIDE', 'ELSE', 'BESIDE'], write: ['/Users/u/.vigivela/claude'] };
+  const out = macEnvironment(env, needs, '/Users/u', '/state/wall/scratch/run');
+  assert.equal(out.CFG, '/Users/u/.vigivela/claude');
+  assert.equal(out.INSIDE, '/Users/u/.vigivela/claude/sub');
+  // What is not within it is moved into the process's own home, as before.
+  assert.equal(out.ELSE, '/state/wall/scratch/run/home/other');
+  assert.equal(out.BESIDE, '/state/wall/scratch/run/home/.vigivela/claude-2');
+  // Without the field, it is moved too.
+  assert.equal(macEnvironment(env, { inherit: ['CFG'] }, '/Users/u', '/state/wall/scratch/run').CFG, '/state/wall/scratch/run/home/.vigivela/claude');
+
+  const base = await makeTempDir('vgv-link-');
+  const home = join(base, 'home');
+  const own = join(base, 'own');
+  const written = join(home, '.vigivela', 'claude');
+  mkdirSync(written, { recursive: true });
+  mkdirSync(own);
+  writeFileSync(join(written, 'credentials'), 'x\n');
+  writeFileSync(join(home, 'elsewhere.json'), 'x\n');
+  linkNeeded(home, own, [join(written, 'credentials'), join(home, 'elsewhere.json')], [written]);
+  assert.equal(existsSync(join(own, '.vigivela')), false, 'a file within a written path is used where it is');
+  assert.equal(realpathSync(join(own, 'elsewhere.json')), realpathSync(join(home, 'elsewhere.json')));
+  // Without the field it is linked, as before.
+  linkNeeded(home, own, [join(written, 'credentials')]);
+  assert.equal(realpathSync(join(own, '.vigivela', 'claude', 'credentials')), realpathSync(join(written, 'credentials')));
+});
+
+// --- Hidden directories inside what a process asked for, at any depth ---
+
+// What a process sees at a path after the mounts `additions` adds, when everything that is shown was mounted before them.
+// A mount at a path hides every mount made before it at or below that path; what the last such mount is decides.
+function seen(extra: readonly string[], from: number, path: string): 'base' | 'covered' | 'writable' | 'read-only' {
+  let state: 'base' | 'covered' | 'writable' | 'read-only' = 'base';
+  for (let i = from; i < extra.length; i++) {
+    const flag = extra[i];
+    if (flag === '--tmpfs' || (flag === '--ro-bind' && extra[i + 1] === '/dev/null')) {
+      const target = extra[i + (flag === '--tmpfs' ? 1 : 2)] ?? '';
+      if (path === target || path.startsWith(`${target}/`)) state = 'covered';
+    } else if (flag === '--bind' || flag === '--ro-bind') {
+      const target = extra[i + 2] ?? '';
+      if (path === target || path.startsWith(`${target}/`)) state = flag === '--bind' ? 'writable' : 'read-only';
+    }
+  }
+  return state;
+}
+
+// All the orders of a list.
+function orders<T>(list: readonly T[]): T[][] {
+  if (list.length <= 1) return [[...list]];
+  return list.flatMap((one, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [one, ...rest]));
+}
+
+async function nesting(): Promise<{ base: string; options: (hidden: string[]) => Parameters<typeof additions>[0]; view: { root: string; source: string; writable: false } }> {
+  const base = realpathSync(await makeTempDir('vgv-srt-'));
+  const state = join(base, 'state');
+  const project = join(base, 'project');
+  for (const dir of ['a/w/b/c', 'a/w/other', 'a/d', 'h/in', project, join(state, 'wall')]) mkdirSync(dir.startsWith('/') ? dir : join(base, dir), { recursive: true });
+  for (const file of ['a/f', 'a/w/b/f', 'a/w/b/c/g']) writeFileSync(join(base, file), 'x\n');
+  return { base, options: (hidden) => ({ home: join(base, 'home'), hidden, helper: join(state, 'wall', 'h'), javaAgent: join(state, 'wall', 'a.jar') }), view: { root: project, source: project, writable: false } };
+}
+
+test('a hidden directory inside a directory a process writes stays covered when that directory lies inside another hidden directory, in any order of the list', async () => {
+  const { base, options, view } = await nesting();
+  const [a, w, b] = [join(base, 'a'), join(base, 'a/w'), join(base, 'a/w/b')];
+  const fixed = additions(options([]), ['/usr', base], view);
+  for (const hidden of orders([a, b])) {
+    const extra = additions(options(hidden), ['/usr', base, w], view, { read: [], write: [w] });
+    assert.deepEqual(extra.slice(fixed.length, fixed.length + 3), ['--bind', w, w]);
+    // The last thing mounted at or above b is a cover, never the directory that holds it.
+    assert.equal(seen(extra, fixed.length, join(b, 'f')), 'covered', extra.join(' '));
+    assert.equal(seen(extra, fixed.length, join(w, 'other')), 'writable');
+    assert.equal(seen(extra, fixed.length, join(a, 'f')), 'covered');
+  }
+  // The case that was found: the order, written out.
+  assert.deepEqual(additions(options([a, b]), ['/usr', base, w], view, { read: [], write: [w] }).slice(fixed.length), ['--bind', w, w, '--tmpfs', a, '--tmpfs', b, '--bind', w, w, '--tmpfs', b]);
+});
+
+test('the same holds for a directory a process reads', async () => {
+  const { base, options, view } = await nesting();
+  const [a, w, b] = [join(base, 'a'), join(base, 'a/w'), join(base, 'a/w/b')];
+  const fixed = additions(options([]), ['/usr', base], view);
+  for (const hidden of orders([a, b])) {
+    const extra = additions(options(hidden), ['/usr', base, w], view, { read: [w], write: [] });
+    assert.equal(seen(extra, fixed.length, join(b, 'f')), 'covered', extra.join(' '));
+    assert.equal(seen(extra, fixed.length, join(w, 'other')), 'read-only');
+  }
+  assert.deepEqual(additions(options([a, b]), ['/usr', base, w], view, { read: [w], write: [] }).slice(fixed.length), ['--tmpfs', a, '--tmpfs', b, '--ro-bind', w, w, '--tmpfs', b]);
+});
+
+test('two levels of nesting: a file read inside a hidden directory inside a directory written inside a hidden directory is shown read-only, and the rest of that directory stays covered', async () => {
+  const { base, options, view } = await nesting();
+  const [a, w, b, f] = [join(base, 'a'), join(base, 'a/w'), join(base, 'a/w/b'), join(base, 'a/w/b/f')];
+  const fixed = additions(options([]), ['/usr', base], view);
+  for (const hidden of orders([a, b])) {
+    const extra = additions(options(hidden), ['/usr', base, w, f], view, { read: [f], write: [w] });
+    assert.equal(seen(extra, fixed.length, f), 'read-only', extra.join(' '));
+    assert.equal(seen(extra, fixed.length, join(b, 'c', 'g')), 'covered');
+    assert.equal(seen(extra, fixed.length, join(b, 'new')), 'covered');
+    assert.equal(seen(extra, fixed.length, join(w, 'other')), 'writable');
+    assert.equal(seen(extra, fixed.length, join(a, 'f')), 'covered');
+  }
+  assert.deepEqual(additions(options([a, b]), ['/usr', base, w, f], view, { read: [f], write: [w] }).slice(fixed.length), ['--bind', w, w, '--tmpfs', a, '--tmpfs', b, '--bind', w, w, '--tmpfs', b, '--ro-bind', f, f]);
+});
+
+test('whatever is hidden in a path a process asked for stays hidden, and what it asked for is shown, wherever it lies and in any order of the list', async () => {
+  const { base, options, view } = await nesting();
+  const p = (path: string): string => join(base, path);
+  const fixed = additions(options([]), ['/usr'], view);
+  // Each case: the hidden paths, the paths it reads, the paths it writes.
+  const cases: [string[], string[], string[]][] = [
+    [['a', 'a/w/b', 'a/w/b/c'], [], ['a/w']],
+    [['a', 'a/w/b', 'a/w/b/c'], ['a/w/b/c/g'], ['a/w']],
+    [['a', 'a/w/b', 'a/w/b/c'], ['a/w'], []],
+    [['a', 'a/w/b'], ['a/f', 'a/w/b/f'], ['a/d', 'a/w']],
+    [['h', 'h/in'], [], ['h']],
+    [['h', 'h/in'], ['h'], []],
+    [['a', 'a/w', 'a/w/b'], ['a/w/b/f'], ['a/w/b/c']],
+  ];
+  for (const [hidden, read, write] of cases) {
+    for (const order of orders(hidden)) {
+      const extra = additions(options(order.map(p)), ['/usr', base, ...read.map(p), ...write.map(p)], view, { read: read.map(p), write: write.map(p) });
+      const needed = [...read.map((path) => ({ path, mode: 'read-only' as const })), ...write.map((path) => ({ path, mode: 'writable' as const }))];
+      const hiddenNow = hidden.filter((path) => !needed.some((one) => one.path === path));
+      const probes = new Set([...hidden, ...read, ...write].flatMap((path) => [path, `${path}/zz`]));
+      for (const probe of probes) {
+        const deepest = (list: { path: string }[]): string | null => list.filter((one) => probe === one.path || probe.startsWith(`${one.path}/`)).map((one) => one.path).sort((x, y) => y.length - x.length)[0] ?? null;
+        const cover = deepest(hiddenNow.map((path) => ({ path })));
+        const asked = deepest(needed);
+        const expected = cover === null && asked === null ? null : asked !== null && (cover === null || asked.length > cover.length) ? needed.find((one) => one.path === asked)?.mode : 'covered';
+        // A path it reads inside a directory it writes is shown at least as that directory is.
+        const got = seen(extra, fixed.length, p(probe));
+        if (expected === null) continue;
+        if (expected === 'read-only' && got === 'writable') continue;
+        // Where no cover is in the way, what it reads is as the runtime mounted it before, read-only.
+        if (expected === 'read-only' && got === 'base' && hidden.every((path) => !(probe === path || probe.startsWith(`${path}/`)) || needed.some((one) => one.path === path))) continue;
+        assert.equal(got, expected, `${probe} with hidden ${order.join(',')}, read ${read.join(',')}, write ${write.join(',')}: ${extra.join(' ')}`);
+      }
+    }
+  }
+});
+
+test('with nothing asked for, the covers are mounted in the order the hidden list names them, whatever lies inside which', async () => {
+  const { base, options, view } = await nesting();
+  const [a, b, h] = [join(base, 'a'), join(base, 'a/w/b'), join(base, 'h')];
+  const fixed = additions(options([]), ['/usr', base], view);
+  const project = view.source;
+  for (const hidden of orders([a, b, h])) {
+    assert.deepEqual(additions(options(hidden), ['/usr', base], view), [...fixed, ...hidden.flatMap((path) => ['--tmpfs', path])]);
+    assert.equal(additions(options(hidden), ['/usr', project], view).length, fixed.length, 'nothing is covered where nothing is shown');
+  }
+});
+
+test.skipIf(MAC)('behind a real wall a directory a process writes inside a hidden directory keeps a hidden directory of its own covered', async () => {
+  const base = realpathSync(await makeTempDir('vgv-srt-'));
+  const state = join(base, 'state');
+  const project = join(base, 'project');
+  const wide = join(base, 'wide');
+  const [a, w, b] = [join(wide, 'a'), join(wide, 'a', 'w'), join(wide, 'a', 'w', 'b')];
+  const home = join(base, 'home');
+  for (const dir of [project, b, home]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(b, 'secret.txt'), 'secret\n');
+  writeFileSync(join(a, 'sibling.txt'), 'sibling\n');
+  writeFileSync(join(project, 'go.sh'), 'ls "$1/b" 2>&1\ncat "$1/b/secret.txt" 2>/dev/null || echo no-secret\ncat "$2/sibling.txt" 2>/dev/null || echo no-sibling\ntouch "$1/b/new" 2>/dev/null\ntouch "$1/x" "$1/login.lock" || echo write-failed\ntrue\n');
+  const lines: string[] = [];
+  for (const hidden of [[state, a, b], [state, b, a]]) {
+    const wall = await sandboxRuntimeWall({ home, read: [...bridgePrefix(), wide], hidden, path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+    try {
+      assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
+      const ran = runBehind(await wall.wrap(['sh', 'go.sh', w, a], { root: project, source: project, writable: false }, { PATH: process.env.PATH }, { hosts: [], write: [w] }));
+      // It lists nothing of the covered directory, reads nothing in it, and writes only where it was given.
+      assert.equal(ran.stdout, 'no-secret\nno-sibling\n', `${ran.stdout}${ran.stderr}`);
+      assert.equal(existsSync(join(b, 'new')), false);
+      assert.equal(readFileSync(join(b, 'secret.txt'), 'utf8'), 'secret\n');
+      assert.equal(existsSync(join(w, 'x')), true);
+      assert.equal(existsSync(join(w, 'login.lock')), true);
+      rmSync(join(w, 'x'));
+      rmSync(join(w, 'login.lock'));
+    } finally {
+      await wall.close();
+    }
+  }
+});
+
+// A real wall, where this machine has one: a path a process writes that holds the work copy or the wall's own
+// files, or lies within the work copy, is refused before anything starts.
+test.skipIf(MAC)('behind a real wall a process may not write a path that holds the work copy or the wall\'s files, nor one within the work copy', async () => {
+  const base = await makeTempDir('vgv-srt-');
+  const state = join(base, 'state');
+  const around = join(base, 'around');
+  const project = join(around, 'project');
+  const inside = join(project, 'w');
+  const home = join(base, 'home');
+  for (const dir of [inside, home, state]) mkdirSync(dir, { recursive: true });
+  const lines: string[] = [];
+  const wall = await sandboxRuntimeWall({ home, read: bridgePrefix(), hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+  try {
+    assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
+    for (const writable of [false, true]) {
+      for (const path of [around, project, inside, state, base]) {
+        await assert.rejects(
+          wall.wrap(['sh', '-c', 'true'], { root: project, source: project, writable }, { PATH: process.env.PATH }, { hosts: [], write: [path] }),
+          (error: unknown) => error instanceof WallRefusal && /was not started/.test((error as Error).message),
+          `${path} (writable view: ${writable})`,
+        );
+      }
+    }
+    // Named by its full path, the program is still named without its directory: the message is kept on the order.
+    await assert.rejects(
+      wall.wrap(['/bin/sh', '-c', 'true'], { root: project, source: project, writable: false }, { PATH: process.env.PATH }, { hosts: [], write: [project] }),
+      (error: unknown) => error instanceof WallRefusal && /^sh was not started/.test((error as Error).message) && !(error as Error).message.includes('/'),
+    );
+    // A path apart from all of them is fine.
+    await wall.wrap(['sh', '-c', 'true'], { root: project, source: project, writable: false }, { PATH: process.env.PATH }, { hosts: [], write: [home] }).then((walled) => walled.release());
+  } finally {
+    await wall.close();
+  }
 });

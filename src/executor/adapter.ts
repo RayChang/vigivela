@@ -183,12 +183,23 @@ export interface SpawnOptions {
   // Files of the user it must find where they are, read-only (a coding
   // agent's login). Named by path: neither the adapter nor the service reads them.
   read?: readonly string[];
+  // Directories of the user it must write where they really are: absolute
+  // paths of directories that exist (the renewal of a login, which takes a
+  // lock beside it). A wall that cannot give this refuses to start it.
+  write?: readonly string[];
   // Variables of the service's environment it must get behind a wall, besides
   // the few every process gets.
   inherit?: readonly string[];
   // Variables by which it looks for a temporary directory, where it does not
   // go by TMPDIR: behind a wall each names the one the process is given.
   temp?: readonly string[];
+  // On a Mac: more system services to close to this process, on top of those
+  // closed to every process; a name that ends in "*" closes every name with
+  // that prefix. No effect on Linux.
+  closeServices?: readonly string[];
+  // On a Mac: every write under the real home's `Library/Keychains` is
+  // refused. No effect on Linux.
+  refuseKeychainWrites?: boolean;
 }
 
 // Service-mediated actions available to the executor during a call.

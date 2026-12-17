@@ -33,8 +33,8 @@ import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { findProgram, installRemedy, isExecutableFile, keptFrom, realPath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, type Wall, type WallNeeds, type WallView } from './wall.ts';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { findProgram, installRemedy, isExecutableFile, keptFrom, realPath, samePath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, writeApart, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
 export interface SandboxRuntimeConfigForWall {
   home: string;
@@ -160,8 +160,21 @@ function programAt(name: string, options: Pick<Options, 'shown' | 'hidden' | 'pa
 
 const literal = (path: string): { path: string; literal: true } => ({ path, literal: true });
 
+// What the runtime is told of the file system for one process: everything is
+// denied, `read` is shown back, and `write` may be written (each where it is).
+export function srtFilesystem(read: readonly string[], write: readonly string[]): NonNullable<SandboxRuntimeConfig['filesystem']> {
+  return { denyRead: ['/'], allowRead: read.map(literal), allowWrite: write.map(literal), denyWrite: [] };
+}
+
+// What one process asked to be shown of the user's, where it really is: files
+// to read, and directories to write.
+export interface Needed {
+  read?: readonly string[];
+  write?: readonly string[];
+}
+
 // What this wall adds to the runtime's command for one process.
-export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 'javaAgent'>, shown: readonly string[], view: WallView): string[] {
+export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 'javaAgent'>, shown: readonly string[], view: WallView, needed: Needed = {}): string[] {
   const agent = `-javaagent:${options.javaAgent}`;
   const extra = ['--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try', '--tmpfs', SHARED_SCRATCH, '--setenv', 'TMPDIR', '/tmp', '--dir', options.home];
   // The runtime adds the service's own JAVA_TOOL_OPTIONS to this one; no variable of the service passes.
@@ -169,15 +182,44 @@ export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 
   // A directory of the service that lies inside something shown is covered
   // by an empty one. What must be seen inside it is put back afterwards.
   const source = realPath(view.source);
+  // What this one process asked for stays shown where it lies inside such a
+  // directory, and the rest of the directory stays covered. A directory that
+  // is itself what it asked for is not covered.
+  const asked = [...(needed.write ?? []).map((path) => ({ path, writable: true })), ...(needed.read ?? []).map((path) => ({ path, writable: false }))];
+  // A directory it writes is mounted writable by the runtime, and a directory
+  // shown around it is mounted after it, read-only, over it: so it is mounted
+  // again here, before any cover, since a cover inside it must stay.
+  for (const path of [...new Set(needed.write ?? [])].sort((a, b) => a.length - b.length)) extra.push('--bind', path, path);
   const masks: string[] = [];
   for (const dir of keptFrom(options, view)) {
     if (!existsSync(dir)) continue;
     const hidden = realPath(dir);
+    if (asked.some((one) => samePath(one.path, hidden))) continue;
     if (shown.some((s) => within(hidden, s)) && !masks.includes(hidden)) masks.push(hidden);
   }
-  for (const mask of masks) extra.push(...(statSync(mask).isFile() ? ['--ro-bind', '/dev/null', mask] : ['--tmpfs', mask]));
+  const cover = (mask: string): string[] => (statSync(mask).isFile() ? ['--ro-bind', '/dev/null', mask] : ['--tmpfs', mask]);
+  for (const mask of masks) extra.push(...cover(mask));
   for (const file of [options.helper, options.javaAgent]) if (masks.some((mask) => within(file, mask))) extra.push('--ro-bind', file, file);
   if (masks.some((mask) => within(source, mask))) extra.push(view.writable ? '--bind' : '--ro-bind', source, source);
+  // Last, the paths asked for that a cover took, and the covers that lie inside them. A mount at a path hides
+  // everything mounted before it at or below it, so each mount here comes after every mount of a directory that holds
+  // its path: the whole is ordered by path, a directory before what lies in it. Where a path asked for holds a hidden
+  // directory, that directory is covered again after it, so it is hidden at any depth, whatever the order of the list.
+  const back = new Map<string, boolean>();
+  for (const one of asked) if (masks.some((mask) => within(one.path, mask))) back.set(one.path, (back.get(one.path) ?? false) || one.writable);
+  if (back.size > 0) {
+    const inBack = (path: string): boolean => [...back.keys()].some((dir) => within(path, dir) && !samePath(path, dir));
+    const again = masks.filter(inBack);
+    const last: [path: string, mount: string[]][] = [
+      ...[...back].map(([path, writable]): [string, string[]] => [path, [writable ? '--bind' : '--ro-bind', path, path]]),
+      ...again.map((mask): [string, string[]] => [mask, cover(mask)]),
+    ];
+    for (const [, mount] of last.sort((x, y) => x[0].length - y[0].length)) extra.push(...mount);
+    // What the runtime or the view keeps in a place a mount above took is put there again.
+    const retaken = (file: string): boolean => [...back.keys(), ...again].some((dir) => within(file, dir));
+    for (const file of [options.helper, options.javaAgent]) if (retaken(file)) extra.push('--ro-bind', file, file);
+    if (retaken(source)) extra.push(view.writable ? '--bind' : '--ro-bind', source, source);
+  }
   return extra;
 }
 
@@ -189,18 +231,21 @@ function wallOf(options: Options): Wall {
       const [name, ...rest] = argv;
       if (!name) throw new Error('A process needs a command.');
       const needed = (needs?.read ?? []).filter((file) => existsSync(file)).map(realPath);
-      const program = programAt(name, options, view, needed);
+      const written = (needs?.write ?? []).filter((dir) => existsSync(dir)).map(realPath);
+      const program = programAt(name, options, view, [...needed, ...written]);
       const source = realPath(view.source);
-      const read = [...options.shown, source, options.helper, options.javaAgent, ...options.sockets, ...(program.show === null ? [] : [program.show]), ...needed];
+      const apart = writeApart(basename(name) || 'The process', written, [source, options.helper, options.javaAgent, program.show]);
+      if (apart) throw apart;
+      const read = [...options.shown, source, options.helper, options.javaAgent, ...options.sockets, ...(program.show === null ? [] : [program.show]), ...needed, ...written];
       // Every wrap has an id nobody inside can guess: the proxy tells by it
       // which process a connection belongs to, and so which hosts it may reach.
       const commandId = randomBytes(16).toString('base64url');
       const command = `exec ${[program.exec, ...rest].map(shellQuote).join(' ')}`;
       const custom: Partial<SandboxRuntimeConfig> = {
-        filesystem: { denyRead: ['/'], allowRead: read.map(literal), allowWrite: view.writable ? [literal(source)] : [], denyWrite: [] },
+        filesystem: srtFilesystem(read, [...(view.writable ? [source] : []), ...written]),
       };
       const built = await SandboxManager.wrapWithSandboxArgv(command, '/bin/sh', custom, undefined, source, { commandId });
-      const walled = hardened(shellWords(built.argv[2] ?? ''), options.bwrap, additions(options, read, view));
+      const walled = hardened(shellWords(built.argv[2] ?? ''), options.bwrap, additions(options, read, view, { read: needed, write: written }));
       const hosts = needs?.hosts ?? [];
       if (hosts.length > 0) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
       return { argv: walled, cwd: source, env: environment(env, needs), label: name, release: () => SandboxManager.unregisterCommandNetworkLists(commandId) };
@@ -431,6 +476,18 @@ const READ_OPS = 'file-read* file-read-data file-read-metadata';
 const WRITE_OPS = 'file-write* file-write-create file-write-unlink file-write-data';
 const NOT_THERE = '(with errno 2)';
 
+// What one process asks for beyond what every process gets (see `macAdditions`).
+export interface MacExtra {
+  needed?: readonly string[];
+  closed?: readonly string[];
+  keychains?: string;
+}
+
+// The filters that close one service to a process (`mach-lookup`).
+function closedService(name: string): string {
+  return name.endsWith('*') ? `(global-name-prefix ${sbpl(name.slice(0, -1))}) (xpc-service-name-prefix ${sbpl(name.slice(0, -1))})` : `(global-name ${sbpl(name)}) (xpc-service-name ${sbpl(name)})`;
+}
+
 // What this wall adds at the end of the runtime's profile for one process. In
 // a profile the last rule that matches decides (among rules for the same
 // operation), so everything here is a deny, except that a directory leading
@@ -440,7 +497,17 @@ const NOT_THERE = '(with errno 2)';
 //   is never shown, where they really are; `own`: what of its own may lie in
 //   a hidden directory (its copy, its scratch directory, its lifeline, the
 //   runtime's agent for Java).
-export function macAdditions(shown: readonly string[], hidden: readonly string[], own: readonly string[]): string {
+//   `extra.needed`: what this process asked to be shown of the user's (files to
+//   read, directories to write), where they really are: one that lies inside a
+//   hidden directory is put back and the rest stays closed, and a hidden
+//   directory that is itself one is not closed.
+//   `extra.closed`: more services to close to this process, on top of
+//   MAC_CLOSED_SERVICES, each as a global name and as an XPC service name; a
+//   name that ends in "*" by its prefix.
+//   `extra.keychains`: the real home; every write under its `Library/Keychains`
+//   is refused, as the last rule of the profile.
+export function macAdditions(shown: readonly string[], hidden: readonly string[], own: readonly string[], extra: MacExtra = {}): string {
+  const needed = extra.needed ?? [];
   const leading = new Set<string>();
   for (const path of shown) for (let up = dirname(path); up !== dirname(up); up = dirname(up)) leading.add(up);
   const notShown = (extra: readonly string[]): string =>
@@ -449,6 +516,7 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
     '',
     '; Vigivela: what this wall closes beyond the runtime (src/engine/sandbox-runtime.ts, macAdditions)',
     `(deny mach-lookup ${MAC_CLOSED_SERVICES.map((name) => `(global-name ${sbpl(name)})`).join(' ')})`,
+    ...(extra.closed === undefined || extra.closed.length === 0 ? [] : [`(deny mach-lookup ${[...new Set(extra.closed)].map(closedService).join(' ')})`]),
     '(deny distributed-notification-post)',
     '(deny sysctl-read (sysctl-name "kern.hostname") (sysctl-name-prefix "net.routetable.") (sysctl-name-prefix "kern.proc.all") (sysctl-name-prefix "kern.proc.pgrp.") (sysctl-name-prefix "kern.proc.pid."))',
     '(deny iokit-get-properties)',
@@ -462,12 +530,17 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
   ];
   for (const dir of [...new Set(hidden)]) {
     if (!shown.some((s) => within(dir, s))) continue;
-    const kept = own.filter((path) => within(path, dir) && path !== dir);
+    if (needed.some((path) => samePath(path, dir))) continue;
+    const kept = [...own, ...needed].filter((path) => within(path, dir) && path !== dir);
     const filter = kept.length === 0 ? `(subpath ${sbpl(dir)})` : `(require-all (subpath ${sbpl(dir)}) ${kept.map((path) => `(require-not (subpath ${sbpl(path)}))`).join(' ')})`;
     lines.push(`(deny ${READ_OPS} ${WRITE_OPS} ${filter} ${NOT_THERE})`);
     const through = new Set<string>();
     for (const path of kept) for (let up = dirname(path); within(up, dir); up = dirname(up)) through.add(up);
     if (through.size > 0) lines.push(`(allow file-read-metadata ${[...through].map((path) => `(literal ${sbpl(path)})`).join(' ')})`);
+  }
+  if (extra.keychains !== undefined) {
+    const keychains = [...new Set([realPath(extra.keychains), extra.keychains])].map((home) => `(subpath ${sbpl(join(home, 'Library', 'Keychains'))})`);
+    lines.push(`(deny ${WRITE_OPS} ${keychains.join(' ')})`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -547,13 +620,20 @@ interface MacOptions {
 // found where the program looks for it, under its home directory: the
 // process's own home holds a link to it, the file stays where it is, and
 // what the link leads to is shown read-only.
-function linkNeeded(home: string, own: string, files: readonly string[]): void {
+export function linkNeeded(home: string, own: string, files: readonly string[], write: readonly string[] = []): void {
   for (const file of files) {
+    // What lies within a path the process writes is used where it is.
+    if (inside(file, write)) continue;
     const link = inOwnHome(home, own, file);
     if (link === null) continue;
     mkdirSync(dirname(link), { recursive: true, mode: 0o700 });
     symlinkSync(realPath(file), link);
   }
+}
+
+// Whether a path lies within one of the directories, as named or where they really are.
+function inside(path: string, dirs: readonly string[]): boolean {
+  return dirs.some((dir) => within(resolve(path), resolve(dir)) || within(realPath(path), realPath(dir)));
 }
 
 // Where a path of the user's home is in the process's own home; null for a
@@ -573,10 +653,12 @@ function inOwnHome(home: string, own: string, path: string): string | null {
 // that names a directory of the user's home (where a coding agent keeps its
 // files, when the owner moved them) names that directory in the process's own
 // home: the files it needs are linked there, and it may write beside them.
-export function macEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp'> | undefined, home: string, scratch: string): NodeJS.ProcessEnv {
+export function macEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp' | 'write'> | undefined, home: string, scratch: string): NodeJS.ProcessEnv {
   const own = join(scratch, 'home');
   const out = walledEnvironment(env, needs, join(scratch, 'tmp'));
   for (const name of needs?.inherit ?? []) {
+    // A path the process writes is used where it is: a rename over a link would never reach the file.
+    if (isAbsolute(out[name] ?? '') && inside(out[name] ?? '', needs?.write ?? [])) continue;
     const moved = inOwnHome(home, own, out[name] ?? '');
     if (moved !== null) out[name] = moved;
   }
@@ -687,8 +769,11 @@ function macWallOf(options: MacOptions): Wall {
       if (!name) throw new Error('A process needs a command.');
       const named = (needs?.read ?? []).filter((file) => existsSync(file));
       const needed = named.map(realPath);
-      const program = programAt(name, options, view, needed);
+      const written = (needs?.write ?? []).filter((dir) => existsSync(dir)).map(realPath);
+      const program = programAt(name, options, view, [...needed, ...written]);
       const source = realPath(view.source);
+      const apart = writeApart(basename(name) || 'The process', written, [source, options.javaAgent, options.scratch, program.show]);
+      if (apart) throw apart;
       // Its own: a home directory and a temporary directory, and the lifeline.
       const id = randomBytes(9).toString('base64url');
       const scratch = join(options.scratch, id);
@@ -701,7 +786,7 @@ function macWallOf(options: MacOptions): Wall {
       try {
         mkdirSync(join(scratch, 'home'), { recursive: true, mode: 0o700 });
         mkdirSync(join(scratch, 'tmp'), { mode: 0o700 });
-        linkNeeded(options.home, join(scratch, 'home'), named);
+        linkNeeded(options.home, join(scratch, 'home'), named, written);
         const made = spawnSync('/usr/bin/mkfifo', ['-m', '600', life], { stdio: 'ignore' });
         if (made.error || made.status !== 0) throw new Error('The wall could not make the lifeline of a process.');
         // Read and write, so that opening it does not wait for a reader.
@@ -711,10 +796,10 @@ function macWallOf(options: MacOptions): Wall {
         cleanUp();
         throw error;
       }
-      const read = [...options.shown, source, options.javaAgent, life, scratch, ...(program.show === null ? [] : [program.show]), ...needed];
+      const read = [...options.shown, source, options.javaAgent, life, scratch, ...(program.show === null ? [] : [program.show]), ...needed, ...written];
       const commandId = randomBytes(16).toString('base64url');
       const custom: Partial<SandboxRuntimeConfig> = {
-        filesystem: { denyRead: ['/'], allowRead: read.map(literal), allowWrite: [literal(scratch), ...(view.writable ? [literal(source)] : [])], denyWrite: [] },
+        filesystem: srtFilesystem(read, [scratch, ...(view.writable ? [source] : []), ...written]),
       };
       let parts;
       try {
@@ -732,7 +817,11 @@ function macWallOf(options: MacOptions): Wall {
       // service's own.
       const { TMPDIR: _shared, JAVA_TOOL_OPTIONS: java, ...ways } = parts.assignments;
       const javaOptions = java === undefined ? {} : { JAVA_TOOL_OPTIONS: `${/\s/.test(agent) ? `"${agent}"` : agent} -Djava.net.preferIPv4Stack=true` };
-      const profile = parts.profile + macAdditions(read, keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath), [source, scratch, life, options.javaAgent]);
+      const profile = parts.profile + macAdditions(read, keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath), [source, scratch, life, options.javaAgent], {
+        needed: [...needed, ...written],
+        closed: needs?.closeServices,
+        keychains: needs?.refuseKeychainWrites === true ? options.home : undefined,
+      });
       let released = false;
       return {
         argv: ['/bin/sh', '-c', MAC_SUPERVISOR, 'vigivela-wall', life, profile, MAC_REAPER, program.exec, ...rest],
