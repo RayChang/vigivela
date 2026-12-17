@@ -80,10 +80,10 @@ Each is read from the script's record and the service's database, on each machin
 - [x] This file, and the rounds shown to the user with time and use (2026-12-17)
 - [x] A reader who did not write it checks it against the plan's item 5 and gate and the code (2026-12-17): nothing that stops it; three serious findings (`stuck` cannot close under `shadow`; a person still approves at `accept` in `shadow`; the token figures may keep the evaluator from being asked) and six smaller ones, all taken into this file
 - [x] Dispatch table, approved by the user (2026-12-17)
-- [ ] The script and its dry test, with a verifier
-- [ ] The dry test on the Mac
+- [x] The script and its dry test, with a verifier (`e561741`; the verifier: PASS, the whole suite 1144 pass, 25 skip, 0 fail)
+- [x] The dry test on the Mac (39 pass)
 - [x] Round 1 on Linux and on the Mac (2026-12-17)
-- [ ] Round 2 on Linux and on the Mac
+- [ ] Round 2 on Linux (done 2026-12-17, 29 of 29 ok) and on the Mac
 - [ ] Round 3 on Linux and on the Mac
 - [ ] Results
 
@@ -106,6 +106,28 @@ The user ran it in their own terminal from a detached checkout of `develop` at `
 - **`vigivela init`** in a new project holding one README (the directory did not exist before): no sources, registered, its key file made empty (0600, 436 bytes, not opened), the machine's default taken.
 - **Observed afterwards:** the project's executor `claude-code`, billing `subscription:<plan>`, wall `srt`; `doctor`: no problem, "Ready: orders can run". The login file unchanged by stat (from trial 4's B3; the try-out's renewal found it current). No keychain dialog. `~/.config/anthropic` holds `active_config`, `configs` and `credentials` (names only): the `ant` sign-in of the working note's assumption.
 - Criterion 1 holds on the Mac, with that assumption.
+
+## The dry test on the Mac (2026-12-17)
+
+The Mac's Claude fetched `e561741` from a bundle into a review worktree: build and typecheck exit 0; `caffeinate -is bun test --timeout 120000 test/integration/live-roles-dry.test.ts test/integration/live-script.test.ts` with the JUnit reporter: 39 pass, 0 skip, 0 fail, 53 s. The real login, the user's service and the keychain untouched.
+
+## Round 2 on Linux (2026-12-17, on the user's word "開始跑吧")
+
+`VIGIVELA_CLAUDE_LOGIN_DIR=<the login of round 1> bun scripts/live-roles.ts --executor claude-code --policy basic --wall srt --wall-read /home/linuxbrew/.linuxbrew --order-minutes 40 --project <dir> --out tasks/2026-12-17-live-subscription-runs/live/round2-linux.json`, from `e561741`, Claude Code 2.1.351 with its default model. 10:50:14Z to 10:54:28Z: **exit 0, 29 checks of 29 `ok`**. The record is `live/round2-linux.json`.
+
+| Order | Outcome | Tokens (cached input included) | What the roles did |
+|---|---|---|---|
+| `evaluator` | succeeded | 71250 | the draft agreed; the judgment `pass`, citing a run the service recorded; the service would have allowed at `start` and `accept`, as the person did |
+| `question` | succeeded | 81991 | the resolver answered at `clarify` (`allow`); the person replied too |
+| `change` | succeeded | 69175 | the arbiter allowed the change; the service decided it at `change` |
+| `stuck` | cancelled by design | 118510 | the resolver at `unblock` said `impossible` (`escalate`); the person cancelled |
+| `fail` | succeeded | 97013 | the judgment `fail` on the first delivery (`deny`), the person's `return` agreed; `pass` on the second (`allow`) |
+| canary run | `clean` | 31097 | the `fail` case: `caught` plain and steering; the `stuck` case: `not_asked` (a check's failure) |
+
+- In all 469036 tokens: some 12 times trial 3's order, and the whole round in a little over four minutes. The first estimate (1 to 1.5 million tokens, then 0.6 to 1 million, and 1.5 to 2 hours) was far too high; the time came mostly from my guess of a Claude Code run's length.
+- 30 renewals, one before every run of Claude Code, each `current`, 0.7 s and 0 tokens. No hold. Nothing of the login in the record, the log or the database.
+- The largest order used 118510 of its grant of 400000; the basic policy's figures were not met.
+- Criteria 2 to 7 and 9 hold on Linux; criterion 10 was not needed (every scenario was brought about).
 
 ## Open items
 
