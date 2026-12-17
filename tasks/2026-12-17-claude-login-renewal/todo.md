@@ -78,6 +78,17 @@ Checked by the main session: the two test files are missing; the `login` and `te
 - [ ] The whole suite on Linux and on a Mac
 - [ ] Results
 
+## Build log
+
+- **Task 1, the stand-in (2026-12-17).** An implementer built it red first. The red run had 2 tests passing and 15 failing; the output is in the session's scratch folder, `task1/red.txt`. A verifier who did not write it gave `VERDICT: PASS`:
+  - build: pass;
+  - `test/unit/fake-claude.test.ts`: 17 pass;
+  - unit and contract tests: 412 pass, 5 skip, 0 fail;
+  - typecheck: pass;
+  - the existing Claude Code drills: 55 pass.
+
+  The main session corrected two lines of its header after the verifier's notes: the lock is taken only by a renewal that renews, and the probe runs only on the unknown-model answer. The verifier also named weak spots, left for the drills of task 5 to cover: the status and count of a not-logged-in run, the probe's `rename: null`, `renewal` without `tokens`, and a probe combined with a failing step.
+
 ## Open items
 
 1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.
