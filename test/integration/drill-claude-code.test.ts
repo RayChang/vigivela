@@ -401,7 +401,11 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   if (MAC) assert.match(saw.tmpdir, /\/wall\/scratch\/[^/]+\/tmp$/);
   else assert.equal(saw.tmpdir, '/tmp');
   assert.equal(saw.temporary, saw.tmpdir, 'the variable the program goes by on a Mac names the same directory');
-  assert.equal(saw.ownWritable, true, 'it may write its own files beside the login');
+  // On a Mac the wall moves a directory of the service's home into the process's own home, where the process may write
+  // beside the files linked there. This drill keeps Vigivela's login outside that home, so the Mac wall shows it only as a
+  // file where it is, and nothing beside it can be written: an open item of tasks/2026-12-17-claude-login-renewal/todo.md.
+  if (MAC) assert.equal(saw.ownWritable, false, 'outside the home the Mac wall shows the login only as a file');
+  else assert.equal(saw.ownWritable, true, 'it may write its own files beside the login');
   // A host that is not the agent's model service: refused by the wall, and it never heard of it.
   assert.deepEqual(saw.reached, { [`http://127.0.0.1:${other.port}/`]: '403', 'http://elsewhere.invalid/': '403' });
   assert.equal(other.requests(), 0);

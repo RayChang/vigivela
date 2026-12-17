@@ -323,3 +323,15 @@ Worth considering, also taken:
    - (b) Setup prints a `sandbox-exec` line with the closures for the owner to copy. No new command, but the line is long and easy to get wrong.
 
    Task 6 waits for this.
+
+3. **On a Mac, a login of Vigivela's own outside the service's home leaves the agent unable to write beside it.**
+   - **What the Mac wall does.** It moves an inherited variable that names a directory of the service's home (here `CLAUDE_CONFIG_DIR`) into the process's own home. There it links the login file, and the process may write beside it.
+   - **Outside the home, nothing moves.** The wall shows only the login file where it is, so the directory around it can be neither listed nor written (`src/engine/sandbox-runtime.ts`, `inOwnHome`). By default the login lies in the home (`~/.local/state/vigivela-claude/login`), so the default is not affected. A state directory or `VIGIVELA_CLAUDE_LOGIN_DIR` outside the home is.
+   - **How it was seen.** The real program writes files beside its login on every call (trial 4: `.claude.json`, `backups/`, `sessions/` and others). What it does when it cannot is untried.
+   - **The drill.** The Mac's run of 877d967 showed it: drill-claude-code keeps the login outside the test's home. The drill now states the Mac's behaviour, `ownWritable` false, with this item named.
+   - **Ways:**
+     - (a) the Mac wall moves such a directory into the process's own home as well, under a fixed name, and links the needed files there;
+     - (b) `vigivela doctor` warns on a Mac when the login lies outside the home;
+     - (c) leave it, since the default is not affected.
+   - **Recommended: (a).** It keeps the agent's view the same wherever the owner keeps state. It changes a rule of the Mac wall (today `FAR_DIR` stays, `test/unit/sandbox-runtime.test.ts:301`), so it needs the user's word.
+4. **A file the tests left on the Mac.** Before 877d967, the Mac's test helper resolved the relative login directory of a doctor drill against the checkout. That left `relative/login/.credentials.json` (a made-up line, 26 bytes) as an untracked `relative/` in the Mac's review checkout `.worktrees/review-claude-code-roles`. 877d967 stops the helper from writing there. Removing the leftover is the user's to decide.
