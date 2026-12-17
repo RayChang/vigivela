@@ -4,10 +4,11 @@
 // adapter behaves around the process the service starts for it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { realpathSync } from 'node:fs';
-import { chmod, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
+import { checkClaudeLogin, claudeLoginDir } from '../../src/executor/claude-login.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { objectionsSection, returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type SpawnOptions } from '../../src/executor/adapter.ts';
@@ -551,4 +552,71 @@ test('the sentence about a resolver\'s answers is in Claude Code\'s work brief o
   const resolver = { questionId: 'q2', question: 'Which command?', answer: 'bun test', answeredBy: 'resolver:vigivela' };
   assert.ok(workPrompt(request({ purpose: 'execute', workOrder: ORDER, answers: [person, resolver] })).includes(sentence));
   assert.equal(workPrompt(request({ purpose: 'execute', workOrder: ORDER, answers: [person] })).includes(sentence), false);
+});
+
+// --- Vigivela's own login directory (D11) ---
+
+test('the login directory is beside the state directory by default, and VIGIVELA_CLAUDE_LOGIN_DIR names another', () => {
+  assert.equal(claudeLoginDir({}, '/home/u/.local/state/vigivela'), '/home/u/.local/state/vigivela-claude/login');
+  assert.equal(claudeLoginDir({ VIGIVELA_CLAUDE_LOGIN_DIR: '/x/y/login' }, '/home/u/.local/state/vigivela'), '/x/y/login');
+});
+
+test('a login directory is accepted only if absolute, outside the service\'s directories, alone in a private enclosing directory', async () => {
+  const base = await makeTempDir('vgv-cl-');
+  const paths = { stateDir: join(base, 'state'), runtimeDir: join(base, 'run') };
+  await mkdir(paths.stateDir);
+  await mkdir(paths.runtimeDir);
+  const check = (dir?: string) => checkClaudeLogin(dir === undefined ? {} : { VIGIVELA_CLAUDE_LOGIN_DIR: dir }, paths);
+
+  // The default: the enclosing directory is made, 0700, and `login` is not.
+  const made = check();
+  assert.deepEqual(made, { ok: true, dir: join(base, 'vigivela-claude', 'login'), enclosing: join(base, 'vigivela-claude') });
+  assert.equal(statSync(join(base, 'vigivela-claude')).mode & 0o777, 0o700);
+  assert.equal(existsSync(join(base, 'vigivela-claude', 'login')), false);
+  // The lock and the login itself are allowed; the check can run again.
+  await mkdir(join(base, 'vigivela-claude', 'login'));
+  await mkdir(join(base, 'vigivela-claude', 'login.lock'));
+  assert.equal(check().ok, true);
+
+  const reasons: string[] = [];
+  const refused = (result: ReturnType<typeof check>): void => {
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.ok(!result.reason.includes(base), 'the reason names no directory');
+      reasons.push(result.reason);
+    }
+  };
+  refused(check('relative/login'));
+  refused(check(join(paths.stateDir, 'login')));
+  refused(check(join(paths.runtimeDir, 'x', 'login')));
+  refused(check(base));
+  // Another entry, by name, fails.
+  await writeFile(join(base, 'vigivela-claude', 'stranger'), '');
+  refused(check());
+  await rm(join(base, 'vigivela-claude', 'stranger'));
+  assert.equal(check().ok, true);
+  // A mode other than 0700 fails; it is not mended.
+  await chmod(join(base, 'vigivela-claude'), 0o755);
+  refused(check());
+  assert.equal(statSync(join(base, 'vigivela-claude')).mode & 0o777, 0o755);
+  assert.ok(reasons.length >= 6);
+});
+
+test('a login that is a link or a file, not a directory, is refused with a reason that names no directory', async () => {
+  const base = await makeTempDir('vgv-cl-');
+  const paths = { stateDir: join(base, 'state'), runtimeDir: join(base, 'run') };
+  const enclosing = join(base, 'vigivela-claude');
+  await mkdir(enclosing, { mode: 0o700 });
+  await mkdir(join(base, 'elsewhere'));
+  const check = () => checkClaudeLogin({}, paths);
+  await symlink(join(base, 'elsewhere'), join(enclosing, 'login'));
+  let result = check();
+  assert.equal(result.ok, false);
+  await rm(join(enclosing, 'login'));
+  await writeFile(join(enclosing, 'login'), '');
+  result = check();
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.ok(!result.reason.includes(base));
+  await rm(join(enclosing, 'login'));
+  assert.equal(check().ok, true, 'a missing login is not refused: setup makes it');
 });

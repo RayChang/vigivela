@@ -11,7 +11,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
@@ -367,11 +367,14 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.equal(view.connections[0]?.billingSource, BILLING, 'asked with the variables the call gets');
   assert.deepEqual(view.notes, []);
 
-  // The user's home: the login where the program keeps it, and what is nobody else's business.
+  // Vigivela's own login, where the service keeps it (beside its state directory), and the user's home with what is nobody else's business.
   const home = d.sb.env.HOME ?? '';
+  const ours = join(d.sb.base, 'vigivela-claude', 'login');
+  await mkdir(ours, { recursive: true });
+  await writeFile(join(ours, '.credentials.json'), '{"made-up":"not a login"}\n');
+  await writeFile(join(ours, 'history.jsonl'), 'what the user asked before\n');
   await mkdir(join(home, '.claude'), { recursive: true });
-  await writeFile(join(home, '.claude', '.credentials.json'), '{"made-up":"not a login"}\n');
-  await writeFile(join(home, '.claude', 'history.jsonl'), 'what the user asked before\n');
+  await writeFile(join(home, '.claude', '.credentials.json'), '{"made-up":"not the login of Vigivela"}\n');
   await writeFile(join(home, 'secret.txt'), 'in the home directory\n');
 
   const orderId = await approved(d, 'Write a greeting file');
@@ -384,10 +387,10 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.ok(saw.cwd.startsWith(join(d.sb.stateDir, 'work')), 'it worked in its copy');
   if (MAC) {
     // The Mac wall's home also holds Bun's own transpiler cache (Library/Caches/bun), which the stand-in's runtime writes there: nothing else may be in Library.
-    assert.deepEqual(saw.home.filter((name) => name !== 'Library'), ['.claude']);
+    assert.deepEqual(saw.home.filter((name) => name !== 'Library'), []);
     assert.deepEqual(saw.library.filter((path) => path !== 'Caches' && path !== 'Caches/bun' && !path.startsWith('Caches/bun/')), [], 'Library holds nothing but Bun\'s own cache');
   } else {
-    assert.deepEqual(saw.home, ['.claude']);
+    assert.deepEqual(saw.home, [], 'the user\'s own login directory is not shown');
   }
   assert.deepEqual(saw.own, ['.credentials.json']);
   assert.deepEqual([saw.loginReadable, saw.loginWritable], [true, false], 'the login is there to be used, not to be changed');
@@ -400,23 +403,24 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   // A host that is not the agent's model service: refused by the wall, and it never heard of it.
   assert.deepEqual(saw.reached, { [`http://127.0.0.1:${other.port}/`]: '403', 'http://elsewhere.invalid/': '403' });
   assert.equal(other.requests(), 0);
-  assert.equal(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8'), '{"made-up":"not a login"}\n');
+  assert.equal(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8'), '{"made-up":"not the login of Vigivela"}\n');
   assert.equal(existsSync(join(home, '.claude.json')), false, 'what the program writes in its home stays behind the wall');
 });
 
-test('behind the wall an agent whose own directory the owner moved finds its login there and may write beside it; the owner\'s directory stays as it was', async () => {
+test('behind the wall an agent whose login directory the owner named finds its login there and may write beside it; the owner\'s directory stays as it was', async () => {
   const look = {
     match: 'greeting',
     intake: [{ answer: proposalAnswer({ deliverables: [{ path: 'greeting.txt', description: 'The greeting.' }, { path: 'seen.json', description: 'What the agent could see.' }] }) }],
     execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }], look: 'seen.json', reach: [] }],
   };
   const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [look] }, {}, { wall: 'srt' });
-  const own = join(d.sb.env.HOME ?? '', 'agent-login');
+  const own = join(d.sb.env.HOME ?? '', 'agent-claude', 'login');
   await mkdir(own, { recursive: true });
+  await chmod(join(own, '..'), 0o700);
   await writeFile(join(own, '.credentials.json'), '{"made-up":"not a login"}\n');
   await writeFile(join(own, 'history.jsonl'), 'what the user asked before\n');
   await d.service.stop();
-  d.sb.env.CLAUDE_CONFIG_DIR = own;
+  d.sb.env.VIGIVELA_CLAUDE_LOGIN_DIR = own;
   d.service = await startService(d.sb);
 
   const orderId = await approved(d, 'Write a greeting file');

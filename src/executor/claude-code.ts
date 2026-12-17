@@ -76,8 +76,9 @@ export const CLAUDE_CODE = 'claude-code';
 // The host the agent calls its model at. A wall lets it reach this and nothing else.
 export const CLAUDE_CODE_HOSTS: readonly string[] = ['api.anthropic.com'];
 
-// The variable that says where the program keeps its own files, when the
-// user moved them. Behind a wall the program gets it besides the few every process gets.
+// The variable that says where the program keeps its login. The service sets it to Vigivela's own login
+// directory (claude-login.ts) and never passes its own value on; behind a wall the program gets it besides
+// the few every process gets.
 export const CLAUDE_CODE_INHERIT: readonly string[] = ['CLAUDE_CONFIG_DIR'];
 
 // The variable that says where the program keeps its temporary files. On a
@@ -250,7 +251,7 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
   // The answer is not repeated in the message: it holds the account's details.
   if (!isRecord(status)) return unavailable(version, `"${name} auth status --json" did not answer with its status${answer.failed ? ` (${answer.failed})` : ''}.`);
   if (status.loggedIn !== true) {
-    return { status: 'login_required', program, version, billingSource: null, detail: 'Claude Code is not logged in for the user the service runs as. Log in with "claude" (/login) as that user.' };
+    return { status: 'login_required', program, version, billingSource: null, detail: 'Claude Code is not logged in for the user the service runs as. Log in with "claude" (/login) as that user. Vigivela uses a login of its own: run "vigivela setup" to sign in.' };
   }
   if (options.loginAsFile === true && !existsSync(claudeCodeNeeds(env, program).read[1] ?? '')) {
     return {

@@ -86,6 +86,8 @@ export interface FakeClaude {
   set(script: FakeScript): Promise<void>;
   // Every call so far; `prints` leaves out the status queries.
   calls(): FakeCall[];
+  // The CLAUDE_CONFIG_DIR each start of the program had, one per start ("(unset)" where it had none).
+  configDirs(): string[];
   // On a Mac: what lies in the process's home under Library besides Caches/bun (Bun's own transpiler cache), one path per line, over every call.
   prints(): FakeCall[];
   // Take the program away, and put it back.
@@ -112,6 +114,7 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
             .filter(Boolean)
             .map((line) => JSON.parse(line) as FakeCall)
         : [],
+    configDirs: () => (existsSync(join(dir, 'config-dirs.log')) ? readFileSync(join(dir, 'config-dirs.log'), 'utf8').split('\n').filter(Boolean) : []),
     prints: () => fake.calls().filter((c) => c.kind === 'print'),
     remove: async () => {
       await writeFile(program, '');
@@ -119,18 +122,19 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
     },
     install: async () => {
       // The program names its own directory: behind a wall no variable of the service reaches it.
-      await writeFile(program, `#!/bin/sh\nFAKE_CLAUDE_DIR="${dir}" exec "${process.execPath}" "${STAND_IN}" "$@"\n`);
+      await writeFile(program, `#!/bin/sh\nprintf '%s\\n' "\${CLAUDE_CONFIG_DIR-(unset)}" >> "${dir}/config-dirs.log" 2>/dev/null\nFAKE_CLAUDE_DIR="${dir}" exec "${process.execPath}" "${STAND_IN}" "$@"\n`);
       await chmod(program, 0o755);
     },
   };
   await fake.set(script);
   await fake.install();
   sb.env.VIGIVELA_CLAUDE = program;
-  // On a Mac the wall shows the agent its login only as a file: a stand-in
-  // whose login is a file has one, made up, where the real program keeps it.
+  // On a Mac the wall shows the agent its login only as a file: a stand-in whose login is a file has one, made up,
+  // where the service keeps Vigivela's own login (beside its state directory, in an enclosing directory of mode 0700).
   if (MAC && script.login !== 'keychain') {
-    const own = join(sb.env.HOME ?? '', '.claude');
+    const own = sb.env.VIGIVELA_CLAUDE_LOGIN_DIR ?? join(dirname(sb.stateDir), 'vigivela-claude', 'login');
     await mkdir(own, { recursive: true });
+    await chmod(dirname(own), 0o700);
     if (!existsSync(join(own, '.credentials.json'))) await writeFile(join(own, '.credentials.json'), '{"made-up":"not a login"}\n');
   }
   return fake;

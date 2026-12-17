@@ -140,6 +140,30 @@ Worth considering, also taken:
     - The Mac rules (`macAdditions`, `macEnvironment`, `linkNeeded`) are checked as profile text only, here. Task 8's Mac suite must run them under `sandbox-exec`.
     - A `write` path that holds the wall's sockets is not refused. That is unlikely for a directory of the user's, and it is left as is.
 
+- **Task 3, Vigivela's own login (2026-12-17).** An implementer built it red first (`task3/red.txt`: the new drill 0 pass, 3 fail; the new unit test would not load).
+  - **How it works.**
+    - `src/executor/claude-login.ts` holds the place and its check.
+    - At start, the service sets its own `CLAUDE_CONFIG_DIR` to Vigivela's login directory, or deletes it when the check fails. The engine starts processes from the service's environment, and the wall passes that variable to Claude Code only (`CLAUDE_CODE_INHERIT`).
+    - The enclosing directory joins the hidden directories.
+  - **First verifier: FAIL.** The code was right, but some tests were too loose, and a few things would have failed on a Mac:
+    - no drill of `VIGIVELA_WALL_READ` naming the enclosing directory's parent;
+    - the Mac helper and a Mac branch still used `~/.claude`;
+    - the hiding drill never looked from inside the wall;
+    - the first drill accepted any login failure;
+    - the live script fell back to a default with no login;
+    - `login` itself was not checked.
+
+    The same implementer fixed all of them (`task3/red2.txt` for the last). The main session pointed the Mac-only drill in `drill-mac-wall.test.ts` at Vigivela's login.
+  - **Second verifier: `VERDICT: PASS`.**
+    - build: pass;
+    - typecheck: pass;
+    - unit and contract tests: 434 pass, 5 skip, 0 fail;
+    - six integration files: 90 pass, 0 fail.
+  - **Left open:**
+    - The Mac branches are checked by reading only. Task 8's Mac suite runs them.
+    - No walled drill reads the value of `CLAUDE_CONFIG_DIR` inside the wall, only that it is present and that the login is found at the named path.
+    - The doctor message for a refused place comes in task 6, from `checkClaudeLogin`'s reason. Task 5 calls the check again before each renewal.
+
 ## Open items
 
 1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.
