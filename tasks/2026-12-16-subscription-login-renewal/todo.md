@@ -11,7 +11,7 @@ The user, 2026-12-16, taking the recommendation ("這三件事可以採取你的
 - [x] What the documentation says (below)
 - [x] Trial 1 on the user's Mac, 2026-12-16: `claude auth status` does not renew (below)
 - [x] Trial 2, 2026-12-16: a call naming a model that does not exist renews the login at no cost (below)
-- [ ] Trial 3 on 2026-12-17 (allowed, D8 of the first version): the same renewal with its side effects turned off and its lock writable, a day later (done, below), then the live drill once (waits for the user's word in the Mac's pane)
+- [x] Trial 3 on 2026-12-17 (allowed, D8 of the first version; the live drill on the user's word in the Mac's pane): the same renewal with its side effects turned off and its lock writable, a day later, then the live drill once (below)
 - [ ] The design of the renewal call, with acceptance criteria
 - [ ] Built with drills (stand-in program), on Linux and on a Mac
 - [ ] A day-long live run on the Mac with no person signing in (step 5 of the first version)
@@ -76,7 +76,7 @@ Run by the Mac's Claude, which the user confirmed in its pane; reported through 
 
 So way (a) can work: before an order, when the access token has run out, the service starts the unmodified program once, in a narrow wall, with a call that cannot reach the model; the program renews its own login. Undocumented: that the program renews before a request that fails, and that a model that does not exist costs nothing; both are behaviours of 2.1.348, checked again by a drill of the design against each new version. To find out before the design is settled (trial 3): whether `--safe-mode`, `--strict-mcp-config`, `--setting-sources user` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` keep the directory to the login alone and the hosts to the two; whether a writable lock beside the directory is taken; and whether the renewed login renews again a day later.
 
-## What trial 3 showed (2026-12-17, steps 1 to 3)
+## What trial 3 showed (2026-12-17)
 
 Run by the Mac's Claude on the trial message sent at 09:17 (D8); reported through Herdr. Claude Code 2.1.348. The wall of trial 2, with writes allowed to `<login directory>.lock` only (as a file or a directory); tested without the login first: the lock taken and dropped as a directory and as a file, `<login directory>.lockx` refused, writes to the home directory and under `~/Library/Keychains` refused, reads of `~/.config/anthropic` refused, `api.anthropic.com` and `platform.claude.com` reached, `example.com` refused, and the trial command with an empty directory ended "Not logged in".
 
@@ -86,11 +86,13 @@ Run by the Mac's Claude on the trial message sent at 09:17 (D8); reported throug
 - **It takes its lock.** `<login directory>.lock` existed as a directory during the call (seen at 01:18:28Z, polled every 20 ms) and was gone afterwards; the home directory's modification time moved with it.
 - **What the wall still refused, without harm.** A write to `~/.local/state/claude/locks/2.1.348#<pid>.lock.tmp.<x>` (the program's own version lock, once); `mach-lookup` of `com.apple.SecurityServer` and `com.apple.securityd.xpc` to the program and of `SecurityServer` (17) and `com.apple.authd` (1) to its `security` child. Nothing under `~/Library/Caches/claude-cli-nodejs/`, and no read of `~/.config/anthropic` this time. No `SecurityAgent`.
 - **The expiry of the login stays.** `claude auth status --json` in the wall afterwards: exit 0, `loggedIn: true`, `authMethod: claude.ai`, `loginExpiresAt` 2027-01-11T15:54:37.062Z, no host reached, the file unchanged.
-- **Step 4, the live drill, waits for the user's word in the Mac's pane.** The Mac's Claude reads the advance consent as covering the trial as announced and asks the user before any order that spends the subscription (about 40,000 to 50,000 tokens). Its report of step 4 follows when it has run.
+- **Step 4, the live drill, on the user's word in the Mac's pane** ("同意，跑第 4 步工單"; the Mac's Claude had read the advance consent as covering the renewal call only). A detached checkout of `develop` at `9609172` with one line of `scripts/live-claude-code.ts` changed, not committed: the request for "working notes" in `SCRATCH.txt` became a request for a file whose only line is "scratch". `bun scripts/live-claude-code.ts --wall srt --keep` under `caffeinate -is`, 01:38:15Z to 01:38:36Z: exit 0, 8 of 8 checks `ok`, the order closed `succeeded`. Claude Code had updated itself to 2.1.350 after steps 2 and 3 (which ran 2.1.348 by its path); both attempts record 2.1.350. Nothing was refused by the model's safeguard (no `safeguard`, `reasoning_extraction` or `aup` in the kept database). Usage: intake 12,869 in and 890 out (13,759), execution 24,424 in and 604 out (25,028), 38,787 in all, none unmeasured, source the subscription. `SCRATCH.txt` was left out of the project as an edit outside the scope. The login file was not touched by the order (still 09:18:29), and no lock was left. The kept directory and the checkout were removed.
+
+Claude Code updates itself between calls: the version that renewed (2.1.348) was not the one that worked twenty minutes later (2.1.350), so the design's drill of the renewal's undocumented behaviour runs against whichever version the probe finds.
 
 So the renewal call of way (a) can run with the work call's quiet options and a wall that lets it take its own lock, and nothing else in the login's directory needs to be writable but the files it already holds.
 
 ## Open items
 
-1. **Trial 3** (above): allowed for 2026-12-17; the message to the Mac's Claude is to be sent that morning.
+1. **Done (2026-12-17): trial 3** (above).
 2. **Decided (D10 of `tasks/2026-12-16-first-version/todo.md`, 2026-12-17): the recommendation below.** **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
