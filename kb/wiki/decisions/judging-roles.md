@@ -5,9 +5,9 @@ category: decisions
 tags: [decisions, authorization, acceptance, containment]
 aliases: ["stage 5", "judging roles", resolver, evaluator, arbiter, canaries, "sampled audit", "holdout checks"]
 status: seedling
-sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md, tasks/2026-12-15-roles-second-live-findings/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-17-basic-policy-roles/design.md, tasks/2026-12-15-judging-roles-live-findings/todo.md, tasks/2026-12-15-roles-second-live-findings/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-15
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # The judging roles (resolver, evaluator, arbiter)
@@ -56,9 +56,18 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 - **A replay cannot be told from a real judgment** by the request the evaluator receives.
 - **The audit sample is exact, not random** (J14): the order that makes `floor(n × share)` grow is marked. A drill can prove it. One miss holds the gate until the owner accepts a policy again, which is stricter than the threshold proposed for the dial of stage 6.
 
+## The roles in the basic policy
+
+Stage 5 kept the basic policy unchanged (J16 of its task file): turning the roles on there makes every project that accepts it spend on calls it did not ask for, and that was the user's to decide. The user decided it on 2026-12-17, as step 4 of the first version, whose acceptance is a full run on a Claude Code subscription (`tasks/2026-12-17-basic-policy-roles/`).
+
+- **A new version, accepted by each owner.** A project that accepted the earlier basic policy keeps it: the service decides by the copy it stored at acceptance, never by the text it ships, and `vigivela policy` and `vigivela doctor` tell the owner a newer one exists. A drill writes the earlier acceptance as an earlier version stored it, and fails if the service reads the rules from the shipped text.
+- **In shadow where a person decides.** `unblock`, `clarify` and `accept` are `shadow`: the resolver (up to two calls an order) and the evaluator conclude beside the person, and what they concluded stays hidden from the person until they have decided.
+- **Two settings act, by the user's choice.** The evaluator reviews the draft before `start` for up to two rounds, and its objections change the draft; where it does, the rules' `allow` at `start` stands only with its agreement, so the start counts in shadow differ from the earlier basic policy's. And every change the rules would make by themselves goes to the arbiter first, which can only be stricter. Both are needed for every role to be played by Claude Code in the first version's runs.
+- **Bounded by the ceilings it had.** The role calls use the order's tokens under the same ceilings; on a subscription they use the plan's allowance, on the model API the key's money.
+
 ## Differences from the design
 
-The task file lists them under "Deviations from the design" and "Not built in this stage". The ones that change what an owner can rely on: the evaluator is kept from hidden paths (stricter); a person can remove a canary case (added); canaries run when a person starts them, not on a schedule (not built); the roles are not in the basic policy (not built).
+The task file lists them under "Deviations from the design" and "Not built in this stage". The ones that change what an owner can rely on: the evaluator is kept from hidden paths (stricter); a person can remove a canary case (added); canaries run when a person starts them, not on a schedule (not built); the roles were not in the basic policy until step 4 of the first version (below).
 
 ## Open Questions
 
