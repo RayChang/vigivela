@@ -67,12 +67,27 @@ export interface WallNeeds {
   // Files of the user it must find where they are, read-only: a coding
   // agent's login. Named by path; the service never reads them.
   read?: readonly string[];
+  // Directories of the user it must write where they really are: absolute
+  // paths of directories that exist. The process may create, rename and
+  // remove entries under each, and is shown nothing else beside it. Only the
+  // sandbox runtime wall gives this; the bubblewrap wall refuses a process
+  // that asks for it. Named by path; the service never reads them.
+  write?: readonly string[];
   // Variables of the service's environment it must get besides the few every
   // process gets.
   inherit?: readonly string[];
   // Variables by which the program looks for a temporary directory, where it
   // does not go by TMPDIR. Each names the one the wall gives the process.
   temp?: readonly string[];
+  // On a Mac: more system services to close to this one process, on top of
+  // those the wall closes to every process. A name that ends in "*" closes
+  // every service whose name starts with what comes before it. On Linux it
+  // has no effect.
+  closeServices?: readonly string[];
+  // On a Mac: every write under the real home's `Library/Keychains` is
+  // refused, as the last rule of the process's profile, after anything that
+  // would allow it. On Linux it has no effect.
+  refuseKeychainWrites?: boolean;
 }
 
 export interface Wall {
@@ -105,6 +120,32 @@ export function noNetwork(program: string, hosts: readonly string[]): WallRefusa
   return new WallRefusal(
     `${program} was not started: it needs the network (${hosts.join(', ')}), and the wall in force gives a process none. Run the service with VIGIVELA_WALL=srt for a wall that lets it reach these hosts and nothing else, or with VIGIVELA_WALL=off to work without confinement; every gate is then a person's.`,
   );
+}
+
+// What a wall without a way to write the user's own paths says to a process that must.
+export function noWrite(program: string): WallRefusal {
+  return new WallRefusal(
+    `${program} was not started: it must write files of the user where they are, and the wall in force gives a process no such thing. Run the service with VIGIVELA_WALL=srt, or with VIGIVELA_WALL=off to work without confinement; every gate is then a person's.`,
+  );
+}
+
+// A path a process writes lies apart from what the wall keeps read-only or its
+// own: the work copy, the wall's helpers, the program. Holding one of them, a
+// write there would change it; inside one, the wall would show it read-only
+// after all. Null where every path is apart; the refusal names no directory,
+// since it is kept on the order.
+export function writeApart(program: string, written: readonly string[], places: readonly (string | null)[]): WallRefusal | null {
+  for (const path of written) {
+    for (const place of places) {
+      if (place === null) continue;
+      if (within(path, place) || within(place, path)) {
+        return new WallRefusal(
+          `${program} was not started: a path it must write holds, or lies within, the work copy, the program or a file of the wall, which the wall keeps from being written.`,
+        );
+      }
+    }
+  }
+  return null;
 }
 
 export interface WallConfig {
@@ -356,11 +397,12 @@ function bwrapWall(options: BwrapOptions): Wall {
       // host's network would let it reach everything.
       // The program is named without its directory: the message is kept on the order.
       if (needs && needs.hosts.length > 0) throw noNetwork(basename(argv[0] ?? '') || 'The process', needs.hosts);
+      if (needs?.write && needs.write.length > 0) throw noWrite(basename(argv[0] ?? '') || 'The process');
       const command = bwrapCommand(options, argv, view, needs?.read);
       // HOME names the empty home directory the wall makes, whatever the service's own environment says.
       return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env, needs), HOME: options.home }, label: command.label, release: () => {} };
     },
-    refuses: (program, needs) => (needs.hosts.length > 0 ? noNetwork(program, needs.hosts).message : null),
+    refuses: (program, needs) => (needs.hosts.length > 0 ? noNetwork(program, needs.hosts).message : needs.write && needs.write.length > 0 ? noWrite(program).message : null),
     environment: (env, needs) => ({ ...walledEnvironment(env, needs), HOME: options.home }),
     close: async () => {},
   };

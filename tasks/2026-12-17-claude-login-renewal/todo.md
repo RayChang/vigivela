@@ -92,6 +92,25 @@ Checked by the main session: the two test files are missing; the `login` and `te
 
   The main session corrected two lines of its header after the verifier's notes: the lock is taken only by a renewal that renews, and the probe runs only on the unknown-model answer. The verifier also named weak spots, left for the drills of task 5 to cover: the status and count of a not-logged-in run, the probe's `rename: null`, `renewal` without `tokens`, and a probe combined with a failing step.
 
+- **Task 2, the walls (2026-12-17).** An implementer built it red first: 9 failing tests. It took three verifiers:
+  - **First verifier: FAIL.** A hidden directory inside a `write` directory came uncovered when that `write` directory lay inside another hidden directory. The implementer fixed it, red first (`task2/red2.txt`: 41 pass, 5 fail).
+  - **Second verifier: FAIL**, on two cases where a `write` path is related to the work copy:
+    - one that holds the work copy made it writable;
+    - one inside a read-only work copy ended read-only.
+
+    Following the failure ladder, the main session fixed these by refusing the arrangement rather than ordering more mounts. The new `writeApart` in `src/engine/wall.ts` refuses, before anything is made, a `write` path that holds or lies within the work copy, a helper of the wall, the Java agent, the program's directory, or (on a Mac) the scratch root. The renewal's directory is apart from all of them. Red first: `task2-main/red.txt`.
+  - **Third verifier: FAIL** on one point. The refusal named the program by its full path, so the message kept on the order held a directory. Fixed with `basename`, red first (`task2-main/red3.txt`). The same verifier then gave `VERDICT: PASS`:
+    - build: pass;
+    - typecheck: pass;
+    - wall and sandbox-runtime tests: 48 pass, 1 skip;
+    - unit and contract tests: 431 pass, 5 skip, 0 fail;
+    - eight integration files: 135 pass, 6 skip, 0 fail, run before the last two-line fix.
+
+    It also probed the real Linux wall with `touch` over every allowed arrangement and found nothing wrongly writable or wrongly read-only.
+  - **Left open:**
+    - The Mac rules (`macAdditions`, `macEnvironment`, `linkNeeded`) are checked as profile text only, here. Task 8's Mac suite must run them under `sandbox-exec`.
+    - A `write` path that holds the wall's sockets is not refused. That is unlikely for a directory of the user's, and it is left as is.
+
 ## Open items
 
 1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.

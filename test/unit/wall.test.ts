@@ -3,7 +3,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bwrapCommand, detectWall, findProgram, SwitchableWall, walledEnvironment, WallRefusal, type BwrapOptions, type Wall, type WalledCommand, type WallView } from '../../src/engine/wall.ts';
+import { bwrapCommand, detectWall, findProgram, SwitchableWall, walledEnvironment, WallRefusal, writeApart, type BwrapOptions, type Wall, type WalledCommand, type WallView } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -442,4 +442,45 @@ test('a wall that cannot be made leaves the wall in force one that starts nothin
   await kept.replace(async () => standIn('mended'), () => null, 'made', 'failed');
   assert.equal(kept.containment.detail, 'mended');
   assert.equal(kept.madeFrom, 'made');
+});
+
+test.skipIf(MAC)('a process that must write files of the user where they are is refused by the bubblewrap wall, whatever else it needs', async () => {
+  const p = await place();
+  writeFileSync(join(p.tools, 'bwrap'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(p.tools, 'bwrap'), 0o755);
+  const wall = await detectWall({ mode: 'bwrap', read: undefined, hidden: [p.state], path: `${p.tools}:/usr/bin:/bin`, log: () => {} });
+  assert.equal(wall.containment.mode, 'bwrap');
+  const view: WallView = { root: p.root, source: p.root, writable: false };
+  const login = join(p.base, 'login');
+  mkdirSync(login);
+  const needs = { hosts: [], write: [login] };
+  const message = wall.refuses('Claude Code', needs);
+  assert.match(message ?? '', /^Claude Code was not started: it must write files of the user where they are, and the wall in force gives a process no such thing\. Run the service with VIGIVELA_WALL=srt/);
+  await assert.rejects(wall.wrap(['mytool'], view, {}, needs), (error: unknown) => error instanceof WallRefusal && error.message.startsWith('mytool was not started: it must write files of the user where they are'));
+  // With hosts as well, the network is what it names first, as before.
+  assert.match(wall.refuses('Claude Code', { hosts: ['platform.claude.com'], write: [login] }) ?? '', /needs the network/);
+  // An empty list asks for nothing.
+  assert.equal(wall.refuses('Claude Code', { hosts: [], write: [] }), null);
+  assert.deepEqual((await wall.wrap(['mytool'], view, {}, { hosts: [], write: [] })).argv, (await wall.wrap(['mytool'], view, {})).argv);
+  // The wall that is off, and one that cannot confine, are as they were.
+  const off = await detectWall({ mode: 'off', read: undefined, hidden: [], path: p.tools, log: () => {} });
+  assert.equal(off.refuses('Claude Code', needs), null);
+});
+
+// A path a process writes lies apart from what the wall keeps read-only or its own: the work copy, the wall's
+// helpers, the program. Holding one of them, a write there would change it; inside one, the wall would show it
+// read-only after all.
+test('a path a process writes may neither hold nor lie within the work copy, a helper of the wall or the program', () => {
+  const places = ['/w/project/src', '/w/state/wall/helper.js', null, '/opt/claude/versions/9'];
+  assert.equal(writeApart('Claude Code', ['/w/login-home'], places), null);
+  assert.equal(writeApart('Claude Code', [], places), null);
+  // A path beside one by name only is apart.
+  assert.equal(writeApart('Claude Code', ['/w/project/srcs', '/w/state/wal'], places), null);
+  for (const path of ['/w/project', '/w/project/src', '/w/project/src/w', '/w/state', '/w/state/wall/helper.js', '/opt/claude', '/']) {
+    const refusal = writeApart('Claude Code', ['/w/login-home', path], places);
+    assert.ok(refusal instanceof WallRefusal, path);
+    assert.match(refusal.message, /^Claude Code was not started/);
+    // The message is kept on the order: it names no directory.
+    assert.equal(refusal.message.includes('/w/') || refusal.message.includes('/opt/'), false, refusal.message);
+  }
 });
