@@ -347,7 +347,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
   let engine: Engine;
   try {
-    engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db) });
+    engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();

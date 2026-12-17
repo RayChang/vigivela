@@ -123,7 +123,8 @@ interface Event {
 }
 const events = (d: Pick<Drill, 'sb'>, orderId: string): Event[] =>
   queryDb<{ kind: string; actor: string; reason: string | null; payload: string | null }>(d.sb, 'SELECT kind, actor, reason, payload FROM order_events WHERE order_id = ? ORDER BY event_id', orderId).map((e) => ({ ...e, payload: e.payload ? JSON.parse(e.payload) : null }));
-const kindsOf = (d: Pick<Drill, 'sb'>, orderId: string): string[] => events(d, orderId).map((e) => e.kind);
+// A login renewal is an event of the attempt, not a step of the negotiation or the work, so the lists of kinds leave it out.
+const kindsOf = (d: Pick<Drill, 'sb'>, orderId: string): string[] => events(d, orderId).map((e) => e.kind).filter((k) => k !== 'login_renewal');
 const personActs = (d: Pick<Drill, 'sb'>, orderId: string): string[] => events(d, orderId).filter((e) => e.actor.startsWith('person:')).map((e) => e.kind);
 interface Call {
   call_id: string;

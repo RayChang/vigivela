@@ -50,6 +50,7 @@ import {
   type AnsweredQuestion,
   type ContextDocument,
   type ExecutorChild,
+  type ExecutorTools,
   type OfferedCheck,
   type SpawnOptions,
   type UnavailableReason,
@@ -262,7 +263,8 @@ export type ResolveResponse =
 
 // --- Common --------------------------------------------------------------------
 
-export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[] } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+// `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model); a person's retry lifts it.
+export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
 
 export type RoleRequest = NegotiateRequest | JudgeRequest | ArbitrateRequest | ResolveRequest;
 export type RoleResponse = NegotiateResponse | JudgeResponse | ArbitrateResponse | ResolveResponse;
@@ -293,6 +295,8 @@ export interface RoleTools {
   // stopped or ends, and stops it at the next start if a crash left it
   // running. One process at a time. A canary run's judge calls have no role call: their process is recorded on the run.
   spawn(argv: readonly string[], options?: SpawnOptions): Promise<ExecutorChild>;
+  // Have the program renew its login before a run (see `ExecutorTools.renew`). Null where no renewal applies.
+  renew?: ExecutorTools['renew'];
 }
 
 export interface JudgeTools extends RoleTools {
@@ -306,7 +310,7 @@ export interface JudgeTools extends RoleTools {
 // The arbiter reads nothing and runs nothing: it has its request. A process of
 // its own starts behind the wall in an empty directory, with no view of the
 // project at all.
-export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn'>;
+export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn' | 'renew'>;
 
 // --- Boundary validation -------------------------------------------------------
 // What a role returns is external input: validate the shape before the service uses it.
@@ -357,7 +361,7 @@ function failure(value: Record<string, unknown>, usage: UsageEntry[]): RoleFailu
   if (value.kind === 'unavailable') {
     const reason = str(value.reason, 'reason');
     if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage };
+    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}) };
   }
   if (value.kind === 'error') {
     if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');

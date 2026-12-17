@@ -206,9 +206,9 @@ test('auto: a question about the project is answered by the resolver from a proj
   ]);
   assert.deepEqual(rep?.autonomy?.assumptions, [], 'an answer the project settles is no assumption');
   assert.equal(rep?.usage.byPhase.resolution.knownTokens, 25);
-  // The usage as the command returns it: its keys, the eight phases, and what each phase holds.
+  // The usage as the command returns it: its keys, the nine phases, and what each phase holds.
   assert.deepEqual(Object.keys(rep?.usage ?? {}).sort(), ['byPhase', 'calls', 'knownTokens', 'sources', 'totalTokens', 'unmeasuredCalls']);
-  assert.deepEqual(Object.keys(rep?.usage.byPhase ?? {}), ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution']);
+  assert.deepEqual(Object.keys(rep?.usage.byPhase ?? {}), ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution', 'renewal']);
   assert.deepEqual(Object.keys(rep?.usage.byPhase.resolution ?? {}).sort(), ['calls', 'knownTokens', 'measuredCalls']);
   // What a person reads: the answer on a line of its own, and what the role used.
   const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');

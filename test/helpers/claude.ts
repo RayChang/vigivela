@@ -55,7 +55,7 @@ export interface FakeScript {
   // a renewal) fails with 401, as a run whose login ran out does, while `freshUntil` is past. `lifetimeMs` is how long
   // a renewal makes the login last. Without this field none of that is played.
   tokens?: { lifetimeMs: number };
-  // The renewal is the -p call whose model is `claude-no-such-model-0`. It is played, by the n-th renewal (counted in
+  // The renewal is the -p call whose model is `vigivela-renewal-not-a-model`. It is played, by the n-th renewal (counted in
   // `<CLAUDE_CONFIG_DIR>/fake-renewals.jsonl`, so the count holds behind a wall that lets the renewal write there),
   // from this list; after the list, and with `tokens` alone, the step is {}.
   renewal?: RenewalStep[];

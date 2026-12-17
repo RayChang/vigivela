@@ -18,6 +18,7 @@ import type { ExecutorChoiceParams, TryoutRunParams } from '../core/protocol.ts'
 import type { TryoutResponse, TryoutTokens } from '../executor/adapter.ts';
 import { masked, short } from '../executor/claude-code.ts';
 import { transaction } from '../store/database.ts';
+import { liftHold } from '../store/login-holds.ts';
 import { endTryout, insertTryout } from '../store/tryouts.ts';
 import { DEFAULT_CALL_TIMEOUT_SECONDS, withoutWallOff } from './executors.ts';
 import { agreedChoice, writeMachineSettings, type ServiceContext } from './handlers.ts';
@@ -69,6 +70,10 @@ export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunPara
     insertTryout(ctx.db, { tryoutId, candidate: JSON.stringify(candidate), requestedBy: `person:${params.requester ?? 'unknown'}`, saveAsDefault: params.saveAsDefault, startedAt }),
   );
 
+  // Running the try-out lifts the hold on Vigivela's login of Claude Code, so that its renewal is the one the hold allows:
+  // only where a renewal follows (Claude Code paid by a subscription, behind the wall that lets it renew, with a login of Vigivela's own).
+  if (chosen !== null && chosen.executor === 'claude-code' && chosen.settings.billingSource.startsWith('subscription:') && ctx.engine.renewalApplies()) liftHold(ctx.db, { person: `person:${params.requester ?? 'unknown'}`, orderId: null, tryoutId }, ctx.now());
+
   let response: TryoutResponse;
   if (chosen === null) {
     response = { kind: 'failed', failure: refused?.kind ?? 'other', detail: refused?.reason ?? 'The candidate was refused.', tokens: null };
@@ -82,6 +87,7 @@ export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunPara
   const answer = response.kind === 'answered' ? masked(response.answer).slice(0, ANSWER_CHARS) : null;
   const failure = response.kind === 'failed' ? { kind: response.failure, reason: plain(response.failure === 'confinement' ? withoutWallOff(response.detail) : response.detail) } : null;
   const tokens = tokensOf(response.tokens);
+  const usage = response.kind === 'failed' ? (response.usage ?? []) : [];
   const saved = answered && params.saveAsDefault && chosen !== null;
   const endedAt = ctx.now();
   transaction(ctx.db, () => {
@@ -97,6 +103,7 @@ export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunPara
         inputTokens: tokens?.inputTokens ?? null,
         outputTokens: tokens?.outputTokens ?? null,
         totalTokens: tokens?.totalTokens ?? null,
+        usage,
       },
       endedAt,
     );
@@ -117,6 +124,6 @@ export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunPara
     answer,
     failure,
     savedAsDefault: saved,
-    usage: [],
+    usage,
   };
 }

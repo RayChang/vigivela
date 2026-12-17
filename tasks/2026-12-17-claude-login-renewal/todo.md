@@ -198,6 +198,36 @@ Worth considering, also taken:
     - No test yet reads an old try-out row (usage NULL) back as `[]`, or stores a try-out's usage and reads it back.
     - Tokens of 20 to 31 characters without a known prefix are not masked. The design asks only for long ones.
 
+- **Task 5, the renewal and its outcomes (2026-12-17).** An implementer built it red first:
+  - criterion 7's drill at the committed code waited as `login` (`task5/red-c7.txt`);
+  - the new drill had 1 pass and 16 fail (`task5/red.txt`).
+  - **How it works.**
+    - The adapter names the command, the hosts (`CLAUDE_CODE_RENEWAL_HOSTS`, both), the Mac closures, and the pure functions `renewalExpected` and `readRenewal`. It renews before intake, work, each role run and the try-out, and again after a run that fails as `login`.
+    - The engine's `renewLogin`/`renewTurn` keep one queue per login path, and check the hold when a renewal's turn comes. The renewal's wall has an empty view, `write` limited to the enclosing directory, and the closures.
+    - They take the file's time and size before and after, ask the status when the answer was not the expected one, keep the 60 s limit and the count of authentication failures, set the hold before the next renewal, and write a `login_renewal` event.
+    - A block caused by the hold gets the cause `billing_hold`, which `mayResume` never resumes. `liftIfRetried` lifts the hold on a person's retry of such a block. The try-out lifts it only where a renewal follows.
+  - **First verifier: FAIL.**
+    - Two drills went stale: one listed event kinds, one listed usage phases. The second was left over from task 4, whose verification missed it.
+    - Canary runs got no renewal.
+    - No drill counted renewals for role calls.
+    - A hold met in a role call left no block a person could retry.
+    - A 404 carrying only `modelUsage` was not counted as reaching a model.
+    - The lift by an order that only met the hold was untested.
+    - The try-out lifted the hold for any executor.
+
+    The same implementer fixed them all (`task5/red2.txt`).
+  - **Second verifier: `VERDICT: PASS`.**
+    - build: pass;
+    - typecheck: pass;
+    - unit and contract tests: 456 pass, 5 skip, 0 fail;
+    - the whole integration suite, 56 files: 659 pass, 19 skip, 0 fail.
+  - **Left open:**
+    - **No block to retry in two paths.** A hold met in the arbiter's call, or in the resolver's clarification, leaves no block, because a person there approves or replies rather than retries. The hold then stands until another held order is retried or a try-out is run. Task 6's doctor line must name both ways.
+    - **A held review of the draft returns through intake,** so the draft is made again after a retry: one extra intake call.
+    - **The renewal's process is tracked in memory only.** The wall ties it to the service (bubblewrap's `--die-with-parent`; the Mac lifeline), so a crash leaves none running.
+    - **Mac only.** The Mac closures and `write` are checked by reading only, until task 8's Mac suite.
+    - **No red run on record** for two drills: the count of role renewals, and the lift by an order that only met the hold.
+
 ## Open items
 
 1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.

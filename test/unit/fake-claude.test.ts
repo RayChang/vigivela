@@ -9,7 +9,7 @@ import type { FakeScript } from '../helpers/claude.ts';
 
 const STAND_IN = join(import.meta.dir, '..', 'helpers', 'fake-claude.ts');
 const MARKER = 'marker-4f1c9e7a-not-a-real-token';
-const UNKNOWN_MODEL = ['-p', '--safe-mode', '--strict-mcp-config', '--setting-sources', 'user', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--model', 'claude-no-such-model-0', 'Reply with OK'];
+const UNKNOWN_MODEL = ['-p', '--safe-mode', '--strict-mcp-config', '--setting-sources', 'user', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--model', 'vigivela-renewal-not-a-model', 'Reply with OK'];
 const WORK = ['-p', '--output-format', 'json', '--tools', 'Read,Edit', '--json-schema', '{"type":"object"}', '--model', 'sonnet'];
 
 interface Setup {
@@ -32,7 +32,8 @@ function setup(script: FakeScript, loginFile: Record<string, unknown> | null = n
   const login = join(base, 'login');
   mkdirSync(fake);
   mkdirSync(login);
-  writeFileSync(join(fake, 'script.json'), JSON.stringify(script));
+  // The renewals are logged only for a script that has "renewal"; these tests read the log.
+  writeFileSync(join(fake, 'script.json'), JSON.stringify({ renewal: [], ...script }));
   const file = join(login, '.credentials.json');
   if (loginFile !== null) writeFileSync(file, JSON.stringify(loginFile));
   return { base, fake, login, lock: `${login}.lock`, file };
@@ -330,17 +331,25 @@ test('the probe file lists, by path, ok or the error code', () => {
   assertNoMarker(s, r);
 });
 
-test('without tokens a renewal call is played as any other -p call, and nothing is written to a login directory', () => {
+test('without tokens the renewal is answered as a current login does, and only the log is written to the login directory', () => {
   const s = setup({ scenarios: [{ match: 'x', tryout: [{ text: 'fine' }] }] });
   const r = run(s, UNKNOWN_MODEL, 'x');
-  assert.equal(r.code, 0);
-  assert.equal(r.json.result, 'fine');
-  assert.deepEqual(readdirSync(s.login), []);
+  assertUnknownModel(r);
+  assert.deepEqual(readdirSync(s.login), ['fake-renewals.jsonl']);
   assert.ok(!existsSync(s.lock));
+  assert.equal(logOf(s)[0]?.renewed, false);
   // The status and a run are as before, with no login file.
   const status = run(s, ['auth', 'status', '--json']);
   assert.equal(status.json.loggedIn, true);
   const work = run(s, ['-p', '--output-format', 'json', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nx\n');
   assert.equal(work.json.is_error, true);
   assert.match(String(work.json.result), /no intake step 1/);
+});
+
+test('a script with neither tokens nor renewal still gets the unknown-model answer to a renewal, and nothing is written', () => {
+  const s = setup({ scenarios: [] });
+  writeFileSync(join(s.fake, 'script.json'), JSON.stringify({ scenarios: [] }));
+  const r = run(s, UNKNOWN_MODEL);
+  assertUnknownModel(r);
+  assert.deepEqual(readdirSync(s.login), []);
 });

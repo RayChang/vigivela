@@ -14,12 +14,14 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join } from 'node:path';
 import type { Budget, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import { NO_OWN_LOGIN } from './claude-login.ts';
 import {
   AnswerError,
   checksSection,
@@ -75,6 +77,10 @@ export const CLAUDE_CODE = 'claude-code';
 
 // The host the agent calls its model at. A wall lets it reach this and nothing else.
 export const CLAUDE_CODE_HOSTS: readonly string[] = ['api.anthropic.com'];
+
+// The hosts the renewal of the login reaches: the one the program renews at, and the model's, which it must be
+// able to reach so that the call ends by itself with "no such model" (trial 4).
+export const CLAUDE_CODE_RENEWAL_HOSTS: readonly string[] = ['platform.claude.com', 'api.anthropic.com'];
 
 // The variable that says where the program keeps its login. The service sets it to Vigivela's own login
 // directory (claude-login.ts) and never passes its own value on; behind a wall the program gets it besides
@@ -267,6 +273,146 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
   return { status: 'ready', program, version, billingSource, detail: null };
 }
 
+// What stops a run after a renewal: the failure kind and its words, whether the hold is the cause, and what the
+// renewal used (for a try-out's record; an order's usage is the service's to record).
+interface Stop {
+  reason: 'login' | 'billing';
+  detail: string;
+  hold: boolean;
+  usage: UsageEntry[];
+}
+
+const RENEWED_RETRY = `Claude Code's login was refused during the run. Vigivela renewed it, so the call is tried again; if this lasts, the login may have ended: run "vigivela setup" to sign in again.`;
+
+const heldWhere = (by: RenewResult['heldBy']): string =>
+  by === null ? '' : by.orderId !== null ? ` (set in order ${by.orderId})` : by.tryoutId !== null ? ` (set in try-out ${by.tryoutId})` : by.canaryRunId != null ? ` (set in canary run ${by.canaryRunId})` : '';
+
+// Where the outcome of a renewal means the run is not made: the login has ended, or it is held because a renewal reached a model.
+function stopOf(result: RenewResult): Stop | null {
+  switch (result.outcome) {
+    case 'login_ended':
+      return { reason: 'login', detail: NO_OWN_LOGIN, hold: false, usage: [] };
+    case 'reached_model':
+      return {
+        reason: 'billing',
+        detail: `A renewal of Claude Code's login reached a model${heldWhere(result.heldBy)}, so the run was not started and the login is held: the renewal is not made again until a person retries.`,
+        hold: true,
+        usage: result.usage,
+      };
+    case 'held':
+      return { reason: 'billing', detail: `Claude Code's login is held${heldWhere(result.heldBy)}: an earlier renewal of it reached a model, and no renewal is made until a person retries or runs the try-out.`, hold: true, usage: [] };
+    default:
+      return null;
+  }
+}
+
+// --- The renewal of the login ---------------------------------------------------------------
+
+// The model name of no provider: the call cannot reach a model, and the program renews its login before it fails.
+export const RENEWAL_MODEL = 'vigivela-renewal-not-a-model';
+export const RENEWAL_LIMIT_SECONDS = 60;
+const RENEWAL_VARIABLE = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC';
+// The authentication failures in a row after which the login counts as ended, however the status answers.
+export const RENEWAL_FAILURES_TO_END = 3;
+// What a Mac's wall closes to the renewal besides what it closes to every process: the keychain's services and
+// the authorization service, so that no dialog comes up and the login stays a file.
+export const RENEWAL_CLOSE_SERVICES: readonly string[] = [
+  'com.apple.securityd.*',
+  'com.apple.authd',
+  'com.apple.security.agent',
+  'com.apple.security.agent.login',
+  'com.apple.security.authhost',
+  'com.apple.security.authtrampoline',
+  'com.apple.UNCUserNotification',
+  'com.apple.UNCUserNotification.agent',
+  'com.apple.CoreAuthentication.*',
+  'com.apple.LocalAuthentication.*',
+  'com.apple.windowserver*',
+];
+
+// The command of the renewal, program first. No tools, no session, no servers, and a model no provider ships.
+export function renewalCommand(program: string): string[] {
+  return [program, '-p', '--safe-mode', '--strict-mcp-config', '--setting-sources', 'user', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--model', RENEWAL_MODEL, 'Reply with OK'];
+}
+
+// What the renewal's one result says, as far as it is a result at all.
+function renewalResult(answer: RenewalAnswer): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(answer.stdout);
+    return isRecord(parsed) && parsed.type === 'result' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const MODEL_USAGE_TOKENS = ['inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens'] as const;
+
+// What the result's `modelUsage` (one entry per model) holds: any token or cost counts, and the tokens are summed.
+function modelUsageOf(result: Record<string, unknown>): { any: boolean; input: number; output: number } {
+  const per = isRecord(result.modelUsage) ? Object.values(result.modelUsage).filter(isRecord) : [];
+  const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
+  let any = false;
+  let input = 0;
+  let output = 0;
+  for (const entry of per) {
+    const tokens = MODEL_USAGE_TOKENS.reduce((sum, key) => sum + num(entry[key]), 0);
+    if (tokens > 0 || num(entry.costUSD) > 0) any = true;
+    input += num(entry.inputTokens) + num(entry.cacheReadInputTokens) + num(entry.cacheCreationInputTokens);
+    output += num(entry.outputTokens);
+  }
+  return { any, input, output };
+}
+
+const spent = (result: Record<string, unknown>): boolean => {
+  const usage = isRecord(result.usage) ? result.usage : {};
+  const tokens = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].some((key) => typeof usage[key] === 'number' && (usage[key] as number) > 0);
+  return tokens || (typeof result.total_cost_usd === 'number' && result.total_cost_usd > 0) || modelUsageOf(result).any;
+};
+
+// What a renewal that reached a model used: the result's `usage`, or where it has none, what `modelUsage` adds up to.
+function renewalCounts(result: Record<string, unknown>): Pick<UsageEntry, 'inputTokens' | 'outputTokens' | 'totalTokens'> {
+  const own = counts(result);
+  if (own.totalTokens !== null && own.totalTokens > 0) return own;
+  const per = modelUsageOf(result);
+  return per.any ? { inputTokens: per.input, outputTokens: per.output, totalTokens: per.input + per.output } : own;
+}
+
+// Anything that shows the call reached a model: exit 0, an answer that is not an error, any usage, any cost.
+function reachedModel(answer: RenewalAnswer, result: Record<string, unknown> | null): boolean {
+  if (answer.exitCode === 0) return true;
+  if (result === null) return false;
+  return result.is_error !== true || spent(result);
+}
+
+// The unknown-model error, as the program ends the call: exit 1, an error result, 404, no usage and no cost.
+export function renewalExpected(answer: RenewalAnswer): boolean {
+  if (answer.timedOut || answer.exitCode !== 1) return false;
+  const result = renewalResult(answer);
+  return result !== null && result.is_error === true && result.api_error_status === 404 && !spent(result);
+}
+
+const refusedLogin = (answer: RenewalAnswer, result: Record<string, unknown> | null): boolean => {
+  const status = result === null ? null : count(result.api_error_status);
+  if (status === 401 || status === 403) return true;
+  const words = `${result === null ? '' : (text(result.result) ?? '')} ${answer.stderr}`;
+  return status === 400 && /invalid_grant/.test(words);
+};
+
+// The outcome of one renewal. Pure: it opens no file and starts nothing. `before` is how many renewals just before
+// this one failed with an authentication error in a row.
+export function readRenewal(answer: RenewalAnswer, before: number, source: string): RenewalReading {
+  const result = renewalResult(answer);
+  if (!answer.timedOut && reachedModel(answer, result)) {
+    const entry: UsageEntry = { callId: `${CLAUDE_CODE}:renewal:${randomUUID().slice(0, 8)}`, phase: 'renewal', source, ...renewalCounts(result ?? {}) };
+    return { outcome: 'reached_model', authFailure: false, usage: [entry] };
+  }
+  if (renewalExpected(answer)) return { outcome: answer.loginChanged ? 'renewed' : 'current', authFailure: false, usage: [] };
+  const authFailure = !answer.timedOut && refusedLogin(answer, result);
+  if (answer.loggedIn === false) return { outcome: 'login_ended', authFailure, usage: [] };
+  if (authFailure && before + 1 >= RENEWAL_FAILURES_TO_END) return { outcome: 'login_ended', authFailure, usage: [] };
+  return { outcome: 'failed', authFailure, usage: [] };
+}
+
 // --- The executor -------------------------------------------------------------------
 
 export interface ClaudeCodeSettings {
@@ -337,6 +483,45 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     return { program: host.program, source: `${CLAUDE_CODE}:${host.billingSource}` };
   }
 
+  // --- The renewal of the login, before a run -------------------------------------------
+
+  // The renewal applies only where a subscription pays and the service offers it (a wall of the right kind, a login of Vigivela's own).
+  private renewOf(tools: object): ExecutorTools['renew'] | undefined {
+    if (!this.settings.billingSource.startsWith('subscription:')) return undefined;
+    return (tools as { renew?: ExecutorTools['renew'] }).renew;
+  }
+
+  private renewalRequest(program: string, source: string): RenewRequest {
+    const needs = claudeCodeNeeds(this.env, program);
+    return {
+      argv: renewalCommand(program),
+      limitSeconds: RENEWAL_LIMIT_SECONDS,
+      options: { hosts: CLAUDE_CODE_RENEWAL_HOSTS, read: [needs.read[0] ?? program], inherit: [...CLAUDE_CODE_INHERIT, RENEWAL_VARIABLE], temp: CLAUDE_CODE_TEMP, closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true },
+      env: { [RENEWAL_VARIABLE]: '1' },
+      statusArgv: [program, 'auth', 'status', '--json'],
+      programVersion: this.host?.found.version ?? null,
+      expected: renewalExpected,
+      read: (answer, before) => readRenewal(answer, before, source),
+    };
+  }
+
+  // Before a run: renew. A call that must not go on is returned as what stops it; null where the run is made.
+  private async renewBefore(renew: ExecutorTools['renew'] | undefined, ready: { program: string; source: string }): Promise<Stop | null> {
+    if (renew === undefined) return null;
+    const result = await renew(this.renewalRequest(ready.program, ready.source));
+    return result === null ? null : stopOf(result);
+  }
+
+  // A run that failed as `login`: renew once more. What follows is the renewal's outcome (design § 3).
+  private async afterLoginFailure(refused: Extract<ExecutorResponse, { kind: 'unavailable' }>, renew: ExecutorTools['renew'] | undefined, ready: { program: string; source: string }): Promise<{ response: Failed; usage: UsageEntry[] }> {
+    if (renew === undefined) return { response: refused, usage: [] };
+    const result = await renew(this.renewalRequest(ready.program, ready.source));
+    if (result === null || result.outcome === 'current') return { response: refused, usage: [] };
+    const stop = stopOf(result);
+    if (stop !== null) return { response: { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: refused.usage, ...(stop.hold ? { hold: true as const } : {}) }, usage: stop.usage };
+    return { response: { kind: 'error', message: RENEWED_RETRY, retryable: true, usage: refused.usage }, usage: [] };
+  }
+
   // The options every call of the program has, a work call's and a role's: the tools it may use and the schema of its answer.
   // A call that asks for no structured answer (a try-out) gives no schema.
   private argvFor(program: string, toolNames: readonly string[], schema: unknown | null, more: readonly string[] = []): string[] {
@@ -404,11 +589,16 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const ready = await this.ready();
     if ('kind' in ready) return ready;
     const intake = request.purpose === 'intake';
+    const renew = this.renewOf(tools);
+    const stop = await this.renewBefore(renew, ready);
+    if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) };
     const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, intake ? INTAKE_SCHEMA : WORK_SCHEMA);
     const started = await this.start((a, o) => tools.spawn(a, o), argv, intake ? intakePrompt(request) : workPrompt(request), ready.program, signal);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return started.stopped;
-    return readAnswer(started.exit, request, ready.source, this.settings.budget);
+    const answered = readAnswer(started.exit, request, ready.source, this.settings.budget);
+    if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as ExecutorResponse;
+    return answered;
   }
 
   // One try-out: one run of the same program, by the same path as a work call (who pays is asked first and the
@@ -418,6 +608,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   async tryout(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {
     const ready = await this.ready();
     if ('kind' in ready) return failedTryout(ready.reason, ready.detail);
+    const renew = this.renewOf(tools);
+    const stop = await this.renewBefore(renew, ready);
+    if (stop !== null) return failedTryout(stop.reason, stop.detail, null, stop.usage);
     const argv = this.argvFor(ready.program, [], null, roleOptions(CLAUDE_CODE_TRYOUT_TURNS));
     const started = await this.start((a, o) => tools.spawn(a, o), argv, TRYOUT_PROMPT, ready.program, signal, limitSeconds * 1000);
     if ('refused' in started) return failedTryout('confinement', started.refused.detail);
@@ -426,7 +619,14 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
         ? failedTryout('timeout', `Claude Code did not answer within ${limitSeconds} second(s) and was stopped.`)
         : failedTryout('error', 'The try-out was stopped by the service.');
     }
-    return readTryout(started.exit);
+    const read = readTryout(started.exit);
+    if (read.kind === 'failed' && read.failure === 'login') {
+      const after = await this.afterLoginFailure({ kind: 'unavailable', reason: 'login', detail: read.detail, usage: [] }, renew, ready);
+      const again = after.response;
+      if (again.kind === 'error') return failedTryout('error', again.message);
+      if (again.kind === 'unavailable') return failedTryout(again.reason === 'billing' ? 'billing' : 'login', again.detail, null, after.usage);
+    }
+    return read;
   }
 
   // The judging roles it plays. Each is one run of the same program, started through the role's `spawn`: the
@@ -456,6 +656,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const deadline = Date.now() + limitMs;
     const left = (): number => deadline - Date.now();
     const usage: UsageEntry[] = [];
+    const renew = this.renewOf(tools);
     const report = (entry: UsageEntry): void => {
       usage.push(entry);
       tools.reportUsage(entry);
@@ -468,12 +669,17 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if (request.mayRun) {
       const first = await this.ready();
       if ('kind' in first) return first;
+      const stopFirst = await this.renewBefore(renew, first);
+      if (stopFirst !== null) return { kind: 'unavailable', reason: stopFirst.reason, detail: stopFirst.detail, usage: [], ...(stopFirst.hold ? { hold: true as const } : {}) };
       const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_JUDGE_TURNS));
       const started = await this.start(spawn, argv, commandsPrompt(request), first.program, signal, left());
       if ('refused' in started) return started.refused;
       if ('stopped' in started) return started.stopped;
       const named = readCommandsAnswer(started.exit, request, first.source, run, report);
-      if ('kind' in named) return named;
+      if ('kind' in named) {
+        if (named.kind === 'unavailable' && named.reason === 'login') return (await this.afterLoginFailure(named, renew, first)).response as JudgeResponse;
+        return named;
+      }
       for (const command of named) {
         if (signal.aborted) return halted();
         const seconds = Math.floor(left() / 1000);
@@ -494,12 +700,18 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     // Who pays is asked again before the second start, as before the first.
     const second = await this.ready();
     if ('kind' in second) return { ...second, usage: [...usage, ...second.usage] };
+    const stopSecond = await this.renewBefore(renew, second);
+    if (stopSecond !== null) return { kind: 'unavailable', reason: stopSecond.reason, detail: stopSecond.detail, usage: [...usage], ...(stopSecond.hold ? { hold: true as const } : {}) };
     const turns = request.mayRun ? CLAUDE_CODE_JUDGE_TURNS : CLAUDE_CODE_ROLE_TURNS;
     const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, roleOptions(turns));
     const started = await this.start(spawn, argv, judgePrompt(request, outcomes), second.program, signal, left());
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
     if ('stopped' in started) return { ...started.stopped, usage: [...usage] };
     const answered = readRoleAnswer(started.exit, request, second.source, run, report) as JudgeResponse;
+    if (answered.kind === 'unavailable' && answered.reason === 'login') {
+      const after = await this.afterLoginFailure(answered, renew, second);
+      return { ...after.response, usage: [...usage, ...after.response.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
+    }
     return { ...answered, usage: [...usage, ...answered.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
   }
 
@@ -507,11 +719,16 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   private async play(request: NegotiateRequest | ResolveRequest | ArbitrateRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, toolNames: readonly string[]): Promise<RoleResponse> {
     const ready = await this.ready();
     if ('kind' in ready) return ready;
+    const renew = this.renewOf(tools);
+    const stop = await this.renewBefore(renew, ready);
+    if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) };
     const argv = this.argvFor(ready.program, toolNames, ROLE_SCHEMAS[request.purpose], ROLE_OPTIONS);
     const started = await this.start((a, o) => tools.spawn(a, o), argv, rolePrompt(request), ready.program, signal);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return started.stopped;
-    return readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
+    const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
+    if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as RoleResponse;
+    return answered;
   }
 }
 
@@ -534,8 +751,8 @@ function counts(result: Record<string, unknown>): Pick<UsageEntry, 'inputTokens'
 const noTokens = (tokens: TryoutTokens): TryoutTokens | null => (tokens.inputTokens === null && tokens.outputTokens === null ? null : tokens);
 
 // A try-out that did not come to an answer, in a word and in words. Whatever the program printed was masked where it was read.
-function failedTryout(failure: Extract<TryoutResponse, { kind: 'failed' }>['failure'], detail: string, tokens: TryoutTokens | null = null): TryoutResponse {
-  return { kind: 'failed', failure, detail, tokens };
+function failedTryout(failure: Extract<TryoutResponse, { kind: 'failed' }>['failure'], detail: string, tokens: TryoutTokens | null = null, usage: UsageEntry[] = []): TryoutResponse {
+  return { kind: 'failed', failure, detail, tokens, ...(usage.length > 0 ? { usage } : {}) };
 }
 
 // What the program wrote as its one result, as a try-out's outcome: the text it answered with and what the run used, or why there is none.
@@ -592,7 +809,7 @@ function failedResult(result: Record<string, unknown>, usage: UsageEntry[]): Fai
   const said = short(masked(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
   const status = count(result.api_error_status);
   if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage };
-  if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} A login that ran out is renewed by using "claude" once as the user the service runs as; behind a wall the agent cannot renew it.`, usage };
+  if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela setup" to sign in again.`, usage };
   const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
   return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
 }

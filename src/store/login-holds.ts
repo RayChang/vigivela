@@ -64,6 +64,8 @@ export interface HoldSetCause {
   orderId: string | null;
   attemptId: string | null;
   tryoutId: string | null;
+  // The canary run whose judge call's renewal reached a model: it has no order, so its usage stays in the cause.
+  canaryRunId?: string | null;
 }
 
 // What a lift names: the person, and the order whose retry lifted the hold or the try-out they ran.
@@ -106,7 +108,7 @@ export function setHold(db: Database, cause: HoldSetCause, usage: UsageEntry[], 
       for (const entry of usage) recordUsage(db, orderId, cause.attemptId, { ...entry, phase: 'renewal' }, now);
     }
     const holdId = newId('hld');
-    const stored = { orderId: cause.orderId, attemptId: cause.attemptId, tryoutId: cause.tryoutId, usage: usage.map((u) => ({ ...u, phase: 'renewal' as const })) };
+    const stored = { orderId: cause.orderId, attemptId: cause.attemptId, tryoutId: cause.tryoutId, ...(cause.canaryRunId == null ? {} : { canaryRunId: cause.canaryRunId }), usage: usage.map((u) => ({ ...u, phase: 'renewal' as const })) };
     db.query("INSERT INTO login_holds (hold_id, kind, at, cause) VALUES (?, 'set', ?, ?)").run(holdId, now, JSON.stringify(stored));
     return { holdId };
   });
