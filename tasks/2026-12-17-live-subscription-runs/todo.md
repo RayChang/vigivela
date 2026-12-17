@@ -150,7 +150,7 @@ Run by the Mac's Claude from its review worktree at `f7416e7`, the command of Li
 ## Round 3 (started 2026-12-17, on the user's word "go")
 
 - **Linux:** started 13:07:14Z as the transient user unit `vgv-step5-round3` (`systemd-run --user --collect`, so that it outlives this session), with `HOME`, a `PATH` naming bun, Claude Code and Homebrew, `VIGIVELA_CLAUDE_LOGIN_DIR` and `TMPDIR=/tmp`, and no variable of this session. `--only evaluator --rounds 5 --every 6h --order-minutes 40 --wall-read /home/linuxbrew/.linuxbrew`, a project of its own; the record goes to `live/round3-linux.json`. Ends about 2026-12-18 13:15Z. `systemctl --user status vgv-step5-round3` shows it; stopping it ends the service the drill started and writes the record.
-- **The Mac:** sent to the Mac's Claude, to start on the user's word in its pane, under `caffeinate -is` and `nohup`, on power with the lid open.
+- **The Mac:** started 13:11:34Z by the Mac's Claude on the user's word in its pane ("好，開始跑第三輪"), on power with the lid open, from its review worktree at `f7416e7`, under `caffeinate -is` from a wrapper started with `nohup` and `setsid` so that it outlives that session. The record and output go to `~/vigivela-transfer/round3-mac.*` on the Mac, since the session's own temporary folder goes with the session. Ends about 2026-12-18 13:20Z.
 - **Trial 4's natural B2** (the reminder at 2026-12-18 09:07 local): while round 3 runs, the Mac's Claude only looks (the login file's time and size, the allowed fields of `claude auth status`) and renews nothing by hand, so as not to disturb round 3's renewals. The natural expiry itself was seen in round 2 on the Mac.
 
 ## Open items
