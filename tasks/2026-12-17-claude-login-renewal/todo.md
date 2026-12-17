@@ -48,6 +48,24 @@ Also added, from the same report:
 
 Checked by the main session against the code: the usage table's CHECK list and NOT NULL order, and doctor's rule.
 
+### Third reader, on the third draft (5e3af30)
+
+Four findings had to change. Its findings, and how the fourth draft answers them:
+
+1. **"What holds" 4 still said two hosts.** Answer: it now says one host, with the second only if trial 4 decides. The constant is named: `CLAUDE_CODE_RENEWAL_HOSTS`.
+2. **dispatch.md named test files that do not exist** (`test/unit/doctor.test.ts`, `test/unit/setup.test.ts`). `bun test` takes a missing path as a filter, so such a command can pass while running nothing. Answer: the real paths, new files named, and verifiers told to check that the files exist and their tests ran.
+3. **Nothing added the login's enclosing directory to the hidden directories** (`src/service/server.ts:286`). Answer: the service adds it, and a path a process needs is shown inside a hidden directory. That is the agent's file and the renewal's `write` path. Tasks 2 and 3 say so.
+4. **A `login` result is a person's block in the engine.** `temporary_failure` comes only from a retryable `error` (`src/engine/engine.ts:4943-4951`; `src/executor/adapter.ts:155`). Answer: the adapter renews within its own call and returns `error` with `retryable`, so the engine's failure path does not change. The refused-login sentence at `src/executor/claude-code.ts:594` changes with it.
+
+Also taken:
+- the count of authentication failures is kept in memory, reset by `renewed`, `current`, a new sign-in or a restart;
+- 400 `invalid_grant` counts, and "Not known" says how a refused refresh is reported;
+- the directory checks run at start and before each renewal, any other entry fails, and the default is defined from the state directory's parent;
+- the try-out record gains a usage field (`src/store/tryouts.ts`);
+- task 1 names the criteria it is the test base of.
+
+Checked by the main session: the two test files are missing; the `login` and `temporary_failure` paths in the engine and adapter are as the reader says.
+
 ## Checklist
 
 - [x] The design with acceptance criteria (`design.md`)
