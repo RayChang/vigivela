@@ -20,10 +20,10 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
 ## Checklist
 
 - [x] The plan's section "The first version" and this file
-- [ ] Step 1: the login stays alive (`tasks/2026-12-16-subscription-login-renewal/`)
+- [x] Step 1: the login stays alive (`tasks/2026-12-16-subscription-login-renewal/`, then `tasks/2026-12-17-claude-login-renewal/`; branch `feature/claude-login-renewal`, 84889ef, stacked on step 4's branch, unmerged), 2026-12-17
   - [x] What the documentation says (a probe with a made-up login on this server was refused by the permission check and not tried another way)
-  - [ ] A trial on the user's Mac with their login (allowed, D6)
-  - [ ] Built, with drills, on Linux and on a Mac
+  - [x] A trial on the user's Mac with their login (allowed, D6): trials 2 to 4, with the natural B2 still due on 2026-12-18 at 09:07
+  - [x] Built, with drills, on Linux and on a Mac: Linux 1133 pass, 0 fail (`219579e`); Mac 1108 pass, 1 fail at `877d967`, the one failure stated and passing at `3272f76`. The specification (`a1a6a83`) is to be shown to the user before merge
 - [x] Step 2: Claude Code plays the three roles (branch `feature/claude-code-roles`, e89bec1, unmerged; `tasks/2026-12-16-claude-code-roles/todo.md`), 2026-12-17
   - [x] The resolver and the arbiter (slice 9b of stage 5)
   - [x] The design, checked twice against the design of autonomous delivery by a fresh reader, every finding answered
