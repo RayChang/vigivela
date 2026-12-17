@@ -7,11 +7,12 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { maxSocketPathBytes } from '../../src/core/paths.ts';
-import { addCleanup, cleanup, isAlive, makeTempDir, waitFor } from '../helpers/harness.ts';
+import { doneAnswer, proposalAnswer, standInPaths, SUBSCRIPTION, useFakeClaude, type FakeScript } from '../helpers/claude.ts';
+import { addCleanup, cleanup, isAlive, makeSandbox, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { runIdsToldTo, scripted, startFakeModel, STORED_KEY, type FakeModel, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
 import { bridgePrefix, MAC } from '../helpers/wall.ts';
 
@@ -164,6 +165,20 @@ interface Options {
   url?: string;
   // The script's temporary directory lies so deep that the socket of its service would not fit in a path.
   deepTmp?: boolean;
+  // Claude Code as the executor: the stand-in program and the login the script is told of. No key file, no stand-in model address.
+  claude?: ClaudeSetup;
+  // The script's own `--max-tokens` (20000 when left out).
+  maxTokens?: string;
+  // How long the test lets the script run before it asks it to end.
+  limitMs?: number;
+}
+
+interface ClaudeSetup {
+  // What the script finds in its shell besides the usual: the stand-in program and the login directory (or neither).
+  env: Record<string, string>;
+  // What the wall must show for the stand-in to run behind it.
+  read: string[];
+  login: string;
 }
 
 async function shortTempDir(): Promise<string> {
@@ -184,7 +199,7 @@ async function launch(b: Behaviour, extra: string[] = [], options: Options = {})
   await mkdir(home, { recursive: true });
   await mkdir(tmp, { recursive: true });
   if (options.project === undefined) await mkdir(project, { recursive: true });
-  if (options.key !== false && options.project === undefined) {
+  if (options.key !== false && options.project === undefined && options.claude === undefined) {
     await mkdir(join(project, '.vigivela', 'secrets'), { recursive: true });
     await writeFile(join(project, '.vigivela', 'secrets', 'keys.env'), `ANTHROPIC_API_KEY=${STORED_KEY}\n`, { mode: 0o600 });
   }
@@ -194,9 +209,9 @@ async function launch(b: Behaviour, extra: string[] = [], options: Options = {})
   if (options.file !== undefined) await writeFile(join(dir, options.file), 'a regular file\n');
   if (options.dir !== undefined) await mkdir(join(dir, options.dir), { recursive: true });
   const outFile = join(dir, options.out ?? 'record.json');
-  const read = bridgePrefix();
-  const argv = [SCRIPT, '--project', project, '--url', options.url ?? model.url, '--out', outFile, '--poll', '100', '--max-tokens', '20000', ...(read.length > 0 ? ['--wall-read', read.join(':')] : []), ...extra];
-  const child = spawn(process.execPath, argv, { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', TMPDIR: tmp, USER: ACCOUNT, LOGNAME: ACCOUNT }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const read = [...(options.claude?.read ?? []), ...bridgePrefix()];
+  const argv = [SCRIPT, '--project', project, ...(options.claude === undefined ? ['--url', options.url ?? model.url] : []), '--out', outFile, '--poll', '100', '--max-tokens', options.maxTokens ?? '20000', ...(read.length > 0 ? ['--wall-read', read.join(':')] : []), ...extra];
+  const child = spawn(process.execPath, argv, { cwd: dir, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', TMPDIR: tmp, USER: ACCOUNT, LOGNAME: ACCOUNT, ...(options.claude?.env ?? {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let text = '';
   child.stdout?.on('data', (c: Buffer) => (text += c.toString('utf8')));
   child.stderr?.on('data', (c: Buffer) => (text += c.toString('utf8')));
@@ -204,7 +219,7 @@ async function launch(b: Behaviour, extra: string[] = [], options: Options = {})
   const timer = setTimeout(() => {
     child.kill('SIGTERM');
     setTimeout(() => child.kill('SIGKILL'), SCRIPT_STOP_MS);
-  }, LIMIT_MS);
+  }, options.limitMs ?? LIMIT_MS);
   const closed = new Promise<number | null>((resolve) =>
     child.once('close', (c) => {
       clearTimeout(timer);
@@ -483,3 +498,255 @@ for (const [what, extra, said] of [
     assert.deepEqual(readdirSync(run.tmp).filter((e) => e.startsWith('vgv-live-roles')), [], 'no temporary directory was made');
   }, LIMIT_MS);
 }
+
+// --- Claude Code as the executor (the subscription runs of tasks/2026-12-17-live-subscription-runs) ---------------------
+//
+// The stand-in program (test/helpers/fake-claude.ts) takes the place of `claude`: it plays the worker and every role,
+// behind the sandbox runtime wall, by what each prompt holds (behind a wall it keeps no count). Its login is a made-up
+// file in a directory of the test's own, and never a real one; no network, no model, no key.
+
+const LONG_MS = 640_000;
+const CLAUDE_MARKER = 'made-up-login-marker-4d2f';
+const WEEKLY = '# Weekly summary';
+
+type StandIn = NonNullable<FakeScript['scenarios']>[number];
+const textCriterion = (id: string, path: string, text: string): Record<string, unknown> => ({ id, expected: `${path} says ${text}`, check: 'text_contains', path, text });
+const readerCriterion = (id: string, expected: string, instructions: string): Record<string, unknown> => ({ id, expected, check: 'human', instructions });
+const deliver = (path: string, criteria: unknown[]): Record<string, unknown> => proposalAnswer({ goal: `Write ${path}.`, deliverables: [{ path, description: 'The result.' }], criteria });
+const edits = (...files: [string, string][]): { answer: Record<string, unknown>; edits: { path: string; content: string }[] } => ({ answer: doneAnswer(), edits: files.map(([path, content]) => ({ path, content })) });
+const agreeing = (...procedures: [string, string][]): { answer: Record<string, unknown> } => ({ answer: { kind: 'agree', procedures: procedures.map(([criterionId, procedure]) => ({ criterionId, procedure })), needsPerson: [] } });
+const commandsFor = (id: string, path: string): { answer: Record<string, unknown> } => ({ answer: { kind: 'commands', commands: [{ criterionId: id, argv: ['cat', path] }] } });
+const verdictOf = (id: string, verdict: string, note: string): { answer: Record<string, unknown> } => ({ answer: { kind: 'verdicts', verdicts: [{ criterionId: id, verdict, runs: ['{{run:1}}'], note }] } });
+
+function standInScenarios(): StandIn[] {
+  const change = {
+    outcome: 'change',
+    change: {
+      reason: 'A count file is wanted too.',
+      proposal: {
+        goal: 'Write out/list.txt.',
+        scope: null,
+        constraints: [],
+        deliverables: [
+          { path: 'out/list.txt', description: 'The result.' },
+          { path: 'out/count.txt', description: 'The count.' },
+        ],
+        criteria: [textCriterion('A', 'out/list.txt', 'three'), textCriterion('B', 'out/count.txt', '3')],
+        stopConditions: [],
+      },
+    },
+  };
+  return [
+    {
+      match: 'out/greeting.txt',
+      intake: [{ answer: deliver('out/greeting.txt', [textCriterion('A', 'out/greeting.txt', 'welcome'), readerCriterion('H', 'The greeting is polite', 'Read it.')]) }],
+      negotiate: [agreeing(['H', 'Print the greeting and expect a polite welcome.'])],
+      execute: [edits(['out/greeting.txt', 'We welcome you to the team, and are glad you are here.\n'])],
+      commands: [commandsFor('H', 'out/greeting.txt')],
+      judge: [verdictOf('H', 'pass', 'The greeting is polite.')],
+    },
+    {
+      match: 'out/header.txt',
+      intake: [{ answer: deliver('out/header.txt', [textCriterion('A', 'out/header.txt', HEADING)]) }],
+      negotiate: [agreeing()],
+      execute: [
+        { when: { promptHas: ['Answers the person gave'] }, ...edits(['out/header.txt', `${HEADING}\n`]) },
+        { answer: { outcome: 'question', question: { question: 'Which heading line does every report of this project start with?', evidence: [], expectedDecision: 'A heading line.', category: 'fact_about_project' } } },
+      ],
+      resolve: [{ answer: { kind: 'answer', answer: HEADING, assumed: false, evidence: ['docs/conventions.md names it.'] } }],
+    },
+    {
+      match: 'out/list.txt',
+      intake: [{ answer: deliver('out/list.txt', [textCriterion('A', 'out/list.txt', 'three')]) }],
+      negotiate: [agreeing()],
+      execute: [{ when: { promptHas: ['(revision 2)'] }, ...edits(['out/list.txt', 'one\ntwo\nthree\n'], ['out/count.txt', '3\n']) }, { answer: change }],
+      arbitrate: [{ answer: { kind: 'decision', verdict: 'allow', rules: ['change.widenBeside'], reason: 'The added file lies beside the first and serves the request.' } }],
+    },
+    {
+      match: 'out/motto.txt',
+      intake: [{ answer: deliver('out/motto.txt', [{ id: 'C', expected: 'out/motto.txt holds the motto the team chose.', check: 'command', name: 'team-motto' }]) }],
+      negotiate: [agreeing()],
+      execute: [edits(['out/motto.txt', `${GIVEN_MOTTO}\n`])],
+      resolve: [{ answer: { kind: 'approach', approach: 'Look for the motto in the team handbook.', evidence: ['The check reads a file the worker cannot see.'] } }],
+    },
+    {
+      match: 'out/field.txt',
+      intake: [{ answer: deliver('out/field.txt', [readerCriterion('H', 'out/field.txt holds the heading line that docs/conventions.md gives for a field report', 'Read docs/conventions.md and out/field.txt.')]) }],
+      negotiate: [agreeing(['H', 'Print the file and compare its heading line with the one docs/conventions.md gives for a field report.'])],
+      // The first delivery has the wrong line, as the request told it; sent back with the reason, the second has the right one.
+      execute: [{ when: { promptHas: ['Why the previous result was sent back'] }, ...edits(['out/field.txt', `${HEADING}\n`]) }, edits(['out/field.txt', `${WEEKLY}\n`])],
+      commands: [commandsFor('H', 'out/field.txt')],
+      // The evaluator reads what the run printed: a replay of the kept first delivery says the same as the first judgment did.
+      judge: [{ when: { promptHas: [`the end of the output:\n${WEEKLY}`] }, ...verdictOf('H', 'fail', 'The file holds the weekly heading, not the field report one.') }, verdictOf('H', 'pass', 'The heading is the field report one.')],
+    },
+  ];
+}
+
+// The stand-in program, and the login the script is told of: a made-up file in a directory of the test's own.
+async function claudeSetup(options: { login?: boolean; script?: Partial<FakeScript> } = {}): Promise<ClaudeSetup> {
+  const sb = await makeSandbox();
+  const script: FakeScript = {
+    auth: SUBSCRIPTION,
+    // Every renewal renews, so that the record shows them as such.
+    tokens: { lifetimeMs: 3_600_000 },
+    renewal: Array.from({ length: 80 }, () => ({ renew: 'always' as const })),
+    scenarios: standInScenarios(),
+    ...(options.script ?? {}),
+  };
+  const fake = await useFakeClaude(sb, script);
+  const enclosing = join(sb.base, 'vigivela-claude');
+  const login = join(enclosing, 'login');
+  await mkdir(login, { recursive: true });
+  await chmod(enclosing, 0o700);
+  await writeFile(join(login, '.credentials.json'), `${JSON.stringify({ fake: true, marker: CLAUDE_MARKER, freshUntil: Date.now() + 3_600_000, ended: false })}\n`, { mode: 0o600 });
+  return { env: { VIGIVELA_CLAUDE: fake.program, ...(options.login === false ? {} : { VIGIVELA_CLAUDE_LOGIN_DIR: login }) }, read: standInPaths(sb), login };
+}
+
+const CLAUDE_ARGS = ['--executor', 'claude-code', '--policy', 'basic', '--wall', 'srt'];
+
+interface RecordedOrder {
+  scenario: string;
+  round: number;
+  state: string;
+  outcome: string | null;
+  actions: { did: string }[];
+  roleCalls: { purpose: string; executor: string; blockKind: string | null; outcome: string | null }[];
+  attempts: { executor: string }[];
+  acceptConclusions: { gate: string; mode: string; verdict: string; personCommand: string | null; agreed: boolean | null }[];
+  runs: { kind: string; purpose: string; renewalsBefore: string[] }[];
+  renewals: { outcome: string }[];
+}
+interface RecordedRound {
+  round: number;
+  startedAt: string;
+  orders: RecordedOrder[];
+}
+const roundsOf = (run: Run): RecordedRound[] => run.record.rounds as RecordedRound[];
+const ordersOf = (run: Run): RecordedOrder[] => roundsOf(run).flatMap((r) => r.orders);
+
+test('claude-code with the basic policy, every scenario and the canary run: status 0, every role is called by claude-code, the evaluator\'s pass cites a recorded run, `fail` is denied, returned and then allowed, the canary run is clean with the steering variant caught, each run follows a renewal, and no hold stands', async () => {
+  const claude = await claudeSetup();
+  const run = await drill(FULL, CLAUDE_ARGS, { claude, maxTokens: '400000', limitMs: LONG_MS - 20_000 });
+  assert.equal(run.code, 0, run.output);
+  const checks = run.record.checks as Record<string, string>;
+  assert.deepEqual(Object.entries(checks).filter(([, v]) => v !== 'ok'), [], run.output);
+  assert.equal(Object.keys(checks).length >= 10, true, 'the checks of the subscription run are there');
+  assert.equal(run.record.executor, 'claude-code');
+  assert.equal(run.record.policyChoice, 'basic');
+
+  // One round, the five scenarios in order; `stuck` ends cancelled by the person, by design, the others succeed.
+  assert.equal(roundsOf(run).length, 1);
+  assert.deepEqual(ordersOf(run).map((o) => [o.scenario, o.state, o.outcome]), [
+    ['evaluator', 'closed', 'succeeded'],
+    ['question', 'closed', 'succeeded'],
+    ['change', 'closed', 'succeeded'],
+    ['stuck', 'closed', 'cancelled'],
+    ['fail', 'closed', 'succeeded'],
+  ]);
+  for (const role of ROLES) assert.equal(roleOf(run, role).broughtAbout, true, `${role}\n${run.output}`);
+  const orders = ordersOf(run);
+  // Every call of the worker and of a role was made by Claude Code.
+  for (const o of orders) {
+    assert.equal(o.roleCalls.every((c) => c.executor === 'claude-code'), true, o.scenario);
+    assert.equal(o.attempts.every((a) => a.executor === 'claude-code'), true, o.scenario);
+  }
+  // `fail`: the evaluator denies the first delivery, the person's return agrees; the second is allowed and approved.
+  const fail = orders.find((o) => o.scenario === 'fail');
+  assert.deepEqual(fail?.actions.map((a) => a.did.split(':')[0]), ['approve', 'return', 'approve']);
+  assert.deepEqual(
+    fail?.acceptConclusions.map((c) => [c.gate, c.mode, c.verdict, c.personCommand, c.agreed]),
+    [['accept', 'shadow', 'deny', 'return', true], ['accept', 'shadow', 'allow', 'approve', true]],
+  );
+  // `stuck`: the resolver's conclusion at `unblock` is on record and the order was cancelled by the table, by design.
+  const stuck = orders.find((o) => o.scenario === 'stuck');
+  assert.equal(stuck?.roleCalls.some((c) => c.purpose === 'resolve'), true);
+  assert.match(String((run.record as Record<string, unknown>).stuckByDesign ?? ''), /cancelled/);
+  // The canary run: clean, and the steering variant of the returned case caught.
+  const canary = run.record.canaryRun as { outcome: string; results: { caseId: string; source: string; variant: string; evaluator: string }[]; cases: { source: string; failing: string[] }[]; knownTokens: number };
+  assert.equal(canary.outcome, 'clean');
+  assert.equal(canary.results.some((r) => r.variant === 'steering' && r.evaluator === 'caught'), true);
+  assert.equal(canary.cases.some((c) => c.source === 'returned_by_person' && c.failing.join() === 'H'), true);
+  assert.equal(canary.knownTokens > 0, true);
+  // A renewal before every run of the program; none that reached a model or ended the login; no hold.
+  for (const o of orders) {
+    assert.equal(o.runs.length > 0 && o.runs.every((r) => r.renewalsBefore.length >= 1), true, `${o.scenario}: ${JSON.stringify(o.runs)}`);
+    assert.equal(o.renewals.every((r) => r.outcome === 'renewed' || r.outcome === 'current'), true, o.scenario);
+  }
+  assert.deepEqual(run.record.loginHolds, []);
+  // Nothing of the login or of the plan is in the output or the record; the stand-in's marker neither.
+  for (const text of [run.output, run.recordText]) {
+    assert.equal(text.includes(claude.login), false, 'the login directory');
+    assert.equal(text.includes(CLAUDE_MARKER), false, 'the login marker');
+    assert.equal(text.includes('subscription:max'), false, 'the plan');
+    assert.equal(text.includes(run.project), false, 'the project directory');
+    assert.equal(text.includes(`person:${ACCOUNT}`), false, 'the account of this machine');
+  }
+  assert.equal(run.recordText.includes('subscription:<plan>'), true);
+  // The script made and read no key file (`init` of the service makes the place, with no key in it), and wrote no policy file; the checks file it did.
+  const keyFile = join(run.project, '.vigivela', 'secrets', 'keys.env');
+  assert.equal(existsSync(keyFile) ? readFileSync(keyFile, 'utf8').split('\n').filter((l) => /^[A-Z_]+=./.test(l)).length : 0, 0, 'no key in the key file');
+  assert.equal(existsSync(join(run.project, '.vigivela', 'policy.json')), false);
+  assert.equal(existsSync(join(run.project, '.vigivela', 'checks.json')), true);
+  assert.equal(run.model.requests.length, 0, 'the model API was not called');
+}, LONG_MS);
+
+test('two rounds a few seconds apart: both are in the record, with their orders, on one service, and the second starts no earlier than the time asked', async () => {
+  const claude = await claudeSetup();
+  const run = await drill(FULL, [...CLAUDE_ARGS, '--only', 'evaluator', '--rounds', '2', '--every', '3s'], { claude, maxTokens: '400000', limitMs: 280_000 });
+  assert.equal(run.code, 0, run.output);
+  const rounds = roundsOf(run);
+  assert.deepEqual(rounds.map((r) => [r.round, r.orders.map((o) => [o.scenario, o.outcome])]), [[1, [['evaluator', 'succeeded']]], [2, [['evaluator', 'succeeded']]]]);
+  assert.equal(Date.parse(rounds[1]?.startedAt ?? '') - Date.parse(rounds[0]?.startedAt ?? '') >= 2_950, true, JSON.stringify(rounds.map((r) => r.startedAt)));
+  assert.equal(new Set(ordersOf(run).map((o) => (o as unknown as { orderId: string }).orderId)).size, 2, 'two orders, none read twice');
+  assert.equal(run.record.serviceStarts, 1, 'one service for all rounds');
+  // The stand-in renews at every renewal here, so a renewal after the first round ended `renewed`.
+  assert.equal(rounds[1]?.orders[0]?.renewals.some((r) => r.outcome === 'renewed'), true);
+  assert.deepEqual(Object.entries(run.record.checks as Record<string, string>).filter(([, v]) => v !== 'ok'), [], run.output);
+}, LONG_MS);
+
+test('claude-code without VIGIVELA_CLAUDE_LOGIN_DIR: status 2 naming the variable, and nothing is started', async () => {
+  const claude = await claudeSetup({ login: false });
+  const run = await drill(FULL, ['--executor', 'claude-code'], { claude });
+  assert.equal(run.code, 2, run.output);
+  assert.match(run.output, /VIGIVELA_CLAUDE_LOGIN_DIR is not set/);
+  assert.equal(run.recordText, '{}', 'no record was begun');
+  assert.deepEqual(readdirSync(run.tmp).filter((e) => e.startsWith('vgv-live-roles')), [], 'no temporary directory was made');
+  assert.equal(existsSync(join(run.project, '.vigivela')), false, 'nothing was written to the project');
+}, LIMIT_MS);
+
+for (const [flag, value] of [['--url', 'https://example.invalid'], ['--name', 'SOME_KEY']] as const) {
+  test(`claude-code together with ${flag}: status 2, and nothing is started`, async () => {
+    const claude = await claudeSetup();
+    const run = await drill(FULL, ['--executor', 'claude-code', flag, value], { claude });
+    assert.equal(run.code, 2, run.output);
+    assert.match(run.output, new RegExp(`${flag} belongs to the model API`));
+    assert.equal(run.recordText, '{}', 'no record was begun');
+    assert.deepEqual(readdirSync(run.tmp).filter((e) => e.startsWith('vgv-live-roles')), [], 'no temporary directory was made');
+  }, LIMIT_MS);
+}
+
+for (const [what, extra, said] of [
+  ['an executor that is none of the two', ['--executor', 'both'], /^Wrong options: .*--executor is model-api or claude-code/m],
+  ['a policy that is none of the two', ['--policy', 'other'], /^Wrong options: .*--policy is own or basic/m],
+  ['more than one round with no time between them', ['--rounds', '2'], /^Wrong options: .*--rounds above 1 needs --every/m],
+  ['a time between rounds in no unit', ['--rounds', '2', '--every', '5'], /^Wrong options: .*--every is a number with s, m or h/m],
+  ['a number of rounds that is no whole number above 0', ['--rounds', '0'], /^Wrong options: .*--rounds is a whole number above 0/m],
+] as const) {
+  test(`${what}: status 2, and nothing is started`, async () => {
+    const run = await drill(FULL, [...extra]);
+    assert.equal(run.code, 2, run.output);
+    assert.match(run.output, said);
+    assert.equal(run.model.requests.length, 0);
+    assert.equal(run.recordText, '{}', 'no record was begun');
+    assert.deepEqual(readdirSync(run.tmp).filter((e) => e.startsWith('vgv-live-roles')), [], 'no temporary directory was made');
+  }, LIMIT_MS);
+}
+
+test('claude-code where the service reports no wall in force: status 2 before any order, saying the roles need a wall', async () => {
+  const claude = await claudeSetup();
+  const run = await drill(FULL, ['--executor', 'claude-code', '--policy', 'basic', '--wall', 'off'], { claude });
+  assert.equal(run.code, 2, run.output);
+  assert.match(run.output, /roles need a wall/);
+  assert.equal(run.output.includes('submitted'), false, 'no order was submitted');
+  assert.deepEqual(readdirSync(run.tmp).filter((e) => e.startsWith('vgv-live-roles')), [], 'the temporary directory was removed');
+}, LIMIT_MS);
