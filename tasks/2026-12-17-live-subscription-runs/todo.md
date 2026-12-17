@@ -83,7 +83,7 @@ Each is read from the script's record and the service's database, on each machin
 - [x] The script and its dry test, with a verifier (`e561741`; the verifier: PASS, the whole suite 1144 pass, 25 skip, 0 fail)
 - [x] The dry test on the Mac (39 pass)
 - [x] Round 1 on Linux and on the Mac (2026-12-17)
-- [ ] Round 2 on Linux (done 2026-12-17, 29 of 29 ok) and on the Mac
+- [x] Round 2 on Linux and on the Mac (2026-12-17, 29 of 29 ok on each)
 - [ ] Round 3 on Linux and on the Mac
 - [ ] Results
 
@@ -128,6 +128,24 @@ The Mac's Claude fetched `e561741` from a bundle into a review worktree: build a
 - 30 renewals, one before every run of Claude Code, each `current`, 0.7 s and 0 tokens. No hold. Nothing of the login in the record, the log or the database.
 - The largest order used 118510 of its grant of 400000; the basic policy's figures were not met.
 - Criteria 2 to 7 and 9 hold on Linux; criterion 10 was not needed (every scenario was brought about).
+
+## Round 2 on the Mac (2026-12-17, the user's word in the Mac's pane: "好，開始跑第二輪")
+
+Run by the Mac's Claude from its review worktree at `e561741`, the command of Linux without `--wall-read`, with `TMPDIR=/tmp`, under `caffeinate -is`; Claude Code 2.1.351 with its default model. 12:58:38Z to 13:03:14Z: **exit 0, 29 checks of 29 `ok`**. The record is `live/round2-mac.json` (sha256 `ebfe2343b98a31f1…`; it came over by `scp` from this side, since the Mac's own `ssh` to this server waits for an approval of its key agent).
+
+| Order | Outcome | Tokens |
+|---|---|---|
+| `evaluator` | succeeded | 70841 |
+| `question` | succeeded | 82693 (the judgment `cannot_judge`, left to the person) |
+| `change` | succeeded | 69953 |
+| `stuck` | cancelled by design | 135708 |
+| `fail` | succeeded after one return | 116108 |
+| canary run | `clean` | 32291 |
+
+- In all 507594 tokens.
+- **A token that ran out by itself was renewed.** 30 renewals: the first (12:58:41Z, 1.6 s) found the access token of trial 4's B3 (11:22 local) run out, about nine and a half hours later, and renewed it (the login file's time moved, its size stayed 699 bytes); the other 29 were `current`. This is the natural renewal that trial 4's B2 was scheduled to watch for on 2026-12-18; it came earlier than foreseen.
+- No hold, no keychain dialog, nothing of the login in the record; the user's service untouched.
+- Criteria 2 to 7 and 9 hold on the Mac.
 
 ## Open items
 
