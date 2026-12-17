@@ -392,7 +392,9 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   } else {
     assert.deepEqual(saw.home, [], 'the user\'s own login directory is not shown');
   }
-  assert.deepEqual(saw.own, ['.credentials.json']);
+  // The Mac wall shows the login only as a file, so the directory around it cannot even be listed.
+  if (MAC) assert.equal(saw.own as unknown, 'EPERM', 'Vigivela\'s login directory cannot be listed');
+  else assert.deepEqual(saw.own, ['.credentials.json']);
   assert.deepEqual([saw.loginReadable, saw.loginWritable], [true, false], 'the login is there to be used, not to be changed');
   assert.deepEqual(saw.variables.filter((name) => name === 'ANTHROPIC_API_KEY' || name.startsWith('VIGIVELA_')), []);
   // The Mac wall gives each process its own temporary directory, not /tmp.

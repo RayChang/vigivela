@@ -99,7 +99,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   scenarios?: { match: string; intake?: unknown[]; execute?: unknown[]; negotiate?: unknown[]; resolve?: unknown[]; arbitrate?: unknown[]; commands?: unknown[]; judge?: unknown[]; tryout?: unknown[] }[];
   // Words a run reports it found in its standard input.
   markers?: string[];
-  login?: 'keychain';
+  login?: 'keychain' | 'none';
   tokens?: { lifetimeMs: number };
   renewal?: Record<string, unknown>[];
   renewalLockHoldMs?: number;

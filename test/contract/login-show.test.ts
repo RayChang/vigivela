@@ -15,7 +15,7 @@ afterEach(cleanup);
 const KEYS = ['dir', 'ok', 'present', 'program', 'reason', 'schemaVersion', 'walled'];
 
 test('login.show answers a record of this shape: the place, whether it is usable, whether a login is there, and the program', async () => {
-  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [] }, {}, { wall: 'srt', choose: false });
+  const d = await setupClaude({ auth: SUBSCRIPTION, login: 'none', scenarios: [] }, {}, { wall: 'srt', choose: false });
   const own = join(d.sb.base, 'vigivela-claude', 'login');
   const none = (await serviceRpc<LoginShowResult>(d.sb, 'login.show', {}, { token: null })).body;
   assert.deepEqual(Object.keys(none).sort(), KEYS);
