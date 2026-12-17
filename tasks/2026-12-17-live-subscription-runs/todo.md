@@ -82,7 +82,7 @@ Each is read from the script's record and the service's database, on each machin
 - [x] Dispatch table, approved by the user (2026-12-17)
 - [ ] The script and its dry test, with a verifier
 - [ ] The dry test on the Mac
-- [ ] Round 1 on Linux (done 2026-12-17) and on the Mac
+- [x] Round 1 on Linux and on the Mac (2026-12-17)
 - [ ] Round 2 on Linux and on the Mac
 - [ ] Round 3 on Linux and on the Mac
 - [ ] Results
@@ -96,6 +96,16 @@ The user ran it at this machine's own terminal, from a detached checkout of `dev
 - **`vigivela init`** in a new project holding one README: no sources, the project registered, its key file made empty, "this machine's default" (Claude Code, the subscription) taken as the project's own choice.
 - **Observed afterwards:** the login directory and its enclosing directory are mode 0700 and the login file is there (names and modes only); `vigivela doctor`: no problem, "Ready: orders can run", Claude Code able to work behind the wall; the project's executor `claude-code`, billing `subscription:<plan>`, wall `srt`. The project's key file is 436 bytes as `init` makes it ("it holds no key yet"; not opened). No model key on the machine: none in the environment, `~/.config/anthropic` empty, the scratch project's key file deleted earlier the same day.
 - Criterion 1 holds on Linux.
+
+## Round 1 on the Mac (2026-12-17, on the same word)
+
+The user ran it in their own terminal from a detached checkout of `develop` at `1f17f19` the Mac's Claude built (`.worktrees/live-develop`); the Mac's Claude checked before and after, read-only.
+
+- **Before it:** `doctor` with a throwaway state and an empty home: the wall in force; Claude Code 2.1.351 "login required"; no login of Vigivela's own in that throwaway place (see Open item 4).
+- **`vigivela setup`:** the wall in force without a question; Claude Code "signed in, paid for by your subscription; works behind the wall here", since the login trial 4 left was in Vigivela's login directory; no sign-in ran. The subscription chosen, the try-out answered in 3 s, "This machine is ready".
+- **`vigivela init`** in a new project holding one README (the directory did not exist before): no sources, registered, its key file made empty (0600, 436 bytes, not opened), the machine's default taken.
+- **Observed afterwards:** the project's executor `claude-code`, billing `subscription:<plan>`, wall `srt`; `doctor`: no problem, "Ready: orders can run". The login file unchanged by stat (from trial 4's B3; the try-out's renewal found it current). No keychain dialog. `~/.config/anthropic` holds `active_config`, `configs` and `credentials` (names only): the `ant` sign-in of the working note's assumption.
+- Criterion 1 holds on the Mac, with that assumption.
 
 ## Open items
 
