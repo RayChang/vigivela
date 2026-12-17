@@ -39,8 +39,8 @@ What it costs: each order gains up to two reviews of its draft, one judgment per
 - [x] Build: the new basic policy text and digest, red first; drills that an owner who accepted the old one keeps it, and that the new one calls every role with the scripted executor and with the stand-in of Claude Code (task 1, `VERDICT: PASS` from a fresh verifier)
 - [x] The specification's paragraph "The basic policy" and the list of what is left for later, with the user's agreement (D1)
 - [x] The whole suite on Linux
-- [ ] The whole suite on a Mac
-- [ ] Results
+- [x] The whole suite on a Mac
+- [x] Results
 
 ## Open items
 
@@ -51,7 +51,7 @@ What it costs: each order gains up to two reviews of its draft, one judgment per
 
 ## Results
 
-Starting commit `4b1b251`; built at `e8f02ad`. The documents: `1607771`, `7fa5ca4`, `280abe1` (task), `1cca8f3` (specification), `85b97e6` (lessons of waiting on other agents).
+Starting commit `4b1b251`; built at `e8f02ad`; recorded at `ab29bf9` and after. The documents: `1607771`, `7fa5ca4`, `280abe1` (task), `1cca8f3` (specification), `85b97e6` (lessons of waiting on other agents).
 
 | Check | Result |
 |---|---|
@@ -61,4 +61,4 @@ Starting commit `4b1b251`; built at `e8f02ad`. The documents: `1607771`, `7fa5ca
 | Task 1 verifier: `bun run build`; the four files; `bun test --timeout 30000 test/unit test/contract`; `bun run typecheck`; `bun run test` | `VERDICT: PASS`. 61 pass, 0 fail; 395 pass, 5 skip, 0 fail; typecheck clean; whole suite 1024 pass, 24 skip, 0 fail (1048 tests, 93 files); conformance the same for both savers |
 | Criteria 1 to 7 of `design.md` | Each has a drill named in the verifier's report; the weak points are Open items 2 and 3 |
 | Criterion 8, the specification | `1cca8f3` |
-| Criterion 9 on a Mac | Pending |
+| Criterion 9 on a Mac, e8f02ad from a bundle in its review checkout | `bun run build` and `bun run typecheck` exit 0; the four files 61 pass, 0 skip, 0 fail; `caffeinate -is bun run test` 1005 pass, 43 skip, 0 fail, no unhandled error (1048 tests, 93 files, 894 s, 08:22 to 08:37); conformance the same for both savers; no sleep, wake or dark wake in the pmset log. Report on the Mac: `~/.claude/jobs/0fae599d/tmp/suite/suite-e8f02ad.txt` |
