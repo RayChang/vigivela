@@ -77,9 +77,9 @@ Each is read from the script's record and the service's database, on each machin
 
 ## Checklist
 
-- [ ] This file, and the rounds shown to the user with time and use
+- [x] This file, and the rounds shown to the user with time and use (2026-12-17)
 - [x] A reader who did not write it checks it against the plan's item 5 and gate and the code (2026-12-17): nothing that stops it; three serious findings (`stuck` cannot close under `shadow`; a person still approves at `accept` in `shadow`; the token figures may keep the evaluator from being asked) and six smaller ones, all taken into this file
-- [ ] Dispatch table, approved by the user
+- [x] Dispatch table, approved by the user (2026-12-17)
 - [ ] The script and its dry test, with a verifier
 - [ ] The dry test on the Mac
 - [ ] Round 1 on Linux and on the Mac
