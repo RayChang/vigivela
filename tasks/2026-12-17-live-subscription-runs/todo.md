@@ -82,7 +82,24 @@ Each is read from the script's record and the service's database, on each machin
 - [x] Dispatch table, approved by the user (2026-12-17)
 - [ ] The script and its dry test, with a verifier
 - [ ] The dry test on the Mac
-- [ ] Round 1 on Linux and on the Mac
+- [ ] Round 1 on Linux (done 2026-12-17) and on the Mac
 - [ ] Round 2 on Linux and on the Mac
 - [ ] Round 3 on Linux and on the Mac
 - [ ] Results
+
+## Round 1 on Linux (2026-12-17, on the user's word "開始第一輪")
+
+The user ran it at this machine's own terminal, from a detached checkout of `develop` at `1f17f19` built for it (`.worktrees/live-develop`).
+
+- **Before it:** `vigivela doctor` against a throwaway state (every `CLAUDE*` variable of this session removed) said the wall could not be set up: `socat` lies under `/home/linuxbrew/.linuxbrew`, outside what the wall shows. It also named Claude Code as "paid for by subscription:<plan>" while Vigivela had no login of its own (see Open items).
+- **`vigivela setup`:** the wall: setup offered the Homebrew directory and the user said yes; "in force (sandbox runtime)". The AI: Claude Code, a subscription. Claude Code's own sign-in in the terminal (a web address, a code pasted back): "Login successful", the login kept in Vigivela's login directory. The try-out: answered in 3 s. "This machine is ready", paid by the subscription.
+- **`vigivela init`** in a new project holding one README: no sources, the project registered, its key file made empty, "this machine's default" (Claude Code, the subscription) taken as the project's own choice.
+- **Observed afterwards:** the login directory and its enclosing directory are mode 0700 and the login file is there (names and modes only); `vigivela doctor`: no problem, "Ready: orders can run", Claude Code able to work behind the wall; the project's executor `claude-code`, billing `subscription:<plan>`, wall `srt`. The project's key file is 436 bytes as `init` makes it ("it holds no key yet"; not opened). No model key on the machine: none in the environment, `~/.config/anthropic` empty, the scratch project's key file deleted earlier the same day.
+- Criterion 1 holds on Linux.
+
+## Open items
+
+1. **What setup asks first.** The user, at step 2 of setup (2026-12-17): the first question should list the coding agents by name and the model API: "1. Claude Code 2. Codex CLI 3. Model API"; only a coding agent is then asked "a subscription or a key"; the model API goes straight to its key. The present list matches but for Codex CLI, which is not built (further executors come after the first version). To decide after the rounds: what "a key" under a coding agent means. Today it leads to the model API, because the model key never enters the wall; a coding agent paid by a key would need its key inside the wall. Ways: drop the key under a coding agent, or change that rule. The user's call; the specification changes with it.
+2. **Who pays, while no wall is in force.** With the wall unavailable and no login of Vigivela's own, `doctor` named Claude Code as "paid for by subscription:<plan>", the plan of the login this machine's own Claude Code uses. Hypothesis: the probe asks the program in the environment of the wall in force, and an unavailable wall does not pass `CLAUDE_CONFIG_DIR` on, so the program answers from its default login. Not yet read in the code; checked by `doctor` with no wall and an empty login directory. Nothing runs without a wall, so no order was paid for that way; the line misleads.
+3. **The project's policy.** `init` accepts no checks and no policy, so orders of the user's own project ask a person at every gate until `vigivela policy accept --basic` is run. Round 2 uses its own service and accepts the basic policy there; the user's project is untouched. Before the Hodmi pilot, the owner accepts a policy in that project.
+
