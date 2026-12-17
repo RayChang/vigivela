@@ -41,6 +41,21 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
   - `checkClaudeLogin` takes `create: false`, which doctor and `login.show` pass.
   - A drill runs doctor against a missing enclosing directory and finds it still missing.
 
+## The Mac's test helper gave every drill a login
+
+- **Failure mode.** On a Mac the stand-in's helper wrote a made-up login of Vigivela's own for every drill. On a Mac the wall shows the agent its login only as a file, so most drills need one there. But the drills of a missing login, of setup's sign-in and of `login.show` then found a login present, and nine tests failed on the Mac only. The helper also resolved a doctor drill's relative login directory against the test's working directory, and wrote a file into the checkout.
+- **Signal.** The Mac's run of the whole suite, before merge. Every verifier had passed the tasks on Linux and read the Mac branches without running them.
+- **Tripwire.**
+  - The helper (`test/helpers/claude.ts`) makes that login only where the drill neither keeps the login itself (`tokens`) nor asks for none (`login: 'none'`), and only at an absolute path.
+  - The Mac's whole suite runs before a merge whenever a change touches what the Mac branch of a helper does.
+
+## On a Mac a login outside the home cannot be written beside
+
+- **Failure mode.** The Mac wall moves an inherited variable that names a directory of the service's home (here `CLAUDE_CONFIG_DIR`) into the process's own home. It links the needed files there, and the process may write beside them. A directory outside the home is not moved, and the wall shows only the login file where it is. So the agent can neither list nor write the directory around it.
+- **Who it reaches.** The real program writes files beside its login on every call (trial 4: `.claude.json`, `backups/`, `sessions/` and others), and what it does when it cannot is untried. The default place (`~/.local/state/vigivela-claude/login`) lies in the home and is not affected. A state directory, or `VIGIVELA_CLAUDE_LOGIN_DIR`, outside the home is.
+- **Signal.** The same Mac run. The Claude Code drill keeps the login outside the test's home, and its check that the agent may write beside the login failed. A check before it had hidden this until the helper was fixed.
+- **Tripwire.** The drill (`test/integration/drill-claude-code.test.ts`) states the Mac's behaviour, `ownWritable` false, and names open item 3 of the task file. Closing that item turns the drill's Mac branch back to `true`.
+
 ## A worker's timers kept sending its report again
 
 - **Failure mode.** A worker left sleep timers running after it reported. Each one that ended re-sent the same report, so the main session saw "finished" four times.

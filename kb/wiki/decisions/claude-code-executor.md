@@ -51,6 +51,7 @@ Rejected:
 - A used-up quota is mapped from the program's error status and was never observed live.
 - Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands. Its login read-only was solved by the renewal above; whether the real program renews behind Vigivela's wall day after day is a live check of step 5 of the first version ([[lessons/claude-login-renewal]]).
 - The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
+- On a Mac, a login of Vigivela's own outside the service's home cannot be written beside by the agent, because the Mac wall moves only directories of the home into the process's own home ([[lessons/claude-login-renewal]]). The default place is in the home. The ways and the recommendation are open item 3 of `tasks/2026-12-17-claude-login-renewal/todo.md`: the wall moves such a directory too. That changes a rule of the Mac wall, so it waits for the user.
 
 ## Open Questions
 

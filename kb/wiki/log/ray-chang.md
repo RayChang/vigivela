@@ -9,6 +9,10 @@
 - Pages scanned: 40
 - Issues found: 0
 
+## [2026-12-17] capture | What the Mac's run of the login renewal found
+- Updated: [[lessons/claude-login-renewal]]: the Mac's test helper that gave every drill a login, and a login outside the home that cannot be written beside on a Mac
+- Updated: [[decisions/claude-code-executor]]: the second as an open item
+
 ## [2026-12-17] capture | Claude Code's own login and its renewal
 - Source: tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-claude-login-renewal/design.md
 - Updated: [[decisions/claude-code-executor]]: new section on a login of Vigivela's own renewed before each walled run, the hold and setup's sign-in; the open question of 2026-12-15 answered
