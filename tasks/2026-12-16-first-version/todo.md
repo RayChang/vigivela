@@ -29,7 +29,9 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
   - [x] The whole suite: Linux 944 pass, 0 fail (b5fa9c0); Mac 930 pass, 0 fail (4225959)
 - [x] Step 3: the rest of setting up a machine (tasks 3 to 7 of `tasks/2026-12-14-machine-setup/dispatch.md`, approved 2026-12-14; branch `feature/machine-settings-tryout`, 4b1b251, stacked on step 2's branch, unmerged), 2026-12-17
   - [x] The ten acceptance criteria, on Linux and on a Mac; the whole suite at 1d0125e: Linux 1011 pass, 0 fail; Mac 992 pass, 0 fail
-- [ ] Step 4: the roles in the basic policy, in `shadow`
+- [x] Step 4: the roles in the basic policy, in `shadow` (the user's decisions D1 and D2 of `tasks/2026-12-17-basic-policy-roles/todo.md`, 2026-12-17; branch `feature/basic-policy-roles`, 9a719e1, stacked on step 3's branch, unmerged), 2026-12-17
+  - [x] A new version of the basic policy: the resolver and the evaluator in shadow, the review of the draft (two rounds) and the arbiter acting; a project that accepted the earlier one keeps it
+  - [x] The whole suite at e8f02ad: Linux 1024 pass, 0 fail; Mac 1005 pass, 0 fail
 - [ ] Step 5: live runs on the subscription, Linux and Mac (the user's word for each)
 - [ ] Step 6: the Acme pilot
 
