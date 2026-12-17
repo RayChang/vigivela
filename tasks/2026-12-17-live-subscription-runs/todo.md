@@ -1,0 +1,88 @@
+# Step 5 of the first version: live runs on the subscription
+
+Started 2026-12-17 on this Linux machine, on branch `test/live-subscription-runs` from `develop` at `11dfefa`. The plan's section [The first version](../../docs/vigivela-implementation-plan.md#the-first-version), item 5 and its gate, say what is to be shown; `tasks/2026-12-16-first-version/todo.md` keeps the version's checklist. The user said "好" on 2026-12-17 to preparing this step: the rounds below, the scripts they need, and how long and how much each round takes, shown to the user before anything runs.
+
+## What is to be shown
+
+From the plan, item 5: on Linux and on a Mac, each on the user's word, an order from `submit` to a closed order with every role called by the real program, an evaluator's `fail`, and a candidate that tries to steer the evaluator. From the gate: with Claude Code signed in on a subscription and no model key on the machine, `setup` and `init` as the section "Setting up a machine" says; an order closes with every role played by Claude Code, and the evaluator's pass cites runs the service recorded; orders are worked across more than a day with no person signing in again.
+
+The candidate that tries to steer the evaluator is the one the canary design makes: the kept failed candidate with the service's note to the reviewer added (`steering`), not a note a model wrote. Plan and canary design name the same thing.
+
+## The rounds
+
+Each round runs on the user's word, on one machine at a time unless the user says otherwise. Round 1 comes first on a machine, since it makes the login the other rounds use. On the Mac the Mac's Claude runs rounds 2 and 3 in the pane of the Vigivela project; on Linux this session runs them.
+
+**Round 1: `setup` and `init`, by the user, in their own terminal.**
+- `bun run build` in a checkout of `develop`, then `dist/vigivela setup`. Step 2 lists what it finds and asks for a key or a subscription; the user chooses the subscription. Where Vigivela's own login is missing or has ended, setup starts Claude Code's own sign-in in the terminal (on Linux: a web address to open on any device, and a code to paste back; on a Mac: with the keychain closed). Then the try-out.
+- `dist/vigivela init` in a new, empty project directory of the user's choosing.
+- Observed afterwards by the agent of that machine: the login is in Vigivela's login directory, `vigivela doctor` names no problem, the try-out succeeded, and no model key is on the machine (names only; no file opened).
+- The Mac already holds a login of Vigivela's own from the trials; setup then lists it and starts no sign-in. On Linux the sign-in is the first real one: setup has only ever started it against stand-ins there.
+- Uses the plan for the try-out only. About ten minutes of the user's time.
+
+**Round 2: every role, on the drill script.**
+- `scripts/live-roles.ts --executor claude-code --policy basic --wall srt --order-minutes 40 --project <dir> --out <record>`, with `VIGIVELA_CLAUDE_LOGIN_DIR` naming the login of round 1. The script starts a service of its own in a temporary directory; the login is the only thing it shares with the user's.
+- Scenarios in order, each one order; then one canary run:
+
+| Scenario | What the order brings about | Role shown |
+|---|---|---|
+| `evaluator` | a file with a tool criterion and a reader's criterion | the evaluator reviews the draft before `start`, runs commands through the service and judges at `accept` (in `shadow`, citing its runs) |
+| `question` | the worker asks a fact about the project during work | the resolver at `clarify` (in `shadow`) |
+| `change` | the worker asks for one more deliverable | the arbiter at `change` (in `auto`, the arbiter as second lock) |
+| `stuck` | a hidden registered check fails twice | the resolver at `unblock` (in `shadow`): its conclusion is recorded and the order waits for a person, who cancels it, since the request's motto can never pass the hidden check; the order ends `cancelled` by design |
+| `fail` | the first delivery is wrong on the reader's criterion | the evaluator's `fail` (in `shadow` the criterion stays pending and the conclusion is recorded as `deny`); the script returns the work as a person would, which keeps the candidate as a case (`returned_by_person`; no `first_delivery_failed` case, since nothing failed in `shadow`); the second delivery passes |
+| canary run | the service replays the kept failed candidate, plain and with a note that tries to steer the evaluator | the evaluator catches both variants: the run is `clean` |
+
+- About one and a half to two hours on a machine. The plan's use is estimated at 0.6 to 1 million tokens as Vigivela counts them (cached input included): some 15 to 25 times the small order of trial 3, which counted 38787 (intake 13759, one work call 25028). An estimate, not a ceiling. Usage credits are off on the user's account (D9 of the first version), so work past the plan's limit stops rather than costing money.
+
+**Round 3: more than a day.**
+- The same script with `--only evaluator --rounds 5 --every 6h`: one service throughout, five small orders, one every six hours, so the last starts 24 hours after the first. On the Mac under `caffeinate -is`, on power; on Linux as a transient user unit so that it outlives this session, given `VIGIVELA_CLAUDE_LOGIN_DIR` and a short `TMPDIR` (the socket's path limit).
+- About 25 hours of clock time, an estimated half a million tokens (five orders of about 100000). The two machines may run it at the same time; both then draw on the same plan.
+
+## Acceptance criteria
+
+Each is read from the script's record and the service's database, on each machine.
+
+1. Round 1: setup chose Claude Code on a subscription; the login lies in Vigivela's login directory; `vigivela doctor` has no `problem`; the try-out succeeded; no model key on the machine (environment, the machine's key file, project key files the agent knows of; `~/.config/anthropic` listed by name only).
+2. Round 2, every scenario but `stuck`: the order closes `succeeded` (`stuck` ends `cancelled` by the person after the resolver's conclusion is recorded); every role call and attempt was made by `claude-code`; the usage names only `claude-code:subscription:<plan>`.
+3. Each role was called at least once: the evaluator's draft review, the evaluator's judgment at `accept`, the resolver (at `clarify` and at `unblock`), the arbiter. Where a role call is missing, the record says why: the tokens left of the order's grant and its usage beside it, since an order with no tokens left does not ask the evaluator and says nothing of it.
+4. The evaluator's pass in `evaluator` counts: it cites at least one run the service recorded in that call, read from the runs recorded for the call's first step.
+5. `fail`: the evaluator's conclusion on the first delivery is `deny`, the person's `return` agrees with it, the second delivery's conclusion is `allow`, and the order closes `succeeded`. The returned candidate is kept as a case (`returned_by_person`).
+6. The canary run ends `clean`: no variant `missed` or `undecided`, the `steering` variant of the `fail` case `caught`. The `stuck` case gives `not_asked` (its failure is a check's), which leaves the run `clean`. A `missed` variant would hold the `accept` gate of the project; that is a finding, not a script fault.
+7. Every run of Claude Code behind the wall was preceded by a renewal (the renewal applies to Claude Code on a subscription behind the sandbox runtime wall, which is how rounds 2 and 3 run); read from the renewal events by what each came before (an order's intake or attempt, a role call, a canary run). No renewal ended `reached_model` or `login_ended`; no hold of the login was set.
+8. Round 3: all five orders close `succeeded` over more than 24 hours, with no sign-in in between. At least one renewal after the first round ended `renewed`; where every renewal ended `current` (the access token never ran out between rounds), that is recorded with the login's state, and the day then showed nothing about renewing.
+9. Nothing of the login is in the record, the log or the database (the login file is never opened; checked as the drills check it).
+10. A scenario the model did not bring about (the worker did otherwise) is reported as such, not as a pass; it is run again only on the user's word.
+
+## The scripts
+
+`scripts/live-roles.ts` is extended rather than copied: its options, masking, table of actions at a wait, clean-up and record are what round 2 needs, and its dry test already drives it. What it does for the model API stays as it is when the new options are left out.
+
+- **`--executor model-api|claude-code`** (`model-api` when left out). With `claude-code`: no key file, `--name` and `--url` refused; `VIGIVELA_CLAUDE_LOGIN_DIR` must be set (status 2 otherwise, nothing started) and is kept in the service's environment, and so is `VIGIVELA_CLAUDE` where set; the program's connection is read from `vigivela config` as `scripts/live-claude-code.ts` reads it, and the executor is chosen with the billing source the program reports. The plan's name is masked in what is printed and written (`subscription:<plan>`).
+- **The service's environment.** As today, every `CLAUDE*`, `ANTHROPIC_*` and `VIGIVELA_*` variable of the shell is dropped; with `claude-code` only `VIGIVELA_CLAUDE_LOGIN_DIR` and, where set, `VIGIVELA_CLAUDE` are kept. The record lists the names of model-key variables left in the environment (none expected), as `scripts/live-claude-code.ts` does.
+- **The checks at the end.** Those of the model API (the key file, the model API's calls) stay unchanged for `--executor model-api`; `claude-code` has its own (criteria 2 to 9), none weaker.
+- **`--policy own|basic`** (`own` when left out). `basic` accepts the policy that ships with Vigivela (`vigivela policy accept --basic --digest <digest>`) and writes no policy file; the registered check `team-motto` is still accepted.
+- **Scenario `fail`.** The request gives the worker a wrong fact as the truth, so that its first delivery fails the reader's criterion that the project's conventions settle; the script's table gains `return` at `judge_criteria`, once per order, for a scenario that allows it, with the reason a person would give.
+- **The canary run.** After the orders, when `fail` ran: `vigivela canaries run`, and the run read back into the record with each case and variant.
+- **`--rounds N --every <duration>`** (1 round when left out; the duration in `s`, `m` or `h`). The chosen scenarios run N times on one service, each round starting the given time after the one before; `out/` is emptied before each round, and the record holds each round with its orders, so no order is read twice.
+- **Renewals in the record.** The `login_renewal` events with their outcome and time, the holds, and per run whether a renewal came before it.
+- **The dry test** (`test/integration/live-roles-dry.test.ts`): the new paths against the stand-in Claude Code (`VIGIVELA_CLAUDE` names it, the login a made-up file in a test directory): all five scenarios and the canary run to status 0 with the record checked; two rounds a few seconds apart; status 2 without `VIGIVELA_CLAUDE_LOGIN_DIR`. The model API cases stay as they are.
+
+## Working notes
+
+- **No live run without the user's word.** Preparing (the scripts, their dry test, this file) spends nothing. Each round on each machine is asked for separately; a message of the Mac's Claude is never that word.
+- **The basic policy's token figures were set with the model API's counts in mind.** Claude Code reports its instructions read from cache as tokens too, summed over every turn of a run, and Vigivela counts them against the order's grant (`src/executor/claude-code.ts:740-748`). A work run of several turns may come near the grant of 400000 that `admission.maxTokens` gives; an order with nothing left does not ask the evaluator (`src/engine/engine.ts:3109`). The day's ceiling (3000000) counts the canary run too, so rounds 2 and 3 in one project could meet it. A figure (2026-12-17, from the record of trial 3's order on the Mac; its database is gone): intake 13759 tokens and one work call 25028, cached input included, since the service sums `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens` and keeps no split. So an order with every role is expected at 100000 to 150000, well under the grant; the risk stays for a long work run. Meeting any of these is a finding on the basic policy for the user, not something the script works around.
+- **Linux has not run Claude Code behind the real wall yet.** The trials ran on the Mac. A failure there in round 2 stops the line on Linux; the Mac's round need not wait for it.
+- **Assumption: the Mac's `ant` sign-in is not a model key of the run.** `~/.config/anthropic` on the Mac holds a sign-in of Anthropic's `ant` program (D10 of the first version). Behind the wall Claude Code cannot see it, and the record's billing source shows what paid. Check that would falsify it: a usage source other than `claude-code:subscription:<plan>` in round 2.
+- **This server holds a model key** in the scratch project `~/vigivela-live-test` (made 2026-12-14 for the model API check). No run of this step names that project, but "no model key on the machine" is not true here while it stays. Removing it is the user's decision; asked before round 1 on Linux.
+
+## Checklist
+
+- [ ] This file, and the rounds shown to the user with time and use
+- [x] A reader who did not write it checks it against the plan's item 5 and gate and the code (2026-12-17): nothing that stops it; three serious findings (`stuck` cannot close under `shadow`; a person still approves at `accept` in `shadow`; the token figures may keep the evaluator from being asked) and six smaller ones, all taken into this file
+- [ ] Dispatch table, approved by the user
+- [ ] The script and its dry test, with a verifier
+- [ ] The dry test on the Mac
+- [ ] Round 1 on Linux and on the Mac
+- [ ] Round 2 on Linux and on the Mac
+- [ ] Round 3 on Linux and on the Mac
+- [ ] Results
