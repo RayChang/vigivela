@@ -85,3 +85,6 @@ Checked by the main session: the two test files are missing; the `login` and `te
    - Run the renewal call with `platform.claude.com` as its only host. If it still renews, the model's host stays closed to the renewal, and a renewal cannot reach a model at all.
 
    The live runs on a Mac (step 5) need this trial. The build with the stand-in does not.
+
+   A consequence to settle after the trial. With the model's host closed, the renewal call can no longer end in the unknown-model error, which is the answer that tells `renewed` and `current` apart from `failed` in § 3 of `design.md`. A fresh token makes no renewal, and the call then fails on the refused model host. A stale one is renewed, and the call then fails the same way. So with one host, the outcome would rest on the login file's change and on the program's text for a refused host. Trial 4 records that text (B1, fresh; B2, stale). § 3 is rewritten from it before task 5 is built.
+   Sent to the Mac's Claude on 2026-12-17 as `~/vigivela-transfer/trial-4.md` (sha256 `1913bd9c…6f0`). Part A and B1 run now with the user at the Mac. B2 runs once the token has gone stale, about 12 hours later.
