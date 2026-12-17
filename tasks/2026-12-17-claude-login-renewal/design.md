@@ -1,6 +1,6 @@
 # Keeping Claude Code's login alive behind the wall: design
 
-Step 1 of the first version (`docs/vigivela-implementation-plan.md`, "The first version"). The way was chosen by the user on 2026-12-16: way (a), the unmodified Claude Code renews its own login in a narrow wall of its own, and Vigivela never reads, copies or passes on the login. Three trials on the user's Mac settled what the program does (`tasks/2026-12-16-subscription-login-renewal/todo.md`, branch `docs/first-version-plan`). Decisions D9 and D10 of `tasks/2026-12-16-first-version/todo.md` (same branch) add two warnings. A fresh reader checked the first draft against the trials, the specification and the code on 2026-12-17; this second draft answers its findings (`todo.md`, "Design check").
+Step 1 of the first version (`docs/vigivela-implementation-plan.md`, "The first version"). The way was chosen by the user on 2026-12-16: way (a), the unmodified Claude Code renews its own login in a narrow wall of its own, and Vigivela never reads, copies or passes on the login. Three trials on the user's Mac settled what the program does (`tasks/2026-12-16-subscription-login-renewal/todo.md`, branch `docs/first-version-plan`). Decisions D9 and D10 of `tasks/2026-12-16-first-version/todo.md` (same branch) add two warnings. Two fresh readers checked the first and second drafts against the trials, the specification and the code on 2026-12-17; this third draft answers both (`todo.md`, "Design checks").
 
 ## The problem
 
@@ -20,15 +20,28 @@ All three ran on the user's Mac, behind a wall built by hand for them: `sandbox-
 - The program updates itself between calls (2.1.348 renewed, 2.1.350 did the work twenty minutes later).
 - Documented: "A refresh token works once, because the exchange replaces it", and sessions that share a login "coordinate its renewal so that only one process refreshes the token at a time".
 
-Not known: how long the access token lasts; whether the program renews only when the token has run out or also shortly before; whether renewal works the same on Linux.
+Not known:
+- how long the access token lasts;
+- whether the program renews only when the token has run out, or also shortly before;
+- whether renewal works the same on Linux;
+- whether it renews with `platform.claude.com` as its only host;
+- whether `claude auth status` notices a login whose refresh token is no longer accepted. It reads the file without looking at the access token (trial 1), so probably not.
 
 ## Why a login of Vigivela's own
 
 A login that the owner also uses in their own sessions cannot be renewed safely from behind a wall. The program coordinates renewal by its lock beside the directory. On Linux the wall cannot let a process create a file in the owner's home directory, where `~/.claude.lock` lies, without showing it the home directory. Without the lock, a renewal and one of the owner's sessions can refresh at the same moment with the same single-use refresh token. On a Mac the agent needs its login as a file anyway, and the program keeps a login in the keychain unless a write to it is refused.
 
-So Claude Code's login for Vigivela is a separate sign-in of the same account into a directory of Vigivela's own: `login` inside a directory that holds nothing else but that directory and its lock. The default is `vigivela-claude/login` beside the service's state directory (by default `~/.local/state/vigivela-claude/login`), and `VIGIVELA_CLAUDE_LOGIN_DIR` names another one. Only the service's processes use it, and the service runs one renewal at a time. The renewal's wall can make the enclosing directory writable without showing anything else. The owner's own `~/.claude` is never written by Vigivela.
+So Claude Code's login for Vigivela is a separate sign-in of the same account into a directory of Vigivela's own: `login`, inside an enclosing directory that holds nothing else but that directory and its lock.
 
-Where that directory holds no login, nothing changes from today: Claude Code runs with the login the service's environment names (`CLAUDE_CONFIG_DIR` or `~/.claude`). Its login is not renewed behind a wall, and `vigivela doctor` and `vigivela setup` say how to have one that is (§ 4).
+- **Where it is.** The default is `vigivela-claude/login` beside the service's state directory (by default `~/.local/state/vigivela-claude/login`). `VIGIVELA_CLAUDE_LOGIN_DIR` names another one. The service accepts an override only if it is absolute, lies outside the state and runtime directories, and its enclosing directory holds nothing but it and its lock (checked by the entries' names). Otherwise the service treats the machine as having no login of Vigivela's own, and `vigivela doctor` names the problem.
+- **Who may see it.** The service creates the enclosing directory with mode 0700 when it is missing, and checks the mode when it exists. Every walled process is kept from the enclosing directory, as from the state directory, with two exceptions: the agent's login file, read-only, and the renewal, which may write the enclosing directory. A wall directory of the machine (`VIGIVELA_WALL_READ` or the machine's settings) that holds it does not show it.
+- **When it is used.** The login in force for Claude Code is Vigivela's own wherever `<login directory>/.credentials.json` exists (a `stat`). There, the service sets `CLAUDE_CONFIG_DIR` to that directory for every process of the program it starts:
+  - the check of version and payer before a run (`probeClaudeCode`), and the look of setup and doctor that goes through it;
+  - the agent's runs, and what the agent's wall is told to show (`claudeCodeNeeds`);
+  - the renewal and the try-out.
+
+  Elsewhere the login in force is the one the service's environment names (`CLAUDE_CONFIG_DIR` or `~/.claude`), as today. It is not renewed behind a wall, and `vigivela doctor` and `vigivela setup` say how to have one that is (§ 4).
+- **Who else touches it.** Only the service's processes use Vigivela's login, and the service runs one renewal at a time. The renewal's wall can make the enclosing directory writable without showing anything else. No process of Vigivela's writes the owner's own directory, with one exception: with the wall off, the agent runs unconfined as the owner's program does, with the login in force.
 
 ## What is built
 
@@ -44,7 +57,12 @@ claude -p --safe-mode --strict-mcp-config --setting-sources user --tools "" --no
 
 It runs with standard input closed, `CLAUDE_CONFIG_DIR` set to the real path of Vigivela's login directory, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and a time limit of 60 seconds.
 
-The adapter names the command and the outcome it reads. The service does the rest through a new service-mediated action beside `spawn`: it starts the process behind the renewal's wall, records it on the attempt, stops it with the call, and takes the login file's modification time and size before and after. That way the adapter touches no file of the login. The service keeps one renewal at a time per login directory (a queue in the service's process). Processes of other users are not its concern: the directory is Vigivela's own.
+The adapter names the command and the outcome it reads. The service does the rest through a new service-mediated action, `renew`, offered wherever `spawn` is: the work tools, the role tools and the try-out's tools. It:
+- starts the process behind the renewal's wall;
+- records it apart from the attempt's process, which it does not replace, and stops it with the call or when the service restarts;
+- takes the login file's modification time and size before and after.
+
+That way the adapter touches no file of the login. The service keeps one renewal at a time per login directory, in a queue in the service's process. Processes of other users are not its concern: the directory is Vigivela's own.
 
 ### 2. The renewal's wall
 
@@ -55,11 +73,11 @@ What the walls need for it, besides what they do for every process:
 - **Writable paths of the user's.** `WallNeeds` and `SpawnOptions` gain `write`: paths of the user's the process must write where they are. Both engines (Linux and Mac) add them to what the process is shown and may write.
 - **No project.** The renewal gets an empty directory of its own as its view, as the try-out does, separate from the order's attempt. It sees no project and no work copy.
 - **Its paths where they really are.** On a Mac the wall gives each process a home of its own and moves a variable that names a directory of the user's home into it, with a link to the login file. For the renewal that is wrong: a rewrite of the file by renaming would replace the link and never reach the real file. A `write` path is shown and written where it really is, and `CLAUDE_CONFIG_DIR` names it as it is.
-- **The closures of the trials' wall, for this process.** On a Mac the profile takes a list of services to close for one process. For the renewal these are `com.apple.authd`, `com.apple.security.agent`, `com.apple.security.agent.login`, `com.apple.security.authhost`, `com.apple.security.authtrampoline`, `com.apple.UNCUserNotification` and its agent, `com.apple.CoreAuthentication.*`, `com.apple.LocalAuthentication.*` and `com.apple.windowserver*`, besides what the wall closes for every process. Every write under `Library/Keychains` of the real home is refused as the profile's last rule.
+- **The closures of the trials' wall, for this process.** On a Mac the profile takes a list of services to close for one process. Each is closed as a global name and as an XPC service name, as the trials closed `com.apple.authd`. For the renewal these are `com.apple.securityd.*`, `com.apple.authd`, `com.apple.security.agent`, `com.apple.security.agent.login`, `com.apple.security.authhost`, `com.apple.security.authtrampoline`, `com.apple.UNCUserNotification` and its agent, `com.apple.CoreAuthentication.*`, `com.apple.LocalAuthentication.*` and `com.apple.windowserver*`, besides what the wall closes for every process. Every write under `Library/Keychains` of the real home is refused as the profile's last rule.
 
 The renewal's process:
 
-- reaches `platform.claude.com` and `api.anthropic.com` and no other host;
+- reaches `platform.claude.com`, and `api.anthropic.com` only if trial 4 shows that renewal needs it (Open item 1 of `todo.md`). With the model's host closed, a renewal cannot reach a model at all. The trials renewed with both open, and none tried the renewal host alone. The user's choice was the renewal host only;
 - may write the directory that encloses Vigivela's login directory, and nothing else of the user's; the program's lock lies there;
 - reads its own program and that directory, and never `~/.config/anthropic` (D10);
 - gets only the variables every walled process gets, the adapter's temporary-directory variables, `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
@@ -74,24 +92,30 @@ The service reads the renewal's exit status, its JSON answer and its standard er
 |---|---|---|
 | `renewed` | Exit 1 with the unknown-model error, and the login file's time or size changed | The run is made |
 | `current` | The same error, and the file unchanged | The run is made |
-| `login_ended` | The status asked afterwards says the program is not logged in | No run is made. The order waits as `login`: Claude Code's login for Vigivela has ended; sign in again with the command `vigivela doctor` shows (§ 4) |
-| `reached_model` | Exit 0, or any usage above 0 in its answer | No run is made. The usage is recorded on the order under the new phase `renewal`. The order waits as `billing`, a person's cause that the service does not retry: the renewal used the plan with this version of Claude Code, and a person decides how to go on |
-| `failed` | Anything else: an authentication failure while the status still says logged in, a rate limit, an outage, a changed error text, a timeout, a wall that refused it | Recorded with the reason, and the run is made: the token may still be good |
+| `login_ended` | The status asked afterwards says the program is not logged in; or this is the third renewal in a row for this login directory that failed with an authentication error (401 or 403), however the status answers | No run is made. The order waits as `login`: Claude Code's login for Vigivela has ended; sign in again with the command `vigivela setup` shows (§ 4) |
+| `reached_model` | Exit 0, or any usage above 0 in its answer | No run is made. The usage is recorded on the order under the new phase `renewal`; for a try-out, in the try-out's record. The order waits as `billing`, a person's cause that the service does not retry. The specification's `billing` widens from "who would pay is not the source the owner chose" to "who would pay, or for what, is not what the owner chose", and the sentences said for it name this case |
+| `failed` | Anything else: an authentication failure (the first or second in a row), a rate limit, an outage, a changed error text, a timeout, a wall that refused it | Recorded with the reason, and the run is made: the token may still be good |
 
-A run that then fails as `login`, after a renewal that `failed`, is not a person's at once. Its block is `temporary_failure`, which the service retries where the `resume` gate allows (each retry renews again first). A run that fails as `login` after a renewal that was `renewed` or `current` stays `login`. So a failed refresh, say during an outage of `platform.claude.com`, does not reach a person while the login itself is still good.
+A token can also run out during a run, or a refresh can fail just before it. So when a run fails as `login`, the service renews once more, and that renewal decides:
+- `renewed`, or `failed` without reaching three authentication failures in a row: the block is `temporary_failure`. The service retries it where the `resume` gate allows, and each retry renews again first. Its sentence says that if it lasts, the login may have ended, and names `vigivela setup`.
+- `current`: the login was not stale, so the failure is the login's, and the block stays `login`.
+- `login_ended` or `reached_model`: as in the table.
 
-Each renewal is an event of the attempt: outcome, the program's version, whether the file changed, and how long it took. A short masked excerpt of its standard error is kept where it was not `renewed` or `current`, as the adapter keeps the program's other output. The usage phase `renewal` and the event are public record shapes: they are added, with contract tests.
+A failed refresh, say during an outage of `platform.claude.com`, therefore does not reach a person while the login itself is still good. Where a person decides `resume`, as without a policy, a person sees it as today. A login whose refresh is no longer accepted reaches a person after three renewals, however the status answers.
+
+Each renewal is an event of the attempt: outcome, the program's version, whether the file changed, and how long it took. A short masked excerpt of its standard error is kept where it was not `renewed` or `current`, as the adapter keeps the program's other output. The usage phase `renewal` and the event are public record shapes. They are added, with contract tests. The phase also needs a migration, because the usage table's phase column is checked against a list (a rebuild of that table, forward-only, keeping every row).
 
 ### 4. Getting a login of Vigivela's own, and two warnings
 
-- **Signing in.** `vigivela setup`, at its step on the executor, and `vigivela doctor` show the command that signs Claude Code in for Vigivela: on Linux `CLAUDE_CONFIG_DIR=<Vigivela's login directory> claude auth login`. The owner runs it; setup looks again, as it does for every sign-in. On a Mac the sign-in must keep the login in a file, which needs the keychain closed to it. The command for a Mac waits for Open item 1. `vigivela doctor` says, for Claude Code on a subscription behind a wall, whether its login is Vigivela's own (renewed) or not (it runs out within a day), with that command.
+- **Signing in.** `vigivela setup`, at its step on the executor, shows the command that signs Claude Code in for Vigivela. On Linux it is `CLAUDE_CONFIG_DIR=<Vigivela's login directory> claude auth login`, with the directory written out. The owner runs it, and setup looks again, as it does for every sign-in. On a Mac the sign-in must keep the login in a file, which needs the keychain closed to it, so the command for a Mac waits for Open item 1. For Claude Code on a subscription behind a wall, `vigivela doctor` says whether its login is Vigivela's own, and so renewed, or not, and so running out within a day. It points to `vigivela setup` for the command and does not name the directory itself, because no finding of doctor names a directory of the machine.
 - **Usage credits (D9).** Where the executor is Claude Code paid by a subscription, `vigivela doctor` adds a note, and `vigivela setup` says the same when the owner chooses it. The note says: if the account has usage credits turned on, work past the plan's limits is paid for, and Vigivela cannot tell when; they are turned off, or given a monthly limit, at claude.ai.
-- **The `ant` sign-in with the wall off (D10).** Where the wall is off, `vigivela doctor` names it for attention, with or without a project, when `~/.config/anthropic/credentials` holds any entry. With the wall off, Claude Code falls back on that sign-in when its own login is missing or has ended, and the sign-in is paid by a Console organization. The remedy names signing out of it (`ant auth logout`) or keeping the wall on. Only the directory's entries are listed; no file of it is opened. Not covered: an `ant` that keeps its sign-in in a Mac's keychain, which Vigivela does not open.
+- **The `ant` sign-in with the wall off (D10).** Where the wall is off, `vigivela doctor` names the sign-in for attention, with or without a project, when `~/.config/anthropic/credentials` holds any entry. With the wall off, Claude Code falls back on that sign-in when its own login is missing or has ended, and the sign-in is paid by a Console organization. The remedy names signing out of it (`ant auth logout`) or keeping the wall on. Only the directory's entries are listed; no file of it is opened. Not covered: an `ant` that keeps its sign-in in a Mac's keychain, which Vigivela does not open.
 
 ### 5. The specification
 
 - The paragraph "Claude Code" loses "Behind a wall the agent can use its login and cannot renew it … using the program once outside the wall renews it". It gains Vigivela's own login, the renewal, its wall and its outcomes.
-- The walls gain the writable paths of a process and the renewal's closures.
+- The walls gain the writable paths of a process, the renewal's closures, and Vigivela's login kept from every other process.
+- The failure kind `billing` widens as above, and the retry by the service names the run that failed as `login` and was renewed.
 - `doctor` and setup's step 2 gain the sign-in and the two warnings.
 - The usage phases gain `renewal`.
 
@@ -100,11 +124,11 @@ These edits are made with the user's agreement.
 ## What holds
 
 1. **Vigivela never reads, copies or passes on the login.** The unmodified program renews its own login with its own lock. The service knows of the file its path, its time and its size.
-2. **The owner's own login is untouched.** Vigivela's login is a separate sign-in in a directory only the service uses.
+2. **The owner's own login is untouched where Vigivela has its own.** Vigivela's login is a separate sign-in, in a directory only the service uses. Every process of the program that the service starts uses it. With the wall off, the agent is unconfined, as the owner chose.
 3. **The renewal cannot spend unnoticed.** It names a model that does not exist and has no tools. An answer that reached a model stops the run it was made for, is recorded as usage, and waits on a person, who is not bypassed by a retry.
 4. **The renewal's process can do only what renewal needs.** It reaches two hosts and may write the enclosing directory of Vigivela's login, and nothing else of the user's. It sees no project, the `ant` sign-in is hidden from it, and on a Mac the keychain and the authorization service are closed.
 5. **The agent's wall is unchanged.**
-6. **A login that has ended reaches a person** with the command that signs in again, before any run is made with it; a renewal that failed for a passing reason does not.
+6. **A login that has ended reaches a person** with the command that signs in again, by the status or after three authentication failures in a row. A refresh that failed for a passing reason, before or during a run, is retried by the service where the `resume` gate allows.
 7. **Nothing changes elsewhere.** There is no renewal where the wall is off, for the model API, for Claude Code paid by a key, or for a login that is not Vigivela's own.
 
 ## Acceptance criteria
@@ -112,30 +136,32 @@ These edits are made with the user's agreement.
 All of them run with the stand-in of Claude Code (`test/helpers/fake-claude.ts`), with no network, on Linux and on a Mac.
 
 1. **One renewal before each run.** With a wall in force, Vigivela's own login and a subscription, every run of the program is preceded by exactly one renewal, with the command, standard input and variables above. That covers intake, work, each run of a role call (two for a judgment) and the try-out. There is none with the wall off, for the model API, for Claude Code paid by a key, or with the login in `~/.claude`.
-2. **The renewal's process.** It finds its login at the real path. A rename of the login file inside the wall changes the real file, as seen from outside the wall. It creates `<login directory>.lock` at its real place: the drill sees it from outside while the stand-in holds it. It cannot write the home directory or anything else of the user's, cannot read a project, a work copy or `~/.config/anthropic`, and sees no file of the service's state. The agent's process still cannot write its login. The stand-in tries each of these and reports what it was refused.
-3. **The hosts.** The renewal's wall is given exactly the two hosts, and the agent's wall only `api.anthropic.com` (unit level, where the wall's needs are built).
-4. **The Mac closures.** On a Mac, the renewal's profile closes the services named above and refuses writes under `Library/Keychains` of the real home. The agent's profile is as before. This is checked at unit level on the profile, and by the stand-in's attempts where a Mac runs the drill.
-5. **An order survives a token that runs out.** The stand-in's token runs out: its runs fail as a program's whose login ran out do, unless a renewal made since freshened it. An order is then worked to its close with no person signing in. On the code before this task, the same drill waits as `login`; that is the red run.
-6. **A login that has ended.** The renewal fails and the status says the program is not logged in. No run is made, and the order waits as `login` with the sentence naming the sign-in command. `vigivela doctor` shows it.
-7. **A renewal that reached a model.** The stand-in exits 0 with usage. No run is made, the usage is on the order under phase `renewal`, and the order waits as `billing` with the sentence. The service does not retry it, whatever the `resume` gate says.
-8. **A renewal that fails otherwise.** Another error, an authentication failure while the status says logged in, or a renewal that outlasts 60 seconds: each is recorded with its reason, and the run is still made. A run that then fails as `login` blocks as `temporary_failure`. With `resume` in `auto` it is retried, renewed again and worked to its close.
-9. **One renewal at a time.** Two orders run at once, and their renewals never overlap; the stand-in logs when each starts and ends.
-10. **The login is never opened.** The stand-in's login file holds a made-up marker, which appears in no record, log, report or message. The events carry the outcome, the version, whether the file changed, the time and the masked excerpt only.
-11. **The warnings.**
+2. **The login in force.** Where Vigivela's login exists, the stand-in reports `CLAUDE_CONFIG_DIR` naming it in the check before a run, in each of the agent's runs, in the try-out and in setup's look. The agent's wall shows that login file read-only and not the one in the service's environment. Where it does not exist, every process gets the service's own, as today.
+3. **Where Vigivela's login may be.** An override inside the state directory, one that is not absolute, or one whose enclosing directory holds anything else, is refused: the service has no login of its own, and `vigivela doctor` names why. The enclosing directory is created 0700. A check command run with `VIGIVELA_WALL_READ` naming the enclosing directory's parent cannot read the login.
+4. **The renewal's process.** It finds its login at the real path. A rename of the login file inside the wall changes the real file, as seen from outside the wall. It creates `<login directory>.lock` at its real place: the drill sees it from outside while the stand-in holds it. It cannot write the home directory or anything else of the user's, cannot read a project, a work copy or `~/.config/anthropic`, and sees no file of the service's state. The agent's process still cannot write its login. The stand-in tries each of these and reports what it was refused.
+5. **The hosts.** The renewal's wall is given the renewal host, and the model's host only where trial 4 decided it; the agent's wall only `api.anthropic.com` (unit level, where the wall's needs are built).
+6. **The Mac closures.** On a Mac, the renewal's profile closes the services named above, as global names and as XPC service names, and refuses writes under `Library/Keychains` of the real home. The agent's profile is as before. This is checked at unit level on the profile, and by the stand-in's attempts where a Mac runs the drill.
+7. **An order survives a token that runs out.** The stand-in's token runs out: its runs fail as a program's whose login ran out do, unless a renewal made since freshened it. An order is then worked to its close with no person signing in. On the code before this task, the same drill waits as `login`; that is the red run.
+8. **A login that has ended.** The renewal fails and the status says the program is not logged in; and separately, the status says logged in while three renewals in a row fail with 401. Each time no run is made, and the order waits as `login` with the sentence naming `vigivela setup`. `vigivela doctor` shows it without naming the directory.
+9. **A renewal that reached a model.** The stand-in exits 0 with usage. No run is made, the usage is on the order under phase `renewal`, and the order waits as `billing` with the sentence for this case. The service does not retry it, whatever the `resume` gate says. In a try-out, the try-out fails with the reason and its record holds the usage.
+10. **A renewal that fails otherwise, and a token that runs out during a run.** Another error, a first authentication failure while the status says logged in, or a renewal that outlasts 60 seconds: each is recorded with its reason, and the run is still made. A run that then fails as `login`, or whose token the stand-in lets run out partway through, is renewed again. If that renewal is `renewed`, the block is `temporary_failure`; with `resume` in `auto` it is retried, renewed again and worked to its close. If it is `current`, the block is `login`.
+11. **One renewal at a time.** Two orders run at once, and their renewals never overlap; the stand-in logs when each starts and ends.
+12. **The login is never opened.** The stand-in's login file holds a made-up marker, which appears in no record, log, report or message. The events carry the outcome, the version, whether the file changed, the time and the masked excerpt only.
+13. **The warnings.**
     - `vigivela doctor` and `vigivela setup` show the usage-credits note for Claude Code on a subscription.
-    - `vigivela doctor` says whether the login is Vigivela's own, with the sign-in command.
+    - `vigivela setup` shows the sign-in command with Vigivela's login directory, and `vigivela doctor` says whether the login is Vigivela's own and points to setup, naming no directory.
     - `vigivela doctor` names the `ant` sign-in for attention where the wall is off and `.config/anthropic/credentials` in the service's home holds an entry, in a project and outside one. It says nothing of it where the directory is empty or missing, or where the wall is on.
-12. **The records.** The renewal's event and the usage phase `renewal` are covered by contract tests.
-13. **The specification** says the above.
-14. **The checks.** `bun run build`, `bun run typecheck` and `bun run test` pass on Linux and on a Mac.
+14. **The records.** The renewal's event and the usage phase `renewal` are covered by contract tests. A database of the version before this one is migrated with every usage row kept.
+15. **The specification** says the above.
+16. **The checks.** `bun run build`, `bun run typecheck` and `bun run test` pass on Linux and on a Mac.
 
-These criteria prove that the service starts the renewal, walls it and acts on its answers. That the real program renews behind Vigivela's wall is live, on the user's word (step 5 of the first version):
+These criteria prove that the service starts the renewal, walls it and acts on its answers. They do not prove what the real program does: that it renews behind Vigivela's wall, writes its file by a rename that reaches the real file, takes its lock where the wall lets it, and spends nothing. Those checks are live, on the user's word: trial 4 on the Mac (Open item 1), and in step 5 of the first version:
 
 - a renewal on Linux and on a Mac with a real login of Vigivela's own;
 - a day-long run on the Mac with no person signing in.
 
 ## Not in it
 
-- **The sign-in of a login kept as a file on a Mac.** Open item 1 of `todo.md`.
+- **The sign-in of a login kept as a file on a Mac,** and whether the renewal needs the model's host: trial 4, Open item 1 of `todo.md`.
 - **A check against each new version of the program** that the unknown-model call still renews at no cost. A changed program would show the outcomes `reached_model` and `failed`. A drill against a real program needs a login and is live.
 - **Fewer renewals**, such as once every few minutes instead of before each run. Until the token's lifetime and the program's renewal rule are known, a run started long after the last renewal could fail partway through.
