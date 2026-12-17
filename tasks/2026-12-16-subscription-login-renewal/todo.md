@@ -79,4 +79,4 @@ So way (a) can work: before an order, when the access token has run out, the ser
 ## Open items
 
 1. **Trial 3** (above): allowed for 2026-12-17; the message to the Mac's Claude is to be sent that morning.
-2. **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
+2. **Decided (D10 of `tasks/2026-12-16-first-version/todo.md`, 2026-12-17): the recommendation below.** **The `ant` sign-in with the wall off.** A run with the wall off can fall back on `~/.config/anthropic` when the subscription's login is missing or ends during the run, and be paid by a Console organization; nothing in Vigivela notices. Recommended: the renewal's design hides it from the renewal call (as trial 1 did), and `doctor` warns when the wall is off and such a sign-in exists.
