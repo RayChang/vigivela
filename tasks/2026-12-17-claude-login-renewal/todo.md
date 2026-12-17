@@ -71,6 +71,35 @@ Also taken:
 
 Checked by the main session: the two test files are missing; the `login` and `temporary_failure` paths in the engine and adapter are as the reader says.
 
+### Fourth reader, on the fifth draft (afb3b1b)
+
+It found six things that had to change. All are answered in the design and in `dispatch.md`, except the first, which is the user's (Open item 2).
+1. **Setup cannot start the sign-in.** The specification says setup "shows the command and looks again, and never signs in", and setup runs no process: it only asks the service. A process the service starts cannot have the owner's terminal. Answer: the design goes back to the specification's rule. On Linux the command shown is enough. How a Mac signs in with the closures is put to the user, and task 6 waits.
+2. **A person's retry never reaches the adapter.** So the hold could not be lifted there. Answer:
+   - the hold is kept by the service in a table of its own;
+   - the renewal's queue checks and sets it;
+   - the engine lifts it on a person's retry of a block marked as caused by the hold;
+   - the try-out's handler lifts it before it runs.
+3. **"Lifted by a person's retry" was not defined.** Answer:
+   - A lift allows the next renewal, whoever's it is.
+   - A retry of an order that only met the hold is a lift too.
+   - A retry of a `billing` block not caused by the hold lifts nothing.
+   - The other held orders stay waiting until retried.
+   - Runs paid by a key, the model API and the wall off are never held.
+4. **"Spends at most once" could fail.** Answer:
+   - The hold is checked when a renewal's turn in the queue comes, not when it joins.
+   - The usage and the hold are written in one transaction before the next renewal starts.
+   - The claim is now "at most once that the service can see": a renewal stopped by its time limit gives no answer to read.
+5. **The hold needed a table and a migration.** Neither `gate_holds` (per project) nor `machine_settings` (an executor's settings) fits. Answer: a new table, `login_holds`, whose rows are only added, with a migration. Criterion 14 names it, and asks that the usage table's rebuild keep its IDs, indexes and references.
+6. **Doctor names the order or try-out of the hold, and no directory.** Answer: in criterion 9.
+
+Worth considering, also taken:
+- `reached_model` is now any sign of a model reached: exit 0, an answer that is not an error, any usage, or any cost.
+- The stand-in's old model name is renamed in task 5, and none may be left.
+- The sign-in on Linux is marked untried.
+- Tasks 4 and 5 split the hold: task 4 owns the table, its writer and its reader; task 5 calls them.
+- Criterion 9 checks that a held order with `resume` in `auto` is neither retried nor counted.
+
 ## Checklist
 
 - [x] The design with acceptance criteria (`design.md`)
@@ -168,5 +197,10 @@ Checked by the main session: the two test files are missing; the `login` and `te
        - B3b: one keychain lookup, one write under `~/.local/state/claude/locks/`, and one run of a set-user-ID program, besides SecurityServer 4.
 
        The Mac's Claude also corrected B1: it had one refused set-user-ID run, missed at first.
-   - **What this settles:** D14 holds, and the design's fifth draft takes it in, with the hold and the sign-in on a Mac.
+   - **What this settles:** D14 holds, and the design's fifth draft takes it in, with the hold. How a Mac signs in is Open item 2.
    - **The natural B2** (the token running out by itself) stays scheduled for 2026-12-18 09:07. A reminder in this session messages the Mac's pane.
+2. **How a Mac signs Claude Code in for Vigivela (the user's decision).** On a Mac a plain `claude auth login` puts the login in the keychain, where Vigivela's agent cannot use it. Trial 4 kept it as a file by signing in behind the closures. The specification says setup only shows a command and never signs in (fourth reader, finding 1). Ways:
+   - (a) A small command of Vigivela's, such as `vigivela claude-login`. The owner runs it in their own terminal. It starts the unmodified `claude auth login` there, with the keychain closed and the login directory named. The terminal is handed straight to the program, so Vigivela sees nothing of the sign-in. It needs a new command in the specification. This is the main session's recommendation.
+   - (b) Setup prints a `sandbox-exec` line with the closures for the owner to copy. No new command, but the line is long and easy to get wrong.
+
+   Task 6 waits for this.
