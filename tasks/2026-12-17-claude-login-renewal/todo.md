@@ -11,9 +11,13 @@ Step 1 of the first version (`docs/vigivela-implementation-plan.md`, "The first 
 
 - **A login of Vigivela's own (main session, 2026-12-17; the user's to confirm).** The fresh reader showed that a login shared with the owner's own sessions cannot be renewed safely from behind a wall (the program's lock beside `~/.claude` cannot be given on Linux without showing the home directory, and a refresh token works once). So Claude Code signs in for Vigivela separately, into a directory only the service uses; the owner signs in once more. `design.md`, "Why a login of Vigivela's own".
 
-## Design check (fresh reader, 2026-12-17)
+## Design checks (2026-12-17)
 
-Its findings on the first draft and how the second draft answers them:
+Two readers who wrote none of it, each fresh.
+
+### First reader, on the first draft (9f3d4fe)
+
+Its findings, and how the second draft (7cfebf3) answers them:
 
 1. Where the renewal and the stat live: a service-mediated action beside `spawn` runs it and takes the stat; the adapter names the command and reads the outcome.
 2. The trials ran behind a hand-built wall, not Vigivela's; the `ant` sign-in is read while a login exists too; what changed in the directory: corrected in "What the trials settled".
@@ -22,6 +26,27 @@ Its findings on the first draft and how the second draft answers them:
 5. D10 no longer needs a project or Claude Code as the executor; `XDG_CONFIG_HOME` dropped as unsupported; the Mac keychain case named as not covered.
 6. "Per run", not "per call"; the queue per login directory is in the service's process.
 7. Criteria for the lock at its real place and the rename reaching the real file; the live checks named as what the stand-in cannot prove.
+
+### Second reader, on the second draft (7cfebf3)
+
+Six findings changed the design. Its findings, and how the third draft answers them:
+
+1. **The login of Vigivela's own was said, not wired.** The check before a run, `claudeCodeNeeds`, setup's look and the agent's wall all go by the service's own `CLAUDE_CONFIG_DIR` (`src/service/server.ts:332`, `src/executor/claude-code.ts:94-102`, `:255`, `src/cli/setup.ts:375-381`). Answer: "When it is used" sets `CLAUDE_CONFIG_DIR` to Vigivela's directory for every process of the program the service starts; criterion 2 checks each.
+2. **The override was unchecked and nothing made the directory private.** Answer: an override must be absolute, outside the state and runtime directories, and its enclosing directory must hold only it and its lock. The enclosing directory is created 0700 and kept from every other walled process, including through a wall directory of the machine. This is criterion 3.
+3. **"`~/.claude` is never written" was too wide.** Answer: reworded. With the wall off the agent is unconfined with the login in force, as the owner chose.
+4. **`claude auth status` probably does not notice a refresh token that is no longer accepted** (trial 1: it reads the file without looking at the token). So the `temporary_failure` rule could hide an ended login. Answer: three renewals in a row that fail with 401 or 403 are `login_ended`, whatever the status says. A run that fails as `login` is renewed once more, and that renewal decides the block. Its sentence names `vigivela setup`.
+5. **The Mac closures.** The trials closed `com.apple.authd` both as a global name and as an XPC service name, and also closed `com.apple.securityd.*`. Answer: both forms, and the securityd services added.
+6. **Two hosts against the user's "the renewal host only".** No trial tried `platform.claude.com` alone. With the model's host closed, a renewal could not reach a model at all. Answer: the model's host is opened only if trial 4 shows that renewal needs it (Open item 1).
+
+Also added, from the same report:
+- `billing` widened in the specification, for the case where a renewal reached a model, and a try-out's usage kept in the try-out's record (`usage_records.order_id` is NOT NULL).
+- A migration for the usage phase, since `usage_records.phase` has a CHECK list (`src/store/migrations.ts:554`).
+- `renew` offered wherever `spawn` is, and its process recorded apart from the attempt's.
+- A renewal after a run that fails as `login`, which covers a token that runs out mid-run.
+- `vigivela doctor` names no directory, by its own rule (`src/service/doctor.ts:4`). It points to `vigivela setup` for the sign-in command.
+- The criteria now say what only the live checks prove.
+
+Checked by the main session against the code: the usage table's CHECK list and NOT NULL order, and doctor's rule.
 
 ## Checklist
 
@@ -35,4 +60,8 @@ Its findings on the first draft and how the second draft answers them:
 
 ## Open items
 
-1. **Signing in for Vigivela on a Mac.** On a Mac the login of Vigivela's own must be kept as a file, and the program keeps a login in the keychain unless a write to it is refused. The sign-in of 2026-12-14 did that with the keychain's two services closed, and macOS showed a dialog whose "Reset To Defaults" must not be pressed (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, step 1). The renewal's closures (the authorization service and the security agent closed too) kept every dialog away in trials 2 and 3. Recommended: a trial on the Mac, on the user's word, of `claude auth login` into a new directory behind those closures; if no dialog comes up, `vigivela setup` and `vigivela doctor` show that command on a Mac. The live runs on a Mac (step 5) need it; the build with the stand-in does not.
+1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.
+   - On a Mac, Vigivela's own login must be kept as a file, and the program keeps a login in the keychain unless a write to it is refused. The sign-in of 2026-12-14 did that with the keychain's two services closed, and macOS showed a dialog whose "Reset To Defaults" must not be pressed (`tasks/2026-12-14-default-wall-and-agent-login/todo.md`, step 1). The renewal's closures (the authorization service and the security agent closed too) kept every dialog away in trials 2 and 3. Recommended: run `claude auth login` into a new directory behind those closures. If no dialog comes up, `vigivela setup` shows that command on a Mac.
+   - Run the renewal call with `platform.claude.com` as its only host. If it still renews, the model's host stays closed to the renewal, and a renewal cannot reach a model at all.
+
+   The live runs on a Mac (step 5) need this trial. The build with the stand-in does not.
