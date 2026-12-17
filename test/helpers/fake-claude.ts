@@ -49,7 +49,9 @@
 //                                   with no login file, or an ended one, says it is not logged in. Such a run is noted
 //                                   with "stale": true and n 0, and uses up no step. The stand-in alone may read the
 //                                   file; its marker is in no answer, no standard error and no log line.
-//   "renewal": [step...]            the renewal is the -p call whose model is claude-no-such-model-0. It is played by the
+//   (The renewal, the -p call whose model is vigivela-renewal-not-a-model, is always played, even where the script has neither
+//   "tokens" nor "renewal": then it answers as a current login does. Only a script with "renewal" has its renewals logged.)
+//   "renewal": [step...]            the renewal is the -p call whose model is vigivela-renewal-not-a-model. It is played by the
 //                                   n-th renewal. The count lives in <CLAUDE_CONFIG_DIR>/fake-renewals.jsonl, so it holds
 //                                   behind a wall that lets the renewal write there. After the list the step is {}.
 //     {}                            renew if "freshUntil" is past (with "tokens"); else answer as a current login does
@@ -70,8 +72,8 @@
 //   it goes on. A renewal that does not renew (a current login, "renew": false, "reached", "failure", "end", a login
 //   that is missing or ended) takes no lock.
 //   Each renewal appends one line to fake-renewals.jsonl: n, startedAt, endedAt, argv, the step, what it answered,
-//   whether it renewed, whether it took the lock, the CLAUDE_CONFIG_DIR it saw and the names (not the values) of its
-//   variables. Where the directory cannot be written there is no line.
+//   whether it renewed, whether it took the lock, the CLAUDE_CONFIG_DIR it saw, how much standard input it read, its working
+//   directory and the names (not the values) of its variables. Where the directory cannot be written there is no line.
 //   "renewalProbe": { "write": [path...], "read": [path...], "into": "<file in the login directory>" }
 //                                   only on a renewal that answers the unknown-model error (renewed or current;
 //                                   not "reached", "failure", "end" or a login that is missing or ended, which
@@ -162,7 +164,7 @@ if (!args.includes('-p')) {
 
 const NOT_LOGGED_IN = 'Not logged in · Please run /login';
 const RAN_OUT = 'OAuth token has expired. Please obtain a new token or refresh your existing token.';
-const UNKNOWN_MODEL = "There's an issue with the selected model (claude-no-such-model-0). It may not exist or you may not have access to it.";
+const UNKNOWN_MODEL = "There's an issue with the selected model (vigivela-renewal-not-a-model). It may not exist or you may not have access to it.";
 const NO_USAGE = { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 };
 
 // One result of the program, as it writes it.
@@ -173,8 +175,15 @@ const failedLine = (status: number | null, text: string, usage: Record<string, n
   resultLine({ is_error: true, result: text, api_error_status: status, terminal_reason: 'api_error', total_cost_usd: 0, ...(usage === null ? {} : { usage }) });
 
 // The renewal of the login: a print call that names a model that does not exist. It is told before anything is read.
-if (args.includes('-p') && args[args.indexOf('--model') + 1] === 'claude-no-such-model-0' && (script.tokens !== undefined || script.renewal !== undefined)) {
+if (args.includes('-p') && args[args.indexOf('--model') + 1] === 'vigivela-renewal-not-a-model') {
   const startedAt = Date.now();
+  // The renewal is started with its standard input closed: it reads nothing (-1 where it could not be read at all).
+  let stdinLength = -1;
+  try {
+    stdinLength = readFileSync(0, 'utf8').length;
+  } catch {
+    // No such input.
+  }
   const lines = existsSync(join(configDir, 'fake-renewals.jsonl')) ? readFileSync(join(configDir, 'fake-renewals.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0;
   const n = lines + 1;
   const played = (script.renewal?.[n - 1] ?? {}) as { renew?: unknown; reached?: unknown; failure?: { status?: number; text?: string }; end?: unknown; delayMs?: number };
@@ -269,13 +278,16 @@ if (args.includes('-p') && args[args.indexOf('--model') + 1] === 'claude-no-such
       }
     }
   }
-  try {
-    appendFileSync(
-      join(configDir, 'fake-renewals.jsonl'),
-      `${JSON.stringify({ n, startedAt, endedAt: Date.now(), argv: args, step: played, answered, renewed, lockTaken, configDir, env: Object.keys(process.env).sort() })}\n`,
-    );
-  } catch {
-    // Not writable: no line.
+  // Only a script that plays renewals ("renewal") has them logged, so that a drill that does not look leaves its login directory as it was.
+  if (script.renewal !== undefined) {
+    try {
+      appendFileSync(
+        join(configDir, 'fake-renewals.jsonl'),
+        `${JSON.stringify({ n, startedAt, endedAt: Date.now(), argv: args, step: played, answered, renewed, lockTaken, configDir, stdinLength, cwd: process.cwd(), env: Object.keys(process.env).sort() })}\n`,
+      );
+    } catch {
+      // Not writable: no line.
+    }
   }
   process.stdout.write(stdout);
   process.stderr.write(stderr);

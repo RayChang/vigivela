@@ -6,7 +6,9 @@
 // acts, because LangGraph may run a node again on resume; the graph pauses with
 // interrupt() whenever the order waits for a person or an executor, and a
 // decision recorded by a handler resumes it.
-import { chmodSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
@@ -36,7 +38,7 @@ import type {
   WorkOrder,
   WorkOrderField,
 } from '../core/contracts.ts';
-import { CANARY_VARIANTS, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
+import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
@@ -52,6 +54,9 @@ import {
   type ExecutorRequest,
   type ExecutorResponse,
   type ExecutorTools,
+  type RenewalAnswer,
+  type RenewRequest,
+  type RenewResult,
   type SpawnOptions,
   type UnavailableReason,
   type WorkOrderProposal,
@@ -137,6 +142,9 @@ import {
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
+import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
+import { masked, short } from '../executor/claude-code.ts';
+import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutProcess, tryoutProcessOpen } from '../store/tryouts.ts';
 import { allCaseIds, deleteCase, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
@@ -344,6 +352,9 @@ export interface EngineOptions {
   // Where the files of the canary cases are kept, one directory per case: a
   // directory only the service uses. Left out, it lies beside the work copies.
   canaryBase?: string;
+  // Checks the place of Vigivela's own login of Claude Code again (the service's check at its start): asked before each
+  // renewal. Left out, no renewal is made.
+  claudeLogin?: () => ClaudeLoginCheck;
 }
 
 export class Engine {
@@ -378,8 +389,17 @@ export class Engine {
   // Blocks whose retry could not be armed at the last try, so that each is reported once.
   private readonly unarmable = new Set<string>();
   private stopping = false;
+  private readonly claudeLogin: (() => ClaudeLoginCheck) | undefined;
+  // Renewals of a login wait in a queue per login directory (by its real path): one at a time.
+  private readonly renewalQueues = new Map<string, Promise<void>>();
+  // How many renewals in a row just before failed with an authentication error, per login directory, and the login
+  // file's time and size as the last renewal left it. Kept in this process only.
+  private readonly renewalFailures = new Map<string, { count: number; signature: string | null }>();
+  // The processes of renewals under way: recorded apart from any attempt's, stopped with the call or when the service stops.
+  private readonly renewalProcesses = new Set<ProcessRecord>();
 
   constructor(options: EngineOptions) {
+    this.claudeLogin = options.claudeLogin;
     this.db = options.db;
     this.executors = options.executors;
     this.log = options.log;
@@ -745,7 +765,7 @@ export class Engine {
       },
     );
     try {
-      return await adapter.tryout(limitSeconds, { spawn: spawned.spawn }, controller.signal);
+      return await adapter.tryout(limitSeconds, { spawn: spawned.spawn, renew: spawned.renew }, controller.signal);
     } catch (error) {
       return { kind: 'failed', failure: 'error', detail: (error as Error).message, tokens: null };
     } finally {
@@ -754,6 +774,190 @@ export class Engine {
       this.tryouts.delete(tryoutId);
       finished();
     }
+  }
+
+  // --- The renewal of a login --------------------------------------------------------------
+
+  // A person's retry of a block the hold caused lifts the hold, naming the order, before the adapter is called again.
+  // Only a retry made after the hold in force was set counts, so that one retry lifts one hold. Writes nothing otherwise.
+  private liftIfRetried(orderId: string | null): void {
+    if (orderId === null) return;
+    const hold = activeHold(this.db);
+    if (hold === null) return;
+    const retried = listBlocks(this.db, orderId)
+      .filter((b) => b.kind === 'unavailable' && b.facts.cause === HOLD_CAUSE && b.ending === 'person' && b.command === 'retry' && b.endedAt !== null && b.endedAt > hold.at)
+      .sort((a, b) => (a.endedAt ?? '').localeCompare(b.endedAt ?? ''))
+      .at(-1);
+    if (retried === undefined) return;
+    if (liftHold(this.db, { person: retried.endedBy ?? 'person', orderId, tryoutId: null }, this.now())) this.log(`order ${orderId}: a person's retry lifted the hold on Claude Code's login`);
+  }
+
+  // Whether a renewal of Claude Code's login can be made at all: a wall of the kind that lets the program reach its host,
+  // and a login of Vigivela's own that was checked at the start.
+  renewalApplies(): boolean {
+    return this.claudeLogin !== undefined && this.wall.containment.mode === 'srt' && this.claudeLogin().ok;
+  }
+
+  // The service's `renew`: have the program renew Vigivela's login, one renewal at a time per login directory. Null
+  // where none applies (no sandbox runtime wall in force, or no login of Vigivela's own checked at the start).
+  private renewLogin(who: RenewalWho, signal: () => AbortSignal | undefined, request: RenewRequest): Promise<RenewResult | null> {
+    if (this.claudeLogin === undefined || this.wall.containment.mode !== 'srt') return Promise.resolve(null);
+    const login = this.claudeLogin();
+    if (!login.ok) return Promise.resolve({ outcome: 'failed', usage: [], heldBy: null, reason: login.reason });
+    const dir = realPath(login.dir);
+    const enclosing = realPath(login.enclosing);
+    const queue = this.renewalQueues.get(dir) ?? Promise.resolve();
+    // The turn comes when the renewals before it have ended: the hold is looked at then, not when it joined.
+    const turn = queue.then(() => this.renewTurn(who, signal(), request, dir, enclosing));
+    this.renewalQueues.set(
+      dir,
+      turn.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return turn.catch((error: Error) => ({ outcome: 'failed' as const, usage: [], heldBy: null, reason: `The renewal could not be made: ${error.message}` }));
+  }
+
+  private recordRenewal(who: { orderId: string | null }, outcome: RenewResult['outcome'], request: RenewRequest, loginChanged: boolean, durationMs: number, stderr: string | null): void {
+    if (who.orderId === null) return;
+    const row = getOrderById(this.db, who.orderId);
+    if (!row) return;
+    recordRenewalEvent(
+      this.db,
+      { orderId: row.orderId, revision: row.revision, stateVersion: row.stateVersion, state: row.state },
+      renewalEventPayload({ outcome, programVersion: request.programVersion, loginChanged, durationMs, stderr }),
+      this.now(),
+    );
+  }
+
+  private async renewTurn(
+    who: RenewalWho,
+    signal: AbortSignal | undefined,
+    request: RenewRequest,
+    dir: string,
+    enclosing: string,
+  ): Promise<RenewResult> {
+    const failed = (reason: string): RenewResult => ({ outcome: 'failed', usage: [], heldBy: null, reason });
+    const name = who.tryoutId !== null ? `try-out ${who.tryoutId}` : who.canaryRunId != null ? `canary run ${who.canaryRunId}` : `order ${who.orderId}`;
+    this.liftIfRetried(who.orderId);
+    const hold = activeHold(this.db);
+    if (hold !== null) {
+      this.recordRenewal(who, 'held', request, false, 0, null);
+      return { outcome: 'held', usage: [], heldBy: { orderId: hold.cause.orderId, tryoutId: hold.cause.tryoutId, canaryRunId: hold.cause.canaryRunId ?? null }, reason: null };
+    }
+    if (this.stopping || signal?.aborted) return failed('The call was stopped.');
+    const began = Date.now();
+    const file = join(dir, '.credentials.json');
+    const stamp = (): string => {
+      try {
+        const st = statSync(file);
+        return `${st.mtimeMs}:${st.size}`;
+      } catch {
+        return 'none';
+      }
+    };
+    const state = this.renewalFailures.get(dir) ?? { count: 0, signature: null };
+    this.renewalFailures.set(dir, state);
+    const before = stamp();
+    // The login file changed since the last renewal ended (a new sign-in): the count starts again.
+    if (state.signature !== null && state.signature !== before) state.count = 0;
+    // The view is an empty directory of the renewal's own.
+    const made = workCopyAt(this.workBase, newId('ren'));
+    const finish = (): void => void this.dropWorkCopy(made);
+    let walled;
+    try {
+      mkdirSync(made.tree, { recursive: true, mode: 0o700 });
+      const needs = request.options;
+      walled = await this.wall.wrap(request.argv, this.view(made.tree, made.tree, false), { ...process.env, ...request.env, CLAUDE_CONFIG_DIR: dir }, {
+        hosts: needs.hosts ?? [],
+        ...(needs.read === undefined ? {} : { read: needs.read }),
+        write: [enclosing],
+        ...(needs.inherit === undefined ? {} : { inherit: needs.inherit }),
+        ...(needs.temp === undefined ? {} : { temp: needs.temp }),
+        ...(needs.closeServices === undefined ? {} : { closeServices: needs.closeServices }),
+        ...(needs.refuseKeychainWrites === undefined ? {} : { refuseKeychainWrites: needs.refuseKeychainWrites }),
+      });
+    } catch (error) {
+      finish();
+      const reason = `The wall could not start the renewal: ${(error as Error).message}`;
+      this.recordRenewal(who, 'failed', request, false, Date.now() - began, reason);
+      return failed(reason);
+    }
+    let started: StartedChild;
+    try {
+      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label }, this.now());
+    } catch (error) {
+      walled.release();
+      finish();
+      const reason = `The renewal could not be started: ${(error as Error).message}`;
+      this.recordRenewal(who, 'failed', request, false, Date.now() - began, reason);
+      return failed(reason);
+    }
+    void started.exited.then(walled.release, walled.release);
+    this.renewalProcesses.add(started.record);
+    this.log(`${name}: renewal of Claude Code's login started as process ${started.record.pid}`);
+    let timedOut = false;
+    const stop = (): void => void stopGroup(started.record);
+    signal?.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, request.limitSeconds * 1000);
+    let exit;
+    try {
+      exit = await started.exited;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    }
+    // Nothing the renewal started may keep running.
+    if (await stopGroup(started.record)) this.renewalProcesses.delete(started.record);
+    else this.log(`${name}: a process the renewal left running could not be stopped`);
+    finish();
+    const after = stamp();
+    const answer: RenewalAnswer = {
+      exitCode: exit.code,
+      signal: exit.signal,
+      stdout: exit.stdout,
+      stderr: short(masked(exit.stderr.trim())),
+      timedOut,
+      loginChanged: before !== after,
+      loggedIn: null,
+    };
+    if (!request.expected(answer)) answer.loggedIn = await this.loginStatus(request, dir);
+    const reading = request.read(answer, state.count);
+    state.signature = after;
+    if (reading.outcome === 'renewed' || reading.outcome === 'current') state.count = 0;
+    else if (reading.authFailure) state.count += 1;
+    let result: RenewResult = { outcome: reading.outcome, usage: [], heldBy: null, reason: null };
+    if (reading.outcome === 'reached_model') {
+      // The usage and the hold are written before the next renewal in the queue starts.
+      const cause = { orderId: who.orderId, attemptId: who.attemptId, tryoutId: who.tryoutId, canaryRunId: who.canaryRunId ?? null };
+      setHold(this.db, cause, reading.usage, this.now());
+      result = { outcome: 'reached_model', usage: reading.usage, heldBy: { orderId: who.orderId, tryoutId: who.tryoutId, canaryRunId: who.canaryRunId ?? null }, reason: null };
+      this.log(`${name}: a renewal of Claude Code's login reached a model; the login is held`);
+    }
+    this.recordRenewal(who, reading.outcome, request, answer.loginChanged, Date.now() - began, answer.stderr);
+    return result;
+  }
+
+  // What the program's status says of its login, asked outside the wall as the check before a run asks it.
+  private loginStatus(request: RenewRequest, dir: string): Promise<boolean | null> {
+    const [program, ...args] = request.statusArgv;
+    if (program === undefined) return Promise.resolve(null);
+    const env = { ...this.wall.environment(process.env, { hosts: [], inherit: ['CLAUDE_CONFIG_DIR'] }), CLAUDE_CONFIG_DIR: dir };
+    return new Promise((resolve) => {
+      execFile(program, args, { cwd: tmpdir(), env, timeout: 15_000, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (_error, stdout) => {
+        try {
+          const parsed: unknown = JSON.parse(stdout);
+          const loggedIn = typeof parsed === 'object' && parsed !== null ? (parsed as { loggedIn?: unknown }).loggedIn : undefined;
+          resolve(loggedIn === true ? true : loggedIn === false ? false : null);
+        } catch {
+          resolve(null);
+        }
+      });
+    });
   }
 
   // Stop every try-out in flight: the service is closing, and a request that waits for an answer must not hold it up.
@@ -873,6 +1077,7 @@ export class Engine {
     for (const controller of this.calls.values()) controller.abort();
     for (const run of this.canaryRuns.values()) run.controller.abort();
     this.abortTryouts();
+    await Promise.allSettled([...this.renewalProcesses].map((record) => stopGroup(record)));
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
     await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done), ...[...this.tryouts.values()].map((t) => t.done)]);
@@ -1002,6 +1207,7 @@ export class Engine {
         recordUsage(this.db, row.orderId, attemptId, entry, this.now());
       },
       spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false, this.holdoutAt(row.projectId, [project.root])), argv, options),
+      renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
       read: async (path) => readProjectFile(project.root, path, intakeKept.dirs, intakeKept.holdout),
       list: async (path) => listProjectDir(project.root, path, intakeKept.dirs, intakeKept.holdout),
     };
@@ -1120,7 +1326,7 @@ export class Engine {
           break;
         }
         case 'unavailable':
-          this.waitForExecutor(row, attempt, response.reason, response.detail, 'intake', now);
+          this.waitForExecutor(row, attempt, response.reason, response.detail, 'intake', now, response.hold === true);
           break;
         case 'error':
           this.failedCall(row, attempt, response.message, response.retryable, 'intake', now);
@@ -1400,9 +1606,13 @@ export class Engine {
           this.startGate(row, agreed, this.draftNotes(row), proposer, { agreed: true, round, rounds }, Math.max(rounds, 1), { callId: call.callId, inputDigest: call.inputDigest, evaluator }, now);
           break;
         }
-        case 'unavailable':
-          none(`The evaluator could not be asked (${response.reason}: ${response.detail}).`);
+        case 'unavailable': {
+          // The hold on Vigivela's login: the order waits as intake does, so that a person's retry lifts the hold and the draft is reviewed again.
+          const intake = listAttempts(this.db, row.orderId, row.revision, 'intake').at(-1);
+          if (response.hold === true && intake) this.waitForExecutor(row, intake, response.reason, `The evaluator could not be asked: ${response.detail}`, 'intake', now, true);
+          else none(`The evaluator could not be asked (${response.reason}: ${response.detail}).`);
           break;
+        }
         case 'error':
           none(`The evaluator gave no usable answer (${response.message}).`);
           break;
@@ -1531,6 +1741,7 @@ export class Engine {
         recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
       },
       spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null, this.holdoutAt(row.projectId, [root])), argv, options),
+      renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId: attempt.attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
       read: async (path) => readProjectFile(directory, path, workKept.dirs, workKept.holdout),
       list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
     };
@@ -2089,7 +2300,7 @@ export class Engine {
           break;
         case 'unavailable':
           endActiveClaim(this.db, row.orderId, 'released', now);
-          this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now);
+          this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now, response.hold === true);
           break;
         case 'error':
           endActiveClaim(this.db, row.orderId, 'released', now);
@@ -2783,6 +2994,8 @@ export class Engine {
           },
           now,
         );
+        // The evaluator was stopped by the hold on Vigivela's login: a person's retry lifts it and the review is made again.
+        if (judging) this.holdBlock(current, 'review', attempt.number, judging.call.response, now);
       } else {
         recovered();
         // The report is written by the closure, so a conclusion that needs no
@@ -2975,6 +3188,25 @@ export class Engine {
     });
   }
 
+  // A role call that stopped on the hold on Vigivela's login leaves the order a block marked `billing_hold`, as intake
+  // and work do, so that a person's retry lifts the hold (see liftIfRetried). Any other answer leaves nothing. Call inside transaction().
+  private holdBlock(row: Pick<OrderRow, 'orderId' | 'revision'>, step: 'intake' | 'execute' | 'review', attempt: number | null, response: { kind: string; hold?: true; detail?: string } | null, now: string): void {
+    if (response?.kind !== 'unavailable' || response.hold !== true) return;
+    openBlock(
+      this.db,
+      row,
+      {
+        kind: 'unavailable',
+        attempt,
+        step,
+        facts: facts(response.detail ?? "Claude Code's login is held.", { cause: HOLD_CAUSE }),
+        rung: 4,
+        what: "A person decides: a retry lifts the hold on Claude Code's login, and the call is made again.",
+      },
+      now,
+    );
+  }
+
   // The tools of one judge call at a review: the project to read, and `run`.
   private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean): JudgeTools {
     return this.judgeToolsOn({
@@ -3041,15 +3273,30 @@ export class Engine {
   // The tools are bound to their call (`signal` is its own, not the order's
   // current): once the call has ended, `settle` having run, or has been stopped,
   // `spawn` refuses, and what it would have made (the view) is not made.
-  private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; settle: () => Promise<boolean> } {
+  private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; settle: () => Promise<boolean> } {
     return this.homeSpawn((call) => this.roleHome(orderId, callId, call), signal, view);
   }
 
   // The same where the process is recorded on another home (a canary run's).
-  private homeSpawn(homeOf: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; settle: () => Promise<boolean> } {
+  private homeSpawn(
+    homeOf: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome,
+    signal: AbortSignal,
+    view: () => WallView,
+  ): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; settle: () => Promise<boolean> } {
     let ended = false;
     const home = homeOf({ signal, ended: () => ended });
+    // A canary run's calls belong to no order: like a try-out's, their renewal has no order to write on, and the cause names the run.
+    const who = {
+      orderId: home.what === 'attempt' || home.what === 'role call' ? home.orderId : null,
+      attemptId: home.what === 'attempt' ? home.id : null,
+      tryoutId: home.what === 'try-out' ? home.id : null,
+      canaryRunId: home.what === 'canary run' ? home.id : null,
+    };
     return {
+      renew: async (request) => {
+        if (ended || signal.aborted) return { outcome: 'failed', usage: [], heldBy: null, reason: 'The call has ended.' };
+        return this.renewLogin(who, () => signal, request);
+      },
       spawn: async (argv, options) => {
         if (ended || signal.aborted) throw new Error(CALL_ENDED_START);
         return this.startIn(home, view(), argv, options ?? {});
@@ -3064,11 +3311,12 @@ export class Engine {
   // The tools' `spawn` of a role that reads the project itself (the resolver,
   // the evaluator at negotiation): a read-only view of a copy of the project,
   // made at the first process and removed when the call ends.
-  private projectSpawn(orderId: OrderId, callId: string, signal: AbortSignal, projectId: ProjectId, projectRoot: string): { spawn: RoleTools['spawn']; dispose: () => Promise<void> } {
+  private projectSpawn(orderId: OrderId, callId: string, signal: AbortSignal, projectId: ProjectId, projectRoot: string): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; dispose: () => Promise<void> } {
     const holder = this.copyHolder(projectId, projectRoot, false);
     const roles = this.roleSpawn(orderId, callId, signal, () => this.readOnlyView(projectId, projectRoot, holder.shown()));
     return {
       spawn: roles.spawn,
+      renew: roles.renew,
       dispose: async () => {
         if (await roles.settle()) holder.drop();
       },
@@ -3078,7 +3326,7 @@ export class Engine {
   // The `spawn` of the arbiter: its process starts in an empty directory the
   // service makes at the first process and removes with the call, and it sees
   // nothing of the project (R2: no file content reaches the arbiter).
-  private emptySpawn(orderId: OrderId, callId: string, signal: AbortSignal): { spawn: ArbiterTools['spawn']; dispose: () => Promise<void> } {
+  private emptySpawn(orderId: OrderId, callId: string, signal: AbortSignal): { spawn: ArbiterTools['spawn']; renew: NonNullable<RoleTools['renew']>; dispose: () => Promise<void> } {
     let held: WorkCopy | null = null;
     const roles = this.roleSpawn(orderId, callId, signal, () => {
       if (held === null) {
@@ -3095,6 +3343,7 @@ export class Engine {
     });
     return {
       spawn: roles.spawn,
+      renew: roles.renew,
       dispose: async () => {
         if (!(await roles.settle())) return;
         if (held !== null) this.dropWorkCopy(held);
@@ -3210,6 +3459,7 @@ export class Engine {
       read: async (path) => readProjectFile(tree, path, dirs, holdout),
       list: async (path) => listProjectDir(tree, path, dirs, holdout),
       spawn: (argv, options) => roles.spawn(argv, options),
+      renew: roles.renew,
       run: (argv, options): Promise<RoleRun> => {
         // The tools are the call's: once it has ended or been stopped, nothing runs through them.
         if (over || input.signal.aborted) return Promise.reject(new Error(CALL_ENDED_RUN));
@@ -3503,6 +3753,7 @@ export class Engine {
     try {
       const tools = input.tools(callId, controller.signal);
       held = tools;
+      this.liftIfRetried(row.orderId);
       const raw = await input.invoke(request, tools, controller.signal);
       try {
         response = input.parse(raw);
@@ -3635,6 +3886,7 @@ export class Engine {
         // Beside the person: the order takes the course it takes at `person`,
         // and nothing the resolver said reaches the block, the event or the pending decision.
         const blocked = this.toPerson(row, asked, 'A person decides.', now);
+        this.holdBlock(row, 'execute', asked.attempt, response, now);
         conclude(response.kind === 'approach' ? 'allow' : 'escalate', noWay(), blocked.stateVersion);
         markRoleCallApplied(this.db, call.callId, now);
         return;
@@ -3697,6 +3949,7 @@ export class Engine {
         default: {
           const sentence = noWay();
           const blocked = this.toPerson(row, asked, sentence, now);
+          this.holdBlock(row, 'execute', asked.attempt, response, now);
           conclude('escalate', sentence, blocked.stateVersion);
         }
       }
@@ -4558,6 +4811,8 @@ export class Engine {
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
     try {
+      // A person's retry of a block the hold caused lifts the hold, before the adapter is called again.
+      this.liftIfRetried(orderId);
       response = parseExecutorResponse(await executor.run(request, tools, controller.signal));
     } catch (error) {
       response = {
@@ -4723,7 +4978,8 @@ export class Engine {
     events.forEach((event, i) => {
       if (event.kind !== 'resumed') return;
       count += 1;
-      const before = events[i - 1];
+      // The events of renewals are written during a call: the wait is measured against the event of the state before it.
+      const before = events.slice(0, i).reverse().find((e) => e.kind !== RENEWAL_EVENT_KIND);
       if (before) waitedMs += Math.max(0, Date.parse(event.createdAt) - Date.parse(before.createdAt));
     });
     return { count, waitedMs };
@@ -4737,7 +4993,7 @@ export class Engine {
   private waitOnExecutor(
     row: OrderRow,
     attempt: AttemptRow,
-    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string },
+    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string; hold?: boolean },
     now: string,
   ): void {
     const rules = this.rules(row.projectId);
@@ -4793,7 +5049,7 @@ export class Engine {
         kind: 'unavailable',
         attempt: attempt.number,
         step: wait.step === 'intake' ? 'intake' : 'execute',
-        facts: facts(wait.detail, { cause: wait.cause }),
+        facts: facts(wait.detail, { cause: wait.hold === true ? HOLD_CAUSE : wait.cause }),
         rung: resumeAt === null ? 4 : 1,
         what: resumeAt === null ? `${why} A person decides.` : `The service retries the call by itself at ${resumeAt}.`,
       },
@@ -4932,11 +5188,11 @@ export class Engine {
     }
   }
 
-  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: UnavailableReason, detail: string, step: string, now: string): void {
+  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: UnavailableReason, detail: string, step: string, now: string, hold = false): void {
     this.waitOnExecutor(
       row,
       attempt,
-      { to: 'waiting_for_executor', kind: 'executor_unavailable', cause: reason, waitingCause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).`, step },
+      { to: 'waiting_for_executor', kind: 'executor_unavailable', cause: reason, waitingCause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).`, step, hold },
       now,
     );
   }
@@ -4949,6 +5205,17 @@ export class Engine {
     }
     this.waitOnExecutor(row, attempt, { to: 'waiting_for_retry', kind: 'temporary_failure', cause: 'temporary_failure', waitingCause: 'temporary_failure', detail: reason, step }, now);
   }
+}
+
+// What a block's facts name as its cause where the hold on Vigivela's login of Claude Code caused it (`billing` otherwise).
+export const HOLD_CAUSE = 'billing_hold';
+
+// Whose renewal it is: an attempt's or a role call's (an order), a try-out's, or a canary run's. The last two have no order.
+interface RenewalWho {
+  orderId: string | null;
+  attemptId: string | null;
+  tryoutId: string | null;
+  canaryRunId?: string | null;
 }
 
 // The longest wait a timer takes (setTimeout treats a longer one as none).

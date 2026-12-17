@@ -11,6 +11,7 @@ import {
   type Deliverable,
   type ImpactStudy,
   type NeedsDecisionCategory,
+  type RenewalOutcome,
   type Review,
   type ToolCheck,
   type TryoutFailureKind,
@@ -149,7 +150,9 @@ export type ExecutorResponse =
   | { kind: 'stopConditionMet'; condition: string; evidence: string[]; usage: UsageEntry[] }
   // `billing`: who pays is not who the owner chose the executor with.
   // `confinement`: the wall in force cannot give the executor what it needs.
-  | { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[] }
+  // `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model), which only a
+  // person's retry or a try-out lifts. The engine keeps the mark with the block.
+  | { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true }
   | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
 
 export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
@@ -165,12 +168,71 @@ export interface TryoutTokens {
 
 export type TryoutResponse =
   | { kind: 'answered'; answer: string; tokens: TryoutTokens }
-  | { kind: 'failed'; failure: TryoutFailureKind; detail: string; tokens: TryoutTokens | null };
+  // `usage`: what a renewal of the login that reached a model used, kept in the try-out's record.
+  | { kind: 'failed'; failure: TryoutFailureKind; detail: string; tokens: TryoutTokens | null; usage?: UsageEntry[] };
 
-// The one thing a try-out is given to start a process with: the service's `spawn`, which starts it behind the wall
-// in force, in an empty read-only directory made for the try-out and removed after it.
+// The things a try-out is given: the service's `spawn`, which starts a process behind the wall in force, in an empty
+// read-only directory made for the try-out and removed after it, and `renew` (see ExecutorTools).
 export interface TryoutTools {
   spawn: ExecutorTools['spawn'];
+  renew?: ExecutorTools['renew'];
+}
+
+// --- The renewal of a login ---------------------------------------------------------------
+// Before a run of a program that keeps a login which runs out, the service has the unmodified program renew it,
+// in a wall of its own. The adapter names the command and reads the answer; the service starts the process,
+// queues renewals, keeps the hold and the count of failures, and never opens the login.
+
+// What a renewal came to, as the service saw it: no file of the login was opened.
+export interface RenewalAnswer {
+  exitCode: number | null;
+  signal: string | null;
+  stdout: string;
+  // Masked and cut short.
+  stderr: string;
+  timedOut: boolean;
+  // The login file's modification time or size differ between before and after.
+  loginChanged: boolean;
+  // What the program's status said afterwards, asked only where the answer was not the expected one; null where it
+  // was not asked or gave no answer.
+  loggedIn: boolean | null;
+}
+
+export interface RenewalReading {
+  outcome: Exclude<RenewalOutcome, 'held'>;
+  // The answer was an authentication failure (401, 403, or 400 with `invalid_grant`).
+  authFailure: boolean;
+  // What the renewal used; empty unless it reached a model.
+  usage: UsageEntry[];
+}
+
+export interface RenewRequest {
+  // The program first. It is started behind the wall of the renewal, with no input.
+  argv: readonly string[];
+  limitSeconds: number;
+  // What the wall is told it needs (hosts, the program, the variables and the Mac's closures); the service adds the
+  // writable directory and the login's own directory.
+  options: SpawnOptions;
+  // Variables besides the login directory, which the service names.
+  env: Readonly<Record<string, string>>;
+  // `claude auth status --json`, asked outside the wall as the check before a run asks it.
+  statusArgv: readonly string[];
+  programVersion: string | null;
+  // Whether the answer is the expected one (the unknown-model error, no usage, no cost).
+  expected(answer: RenewalAnswer): boolean;
+  // The outcome, a pure function of the answer and of how many renewals before failed with an authentication error in a row.
+  read(answer: RenewalAnswer, authFailuresInARow: number): RenewalReading;
+}
+
+export interface RenewResult {
+  outcome: RenewalOutcome;
+  // What the renewal used where it reached a model: already recorded by the service (on the order under the phase
+  // `renewal`), returned for a try-out's record.
+  usage: UsageEntry[];
+  // Where the hold in force was set, for the outcomes `reached_model` and `held`.
+  heldBy: { orderId: string | null; tryoutId: string | null; canaryRunId?: string | null } | null;
+  // A reason for an outcome that is not `renewed` or `current`, with no directory in it.
+  reason: string | null;
 }
 
 // What a process an executor starts gets besides its arguments.
@@ -223,6 +285,9 @@ export interface ExecutorTools {
   // ViewRefusal, whose message is meant for the executor, for anything else.
   read(path: string): Promise<string>;
   list(path: string): Promise<ViewListing>;
+  // Have the program renew its login before a run, where a wall of the kind that lets it reach its host is in force.
+  // The service answers with the outcome; null where no renewal applies (no such wall, or no login of Vigivela's own).
+  renew?(request: RenewRequest): Promise<RenewResult | null>;
 }
 
 export interface ExecutorChild {
@@ -445,7 +510,7 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
     case 'unavailable': {
       const reason = str(value.reason, 'reason');
       if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage };
+      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}) };
     }
     case 'error':
       if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');

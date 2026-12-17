@@ -202,6 +202,12 @@ function recommend(block: BlockRow | null, commands: readonly DecisionCommand[])
     case 'unavailable':
       if (block.facts.cause === 'login') return pick('retry', 'After you logged the executor in.');
       if (block.facts.cause === 'not_installed') return pick('retry', 'After you installed the executor.');
+      if (block.facts.cause === 'billing_hold') {
+        return pick(
+          'retry',
+          "A renewal of Claude Code's login reached a model (the order or try-out named in the summary), so the login is held and no renewal is made. A retry allows one more renewal; if that one also reaches a model, the login is held again. This version of Claude Code needs a changed Vigivela.",
+        );
+      }
       if (block.facts.cause === 'billing') return pick('retry', 'After you restored the billing source, or chose the executor again with the new one (vigivela config executor).');
       if (block.facts.cause === 'confinement') return pick('retry', 'After the service runs with a wall the executor can work behind, or with none.');
       return pick('retry', 'Once the executor works again. It grants one further try.');

@@ -11,10 +11,16 @@ import type { WorkOrder } from '../../src/core/contracts.ts';
 import { checkClaudeLogin, claudeLoginDir } from '../../src/executor/claude-login.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { objectionsSection, returnedSection } from '../../src/executor/brief.ts';
-import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type SpawnOptions } from '../../src/executor/adapter.ts';
+import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type RenewalAnswer, type RenewRequest, type RenewResult, type SpawnOptions } from '../../src/executor/adapter.ts';
+import { parseNegotiateResponse } from '../../src/executor/roles.ts';
 import {
   billingSourceOf,
   CLAUDE_CODE_HOSTS,
+  CLAUDE_CODE_RENEWAL_HOSTS,
+  readRenewal,
+  renewalCommand,
+  renewalExpected,
+  RENEWAL_CLOSE_SERVICES,
   claudeCodeNeeds,
   ClaudeCodeExecutor,
   INTAKE_SCHEMA,
@@ -285,8 +291,8 @@ test('a used-up limit and a refused login are the executor being unavailable, wi
   for (const status of [401, 403]) {
     const login = read(result({ is_error: true, api_error_status: status, result: 'invalid token' }));
     assert.deepEqual([login.kind, login.kind === 'unavailable' && login.reason], ['unavailable', 'login']);
-    // The remedy is said: behind a wall the agent cannot renew a login that ran out.
-    assert.equal(login.kind === 'unavailable' ? login.detail : '', `Claude Code's login was refused (${status}): invalid token A login that ran out is renewed by using "claude" once as the user the service runs as; behind a wall the agent cannot renew it.`);
+    // The remedy is said: Vigivela renews the login before each run; one that is still refused has ended.
+    assert.equal(login.kind === 'unavailable' ? login.detail : '', `Claude Code's login was refused (${status}): invalid token Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela setup" to sign in again.`);
   }
 });
 
@@ -619,4 +625,231 @@ test('a login that is a link or a file, not a directory, is refused with a reaso
   if (!result.ok) assert.ok(!result.reason.includes(base));
   await rm(join(enclosing, 'login'));
   assert.equal(check().ok, true, 'a missing login is not refused: setup makes it');
+});
+
+// --- The renewal of the login (login renewal, task 5) ---------------------------------------------------------------
+
+test('the renewal command, its hosts and its limits are the ones the design names', () => {
+  assert.deepEqual(renewalCommand('/opt/agent/claude'), ['/opt/agent/claude', '-p', '--safe-mode', '--strict-mcp-config', '--setting-sources', 'user', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--model', 'vigivela-renewal-not-a-model', 'Reply with OK']);
+  assert.deepEqual(CLAUDE_CODE_RENEWAL_HOSTS, ['platform.claude.com', 'api.anthropic.com']);
+  assert.deepEqual(CLAUDE_CODE_HOSTS, ['api.anthropic.com'], 'the agent\'s own host is unchanged');
+  assert.ok(RENEWAL_CLOSE_SERVICES.includes('com.apple.authd') && RENEWAL_CLOSE_SERVICES.includes('com.apple.securityd.*') && RENEWAL_CLOSE_SERVICES.includes('com.apple.windowserver*'));
+});
+
+const UNKNOWN = { type: 'result', subtype: 'success', is_error: true, result: 'There is an issue with the selected model', api_error_status: 404, total_cost_usd: 0, usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 } };
+const answerOf = (fields: Partial<RenewalAnswer> & { body?: Record<string, unknown> | null }): RenewalAnswer => ({
+  exitCode: 1,
+  signal: null,
+  stdout: fields.body === null ? '' : JSON.stringify(fields.body ?? UNKNOWN),
+  stderr: '',
+  timedOut: false,
+  loginChanged: false,
+  loggedIn: null,
+  ...Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'body')),
+});
+const reading = (a: Partial<RenewalAnswer> & { body?: Record<string, unknown> | null }, before = 0): [string, boolean, number] => {
+  const r = readRenewal(answerOf(a), before, 'claude-code:subscription:max');
+  return [r.outcome, r.authFailure, r.usage.length];
+};
+
+test('the outcome of a renewal: the unknown-model error is renewed or current by the login file, and nothing else is', () => {
+  assert.equal(renewalExpected(answerOf({})), true);
+  assert.deepEqual(reading({ loginChanged: true }), ['renewed', false, 0]);
+  assert.deepEqual(reading({ loginChanged: false }), ['current', false, 0]);
+  // Not the expected answer: another status, usage, a cost, a different exit.
+  assert.equal(renewalExpected(answerOf({ body: { ...UNKNOWN, api_error_status: 500 } })), false);
+  assert.equal(renewalExpected(answerOf({ timedOut: true })), false);
+});
+
+test('any sign of a model reached is reached_model: exit 0, an answer that is not an error, any usage, any cost', () => {
+  assert.deepEqual(reading({ exitCode: 0, body: { type: 'result', subtype: 'success', is_error: false, result: 'OK', usage: { input_tokens: 9, output_tokens: 2 } } }), ['reached_model', false, 1]);
+  assert.equal(reading({ exitCode: 1, body: { ...UNKNOWN, usage: { ...UNKNOWN.usage, output_tokens: 1 } } })[0], 'reached_model', 'usage above zero');
+  assert.equal(reading({ exitCode: 1, body: { ...UNKNOWN, total_cost_usd: 0.002 } })[0], 'reached_model', 'a cost above zero');
+  assert.equal(reading({ exitCode: 1, body: { ...UNKNOWN, is_error: false } })[0], 'reached_model', 'an answer that is not an error');
+  assert.equal(reading({ exitCode: 0, body: null })[0], 'reached_model', 'exit 0 with no readable answer');
+  const entry = readRenewal(answerOf({ exitCode: 0, body: { type: 'result', is_error: false, usage: { input_tokens: 9, cache_read_input_tokens: 1, output_tokens: 2 } } }), 0, 'claude-code:subscription:max').usage[0];
+  assert.deepEqual([entry?.phase, entry?.source, entry?.inputTokens, entry?.outputTokens, entry?.totalTokens], ['renewal', 'claude-code:subscription:max', 10, 2, 12]);
+  // A call that ran out of time gave no answer to read, whatever it had printed.
+  assert.equal(reading({ timedOut: true, exitCode: null, body: { ...UNKNOWN, is_error: false } })[0], 'failed');
+});
+
+test('a 404 that carries only modelUsage still reached a model: any token or cost in modelUsage counts, and is kept as the renewal\'s usage', () => {
+  const only = (modelUsage: Record<string, unknown>): Record<string, unknown> => ({ ...UNKNOWN, modelUsage });
+  assert.deepEqual(reading({ exitCode: 1, body: only({ 'some-model': { inputTokens: 4, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 } }) }), ['reached_model', false, 1], 'tokens');
+  assert.equal(reading({ exitCode: 1, body: only({ 'some-model': { inputTokens: 0, outputTokens: 0, costUSD: 0.0004 } }) })[0], 'reached_model', 'a cost');
+  assert.equal(reading({ exitCode: 1, body: only({ 'a': { inputTokens: 0, outputTokens: 0 }, 'b': { cacheReadInputTokens: 3 } }) })[0], 'reached_model', 'any one of the models');
+  // Nothing in it: the unknown-model error as the program ends the call.
+  assert.deepEqual(reading({ exitCode: 1, body: only({}) }), ['current', false, 0], 'an empty modelUsage');
+  assert.deepEqual(reading({ exitCode: 1, body: only({ 'some-model': { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0 } }) }), ['current', false, 0], 'zeros');
+  assert.equal(renewalExpected(answerOf({ body: only({ m: { outputTokens: 2 } }) })), false);
+  const entry = readRenewal(answerOf({ exitCode: 1, body: only({ m: { inputTokens: 4, cacheReadInputTokens: 6, outputTokens: 1 } }) }), 0, 'claude-code:subscription:max').usage[0];
+  assert.deepEqual([entry?.phase, entry?.inputTokens, entry?.outputTokens, entry?.totalTokens], ['renewal', 10, 1, 11]);
+});
+
+test('a role\'s answer keeps the mark of the hold on an unavailable call, and no other', () => {
+  const asked = { kind: 'unavailable', reason: 'billing', detail: 'held', usage: [], hold: true };
+  assert.deepEqual(parseNegotiateResponse(asked, new Set()), { kind: 'unavailable', reason: 'billing', detail: 'held', usage: [], hold: true });
+  assert.equal('hold' in parseNegotiateResponse({ ...asked, hold: false }, new Set()), false);
+  assert.equal('hold' in parseNegotiateResponse({ kind: 'unavailable', reason: 'billing', detail: 'held', usage: [] }, new Set()), false);
+});
+
+test('a login ended: the status says not logged in, or the third authentication failure in a row, however the status answers', () => {
+  const refused = (status: number, extra: Partial<RenewalAnswer> = {}): Partial<RenewalAnswer> & { body: Record<string, unknown> } => ({ body: { type: 'result', is_error: true, api_error_status: status, result: 'refused', total_cost_usd: 0 }, ...extra });
+  assert.deepEqual(reading(refused(401, { loggedIn: false })), ['login_ended', true, 0]);
+  assert.deepEqual(reading({ body: { type: 'result', is_error: true, api_error_status: null, result: 'Not logged in', total_cost_usd: 0 }, loggedIn: false }), ['login_ended', false, 0]);
+  for (const status of [401, 403]) {
+    assert.deepEqual(reading(refused(status, { loggedIn: true }), 0), ['failed', true, 0], 'the first');
+    assert.deepEqual(reading(refused(status, { loggedIn: true }), 1), ['failed', true, 0], 'the second');
+    assert.deepEqual(reading(refused(status, { loggedIn: true }), 2), ['login_ended', true, 0], 'the third');
+  }
+  const grant = refused(400, { loggedIn: true });
+  grant.body = { ...grant.body, result: 'invalid_grant: the refresh token was used' };
+  assert.deepEqual(reading(grant, 2), ['login_ended', true, 0], '400 with invalid_grant counts');
+  assert.deepEqual(reading(refused(400, { loggedIn: true }), 2), ['failed', false, 0], '400 without invalid_grant does not');
+  assert.deepEqual(reading(refused(429, { loggedIn: true }), 2), ['failed', false, 0], 'a rate limit is not an authentication failure');
+  assert.deepEqual(reading(refused(503, { loggedIn: true }), 2), ['failed', false, 0]);
+  assert.deepEqual(reading({ exitCode: null, body: null, timedOut: true }, 2), ['failed', false, 0], 'a timeout is only a failure');
+  assert.deepEqual(reading({ exitCode: 1, body: null, stderr: 'a changed error text' }, 2), ['failed', false, 0]);
+});
+
+// What the adapter does with a renewal's outcome, through tools that answer as the service would.
+function renewing(outcome: RenewResult['outcome'] | null, extra: Partial<RenewResult> = {}): { tools: ExecutorTools; started: Started[]; renewals: RenewRequest[] } {
+  const base = fakeTools(async () => result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } }));
+  const renewals: RenewRequest[] = [];
+  base.tools.renew = async (r) => {
+    renewals.push(r);
+    return outcome === null ? null : { outcome, usage: [], heldBy: null, reason: null, ...extra };
+  };
+  return { tools: base.tools, started: base.started, renewals };
+}
+
+test('before a run the adapter has the program renew, with the command, the hosts, the variable and the limit, and goes on where the renewal says so', async () => {
+  for (const outcome of ['renewed', 'current', 'failed'] as const) {
+    const { tools, started, renewals } = renewing(outcome);
+    const executor = new ClaudeCodeExecutor(SETTINGS, async () => READY);
+    const response = await executor.run(request(), tools, new AbortController().signal);
+    assert.equal(response.kind, 'result', outcome);
+    assert.equal(renewals.length, 1);
+    assert.equal(started.length, 1);
+    const r = renewals[0];
+    assert.deepEqual(r?.argv, renewalCommand('/opt/agent/claude'));
+    assert.equal(r?.limitSeconds, 60);
+    assert.deepEqual(r?.options.hosts, ['platform.claude.com', 'api.anthropic.com']);
+    assert.deepEqual(r?.env, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' });
+    assert.deepEqual(r?.statusArgv, ['/opt/agent/claude', 'auth', 'status', '--json']);
+    assert.equal(r?.options.refuseKeychainWrites, true);
+    assert.deepEqual(r?.options.closeServices, RENEWAL_CLOSE_SERVICES);
+    assert.equal(r?.options.read?.[0], '/opt/agent/claude');
+  }
+});
+
+test('a login that ended, a renewal that reached a model, and a hold each stop the run with the failure the engine knows', async () => {
+  const run = async (outcome: RenewResult['outcome'], extra: Partial<RenewResult> = {}): Promise<{ response: ExecutorResponse; started: number }> => {
+    const { tools, started } = renewing(outcome, extra);
+    const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), tools, new AbortController().signal);
+    return { response, started: started.length };
+  };
+  const ended = await run('login_ended');
+  assert.equal(ended.started, 0);
+  assert.deepEqual(ended.response.kind === 'unavailable' ? [ended.response.reason, ended.response.detail, ended.response.hold] : null, ['login', 'Vigivela has no login of its own for Claude Code here. Run "vigivela setup" to sign in.', undefined]);
+  const reached = await run('reached_model', { heldBy: { orderId: 'ord_1', tryoutId: null } });
+  assert.equal(reached.started, 0);
+  assert.ok(reached.response.kind === 'unavailable' && reached.response.reason === 'billing' && reached.response.hold === true && reached.response.usage.length === 0);
+  assert.match(reached.response.kind === 'unavailable' ? reached.response.detail : '', /reached a model \(set in order ord_1\)/);
+  const held = await run('held', { heldBy: { orderId: null, tryoutId: 'try_1' } });
+  assert.equal(held.started, 0);
+  assert.ok(held.response.kind === 'unavailable' && held.response.reason === 'billing' && held.response.hold === true);
+  assert.match(held.response.kind === 'unavailable' ? held.response.detail : '', /held \(set in try-out try_1\)/);
+  // The mark survives the service's check of what an executor returns.
+  const parsed = parseExecutorResponse(held.response);
+  assert.ok(parsed.kind === 'unavailable' && parsed.hold === true);
+});
+
+test('a run that fails as login is renewed again: renewed or failed is a retryable error, current stays the login, the others are as before the run', async () => {
+  const refusedRun = async (outcome: RenewResult['outcome']): Promise<ExecutorResponse> => {
+    const base = fakeTools(async () => result({ is_error: true, api_error_status: 401, result: 'token expired' }));
+    let renewals = 0;
+    base.tools.renew = async () => {
+      renewals += 1;
+      // The renewal before the run is current; the one after the failed run says `outcome`.
+      return { outcome: renewals === 1 ? 'current' : outcome, usage: [], heldBy: null, reason: null };
+    };
+    return new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), base.tools, new AbortController().signal);
+  };
+  for (const outcome of ['renewed', 'failed'] as const) {
+    const r = await refusedRun(outcome);
+    assert.ok(r.kind === 'error' && r.retryable === true, outcome);
+    assert.match(r.kind === 'error' ? r.message : '', /may have ended: run "vigivela setup"/);
+  }
+  const current = await refusedRun('current');
+  assert.ok(current.kind === 'unavailable' && current.reason === 'login');
+  assert.match(current.kind === 'unavailable' ? current.detail : '', /still refused has ended: run "vigivela setup"/);
+  const ended = await refusedRun('login_ended');
+  assert.ok(ended.kind === 'unavailable' && ended.reason === 'login' && ended.detail.includes('vigivela setup'));
+  const reached = await refusedRun('reached_model');
+  assert.ok(reached.kind === 'unavailable' && reached.reason === 'billing' && reached.hold === true);
+});
+
+test('no renewal where none is offered, where a key pays, or where the service answers none; every run of a role call, a judgment\'s two included, and the try-out have one', async () => {
+  // Not offered (the wall is off, or no wall of the kind): none.
+  const none = fakeTools(async () => result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } }));
+  assert.equal((await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), none.tools, new AbortController().signal)).kind, 'result');
+  // A key pays: the adapter never asks for a renewal.
+  const keyed = renewing('renewed');
+  const key = new ClaudeCodeExecutor({ ...SETTINGS, billingSource: 'api_key:ANTHROPIC_API_KEY' }, async () => ({ ...READY, billingSource: 'api_key:ANTHROPIC_API_KEY' }));
+  await key.run(request(), keyed.tools, new AbortController().signal);
+  assert.equal(keyed.renewals.length, 0);
+  // The service answers none (null): the run is made.
+  const nothing = renewing(null);
+  await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), nothing.tools, new AbortController().signal);
+  assert.equal(nothing.started.length, 1);
+  // The try-out.
+  const t = renewing('renewed');
+  const tried = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(30, { spawn: t.tools.spawn, renew: t.tools.renew }, new AbortController().signal);
+  assert.equal(t.renewals.length, 1);
+  assert.equal(tried.kind === 'answered' || tried.kind === 'failed', true);
+});
+
+test('in a try-out a renewal that reached a model fails it as billing with the usage, and a held login fails it the same way', async () => {
+  const entry = { callId: 'claude-code:renewal:abc', phase: 'renewal' as const, source: 'claude-code:subscription:max', inputTokens: 10, outputTokens: 2, totalTokens: 12 };
+  const reached = renewing('reached_model', { usage: [entry], heldBy: { orderId: null, tryoutId: 'try_9' } });
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(30, { spawn: reached.tools.spawn, renew: reached.tools.renew }, new AbortController().signal);
+  assert.ok(response.kind === 'failed' && response.failure === 'billing' && response.usage?.[0]?.callId === 'claude-code:renewal:abc');
+  assert.equal(reached.started.length, 0);
+  const ended = renewing('login_ended');
+  const second = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(30, { spawn: ended.tools.spawn, renew: ended.tools.renew }, new AbortController().signal);
+  assert.ok(second.kind === 'failed' && second.failure === 'login' && second.detail.includes('vigivela setup'));
+});
+
+test('each run of a judging role has its own renewal: a judgment that may run commands makes two', async () => {
+  const renewals: RenewRequest[] = [];
+  const judgeAnswers = [result({ structured_output: { kind: 'commands', commands: [] } }), result({ structured_output: { kind: 'verdicts', verdicts: [] } })];
+  let n = 0;
+  const base = fakeTools(async () => judgeAnswers[n++] ?? judgeAnswers[1]!);
+  const tools = {
+    ...base.tools,
+    run: async () => {
+      throw new Error('no commands are named');
+    },
+    renew: async (r: RenewRequest) => {
+      renewals.push(r);
+      return { outcome: 'current' as const, usage: [], heldBy: null, reason: null };
+    },
+  };
+  const executor = new ClaudeCodeExecutor(SETTINGS, async () => READY);
+  const judgeRequest = {
+    purpose: 'judge',
+    roleCallId: 'rcl_1',
+    originalRequest: 'x',
+    workOrder: ORDER,
+    answers: [],
+    criteria: [{ criterionId: 'A', expected: 'x', procedure: 'p' }],
+    artifacts: [],
+    evidence: [],
+    context: [],
+    mayRun: true,
+  } as unknown as Parameters<ClaudeCodeExecutor['judge']>[0];
+  await executor.judge(judgeRequest, tools as unknown as Parameters<ClaudeCodeExecutor['judge']>[1], new AbortController().signal);
+  assert.equal(renewals.length, 2, 'one before each of the two runs');
+  assert.equal(base.started.length, 2);
 });
