@@ -1,6 +1,6 @@
 # Dispatch table: step 5 of the first version, the scripts
 
-Proposed 2026-12-17; waits for the user's approval. The plan is `todo.md` in this folder, section "The scripts".
+Proposed 2026-12-17; approved by the user the same day ("好", after the table was explained in plain words). The plan is `todo.md` in this folder, section "The scripts".
 
 | # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
 |---|---|---|---|---|---|---|---|
