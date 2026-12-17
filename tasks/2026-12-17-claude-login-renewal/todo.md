@@ -171,6 +171,33 @@ Worth considering, also taken:
     - No walled drill reads the value of `CLAUDE_CONFIG_DIR` inside the wall, only that it is present and that the login is found at the named path.
     - The doctor message for a refused place comes in task 6, from `checkClaudeLogin`'s reason. Task 5 calls the check again before each renewal.
 
+- **Task 4, the records (2026-12-17).** An implementer built it red first (`task4/red.txt`: both new test files failing on the missing module).
+  - **What it added.**
+    - Migration 20:
+      - rebuilds `usage_records` so its phase list takes `renewal`, keeping every row with its key (`order_id`, `call_id`) and rowid;
+      - adds `tryouts.usage`;
+      - creates `login_holds`, whose rows are only added and which refuses update and delete.
+    - The public event `login_renewal` (`LoginRenewalEvent`, `RENEWAL_OUTCOMES`), and a `usage` field in the try-out record.
+    - `src/store/login-holds.ts`:
+      - `activeHold`, the newest row by rowid;
+      - `setHold`, the usage and the `set` row in one transaction;
+      - `liftHold`, which writes nothing with no hold standing;
+      - `renewalEventPayload`, which masks and cuts the excerpt;
+      - `recordRenewalEvent`.
+    - A try-out's usage stays in the `set` row's cause and in `tryouts.usage`, because a usage record needs an order. That matches the specification's "counts against no project".
+  - **Three one-line edits outside its list,** approved by the main session: `usage: []` in `src/service/tryout.ts`, and the table and phase lists in two unit tests.
+  - **The verifier: `VERDICT: PASS`.**
+    - build: pass;
+    - typecheck: pass;
+    - unit and contract tests: 443 pass, 5 skip, 0 fail;
+    - three integration files: 49 pass.
+
+    It migrated a version-19 database with every usage column filled, by its own script. Every row was kept with its rowid, and the references were unchanged.
+  - **For task 5:**
+    - `resumesMade` (`src/engine/engine.ts` around 4720) measures a wait against the event just before `resumed`. A `login_renewal` event written there would shorten the wait it reports.
+    - No test yet reads an old try-out row (usage NULL) back as `[]`, or stores a try-out's usage and reads it back.
+    - Tokens of 20 to 31 characters without a known prefix are not masked. The design asks only for long ones.
+
 ## Open items
 
 1. **Trial 4 on the Mac: signing in for Vigivela, and the renewal host alone.** Two questions only the real program answers, both in one trial on the user's word.

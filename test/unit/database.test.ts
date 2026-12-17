@@ -42,6 +42,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'gate_holds',
       'lg_checkpoints',
       'lg_writes',
+      'login_holds',
       'machine_settings',
       'observations',
       'operation_intents',

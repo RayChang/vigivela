@@ -117,5 +117,6 @@ export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunPara
     answer,
     failure,
     savedAsDefault: saved,
+    usage: [],
   };
 }
