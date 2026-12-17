@@ -123,10 +123,25 @@ test('"." in a path list is the whole project; the project\'s .vigivela is told 
 test('the basic policy is a valid policy of this version, read from the text its digest is taken of', () => {
   assert.match(BASIC_POLICY.digest, /^sha256:[0-9a-f]{64}$/);
   assert.deepEqual(parsePolicy(BASIC_POLICY.text), BASIC_POLICY.rules);
-  // It hands over what this version can decide by a rule, and starting an order only in shadow.
-  assert.deepEqual(BASIC_POLICY.rules.gates, { clarify: 'person', start: 'shadow', change: 'auto', accept: 'person', unblock: 'person', resume: 'auto' });
-  assert.ok(BASIC_POLICY.rules.ceilings, 'a gate in auto needs ceilings');
-  assert.deepEqual(BASIC_POLICY.rules.change.widenWithin, [], 'a built-in policy names no folder of a project');
+  const rules = BASIC_POLICY.rules;
+  // Starting an order, and the roles that reach a person's decisions, only in shadow; a change and a retry are the system's.
+  assert.deepEqual(rules.gates, { clarify: 'shadow', start: 'shadow', change: 'auto', accept: 'shadow', unblock: 'shadow', resume: 'auto' });
+  assert.ok(rules.ceilings, 'a gate in auto needs ceilings');
+  assert.deepEqual(rules.change.widenWithin, [], 'a built-in policy names no folder of a project');
+  // The roles it turns on: the arbiter before an autonomous change, the evaluator at judgment (and the commands it runs through the service).
+  assert.deepEqual(rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: true });
+  assert.deepEqual(rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
+  // The limits it sets, and the defaults it leaves out of its text.
+  assert.equal(rules.limits.negotiationRounds, 2);
+  assert.equal(rules.limits.resolutionRuns, 2);
+  assert.deepEqual(rules.limits, { ...DEFAULT_LIMITS, negotiationRounds: 2, resolutionRuns: 2 });
+  assert.equal(rules.limits.resolutionShare, 0.2);
+  assert.equal(rules.limits.budgetExtension, null);
+  assert.equal(rules.acceptance.auditSample, 0);
+  for (const left of ['resolutionShare', 'auditSample', 'budgetExtension']) assert.equal(BASIC_POLICY.text.includes(left), false, `${left} is left at its default and so not written`);
+  // The admission and the ceilings are those of the earlier text.
+  assert.deepEqual(rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 400_000, maxAttempts: 4 }]);
+  assert.deepEqual(rules.ceilings, { orderTokens: 600_000, dailyTokens: 3_000_000, ordersPerDay: 20 });
 });
 
 // --- The start gate ----------------------------------------------------------------
@@ -632,7 +647,7 @@ test('the unblock gate is the system\'s only where the resolver may be asked, an
   assert.throws(() => parsePolicyValue({ schemaVersion: 1, gates: { clarify: 'auto' }, ceilings: CEILINGS }), (error) => error instanceof PolicyFileError && error.message.includes('gates.clarify is "auto", so limits.resolutionRuns must be at least 1'));
 });
 
-test('rules stored by an earlier version are read with the new fields at their defaults, and the basic policy is unchanged', () => {
+test('rules stored by an earlier version are read with the new fields at their defaults, and the basic policy of this version sets only the two limits of its roles', () => {
   const stored = parsePolicyValue({ schemaVersion: 1, limits: { reviewRounds: 5 } });
   // As an earlier version stored them: no resolver, no extension.
   const { negotiationRounds: _rounds, resolutionRuns: _runs, resolutionShare: _share, budgetExtension: _extension, ...earlier } = stored.limits;
@@ -640,7 +655,7 @@ test('rules stored by an earlier version are read with the new fields at their d
   transaction(db, () => insertPolicySet(db, 'set_old', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
   assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
   assert.deepEqual(completeRules(old).limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
-  assert.deepEqual(BASIC_POLICY.rules.limits, DEFAULT_LIMITS);
+  assert.deepEqual(BASIC_POLICY.rules.limits, { ...DEFAULT_LIMITS, negotiationRounds: 2, resolutionRuns: 2 });
 });
 
 // --- The extension of a used-up budget -----------------------------------------------------
@@ -722,7 +737,7 @@ test('limits.negotiationRounds is off by default, accepts a whole number of at l
       JSON.stringify(value),
     );
   }
-  assert.equal(BASIC_POLICY.rules.limits.negotiationRounds, 0);
+  assert.equal(BASIC_POLICY.rules.limits.negotiationRounds, 2);
 });
 
 test('after negotiation an allow stands only with the evaluator\'s agreement; a verdict that is already a person\'s keeps its reason', () => {
@@ -761,7 +776,7 @@ test('acceptance: both flags are off by default, take true or false, accept no o
   ] as const) {
     assert.throws(() => acceptance(value), (error: unknown) => error instanceof PolicyFileError && message.test(error.message), JSON.stringify(value));
   }
-  assert.deepEqual(BASIC_POLICY.rules.acceptance, DEFAULT_ACCEPTANCE);
+  assert.deepEqual(BASIC_POLICY.rules.acceptance, { ...DEFAULT_ACCEPTANCE, evaluatorMayJudge: true, evaluatorMayRun: true });
   for (const sample of [0.00004, 0.33333, 0.12345]) {
     assert.throws(() => acceptance({ auditSample: sample }), (error: unknown) => error instanceof PolicyFileError && /acceptance\.auditSample has at most four decimals/.test(error.message), String(sample));
   }
@@ -854,9 +869,9 @@ test('change.arbiter is a boolean that is off when absent, and a stored rule set
   const { arbiter: _removed, ...older } = stored.change;
   const read = completeRules({ ...stored, change: older as PolicyRules['change'] });
   assert.deepEqual(read.change, { widenWithin: ['docs'], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: false });
-  // The basic policy of Vigivela does not turn it on, and its text, so its digest, is unchanged by the field.
-  assert.equal(BASIC_POLICY.rules.change.arbiter, false);
-  assert.equal(BASIC_POLICY.text.includes('arbiter'), false);
+  // The basic policy of this version turns it on, and says so in its text.
+  assert.equal(BASIC_POLICY.rules.change.arbiter, true);
+  assert.equal(BASIC_POLICY.text.includes('"arbiter": true'), true);
 });
 
 test('at the change gate a person\'s return agrees with the arbiter\'s deny and an approve with its allow', () => {

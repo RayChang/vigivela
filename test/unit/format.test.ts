@@ -65,6 +65,18 @@ test('policy: the roles line, with the roles off and on', () => {
   assert.ok(lines.findIndex((l) => l.startsWith('  roles:')) === lines.findIndex((l) => l.startsWith('  limits:')) + 1, 'right after limits');
 });
 
+test('policy: the lines of the basic policy of this version say what it gives the evaluator and the roles', () => {
+  const lines = policyLinesOf(BASIC_POLICY.rules);
+  assert.ok(lines.includes('  gates:     clarify shadow, start shadow, change auto, accept shadow, unblock shadow, resume auto'), lines.join('\n'));
+  assert.ok(lines.includes('  evaluator: judges the criteria that need a judgment and may run commands on the candidate behind the wall'), lines.join('\n'));
+  assert.ok(lines.includes('  arbiter:   a change the rules allow is put to the arbiter first; it can allow, deny or leave it to a person, and never allows what the rules do not'), lines.join('\n'));
+  assert.ok(
+    lines.includes('  roles:     2 round(s) of negotiation before work; the resolver asked up to 2 time(s) an order, within 0.2 of its tokens; no budget raised by rule'),
+    lines.join('\n'),
+  );
+  assert.ok(lines.includes('  audit:     none (no order is marked for a look afterwards)'), lines.join('\n'));
+});
+
 test('policy: the audit line in both cases', () => {
   const line = (sample: number): string | undefined => policyLinesOf(rulesWith((r) => { r.acceptance.auditSample = sample; })).find((l) => l.startsWith('  audit:'));
   assert.equal(line(0), '  audit:     none (no order is marked for a look afterwards)');
