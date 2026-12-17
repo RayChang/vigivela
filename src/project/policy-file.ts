@@ -321,20 +321,36 @@ export function touchesConfig(path: string): boolean {
 // of its own (decided by the user, U11). It is accepted once by the owner like
 // any policy, by its digest, and never comes into force by itself: a new
 // version of Vigivela with a different basic policy changes nothing for a
-// project until its owner accepts that one too.
+// project until its owner accepts that one too (the service keeps its own copy
+// of each accepted policy, so a project that accepted an earlier text keeps it).
 //
-// It holds what this version can decide. Starting an order is concluded beside
-// the person and only recorded (`shadow`), so the owner can see how often the
-// rule and they agree before handing it over. A widening and a retry are the
-// system's. No folder is named: a built-in policy cannot know a project's
-// folders, so an order may only widen beside what it already delivers.
+// It holds what this version can decide, with the roles in shadow. Starting an
+// order, an answer to a question, a way out of a block and the acceptance of a
+// result are concluded beside the person and only recorded (`shadow`), so the
+// owner can see how often the rule or the role and they agree before handing
+// anything over: the resolver is asked at `unblock` and `clarify` (up to two
+// runs an order) and the evaluator judges at `accept`, running commands only
+// through the service. Two settings are not shadow, and the owner chose both:
+// the evaluator reviews the draft contract before `start`, up to two rounds
+// (its objections make the worker revise the draft, and where negotiation is on
+// the rules' `allow` at `start` stands only with its agreement), and an
+// autonomous change is put to the arbiter first (`change.arbiter`), which can
+// only make it stricter. A widening and a retry are the system's. No folder is
+// named: a built-in policy cannot know a project's folders, so an order may
+// only widen beside what it already delivers. What it leaves at the default is
+// not written: `limits.resolutionShare` (0.2), `acceptance.auditSample` (0, so
+// no order closes without a person while `accept` is in shadow) and
+// `limits.budgetExtension` (none). A role is asked only where it can be: with a
+// wall in force, an executor that plays it and tokens left in the order.
 const BASIC_POLICY_TEXT = `{
   "schemaVersion": 1,
-  "gates": { "start": "shadow", "change": "auto", "resume": "auto" },
+  "gates": { "start": "shadow", "change": "auto", "resume": "auto", "unblock": "shadow", "clarify": "shadow", "accept": "shadow" },
   "admission": [
     { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxTokens": 400000, "maxAttempts": 4 }
   ],
-  "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6 },
+  "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
+  "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
+  "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
   "ceilings": { "orderTokens": 600000, "dailyTokens": 3000000, "ordersPerDay": 20 }
 }
 `;

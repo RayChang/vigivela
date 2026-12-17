@@ -641,15 +641,22 @@ test('without a wall every gate is a person\'s whatever the policy says, and not
 });
 
 test('a project with no policy file accepts the basic policy of Vigivela with one command; its own policy file, once accepted, takes its place', async () => {
-  const d = await setup(script([changing('source file', order(['src/x.txt']), order(['src/x.txt', 'src/y.txt']), files('src/x.txt', 'src/y.txt'), 'A second file belongs beside it.')]));
+  // The basic policy has the evaluator review the draft before the work and puts an autonomous change to the arbiter first:
+  // this executor plays both roles, agreeing and allowing.
+  const agree = { respond: 'agree', procedures: [], needsPerson: [] };
+  const arbiter = { respond: 'decision', verdict: 'allow', rules: ['change.widenBeside'], reason: 'It adds one file beside the first.' };
+  const d = await setup(script([{ ...changing('source file', order(['src/x.txt']), order(['src/x.txt', 'src/y.txt']), files('src/x.txt', 'src/y.txt'), 'A second file belongs beside it.'), negotiate: [agree], arbitrate: [arbiter] }]));
   const shown = await policy(d);
   assert.equal(shown.accepted, null, 'registering a project accepts nothing');
   assert.deepEqual(shown.file, { status: 'missing' });
   assert.equal(shown.basic.path, 'vigivela:basic-policy');
   assert.match(shown.basic.digest, /^sha256:[0-9a-f]{64}$/);
-  assert.deepEqual(shown.basic.rules.gates, { clarify: 'person', start: 'shadow', change: 'auto', accept: 'person', unblock: 'person', resume: 'auto' });
+  assert.deepEqual(shown.basic.rules.gates, { clarify: 'shadow', start: 'shadow', change: 'auto', accept: 'shadow', unblock: 'shadow', resume: 'auto' });
   assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 400_000, maxAttempts: 4 }]);
-  assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: false });
+  assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: true });
+  assert.deepEqual(shown.basic.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
+  assert.equal(shown.basic.rules.limits.negotiationRounds, 2);
+  assert.equal(shown.basic.rules.limits.resolutionRuns, 2);
   assert.deepEqual(shown.basic.rules.ceilings, { orderTokens: 600_000, dailyTokens: 3_000_000, ordersPerDay: 20 });
   const text = (await runCli(d.sb, d.project, ['policy'])).stdout;
   assert.match(text, /No policy is accepted: every gate is a person's\./);
@@ -721,8 +728,10 @@ test('policy prints what the evaluator may do and what the roles are given, for 
   const d = await baseSetup(script([]), { 'result.txt': 'old\n' });
   await runCli(d.sb, d.project, ['policy', 'accept', '--basic', '--digest', (await policy(d)).basic.digest]);
   const basic = (await runCli(d.sb, d.project, ['policy'])).stdout.split('\n');
-  assert.ok(basic.includes('  evaluator: does not judge: a person judges every criterion that needs a judgment'), basic.join('\n'));
-  assert.ok(basic.includes('  roles:     no negotiation before work; the resolver is never asked; no budget raised by rule'), basic.join('\n'));
+  assert.ok(basic.includes('  evaluator: judges the criteria that need a judgment and may run commands on the candidate behind the wall'), basic.join('\n'));
+  assert.ok(basic.includes('  roles:     2 round(s) of negotiation before work; the resolver asked up to 2 time(s) an order, within 0.2 of its tokens; no budget raised by rule'), basic.join('\n'));
+  assert.ok(basic.includes('  arbiter:   a change the rules allow is put to the arbiter first; it can allow, deny or leave it to a person, and never allows what the rules do not'), basic.join('\n'));
+  assert.ok(basic.includes('  gates:     clarify shadow, start shadow, change auto, accept shadow, unblock shadow, resume auto'), basic.join('\n'));
 
   await acceptPolicy(d, {
     acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false },
