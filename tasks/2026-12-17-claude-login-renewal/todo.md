@@ -13,7 +13,7 @@ Step 1 of the first version (`docs/vigivela-implementation-plan.md`, "The first 
 - **D12: trial 4 on the Mac (the user, 2026-12-17).** Agreed: signing in for Vigivela behind the closures, and the renewal with the renewal host alone (Open item 1).
 - **D13: the dispatch table (the user, 2026-12-17).** Agreed: `dispatch.md`, six implementer tasks in order, each checked by a verifier, then the main session.
 - **D14: the renewal reaches both hosts, and names a model of no provider (the user, 2026-12-17).** Trial 4 showed that with the renewal host alone the program renews and then never ends by itself, so the service would have to stop it on every renewal, perhaps while it writes its own files. The user agreed to open `api.anthropic.com` as well: the call ends by itself with "no such model", in about 1.5 s and at no cost (trial 4, B2 control). Two follow-ups:
-  - The model's name becomes `vigivela-renewal-not-a-model`. The user's idea was a name no Claude model can ever have; the main session chose one that holds the project's name, so that no provider (Anthropic, OpenAI, Google) will ever ship it and the same name serves any later agent. Trial 4, B3 checks that the program still renews and still sends the call with it.
+  - The model's name becomes `vigivela-renewal-not-a-model`. The user's idea was a name no Claude model can ever have; the main session chose one that holds the project's name, so that no provider (Anthropic, OpenAI, Google) will ever ship it and the same name serves any later agent. Trial 4, B3 confirmed that the program still renews and still sends the call with it.
   - A renewal that reached a model (`reached_model`) pauses every Claude Code order on this login, not only its own, so the spending can happen once. `doctor` shows it until the owner decides. The design and its criteria are to be rewritten for this before task 5.
 
 ## Design checks (2026-12-17)
@@ -156,4 +156,17 @@ Checked by the main session: the two test files are missing; the `login` and `te
      - or after a short limit when no lock appeared.
 
      Stopping it every time risks catching it mid-write of its own files. Put to the user on 2026-12-17: open both hosts (about 1.5 s, a clear answer, the program ends by itself), or keep one host and stop it each time.
+   - **B3, a model name of no provider (2026-12-17, Claude Code 2.1.350).** The user agreed in the Mac's pane, as a test, to the same change of `expiresAt` as in B2, and asked that the version be recorded. Section 6 of the report, sha256 `e6f4c8a0…`.
+     - **B3a, stale:**
+       - `platform.claude.com` at +0.25 s; the lock taken and dropped; the file rewritten at +0.75 s;
+       - `api.anthropic.com` at +0.78 s;
+       - exit 1 after 1.24 s: `api_error_status` 404, `terminal_reason` `api_error`, cost 0, all usage 0.
+     - **B3b, fresh:** only `api.anthropic.com`, at +0.16 s; no lock; the file unchanged; exit 1 after 0.85 s with the same answer and no usage.
+     - **Standard error** in both held only `[claude-code:unrecognized_model] {"model":"vigivela-renewal-not-a-model",…}`. That is a local notice, not a refusal.
+     - **Refused:**
+       - B3a: keychain lookups (SecurityServer 18, authd 1);
+       - B3b: one keychain lookup, one write under `~/.local/state/claude/locks/`, and one run of a set-user-ID program, besides SecurityServer 4.
+
+       The Mac's Claude also corrected B1: it had one refused set-user-ID run, missed at first.
+   - **What this settles:** D14 holds, and the design's fifth draft takes it in, with the hold and the sign-in on a Mac.
    - **The natural B2** (the token running out by itself) stays scheduled for 2026-12-18 09:07. A reminder in this session messages the Mac's pane.
