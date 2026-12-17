@@ -13,7 +13,7 @@ afterEach(cleanup);
 
 const keys = (value: object): string[] => Object.keys(value).sort();
 
-const RECORD = ['answer', 'billingSource', 'durationMs', 'endedAt', 'executor', 'failure', 'limitSeconds', 'outcome', 'savedAsDefault', 'schemaVersion', 'startedAt', 'tokens', 'tryoutId'];
+const RECORD = ['answer', 'billingSource', 'durationMs', 'endedAt', 'executor', 'failure', 'limitSeconds', 'outcome', 'savedAsDefault', 'schemaVersion', 'startedAt', 'tokens', 'tryoutId', 'usage'];
 
 test('tryout.run answers a record of this shape, for an answer and for a failure, and the default it saved says it was tried', async () => {
   const sb = await makeSandbox();
@@ -33,6 +33,7 @@ test('tryout.run answers a record of this shape, for an answer and for a failure
   assert.match(r.endedAt, /^\d{4}-\d\d-\d\dT/);
   assert.equal(Number.isInteger(r.durationMs), true);
   assert.deepEqual(keys(r.tokens ?? {}), ['inputTokens', 'outputTokens', 'totalTokens']);
+  assert.deepEqual(r.usage, []);
 
   const shown = (await serviceRpc<MachineSettingsView>(sb, 'machine.show', {})).body;
   assert.deepEqual(keys(shown.defaultExecutor?.tried ?? {}), ['at', 'durationMs', 'outcome', 'totalTokens', 'tryoutId']);

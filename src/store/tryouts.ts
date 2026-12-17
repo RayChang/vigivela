@@ -2,7 +2,7 @@
 // starts and ended when it is over. Its process is recorded on it as an attempt's, a role call's and a canary
 // run's are (the process group and the start time the kernel gave it, as JSON, and when it was seen to end),
 // so that the next start of the service stops one a crash left running.
-import type { TryoutFailureKind } from '../core/contracts.ts';
+import type { TryoutFailureKind, UsageEntry } from '../core/contracts.ts';
 import type { ProcessRecord } from '../executor/process.ts';
 import type { Database } from './database.ts';
 
@@ -24,6 +24,8 @@ export interface TryoutEnd {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+  // What a renewal of the login that reached a model used; empty or absent where there was none.
+  usage?: UsageEntry[];
 }
 
 export interface TryoutRow extends TryoutOpen {
@@ -32,6 +34,7 @@ export interface TryoutRow extends TryoutOpen {
   failureKind: TryoutFailureKind | null;
   durationMs: number | null;
   totalTokens: number | null;
+  usage: UsageEntry[];
 }
 
 interface Raw {
@@ -45,6 +48,7 @@ interface Raw {
   failure_kind: TryoutFailureKind | null;
   duration_ms: number | null;
   total_tokens: number | null;
+  usage: string | null;
 }
 
 export function insertTryout(db: Database, row: TryoutOpen): void {
@@ -55,15 +59,15 @@ export function insertTryout(db: Database, row: TryoutOpen): void {
 export function endTryout(db: Database, tryoutId: string, end: TryoutEnd, now: string): boolean {
   const done = db
     .query(
-      `UPDATE tryouts SET ended_at = ?, outcome = ?, failure_kind = ?, detail = ?, answer = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?
+      `UPDATE tryouts SET ended_at = ?, outcome = ?, failure_kind = ?, detail = ?, answer = ?, duration_ms = ?, input_tokens = ?, output_tokens = ?, total_tokens = ?, usage = ?
        WHERE tryout_id = ? AND ended_at IS NULL`,
     )
-    .run(now, end.outcome, end.failureKind, end.detail, end.answer, end.durationMs, end.inputTokens, end.outputTokens, end.totalTokens, tryoutId);
+    .run(now, end.outcome, end.failureKind, end.detail, end.answer, end.durationMs, end.inputTokens, end.outputTokens, end.totalTokens, end.usage && end.usage.length > 0 ? JSON.stringify(end.usage) : null, tryoutId);
   return done.changes > 0;
 }
 
 export function getTryout(db: Database, tryoutId: string): TryoutRow | undefined {
-  const raw = db.query<Raw, [string]>('SELECT tryout_id, candidate, requested_by, save_as_default, started_at, ended_at, outcome, failure_kind, duration_ms, total_tokens FROM tryouts WHERE tryout_id = ?').get(tryoutId);
+  const raw = db.query<Raw, [string]>('SELECT tryout_id, candidate, requested_by, save_as_default, started_at, ended_at, outcome, failure_kind, duration_ms, total_tokens, usage FROM tryouts WHERE tryout_id = ?').get(tryoutId);
   return raw
     ? {
         tryoutId: raw.tryout_id,
@@ -76,6 +80,7 @@ export function getTryout(db: Database, tryoutId: string): TryoutRow | undefined
         failureKind: raw.failure_kind,
         durationMs: raw.duration_ms,
         totalTokens: raw.total_tokens,
+        usage: raw.usage === null ? [] : (JSON.parse(raw.usage) as UsageEntry[]),
       }
     : undefined;
 }

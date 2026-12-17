@@ -796,6 +796,8 @@ export interface TryoutResult {
   failure: { kind: TryoutFailureKind; reason: string } | null;
   // Whether the choice was saved as the machine's default (only an answered try-out asked to save does).
   savedAsDefault: boolean;
+  // Usage entries as an order's, of a renewal of the login that reached a model; empty where there were none.
+  usage: UsageEntry[];
 }
 
 // The directories the wall shows besides the system's, as the machine's settings list them.
@@ -1169,7 +1171,8 @@ export interface Review {
 // calls of the judging roles: the evaluator at negotiation and at acceptance,
 // the arbiter and the resolver. The service names the phase of a role's call
 // from its purpose; a report stored before the roles existed lacks the four.
-export const USAGE_PHASES = ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution'] as const;
+// The ninth, renewal, is the spending of a renewal of Claude Code's login that reached a model.
+export const USAGE_PHASES = ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution', 'renewal'] as const;
 export type UsagePhase = (typeof USAGE_PHASES)[number];
 
 // One model call. callId makes a repeated callback for the same call a no-op.
@@ -1181,6 +1184,24 @@ export interface UsageEntry {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+}
+
+// The renewal of Claude Code's login, before a run behind a wall: how it ended, as the event of an attempt tells it.
+export const RENEWAL_OUTCOMES = ['renewed', 'current', 'login_ended', 'reached_model', 'failed', 'held'] as const;
+export type RenewalOutcome = (typeof RENEWAL_OUTCOMES)[number];
+
+// The kind of the order event that records a renewal (its payload is a LoginRenewalEvent).
+export const RENEWAL_EVENT_KIND = 'login_renewal';
+
+export interface LoginRenewalEvent {
+  outcome: RenewalOutcome;
+  // The program's version, or null where it was not read.
+  programVersion: string | null;
+  // Whether the login file's time or size changed.
+  loginChanged: boolean;
+  durationMs: number;
+  // A short excerpt of standard error with no key in it; null where the outcome is renewed or current, or there was none.
+  stderrExcerpt: string | null;
 }
 
 export interface UsageBreakdown {

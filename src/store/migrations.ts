@@ -809,6 +809,60 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE machine_settings ADD COLUMN tryout_id TEXT REFERENCES tryouts(tryout_id);
     `,
   },
+  {
+    // The renewal of Claude Code's login, the records. The usage phase "renewal" (what a renewal that reached a
+    // model used) needs usage_records rebuilt, because SQLite cannot widen a CHECK: every row is copied with its
+    // values, in its order, and nothing refers to the table. A try-out's record gains its usage (JSON, NULL for
+    // every earlier try-out). login_holds holds the hold on Vigivela's login by rows that are only added: a "set"
+    // row, then a "lift" row; the hold stands while the newest row is a "set". The cause is JSON: for a set, the
+    // order and attempt or the try-out, and its usage; for a lift, the person's action and the order or try-out.
+    version: 20,
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+
+      CREATE TABLE usage_records_before_20 AS SELECT * FROM usage_records ORDER BY rowid;
+      DROP TABLE usage_records;
+
+      CREATE TABLE usage_records (
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        call_id TEXT NOT NULL,
+        attempt_id TEXT REFERENCES attempts(attempt_id),
+        phase TEXT NOT NULL CHECK (phase IN ('intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution', 'renewal')),
+        source TEXT NOT NULL,
+        input_tokens INTEGER CHECK (input_tokens >= 0),
+        output_tokens INTEGER CHECK (output_tokens >= 0),
+        total_tokens INTEGER CHECK (total_tokens >= 0),
+        recorded_at TEXT NOT NULL,
+        role_call_id TEXT REFERENCES role_calls(call_id),
+        PRIMARY KEY (order_id, call_id)
+      );
+
+      INSERT INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at, role_call_id)
+        SELECT order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at, role_call_id FROM usage_records_before_20 ORDER BY rowid;
+      DROP TABLE usage_records_before_20;
+
+      ALTER TABLE tryouts ADD COLUMN usage TEXT;
+
+      CREATE TABLE login_holds (
+        hold_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('set', 'lift')),
+        at TEXT NOT NULL,
+        cause TEXT NOT NULL CHECK (json_valid(cause))
+      );
+
+      CREATE TRIGGER login_holds_are_not_updated
+      BEFORE UPDATE ON login_holds
+      BEGIN
+        SELECT RAISE(ABORT, 'holds are kept as they were: a change is a new row');
+      END;
+
+      CREATE TRIGGER login_holds_are_not_deleted
+      BEFORE DELETE ON login_holds
+      BEGIN
+        SELECT RAISE(ABORT, 'holds are kept as they were: a change is a new row');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

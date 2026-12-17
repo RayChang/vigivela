@@ -62,7 +62,7 @@ test('a report stored before the judging roles existed reads with their phases e
   };
   db.query("INSERT INTO reports VALUES ('ord_1', 1, 'succeeded', ?, 't')").run(JSON.stringify(stored));
   const usage = getReport(db, 'ord_1')?.usage;
-  assert.deepEqual(usage, { ...stored.usage, byPhase: { intake, execution: empty, review: empty, retry: empty, negotiation: empty, evaluation: empty, arbitration: empty, resolution: empty } });
+  assert.deepEqual(usage, { ...stored.usage, byPhase: { intake, execution: empty, review: empty, retry: empty, negotiation: empty, evaluation: empty, arbitration: empty, resolution: empty, renewal: empty } });
   db.close();
 });
 

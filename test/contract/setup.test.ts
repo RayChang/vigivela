@@ -34,7 +34,7 @@ test('the outcome of setup is a record of this shape: not ready with nothing set
   const tried = (await runCli(sb, sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--try', '--json'])).json<SetupOutcome>();
   assert.deepEqual(keys(tried), shape);
   assert.equal(tried.result, 'ready');
-  assert.deepEqual(keys(tried.tryout ?? {}), ['answer', 'billingSource', 'durationMs', 'endedAt', 'executor', 'failure', 'limitSeconds', 'outcome', 'savedAsDefault', 'schemaVersion', 'startedAt', 'tokens', 'tryoutId']);
+  assert.deepEqual(keys(tried.tryout ?? {}), ['answer', 'billingSource', 'durationMs', 'endedAt', 'executor', 'failure', 'limitSeconds', 'outcome', 'savedAsDefault', 'schemaVersion', 'startedAt', 'tokens', 'tryoutId', 'usage']);
   assert.equal(tried.tryout?.savedAsDefault, true);
   assert.equal(tried.defaultExecutor?.tried?.tryoutId, tried.tryout?.tryoutId);
 });
