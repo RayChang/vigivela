@@ -4,9 +4,9 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md]
 created: 2026-12-13
-updated: 2026-12-15
+updated: 2026-12-17
 ---
 
 # Claude Code as a project's executor
@@ -31,15 +31,30 @@ Why no command tool: with the wall off a command would run as the user with ever
 
 `billing` and `confinement` join `login`, `quota`, `not_installed` and `other`. Neither is retried by the service whatever the policy says: who pays and how the service confines are the owner's. A wall that cannot give a process the hosts it names does not start it, and no wall is weakened to fit a process.
 
+## A login of Vigivela's own, renewed before each walled run (2026-12-17)
+
+Behind the wall the agent cannot reach the host where its login is renewed, so a subscription's token ran out within a day (seen on a Mac on 2026-12-15). The user chose to have the unmodified program renew its own login in a narrow wall of its own (`tasks/2026-12-17-claude-login-renewal/`).
+
+- **A separate login (D11).** Claude Code works for Vigivela on a sign-in of its own, in `vigivela-claude/login` beside the state directory, with the wall on or off. The owner's login is never used. Why: the program coordinates renewal by a lock beside its directory, and on Linux the wall cannot let a process create the lock in the owner's home without showing it the home; two refreshes of one single-use refresh token would end the owner's login.
+- **The renewal.** Before each walled run on a subscription, the service runs the program with a model name no provider ships (`vigivela-renewal-not-a-model`, D14). The program renews a stale token, then fails with "no such model" and spends nothing. Both hosts are open: with only the renewal host open the program renewed and then never ended (trial 4 on a Mac). The service reads the answer, the login file's time and size, and the program's status. It never opens the file.
+- **The hold.** If a renewal ever reaches a model, the program has changed how it treats an unknown name, and every renewal would spend. The service then holds the login until a person retries a held order or runs the try-out, so spending happens once.
+- **The sign-in (D15).** Setup starts the provider's own sign-in in the owner's terminal into Vigivela's directory; on a Mac under a `sandbox-exec` profile that closes the keychain, so that the login is kept as a file.
+
+Rejected:
+- giving the agent the renewal host, since that host serves every account;
+- the owner renewing by hand outside the wall;
+- Vigivela storing and refreshing tokens itself, which the provider's terms forbid ("developers may not collect, store, or intermediate Claude.ai credentials or session tokens");
+- a vendor's real model name for the call, which a provider might one day answer.
+
 ## What stays open
 
 - A used-up quota is mapped from the program's error status and was never observed live.
-- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent finds its login read-only and cannot renew it, and it runs no commands. Both are open items for the user. The first was seen on a Mac on 2026-12-15: a login that worked behind the wall was dead the next day ([[lessons/mac-wall]]).
+- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands. Its login read-only was solved by the renewal above; whether the real program renews behind Vigivela's wall day after day is a live check of step 5 of the first version ([[lessons/claude-login-renewal]]).
 - The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
 
 ## Open Questions
 
-- **Open** (2026-12-15) How a subscription's login stays alive for the agent behind the wall; the login itself also ends about four weeks after a sign-in — needs: the user's choice among the four ways in open item 2 of `tasks/2026-12-14-default-wall-and-agent-login/todo.md` (recommended: the unmodified Claude Code renews it before each order in a narrow wall of its own).
+- **Answered** (2026-12-17) How a subscription's login stays alive for the agent behind the wall: the unmodified program renews it before each walled run, in a narrow wall of its own, on a login of Vigivela's own (above).
 
 ## See also
 
@@ -48,3 +63,4 @@ Why no command tool: with the wall off a command would run as the user with ever
 - [[decisions/model-api-executor]]
 - [[integrations/execution-routes]]
 - [[lessons/real-executors]]
+- [[lessons/claude-login-renewal]]

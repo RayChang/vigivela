@@ -9,6 +9,12 @@
 - Pages scanned: 40
 - Issues found: 0
 
+## [2026-12-17] capture | Claude Code's own login and its renewal
+- Source: tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-claude-login-renewal/design.md
+- Updated: [[decisions/claude-code-executor]]: new section on a login of Vigivela's own renewed before each walled run, the hold and setup's sign-in; the open question of 2026-12-15 answered
+- New page: [[lessons/claude-login-renewal]]
+- Index: the page added under lessons
+
 ## [2026-12-17] capture | The roles in the basic policy
 - Updated: [[decisions/judging-roles]]: new section on the roles in the basic policy (the user's decision of 2026-12-17, step 4 of the first version); the difference from the design updated
 
