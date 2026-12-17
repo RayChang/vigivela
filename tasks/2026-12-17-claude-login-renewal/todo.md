@@ -119,4 +119,19 @@ Checked by the main session: the two test files are missing; the `login` and `te
      - open the model's host as well, as in trial 3. The answer then comes in about a second, with the outcomes of § 3, and with the small risk of reaching a model that § 3 already stops;
      - keep the renewal host alone, and give the call a short limit. A file that changed is `renewed`, and the call is stopped at once. A call that runs out the limit with the file unchanged is `current`. A refresh that failed then shows only in the run that follows.
    - **Outside the trial.** Before it, the user ran `claude auth login` by hand without `CLAUDE_CONFIG_DIR`, which signed in the Mac's own Claude Code; the trial directory stayed empty. The first scripted attempt failed in the script (Bun cannot use kqueue on `/dev/tty`) and contacted no host.
-   - **B2** is the same call once the token has gone stale. It is scheduled for 2026-12-18 09:07, by a reminder in this session that messages the Mac's pane.
+   - **B2, with a token made stale by hand (2026-12-17).** The user asked for it, so as not to wait for the token to run out. It was for the test only and changed no rule. Section 5 of the same report, sha256 `71129b21…`.
+     - **The change.** The Mac's Claude set the login file's one `expiresAt` (`claudeAiOauth.expiresAt`, in milliseconds) to a minute ago, with `jq` into a temporary file and `mv`. No value was printed. The other fields, the key paths, the size and the mode were checked equal, as true or false only.
+     - **With `platform.claude.com` alone:**
+       - `platform.claude.com` was allowed at +0.27 s, and `login.lock` appeared as a directory and went away.
+       - The login file was replaced by rename at +0.72 s, with `expiresAt` in the future.
+       - Then `api.anthropic.com` was refused 7 times with back-off, until the 60 s limit stopped the call (exit 143, no answer). Standard error held only the unrecognized-model line.
+     - **With both hosts, the control:**
+       - The file was renewed at +0.80 s, and `api.anthropic.com` was reached once at +0.86 s.
+       - The call ended in 1.4 s: exit 1, `api_error_status` 404, `total_cost_usd` 0, all usage 0.
+     - **In both runs**, only keychain lookups were refused. `loginExpiresAt` was unchanged, 2027-01-15.
+   - **What this settles.** The program renews when its token is stale, with the renewal host alone too; afterwards it never ends by itself unless the model's host answers. With one host the service would have to stop the program on every renewal:
+     - at once once the file changed and the lock is gone;
+     - or after a short limit when no lock appeared.
+
+     Stopping it every time risks catching it mid-write of its own files. Put to the user on 2026-12-17: open both hosts (about 1.5 s, a clear answer, the program ends by itself), or keep one host and stop it each time.
+   - **The natural B2** (the token running out by itself) stays scheduled for 2026-12-18 09:07. A reminder in this session messages the Mac's pane.
