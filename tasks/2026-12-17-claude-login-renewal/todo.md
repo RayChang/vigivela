@@ -99,3 +99,24 @@ Checked by the main session: the two test files are missing; the `login` and `te
 
    A consequence to settle after the trial. With the model's host closed, the renewal call can no longer end in the unknown-model error, which is the answer that tells `renewed` and `current` apart from `failed` in § 3 of `design.md`. A fresh token makes no renewal, and the call then fails on the refused model host. A stale one is renewed, and the call then fails the same way. So with one host, the outcome would rest on the login file's change and on the program's text for a refused host. Trial 4 records that text (B1, fresh; B2, stale). § 3 is rewritten from it before task 5 is built.
    Sent to the Mac's Claude on 2026-12-17 as `~/vigivela-transfer/trial-4.md` (sha256 `1913bd9c…6f0`). Part A and B1 run now with the user at the Mac. B2 runs once the token has gone stale, about 12 hours later.
+
+   **What parts A and B1 showed (2026-12-17).** Run by the Mac's Claude with the user signing in from a remote computer. The report is `~/vigivela-transfer/trial-4-report.md` on the Mac, sha256 `e2a57ad3…`. Claude Code 2.1.350.
+   - **A, the sign-in, succeeded.** The run was `claude auth login` with `CLAUDE_CONFIG_DIR=~/.local/state/vigivela-claude/login`, behind the trial's closures: every keychain and authorization service was closed as a global name and as an XPC service name, and writes under `~/Library/Keychains` were refused. The proxy allowed every host and logged them.
+     - It exited 0. It printed a `https://claude.ai/oauth/authorize?...` URL and asked for a code. The user opened the URL elsewhere and pasted the code, and no local callback was needed.
+     - `login/.credentials.json` is a regular file, mode 0600, made by the program. The program made `login/` with mode 755.
+     - No dialog process appeared (the processes were polled every 0.2 s). The user could not see the screen, so their own answer is not evidence.
+     - Hosts: `platform.claude.com` once, then `api.anthropic.com` twice.
+     - Refused: keychain lookups only, by `security` and by the program. No file was refused.
+     - Nothing appeared beside `login`. The status says logged in, `max`, with the login ending 2027-01-15.
+     - LaunchServices was not closed, and the program ran `open`, so a browser tab probably opened on the Mac unseen.
+   - **B1, the renewal call with a fresh token and `platform.claude.com` alone.** The program never tried `platform.claude.com`. It went straight to `api.anthropic.com` and kept retrying it with back-off: 9 tries in 111 s.
+     - It gave no answer and was stopped at the limit after 124 s (the trial's limit was miscounted).
+     - Standard error held only `[claude-code:unrecognized_model] {"model":"claude-no-such-model-0","query_source":"sdk"}`, which is written before any connection.
+     - The login file was unchanged and no lock appeared.
+     - Other entries changed in `login/`: `.claude.json` was rewritten, with a backup, and `.last-cleanup`, a `plugins/store` file and an empty `sessions/` appeared.
+     - Refused: 71 removals under `~/Library/Caches/claude-cli-nodejs/`.
+   - **What B1 means for the design.** With the renewal host alone, a renewal with a fresh token never ends by itself: it runs to the time limit. Before every run it would cost the whole limit, and it would end as a timeout. Two ways, to be put to the user once B2 shows what a stale token does:
+     - open the model's host as well, as in trial 3. The answer then comes in about a second, with the outcomes of § 3, and with the small risk of reaching a model that § 3 already stops;
+     - keep the renewal host alone, and give the call a short limit. A file that changed is `renewed`, and the call is stopped at once. A call that runs out the limit with the file unchanged is `current`. A refresh that failed then shows only in the run that follows.
+   - **Outside the trial.** Before it, the user ran `claude auth login` by hand without `CLAUDE_CONFIG_DIR`, which signed in the Mac's own Claude Code; the trial directory stayed empty. The first scripted attempt failed in the script (Bun cannot use kqueue on `/dev/tty`) and contacted no host.
+   - **B2** is the same call once the token has gone stale. It is scheduled for 2026-12-18 09:07, by a reminder in this session that messages the Mac's pane.
