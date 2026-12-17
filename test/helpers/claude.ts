@@ -63,10 +63,13 @@ export interface FakeScript {
   renewalLockHoldMs?: number;
   // What a renewal tries and records while it holds the lock.
   renewalProbe?: RenewalProbe;
+  // The program's own sign-in (`auth login`): `fail` ends it with an error; `tryKeychain` has it try a write under the
+  // home's Library/Keychains and note what it was told (a Mac drill).
+  authLogin?: { fail?: boolean; tryKeychain?: boolean };
 }
 
 export interface FakeCall {
-  kind: 'auth' | 'print';
+  kind: 'auth' | 'print' | 'login';
   purpose?: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge' | 'tryout';
   n?: number;
   argv?: string[];
@@ -76,6 +79,9 @@ export interface FakeCall {
   hasApiKey?: boolean;
   // A run that was refused because its login ran out (`tokens`): it is noted with n 0 and does not use up a step.
   stale?: boolean;
+  // A sign-in (`login`): the CLAUDE_CONFIG_DIR it saw, and what its try at the keychain's folder was told.
+  configDir?: string;
+  keychain?: string;
 }
 
 export interface FakeClaude {
@@ -90,6 +96,8 @@ export interface FakeClaude {
   configDirs(): string[];
   // On a Mac: what lies in the process's home under Library besides Caches/bun (Bun's own transpiler cache), one path per line, over every call.
   prints(): FakeCall[];
+  // The sign-ins (`auth login`) that were started, with the directory each saw.
+  logins(): FakeCall[];
   // Take the program away, and put it back.
   remove(): Promise<void>;
   install(): Promise<void>;
@@ -116,6 +124,7 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
         : [],
     configDirs: () => (existsSync(join(dir, 'config-dirs.log')) ? readFileSync(join(dir, 'config-dirs.log'), 'utf8').split('\n').filter(Boolean) : []),
     prints: () => fake.calls().filter((c) => c.kind === 'print'),
+    logins: () => fake.calls().filter((c) => c.kind === 'login'),
     remove: async () => {
       await writeFile(program, '');
       await chmod(program, 0o644);

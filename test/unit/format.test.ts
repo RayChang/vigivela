@@ -186,3 +186,27 @@ test('audits: a marked order is listed with how it was accepted and the command 
   };
   assert.equal(auditsView(view).split('\n')[1], `Order ${ORDER}: closed c, accepted with no criterion a person or the evaluator judges; marked at m (count 2). When you have looked: vigivela audits done ${ORDER}`);
 });
+
+// --- Signing in for Vigivela (login renewal, task 6) ---
+
+import { keychainClosedProfile, signInCommand } from '../../src/cli/format.ts';
+import { RENEWAL_CLOSE_SERVICES } from '../../src/executor/claude-code.ts';
+
+test('the Mac sign-in profile allows everything else, closes each service as a global name and an XPC service name, and ends with the refusal of keychain writes', () => {
+  const profile = keychainClosedProfile(['/Users/me', '/private/Users/me'], RENEWAL_CLOSE_SERVICES);
+  const lines = profile.trimEnd().split('\n');
+  assert.equal(lines[0], '(version 1)');
+  assert.equal(lines[1], '(allow default)');
+  assert.match(profile, /\(global-name-prefix "com\.apple\.securityd\."\) \(xpc-service-name-prefix "com\.apple\.securityd\."\)/);
+  assert.match(profile, /\(global-name "com\.apple\.authd"\) \(xpc-service-name "com\.apple\.authd"\)/);
+  assert.match(profile, /\(global-name-prefix "com\.apple\.windowserver"\) \(xpc-service-name-prefix "com\.apple\.windowserver"\)/);
+  for (const name of RENEWAL_CLOSE_SERVICES) assert.ok(profile.includes(`"${name.replace(/\*$/, '')}"`), name);
+  assert.equal(lines.filter((l) => l.startsWith('(deny mach-lookup')).length, 1);
+  // The last rule: writes under Library/Keychains of the real home, named and resolved.
+  assert.equal(lines.at(-1), '(deny file-write* file-write-create file-write-unlink file-write-data (subpath "/Users/me/Library/Keychains") (subpath "/private/Users/me/Library/Keychains"))');
+  assert.equal(profile.includes('network'), false, 'no limit on the network');
+});
+
+test('the sign-in command a script is told names the directory and the program', () => {
+  assert.equal(signInCommand('/x/login', '/bin/claude'), 'CLAUDE_CONFIG_DIR=/x/login /bin/claude auth login');
+});

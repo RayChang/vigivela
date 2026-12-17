@@ -77,7 +77,7 @@ import {
   type WallInputs,
   type WallKeeper,
 } from './handlers.ts';
-import { handleDoctorShow } from './doctor.ts';
+import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { acquireServiceLock } from './lock.ts';
@@ -144,6 +144,9 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'wall.look':
       parseMachineShowParams(body);
       return handleWallLook(ctx);
+    case 'login.show':
+      parseMachineShowParams(body);
+      return handleLoginShow(ctx);
     case 'tryout.run':
       return handleTryoutRun(ctx, parseTryoutRunParams(body));
     case 'order.submit':

@@ -104,6 +104,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   renewal?: Record<string, unknown>[];
   renewalLockHoldMs?: number;
   renewalProbe?: { write?: string[]; read?: string[]; into: string };
+  authLogin?: { fail?: boolean; tryKeychain?: boolean };
 };
 
 function note(record: Record<string, unknown>): void {
@@ -157,8 +158,38 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(auth.loggedIn === true ? 0 : 1);
 }
 
+// The program's own sign-in, as setup starts it in the owner's terminal: it shows an address, writes its made-up login
+// as the file `<CLAUDE_CONFIG_DIR>/.credentials.json`, and ends. It reads nothing from standard input. It notes that it
+// ran and which directory it saw; with `authLogin.fail` it ends with an error and writes nothing; with
+// `authLogin.tryKeychain` it also tries to write under `Library/Keychains` of its home and notes what it was told.
+if (args[0] === 'auth' && args[1] === 'login') {
+  const options = script.authLogin ?? {};
+  let keychain: string | undefined;
+  if (options.tryKeychain === true) {
+    const target = join(homedir(), 'Library', 'Keychains', `vigivela-fake-${process.pid}`);
+    try {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, 'x');
+      rmSync(target, { force: true });
+      keychain = 'ok';
+    } catch (error) {
+      keychain = errorCode(error);
+    }
+  }
+  note({ kind: 'login', configDir: process.env.CLAUDE_CONFIG_DIR ?? '(unset)', ...(keychain === undefined ? {} : { keychain }) });
+  process.stdout.write('fake claude: open https://example.invalid/oauth/authorize to sign in\n');
+  if (options.fail === true) {
+    process.stderr.write('fake claude: the sign-in failed\n');
+    process.exit(1);
+  }
+  mkdirSync(configDir, { recursive: true });
+  writeLogin({ fake: true, marker: 'made-up-login-marker', freshUntil: script.tokens === undefined ? null : Date.now() + script.tokens.lifetimeMs, ended: false });
+  process.stdout.write('fake claude: signed in\n');
+  process.exit(0);
+}
+
 if (!args.includes('-p')) {
-  process.stderr.write('fake claude: only --version, auth status and -p are played\n');
+  process.stderr.write('fake claude: only --version, auth status, auth login and -p are played\n');
   process.exit(2);
 }
 

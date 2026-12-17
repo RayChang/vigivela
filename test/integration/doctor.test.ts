@@ -4,16 +4,17 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { SCHEMA_VERSION, type DoctorView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { resolvePaths } from '../../src/core/paths.ts';
-import { PROTOCOL_VERSION } from '../../src/core/protocol.ts';
+import { PROTOCOL_VERSION, type LoginShowResult } from '../../src/core/protocol.ts';
 import { BILLING, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
 import { addCleanup, cleanup, makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from '../helpers/harness.ts';
 import { CREDENTIAL, scripted, setupModel, STORED_KEY } from '../helpers/model.ts';
+import { serviceRpc } from '../helpers/orders.ts';
 import { acceptChecks, acceptPolicy, checksFile, script, setup, writeFiles } from '../helpers/orders.ts';
 import { MAC } from '../helpers/wall.ts';
 
@@ -320,4 +321,133 @@ test('with no service and autostart off, doctor exits 5', async () => {
   assert.equal(result.code, EXIT.serviceUnavailable);
   const json = await doctor(sb, sb.base, ['--json']);
   assert.equal(json.code, EXIT.serviceUnavailable);
+});
+
+// --- Claude Code on a subscription: the credits note, Vigivela's own login, the hold, and the `ant` sign-in ---
+
+const ownLogin = (sb: Sandbox): string => join(sb.base, 'vigivela-claude', 'login');
+
+// The made-up login of the stand-in, where Vigivela keeps its own.
+function putLogin(sb: Sandbox): void {
+  const dir = ownLogin(sb);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, '.credentials.json'), '{"fake":true,"marker":"made-up","freshUntil":null,"ended":false}\n');
+}
+
+const names = (text: string, sb: Sandbox): boolean => text.includes(sb.base) || text.includes(sb.stateDir);
+
+test('(13) Claude Code on a subscription: doctor adds the note about usage credits, in a project and outside one, and none where a key pays', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
+  for (const cwd of [d.sb.base, d.project]) {
+    const { view: v } = await view(d.sb, cwd);
+    const note = find(v, 'executor', 'claude-code-credits');
+    assert.equal(note?.level, 'attention', cwd);
+    assert.match(note?.summary ?? '', /paid for by a subscription\. If the account has usage credits turned on, work past the plan's limits is paid for, and Vigivela cannot tell when\./);
+    assert.match(note?.remedy ?? '', /Turn the credits off, or give them a monthly limit, at claude\.ai\./);
+  }
+  const text = await doctor(d.sb, d.project);
+  assert.match(text.stdout, /usage credits turned on/);
+  // Paid for by a key: no such note.
+  await d.fake.set({ auth: { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' }, scenarios: [GREETING] });
+  const keyed = await view(d.sb, d.sb.base);
+  assert.equal(find(keyed.view, 'executor', 'claude-code-credits'), undefined);
+});
+
+const TOKENS = { lifetimeMs: 3_600_000 };
+
+test.each([['srt' as const], ['off' as const]])('(13) with the wall %s and no login of Vigivela\'s own, doctor says so and points to setup, naming no directory; with the login it says nothing', async (wall) => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: [GREETING] }, {}, { wall, choose: false });
+  const missing = await doctor(d.sb, d.sb.base, ['--json']);
+  const v = missing.json<DoctorView>();
+  const f = find(v, 'executor', 'claude-code-login');
+  assert.equal(f?.level, 'problem');
+  assert.match(f?.summary ?? '', /Vigivela has no login of its own for Claude Code yet\./);
+  assert.match(f?.remedy ?? '', /vigivela setup/);
+  assert.equal(v.ready, false);
+  assert.equal(names(missing.stdout, d.sb), false, 'no directory of the machine is named');
+  assert.equal(names((await doctor(d.sb, d.sb.base)).stdout, d.sb), false);
+
+  putLogin(d.sb);
+  const there = (await view(d.sb, d.sb.base)).view;
+  assert.equal(find(there, 'executor', 'claude-code-login'), undefined);
+  assert.equal(there.ready, true);
+});
+
+test('(13) a place for the login that fails its check: doctor gives the check\'s reason and points to setup, naming no directory', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'srt', choose: false, env: { VIGIVELA_CLAUDE_LOGIN_DIR: 'relative/login' } });
+  const result = await doctor(d.sb, d.sb.base, ['--json']);
+  const f = find(result.json<DoctorView>(), 'executor', 'claude-code-login');
+  assert.equal(f?.level, 'problem');
+  assert.match(f?.summary ?? '', /The directory for the login is not an absolute path\./);
+  assert.match(f?.remedy ?? '', /vigivela setup/);
+  assert.equal(names(result.stdout, d.sb), false);
+  assert.equal(result.stdout.includes('relative/login'), false, 'the variable\'s value is not repeated');
+});
+
+test('(13) with the wall off and an entry in the `ant` sign-in\'s directory, doctor names it for attention, in a project and outside one; with the wall on, or the directory empty or missing, it says nothing', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
+  const credentials = join(d.sb.env.HOME ?? '', '.config', 'anthropic', 'credentials');
+  const ant = (v: DoctorView) => find(v, 'wall', 'ant-sign-in');
+  // Missing, then empty: nothing.
+  assert.equal(ant((await view(d.sb, d.sb.base)).view), undefined);
+  mkdirSync(credentials, { recursive: true });
+  assert.equal(ant((await view(d.sb, d.sb.base)).view), undefined);
+  // An entry, which nothing may open.
+  writeFileSync(join(credentials, 'default.json'), '{"made-up":"not a sign-in"}\n', { mode: 0o000 });
+  for (const cwd of [d.sb.base, d.project]) {
+    const f = ant((await view(d.sb, cwd)).view);
+    assert.equal(f?.level, 'attention', cwd);
+    assert.match(f?.summary ?? '', /The wall is off and the "ant" command line holds a sign-in/);
+    assert.match(f?.remedy ?? '', /ant auth logout.*keep the wall on/);
+    assert.equal(names(JSON.stringify(f), d.sb), false);
+  }
+  // With the wall on: nothing.
+  const on = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'srt', choose: false });
+  const onCredentials = join(on.sb.env.HOME ?? '', '.config', 'anthropic', 'credentials');
+  mkdirSync(onCredentials, { recursive: true });
+  writeFileSync(join(onCredentials, 'default.json'), '{}\n');
+  assert.equal(ant((await view(on.sb, on.sb.base)).view), undefined);
+});
+
+test('(9, 13) while a hold stands, doctor names the order, says a renewal reached a model, names both ways to lift it and no directory', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] }, {}, { wall: 'srt', choose: false });
+  putLogin(d.sb);
+  assert.equal(find((await view(d.sb, d.sb.base)).view, 'executor', 'claude-code-login-hold'), undefined);
+  const db = new Database(d.sb.dbPath);
+  try {
+    db.run("INSERT INTO login_holds (hold_id, kind, at, cause) VALUES ('hld_made_up_1', 'set', '2026-12-17T10:00:00.000Z', ?)", [JSON.stringify({ orderId: 'ord_made_up_order', attemptId: null, tryoutId: null, usage: [] })]);
+  } finally {
+    db.close();
+  }
+  const held = await doctor(d.sb, d.sb.base, ['--json']);
+  const f = find(held.json<DoctorView>(), 'executor', 'claude-code-login-hold');
+  assert.equal(f?.level, 'problem');
+  assert.match(f?.summary ?? '', /A renewal of Claude Code's login reached a model \(set in order ord_made_up_order\)/);
+  assert.match(f?.remedy ?? '', /vigivela retry/);
+  assert.match(f?.remedy ?? '', /try-out in "vigivela setup"/);
+  assert.equal(held.json<DoctorView>().ready, false);
+  assert.equal(names(held.stdout, d.sb), false);
+  // A try-out names itself instead.
+  const again = new Database(d.sb.dbPath);
+  try {
+    again.run("INSERT INTO login_holds (hold_id, kind, at, cause) VALUES ('hld_made_up_2', 'lift', '2026-12-17T10:01:00.000Z', ?)", [JSON.stringify({ person: 'p', orderId: null, tryoutId: null })]);
+    assert.equal(find((await view(d.sb, d.sb.base)).view, 'executor', 'claude-code-login-hold'), undefined, 'a lifted hold shows no more');
+    again.run("INSERT INTO login_holds (hold_id, kind, at, cause) VALUES ('hld_made_up_3', 'set', '2026-12-17T10:02:00.000Z', ?)", [JSON.stringify({ orderId: null, attemptId: null, tryoutId: 'try_made_up', usage: [] })]);
+  } finally {
+    again.close();
+  }
+  assert.match(find((await view(d.sb, d.sb.base)).view, 'executor', 'claude-code-login-hold')?.summary ?? '', /set in try-out try_made_up/);
+});
+
+test('(13) doctor changes nothing: with the enclosing directory missing it reads "no login yet" and leaves it missing', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: [GREETING] }, {}, { wall: 'srt', choose: false });
+  const enclosing = join(d.sb.base, 'vigivela-claude');
+  rmSync(enclosing, { recursive: true, force: true });
+  const result = await doctor(d.sb, d.sb.base, ['--json']);
+  const f = find(result.json<DoctorView>(), 'executor', 'claude-code-login');
+  assert.match(f?.summary ?? '', /Vigivela has no login of its own for Claude Code yet\./);
+  assert.equal(existsSync(enclosing), false, 'doctor made nothing');
+  const looked = await serviceRpc<LoginShowResult>(d.sb, 'login.show', {}, { token: null });
+  assert.deepEqual([looked.body.ok, looked.body.present], [true, false]);
+  assert.equal(existsSync(enclosing), false, 'login.show made nothing');
 });

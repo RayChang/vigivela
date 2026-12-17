@@ -1,10 +1,11 @@
 // `vigivela setup`: set up the machine once (the sandbox, which AI works new projects and who pays, a try-out) and
-// change it later. Everything is a request to the service; the one thing done here is writing a key the owner types
-// into the machine's key file, because a key goes through no socket. Setup runs no program of its own: it shows what
-// to do and looks again. Each confirmed step is saved by itself, so a setup that was broken off goes on.
-import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
+// change it later. Everything is a request to the service; two things are done here: writing a key the owner types
+// into the machine's key file, because a key goes through no socket, and starting Claude Code's own sign-in in the
+// owner's terminal. Setup reads nothing of that sign-in: it looks again through the service. Each confirmed step is saved by itself, so a setup that was broken off goes on.
+import { spawn } from 'node:child_process';
+import { accessSync, chmodSync, constants, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import { userInfo } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { parseArgs } from 'node:util';
 import { connect, readControlToken, rpc } from '../client/client.ts';
 import {
@@ -25,11 +26,13 @@ import {
 } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
-import type { RpcMethod } from '../core/protocol.ts';
+import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type LoginShowResult, type RpcMethod } from '../core/protocol.ts';
+import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { ask, yesNo } from './interactive.ts';
+import { keychainClosedProfile, signInCommand } from './format.ts';
 import { promptSecret } from './secret-prompt.ts';
 
 const CLAUDE_CODE = 'claude-code';
@@ -157,12 +160,25 @@ function wholeNumber(value: string | undefined, flag: string): number | null {
   return Number(value);
 }
 
+const SIGN_IN_PROFILE_WORDS = 'On a Mac it runs under a profile that closes the keychain, so that the login is kept as a file.';
+
+// Outside a terminal setup starts no sign-in. Where Vigivela's login is missing it names the one it would start.
+async function signInHint(): Promise<string> {
+  try {
+    const login = await call<LoginShowResult>('login.show', {});
+    if (!login.ok || login.present || login.program === null || login.dir === null) return '';
+    return `It starts no sign-in without a terminal. Vigivela has no login of its own for Claude Code yet; "vigivela setup" in a terminal would start: ${signInCommand(login.dir, login.program)}. ${SIGN_IN_PROFILE_WORDS} `;
+  } catch {
+    return '';
+  }
+}
+
 async function scripted(values: ReturnType<typeof setupValues>['values']): Promise<number> {
   const json = values.json ?? false;
   const dirs = values['wall-dir'] ?? [];
   const executor = values.executor;
   if (executor === undefined && dirs.length === 0) {
-    throw new VigivelaError('usage', `Outside a terminal, vigivela setup needs flags, and without them it changes nothing. ${FLAGS}`);
+    throw new VigivelaError('usage', `Outside a terminal, vigivela setup needs flags, and without them it changes nothing. ${await signInHint()}${FLAGS}`);
   }
   if (values.try && values['no-try']) throw new VigivelaError('usage', 'Use either --try or --no-try, not both.');
   const settings = [values.billing, values.model, values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
@@ -344,6 +360,56 @@ const findingOf = (doctor: DoctorView, executor: string): DoctorFinding | undefi
 
 const blank = (executor: string): Candidate => ({ executor, billing: null, model: null, credential: null, maxTokens: null, maxAttempts: null, callTimeoutSeconds: null });
 
+// Claude Code's own sign-in, started in the owner's terminal for Vigivela's login directory. Setup reads nothing of it.
+// On a Mac it runs under a profile that closes the keychain, so that the login is kept as a file.
+async function runSignIn(program: string, dir: string): Promise<boolean> {
+  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(dir), 0o700);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+  let argv = [program, 'auth', 'login'];
+  if (process.platform === 'darwin') {
+    const real = (path: string): string => {
+      try {
+        return realpathSync(path);
+      } catch {
+        return path;
+      }
+    };
+    argv = ['/usr/bin/sandbox-exec', '-p', keychainClosedProfile([homedir(), real(homedir())], RENEWAL_CLOSE_SERVICES), ...argv];
+  }
+  const ignore = (): void => {};
+  process.on('SIGINT', ignore);
+  try {
+    return await new Promise<boolean>((done) => {
+      const child = spawn(argv[0] ?? program, argv.slice(1), { env, stdio: 'inherit' });
+      child.once('error', () => done(false));
+      child.once('close', (code) => done(code === 0));
+    });
+  } finally {
+    process.off('SIGINT', ignore);
+  }
+}
+
+// Starts Claude Code's sign-in for Vigivela's own login (used with the wall on or off). True when it ended well and the
+// login is there; false when it failed or was broken off, and nothing was changed. `login`: the place, already checked.
+async function signInForVigivela(login: LoginShowResult): Promise<boolean> {
+  if (login.dir === null) return false;
+  if (login.program === null) {
+    out('  Claude Code is not installed for the service, so it cannot be signed in.');
+    return false;
+  }
+  out(`  Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${login.dir}`);
+  if (process.platform === 'darwin') out(`  ${SIGN_IN_PROFILE_WORDS}`);
+  const ended = await runSignIn(login.program, login.dir);
+  const again = await call<LoginShowResult>('login.show', {});
+  if (!ended || !again.ok || !again.present) {
+    out('  problem  The sign-in did not finish, so nothing was changed.');
+    return false;
+  }
+  out(`  ok    signed in for Vigivela; the login is kept at ${again.dir ?? login.dir}`);
+  return true;
+}
+
 // Which AI works new projects. Nothing is chosen until the owner answers, also when one is found.
 async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { keep: boolean }> {
   out();
@@ -354,10 +420,10 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     if (await agree('  Keep it? [Y/n] ', true)) return { ...candidateOf(kept), keep: true };
   }
   for (;;) {
-    const doctor = await call<DoctorView>('doctor.show', { cwd: '/' });
+    let doctor = await call<DoctorView>('doctor.show', { cwd: '/' });
     const claude = await probe(blank(CLAUDE_CODE));
-    const finding = findingOf(doctor, CLAUDE_CODE);
-    const behind = finding?.level === 'ok';
+    let finding = findingOf(doctor, CLAUDE_CODE);
+    let behind = finding?.level === 'ok';
     if (claude.ok) {
       out(`  1  Claude Code   signed in, paid for by ${payer(claude.payer)}; ${behind ? 'works behind the wall here' : 'cannot work behind the wall here'}`);
       if (!behind && finding?.remedy) out(`                   ${finding.remedy}`);
@@ -372,27 +438,55 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     let pick = await answer('  Choose (no default): ');
     while (pick !== '1' && pick !== '2') pick = await answer('  Type 1 or 2: ');
     if (pick === '1') {
-      let state = claude;
-      while (!state.ok && state.status === 'login_required' && !/keychain/i.test(state.message)) {
-        // Vigivela never signs in: it shows what the program says and looks again.
-        out(`  ${finding?.remedy ?? state.message}`);
-        const reply = await answer('  Sign in as it says, then press Enter to look again (b: go back): ');
-        if (reply.toLowerCase() === 'b') break;
-        state = await probe(blank(CLAUDE_CODE));
-        if (state.ok) out('  ok    signed in');
-      }
-      if (!state.ok) {
-        out(`  ${state.message}`);
+      // The second choice: who pays, a subscription's sign-in or a key.
+      out('  Who pays for Claude Code?');
+      out(`  1  A subscription   ${claude.ok && claude.payer.startsWith('subscription:') ? `${payer(claude.payer)} pays` : 'your plan pays'}; Vigivela signs Claude Code in for itself`);
+      out('  2  A key            use of a key pays. With a key Vigivela calls the model itself (the model API); Claude Code is not used');
+      let how = await answer('  Choose (b: go back): ');
+      while (how !== '1' && how !== '2' && how.toLowerCase() !== 'b') how = await answer('  Type 1, 2 or b: ');
+      if (how.toLowerCase() === 'b') {
         out();
         continue;
       }
-      if (!behind && wallUp(view.wall)) {
-        out('  Claude Code cannot work behind the wall here, so it is not offered.');
-        out();
-        continue;
+      if (how === '1') {
+        // Vigivela's own login is the one Claude Code uses, with the wall on or off. Sign in where it is missing, or
+        // where the program says it is not logged in (an ended login): the service's look is the measure.
+        const login = await call<LoginShowResult>('login.show', {});
+        if (!login.ok) {
+          out(`  ${login.reason ?? "Vigivela's login for Claude Code cannot be kept here."}`);
+          out();
+          continue;
+        }
+        let state = await probe(blank(CLAUDE_CODE));
+        let needs = !login.present || (!state.ok && state.status === 'login_required');
+        while (needs) {
+          if (!(await signInForVigivela(login))) break;
+          state = await probe(blank(CLAUDE_CODE));
+          if (state.ok || state.status !== 'login_required' || /keychain/i.test(state.message)) break;
+          out('  The program still says it is not logged in.');
+          needs = await agree('  Start the sign-in again? [Y/n] ', true);
+        }
+        doctor = await call<DoctorView>('doctor.show', { cwd: '/' });
+        finding = findingOf(doctor, CLAUDE_CODE);
+        behind = finding?.level === 'ok';
+        if (!state.ok) {
+          out(`  ${state.message}`);
+          out();
+          continue;
+        }
+        if (!behind && wallUp(view.wall)) {
+          out('  Claude Code cannot work behind the wall here, so it is not offered.');
+          out();
+          continue;
+        }
+        if (state.payer.startsWith('subscription:')) {
+          out(`  ${USAGE_CREDITS_NOTE}`);
+          out(`  ${USAGE_CREDITS_REMEDY}`);
+        }
+        return { ...blank(CLAUDE_CODE), billing: state.payer, keep: false };
       }
-      return { ...blank(CLAUDE_CODE), billing: state.payer, keep: false };
     }
+    if (pick === '1') out('  With a key Vigivela calls the model itself: the machine\'s default will be the model API, not Claude Code.');
     const chosen = await chooseKey();
     if (chosen === null) {
       out();
@@ -437,7 +531,7 @@ async function chooseKey(): Promise<string | null> {
   }
   try {
     const done = await writeMachineKey(resolvePaths().stateDir, name, typed);
-    out(`  saved   the key is in this machine's key file as ${name} (${done}); the service keeps only the reference machine:${name}`);
+    out(`  saved   the key is in this machine's key file (${machineKeyFileOf(resolvePaths().stateDir)}) as ${name} (${done}); the service keeps only the reference machine:${name}`);
   } catch (error) {
     if (error instanceof KeyFileProblem) {
       out(`  The key was not saved: ${error.message}.`);
