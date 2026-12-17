@@ -58,5 +58,6 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 ## See Also
 
 - [[decisions/machine-setup]]
+- [[lessons/agent-coordination]]
 - [[lessons/claude-code-roles]]
 - [[lessons/mac-wall]]
