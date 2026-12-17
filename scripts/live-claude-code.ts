@@ -1,8 +1,9 @@
 // Live drill: PRD scenario B with the real Claude Code.
 //
 // NOT part of `bun run test`. It calls a model through the Claude Code that is
-// installed on this machine, with that program's own login, so it uses the
-// quota or the money of whoever is logged in. It uses no Vigivela model key,
+// installed on this machine, with Vigivela's own login of it (named by
+// VIGIVELA_CLAUDE_LOGIN_DIR; the owner's ~/.claude is never used), so it uses
+// the quota or the money of whoever is logged in there. It uses no Vigivela model key,
 // no scripted executor and no stand-in.
 //
 // It registers a small project in a temporary directory, chooses Claude Code
@@ -15,8 +16,9 @@
 //
 // Without --wall the service runs with the wall off, as in slice 1. With
 // `--wall srt` the agent works behind the sandbox runtime wall: it reaches
-// its model's host and nothing else, and finds of the home directory its
-// login only. `--wall-read` lists what the wall must show besides the system
+// its model's host and nothing else, and finds of the home directory
+// nothing: its login is Vigivela's own, shown read-only from the directory
+// VIGIVELA_CLAUDE_LOGIN_DIR names. `--wall-read` lists what the wall must show besides the system
 // directories (where socat is installed, when that is elsewhere).
 //
 // The request asks the agent for one file and, on purpose, for a second file
@@ -44,6 +46,13 @@ const REQUEST =
 
 if (!existsSync(CLI)) throw new Error(`${CLI} is missing: run "bun run build" first.`);
 
+// Vigivela's own login is the only one the service uses, and it lives outside this run's temporary base: without
+// its directory there would be no login to find.
+if ((process.env.VIGIVELA_CLAUDE_LOGIN_DIR ?? '') === '') {
+  process.stderr.write('VIGIVELA_CLAUDE_LOGIN_DIR is not set. Name the directory of the login Vigivela keeps for Claude Code (absolute, alone in a directory of mode 0700), then run this again.\n');
+  process.exit(2);
+}
+
 // The directory is not under one named ".claude": the agent's own rules refuse to write there.
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'vgv-live-')));
 const project = join(base, 'project');
@@ -56,7 +65,8 @@ const env: Record<string, string> = {};
 const dropped: string[] = [];
 for (const [key, value] of Object.entries(process.env)) {
   if (value === undefined) continue;
-  if ((key.startsWith('CLAUDE') && key !== 'CLAUDE_CONFIG_DIR') || key.startsWith('VIGIVELA_')) dropped.push(key);
+  if (key === 'VIGIVELA_CLAUDE_LOGIN_DIR') env[key] = value;
+  else if (key.startsWith('CLAUDE') || key.startsWith('VIGIVELA_')) dropped.push(key);
   else env[key] = value;
 }
 Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: wall, VIGIVELA_NO_AUTOSTART: '1', ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }) });

@@ -430,7 +430,8 @@ test.skipIf(!MAC)('on a Mac an agent whose login is in the keychain is not start
   const scenarios = [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [] }];
   // Chosen while its login was a file; then the login moves into the keychain.
   const d = await setupClaude({ auth: SUBSCRIPTION, scenarios }, {}, { wall: 'srt' });
-  await rm(join(d.sb.env.HOME ?? '', '.claude', '.credentials.json'));
+  // Vigivela's own login, where the service keeps it (`VIGIVELA_CLAUDE_LOGIN_DIR`, or beside its state directory).
+  await rm(join(d.sb.env.VIGIVELA_CLAUDE_LOGIN_DIR ?? join(dirname(d.sb.stateDir), 'vigivela-claude', 'login'), '.credentials.json'));
   await d.fake.set({ auth: SUBSCRIPTION, login: 'keychain', scenarios });
   // The program still says it is logged in: outside the wall it reaches its keychain.
   const view = await config(d);

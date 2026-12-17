@@ -35,6 +35,7 @@ import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode } from '../executor/claude-code.ts';
+import { checkClaudeLogin, NO_OWN_LOGIN } from '../executor/claude-login.ts';
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
@@ -283,7 +284,16 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // where the service's environment sets it, else from the machine's
   // settings; the two are never merged. A setting it does not know keeps the
   // service from starting.
-  const hidden = [paths.stateDir, paths.runtimeDir].map(realPath);
+  // Claude Code's login of Vigivela's own: checked now, its enclosing directory kept from every walled process, and
+  // named for every process of the program (process.env is what a spawned process inherits from). The service's own
+  // CLAUDE_CONFIG_DIR is never passed on. A refused place is no login: the check before a run says so.
+  const login = checkClaudeLogin(process.env, paths);
+  if (login.ok) process.env.CLAUDE_CONFIG_DIR = login.dir;
+  else {
+    delete process.env.CLAUDE_CONFIG_DIR;
+    log(`claude login: not used, ${login.reason}`);
+  }
+  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : [])].map(realPath);
   const detect = (inputs: WallInputs): Promise<Wall> =>
     detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
   const NOTHING: WallInputs = { source: 'none', directories: [] };
@@ -330,7 +340,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // where no wall is in force, the few variables a wall lets through otherwise.
   // The Mac wall closes the keychain, where Claude Code keeps its login on a Mac: behind it the login must be a file.
   const probe = (): ReturnType<typeof probeClaudeCode> =>
-    probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' });
+    !login.ok
+      ? Promise.resolve({ status: 'login_required', program: null, version: null, billingSource: null, detail: NO_OWN_LOGIN })
+      : probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' });
   const readCredential = credentialReader(process.env, paths.stateDir);
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
   let engine: Engine;
