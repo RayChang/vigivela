@@ -147,6 +147,12 @@ Run by the Mac's Claude from its review worktree at `e561741`, the command of Li
 - No hold, no keychain dialog, nothing of the login in the record; the user's service untouched.
 - Criteria 2 to 7 and 9 hold on the Mac.
 
+## Round 3 (started 2026-12-17, on the user's word "go")
+
+- **Linux:** started 13:07:14Z as the transient user unit `vgv-step5-round3` (`systemd-run --user --collect`, so that it outlives this session), with `HOME`, a `PATH` naming bun, Claude Code and Homebrew, `VIGIVELA_CLAUDE_LOGIN_DIR` and `TMPDIR=/tmp`, and no variable of this session. `--only evaluator --rounds 5 --every 6h --order-minutes 40 --wall-read /home/linuxbrew/.linuxbrew`, a project of its own; the record goes to `live/round3-linux.json`. Ends about 2026-12-18 13:15Z. `systemctl --user status vgv-step5-round3` shows it; stopping it ends the service the drill started and writes the record.
+- **The Mac:** sent to the Mac's Claude, to start on the user's word in its pane, under `caffeinate -is` and `nohup`, on power with the lid open.
+- **Trial 4's natural B2** (the reminder at 2026-12-18 09:07 local): while round 3 runs, the Mac's Claude only looks (the login file's time and size, the allowed fields of `claude auth status`) and renews nothing by hand, so as not to disturb round 3's renewals. The natural expiry itself was seen in round 2 on the Mac.
+
 ## Open items
 
 1. **What setup asks first.** The user, at step 2 of setup (2026-12-17): the first question should list the coding agents by name and the model API: "1. Claude Code 2. Codex CLI 3. Model API"; only a coding agent is then asked "a subscription or a key"; the model API goes straight to its key. The present list matches but for Codex CLI, which is not built (further executors come after the first version). To decide after the rounds: what "a key" under a coding agent means. Today it leads to the model API, because the model key never enters the wall; a coding agent paid by a key would need its key inside the wall. Ways: drop the key under a coding agent, or change that rule. The user's call; the specification changes with it.
