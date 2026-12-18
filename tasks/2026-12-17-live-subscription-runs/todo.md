@@ -153,6 +153,10 @@ Run by the Mac's Claude from its review worktree at `e561741`, the command of Li
 - **The Mac:** started 13:11:34Z by the Mac's Claude on the user's word in its pane ("好，開始跑第三輪"), on power with the lid open, from its review worktree at `e561741`, under `caffeinate -is` from a wrapper started with `nohup` and `setsid` so that it outlives that session. The record and output go to `~/vigivela-transfer/round3-mac.*` on the Mac, since the session's own temporary folder goes with the session. Ends about 2026-12-18 13:20Z.
 - **Trial 4's natural B2** (the reminder at 2026-12-18 09:07 local): while round 3 runs, the Mac's Claude only looks (the login file's time and size, the allowed fields of `claude auth status`) and renews nothing by hand, so as not to disturb round 3's renewals. The natural expiry itself was seen in round 2 on the Mac.
 
+## Round 3, halfway (2026-12-18 09:12 local)
+
+Three orders of five done on each machine, all `succeeded` (67k to 75k tokens each). Renewals that found the token run out and renewed it, with no person: Linux before its second order (19:07Z); the Mac before its third (01:11:37Z, 1.4 s, the token about 12.2 hours old). Every other renewal `current`. Trial 4's natural B2 is recorded from these in the login renewal task's Open item 1; the 09:07 reminder looked by stat only.
+
 ## Open items
 
 1. **What setup asks first.** The user, at step 2 of setup (2026-12-17): the first question should list the coding agents by name and the model API: "1. Claude Code 2. Codex CLI 3. Model API"; only a coding agent is then asked "a subscription or a key"; the model API goes straight to its key. The present list matches but for Codex CLI, which is not built (further executors come after the first version). To decide after the rounds: what "a key" under a coding agent means. Today it leads to the model API, because the model key never enters the wall; a coding agent paid by a key would need its key inside the wall. Ways: drop the key under a coding agent, or change that rule. The user's call; the specification changes with it.
