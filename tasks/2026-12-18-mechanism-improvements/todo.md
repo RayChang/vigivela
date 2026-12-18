@@ -18,8 +18,8 @@ The user answered four questions on 2026-12-18, each by taking the recommended o
 - [x] The plan, [plan.md](plan.md)
 - [x] This file and [dispatch.md](dispatch.md)
 - [x] A fresh reader checks the plan against the design and the recorded decisions; every finding answered (below)
-- [ ] Privacy scan of the outgoing files; a local commit (no push)
-- [ ] The private zh-TW reading page
+- [x] Privacy scan of the outgoing files; a local commit (no push), 27347b6
+- [x] The private zh-TW reading page (its link is kept out of the repository)
 
 ## What the fresh reader found
 
