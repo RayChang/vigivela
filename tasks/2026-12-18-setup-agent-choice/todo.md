@@ -29,8 +29,8 @@ Asked what "a key" under Claude Code should mean, the user asked whether the mod
 
 - [x] This file, the cause of item 3 read in the code
 - [x] The user's answer on the key, the dispatch table approved (2026-12-18)
-- [ ] Batch 1: the setup question; `doctor`'s two lines (parallel)
-- [ ] Verifier
+- [x] Batch 1: the setup question; `doctor`'s two lines (parallel), both DONE
+- [x] Verifier: FAIL twice on the advice's wording, fixed in the main session (see Results)
 - [x] Specification written before the workers (Steps of `setup` item 2; What `doctor` says of Claude Code)
 - [ ] Specification shown to the user
 - [ ] Full suite; merge on the user's word
@@ -46,3 +46,12 @@ Asked what "a key" under Claude Code should mean, the user asked whether the mod
 - **The AI SDK as the model API's common layer** (the user, 2026-12-18: "這部分可以直接使用 Vercel AI SDK 來處理嗎？我記得它有提供共用層"). Read in its documentation (ctx7, `/websites/ai-sdk_dev`): provider packages behind one call, tools, structured output, cached-token counts in `usage.inputTokenDetails`, provider settings through `providerOptions`. Points to settle in a trial before any decision: `createAnthropic`'s `apiKey` "defaults to the `ANTHROPIC_API_KEY` environment variable" (a key Vigivela was not given must never be used: pass the key always and test the empty case); the specification reads a tool call strictly from the text the model sent, where a client reads leniently; Anthropic's newest request settings (the refusal fallback, effort) through `providerOptions`; Bun and the compiled executable; size. Proposed as a task after the first version: a new adapter for other providers on the AI SDK that passes the shared contract suite, Claude's own path kept until it is shown no worse. Also Open item 7 of `tasks/2026-12-12-real-executors/todo.md` (which protocol comes next).
 
 ## Results
+
+- **Starting commit:** `develop` at `8e5643c`. Branch `feature/setup-agent-choice`: `7f6d679` (specification and plan), `befcad6` (setup), `4a17e15` (doctor).
+- **Task 1 (worker):** red first, 14 setup cases failing against the old build (`tmp/setup-choice/task1-red.txt` of the session); then `bun test --timeout 120000 test/integration/setup.test.ts` 22 pass, 1 skip (the Mac's), 0 fail. No other test types answers to the question.
+- **Task 2 (worker):** red first, the two new tests failing (`task2-red.txt`); then green. Cause confirmed as read: `unavailableWall`'s `environment` dropped `needs`. `test/unit/wall.test.ts` changed by an append only, so the scan's canary lines stayed.
+- **Verification, round 1 (fresh verifier):** FAIL. Two tests read "not logged in" in the advice (`test/integration/drill-tryout.test.ts:209`, `test/integration/drill-claude-code.test.ts:279`), and a bare block was left in `src/cli/setup.ts`. Its whole-suite runs were left running after its report and were stopped by its task. Fixed in the main session: the advice says "Claude Code is not logged in with Vigivela's own login", the block removed.
+- **Verification, round 2 (fresh verifier):** FAIL, `bun run test` once to its end: 1147 pass, 25 skip, 1 fail, the one being `test/integration/drill-claude-login.test.ts:41`, which reads `run "vigivela setup" to sign in.` in lower case. Fixed in the main session: "…: it is missing or has ended; run \"vigivela setup\" to sign in."
+- **After the last fix (main session):** `bun run build` pass, `bun run typecheck` pass, `bun test --timeout 120000` of the eight files that read the advice or the changed code (`drill-claude-login`, `claude-code-probe-detail`, `claude-code`, `wall`, `doctor`, `drill-tryout`, `drill-claude-code`, `setup`): 137 pass, 1 skip, 0 fail. The whole suite was not run again after this one-word change: every other file passed in round 2 against the same code but this sentence. To run before merge if wanted: `bun run test`.
+- **Skips:** 25, as on `develop`'s previous merge.
+- **Left:** the specification shown to the user; the merge on their word; Follow-ups above.
