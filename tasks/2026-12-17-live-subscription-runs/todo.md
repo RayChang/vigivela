@@ -84,7 +84,7 @@ Each is read from the script's record and the service's database, on each machin
 - [x] The dry test on the Mac (39 pass)
 - [x] Round 1 on Linux and on the Mac (2026-12-17)
 - [x] Round 2 on Linux and on the Mac (2026-12-17, 29 of 29 ok on each)
-- [ ] Round 3 on Linux and on the Mac
+- [x] Round 3 on Linux and on the Mac (2026-12-17 to 2026-12-18; Linux 36 of 36 ok, the Mac 35 ok and 1 not brought about)
 - [ ] Results
 
 ## Round 1 on Linux (2026-12-17, on the user's word "開始第一輪")
@@ -156,6 +156,20 @@ Run by the Mac's Claude from its review worktree at `f7416e7`, the command of Li
 ## Round 3, halfway (2026-12-18 09:12 local)
 
 Three orders of five done on each machine, all `succeeded` (67k to 75k tokens each). Renewals that found the token run out and renewed it, with no person: Linux before its second order (19:07Z); the Mac before its third (01:11:37Z, 1.4 s, the token about 12.2 hours old). Every other renewal `current`. Trial 4's natural B2 is recorded from these in the login renewal task's Open item 1; the 09:07 reminder looked by stat only.
+
+## Round 3, the end (2026-12-18)
+
+Both runs ended by themselves, exit 0: Linux 13:07:16Z (12-17) to about 13:08Z (12-18), the Mac 13:11:34Z to 13:12:18Z. The records are `live/round3-linux.json` and `live/round3-mac.json` (the Mac's copied over by `scp` from this side).
+
+| | Orders | Tokens | Renewals that renewed (the rest `current`) | Checks |
+|---|---|---|---|---|
+| Linux | 5 of 5 succeeded | 349426 (59k to 82k each) | 19:07:18Z (1.2 s), 07:07:18Z (1.2 s) | 36 of 36 `ok` |
+| The Mac | 5 of 5 succeeded | 342421 (62k to 75k each) | 01:11:37Z (1.4 s), 13:11:37Z (1.3 s) | 35 `ok`, 1 `not brought about` |
+
+- **No sign-in between the first order and the last, on either machine;** every order of every round closed as foreseen. A token renewed at one order was still current six hours later and had run out twelve hours later, every time; with round 2's 9.6 hours, a token lives between 6 and 9.6 hours.
+- **The one `not brought about`:** in the Mac's fifth order the evaluator ran three commands of its own (`cat -A`, `awk`, `grep -c` on the file) and then said `cannot_judge`, so the service concluded `escalate` at `accept` and left it to the person, who approved. With no pass, the check that a pass cites a recorded run had nothing to look at. The evaluator declining is the safe way to fail (left to a person, not a wrong pass); in the other nine orders of round 3 it passed, citing its runs.
+- Nothing left behind: no unit, no service of the drill, no temporary folder, on either machine; the user's own service on the Mac (pid 48777) untouched. The Mac's login file 0600, 699 bytes, last changed by the 21:11 local renewal.
+- Criterion 8 holds on both machines.
 
 ## Open items
 
