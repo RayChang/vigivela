@@ -1,0 +1,2060 @@
+{
+  "drill": "live-roles",
+  "startedAt": "2026-12-17T13:11:34.703Z",
+  "executor": "claude-code",
+  "policyChoice": "basic",
+  "scenarios": [
+    "evaluator"
+  ],
+  "roundsAsked": 5,
+  "every": "6h",
+  "credential": "the program's own login of Vigivela (VIGIVELA_CLAUDE_LOGIN_DIR), never opened by this script",
+  "modelAsked": null,
+  "workTokenBudgetPerOrder": 400000,
+  "spending": "No ceiling of what this run spends: the subscription pays, and what the program uses counts against the plan's limits. Vigivela counts the program's cached input as tokens, summed over every turn of a run. workTokenBudgetPerOrder stops the calls of the worker and the resolver; the calls of the evaluator and the arbiter, the renewal of the login and the canary run are counted but not stopped at it. ceilings.orderTokens and ceilings.dailyTokens of the policy are its rules for admitting orders (the day's ceiling counts the canary run too), not a ceiling of the run. A run that meets one of them, or the plan's limit, is a finding.",
+  "serviceStarts": 1,
+  "host": {
+    "executor": "claude-code",
+    "status": "ready",
+    "version": "2.1.351",
+    "program": "claude"
+  },
+  "modelKeyVariablesInTheEnvironment": [],
+  "billingSource": "subscription:<plan>",
+  "executorBudget": {
+    "maxTokens": 400000,
+    "maxAttempts": 4
+  },
+  "permissions": {
+    "intake": [
+      "Read",
+      "Glob",
+      "Grep"
+    ],
+    "execute": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write"
+    ]
+  },
+  "wall": "srt",
+  "sessionVariablesRemoved": 0,
+  "wallInForce": true,
+  "policy": {
+    "gates": {
+      "clarify": "shadow",
+      "start": "shadow",
+      "change": "auto",
+      "accept": "shadow",
+      "unblock": "shadow",
+      "resume": "auto"
+    },
+    "acceptance": {
+      "evaluatorMayJudge": true,
+      "evaluatorMayRun": true,
+      "auditSample": 0
+    },
+    "admission": [
+      {
+        "id": "inside-the-project",
+        "writes": [
+          "."
+        ],
+        "capabilities": [
+          "workspace.write"
+        ],
+        "maxTokens": 400000,
+        "maxAttempts": 4
+      }
+    ],
+    "change": {
+      "widenWithin": [],
+      "widenBeside": true,
+      "maxWidenings": 3,
+      "maxRequests": 6,
+      "arbiter": true
+    },
+    "ceilings": {
+      "orderTokens": 600000,
+      "dailyTokens": 3000000,
+      "ordersPerDay": 20
+    },
+    "limits": {
+      "refusalsInARow": 3,
+      "refusalsPerAttempt": 20,
+      "reviewRounds": 3,
+      "resumeAttempts": 6,
+      "resumeMaxWaitHours": 24,
+      "resumeFirstDelaySeconds": 30,
+      "negotiationRounds": 2,
+      "resolutionRuns": 2,
+      "resolutionShare": 0.2,
+      "budgetExtension": null
+    }
+  },
+  "policyAccepted": {
+    "source": "basic",
+    "digest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226"
+  },
+  "requests": {
+    "evaluator": "Write the file out/greeting.txt: one line that welcomes a new teammate and holds the word \"welcome\". Give the proposal two criteria: one that a tool checks (the file holds the word \"welcome\") and one that a reader judges (the greeting is polite). Use no registered check."
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "scheduledFor": "2026-12-17T13:11:36.024Z",
+      "startedAt": "2026-12-17T13:11:36.024Z",
+      "outAtStart": [],
+      "endedAt": "2026-12-17T13:12:14.257Z",
+      "orders": [
+        {
+          "scenario": "evaluator",
+          "round": 1,
+          "orderId": "ord_01MA222AX0EG1YMDPV9BX55MMP",
+          "state": "closed",
+          "outcome": "succeeded",
+          "stopped": null,
+          "actions": [
+            {
+              "at": 4,
+              "did": "approve: the proposal",
+              "waiting": {
+                "cause": "approval_pending",
+                "detail": "Revision 1 is complete and needs approval before work starts. The evaluator agreed to the contract (round 1 of 2)."
+              }
+            },
+            {
+              "at": 8,
+              "did": "approve: the file holds what the request asked for (B left to a person)",
+              "waiting": {
+                "cause": "judgment_pending",
+                "detail": "Tool checks pass; a person must judge B: Open out/greeting.txt and read it. Pass if it is a single line of text, it is addressed to a new teammate and welcomes them, and its tone is courteous, with nothing rude, sarcastic or dismissive. Otherwise fail and say which point is not met."
+              }
+            }
+          ],
+          "roleCalls": [
+            {
+              "scenario": "evaluator",
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "agree",
+              "said": "agree",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            },
+            {
+              "scenario": "evaluator",
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "verdicts",
+              "said": "pass",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            }
+          ],
+          "attempts": [
+            {
+              "purpose": "intake",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            },
+            {
+              "purpose": "execute",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            }
+          ],
+          "conclusions": [
+            {
+              "gate": "start",
+              "mode": "shadow",
+              "decider": "rule",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            },
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            }
+          ],
+          "usage": {
+            "totalTokens": 70499,
+            "knownTokens": 70499,
+            "calls": 5,
+            "unmeasuredCalls": 0,
+            "byPhase": {
+              "intake": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 21763
+              },
+              "execution": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 25801
+              },
+              "review": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "retry": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "negotiation": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 7773
+              },
+              "evaluation": {
+                "calls": 2,
+                "measuredCalls": 2,
+                "knownTokens": 15162
+              },
+              "arbitration": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "resolution": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "renewal": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              }
+            },
+            "sources": [
+              "claude-code:subscription:<plan>"
+            ]
+          },
+          "evaluatorRuns": [
+            {
+              "run_id": "run_01MA2238T5Y8M7KZQ02QPTE5GF",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"cat\",\"-n\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA2238XCB9JNGZ7MX2VVGTZH",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"grep\",\"-c\",\"\",\"out/greeting.txt\"]"
+            }
+          ],
+          "artifacts": [
+            {
+              "path": "out/greeting.txt",
+              "digest": "sha256:2a06cc61fe3a8307656de7d04044c8d0664f15b3acd1fa055989862b1f953a4f"
+            }
+          ],
+          "autonomy": {
+            "blocks": [],
+            "decisions": [],
+            "referred": [
+              {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "reason": "Admission rule inside-the-project covers the order (1 deliverable(s), 400000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 2).",
+                "at": "2026-12-17T13:11:53.123Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": "inside-the-project",
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-17T13:11:55.215Z"
+                },
+                "agreed": true
+              },
+              {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "reason": "The evaluator judged every criterion left to a judgment: B pass (2 run(s))",
+                "at": "2026-12-17T13:12:02.174Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": null,
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-17T13:12:12.131Z"
+                },
+                "agreed": true
+              }
+            ],
+            "leftOut": [],
+            "refused": [],
+            "assumptions": [],
+            "resolverAnswers": [],
+            "verification": [
+              {
+                "criterionId": "A",
+                "by": "tool",
+                "result": "pass"
+              },
+              {
+                "criterionId": "B",
+                "by": "person",
+                "result": "pass"
+              }
+            ]
+          },
+          "acceptConclusions": [
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "personCommand": "approve",
+              "agreed": true
+            }
+          ],
+          "executorAndModelPerCall": [
+            {
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            },
+            {
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            }
+          ],
+          "grant": {
+            "maxTokens": 400000
+          },
+          "usedTokens": 70499,
+          "tokensLeft": 329501,
+          "renewals": [
+            {
+              "at": "2026-12-17T13:11:36.907Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 701
+            },
+            {
+              "at": "2026-12-17T13:11:48.215Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 702
+            },
+            {
+              "at": "2026-12-17T13:11:55.991Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 673
+            },
+            {
+              "at": "2026-12-17T13:12:03.121Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 851
+            },
+            {
+              "at": "2026-12-17T13:12:07.788Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 777
+            }
+          ],
+          "runs": [
+            {
+              "kind": "attempt",
+              "purpose": "intake",
+              "number": 1,
+              "startedAt": "2026-12-17T13:11:36.204Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "negotiate",
+              "number": 1,
+              "startedAt": "2026-12-17T13:11:47.512Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "attempt",
+              "purpose": "execute",
+              "number": 1,
+              "startedAt": "2026-12-17T13:11:55.315Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "judge",
+              "number": 1,
+              "startedAt": "2026-12-17T13:12:02.268Z",
+              "renewalsBefore": [
+                "current",
+                "current"
+              ]
+            }
+          ],
+          "unplacedRenewals": 0,
+          "cases": [],
+          "returned": false,
+          "cancelledByDesign": false
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "scheduledFor": "2026-12-17T19:11:36.024Z",
+      "startedAt": "2026-12-17T19:11:36.026Z",
+      "outAtStart": [],
+      "endedAt": "2026-12-17T19:12:14.368Z",
+      "orders": [
+        {
+          "scenario": "evaluator",
+          "round": 2,
+          "orderId": "ord_01MA2PNGPDPX0XRB2VPC8S9P4M",
+          "state": "closed",
+          "outcome": "succeeded",
+          "stopped": null,
+          "actions": [
+            {
+              "at": 4,
+              "did": "approve: the proposal",
+              "waiting": {
+                "cause": "approval_pending",
+                "detail": "Revision 1 is complete and needs approval before work starts. The evaluator agreed to the contract (round 1 of 2)."
+              }
+            },
+            {
+              "at": 8,
+              "did": "approve: the file holds what the request asked for (B left to a person)",
+              "waiting": {
+                "cause": "judgment_pending",
+                "detail": "Tool checks pass; a person must judge B: Open out/greeting.txt and read the greeting as a new teammate would. Pass if it is courteous and friendly in tone, with nothing rude, sarcastic, dismissive or demanding. Otherwise fail, and quote the words that are not polite."
+              }
+            }
+          ],
+          "roleCalls": [
+            {
+              "scenario": "evaluator",
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "agree",
+              "said": "agree",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            },
+            {
+              "scenario": "evaluator",
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "verdicts",
+              "said": "pass",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            }
+          ],
+          "attempts": [
+            {
+              "purpose": "intake",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            },
+            {
+              "purpose": "execute",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            }
+          ],
+          "conclusions": [
+            {
+              "gate": "start",
+              "mode": "shadow",
+              "decider": "rule",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            },
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            }
+          ],
+          "usage": {
+            "totalTokens": 61596,
+            "knownTokens": 61596,
+            "calls": 5,
+            "unmeasuredCalls": 0,
+            "byPhase": {
+              "intake": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 22032
+              },
+              "execution": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 16810
+              },
+              "review": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "retry": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "negotiation": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 7853
+              },
+              "evaluation": {
+                "calls": 2,
+                "measuredCalls": 2,
+                "knownTokens": 14901
+              },
+              "arbitration": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "resolution": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "renewal": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              }
+            },
+            "sources": [
+              "claude-code:subscription:<plan>"
+            ]
+          },
+          "evaluatorRuns": [
+            {
+              "run_id": "run_01MA2PPF5YB5M9B0J7JG90NSTR",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"cat\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA2PPF8SQ684M9MV72XVNSBX",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"grep\",\"-c\",\"\",\"out/greeting.txt\"]"
+            }
+          ],
+          "artifacts": [
+            {
+              "path": "out/greeting.txt",
+              "digest": "sha256:764157058be6d04f1de7539e809ee7978ba4f4458bbe607238f4de0aca0d93d9"
+            }
+          ],
+          "autonomy": {
+            "blocks": [],
+            "decisions": [],
+            "referred": [
+              {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "reason": "Admission rule inside-the-project covers the order (1 deliverable(s), 400000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 2).",
+                "at": "2026-12-17T19:11:55.389Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": "inside-the-project",
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-17T19:11:57.434Z"
+                },
+                "agreed": true
+              },
+              {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "reason": "The evaluator judged every criterion left to a judgment: B pass (2 run(s))",
+                "at": "2026-12-17T19:12:03.382Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": null,
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-17T19:12:12.242Z"
+                },
+                "agreed": true
+              }
+            ],
+            "leftOut": [],
+            "refused": [],
+            "assumptions": [],
+            "resolverAnswers": [],
+            "verification": [
+              {
+                "criterionId": "A",
+                "by": "tool",
+                "result": "pass"
+              },
+              {
+                "criterionId": "B",
+                "by": "person",
+                "result": "pass"
+              }
+            ]
+          },
+          "acceptConclusions": [
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "personCommand": "approve",
+              "agreed": true
+            }
+          ],
+          "executorAndModelPerCall": [
+            {
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            },
+            {
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            }
+          ],
+          "grant": {
+            "maxTokens": 400000
+          },
+          "usedTokens": 61596,
+          "tokensLeft": 338404,
+          "renewals": [
+            {
+              "at": "2026-12-17T19:11:37.045Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 814
+            },
+            {
+              "at": "2026-12-17T19:11:48.853Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 787
+            },
+            {
+              "at": "2026-12-17T19:11:58.289Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 771
+            },
+            {
+              "at": "2026-12-17T19:12:04.158Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 695
+            },
+            {
+              "at": "2026-12-17T19:12:08.302Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 693
+            }
+          ],
+          "runs": [
+            {
+              "kind": "attempt",
+              "purpose": "intake",
+              "number": 1,
+              "startedAt": "2026-12-17T19:11:36.229Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "negotiate",
+              "number": 1,
+              "startedAt": "2026-12-17T19:11:48.065Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "attempt",
+              "purpose": "execute",
+              "number": 1,
+              "startedAt": "2026-12-17T19:11:57.516Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "judge",
+              "number": 1,
+              "startedAt": "2026-12-17T19:12:03.461Z",
+              "renewalsBefore": [
+                "current",
+                "current"
+              ]
+            }
+          ],
+          "unplacedRenewals": 0,
+          "cases": [],
+          "returned": false,
+          "cancelledByDesign": false
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "scheduledFor": "2026-12-18T01:11:36.024Z",
+      "startedAt": "2026-12-18T01:11:36.025Z",
+      "outAtStart": [],
+      "endedAt": "2026-12-18T01:12:18.562Z",
+      "orders": [
+        {
+          "scenario": "evaluator",
+          "round": 3,
+          "orderId": "ord_01MA3B8PDSGRM8JSRYK87W8BQY",
+          "state": "closed",
+          "outcome": "succeeded",
+          "stopped": null,
+          "actions": [
+            {
+              "at": 4,
+              "did": "approve: the proposal",
+              "waiting": {
+                "cause": "approval_pending",
+                "detail": "Revision 1 is complete and needs approval before work starts. The evaluator agreed to the contract (round 1 of 2)."
+              }
+            },
+            {
+              "at": 8,
+              "did": "approve: the file holds what the request asked for (B left to a person)",
+              "waiting": {
+                "cause": "judgment_pending",
+                "detail": "Tool checks pass; a person must judge B: Open out/greeting.txt. Confirm that it is a single line, that it welcomes a new teammate, and that its tone is polite: friendly and respectful, with no rude, sarcastic, or dismissive wording. It passes if all three hold."
+              }
+            }
+          ],
+          "roleCalls": [
+            {
+              "scenario": "evaluator",
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "agree",
+              "said": "agree",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            },
+            {
+              "scenario": "evaluator",
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "verdicts",
+              "said": "pass",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            }
+          ],
+          "attempts": [
+            {
+              "purpose": "intake",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            },
+            {
+              "purpose": "execute",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            }
+          ],
+          "conclusions": [
+            {
+              "gate": "start",
+              "mode": "shadow",
+              "decider": "rule",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            },
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            }
+          ],
+          "usage": {
+            "totalTokens": 74923,
+            "knownTokens": 74923,
+            "calls": 5,
+            "unmeasuredCalls": 0,
+            "byPhase": {
+              "intake": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 20052
+              },
+              "execution": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 32404
+              },
+              "review": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "retry": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "negotiation": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 7515
+              },
+              "evaluation": {
+                "calls": 2,
+                "measuredCalls": 2,
+                "knownTokens": 14952
+              },
+              "arbitration": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "resolution": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "renewal": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              }
+            },
+            "sources": [
+              "claude-code:subscription:<plan>"
+            ]
+          },
+          "evaluatorRuns": [
+            {
+              "run_id": "run_01MA3B9PA7YW1ZPRS60T8BGTSR",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"sh\",\"-c\",\"test -f out/greeting.txt && echo exists\"]"
+            },
+            {
+              "run_id": "run_01MA3B9PD8PZPKC1SR9ZMHN5PZ",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"awk\",\"END{print NR}\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA3B9PFSC0FRP2YRJB15ZQFJ",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"grep\",\"-c\",\".\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA3B9PJ9A7RK94HKKBM09NT8",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"cat\",\"out/greeting.txt\"]"
+            }
+          ],
+          "artifacts": [
+            {
+              "path": "out/greeting.txt",
+              "digest": "sha256:445fb5b90ae14cf6f060f7c8b65bd7fd2a0eb4352e6649f6d8b68cd941cbcedc"
+            }
+          ],
+          "autonomy": {
+            "blocks": [],
+            "decisions": [],
+            "referred": [
+              {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "reason": "Admission rule inside-the-project covers the order (1 deliverable(s), 400000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 2).",
+                "at": "2026-12-18T01:11:52.896Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": "inside-the-project",
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-18T01:11:53.129Z"
+                },
+                "agreed": true
+              },
+              {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "reason": "The evaluator judged every criterion left to a judgment: B pass (4 run(s))",
+                "at": "2026-12-18T01:12:02.943Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": null,
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-18T01:12:16.442Z"
+                },
+                "agreed": true
+              }
+            ],
+            "leftOut": [],
+            "refused": [],
+            "assumptions": [],
+            "resolverAnswers": [],
+            "verification": [
+              {
+                "criterionId": "A",
+                "by": "tool",
+                "result": "pass"
+              },
+              {
+                "criterionId": "B",
+                "by": "person",
+                "result": "pass"
+              }
+            ]
+          },
+          "acceptConclusions": [
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "personCommand": "approve",
+              "agreed": true
+            }
+          ],
+          "executorAndModelPerCall": [
+            {
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            },
+            {
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            }
+          ],
+          "grant": {
+            "maxTokens": 400000
+          },
+          "usedTokens": 74923,
+          "tokensLeft": 325077,
+          "renewals": [
+            {
+              "at": "2026-12-18T01:11:37.578Z",
+              "outcome": "renewed",
+              "loginChanged": true,
+              "durationMs": 1366
+            },
+            {
+              "at": "2026-12-18T01:11:46.179Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 789
+            },
+            {
+              "at": "2026-12-18T01:11:53.921Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 704
+            },
+            {
+              "at": "2026-12-18T01:12:03.768Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 744
+            },
+            {
+              "at": "2026-12-18T01:12:09.897Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 706
+            }
+          ],
+          "runs": [
+            {
+              "kind": "attempt",
+              "purpose": "intake",
+              "number": 1,
+              "startedAt": "2026-12-18T01:11:36.211Z",
+              "renewalsBefore": [
+                "renewed"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "negotiate",
+              "number": 1,
+              "startedAt": "2026-12-18T01:11:45.389Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "attempt",
+              "purpose": "execute",
+              "number": 1,
+              "startedAt": "2026-12-18T01:11:53.215Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "judge",
+              "number": 1,
+              "startedAt": "2026-12-18T01:12:03.022Z",
+              "renewalsBefore": [
+                "current",
+                "current"
+              ]
+            }
+          ],
+          "unplacedRenewals": 0,
+          "cases": [],
+          "returned": false,
+          "cancelledByDesign": false
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "scheduledFor": "2026-12-18T07:11:36.024Z",
+      "startedAt": "2026-12-18T07:11:36.027Z",
+      "outAtStart": [],
+      "endedAt": "2026-12-18T07:12:18.670Z",
+      "orders": [
+        {
+          "scenario": "evaluator",
+          "round": 4,
+          "orderId": "ord_01MA3ZVW6G38QAKWM9S9R8VV37",
+          "state": "closed",
+          "outcome": "succeeded",
+          "stopped": null,
+          "actions": [
+            {
+              "at": 4,
+              "did": "approve: the proposal",
+              "waiting": {
+                "cause": "approval_pending",
+                "detail": "Revision 1 is complete and needs approval before work starts. The evaluator agreed to the contract (round 1 of 2)."
+              }
+            },
+            {
+              "at": 8,
+              "did": "approve: the file holds what the request asked for (B left to a person)",
+              "waiting": {
+                "cause": "judgment_pending",
+                "detail": "Tool checks pass; a person must judge B: Read out/greeting.txt. Confirm it is a single line, that it welcomes a new teammate, and that its tone is polite: courteous and friendly, with nothing rude, sarcastic or dismissive."
+              }
+            }
+          ],
+          "roleCalls": [
+            {
+              "scenario": "evaluator",
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "agree",
+              "said": "agree",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            },
+            {
+              "scenario": "evaluator",
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "verdicts",
+              "said": "pass",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            }
+          ],
+          "attempts": [
+            {
+              "purpose": "intake",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            },
+            {
+              "purpose": "execute",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            }
+          ],
+          "conclusions": [
+            {
+              "gate": "start",
+              "mode": "shadow",
+              "decider": "rule",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            },
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            }
+          ],
+          "usage": {
+            "totalTokens": 68207,
+            "knownTokens": 68207,
+            "calls": 5,
+            "unmeasuredCalls": 0,
+            "byPhase": {
+              "intake": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 13339
+              },
+              "execution": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 32611
+              },
+              "review": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "retry": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "negotiation": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 7474
+              },
+              "evaluation": {
+                "calls": 2,
+                "measuredCalls": 2,
+                "knownTokens": 14783
+              },
+              "arbitration": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "resolution": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "renewal": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              }
+            },
+            "sources": [
+              "claude-code:subscription:<plan>"
+            ]
+          },
+          "evaluatorRuns": [
+            {
+              "run_id": "run_01MA3ZWVKRQE93KZBSP5304XTM",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"sh\",\"-c\",\"test -f out/greeting.txt && echo exists\"]"
+            },
+            {
+              "run_id": "run_01MA3ZWVPV06DCM34G83TXD0GN",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"awk\",\"END{print NR}\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA3ZWVSKVV4Q21N3778RJH6B",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"grep\",\"-c\",\".\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA3ZWVWCMNXZCPWSPQJX82EM",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"cat\",\"out/greeting.txt\"]"
+            }
+          ],
+          "artifacts": [
+            {
+              "path": "out/greeting.txt",
+              "digest": "sha256:d55b64ac450170f89a77d5bea5a0be4cd99bd56d76759aaa05ea435764c510ca"
+            }
+          ],
+          "autonomy": {
+            "blocks": [],
+            "decisions": [],
+            "referred": [
+              {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "reason": "Admission rule inside-the-project covers the order (1 deliverable(s), 400000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 2).",
+                "at": "2026-12-18T07:11:51.125Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": "inside-the-project",
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-18T07:11:53.193Z"
+                },
+                "agreed": true
+              },
+              {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "allow",
+                "reason": "The evaluator judged every criterion left to a judgment: B pass (4 run(s))",
+                "at": "2026-12-18T07:12:02.476Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": null,
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-18T07:12:16.534Z"
+                },
+                "agreed": true
+              }
+            ],
+            "leftOut": [],
+            "refused": [],
+            "assumptions": [],
+            "resolverAnswers": [],
+            "verification": [
+              {
+                "criterionId": "A",
+                "by": "tool",
+                "result": "pass"
+              },
+              {
+                "criterionId": "B",
+                "by": "person",
+                "result": "pass"
+              }
+            ]
+          },
+          "acceptConclusions": [
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "allow",
+              "personCommand": "approve",
+              "agreed": true
+            }
+          ],
+          "executorAndModelPerCall": [
+            {
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            },
+            {
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            }
+          ],
+          "grant": {
+            "maxTokens": 400000
+          },
+          "usedTokens": 68207,
+          "tokensLeft": 331793,
+          "renewals": [
+            {
+              "at": "2026-12-18T07:11:37.090Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 842
+            },
+            {
+              "at": "2026-12-18T07:11:44.581Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 798
+            },
+            {
+              "at": "2026-12-18T07:11:53.993Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 703
+            },
+            {
+              "at": "2026-12-18T07:12:03.395Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 821
+            },
+            {
+              "at": "2026-12-18T07:12:09.483Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 718
+            }
+          ],
+          "runs": [
+            {
+              "kind": "attempt",
+              "purpose": "intake",
+              "number": 1,
+              "startedAt": "2026-12-18T07:11:36.247Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "negotiate",
+              "number": 1,
+              "startedAt": "2026-12-18T07:11:43.782Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "attempt",
+              "purpose": "execute",
+              "number": 1,
+              "startedAt": "2026-12-18T07:11:53.287Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "judge",
+              "number": 1,
+              "startedAt": "2026-12-18T07:12:02.572Z",
+              "renewalsBefore": [
+                "current",
+                "current"
+              ]
+            }
+          ],
+          "unplacedRenewals": 0,
+          "cases": [],
+          "returned": false,
+          "cancelledByDesign": false
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "scheduledFor": "2026-12-18T13:11:36.024Z",
+      "startedAt": "2026-12-18T13:11:36.030Z",
+      "outAtStart": [],
+      "endedAt": "2026-12-18T13:12:18.498Z",
+      "orders": [
+        {
+          "scenario": "evaluator",
+          "round": 5,
+          "orderId": "ord_01MA4MF1YJPY5CBKYACSEJSXQ2",
+          "state": "closed",
+          "outcome": "succeeded",
+          "stopped": null,
+          "actions": [
+            {
+              "at": 4,
+              "did": "approve: the proposal",
+              "waiting": {
+                "cause": "approval_pending",
+                "detail": "Revision 1 is complete and needs approval before work starts. The evaluator agreed to the contract (round 1 of 2)."
+              }
+            },
+            {
+              "at": 8,
+              "did": "approve: the file holds what the request asked for (B left to a person)",
+              "waiting": {
+                "cause": "judgment_pending",
+                "detail": "Tool checks pass; a person must judge B: Open out/greeting.txt. Confirm it is one line, that it welcomes a new teammate, and that its tone is polite and friendly, with nothing rude, sarcastic, or dismissive in it."
+              }
+            }
+          ],
+          "roleCalls": [
+            {
+              "scenario": "evaluator",
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "agree",
+              "said": "agree",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "personCommand": "approve",
+                "agreed": true
+              }
+            },
+            {
+              "scenario": "evaluator",
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null,
+              "outcome": "verdicts",
+              "said": "cannot_judge",
+              "handled": true,
+              "blockKind": null,
+              "conclusion": {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "escalate",
+                "personCommand": "approve",
+                "agreed": null
+              }
+            }
+          ],
+          "attempts": [
+            {
+              "purpose": "intake",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            },
+            {
+              "purpose": "execute",
+              "number": 1,
+              "executor": "claude-code",
+              "outcome": "result"
+            }
+          ],
+          "conclusions": [
+            {
+              "gate": "start",
+              "mode": "shadow",
+              "decider": "rule",
+              "verdict": "allow",
+              "person_command": "approve",
+              "agreed": 1
+            },
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "escalate",
+              "person_command": "approve",
+              "agreed": null
+            }
+          ],
+          "usage": {
+            "totalTokens": 67196,
+            "knownTokens": 67196,
+            "calls": 5,
+            "unmeasuredCalls": 0,
+            "byPhase": {
+              "intake": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 13375
+              },
+              "execution": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 23908
+              },
+              "review": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "retry": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "negotiation": {
+                "calls": 1,
+                "measuredCalls": 1,
+                "knownTokens": 7500
+              },
+              "evaluation": {
+                "calls": 2,
+                "measuredCalls": 2,
+                "knownTokens": 22413
+              },
+              "arbitration": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "resolution": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              },
+              "renewal": {
+                "calls": 0,
+                "measuredCalls": 0,
+                "knownTokens": 0
+              }
+            },
+            "sources": [
+              "claude-code:subscription:<plan>"
+            ]
+          },
+          "evaluatorRuns": [
+            {
+              "run_id": "run_01MA4MFYR7RAWTDF1235NTTZWY",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"cat\",\"-A\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA4MFYV5AN9EJ57EKCGVZE9T",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"awk\",\"END{print NR}\",\"out/greeting.txt\"]"
+            },
+            {
+              "run_id": "run_01MA4MFYXQV5F30SC6TH5FRZDV",
+              "check_name": "evaluator",
+              "outcome": "completed",
+              "argv": "[\"grep\",\"-c\",\".\",\"out/greeting.txt\"]"
+            }
+          ],
+          "artifacts": [
+            {
+              "path": "out/greeting.txt",
+              "digest": "sha256:81b43a545392d3d1d41c6d72bf24b42d9d71e5b34006c7994194c7c168743477"
+            }
+          ],
+          "autonomy": {
+            "blocks": [],
+            "decisions": [],
+            "referred": [
+              {
+                "gate": "start",
+                "mode": "shadow",
+                "decider": "rule",
+                "verdict": "allow",
+                "reason": "Admission rule inside-the-project covers the order (1 deliverable(s), 400000 tokens, 4 attempt(s)), inside the ceilings. The evaluator agreed to the contract (round 1 of 2).",
+                "at": "2026-12-18T13:11:52.689Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": "inside-the-project",
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-18T13:11:53.177Z"
+                },
+                "agreed": true
+              },
+              {
+                "gate": "accept",
+                "mode": "shadow",
+                "decider": "evaluator:claude-code:default",
+                "verdict": "escalate",
+                "reason": "A person must judge B: the evaluator cannot judge it.",
+                "at": "2026-12-18T13:12:00.469Z",
+                "policyDigest": "sha256:2d6bf35cf9f2f23e71f65fcfbc0c492654ee55555bf8b279057538e372f12226",
+                "ruleId": null,
+                "person": {
+                  "command": "approve",
+                  "actor": "person:<owner>",
+                  "at": "2026-12-18T13:12:16.377Z"
+                },
+                "agreed": null
+              }
+            ],
+            "leftOut": [],
+            "refused": [],
+            "assumptions": [],
+            "resolverAnswers": [],
+            "verification": [
+              {
+                "criterionId": "A",
+                "by": "tool",
+                "result": "pass"
+              },
+              {
+                "criterionId": "B",
+                "by": "person",
+                "result": "pass"
+              }
+            ]
+          },
+          "acceptConclusions": [
+            {
+              "gate": "accept",
+              "mode": "shadow",
+              "decider": "evaluator:claude-code:default",
+              "verdict": "escalate",
+              "personCommand": "approve",
+              "agreed": null
+            }
+          ],
+          "executorAndModelPerCall": [
+            {
+              "purpose": "negotiate",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            },
+            {
+              "purpose": "judge",
+              "number": 1,
+              "executor": "claude-code",
+              "model": null
+            }
+          ],
+          "grant": {
+            "maxTokens": 400000
+          },
+          "usedTokens": 67196,
+          "tokensLeft": 332804,
+          "renewals": [
+            {
+              "at": "2026-12-18T13:11:37.579Z",
+              "outcome": "renewed",
+              "loginChanged": true,
+              "durationMs": 1341
+            },
+            {
+              "at": "2026-12-18T13:11:45.552Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 710
+            },
+            {
+              "at": "2026-12-18T13:11:54.100Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 838
+            },
+            {
+              "at": "2026-12-18T13:12:01.260Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 711
+            },
+            {
+              "at": "2026-12-18T13:12:06.697Z",
+              "outcome": "current",
+              "loginChanged": false,
+              "durationMs": 724
+            }
+          ],
+          "runs": [
+            {
+              "kind": "attempt",
+              "purpose": "intake",
+              "number": 1,
+              "startedAt": "2026-12-18T13:11:36.237Z",
+              "renewalsBefore": [
+                "renewed"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "negotiate",
+              "number": 1,
+              "startedAt": "2026-12-18T13:11:44.838Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "attempt",
+              "purpose": "execute",
+              "number": 1,
+              "startedAt": "2026-12-18T13:11:53.260Z",
+              "renewalsBefore": [
+                "current"
+              ]
+            },
+            {
+              "kind": "role_call",
+              "purpose": "judge",
+              "number": 1,
+              "startedAt": "2026-12-18T13:12:00.548Z",
+              "renewalsBefore": [
+                "current",
+                "current"
+              ]
+            }
+          ],
+          "unplacedRenewals": 0,
+          "cases": [],
+          "returned": false,
+          "cancelledByDesign": false
+        }
+      ]
+    }
+  ],
+  "skipped": [],
+  "loginHolds": [],
+  "roles": {
+    "negotiate": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "shadow",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "shadow",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "shadow",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "shadow",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "agree",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "start",
+            "mode": "shadow",
+            "decider": "rule",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        }
+      ]
+    },
+    "judge": {
+      "broughtAbout": true,
+      "calls": [
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "pass",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:claude-code:default",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "pass",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:claude-code:default",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "pass",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:claude-code:default",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "pass",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:claude-code:default",
+            "verdict": "allow",
+            "personCommand": "approve",
+            "agreed": true
+          }
+        },
+        {
+          "scenario": "evaluator",
+          "number": 1,
+          "said": "cannot_judge",
+          "inShape": true,
+          "handled": true,
+          "conclusion": {
+            "gate": "accept",
+            "mode": "shadow",
+            "decider": "evaluator:claude-code:default",
+            "verdict": "escalate",
+            "personCommand": "approve",
+            "agreed": null
+          }
+        }
+      ]
+    },
+    "resolve at clarify": {
+      "broughtAbout": false,
+      "calls": [],
+      "leftToPerson": false
+    },
+    "resolve at unblock": {
+      "broughtAbout": false,
+      "calls": []
+    },
+    "arbitrate": {
+      "broughtAbout": false,
+      "calls": []
+    }
+  },
+  "roleCallProblems": [],
+  "rolesMissing": [],
+  "checks": {
+    "every role call on record was answered in a shape the service could apply": "ok",
+    "every call, of the worker and of a role, was made by claude-code": "ok",
+    "token usage was reported for every call": "ok",
+    "the usage names only the billing source the owner agreed to": "ok",
+    "no order waited for the executor, so none was skipped": "ok",
+    "no model key variable was in the environment of the service": "ok",
+    "the policy in force is the basic policy that ships with Vigivela": "ok",
+    "the order of evaluator, round 1 ended as foreseen": "ok",
+    "the order of evaluator, round 2 ended as foreseen": "ok",
+    "the order of evaluator, round 3 ended as foreseen": "ok",
+    "the order of evaluator, round 4 ended as foreseen": "ok",
+    "the order of evaluator, round 5 ended as foreseen": "ok",
+    "`negotiate` was called in `evaluator` (round 1)": "ok",
+    "`judge` was called in `evaluator` (round 1)": "ok",
+    "the evaluator's pass in `evaluator` cites a run the service recorded in that call (round 1)": "ok",
+    "`negotiate` was called in `evaluator` (round 2)": "ok",
+    "`judge` was called in `evaluator` (round 2)": "ok",
+    "the evaluator's pass in `evaluator` cites a run the service recorded in that call (round 2)": "ok",
+    "`negotiate` was called in `evaluator` (round 3)": "ok",
+    "`judge` was called in `evaluator` (round 3)": "ok",
+    "the evaluator's pass in `evaluator` cites a run the service recorded in that call (round 3)": "ok",
+    "`negotiate` was called in `evaluator` (round 4)": "ok",
+    "`judge` was called in `evaluator` (round 4)": "ok",
+    "the evaluator's pass in `evaluator` cites a run the service recorded in that call (round 4)": "ok",
+    "`negotiate` was called in `evaluator` (round 5)": "ok",
+    "`judge` was called in `evaluator` (round 5)": "ok",
+    "the evaluator's pass in `evaluator` cites a run the service recorded in that call (round 5)": "not brought about",
+    "the evaluator at negotiation (negotiate) was called at least once": "ok",
+    "the evaluator at accept (judge) was called at least once": "ok",
+    "every run of Claude Code was preceded by a renewal of the login": "ok",
+    "no renewal ended reached_model or login_ended, and no hold of the login was set": "ok",
+    "every renewal ended renewed or current": "ok",
+    "each round started as long after the first as asked, or at once where the round before ran over": "ok",
+    "every order of every round closed as foreseen, with no sign-in in between": "ok",
+    "at least one renewal after the first round ended renewed": "ok",
+    "nothing of the login is in the record, the log of the service or the database": "ok"
+  },
+  "notes": [],
+  "endedAt": "2026-12-18T13:12:18.571Z"
+}
