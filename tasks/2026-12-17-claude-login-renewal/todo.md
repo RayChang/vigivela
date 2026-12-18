@@ -317,7 +317,11 @@ Worth considering, also taken:
 
        The Mac's Claude also corrected B1: it had one refused set-user-ID run, missed at first.
    - **What this settles:** D14 holds, and the design's fifth draft takes it in, with the hold. How a Mac signs in is Open item 2.
-   - **The natural B2** (the token running out by itself) stays scheduled for 2026-12-18 09:07. A reminder in this session messages the Mac's pane.
+   - **The natural B2** (the token running out by itself): seen, in Vigivela's own renewals rather than with `b-call.sh`. When the reminder fired at 2026-12-18 09:07, round 3 of step 5 (`tasks/2026-12-17-live-subscription-runs`) was running on the Mac, so the look was made by stat only and nothing renewed by hand, as agreed with the user the evening before: the login file 0600, 699 bytes, last changed 2026-12-17 20:58:40 local. The renewals that ran out by themselves:
+     - Round 2 on the Mac, 2026-12-17 12:58:41Z: the token of B3 (11:22 local), about 9.6 hours old, renewed in 1.6 s.
+     - Round 3 on Linux, 2026-12-17 19:07Z: the token of step 5's sign-in (round 1), still current at 13:07Z, renewed before round 3's second order.
+     - Round 3 on the Mac, 2026-12-18 01:11:37Z: the token of 20:58 local, about 12.2 hours old, renewed in 1.4 s, the login file's time moved to 09:11:36 local, size unchanged; the order succeeded.
+     No hold, no keychain dialog, no person in any of them.
 2. **How a Mac signs Claude Code in for Vigivela: decided, D15.** Setup guides the sign-in itself, on both systems. What follows is the question as it was put. On a Mac a plain `claude auth login` puts the login in the keychain, where Vigivela's agent cannot use it. Trial 4 kept it as a file by signing in behind the closures. The specification says setup only shows a command and never signs in (fourth reader, finding 1). Ways:
    - (a) A small command of Vigivela's, such as `vigivela claude-login`. The owner runs it in their own terminal. It starts the unmodified `claude auth login` there, with the keychain closed and the login directory named. The terminal is handed straight to the program, so Vigivela sees nothing of the sign-in. It needs a new command in the specification. This is the main session's recommendation.
    - (b) Setup prints a `sandbox-exec` line with the closures for the owner to copy. No new command, but the line is long and easy to get wrong.
@@ -388,6 +392,6 @@ The test files changed in `877d967` and `3272f76` change nothing on Linux. They 
 - The specification, shown to the user before merge.
 - The merge, on the user's word.
 - The live checks of step 5 of the first version: a renewal with a real login of Vigivela's own on Linux and on a Mac, and a day-long run on the Mac.
-- The natural B2 on the Mac, on 2026-12-18 at 09:07.
+- ~~The natural B2 on the Mac~~: seen in step 5's renewals (Open item 1).
 - Open item 3 (item 4 closed).
 
