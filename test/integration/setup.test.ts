@@ -79,10 +79,6 @@ test.skipIf(!canTalk)('(1) a working wall and a signed-in Claude Code: setup ask
   assert.equal(settingsRows(m.sb), 0, 'nothing is chosen before the owner answers');
   setup.send('1\n');
   // The second choice: who pays. A subscription is signed in for Vigivela, with the stand-in's own sign-in.
-  const how = await setup.waitFor('Choose (b: go back): ');
-  assert.match(how, /1 {2}A subscription {3}your subscription \(max\) pays; Vigivela signs Claude Code in for itself/);
-  assert.match(how, /2 {2}A key {12}use of a key pays/);
-  setup.send('1\n');
   await setup.waitFor('3 of 3  Try it');
   const ask = await setup.waitFor('Send it? [Y/n] ');
   assert.match(ask, /One short message to Claude Code, behind the wall\. It uses a little of your subscription\./);
@@ -160,8 +156,6 @@ test.skipIf(!canTalk || MAC)('(2) with socat missing, setup shows the remedy, lo
   const gone = await t.waitFor('Choose (no default): ');
   assert.match(gone, /Without a wall, a coding agent, a check and a comparison will not run, and this machine will not be ready\./);
   t.send('1\n');
-  await t.waitFor('Choose (b: go back): ');
-  t.send('1\n');
   await t.waitFor('3 of 3  Try it');
   const done = await t.end();
   assert.equal(done.code, EXIT.failure, done.stdout);
@@ -233,7 +227,7 @@ test.skipIf(!canTalk)('(3) one AI found, signed in: it is listed with its payer 
   const again = openTerminal(m.sb, m.sb.base, ['setup']);
   await again.waitFor('Choose (no default): ');
   again.send('7\n');
-  await again.waitFor('Type 1 or 2: ');
+  await again.waitFor('Type 1, 2 or 3: ');
   again.send('\x04');
   await again.end();
   assert.equal(settingsRows(m.sb), 0);
@@ -354,8 +348,8 @@ test.skipIf(!canTalk)('(5) a key typed at the prompt reaches the machine\'s key 
   await new Promise<void>((resolve) => relay.listen(join(relayDir, 'vigivela.sock'), resolve));
   const t = openTerminal({ ...d.sb, env: { ...d.sb.env, VIGIVELA_RUNTIME_DIR: relayDir } }, d.sb.base, ['setup']);
   const list = await t.waitFor('Choose (no default): ');
-  assert.match(list, /2 {2}Model API {5}needs a key, paid for by use of that key/);
-  t.send('2\n');
+  assert.match(list, /3 {2}Model API {5}needs an Anthropic key, the one provider the model API speaks to in this version; paid for by use of that key/);
+  t.send('3\n');
   await t.waitFor('or press Enter to type the key itself: ');
   t.send('\n');
   await t.waitFor('(Enter: ANTHROPIC_API_KEY): ');
@@ -411,7 +405,7 @@ test.skipIf(!canTalk)('(5) a key pasted where its reference is asked for is not 
   const d = await setupModel(() => ({ say: 'ready' }), {}, { choose: false });
   const t = openTerminal(d.sb, d.sb.base, ['setup']);
   await t.waitFor('Choose (no default): ');
-  t.send('2\n');
+  t.send('3\n');
   await t.waitFor('or press Enter to type the key itself: ');
   t.send(`${pasted}\n`);
   const told = await t.waitFor('Choose (no default): ');
@@ -434,7 +428,7 @@ test.skipIf(!canTalk)('(6) broken off after the key is typed, the next setup sho
   const d = await setupModel(() => ({ say: 'ready' }), {}, { choose: false });
   const t = openTerminal(d.sb, d.sb.base, ['setup']);
   await t.waitFor('Choose (no default): ');
-  t.send('2\n');
+  t.send('3\n');
   await t.waitFor('press Enter to type the key itself: ');
   t.send('\n');
   await t.waitFor('(Enter: ANTHROPIC_API_KEY): ');
@@ -454,7 +448,7 @@ test.skipIf(!canTalk)('(6) broken off after the key is typed, the next setup sho
   const list = await next.waitFor('Choose (no default): ');
   assert.match(list, /Kept in this machine's key file: machine:anthropic-main/);
   assert.equal(list.includes(KEY), false);
-  next.send('2\n');
+  next.send('3\n');
   await next.waitFor('press Enter to type the key itself: ');
   next.send('machine:anthropic-main\n');
   await next.waitFor('Agree to that payer? [Y/n] ');
@@ -596,15 +590,9 @@ test.skipIf(!canTalk)('(13) the choice has two levels: what is found, then who p
   const t = openTerminal(m.sb, m.sb.base, ['setup']);
   const list = await t.waitFor('Choose (no default): ');
   assert.match(list, /1 {2}Claude Code {3}signed in, paid for by your subscription \(max\)/);
-  assert.match(list, /2 {2}Model API {5}needs a key/);
-  t.send('1\n');
-  const how = await t.waitFor('Choose (b: go back): ');
-  assert.match(how, /Who pays for Claude Code\?/);
-  assert.match(how, /1 {2}A subscription {3}your subscription \(max\) pays/);
-  assert.match(how, /2 {2}A key {12}use of a key pays\. With a key Vigivela calls the model itself \(the model API\); Claude Code is not used/);
+  assert.match(list, /3 {2}Model API {5}needs an Anthropic key/);
+  t.send('3\n');
   assert.equal(settingsRows(m.sb), 0);
-  // The key leads to the questions about where it is kept.
-  t.send('2\n');
   await t.waitFor('or press Enter to type the key itself: ');
   t.send('\x04');
   const done = await t.end();
@@ -626,9 +614,7 @@ test.skipIf(!canTalk)('(13) a subscription with Vigivela\'s login missing: setup
   const list = await t.waitFor('Choose (no default): ');
   assert.match(list, /1 {2}Claude Code {3}not signed in/);
   t.send('1\n');
-  await t.waitFor('Choose (b: go back): ');
   assert.equal(m.fake.logins().length, 0, 'nothing starts before the owner chooses a subscription');
-  t.send('1\n');
   const signed = await t.waitFor('3 of 3  Try it');
   assert.ok(signed.includes(`Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`), signed);
   assert.match(signed, /fake claude: open https:\/\/example\.invalid\/oauth\/authorize to sign in/, 'the program\'s own words reached the terminal');
@@ -654,8 +640,6 @@ test.skipIf(!canTalk)('(13) a sign-in that fails: setup says so, changes nothing
   const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT, authLogin: { fail: true } }, { wall: 'srt' });
   const t = openTerminal(m.sb, m.sb.base, ['setup']);
   await t.waitFor('Choose (no default): ');
-  t.send('1\n');
-  await t.waitFor('Choose (b: go back): ');
   t.send('1\n');
   const failed = await t.waitFor('Choose (no default): ');
   assert.match(failed, /fake claude: the sign-in failed/);
@@ -692,8 +676,6 @@ test.skipIf(!MAC || !canTalk)('(6, 13) on a Mac the sign-in runs under a profile
   const t = openTerminal(m.sb, m.sb.base, ['setup']);
   await t.waitFor('Choose (no default): ');
   t.send('1\n');
-  await t.waitFor('Choose (b: go back): ');
-  t.send('1\n');
   await t.waitFor('3 of 3  Try it');
   const [login] = m.fake.logins();
   assert.notEqual(login?.keychain, 'ok', 'the write under Library/Keychains was refused');
@@ -707,8 +689,6 @@ test.skipIf(!canTalk)('(13) the sign-in is started with the wall off too: Vigive
   const own = loginDirOf(m.sb);
   const t = openTerminal(m.sb, m.sb.base, ['setup']);
   await t.waitFor('Choose (no default): ');
-  t.send('1\n');
-  await t.waitFor('Choose (b: go back): ');
   t.send('1\n');
   const signed = await t.waitFor('3 of 3  Try it');
   assert.ok(signed.includes(`ok    signed in for Vigivela; the login is kept at ${own}`), signed);
@@ -727,8 +707,6 @@ test.skipIf(!canTalk)('(13) a login whose file is there while the program says i
   const list = await t.waitFor('Choose (no default): ');
   assert.match(list, /1 {2}Claude Code {3}not signed in/);
   t.send('1\n');
-  await t.waitFor('Choose (b: go back): ');
-  t.send('1\n');
   const signed = await t.waitFor('3 of 3  Try it');
   assert.ok(signed.includes(`ok    signed in for Vigivela; the login is kept at ${own}`), signed);
   assert.equal(m.fake.logins().length, 1, 'the login file existed, and the sign-in was started all the same');
@@ -738,16 +716,14 @@ test.skipIf(!canTalk)('(13) a login whose file is there while the program says i
   await t.end();
 });
 
-test.skipIf(!canTalk)('(13) a key under Claude Code means the model API: setup says Vigivela calls the model itself, and the default saved is the model API with that key', async () => {
+test.skipIf(!canTalk)('(13) the model API is the third choice: its line names Anthropic, and setup asks where the key is kept, with no word about Claude Code', async () => {
   const d = await setupModel(() => ({ say: 'ready' }), {}, { choose: false, env: { MODEL_KEY: KEY } });
   const t = openTerminal(d.sb, d.sb.base, ['setup']);
-  await t.waitFor('Choose (no default): ');
-  t.send('1\n');
-  const how = await t.waitFor('Choose (b: go back): ');
-  assert.match(how, /With a key Vigivela calls the model itself \(the model API\); Claude Code is not used/);
-  t.send('2\n');
+  const list = await t.waitFor('Choose (no default): ');
+  assert.match(list, /3 {2}Model API {5}needs an Anthropic key, the one provider the model API speaks to in this version/);
+  t.send('3\n');
   const told = await t.waitFor('or press Enter to type the key itself: ');
-  assert.match(told, /With a key Vigivela calls the model itself: the machine's default will be the model API, not Claude Code\./);
+  assert.doesNotMatch(told, /not Claude Code|Who pays for Claude Code/);
   t.send('env:MODEL_KEY\n');
   await t.waitFor('Agree to that payer? [Y/n] ');
   t.send('\n');
@@ -758,4 +734,35 @@ test.skipIf(!canTalk)('(13) a key under Claude Code means the model API: setup s
   const view = await show(d.sb);
   assert.equal(view.defaultExecutor?.executor, 'model-api');
   assert.equal(view.defaultExecutor?.credential, 'env:MODEL_KEY');
+});
+
+
+test.skipIf(!canTalk)('(13) the Codex CLI is the second choice: it is listed as not available, choosing it says so and asks again, and a valid answer then goes on', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
+  writeLogin(m.sb);
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  const list = await t.waitFor('Choose (no default): ');
+  assert.match(list, /2 {2}Codex CLI {5}not available in this version of Vigivela/);
+  t.send('2\n');
+  const told = await t.waitFor('Type 1, 2 or 3: ');
+  assert.match(told, /Codex CLI is not available in this version of Vigivela/);
+  assert.equal(settingsRows(m.sb), 0);
+  t.send('1\n');
+  await t.waitFor('3 of 3  Try it');
+  t.send('\x04');
+  await t.end();
+  assert.equal(settingsRows(m.sb), 0);
+});
+
+test.skipIf(!canTalk)('(13) choosing Claude Code goes to the subscription with no question about a key', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
+  writeLogin(m.sb);
+  const t = openTerminal(m.sb, m.sb.base, ['setup']);
+  await t.waitFor('Choose (no default): ');
+  t.send('1\n');
+  const next = await t.waitFor('3 of 3  Try it');
+  assert.doesNotMatch(next, /Who pays for Claude Code|A key|go back/);
+  t.send('\x04');
+  const done = await t.end();
+  assert.doesNotMatch(done.stdout, /Who pays for Claude Code|Choose \(b: go back\)|With a key Vigivela calls the model itself/);
 });

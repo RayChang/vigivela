@@ -430,63 +430,56 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     } else {
       out(`  1  Claude Code   ${claude.status === 'login_required' ? 'not signed in' : claude.status === 'not_installed' ? 'not installed' : 'cannot be used'}`);
     }
-    out(`  2  Model API     needs a key, paid for by use of that key`);
+    out('  2  Codex CLI     not available in this version of Vigivela');
+    out(`  3  Model API     needs an Anthropic key, the one provider the model API speaks to in this version; paid for by use of that key`);
     const kept = machineKeyNames();
     if (kept.length > 0) out(`                   Kept in this machine's key file: ${kept.map((n) => `machine:${n}`).join(', ')}`);
     const found = process.env[DEFAULT_KEY_NAME];
     if (found !== undefined && found !== '') out(`                   A key is in this shell's environment (${DEFAULT_KEY_NAME}). It is used only if you name it: env:${DEFAULT_KEY_NAME}`);
     let pick = await answer('  Choose (no default): ');
-    while (pick !== '1' && pick !== '2') pick = await answer('  Type 1 or 2: ');
+    for (;;) {
+      while (pick !== '1' && pick !== '2' && pick !== '3') pick = await answer('  Type 1, 2 or 3: ');
+      if (pick !== '2') break;
+      out('  Codex CLI is not available in this version of Vigivela.');
+      pick = await answer('  Type 1, 2 or 3: ');
+    }
     if (pick === '1') {
-      // The second choice: who pays, a subscription's sign-in or a key.
-      out('  Who pays for Claude Code?');
-      out(`  1  A subscription   ${claude.ok && claude.payer.startsWith('subscription:') ? `${payer(claude.payer)} pays` : 'your plan pays'}; Vigivela signs Claude Code in for itself`);
-      out('  2  A key            use of a key pays. With a key Vigivela calls the model itself (the model API); Claude Code is not used');
-      let how = await answer('  Choose (b: go back): ');
-      while (how !== '1' && how !== '2' && how.toLowerCase() !== 'b') how = await answer('  Type 1, 2 or b: ');
-      if (how.toLowerCase() === 'b') {
+      // Claude Code is paid for by its subscription, through Vigivela's own login, with the wall on or off. Sign in where it is missing, or
+      // where the program says it is not logged in (an ended login): the service's look is the measure.
+      const login = await call<LoginShowResult>('login.show', {});
+      if (!login.ok) {
+        out(`  ${login.reason ?? "Vigivela's login for Claude Code cannot be kept here."}`);
         out();
         continue;
       }
-      if (how === '1') {
-        // Vigivela's own login is the one Claude Code uses, with the wall on or off. Sign in where it is missing, or
-        // where the program says it is not logged in (an ended login): the service's look is the measure.
-        const login = await call<LoginShowResult>('login.show', {});
-        if (!login.ok) {
-          out(`  ${login.reason ?? "Vigivela's login for Claude Code cannot be kept here."}`);
-          out();
-          continue;
-        }
-        let state = await probe(blank(CLAUDE_CODE));
-        let needs = !login.present || (!state.ok && state.status === 'login_required');
-        while (needs) {
-          if (!(await signInForVigivela(login))) break;
-          state = await probe(blank(CLAUDE_CODE));
-          if (state.ok || state.status !== 'login_required' || /keychain/i.test(state.message)) break;
-          out('  The program still says it is not logged in.');
-          needs = await agree('  Start the sign-in again? [Y/n] ', true);
-        }
-        doctor = await call<DoctorView>('doctor.show', { cwd: '/' });
-        finding = findingOf(doctor, CLAUDE_CODE);
-        behind = finding?.level === 'ok';
-        if (!state.ok) {
-          out(`  ${state.message}`);
-          out();
-          continue;
-        }
-        if (!behind && wallUp(view.wall)) {
-          out('  Claude Code cannot work behind the wall here, so it is not offered.');
-          out();
-          continue;
-        }
-        if (state.payer.startsWith('subscription:')) {
-          out(`  ${USAGE_CREDITS_NOTE}`);
-          out(`  ${USAGE_CREDITS_REMEDY}`);
-        }
-        return { ...blank(CLAUDE_CODE), billing: state.payer, keep: false };
+      let state = await probe(blank(CLAUDE_CODE));
+      let needs = !login.present || (!state.ok && state.status === 'login_required');
+      while (needs) {
+        if (!(await signInForVigivela(login))) break;
+        state = await probe(blank(CLAUDE_CODE));
+        if (state.ok || state.status !== 'login_required' || /keychain/i.test(state.message)) break;
+        out('  The program still says it is not logged in.');
+        needs = await agree('  Start the sign-in again? [Y/n] ', true);
       }
+      doctor = await call<DoctorView>('doctor.show', { cwd: '/' });
+      finding = findingOf(doctor, CLAUDE_CODE);
+      behind = finding?.level === 'ok';
+      if (!state.ok) {
+        out(`  ${state.message}`);
+        out();
+        continue;
+      }
+      if (!behind && wallUp(view.wall)) {
+        out('  Claude Code cannot work behind the wall here, so it is not offered.');
+        out();
+        continue;
+      }
+      if (state.payer.startsWith('subscription:')) {
+        out(`  ${USAGE_CREDITS_NOTE}`);
+        out(`  ${USAGE_CREDITS_REMEDY}`);
+      }
+      return { ...blank(CLAUDE_CODE), billing: state.payer, keep: false };
     }
-    if (pick === '1') out('  With a key Vigivela calls the model itself: the machine\'s default will be the model API, not Claude Code.');
     const chosen = await chooseKey();
     if (chosen === null) {
       out();
