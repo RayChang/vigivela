@@ -4,9 +4,9 @@ summary: Pitfalls found while having Claude Code renew a login of Vigivela's own
 category: lessons
 tags: [lessons, claude-code, login, containment, testing, delegation]
 status: seedling
-sources: [tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/dispatch.md]
+sources: [tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md]
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Claude Code login renewal lessons
@@ -61,6 +61,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** A worker left sleep timers running after it reported. Each one that ended re-sent the same report, so the main session saw "finished" four times.
 - **Signal.** Repeated hand-backs that each said "this was only a timer".
 - **Tripwire.** Briefs forbid leaving timers or monitors running. A worker that keeps re-sending is stopped by its own task ID, and what it changed stays in place.
+
+## How long the access token lives was not known, so a natural run-out was waited for
+
+- **Failure mode.** The plan of trial 4 scheduled its natural B2 twelve hours after a renewal, to be sure the access token had run out by itself, and the drills of the hand-made expiry could not say how long a real one lasts. Waiting for the run-out cost a day of the plan.
+- **Signal.** The live runs of step 5 of the first version (`tasks/2026-12-17-live-subscription-runs/todo.md`) saw it four times without trying: a token was still `current` six hours after its renewal and had run out twelve hours after, every time, and one ran out within 9.6 hours. So it lives between 6 and 9.6 hours. The renewal before every run took about 0.7 s and no tokens when the token was current, and about 1.2 to 1.6 s when it renewed.
+- **Tripwire.** The day-long drill (`scripts/live-roles.ts --rounds 5 --every 6h`) has the check "at least one renewal after the first round ended renewed", and its record keeps each renewal's time and outcome, so a change in the token's life shows there.
 
 ## See also
 
