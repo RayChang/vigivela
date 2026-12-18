@@ -106,13 +106,14 @@ test('when the payer changed since the choice, the project is not ready and the 
   assert.match(f?.remedy ?? '', /--billing subscription:pro/);
 });
 
-test('an agent that is logged out is not ready, and the remedy is to log in', async () => {
+test('an agent that is logged out is not ready, and the remedy is Vigivela\'s own sign-in', async () => {
   const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
   await d.fake.set({ auth: { loggedIn: false }, scenarios: [GREETING] });
   const { code, view: v } = await view(d.sb, d.project);
   assert.equal(code, EXIT.failure);
   assert.equal(find(v, 'project_executor')?.level, 'problem');
-  assert.match(find(v, 'project_executor')?.remedy ?? '', /Log in with "claude"/);
+  assert.match(find(v, 'project_executor')?.remedy ?? '', /vigivela setup/);
+  assert.doesNotMatch(find(v, 'project_executor')?.remedy ?? '', /as that user|\(\/login\)/);
   assert.equal(find(v, 'executor', 'claude-code')?.level, 'attention');
   // Outside the project the same machine has no agent to work with at all.
   const outside = await view(d.sb, d.sb.base);

@@ -257,7 +257,7 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
   // The answer is not repeated in the message: it holds the account's details.
   if (!isRecord(status)) return unavailable(version, `"${name} auth status --json" did not answer with its status${answer.failed ? ` (${answer.failed})` : ''}.`);
   if (status.loggedIn !== true) {
-    return { status: 'login_required', program, version, billingSource: null, detail: 'Claude Code is not logged in for the user the service runs as. Log in with "claude" (/login) as that user. Vigivela uses a login of its own: run "vigivela setup" to sign in.' };
+    return { status: 'login_required', program, version, billingSource: null, detail: "Claude Code is not logged in with Vigivela's own login: it is missing or has ended; run \"vigivela setup\" to sign in." };
   }
   if (options.loginAsFile === true && !existsSync(claudeCodeNeeds(env, program).read[1] ?? '')) {
     return {

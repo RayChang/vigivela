@@ -484,3 +484,11 @@ test('a path a process writes may neither hold nor lie within the work copy, a h
     assert.equal(refusal.message.includes('/w/') || refusal.message.includes('/opt/'), false, refusal.message);
   }
 });
+
+test('an unavailable wall still passes on what a process needs to name its own login', async () => {
+  const { unavailableWall } = await import('../../src/engine/wall.ts');
+  const wall = unavailableWall('bwrap is not installed');
+  const out = wall.environment({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: '/w/login', ANTHROPIC_API_KEY: 'made-up-not-a-key' }, { hosts: [], inherit: ['CLAUDE_CONFIG_DIR'] } as never);
+  assert.equal(out.CLAUDE_CONFIG_DIR, '/w/login');
+  assert.equal(out.ANTHROPIC_API_KEY, undefined);
+});
