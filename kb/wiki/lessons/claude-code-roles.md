@@ -4,9 +4,9 @@ summary: Pitfalls found while letting Claude Code play the resolver, the arbiter
 category: lessons
 tags: [lessons, claude-code, containment, testing, delegation]
 status: seedling
-sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md]
+sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md]
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Claude Code roles lessons
@@ -66,6 +66,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** Two whole suites on the Mac took 74 and 55 minutes with 40 and 41 sleeps, and timed out in a dozen places. The second ran under `caffeinate -i`, which does not keep awake a Mac that is already asleep and running only in its dark wakes.
 - **Signal.** Every failing file passed when run alone with the Mac awake, but two that were real faults (the two lessons above); `pmset` logged the sleeps.
 - **Tripwire.** A suite on the Mac runs under `caffeinate -is` (on mains power), and a failure is run alone before it counts.
+
+## A live run's time and use were estimated far too high
+
+- **Failure mode.** Round 2 of step 5 of the first version (every role once, then a canary run, on Claude Code on a subscription) was estimated at 1.5 to 2 hours and 0.6 to 1 million tokens, from a guess of how long one run of Claude Code takes and a multiple of trial 3's 38787-token order. It took four minutes and about 470 thousand tokens on each machine. A plan built on the estimate kept the user waiting for a run that was long over, and the third round's spacing was told as a working time rather than as the time the token needed to run out.
+- **Signal.** The record of round 2 (`tasks/2026-12-17-live-subscription-runs/live/round2-linux.json`): five orders between 36 and 64 seconds each, 69 to 136 thousand tokens each with the cached input counted; a small order with the evaluator's two calls is about 60 to 80 thousand tokens and under a minute.
+- **Tripwire.** An estimate of a live run starts from the per-order figures of the last record of the same kind (its `usage.byPhase` and the times of its runs), not from a guess, and says which part is waiting (a spacing between rounds) and which is work.
+
+## The evaluator declined to judge one order in ten
+
+- **Failure mode.** In round 3 of step 5, the Mac's fifth order, the evaluator ran three commands of its own on the delivered file and then said `cannot_judge` on a criterion it had passed in the nine orders before, so the service concluded `escalate` at `accept`. In shadow the person approved; under `auto` the order would have waited for a person. A drill that counted only passes would have read it as a pass or a failure.
+- **Signal.** The drill's line "the evaluator's pass ... cites a run the service recorded" said `not brought about` (no pass to check) and the record kept `said: cannot_judge`.
+- **Tripwire.** The drill reports a missing pass as `not brought about` (criterion 10 of the task), never as a pass, and the judgment `cannot_judge` stays an escalation to a person in the engine: the safe way for the evaluator to fail. How often it happens on real work is for the Acme pilot to show.
 
 ## See Also
 

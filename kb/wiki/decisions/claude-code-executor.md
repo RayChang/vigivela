@@ -4,9 +4,9 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md]
 created: 2026-12-13
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Claude Code as a project's executor
@@ -45,6 +45,10 @@ Rejected:
 - the owner renewing by hand outside the wall;
 - Vigivela storing and refreshing tokens itself, which the provider's terms forbid ("developers may not collect, store, or intermediate Claude.ai credentials or session tokens");
 - a vendor's real model name for the call, which a provider might one day answer.
+
+## The first version's live runs (2026-12-18)
+
+Step 5 of the first version ran every role on Claude Code on a subscription, under the basic policy, behind the wall, on Linux and on a Mac, from setup's own sign-in (`tasks/2026-12-17-live-subscription-runs/todo.md`). Round 2: every scenario as foreseen and a clean canary run, 29 of 29 checks on each machine, in about four minutes. Round 3: five orders six hours apart on one service, all succeeded with no sign-in between, the login renewed by itself when the token had run out. The first version's acceptance ("runs fully on a Claude Code subscription") holds on both machines; the Acme pilot is the last step.
 
 ## What stays open
 

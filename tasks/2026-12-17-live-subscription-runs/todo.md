@@ -85,7 +85,7 @@ Each is read from the script's record and the service's database, on each machin
 - [x] Round 1 on Linux and on the Mac (2026-12-17)
 - [x] Round 2 on Linux and on the Mac (2026-12-17, 29 of 29 ok on each)
 - [x] Round 3 on Linux and on the Mac (2026-12-17 to 2026-12-18; Linux 36 of 36 ok, the Mac 35 ok and 1 not brought about)
-- [ ] Results
+- [x] Results (2026-12-18)
 
 ## Round 1 on Linux (2026-12-17, on the user's word "開始第一輪")
 
@@ -171,6 +171,15 @@ Both runs ended by themselves, exit 0: Linux 13:07:16Z (12-17) to about 13:08Z (
 - Nothing left behind: no unit, no service of the drill, no temporary folder, on either machine; the user's own service on the Mac (pid 48777) untouched. The Mac's login file 0600, 699 bytes, last changed by the 21:11 local renewal.
 - Criterion 8 holds on both machines.
 
+## The user's decisions after the rounds (2026-12-18)
+
+Asked in plain words after round 3, answered "1. 好 2. 修 3. 套 4. 合併":
+
+1. **Open item 1: yes,** setup's first question becomes "1. Claude Code 2. Codex CLI 3. Model API", and a coding agent is asked next who pays. Assumptions of the main session, to be shown to the user with the change (each falsified by the user saying otherwise): Codex CLI has no adapter yet, so it is listed as not available in this version and cannot be chosen; a key under Claude Code keeps today's meaning, that Vigivela then calls the model itself and the key stays out of the wall (the rule "the model key never enters the wall" stands), so it leads to the model API. The specification changes with it, shown before merge.
+2. **Open items 2 and 4: fix** `doctor`'s two lines.
+3. **Open item 3: accept the basic policy** in the user's project before the Acme pilot, when that project is registered (step 6).
+4. **Merge** this branch into `develop`.
+
 ## Open items
 
 1. **What setup asks first.** The user, at step 2 of setup (2026-12-17): the first question should list the coding agents by name and the model API: "1. Claude Code 2. Codex CLI 3. Model API"; only a coding agent is then asked "a subscription or a key"; the model API goes straight to its key. The present list matches but for Codex CLI, which is not built (further executors come after the first version). To decide after the rounds: what "a key" under a coding agent means. Today it leads to the model API, because the model key never enters the wall; a coding agent paid by a key would need its key inside the wall. Ways: drop the key under a coding agent, or change that rule. The user's call; the specification changes with it.
@@ -178,3 +187,16 @@ Both runs ended by themselves, exit 0: Linux 13:07:16Z (12-17) to about 13:08Z (
 4. **`doctor`'s advice when Claude Code is not logged in.** The Mac's Claude ran `doctor` before round 1 with a throwaway state and an empty home (2026-12-17): the line on Claude Code said "Claude Code is not logged in for the user the service runs as. Log in with \"claude\" (/login) as that user", which points the owner at their own login; D11 of the login renewal sets that login aside, and the next line ("Vigivela has no login of its own ... run \"vigivela setup\"") says the right thing. The same run showed that the probe's `auth status`, run outside any wall even with no login of Vigivela's own, writes `.claude.json` and a backup of it into the login place. Both to look at with item 2.
 3. **The project's policy.** `init` accepts no checks and no policy, so orders of the user's own project ask a person at every gate until `vigivela policy accept --basic` is run. Round 2 uses its own service and accepts the basic policy there; the user's project is untouched. Before the Acme pilot, the owner accepts a policy in that project.
 
+## Results
+
+- **Starting commit:** `develop` at `11dfefa`. Branch `test/live-subscription-runs`, worktree `.worktrees/test-live-subscription-runs`.
+- **What was built:** `scripts/live-roles.ts` gained `--executor claude-code`, `--policy basic`, scenario `fail`, the canary run and `--rounds`/`--every` (`e561741`); `test/integration/live-roles-dry.test.ts` covers them with the stand-in Claude Code. The model API path is unchanged when the new options are left out.
+- **Checks of the code:** red first, 11 new cases failing (`tmp/step5/red.txt` of the session); then `bun run build` pass, `bun run typecheck` pass, the two drill files 39 pass 0 fail; the verifier (fresh, sonnet): `VERDICT: PASS`, the whole suite `bun run test` 1144 pass, 25 skip, 0 fail, exit 0. The Mac's dry run of `e561741`: 39 pass, 0 skip, 0 fail. Not compared: whether the 25 skips are all older than this branch (the verifier did not run the base).
+- **The live runs, each on the user's word:**
+  - Round 1 (setup, init), both machines: criterion 1 holds (on the Mac with the `ant` sign-in of the working note: a sign-in of another program, outside the wall).
+  - Round 2, both machines: exit 0, 29 of 29 checks `ok` each; 469036 tokens (Linux) and 507594 (the Mac), about four minutes each. Criteria 2 to 7 and 9 hold on both.
+  - Round 3, both machines, a day each: 5 of 5 orders succeeded with no sign-in between, two renewals each that renewed; Linux 36 of 36 `ok` (349426 tokens), the Mac 35 `ok` and 1 `not brought about` (342421 tokens). Criterion 8 holds on both; criterion 10 applied once (the evaluator's `cannot_judge`, Round 3, the end).
+- **Artifacts:** `live/round2-linux.json`, `live/round2-mac.json`, `live/round3-linux.json`, `live/round3-mac.json`; nothing of the login, the plan's name, the account or a home path in them (grep, and the scan at each commit).
+- **Not covered, or weaker than written:** criterion 7 is read for the orders' runs only: a canary run's renewals are not order events, so the canary run's own runs are not shown to be preceded by one (the verifier's finding; recorded in the script). The evaluator's draft review and judgment were measured in shadow: the person's command decided every gate but `change`.
+- **KB:** captured in [[lessons/claude-login-renewal]], [[lessons/claude-code-roles]] and [[decisions/claude-code-executor]]; lint 0 errors, 0 warnings.
+- **Left:** the user's decisions above (items 1 and 2 on a new branch; item 3 at step 6); the Acme pilot (step 6).

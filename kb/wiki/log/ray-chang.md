@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-18] capture | What the first version's live runs on a subscription showed
+- Rounds 2 and 3 of step 5 on Linux and on the Mac: every role on Claude Code on a subscription, and a day without a sign-in.
+- Pages updated: [[lessons/claude-login-renewal]] (how long the access token lives), [[lessons/claude-code-roles]] (the estimate of a live run; the evaluator declining once), [[decisions/claude-code-executor]] (the live runs)
+
 ## [2026-12-17] lint | Health check: 0 errors, 0 warnings, 0 info
 - Mode: structural
 - Pages scanned: 40
