@@ -318,7 +318,7 @@ export function unavailableWall(detail: string, remedy = 'Install bubblewrap'): 
     containment: { mode: 'unavailable', detail },
     wrap: () => Promise.reject(new WallRefusal(message)),
     refuses: () => message,
-    environment: (env) => walledEnvironment(env),
+    environment: (env, needs) => walledEnvironment(env, needs),
     close: async () => {},
   };
 }
