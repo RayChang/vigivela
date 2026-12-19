@@ -24,8 +24,22 @@ Started 2026-12-19 from `develop` at `86c0139`, branch `test/hodmi-pilot-run`. T
 - [x] The user's `vigivela init` (2026-12-19): project registered; of the eight sources found they left out the `dispatch` and `kb-wiki` skills on the main session's advice (dispatch hands work to subagents, which the walled agent has none of; kb-wiki maintains the KB, unrelated and long). Kept: `AGENTS.md`, `CLAUDE.md`, `kb/wiki/index.md`, skills `building-components`, `design-system`, `shadcn`. Init made the empty key file and added its line to the copy's `.gitignore`. Executor: Claude Code on the machine's default subscription, recorded as the project's own choice.
 - [x] `.vigivela/checks.json` written by the main session after the user went on to `vigivela checks` (2026-12-19): one check `web-unit`, run `bun --cwd apps/web test ./test/unit`, 600 s, `appliesTo` `apps/web`, `dependsOn` `apps/web/test`, `apps/web/bunfig.toml`, `apps/web/package.json` (a write there needs a listed deliverable). Read back by `vigivela checks`: valid, not accepted.
 - [x] The user accepted the basic policy (`sha256:2d6bf35c…`, 02:33:43Z) and the checks file (`sha256:3c80866a…`, 02:34:22Z) on 2026-12-19; `vigivela checks` says the file in the project is the accepted one. `vigivela policy accept --basic` (their decision of 2026-12-18); the choice on registering the unit suite as an acceptance check.
-- [ ] The user submits; intake, questions, approval, work, acceptance, the iPhone observation, the report.
-- [ ] The comparison with `4d2897d`; Results.
+- [x] Submitted by the user at 02:36:49Z in the plan's words (in Chinese): `ord_01MA62HFAX6D285BSETBFZJV0S`.
+- [x] Intake 02:36:51Z to 02:37:31Z, no question. Goal, scope (the shared switcher, both variants, every touch opening including the overview's sticky row through the controlled `open` prop), two deliverables (the switcher and its test file), constraints, three stop conditions, 3 attempts. Criteria B to H plus the standing `check:web-unit`; baseline B to F fail. Scope leaves out the layout once the keyboard shows after tapping search, which the plan's second criterion asks for on the iPhone (the real fix `4d2897d` has a keyboard-viewport part and also touched other dialogs: 12 files).
+- [x] The evaluator agreed in round 1 (02:37:51Z to 02:38:18Z). Approval request named the test file as something `web-unit` rests on.
+- [x] The user approved at state version 4 (02:55:51Z). Attempt 1: work copy 17 s (1.4 GB), Claude Code 02:56:08Z to 02:58:09Z, 2 files brought in, nothing left out.
+- [x] Review 1 (02:58:09Z to 03:00:37Z): `web-unit` exit 0 in 42.6 s; B to F pass by `text_contains` (a word in the component, the test names in the test file); the evaluator ran `cat`, `cat`, `bun`, `grep` and its verdict on G is kept from the person (shadow). Waiting: `judgment_pending` for G (person) and H (iPhone), state version 8.
+- [x] Main session's own check of G (for the user's judgment): the diff adds a document-level `pointerdown`/`keydown` listener that remembers whether the last press was a touch, and `onOpenAutoFocus` on both the sheet and the popover focuses the cmdk list (`tabIndex -1` in cmdk, so focusable in a browser) after a touch; keyboard and mouse keep Radix's default. The test file has only additions (149 lines, 20 tests); public props unchanged. Run against the original component in a detached review copy of `639025b` with the new test file: the 14 touch tests fail, the keyboard and mouse tests pass (whole suite 1722 pass, 14 fail; `bun --cwd apps/web test <file>` runs the whole suite, the file argument is not applied). With the change all pass. Review copy removed.
+- [ ] H on an iPhone: how to reach the change from the phone is open (the server's firewall admits no web port from the LAN).
+- [ ] The comparison with `4d2897d`; the report; Results.
+
+## Findings of the pilot so far
+
+1. Nobody is told when an order waits for a person: the owner must run `vigivela list` or `vigivela status` (the user, 2026-12-19, found it; the plugin of phase 4 was to cover it).
+2. `next action` while running reads "executor: Carry out step execute.": internal words, no attempt number or start time.
+3. While Claude Code works there is no progress and no token count until the call returns.
+4. Criteria proved by `text_contains` read as `pass` in status though they show only that a word is present; the behaviour rests on `web-unit` and on G.
+5. Intake left out the keyboard-open layout that the plan's second criterion asks for (see above).
 
 ## Follow-ups
 
