@@ -23,6 +23,8 @@ Branch `feature/usage-record-models`, worktree `.worktrees/feature-usage-record-
 ## Working notes
 
 - Commands so far, documents only: `bun install --frozen-lockfile`, `bun run build`, and the probe, a temporary copy of `test/integration/drill-claude-code-roles.test.ts` that printed `usage_records` (run with `-t 'the time limit of the executor covers a role call'` and `--timeout 30000`, removed afterwards). Output: one record, `claude-code:intake:r1:1`, 3250 tokens; the role call `negotiate` stands as `error` with no usage record.
+- `src/executor/openai-responses.ts` is a client for another provider that nothing imports yet, and it makes no usage entry, so it is outside this task. Whoever makes it an executor fills the new fields then: it already returns the model that answered and tells `none` from `unknown` usage.
+- The whole suite takes about 34 minutes here. A run before the first change was started and stopped again: `src/`, `test/` and `scripts/` are those of `develop` at `808adce`. A failure met later is compared by running that test on a checkout of `808adce`.
 - `bun test` on one file needs `--timeout 30000`, as the suite's own script has; with the default of 5 s the drill fails.
 - Claude Code's documentation (Agent SDK, cost tracking and ResultMessage, read 2026-12-19): `usage` covers the top-level loop only, `modelUsage` every model call made through the query pipeline, compaction included; it is called an estimate. Result subtypes: `success`, `error_during_execution`, `error_max_turns`, `error_max_budget_usd`, `error_max_structured_output_retries`.
 
