@@ -54,10 +54,23 @@ Also seen: `modelUsage` gives each model a `canonicalModel` and a `provider`, wh
 
 A verifier that did not write it found the records and the figures above right, and one fault in `--misnamed-check`: an order that came to no proposal, with no answer refused, was recorded as "the first answer was in shape" and passed. It also took the mending of any fault for the one asked for. Both are fixed, the first seen red. Neither touches the run above: there the refusal named the check, and the corrected answer became the proposal.
 
-The dry test then failed on the Mac, all of it, where it had passed on Linux. Its temporary directory made the path of the service's socket too long there, which is a lesson already on record (`kb/wiki/lessons/judging-roles.md`) and was not followed. It also showed an older fault of `scripts/live-claude-code.ts` and `scripts/live-model-api.ts`: where the service does not start, the script waited for an end that had already come and wrote no record. Both scripts are fixed; the first has a test, seen red on Linux. The second has the same three lines and no test of its own for this. The helper for a short directory is now shared (`test/helpers/harness.ts`).
+The dry test then failed on the Mac, all of it, where it had passed on Linux. Its temporary directory made the path of the service's socket too long there, which is a lesson already on record (`kb/wiki/lessons/judging-roles.md`) and was not followed. It also showed an older fault of `scripts/live-claude-code.ts` and `scripts/live-model-api.ts`: where the service does not start, the script waited for an end that had already come and wrote no record. Both scripts are fixed; the first has a test, seen red on Linux. The second has the same lines and no test of its own for this. The helper for a short directory is now shared (`test/helpers/harness.ts`).
+
+A second verifier checked both fixes: PASS, no defects. With either fix put back to its old text, the test for it failed. It read the block in `scripts/live-model-api.ts` and did not run it. Left as they were, both older than this task: the two scripts wait without a limit for a service that ignores SIGTERM, and they do not handle a service that cannot be spawned at all (`scripts/live-claude-code.ts`, `scripts/live-model-api.ts`; deferred, since they are run by hand and watched).
+
+### The whole suite at `7254970`, 2026-12-19
+
+`bun run build`, `bun run typecheck` and `bun run test`, on both systems at the same time; checkpointer conformance on both: same results as MemorySaver. Nothing under `src/` differs from `a3a77e7`.
+
+| System | Pass | Skip | Fail | Tests | Duration |
+|---|---|---|---|---|---|
+| Linux | 1217 | 25 | 0 | 1242 in 103 files | 35 min |
+| Mac | 1193 | 49 | 0 | 1242 in 103 files | 19 min |
+
+On the Mac the five changed files of `scripts/` and `test/` were copied over the checkout of `a3a77e7`; their checksums were the same on both machines.
 
 ### What follows, for the user to decide
 
 - **The order's total stays as it is.** Both figures are recorded with every call, so a difference in a later, longer order shows itself in its report.
-- **The pattern for check names goes into the schema of a proposal**, so that the pilot's fault is prevented in the first run and the correction run stays as the backstop. Small. Both executors share the schema, so whether the model API accepts the keyword is checked against its documentation first.
+- **The pattern for check names goes into the schema of a proposal**, so that the pilot's fault is prevented in the first run and the correction run stays as the backstop. Small. Both executors share the schema. The documentation of the model API (structured outputs, read 2026-12-19) accepts simple patterns with character classes and `*`, `+`, `?`, and says that `{n,m}` with a large range may be refused with a 400. `CHECK_NAME` ends in `{0,63}`, so the schema gets its characters only (`^[a-z0-9][a-z0-9._-]*$`) and the service goes on checking the length. The model API itself was not called.
 - **E3, progress while Claude Code works, can be built** as planned; it changes a sentence of the maintained specification (Open item 14 of the plan).
