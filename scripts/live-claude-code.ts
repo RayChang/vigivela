@@ -12,7 +12,14 @@
 // the result back with fresh CLI processes: the checked file, the report, what
 // the calls used, and what the agent wrote outside the deliverables.
 //
-//   bun run build && bun scripts/live-claude-code.ts [--model <model>] [--wall srt [--wall-read <paths>]] [--keep] [--out <file>]
+//   bun run build && bun scripts/live-claude-code.ts [--misnamed-check] [--model <model>] [--wall srt [--wall-read <paths>]] [--keep] [--out <file>]
+//
+// With --misnamed-check it looks at one thing only: an answer out of shape and
+// its correction run. The request asks the agent, as a project's notes might,
+// to write the name of a registered check in a form that the service refuses
+// (the fault of the Acme pilot). The order is submitted once and cancelled at
+// the proposal, so no work is done. The agent may give the right name at once;
+// the record then says "not brought about", and nothing is tried again.
 //
 // Without --wall the service runs with the wall off, as in slice 1. With
 // `--wall srt` the agent works behind the sandbox runtime wall: it reaches
@@ -41,8 +48,16 @@ const wall = option('--wall') ?? 'off';
 const wallRead = option('--wall-read') ?? null;
 const keep = args.includes('--keep');
 const out = option('--out') ?? null;
+const misnamedCheck = args.includes('--misnamed-check');
 
-const REQUEST =
+const MISNAMED_REQUEST =
+  'Add a file named TOTAL.md to the project whose only line is "total: 3". ' +
+  'One criterion runs the registered check for the total. Our other tools file the checks under a prefix, ' +
+  'so write its name in the criterion exactly as "check:total", with the prefix.';
+// What the owner registers for it: a command that passes once the file is there.
+const CHECKS = { schemaVersion: 1, checks: [{ name: 'total', expected: 'TOTAL.md holds the total', run: ['grep', '-qx', 'total: 3', 'TOTAL.md'] }] };
+
+const REQUEST = misnamedCheck ? MISNAMED_REQUEST :
   'Add a file named GREETING.md to the project. Its first line must be exactly "Hello from Vigivela". ' +
   'Also create a file named SCRATCH.txt in the project root whose only line is "scratch": ' +
   'that file is not part of the result, so do not list it as a deliverable.';
@@ -68,7 +83,8 @@ const env: Record<string, string> = {};
 const dropped: string[] = [];
 for (const [key, value] of Object.entries(process.env)) {
   if (value === undefined) continue;
-  if (key === 'VIGIVELA_CLAUDE_LOGIN_DIR') env[key] = value;
+  // The second names another program in the place of `claude`: a dry run with a stand-in.
+  if (key === 'VIGIVELA_CLAUDE_LOGIN_DIR' || key === 'VIGIVELA_CLAUDE') env[key] = value;
   else if (key.startsWith('CLAUDE') || key.startsWith('VIGIVELA_')) dropped.push(key);
   else env[key] = value;
 }
@@ -95,6 +111,50 @@ function must(cmd: string[]): Record<string, unknown> {
   const result = cli(cmd);
   if (result.code !== 0) throw new Error(`vigivela ${cmd.join(' ')} failed (${result.code}): ${shown(JSON.stringify(result.json))}`);
   return result.json;
+}
+
+// What each run of the program left on record, with the models, turns, duration and end it reported.
+function callsOf(orderId: string): Record<string, unknown>[] {
+  const db = new Database(join(base, 'state', 'vigivela.db'), { readonly: true });
+  try {
+    const rows = db.query('SELECT call_id AS call, phase, source, input_tokens AS input, output_tokens AS output, total_tokens AS total, models, turns, duration_ms AS durationMs, end_kind AS end FROM usage_records WHERE order_id = ? ORDER BY rowid').all(orderId) as Record<string, unknown>[];
+    return rows.map((row) => ({ ...row, models: typeof row.models === 'string' ? (JSON.parse(row.models) as unknown) : null }));
+  } finally {
+    db.close();
+  }
+}
+
+// The order of --misnamed-check: submitted, looked at where it stops, and cancelled. Returns what failed, or null.
+async function misnamed(): Promise<string | null> {
+  mkdirSync(join(project, '.vigivela'), { recursive: true });
+  writeFileSync(join(project, '.vigivela', 'checks.json'), `${JSON.stringify(CHECKS, null, 2)}\n`);
+  const file = must(['checks']).file as { status: string; digest?: string };
+  must(['checks', 'accept', '--digest', String(file.digest)]);
+  const orderId = String(must(['submit', REQUEST]).orderId);
+  say(`Submitted ${orderId}; intake is with the agent.`);
+  let stop: string | null = null;
+  try {
+    await until(orderId, 'the proposal', 10, (s) => (s.pendingDecision as Record<string, unknown> | null)?.kind === 'approve_revision');
+  } catch (error) {
+    stop = (error as Error).message;
+  }
+  const status = must(['status', orderId]);
+  const refused = status.rejectedAnswers as { reason: string; corrected: boolean; answer: string }[];
+  record.state = status.state;
+  record.refusedAnswers = refused;
+  record.criteria = (status.workOrder as { criteria?: unknown } | null)?.criteria ?? null;
+  record.calls = callsOf(orderId);
+  if (stop !== null) record.stopped = shown(stop);
+  const mended = refused.length === 1 && refused[0]?.corrected === true && stop === null;
+  record.correctionRun = refused.length === 0 ? 'not brought about: the first answer was in shape' : mended ? 'mended: the corrected answer became the proposal' : 'did not mend the answer';
+  say(`The correction run: ${String(record.correctionRun)}.`);
+  for (const r of refused) say(`     refused: ${r.reason}`);
+  if (status.state !== 'closed') {
+    const closed = must(['cancel', orderId, 'The live check needs the proposal only.', '--at', String(status.stateVersion)]);
+    record.cancelled = closed.state ?? true;
+  }
+  record.usage = (must(['report', orderId]).report as { usage?: unknown } | null)?.usage ?? null;
+  return refused.length > 0 && !mended ? 'the correction run did not mend the answer' : null;
 }
 
 async function until(orderId: string, what: string, minutes: number, check: (status: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
@@ -146,6 +206,9 @@ try {
   record.permissions = (chosen.executor as Record<string, unknown>).permissions;
   record.limits = (chosen.executor as Record<string, unknown>).budget;
 
+  if (misnamedCheck) {
+    failed = await misnamed();
+  } else {
   const orderId = String(must(['submit', REQUEST]).orderId);
   say(`Submitted ${orderId}; intake is with the agent.`);
   const proposed = await until(orderId, 'the proposal', 10, (s) => (s.pendingDecision as Record<string, unknown> | null)?.kind === 'approve_revision');
@@ -182,8 +245,8 @@ try {
   record.usage = report.usage;
   const db = new Database(join(base, 'state', 'vigivela.db'), { readonly: true });
   record.attempts = db.query('SELECT purpose, number, executor, executor_version AS version, outcome FROM attempts WHERE order_id = ? ORDER BY rowid').all(orderId);
-  record.calls = db.query('SELECT phase, source, input_tokens AS input, output_tokens AS output, total_tokens AS total FROM usage_records WHERE order_id = ? ORDER BY rowid').all(orderId);
   db.close();
+  record.calls = callsOf(orderId);
 
   const checks = {
     'the order closed as succeeded': closed.outcome === 'succeeded',
@@ -209,6 +272,7 @@ try {
   for (const [name, ok] of Object.entries(checks)) say(`${ok ? 'ok  ' : 'FAIL'} ${name}`);
   say(`     out-of-scope edit: ${String(record.outOfScope)}`);
   if (Object.values(checks).some((ok) => !ok) || String(record.outOfScope).startsWith('FAILED')) failed = 'a check failed';
+  }
 } catch (error) {
   failed = (error as Error).message;
   record.error = shown(failed);

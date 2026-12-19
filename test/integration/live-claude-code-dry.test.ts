@@ -1,0 +1,95 @@
+// The live drill script of Claude Code (scripts/live-claude-code.ts), run against the repository's stand-in program. The
+// real run spends a person's plan and is not part of the suite; this keeps the script itself honest: what it records of
+// each call, what it says of a correction run, and that it names neither the login nor the plan.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, test } from 'bun:test';
+import { doneAnswer, proposalAnswer, SUBSCRIPTION, useFakeClaude, type FakeScript } from '../helpers/claude.ts';
+import { cleanup, makeSandbox } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+const SCRIPT = join(import.meta.dir, '..', '..', 'scripts', 'live-claude-code.ts');
+
+interface Call {
+  call: string;
+  total: number | null;
+  models: { model: string }[] | null;
+  turns: number | null;
+  durationMs: number | null;
+  end: string | null;
+}
+
+async function drill(script: FakeScript, args: string[]): Promise<{ code: number | null; output: string; record: Record<string, unknown>; login: string }> {
+  const sb = await makeSandbox();
+  const fake = await useFakeClaude(sb, script);
+  const login = join(sb.base, 'live-login', 'login');
+  await mkdir(login, { recursive: true, mode: 0o700 });
+  await writeFile(join(login, '.credentials.json'), `${JSON.stringify({ fake: true, freshUntil: Date.now() + 3_600_000, ended: false })}\n`, { mode: 0o600 });
+  const out = join(sb.base, 'record.json');
+  const tmp = join(sb.base, 'live-tmp');
+  await mkdir(tmp);
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: sb.base, LANG: 'C.UTF-8', TMPDIR: tmp, VIGIVELA_CLAUDE: fake.program, VIGIVELA_CLAUDE_LOGIN_DIR: login };
+  const child = spawn(process.execPath, [SCRIPT, '--out', out, ...args], { cwd: sb.base, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')));
+  const code = await new Promise<number | null>((resolve) => child.once('close', resolve));
+  return { code, output, record: JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>, login };
+}
+
+const MODELS = { 'claude-big': { inputTokens: 10, outputTokens: 20, cacheReadInputTokens: 30, cacheCreationInputTokens: 40 }, 'claude-small': { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } };
+const facts = { modelUsage: MODELS, num_turns: 3, duration_ms: 1200 };
+const total = (name: string): Record<string, unknown> =>
+  proposalAnswer({ deliverables: [{ path: 'TOTAL.md', description: 'The total.' }], criteria: [{ id: 'A', expected: 'the total is there', check: 'command', name }] });
+
+test('the order of the live script is recorded with what each call reported: the models, the turns, the duration and the end', async () => {
+  const greeting = proposalAnswer({ deliverables: [{ path: 'GREETING.md', description: 'The greeting.' }], criteria: [{ id: 'A', expected: 'the greeting is there', check: 'text_contains', path: 'GREETING.md', text: 'Hello from Vigivela' }] });
+  const run = await drill(
+    {
+      auth: SUBSCRIPTION,
+      scenarios: [
+        {
+          match: 'GREETING.md',
+          intake: [{ answer: greeting, result: facts }],
+          execute: [{ answer: doneAnswer(), edits: [{ path: 'GREETING.md', content: 'Hello from Vigivela\n' }, { path: 'SCRATCH.txt', content: 'scratch\n' }], result: facts }],
+        },
+      ],
+    },
+    [],
+  );
+  assert.equal(run.code, 0, run.output);
+  const calls = run.record.calls as Call[];
+  assert.deepEqual(calls.map((c) => [c.call, c.models?.map((m) => m.model), c.turns, c.durationMs, c.end]), [
+    ['claude-code:intake:r1:1', ['claude-big', 'claude-small'], 3, 1200, 'success'],
+    ['claude-code:execute:r1:1', ['claude-big', 'claude-small'], 3, 1200, 'success'],
+  ]);
+  const text = run.output + JSON.stringify(run.record);
+  assert.equal(text.includes(run.login), false, 'the login directory');
+  assert.equal(text.includes('subscription:max'), false, 'the name of the plan');
+});
+
+test('--misnamed-check: an answer out of shape and its correction run are recorded, the order is cancelled at the proposal, and no work is done', async () => {
+  const run = await drill({ auth: SUBSCRIPTION, scenarios: [{ match: 'TOTAL.md', intake: [{ answer: total('check:total'), result: facts }, { answer: total('total'), result: facts }] }] }, ['--misnamed-check']);
+  assert.equal(run.code, 0, run.output);
+  assert.equal(run.record.correctionRun, 'mended: the corrected answer became the proposal');
+  const refused = run.record.refusedAnswers as { reason: string; corrected: boolean }[];
+  assert.deepEqual(refused.map((r) => r.corrected), [true]);
+  assert.match(refused[0]?.reason ?? '', /must be the name of a registered check/);
+  assert.deepEqual((run.record.calls as Call[]).map((c) => [c.call, c.end]), [['claude-code:intake:r1:1', 'success'], ['claude-code:intake:r1:1:correction', 'success']]);
+  assert.equal((run.record.usage as { calls: number }).calls, 2);
+  assert.match(JSON.stringify(run.record.criteria), /"total"/);
+});
+
+test('--misnamed-check: an answer in shape at once says so, and one that stays out of shape fails the run; neither is tried again', async () => {
+  const fine = await drill({ auth: SUBSCRIPTION, scenarios: [{ match: 'TOTAL.md', intake: [{ answer: total('total') }] }] }, ['--misnamed-check']);
+  assert.equal(fine.code, 0, fine.output);
+  assert.equal(fine.record.correctionRun, 'not brought about: the first answer was in shape');
+  assert.equal((fine.record.calls as Call[]).length, 1);
+  const stuck = await drill({ auth: SUBSCRIPTION, scenarios: [{ match: 'TOTAL.md', intake: [{ answer: total('check:total') }, { answer: total('check:total') }] }] }, ['--misnamed-check']);
+  assert.equal(stuck.code, 1, stuck.output);
+  assert.equal(stuck.record.correctionRun, 'did not mend the answer');
+  assert.equal((stuck.record.calls as Call[]).length, 2);
+});
