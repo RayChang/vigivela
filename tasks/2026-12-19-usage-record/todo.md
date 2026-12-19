@@ -1,0 +1,49 @@
+# The usage record (plan item A1)
+
+Branch `feature/usage-record-models`, worktree `.worktrees/feature-usage-record-models`, from `develop` `808adce`. The specification is `spec.md` in this folder; the dispatch table is `dispatch.md`.
+
+## Decisions
+
+- **D1. Begin.** The user agreed on 2026-12-19 ("好") to push the plan and begin this specification (D7 of the plan). Writing code is a separate yes, asked with the specification.
+
+## Checklist
+
+- [x] Read every reader and writer of usage records and the sentences of the maintained specification on usage
+- [x] Probe what a call stopped at its time limit leaves
+- [x] Write the specification
+- [x] A fresh reader checks it against the plan, the maintained specification and the code; every finding answered
+- [ ] The user agrees to the specification, to section 7 and to the dispatch table
+- [ ] Build, task by task, each checked by someone who did not write it
+- [ ] Change `docs/vigivela-implementation-spec.md` (S1 to S4) and the knowledge base
+- [ ] Criteria 1 to 12 one by one; the whole suite
+- [ ] Ask before merging
+
+## Working notes
+
+- Commands so far, documents only: `bun install --frozen-lockfile`, `bun run build`, and the probe, a temporary copy of `test/integration/drill-claude-code-roles.test.ts` that printed `usage_records` (run with `-t 'the time limit of the executor covers a role call'` and `--timeout 30000`, removed afterwards). Output: one record, `claude-code:intake:r1:1`, 3250 tokens; the role call `negotiate` stands as `error` with no usage record.
+- `bun test` on one file needs `--timeout 30000`, as the suite's own script has; with the default of 5 s the drill fails.
+- Claude Code's documentation (Agent SDK, cost tracking and ResultMessage, read 2026-12-19): `usage` covers the top-level loop only, `modelUsage` every model call made through the query pipeline, compaction included; it is called an estimate. Result subtypes: `success`, `error_during_execution`, `error_max_turns`, `error_max_budget_usd`, `error_max_structured_output_retries`.
+
+## Conformance check
+
+First reader, 2026-12-19, fresh context, read-only: FAIL with four defects and six notes. It found no drift, and every anchor and cited sentence right.
+
+1. *Defect.* How the entries of stopped calls travel was not said; by the callback, a stop of the service would count a call twice. They travel in the returned usage only. The reader's other half, that a canary run counts callbacks only, does not hold: it counts the returned usage as well (`src/engine/engine.ts` L4681).
+2. *Defect.* Required or optional fields was open, and task 1 could not pass the type check. Required and nullable; task 1 gets the literals in the two adapters.
+3. *Defect.* What else a stopped call's entry holds was open. Said.
+4. *Defect.* A result without `subtype` had no end kind, and criterion 2 met a failed call. The order of the rows is said, and the criterion keeps `subtype`.
+5. *Notes.* The provider's error leaves no entry (said, Open item 4); the judge's first run and the correction run are named in criterion 5; a bad name, masking and unnamed attempts are settled; "already asks for it" is softened; the files of two tests are named in the dispatch table.
+
+Second pass, the same reader on the changes: PASS. It agreed that the canary run counts returned usage. Taken: the wording of the `error` row, and a sentence on the judge's second run in section 6. Its edge case, an adapter that throws and so loses what it would have returned, is Open item 5.
+
+## Open items
+
+1. **The order's total may be too low.** It comes from the result's `usage`, which leaves the program's internal calls out, where `modelUsage` has them. Recommended: keep the total as it is, read both in the one live check (E5), and decide with the difference in hand. No limit depends on it as long as the token ceiling is set aside.
+2. **A cancelled order's report is written at once**, while a call may still be under way, so that call is not in the report (read from `buildReport` and `closeOrder` in `src/engine/report.ts`; not run). The record itself arrives after the report. Recommended: leave it; the report of a cancelled order is not used for measures, and B1 reads the records.
+3. **Names of models can vary for one model** (an alias, a suffix, a provider's own ID). They are stored as given. Recommended: decide on a common name in B2, where models are compared.
+4. **A model API request that ends in the provider's error leaves no entry**, and one that broke off in the middle may have been charged. Recommended: leave it; nothing says what it used, and recording every refused request as unknown would make the total unknown for orders that only met a busy service.
+5. **An adapter that throws** leaves no entry for the run it was in, because the engine's `catch` records an error without usage. Both adapters return their failures, so it takes a fault in the adapter itself. Recommended: leave it.
+
+## Results
+
+(to be written)
