@@ -15,7 +15,7 @@ Started 2026-12-19 from `develop` at `7d06d15`, branch `test/acme-pilot-run`. Th
 - [x] The Acme worktree at `639025b`, `bun install --frozen-lockfile` (1262 packages).
 - [x] Baseline: `bun test ./test/unit` from `apps/web` at `639025b`: 1716 pass, 0 fail, 171 files, 41 s. The switcher's tests: `apps/web/test/unit/design-system/organisms/vehicle-switcher.test.tsx`.
 - [x] Leftover services stopped (2026-12-19): two throwaway services of this session's pre-checks of step 5 (state in the session's temporary folder) and one test service a login renewal drill left on 2026-12-17 (`/tmp/vgv-teJ7xO`, the stand-in Claude Code). The user's own service on each machine untouched.
-- [ ] The user's word to update their Vigivela on this server to `develop` (`7d06d15`), which restarts their service.
+- [x] The user's Vigivela on this server updated to `develop` (`7d06d15`) on their word ("先更新伺服器上的 Vigigela"): their project had no order; their service stopped with `vigivela service stop`; the detached checkout they run moved to `origin/develop` and rebuilt. Not started again from this session: their next command in their own terminal starts it with their environment, as setup did.
 - [ ] The user: `vigivela init` in the Acme worktree; `vigivela policy accept --basic` (their decision of 2026-12-18); the choice on registering the unit suite as an acceptance check.
 - [ ] The user submits; intake, questions, approval, work, acceptance, the iPhone observation, the report.
 - [ ] The comparison with `4d2897d`; Results.
