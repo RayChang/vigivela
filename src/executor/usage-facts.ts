@@ -8,7 +8,7 @@ export type UsageFacts = Pick<UsageEntry, 'models' | 'turns' | 'durationMs' | 'e
 
 export const MAX_MODELS = 20;
 export const MAX_MODEL_NAME = 200;
-// A name longer than this is not looked at: masking takes a time that grows with the square of an unbroken text.
+// A text longer than this is no name, and is refused without being masked.
 const MAX_RAW_NAME = 2_000;
 
 const ENDS: ReadonlySet<string> = new Set(USAGE_ENDS);

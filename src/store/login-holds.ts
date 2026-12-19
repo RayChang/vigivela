@@ -13,11 +13,13 @@ import { insertEvent, recordUsage } from './engine.ts';
 const EXCERPT_CHARS = 300;
 
 // Words with no key or token in them: the shapes of an API key, a bearer token and a long token-like string.
+// The token with dots is tried once in each run of its characters, at the first that is not a dash, and not again at every
+// dash: that would take a time that grows with the square of the run.
 function withoutSecrets(words: string): string {
   return words
     .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, '<key>')
     .replace(/\bBearer\s+\S+/gi, 'Bearer <key>')
-    .replace(/\b[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]{2,})+/g, '<token>')
+    .replace(/(?<![A-Za-z0-9_-])(-*)[A-Za-z0-9_][A-Za-z0-9_-]{15,}(?:\.[A-Za-z0-9_-]{2,})+/g, '$1<token>')
     .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}/g, '<token>');
 }
 
