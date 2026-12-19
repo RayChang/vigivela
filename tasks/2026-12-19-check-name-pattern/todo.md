@@ -27,8 +27,8 @@ The maintained specification needs no change: it says that the adapter gives the
 - [x] Tests red, then green
 - [x] The whole suite on Linux and on a Mac
 - [x] A verifier that did not write it
-- [ ] One live run with the whole schema, on the user's word (`scripts/live-claude-code.ts --misnamed-check`; expected: "not brought about: the first answer was in shape"). The probe of 2026-12-19 had the pattern in a schema of two fields, not in this one
-- [ ] Ask before merging
+- [x] One live run with the whole schema, on the user's word (`scripts/live-claude-code.ts --misnamed-check`; expected: "not brought about: the first answer was in shape"). The probe of 2026-12-19 had the pattern in a schema of two fields, not in this one
+- [x] Ask before merging (the user's word on 2026-12-20: the live run, then the push if it passes)
 
 ## Acceptance
 
@@ -51,4 +51,6 @@ Started from `develop` `c1dddc1`. Branch `feature/check-name-pattern`: `fcc0094`
 | Linux | 1221 | 25 | 0 | 1246 in 103 files | 35 min |
 | Mac | 1197 | 49 | 0 | 1246 in 103 files | 20 min |
 
-Not shown yet: that the real program takes the pattern in the whole schema (the live run in the checklist), and that the model API does (from its documentation only; a run needs a key and the user's word).
+- The live run, once, 2026-12-19 23:09 UTC, Claude Code 2.1.353, Linux, `--misnamed-check` (`live/misnamed.json`): the program took the whole schema with the pattern. Asked in so many words to write `check:total`, the agent proposed the check `total` and said in the criterion that it is registered under that name. No answer was refused and there was no correction run. One call of 14 390 tokens, 4 turns, 7.2 s, `success`; the order was cancelled at the proposal. The same request without the pattern took two runs and 20 097 tokens on the same day.
+
+Not shown: whether the program sent an answer back within the run before this one (the result does not say; the run without the pattern also had 4 turns), what happens after five refusals, and that the model API takes the pattern (from its documentation only; a run needs a key and the user's word).
