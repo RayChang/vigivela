@@ -4,9 +4,9 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md]
 created: 2026-12-13
-updated: 2026-12-16
+updated: 2026-12-19
 ---
 
 # Real executor lessons
@@ -222,6 +222,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The client reported every failure of `fetch()` as "could not be reached", with the answer marked as read. A connection dropped after the request was sent is the same failure to `fetch()`, and that request may have been worked on and paid for.
 - **Signal.** The Mac's report on the failing test pointed it out as a second point.
 - **Tripwire.** Only a refused or unknown address counts as never connected; every other failure of `fetch()` is an answer that did not arrive, of unknown size (`test/unit/openai-responses.test.ts`, "a connection dropped after the request was received and before any answer may have been paid for"). Bun's `fetch` may also send a request again by itself on a reused connection (open item 1 of the task).
+
+## One malformed field threw away the agent's whole answer
+
+- **Failure mode.** Any answer out of shape was a failed call. In the Hodmi pilot (2026-12-19) the person returned the first result, and the work call answered with a change whose proposal named a registered check by the ID the service gives its standing criterion (`proposal.criteria[9].check.name must be the name of a registered check`). The whole answer was dropped and the order blocked for a person within a minute. The agent was never told, nothing kept what change it asked for, and the run's usage was lost: the engine's catch around its own parser built the error with `usage: []`.
+- **Signal.** The pilot's watch saw `blocked` with `executor_error`. `vigivela status` showed only the parser's message, and the database had no usage row and no answer for the attempt.
+- **Tripwire.** Claude Code's intake and work calls get one correction run, without tools, for a structured answer that is out of shape, keeping its outcome; every refused answer is kept masked and cut and shown by `vigivela status`; the engine and the model API keep theirs, with their usage (`tasks/2026-12-19-answer-shape-recovery/todo.md`). Drills: "a change that names a check wrongly is corrected in the same call…" and "an answer that cannot be read is asked for once more…" (`test/integration/drill-claude-code.test.ts`), the engine's own parser in `test/integration/drill-model-api.test.ts`, and the guard that no judging role is given a kept answer in `test/integration/drill-claude-code-roles.test.ts`. A boundary that refuses what an agent wrote keeps it, and records what the refused call used.
+
+## A worker wrote the regression test after the fix
+
+- **Failure mode.** A Sonnet implementer was told to go red first and wrote the drill and the unit test after the code, so nobody had seen them fail.
+- **Signal.** Its own report said so.
+- **Tripwire.** Before a slice is accepted, the main session runs the new tests on a detached copy of the commit before the code, with only the test files and helpers copied in, using the junit reporter. Here both drills failed for the expected reasons.
+
+## A shared contract test kept the old rule, and only the full run found it
+
+- **Failure mode.** The briefs for the correction run named the test files to change and to run. `test/integration/contract-executors.test.ts`, which holds the same expectation for every executor, also asserted that a half answer at intake fails at once. The implementer and both verifiers ran only the named files, and the full suite found it 34 minutes later.
+- **Signal.** The full `bun test` run: 1 fail, `fake claude: no intake step 2 for this prompt`.
+- **Tripwire.** Before a brief changes a behavior, grep the tests for the old message (here `not in the agreed shape`) and list every file that asserts it; the shared contract test of the executors is always on the list when an executor's answer handling changes.
 
 ## See also
 

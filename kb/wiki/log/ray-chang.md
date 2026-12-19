@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-19] capture | A worker's answer out of shape gets one correction run
+- From the Hodmi pilot: one malformed field had thrown away the agent's whole answer, its usage and any record of it.
+- Pages updated: [[lessons/real-executors]] (the failure and its drills; a worker's test written after the fix), [[decisions/claude-code-executor]] (the correction run and the kept answers)
+
 ## [2026-12-18] capture | What the first version's live runs on a subscription showed
 - Rounds 2 and 3 of step 5 on Linux and on the Mac: every role on Claude Code on a subscription, and a day without a sign-in.
 - Pages updated: [[lessons/claude-login-renewal]] (how long the access token lives), [[lessons/claude-code-roles]] (the estimate of a live run; the evaluator declining once), [[decisions/claude-code-executor]] (the live runs)

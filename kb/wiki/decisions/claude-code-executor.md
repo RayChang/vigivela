@@ -4,9 +4,9 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md]
 created: 2026-12-13
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Claude Code as a project's executor
@@ -49,6 +49,10 @@ Rejected:
 ## The first version's live runs (2026-12-18)
 
 Step 5 of the first version ran every role on Claude Code on a subscription, under the basic policy, behind the wall, on Linux and on a Mac, from setup's own sign-in (`tasks/2026-12-17-live-subscription-runs/todo.md`). Round 2: every scenario as foreseen and a clean canary run, 29 of 29 checks on each machine, in about four minutes. Round 3: five orders six hours apart on one service, all succeeded with no sign-in between, the login renewed by itself when the token had run out. The first version's acceptance ("runs fully on a Claude Code subscription") holds on both machines; the Hodmi pilot is the last step.
+
+## An answer out of shape is asked for once more (2026-12-19)
+
+An answer of intake or work that the service cannot read is no longer a failed call at once. The adapter runs the service's own parser on the converted answer. Where it refuses, the program is started once more in the same call: through the same wall, with no tools, the same schema and what is left of the call's time limit (at most 300 seconds). It is given the answer and the reason, and is asked for the same answer with only that corrected. The corrected answer must keep the first answer's outcome, because a run without context and tools must not turn a `change` into `done`. An answer whose outcome is not one of the step's is not corrected. Every refused answer is kept with the attempt (masked, at most 64 KiB) and shown by `vigivela status`; no judging role is given it. The judging roles and the model API's worker get no correction run yet. Source: `tasks/2026-12-19-answer-shape-recovery/todo.md`; the lesson is in [[lessons/real-executors]].
 
 ## What stays open
 
