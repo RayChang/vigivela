@@ -348,3 +348,49 @@ test('Claude Code, killed while the agent is at work on a correction: the agent 
   assert.deepEqual([r?.usage.calls, r?.usage.unmeasuredCalls, r?.usage.totalTokens, r?.usage.knownTokens], [4, 1, null, 9750]);
   assert.deepEqual(r?.usage.sources, [`claude-code:${BILLING}`]);
 });
+
+// The service stopped in an orderly way (a signal it answers), not killed: the call it ends is not recorded by the call
+// itself, so that the next start records it once, as cut short, and no call is counted twice.
+const endsOf = (d: Drill, orderId: string): { call_id: string; end_kind: string | null }[] => queryDb(d.sb, 'SELECT call_id, end_kind FROM usage_records WHERE order_id = ? ORDER BY rowid', orderId);
+
+test('the model API, the service stopped in an orderly way in the middle of a request: after the restart that call has one record, cut_short, and the request that was stopped left none of its own', async () => {
+  let asked = 0;
+  const d = await setupModel(
+    scripted([
+      {
+        match: 'a note',
+        intake: () => ((asked += 1) === 1 ? { hang: true } : { answer: proposalAnswer({ deliverables: [{ path: 'note.txt', description: 'The note.' }], criteria: [{ id: 'A', expected: 'It is there', check: 'file_exists', path: 'note.txt' }] }), usage: { input: 200, output: 50 } }),
+      },
+    ]),
+  );
+  const orderId = await submit(d, 'Write a note');
+  await waitFor('the request for a proposal', async () => (d.model.requests.some((seen) => seen.purpose === 'intake') ? true : undefined));
+  await d.service.stop();
+  assert.deepEqual(endsOf(d, orderId), [], 'the stopped call recorded nothing itself');
+  d.service = await startService(d.sb);
+  await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  assert.deepEqual(endsOf(d, orderId), [
+    { call_id: 'model-api:intake:r1:1:cut-short', end_kind: 'cut_short' },
+    { call_id: 'model-api:intake:r1:2:1', end_kind: 'success' },
+  ]);
+});
+
+test('Claude Code, the service stopped in an orderly way in the middle of a run: after the restart that call has one record, cut_short, and the run that was stopped left none of its own', async () => {
+  const d = await setupClaude(
+    { auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }, { answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }] }] }] },
+    {},
+    { settings: ['--max-attempts', '3', '--max-tokens', '900000'] },
+  );
+  const orderId = await approved(d, 'Write a greeting file');
+  const waiting = join(d.fake.dir, 'waiting');
+  await waitFor('the agent at work', async () => (existsSync(waiting) ? true : undefined));
+  const agent = Number(readFileSync(waiting, 'utf8'));
+  await d.service.stop();
+  assert.deepEqual(endsOf(d, orderId).map((u) => u.call_id), ['claude-code:intake:r1:1'], 'the stopped call recorded nothing itself');
+  if (isAlive(agent)) process.kill(agent, 'SIGKILL');
+  d.service = await startService(d.sb);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  const rows = endsOf(d, orderId);
+  assert.deepEqual(rows.filter((u) => u.end_kind === 'cut_short').map((u) => u.call_id), ['claude-code:execute:r1:1:cut-short']);
+  assert.equal(rows.some((u) => u.end_kind === 'stopped' || u.end_kind === 'timed_out'), false);
+});

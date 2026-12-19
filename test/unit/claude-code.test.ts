@@ -27,6 +27,7 @@ import {
   intakePrompt,
   probeClaudeCode,
   readAnswer,
+  roleUsageOf,
   usageOf,
   WORK_SCHEMA,
   workPrompt,
@@ -206,10 +207,10 @@ test('the program is found, asked its version and who pays; each way it can be m
 
 test('usage counts every token the model read and wrote; what the program did not report stays unknown', () => {
   const full = usageOf({ usage: { input_tokens: 4, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 30 } }, request(), 'claude-code:subscription:max');
-  assert.deepEqual(full, { callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: null });
+  assert.deepEqual(full, { callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: 'other' });
   assert.deepEqual(usageOf({ usage: { input_tokens: 4, output_tokens: 30 } }, request(), 's').totalTokens, 34);
   const none = usageOf({}, request({ purpose: 'execute', revision: 3, attempt: 2 }), 's');
-  assert.deepEqual(none, { callId: 'claude-code:execute:r3:2', phase: 'execution', source: 's', inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null, end: null });
+  assert.deepEqual(none, { callId: 'claude-code:execute:r3:2', phase: 'execution', source: 's', inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null, end: 'other' });
   assert.equal(usageOf({ usage: { input_tokens: 4 } }, request(), 's').totalTokens, null, 'half a count is not a total');
   assert.equal(usageOf({ usage: { input_tokens: -1, output_tokens: 2.5 } }, request(), 's').totalTokens, null);
   const rework = usageOf({}, request({ purpose: 'execute', priorReview: { reviewId: 'rev_1' } as never }), 's');
@@ -236,7 +237,7 @@ test('a proposal is taken as the agent wrote it, with the owner\'s limits and th
       { kind: 'human', instructions: 'Read the entry.' },
     ],
   );
-  assert.deepEqual(response.usage, [{ callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: null }]);
+  assert.deepEqual(response.usage, [{ callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: 'success' }]);
 });
 
 test('each outcome of the work becomes the response the service already knows', () => {
@@ -246,7 +247,7 @@ test('each outcome of the work becomes the response the service already knows', 
     proposal: null,
     artifacts: [],
     summary: 'Added the entry.',
-    usage: [{ callId: 'claude-code:execute:r2:1', phase: 'execution', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: null }],
+    usage: [{ callId: 'claude-code:execute:r2:1', phase: 'execution', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: 'success' }],
   });
   const question = parseExecutorResponse(
     read(result({ structured_output: { outcome: 'question', question: { question: 'Which release?', evidence: ['Two are open.'], expectedDecision: 'A version.', category: 'fact_about_project' } } }), work),
@@ -551,7 +552,8 @@ test('a call that takes too long is stopped, and a call the service stopped says
     return result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } });
   });
   const stopped = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), tools, controller.signal);
-  assert.deepEqual(stopped, { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] });
+  // The run was started and the service stopped it: its entry (of unknown size) is in the usage the call returns.
+  assert.deepEqual(stopped, { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [{ callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null, end: 'stopped' }] });
 });
 
 test('the sentence about a resolver\'s answers is in Claude Code\'s work brief only when a resolver answered', () => {
@@ -1025,4 +1027,221 @@ test('the parser keeps rejectedAnswers where valid and refuses them where not', 
   const bad: unknown[] = ['x', [one, one, one, one, one], ['x'], [{ reason: 1, answer: 'a' }], [{ reason: 'r', answer: 1 }], [{ reason: 'r', answer: 'a'.repeat(65_537) }], [{ reason: 'r'.repeat(2_001), answer: 'a' }]];
   for (const rejectedAnswers of bad) assert.throws(() => parseExecutorResponse({ ...base, rejectedAnswers }), /rejectedAnswers/);
   assert.equal(parseExecutorResponse({ ...base, rejectedAnswers: [{ reason: 'r'.repeat(2_000), answer: 'a'.repeat(65_536) }] }).kind, 'error');
+});
+
+// --- The four observations of an entry (the usage record) ---------------------------------------
+
+const TWO_MODELS = {
+  'claude-opus-5-5': { inputTokens: 12, outputTokens: 34, cacheReadInputTokens: 560, cacheCreationInputTokens: 78, costUSD: 0.5 },
+  'claude-haiku-5-5': { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.01 },
+};
+const FOUND = { type: 'result', usage: { input_tokens: 4, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 30 } };
+
+test('an entry takes the models in the order the result lists them, the turns, the duration and the end from the result; where the result has none they are null, and the counts are as before', () => {
+  const full = usageOf({ ...FOUND, subtype: 'success', is_error: false, modelUsage: TWO_MODELS, num_turns: 3, duration_ms: 1200 }, request(), 's');
+  assert.deepEqual(full.models, [
+    { model: 'claude-opus-5-5', freshInputTokens: 12, outputTokens: 34, cacheReadTokens: 560, cacheWriteTokens: 78 },
+    { model: 'claude-haiku-5-5', freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+  ]);
+  assert.deepEqual([full.turns, full.durationMs, full.end, full.inputTokens, full.outputTokens, full.totalTokens], [3, 1200, 'success', 1104, 30, 1134]);
+  // Without them: null, and the same counts and end.
+  const bare = usageOf({ ...FOUND, subtype: 'success', is_error: false }, request(), 's');
+  assert.deepEqual([bare.models, bare.turns, bare.durationMs, bare.end, bare.inputTokens, bare.outputTokens, bare.totalTokens], [null, null, null, 'success', 1104, 30, 1134]);
+  // An empty object says that no model ran; anything that is not an object says nothing.
+  assert.deepEqual(usageOf({ ...FOUND, modelUsage: {} }, request(), 's').models, []);
+  assert.equal(usageOf({ ...FOUND, modelUsage: 'opus' }, request(), 's').models, null);
+  assert.equal(usageOf({ ...FOUND, modelUsage: [TWO_MODELS] }, request(), 's').models, null);
+  // A field out of shape is null, and one bad count is null alone.
+  const odd = usageOf({ ...FOUND, modelUsage: { m: { inputTokens: -1, outputTokens: 2 } }, num_turns: -3, duration_ms: 'long' }, request(), 's');
+  assert.deepEqual(odd.models, [{ model: 'm', freshInputTokens: null, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null }]);
+  assert.deepEqual([odd.turns, odd.durationMs], [null, null]);
+  assert.equal(usageOf({ ...FOUND, modelUsage: { ok: {}, ['x'.repeat(201)]: {} } }, request(), 's').models, null, 'one bad name makes the list null');
+  // A role's entry reads the same fields.
+  const role = roleUsageOf({ ...FOUND, subtype: 'success', modelUsage: TWO_MODELS, num_turns: 5, duration_ms: 9 }, { purpose: 'arbitrate', roleCallId: 'rcl_1' }, 's', 2);
+  assert.deepEqual([role.callId, role.models?.length, role.turns, role.durationMs, role.end], ['claude-code:arbitrate:rcl_1:2', 2, 5, 9, 'success']);
+});
+
+test('the end of a run is read from the subtype that names a limit or an error, then from the mark of an error, then from success, then it is other', () => {
+  const endOf = (fields: Record<string, unknown>): string | null => usageOf({ ...FOUND, ...fields }, request(), 's').end;
+  const limits: Array<[string, string]> = [
+    ['error_max_turns', 'max_turns'],
+    ['error_max_budget_usd', 'max_budget'],
+    ['error_max_structured_output_retries', 'schema_retries'],
+    ['error_during_execution', 'error'],
+  ];
+  for (const [subtype, end] of limits) {
+    for (const is_error of [true, false, undefined]) assert.equal(endOf({ subtype, ...(is_error === undefined ? {} : { is_error }) }), end, `${subtype} ${String(is_error)}`);
+  }
+  assert.equal(endOf({ subtype: 'success', is_error: false }), 'success');
+  assert.equal(endOf({ subtype: 'success' }), 'success');
+  assert.equal(endOf({ subtype: 'success', is_error: true }), 'error', 'success marked as an error');
+  for (const subtype of [undefined, 'error_something_new', '', 7]) {
+    assert.equal(endOf({ ...(subtype === undefined ? {} : { subtype }), is_error: false }), 'other', `${String(subtype)} on a result not marked as an error`);
+    assert.equal(endOf({ ...(subtype === undefined ? {} : { subtype }) }), 'other', `${String(subtype)} with no mark`);
+    assert.equal(endOf({ ...(subtype === undefined ? {} : { subtype }), is_error: true }), 'error', `${String(subtype)} marked as an error`);
+  }
+  // The program's text stands in no end.
+  assert.equal(endOf({ subtype: 'the program said this', is_error: false, result: 'and this' }), 'other');
+});
+
+test('a renewal that reached a model fills the four fields from its result, and says no_result where it gave none to read', () => {
+  const entry = readRenewal(answerOf({ exitCode: 0, body: { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 9, output_tokens: 2 }, modelUsage: { m: { inputTokens: 9, outputTokens: 2 } }, num_turns: 1, duration_ms: 40 } }), 0, 's').usage[0];
+  assert.deepEqual([entry?.models, entry?.turns, entry?.durationMs, entry?.end], [[{ model: 'm', freshInputTokens: 9, outputTokens: 2, cacheReadTokens: null, cacheWriteTokens: null }], 1, 40, 'success']);
+  const blind = readRenewal(answerOf({ exitCode: 0, body: null }), 0, 's').usage[0];
+  assert.deepEqual([blind?.totalTokens, blind?.models, blind?.turns, blind?.durationMs, blind?.end], [null, null, null, null, 'no_result']);
+});
+
+// --- A run that was started and did not come to a result ----------------------------------------
+
+const ARBITRATE: Parameters<ClaudeCodeExecutor['arbitrate']>[0] = {
+  purpose: 'arbitrate',
+  projectId: 'prj_1',
+  orderId: 'ord_1',
+  revision: 1,
+  call: 1,
+  roleCallId: 'rcl_1',
+  gate: 'change',
+  originalRequest: 'Please add a changelog entry for the release.',
+  rules: { policyDigest: 'sha256:policy', change: { widenWithin: ['docs'] } as never, ceilings: null },
+  agreement: { deliverables: ['docs/changelog.md'], criteria: [], budget: null },
+  change: { pathsAdded: ['docs/notes.md'], criteriaAdded: [], budget: null },
+  facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 0, widenings: 0, requests: 0 },
+};
+const JUDGE = {
+  purpose: 'judge',
+  roleCallId: 'rcl_2',
+  originalRequest: 'x',
+  workOrder: ORDER,
+  answers: [],
+  criteria: [{ criterionId: 'A', expected: 'x', procedure: 'p' }],
+  artifacts: [],
+  evidence: [],
+  context: [],
+  mayRun: true,
+} as unknown as Parameters<ClaudeCodeExecutor['judge']>[0];
+
+type Way = 'timed_out' | 'stopped' | 'no_result';
+// The three ways a run ends with no result: the executor's time limit, the service's stop, and a process that printed none.
+// `before` runs the runs that come first (they end with a result); the last run ends the way `way` says.
+function ending(way: Way, before: Exit[] = []): { exits: Array<Exit | (() => Promise<Exit>)>; controller: AbortController; settings: ClaudeCodeSettings } {
+  const controller = new AbortController();
+  const last: Exit | (() => Promise<Exit>) =
+    way === 'timed_out'
+      ? never
+      : way === 'stopped'
+        ? async () => {
+            controller.abort();
+            return { code: null, signal: 'SIGTERM', stdout: '', stderr: '' };
+          }
+        : { code: 1, signal: null, stdout: '', stderr: 'boom' };
+  return { exits: [...before, last], controller, settings: way === 'timed_out' ? { ...SETTINGS, callTimeoutSeconds: 0.3 } : SETTINGS };
+}
+const WAYS: Way[] = ['timed_out', 'stopped', 'no_result'];
+const NONE = { inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null };
+const SRC = 'claude-code:subscription:max';
+
+test('a work run that was started and stopped, or that gave no result, leaves one entry of unknown size under the call ID it would have had', async () => {
+  for (const way of WAYS) {
+    for (const [purpose, phase] of [['intake', 'intake'], ['execute', 'execution']] as const) {
+      const { exits, controller, settings } = ending(way);
+      const { tools } = sequence(exits);
+      const reported: unknown[] = [];
+      tools.reportUsage = (e) => void reported.push(e);
+      const response = await new ClaudeCodeExecutor(settings, async () => READY).run(request({ purpose, revision: 2, attempt: 3, ...(purpose === 'execute' ? { workOrder: ORDER } : {}) }), tools, controller.signal);
+      assert.equal(response.kind, 'error', `${way} ${purpose}`);
+      assert.deepEqual(response.usage, [{ callId: `claude-code:${purpose}:r2:3`, phase, source: SRC, ...NONE, end: way }], `${way} ${purpose}`);
+      assert.deepEqual(reported, [], 'these entries travel in the returned usage only');
+    }
+  }
+});
+
+test('the correction run that was started and stopped, or gave no result, leaves its own entry beside the first run\'s', async () => {
+  for (const way of WAYS) {
+    const { exits, controller, settings } = ending(way, [result({ structured_output: changeWith('check:web-unit') })]);
+    const { tools, started } = sequence(exits);
+    const response = await new ClaudeCodeExecutor(settings, async () => READY).run(workRequest(), tools, controller.signal);
+    assert.equal(started.length, 2, way);
+    assert.equal(response.kind, 'error', way);
+    assert.deepEqual(response.usage.map((u) => [u.callId, u.end]), [['claude-code:execute:r2:1', 'success'], ['claude-code:execute:r2:1:correction', way]], way);
+    assert.deepEqual(response.usage[1], { callId: 'claude-code:execute:r2:1:correction', phase: 'execution', source: SRC, ...NONE, end: way }, way);
+    assert.equal(response.rejectedAnswers?.length, 1, way);
+  }
+});
+
+test('a role run that was started and stopped, or gave no result, leaves one entry under the ID of its role call; the callback is not told of it', async () => {
+  for (const way of WAYS) {
+    const { exits, controller, settings } = ending(way);
+    const { tools } = sequence(exits);
+    const reported: unknown[] = [];
+    tools.reportUsage = (e) => void reported.push(e);
+    const response = await new ClaudeCodeExecutor(settings, async () => READY).arbitrate(ARBITRATE, tools, controller.signal);
+    assert.equal(response.kind, 'error', way);
+    assert.deepEqual(response.usage, [{ callId: 'claude-code:arbitrate:rcl_1:1', phase: 'arbitration', source: SRC, ...NONE, end: way }], way);
+    assert.deepEqual(reported, [], way);
+  }
+});
+
+test('each run of a judgment that was started and stopped, or gave no result, leaves one entry with its own run number; the first run\'s entry is kept beside the second\'s', async () => {
+  const commands = result({ structured_output: { kind: 'commands', commands: [] }, num_turns: 2 });
+  for (const way of WAYS) {
+    // The first run (which names the commands).
+    {
+      const { exits, controller, settings } = ending(way);
+      const base = sequence(exits);
+      const reported: unknown[] = [];
+      const tools = { ...base.tools, reportUsage: (e: unknown) => void reported.push(e), run: async () => { throw new Error('none named'); } };
+      const response = await new ClaudeCodeExecutor(settings, async () => READY).judge(JUDGE, tools as never, controller.signal);
+      assert.equal(response.kind, 'error', `first ${way}`);
+      assert.deepEqual(response.usage, [{ callId: 'claude-code:judge:rcl_2:1', phase: 'evaluation', source: SRC, ...NONE, end: way }], `first ${way}`);
+      assert.deepEqual(reported, [], `first ${way}`);
+    }
+    // The second run, after a first that had a result: both entries come back, the first also by the callback.
+    {
+      const { exits, controller, settings } = ending(way, [commands]);
+      const base = sequence(exits);
+      const reported: Array<{ callId: string }> = [];
+      const tools = { ...base.tools, reportUsage: (e: { callId: string }) => void reported.push(e), run: async () => { throw new Error('none named'); } };
+      const response = await new ClaudeCodeExecutor(settings, async () => READY).judge(JUDGE, tools as never, controller.signal);
+      assert.equal(response.kind, 'error', `second ${way}`);
+      assert.deepEqual(response.usage.map((u) => [u.callId, u.end, u.turns]), [['claude-code:judge:rcl_2:1', 'success', 2], ['claude-code:judge:rcl_2:2', way, null]], `second ${way}`);
+      assert.deepEqual(reported.map((u) => u.callId), ['claude-code:judge:rcl_2:1'], `second ${way}`);
+    }
+    // Where no command may run, one run judges: it is the first and only.
+    {
+      const { exits, controller, settings } = ending(way);
+      const base = sequence(exits);
+      const response = await new ClaudeCodeExecutor(settings, async () => READY).judge({ ...JUDGE, mayRun: false }, base.tools as never, controller.signal);
+      assert.deepEqual(response.usage.map((u) => [u.callId, u.end]), [['claude-code:judge:rcl_2:1', way]], `alone ${way}`);
+    }
+  }
+});
+
+test('what was not started leaves no entry: a refusal of the wall, no login, a billing stop, a hold, and no time left before a run', async () => {
+  const walled = fakeTools(never, new WallRefusal('no wall'));
+  const refused = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), walled.tools, new AbortController().signal);
+  assert.deepEqual([refused.kind, refused.usage], ['unavailable', []]);
+  for (const host of [{ ...READY, billingSource: 'api_key:X' }, { status: 'login_required', program: '/c', version: '1', billingSource: null, detail: 'log in' } as ClaudeCodeHost]) {
+    const response = await new ClaudeCodeExecutor(SETTINGS, async () => host).arbitrate(ARBITRATE, fakeTools(never).tools, new AbortController().signal);
+    assert.deepEqual([response.kind, response.usage], ['unavailable', []]);
+  }
+  const held = renewing('reached_model', { heldBy: { orderId: 'ord_1', tryoutId: null } });
+  const hold = await new ClaudeCodeExecutor(SETTINGS, async () => READY).arbitrate(ARBITRATE, held.tools, new AbortController().signal);
+  assert.deepEqual([hold.kind, held.started.length, hold.usage], ['unavailable', 0, []]);
+  // The time of a judgment is used up between its two runs: the second is not started, and the first's entry is all there is.
+  const real = Date.now;
+  let skew = 0;
+  Date.now = () => real() + skew;
+  try {
+    const base = sequence([async () => { skew = 61_000; return result({ structured_output: { kind: 'commands', commands: [] } }); }]);
+    const tools = { ...base.tools, run: async () => { throw new Error('none named'); } };
+    const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).judge(JUDGE, tools as never, new AbortController().signal);
+    assert.equal(base.started.length, 1);
+    assert.deepEqual(response.usage.map((u) => [u.callId, u.end]), [['claude-code:judge:rcl_2:1', 'success']]);
+  } finally {
+    Date.now = real;
+  }
+  // A try-out's own request is not changed: it makes no entry of its own when stopped.
+  const slow = fakeTools(never);
+  const tried = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(0.05, { spawn: slow.tools.spawn }, new AbortController().signal);
+  assert.ok(tried.kind === 'failed' && tried.failure === 'timeout' && tried.usage === undefined);
 });

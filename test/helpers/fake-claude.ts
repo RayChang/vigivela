@@ -12,6 +12,10 @@
 //   { "failure": { "status": 429, "text": "..." } }      an error result
 //   { "raw": "text", "exit": 1 }                          not the agreed output at all
 //   { "wait": true, "edits": [...] }                      makes the edits, then runs until it is stopped
+//   { ..., "result": { "modelUsage": {...}, "num_turns": 3, "duration_ms": 1200, "subtype": "..." } }
+//                                                       opt-in, with an answer or a "failure": these fields are put into the result
+//                                                       as they stand, over the stand-in's own (subtype, is_error, modelUsage, num_turns,
+//                                                       duration_ms and any other). A step without it writes the result it always did.
 //   { "text": "..." }                                     a try-out's answer (a call with no schema: "tryout" steps); {{seen}} is replaced as below
 // A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve",
 // "arbitrate" and, for the evaluator at judgment, "commands" (the first run of a judgment: what to run) and "judge"
@@ -448,6 +452,8 @@ function result(fields: Record<string, unknown>): never {
       terminal_reason: 'completed',
       ...(stepUsage === null ? {} : { usage: stepUsage }),
       ...fields,
+      // Opt-in: fields a step puts into the result as they stand.
+      ...(step && typeof step.result === 'object' && step.result !== null && !Array.isArray(step.result) ? (step.result as Record<string, unknown>) : {}),
     })}\n`,
   );
   process.exit(0);

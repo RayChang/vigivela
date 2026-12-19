@@ -62,6 +62,8 @@ test('one bad name makes the whole list null: 201 characters, empty, a control c
 test('names are masked first: an address or a key in a name is not kept', () => {
   const read = readModels([{ ...good, model: 'me@example.com' }, { ...good, model: 'model-sk-abcdefghij' }, { ...good, model: 'Bearer secret123' }, { ...good, model: 'sk-abcdefghijkl' }]);
   assert.deepEqual(read?.map((m) => m.model), ['<address>', 'model-<key>', 'Bearer <key>', '<key>']);
+  // One far too long is not masked at all, which would hold the service up.
+  assert.equal(readModels([{ ...good, model: `${'a'.repeat(2_000)}@example.com` }]), null);
   // A name that is long only before masking is judged after it.
   assert.equal(readModels([{ ...good, model: `${'a'.repeat(190)}@example.com` }])?.[0]?.model.endsWith('<address>'), true);
 });

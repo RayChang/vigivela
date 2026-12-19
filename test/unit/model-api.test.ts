@@ -21,7 +21,7 @@ import type { Rules } from '../../src/engine/ladder.ts';
 import { DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, NO_CHANGE } from '../../src/project/policy-file.ts';
 import { credentialReader } from '../../src/executor/credentials.ts';
 import { writeMachineKey } from '../../src/project/machine-keys.ts';
-import { cleanup, makeTempDir } from '../helpers/harness.ts';
+import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { violations } from '../helpers/schema.ts';
 import { CREDENTIAL, runIdsToldTo, startFakeModel, STORED_KEY, told, toldAll, type FakeModel, type Seen, type Turn } from '../helpers/model.ts';
 
@@ -180,7 +180,11 @@ test('one request is one usage record: input counts new input and what was writt
     inputTokens: 2340,
     outputTokens: 25,
     totalTokens: 2365,
-    models: null, turns: null, durationMs: null, end: null,
+    // The stand-in message has no stop reason: other. The model and the four counts come from its usage.
+    models: [{ model: 'claude-opus-5-5', freshInputTokens: 40, outputTokens: 25, cacheReadTokens: 2000, cacheWriteTokens: 300 }],
+    turns: null,
+    durationMs: null,
+    end: 'other',
   });
   // Counts the provider leaves out are none.
   const bare = usageOf({ model: 'm', usage: usage({ input_tokens: 7, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens: 3 }) }, { ...REQUEST, purpose: 'intake' }, 's', 1);
@@ -1187,4 +1191,150 @@ test('an answer the adapter cannot convert is kept with the reason, masked and c
       assert.ok(!kept?.answer.includes(STORED_KEY) && !kept?.answer.includes('sk-abcdef'));
     },
   );
+});
+
+// --- The four observations of an entry (the usage record) ---------------------------------------
+
+const ITERATION = (type: string, fields: Record<string, unknown>): Record<string, unknown> => ({ type, input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1, ...fields });
+const stopped = (stop_reason: string | null): { stop_reason: string | null } => ({ stop_reason });
+
+test('the models of a request come from the attempts the provider lists, each under the model it names, counts added up; without a list, from the answer', () => {
+  const entry = (message: Record<string, unknown>, duration: number | null = 7): UsageEntry => usageOf(message as never, REQUEST, 's', 1, duration);
+  // One model, no list.
+  const one = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ input_tokens: 40, cache_creation_input_tokens: 300, cache_read_input_tokens: 2000, output_tokens: 25, iterations: null }) });
+  assert.deepEqual(one.models, [{ model: 'm-a', freshInputTokens: 40, outputTokens: 25, cacheReadTokens: 2000, cacheWriteTokens: 300 }]);
+  assert.deepEqual([one.turns, one.durationMs, one.end, one.inputTokens, one.outputTokens, one.totalTokens], [null, 7, 'success', 2340, 25, 2365]);
+  // A fallback: both models, each with its counts; the source names the one that answered.
+  const fell = entry({
+    model: 'm-b',
+    stop_reason: 'end_turn',
+    usage: usage({ input_tokens: 50, output_tokens: 70, iterations: [ITERATION('message', { model: 'm-a', input_tokens: 40, output_tokens: 5, cache_read_input_tokens: 100 }), ITERATION('fallback_message', { model: 'm-b', input_tokens: 50, output_tokens: 70, cache_creation_input_tokens: 10 })] }),
+  });
+  assert.deepEqual(fell.models, [
+    { model: 'm-a', freshInputTokens: 40, outputTokens: 5, cacheReadTokens: 100, cacheWriteTokens: 0 },
+    { model: 'm-b', freshInputTokens: 50, outputTokens: 70, cacheReadTokens: 0, cacheWriteTokens: 10 },
+  ]);
+  assert.equal(fell.source, 's (answered by m-b)');
+  // Attempts of one model are added up.
+  const twice = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ iterations: [ITERATION('message', { model: 'm-a', input_tokens: 3, output_tokens: 4 }), ITERATION('message', { model: 'm-a', input_tokens: 5, output_tokens: 6 })] }) });
+  assert.deepEqual(twice.models, [{ model: 'm-a', freshInputTokens: 8, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 }]);
+  // An attempt with no name (a compaction has none): counted under the model that answered where no fallback took over...
+  const unnamed = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ iterations: [ITERATION('compaction', { input_tokens: 9, output_tokens: 2 }), ITERATION('message', { model: 'm-a', input_tokens: 3, output_tokens: 4 })] }) });
+  assert.deepEqual(unnamed.models, [{ model: 'm-a', freshInputTokens: 12, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0 }]);
+  const nullName = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ iterations: [ITERATION('message', { model: null, input_tokens: 3, output_tokens: 4 })] }) });
+  assert.deepEqual(nullName.models?.map((m) => m.model), ['m-a']);
+  // ... and not guessed where one did.
+  const guess = entry({ model: 'm-b', stop_reason: 'end_turn', usage: usage({ iterations: [ITERATION('compaction', {}), ITERATION('fallback_message', { model: 'm-b' })] }) });
+  assert.equal(guess.models, null);
+  // A count the provider gives as null is null; added to a number it stays null; the entry's own totals still treat it as 0.
+  const nulls = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ input_tokens: 7, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens: 3, iterations: null }) });
+  assert.deepEqual(nulls.models, [{ model: 'm-a', freshInputTokens: 7, outputTokens: 3, cacheReadTokens: null, cacheWriteTokens: null }]);
+  assert.equal(nulls.totalTokens, 10);
+  const summed = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ iterations: [ITERATION('message', { model: 'm-a', cache_read_input_tokens: null }), ITERATION('message', { model: 'm-a', cache_read_input_tokens: 5 })] }) });
+  assert.deepEqual([summed.models?.[0]?.cacheReadTokens, summed.models?.[0]?.freshInputTokens], [null, 2]);
+  // A name the service cannot take makes the list null.
+  assert.equal(entry({ model: 'x'.repeat(201), stop_reason: 'end_turn', usage: usage({ input_tokens: 1, output_tokens: 1 }) }).models, null);
+});
+
+test('how a request ended is read from the provider\'s stop reason: a closed list, and what is not on it is other', () => {
+  const endOf = (stop: string | null): string | null => usageOf({ model: 'm', ...stopped(stop), usage: usage({ input_tokens: 1, output_tokens: 1 }) } as never, REQUEST, 's', 1, 3).end;
+  for (const [stop, end] of [['end_turn', 'success'], ['tool_use', 'success'], ['stop_sequence', 'success'], ['pause_turn', 'success'], ['refusal', 'declined'], ['max_tokens', 'max_tokens'], ['model_context_window_exceeded', 'other'], ['something_new', 'other'], [null, 'other']] as const) {
+    assert.equal(endOf(stop), end, String(stop));
+  }
+});
+
+test('a request that was made and could not be read, one under way at the time limit and one under way when the service stopped the call each leave an entry of unknown size with a duration', async () => {
+  // Unreadable three times: reported as they come and returned, each with no_result and a duration.
+  await withRig(
+    () => ({ calls: [{ name: 'read_file', raw: 'not json' }] }),
+    async ({ executor, reported, tools }) => {
+      const answer = await executor.negotiate(negotiateRequest(), tools, noSignal);
+      assert.equal(answer.kind, 'error');
+      assert.deepEqual(answer.usage.map((u) => [u.callId, u.end, u.models, u.turns, u.totalTokens, typeof u.durationMs]), [1, 2, 3].map((n) => [`model-api:negotiate:rcl_1:${n}`, 'no_result', null, null, null, 'number']));
+      assert.deepEqual(reported.map((u) => u.callId), answer.usage.map((u) => u.callId));
+    },
+  );
+  // The time limit: the request under way is ended, and its entry is returned and not reported.
+  await withRig(
+    () => ({ hang: true }),
+    async ({ executor, reported, tools }) => {
+      const answer = await executor.arbitrate(arbitrateRequest(), tools, noSignal);
+      assert.equal(answer.kind, 'error');
+      assert.deepEqual(answer.usage.map((u) => [u.callId, u.phase, u.end, u.models, u.turns, u.inputTokens, u.outputTokens, u.totalTokens]), [['model-api:arbitrate:rcl_1:1', 'arbitration', 'timed_out', null, null, null, null, null]]);
+      assert.ok((answer.usage[0]?.durationMs ?? 0) >= 100, `the request lasted the limit: ${String(answer.usage[0]?.durationMs)}`);
+      assert.equal(Number.isInteger(answer.usage[0]?.durationMs), true);
+      assert.deepEqual(reported, []);
+    },
+    { callTimeoutSeconds: 0.3 },
+  );
+  // The service stops the call.
+  await withRig(
+    () => ({ hang: true }),
+    async ({ executor, model, reported, tools }) => {
+      const controller = new AbortController();
+      const running = executor.negotiate(negotiateRequest(), tools, controller.signal);
+      await waitFor('the request', async () => (model.requests.length === 1 ? true : undefined));
+      controller.abort();
+      const answer = await running;
+      assert.equal(answer.kind, 'error');
+      assert.deepEqual(answer.usage.map((u) => [u.callId, u.phase, u.end, u.models, u.totalTokens]), [['model-api:negotiate:rcl_1:1', 'negotiation', 'stopped', null, null]]);
+      assert.deepEqual(reported, []);
+    },
+  );
+  // The call ended before a request was made (the signal was aborted first): nothing was made, nothing is left.
+  await withRig(
+    () => finish(DECISION),
+    async ({ executor, model, tools }) => {
+      const controller = new AbortController();
+      controller.abort();
+      const answer = await executor.arbitrate(arbitrateRequest(), tools, controller.signal);
+      assert.deepEqual([model.requests.length, answer.usage], [0, []]);
+    },
+  );
+  // A request the provider answered with an error leaves no entry, as before.
+  await withRig(
+    () => ({ fail: { status: 400, type: 'invalid_request_error', message: 'no' } }),
+    async ({ executor, tools }) => {
+      assert.deepEqual((await executor.arbitrate(arbitrateRequest(), tools, noSignal)).usage, []);
+    },
+  );
+});
+
+test('an answered request has its models, no turns, its duration and its end; a refusal and a cut-off answer have theirs', async () => {
+  const ends: Array<[Turn, string]> = [
+    [{ answer: DECISION, usage: { input: 50, cacheRead: 7, cacheWrite: 3, output: 11 } }, 'success'],
+    [{ refuse: null, usage: { input: 5, output: 1 } }, 'declined'],
+    [{ calls: [], say: 'cut', stop: 'max_tokens', usage: { input: 5, output: 1 } }, 'max_tokens'],
+  ];
+  for (const [turn, end] of ends) {
+    await withRig(
+      () => turn,
+      async ({ executor, model, reported, tools }) => {
+        const answer = await executor.arbitrate(arbitrateRequest(), tools, noSignal);
+        const [entry] = answer.usage;
+        assert.equal(answer.usage.length, 1, end);
+        assert.deepEqual([entry?.end, entry?.turns, typeof entry?.durationMs, entry?.models?.length], [end, null, 'number', 1], end);
+        assert.equal(entry?.models?.[0]?.model, String((model.requests[0]?.body as { model?: unknown }).model), end);
+        assert.deepEqual(reported.map((u) => u.end), [end], 'reported with the same fields');
+        if (end === 'success') assert.deepEqual(entry?.models?.[0], { model: entry?.models?.[0]?.model, freshInputTokens: 50, outputTokens: 11, cacheReadTokens: 7, cacheWriteTokens: 3 });
+      },
+    );
+  }
+});
+
+test('the requests given to the roles keep their keys, and hold none of the four observations', () => {
+  const keys = (r: object): string[] => Object.keys(r).sort();
+  const none = (names: string[]): void => assert.deepEqual(names.filter((k) => ['models', 'turns', 'durationMs', 'end'].includes(k)), []);
+  const cases: Array<[RoleRequest, string[], string[]]> = [
+    [negotiateRequest(), ['call', 'checks', 'context', 'draft', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'roleCallId', 'round', 'rounds'], ['betas', 'cache_control', 'fallbacks', 'max_tokens', 'model', 'output_config', 'system', 'thinking', 'tools']],
+    [judgeRequest(true), ['answers', 'artifacts', 'call', 'context', 'criteria', 'evidence', 'mayRun', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'roleCallId', 'workOrder'], ['betas', 'cache_control', 'fallbacks', 'max_tokens', 'model', 'output_config', 'system', 'thinking', 'tools']],
+    [arbitrateRequest(), ['agreement', 'call', 'change', 'facts', 'gate', 'orderId', 'originalRequest', 'projectId', 'purpose', 'revision', 'roleCallId', 'rules'], ['betas', 'cache_control', 'fallbacks', 'max_tokens', 'model', 'output_config', 'system', 'thinking']],
+    [resolveRequest(true), ['answers', 'block', 'call', 'checks', 'context', 'orderId', 'originalRequest', 'projectId', 'purpose', 'question', 'remainingTokens', 'reviews', 'revision', 'roleCallId', 'workOrder'], ['betas', 'cache_control', 'fallbacks', 'max_tokens', 'model', 'output_config', 'system', 'thinking', 'tools']],
+  ];
+  for (const [request, requestKeys, bodyKeys] of cases) {
+    assert.deepEqual(keys(request), requestKeys, request.purpose);
+    assert.deepEqual(keys(roleRequestFor('m', request, true)), bodyKeys, request.purpose);
+    none(keys(request));
+    none(keys(roleRequestFor('m', request, true)));
+  }
 });

@@ -8,6 +8,8 @@ export type UsageFacts = Pick<UsageEntry, 'models' | 'turns' | 'durationMs' | 'e
 
 export const MAX_MODELS = 20;
 export const MAX_MODEL_NAME = 200;
+// A name longer than this is not looked at: masking takes a time that grows with the square of an unbroken text.
+const MAX_RAW_NAME = 2_000;
 
 const ENDS: ReadonlySet<string> = new Set(USAGE_ENDS);
 // eslint-disable-next-line no-control-regex
@@ -21,7 +23,7 @@ export function count(value: unknown): number | null {
 
 // A model name from outside: masked, then 1 to 200 characters with no control character; else null.
 export function modelName(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== 'string' || value.length > MAX_RAW_NAME) return null;
   const name = masked(value);
   return name.length >= 1 && name.length <= MAX_MODEL_NAME && !CONTROL.test(name) ? name : null;
 }

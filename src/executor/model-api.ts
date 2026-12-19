@@ -13,12 +13,13 @@
 // in gets the wall's own short list of variables and no network.
 import Anthropic from '@anthropic-ai/sdk';
 import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
-import type { Budget, UsageEntry } from '../core/contracts.ts';
+import type { Budget, ModelUsage, UsageEnd, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { rejectedAnswer } from './adapter.ts';
+import { readModels } from './usage-facts.ts';
 import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
@@ -168,6 +169,8 @@ interface Context {
   ended: () => string | null;
   // Whether the call's time ran out.
   late: () => boolean;
+  // Whether the service stopped the call (which comes first in `ended`).
+  halted: () => boolean;
 }
 
 // What differs between the calls the one conversation loop carries.
@@ -380,6 +383,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
               ? `The model did not give its answer within ${limitSeconds} second(s); the request under way was ended.`
               : null,
         late: () => timedOut,
+        halted: () => signal.aborted,
       });
     } finally {
       clearTimeout(timer);
@@ -391,7 +395,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   // what differs: the first message, the tools and what they do, how many
   // requests the call may make, and how its final text is read.
   private async converse<R>(c: Context, plan: Plan<R>): Promise<R | Failed> {
-    const { client, own, source, mask, signal, ended } = c;
+    const { client, own, source, mask, signal, ended, halted } = c;
     const usage: UsageEntry[] = [];
     const failed = (message: string, retryable = false): Failed => ({ kind: 'error', message, retryable, usage });
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: plan.first }];
@@ -407,6 +411,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
       }
       let message: Message;
       let sent: Map<string, string>;
+      const began = performance.now();
       try {
         const stream = client.beta.messages.stream({ ...plan.params, messages }, { signal });
         sent = inputsAsSent(stream);
@@ -414,13 +419,18 @@ export class ModelApiExecutor implements ExecutorAdapter {
         unread = 0;
       } catch (error) {
         const why = ended();
-        if (why !== null) return failed(why);
+        if (why !== null) {
+          // The request under way was made, and what it used is not known. Its entry is returned and not reported: the service
+          // records returned usage only where it is not itself stopping, so a call its own stop ends is recorded once, as cut short.
+          usage.push(unmeasured(plan.counted, source, n, halted() ? 'stopped' : 'timed_out', since(began)));
+          return failed(why);
+        }
         // Not an answer of the model service: a tool input that could not be
         // read at all, or a connection that dropped in the middle. The turn is
         // asked for again, a few times.
         if (!(error instanceof Anthropic.APIError)) {
           // The request was made and what it used never arrived: a call of unknown size.
-          const lost = unmeasured(plan.counted, source, n);
+          const lost = unmeasured(plan.counted, source, n, 'no_result', since(began));
           plan.report(lost);
           usage.push(lost);
           unread += 1;
@@ -429,7 +439,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         }
         return { ...failureOf(error, this.settings.credential, mask), usage };
       }
-      const entry = usageOf(message, plan.counted, source, n);
+      const entry = usageOf(message, plan.counted, source, n, since(began));
       plan.report(entry);
       usage.push(entry);
       spent += entry.totalTokens ?? 0;
@@ -790,9 +800,61 @@ const callIdOf = (request: Counted, n: number): string =>
 const phaseOf = (request: Counted): UsageEntry['phase'] =>
   'call' in request ? PHASE_OF[request.purpose] : request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry';
 
-// A request whose answer could not be read: it was made, and its size is not known.
-export function unmeasured(request: Counted, source: string, n: number): UsageEntry {
-  return { callId: callIdOf(request, n), phase: phaseOf(request), source, inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null, end: null };
+// The time a request took, in whole milliseconds.
+const since = (began: number): number => Math.max(0, Math.round(performance.now() - began));
+
+// A request that was made and whose size is not known: its answer could not be read, or it was under way when the call ended.
+export function unmeasured(request: Counted, source: string, n: number, end: UsageEnd | null = null, durationMs: number | null = null): UsageEntry {
+  return { callId: callIdOf(request, n), phase: phaseOf(request), source, inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs, end };
+}
+
+// How a request ended, from the provider's stop reason. A reason this version does not know is other.
+function endOfReason(reason: string | null | undefined): UsageEnd {
+  switch (reason) {
+    case 'end_turn':
+    case 'tool_use':
+    case 'stop_sequence':
+    case 'pause_turn':
+      return 'success';
+    case 'refusal':
+      return 'declined';
+    case 'max_tokens':
+      return 'max_tokens';
+    default:
+      return 'other';
+  }
+}
+
+// The models that ran in one request, each with its counts added up. Each attempt the provider lists counts under the model it
+// names; one with no name (a compaction has none) under the model that answered, where no fallback took over, and else the
+// list is null, not guessed. Without a list of attempts the answer's own usage is the one attempt. A count that is null stays
+// null when added to another.
+function modelsOf(message: Pick<Message, 'usage' | 'model'>): ModelUsage[] | null {
+  const attempts = message.usage.iterations ?? [];
+  const fellBack = attempts.some((i) => i.type === 'fallback_message');
+  const listed: Array<{ model: string | null; usage: Pick<Message['usage'], 'input_tokens' | 'cache_creation_input_tokens' | 'cache_read_input_tokens' | 'output_tokens'> }> =
+    attempts.length > 0 ? attempts.map((i) => ({ model: 'model' in i && typeof i.model === 'string' ? i.model : null, usage: i })) : [{ model: message.model, usage: message.usage }];
+  const added = new Map<string, { fresh: number | null; output: number | null; read: number | null; write: number | null }>();
+  const plus = (a: number | null, b: number | null | undefined): number | null => (a === null || typeof b !== 'number' ? null : a + b);
+  for (const item of listed) {
+    let name = item.model;
+    if (name === null) {
+      if (fellBack) return null;
+      name = message.model;
+    }
+    const u = item.usage;
+    const known = added.get(name);
+    if (known === undefined) {
+      const first = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+      added.set(name, { fresh: first(u.input_tokens), output: first(u.output_tokens), read: first(u.cache_read_input_tokens), write: first(u.cache_creation_input_tokens) });
+    } else {
+      known.fresh = plus(known.fresh, u.input_tokens);
+      known.output = plus(known.output, u.output_tokens);
+      known.read = plus(known.read, u.cache_read_input_tokens);
+      known.write = plus(known.write, u.cache_creation_input_tokens);
+    }
+  }
+  return readModels([...added].map(([model, n]) => ({ model, freshInputTokens: n.fresh, outputTokens: n.output, cacheReadTokens: n.read, cacheWriteTokens: n.write })));
 }
 
 // What one request used, counted as `usageOf` counts it: every token the model read, and what it wrote.
@@ -812,7 +874,7 @@ function tryoutFailed(failure: Extract<TryoutResponse, { kind: 'failed' }>['fail
   return { kind: 'failed', failure, detail, tokens };
 }
 
-export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Counted, source: string, n: number): UsageEntry {
+export function usageOf(message: Pick<Message, 'usage' | 'model'> & { stop_reason?: Message['stop_reason'] }, request: Counted, source: string, n: number, durationMs: number | null = null): UsageEntry {
   const attempts = message.usage.iterations ?? [];
   const { inputTokens: input, outputTokens: output } = tokenCountsOf(message);
   const fellBack = attempts.some((i) => i.type === 'fallback_message');
@@ -823,7 +885,10 @@ export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Coun
     inputTokens: input,
     outputTokens: output,
     totalTokens: input + output,
-    models: null, turns: null, durationMs: null, end: null,
+    models: modelsOf(message),
+    turns: null,
+    durationMs,
+    end: endOfReason(message.stop_reason),
   };
 }
 

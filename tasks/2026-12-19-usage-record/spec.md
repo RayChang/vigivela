@@ -44,7 +44,7 @@ Claude Code's documentation says that the result's `usage` covers the main conve
 
 | `end` | Claude Code: the result says, or the adapter saw | Model API: the answer says, or the adapter saw |
 |---|---|---|
-| `success` | `success`, and not an error | an answer that ended its turn, asked for a tool, or paused |
+| `success` | `success`, and not an error | an answer that ended its turn, stopped at a stop sequence, asked for a tool, or paused |
 | `max_turns` | `error_max_turns` | |
 | `max_budget` | `error_max_budget_usd` | |
 | `schema_retries` | `error_max_structured_output_retries` | |
@@ -112,8 +112,8 @@ Nothing is shown for a stored report without the field. The turns, durations and
 - **Store.** Migration 21, additive: `ALTER TABLE usage_records ADD COLUMN` for `models TEXT` (JSON), `turns INTEGER`, `duration_ms INTEGER`, `end_kind TEXT`. Every earlier row reads null in all four. A list of end kinds in a `CHECK` would also need the table rebuilt for each later kind, as migrations 11 and 20 had to. The column for the models is JSON because one row per call and model would change the table's key.
 - **No `CHECK` on any new column.** `recordUsage` drops a repeated call ID with `INSERT OR IGNORE`, and SQLite then also drops, without an error, a row that fails a `CHECK` (tried with `bun:sqlite`: no row, 0 changes). A bad value in a new column must never cost the record its tokens, so values are made good before the store.
 - **At the boundary.** `parseUsageEntry` (`adapter.ts` L395) and `parseRoleUsage` (`roles.ts` L346) read the four fields through one shared function. A field that is absent or out of shape is read as null and never refuses the answer: these are observations, and one bad field once threw a whole answer away in the pilot (`tasks/2026-12-19-answer-shape-recovery/todo.md`). Token counts are checked as strictly as now.
-- **Model names** come from outside. Addresses and keys in a name are masked first, as in what the service repeats of the program's output; the name must then be text of 1 to 200 characters with no control characters. One bad name, or more than 20 models, makes the whole list null: a list with an item left out would read as whole. A bad count makes only that count null.
-- **Claude Code.** Work, correction, role and judge runs fill the fields from the result. A renewal that reached a model does too.
+- **Model names** come from outside. Addresses and keys in a name are masked first, as in what the service repeats of the program's output; the name must then be text of 1 to 200 characters with no control characters. A name of more than 2 000 characters is bad without being masked, because masking an unbroken text takes a time that grows with the square of its length. One bad name, or more than 20 models, makes the whole list null: a list with an item left out would read as whole. A bad count makes only that count null.
+- **Claude Code.** Work, correction, role and judge runs fill the fields from the result. A renewal that reached a model does too; one that gave no result to read ends as `no_result`.
 - **The judge.** Its second run returns `{ ...started.stopped, usage: [...usage] }` (`claude-code.ts` L775), which would overwrite the stopped run's entry: the entry is added to the first run's usage.
 - **Model API.** One entry per request, as now. The models come from the attempts the provider lists in the usage: each attempt under the model it names. An attempt without a name (the provider names none for a compaction) is counted under the model that answered where there was no fallback; where there was one, `models` is null, not guessed. The entry's `source` keeps "(answered by …)".
 - **Scripted executor.** Reads the fields from the script through the same function.
