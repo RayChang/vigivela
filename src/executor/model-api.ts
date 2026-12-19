@@ -18,6 +18,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
+import { rejectedAnswer } from './adapter.ts';
 import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
@@ -238,7 +239,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
             return response.kind === 'result' ? { ...response, artifacts: written, usage } : { ...response, usage };
           } catch (error) {
             if (!(error instanceof AnswerError)) throw error;
-            return failure(`The model's answer is not in the agreed shape: ${error.message}`, usage);
+            return { ...failure(`The model's answer is not in the agreed shape: ${error.message}`, usage), rejectedAnswers: [rejectedAnswer(c.mask(error.message), c.mask(JSON.stringify(answer)))] };
           }
         },
       };

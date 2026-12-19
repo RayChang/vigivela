@@ -749,3 +749,20 @@ test('a call ends at what is left of the token budget, at its cap on requests, a
   await waitFor('the request to be dropped', async () => (d.model.dropped() === 2 ? true : undefined));
   assert.deepEqual(usageRows(d, stopped).map((u) => u.total_tokens), [120, 1000]);
 });
+
+test('an answer the adapter converts but the service\'s own parser refuses blocks the order, keeps what the call used, and keeps the answer with the parser\'s reason', async () => {
+  const d = await setupModel(
+    scripted([{ match: 'names a check badly', intake: [{ ...proposalFor('out/x.txt', { criteria: [{ id: 'A', expected: 'it runs', check: 'command', name: 'check:x' }] }), usage: { input: 70, output: 30 } }] }]),
+  );
+  const orderId = await submit(d, 'names a check badly');
+  const blocked = await until(d, orderId, 'the block', inState('blocked'));
+  assert.equal(blocked.waiting?.cause, 'executor_error');
+  assert.match(blocked.waiting?.detail ?? '', /must be the name of a registered check/);
+  assert.deepEqual(usageRows(d, orderId).map((u) => u.total_tokens), [100], 'the call\'s usage is recorded');
+  const row = queryDb<{ response: string }>(d.sb, 'SELECT response FROM attempts WHERE order_id = ? ORDER BY rowid DESC LIMIT 1', orderId)[0];
+  const response = JSON.parse(row?.response ?? '{}') as { kind: string; rejectedAnswers?: { reason: string; answer: string }[] };
+  assert.equal(response.kind, 'error');
+  assert.equal(response.rejectedAnswers?.length, 1);
+  assert.match(response.rejectedAnswers?.[0]?.reason ?? '', /must be the name of a registered check/);
+  assert.ok(response.rejectedAnswers?.[0]?.answer.includes('check:x'));
+});

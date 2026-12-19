@@ -138,22 +138,39 @@ export interface WorkOrderProposal {
   impactStudy: ImpactStudy | null;
 }
 
+// An answer the service could not read, kept as the agent gave it (masked, cut) with the reason it was refused.
+export interface RejectedAnswer {
+  reason: string;
+  answer: string;
+}
+export const REJECTED_ANSWER_CHARS = 65_536;
+export const REJECTED_REASON_CHARS = 2_000;
+export const REJECTED_ANSWERS_MAX = 4;
+
+// What the service keeps of a refused answer: `answer` masked by the caller, cut here.
+export const rejectedAnswer = (reason: string, answer: string): RejectedAnswer => ({
+  reason: reason.slice(0, REJECTED_REASON_CHARS),
+  answer: answer.slice(0, REJECTED_ANSWER_CHARS),
+});
+
+type Kept = { rejectedAnswers?: RejectedAnswer[] };
+
 export type ExecutorResponse =
-  | { kind: 'result'; proposal: WorkOrderProposal | null; artifacts: string[]; summary: string | null; usage: UsageEntry[] }
+  | ({ kind: 'result'; proposal: WorkOrderProposal | null; artifacts: string[]; summary: string | null; usage: UsageEntry[] } & Kept)
   // `category` says what kind of question it is, from a fixed list. It only
   // routes the question. A category the service does not know is kept as
   // `categoryGiven` and the question is treated as having none.
-  | { kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; category: NeedsDecisionCategory | null; categoryGiven: string | null; usage: UsageEntry[] }
+  | ({ kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; category: NeedsDecisionCategory | null; categoryGiven: string | null; usage: UsageEntry[] } & Kept)
   // The executor found a stop condition of the agreement to be met and did not
   // go on. `condition` repeats that condition word for word. This is a claim:
   // the service takes it only for a condition the agreement in force holds.
-  | { kind: 'stopConditionMet'; condition: string; evidence: string[]; usage: UsageEntry[] }
+  | ({ kind: 'stopConditionMet'; condition: string; evidence: string[]; usage: UsageEntry[] } & Kept)
   // `billing`: who pays is not who the owner chose the executor with.
   // `confinement`: the wall in force cannot give the executor what it needs.
   // `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model), which only a
   // person's retry or a try-out lifts. The engine keeps the mark with the block.
-  | { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true }
-  | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+  | ({ kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true } & Kept)
+  | ({ kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] } & Kept);
 
 export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASON_LIST)[number];
@@ -476,12 +493,29 @@ export function parseProposal(value: unknown): WorkOrderProposal {
   };
 }
 
+function rejectedList(value: unknown): Kept {
+  if (value === undefined) return {};
+  if (!Array.isArray(value)) fail('rejectedAnswers must be an array');
+  if (value.length > REJECTED_ANSWERS_MAX) fail(`rejectedAnswers holds more than ${REJECTED_ANSWERS_MAX} answers`);
+  return {
+    rejectedAnswers: value.map((entry, i) => {
+      if (!isRecord(entry)) fail(`rejectedAnswers[${i}] must be an object`);
+      const reason = str(entry.reason, `rejectedAnswers[${i}].reason`);
+      const answer = str(entry.answer, `rejectedAnswers[${i}].answer`);
+      if (reason.length > REJECTED_REASON_CHARS) fail(`rejectedAnswers[${i}].reason is longer than ${REJECTED_REASON_CHARS} characters`);
+      if (answer.length > REJECTED_ANSWER_CHARS) fail(`rejectedAnswers[${i}].answer is longer than ${REJECTED_ANSWER_CHARS} characters`);
+      return { reason, answer };
+    }),
+  };
+}
+
 const UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(UNAVAILABLE_REASON_LIST);
 const CATEGORY_GIVEN_CHARS = 80;
 
 export function parseExecutorResponse(value: unknown): ExecutorResponse {
   if (!isRecord(value)) fail('must be an object');
   const usage = usageList(value.usage);
+  const kept = rejectedList(value.rejectedAnswers);
   switch (value.kind) {
     case 'result':
       return {
@@ -490,6 +524,7 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
         artifacts: strList(value.artifacts, 'artifacts').map((a, i) => relPath(a, `artifacts[${i}]`)),
         summary: nullableStr(value.summary, 'summary'),
         usage,
+        ...kept,
       };
     case 'needsDecision': {
       const given = nullableStr(value.category, 'category');
@@ -503,18 +538,19 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
         // What the executor wrote where no known category stands, shortened: it is shown to a person, never acted on.
         categoryGiven: given !== null && category === null ? given.slice(0, CATEGORY_GIVEN_CHARS) : null,
         usage,
+        ...kept,
       };
     }
     case 'stopConditionMet':
-      return { kind: 'stopConditionMet', condition: str(value.condition, 'condition'), evidence: strList(value.evidence, 'evidence'), usage };
+      return { kind: 'stopConditionMet', condition: str(value.condition, 'condition'), evidence: strList(value.evidence, 'evidence'), usage, ...kept };
     case 'unavailable': {
       const reason = str(value.reason, 'reason');
       if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}) };
+      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...kept };
     }
     case 'error':
       if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');
-      return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage };
+      return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage, ...kept };
     default:
       return fail(`unknown kind ${JSON.stringify(value.kind)}`);
   }

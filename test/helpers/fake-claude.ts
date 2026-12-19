@@ -337,6 +337,15 @@ const kindsOf = (): string[] => {
   }
 };
 const kinds = kindsOf();
+// The work step's schema, which a correction run (no tools) has too.
+const isWorkSchema = ((): boolean => {
+  try {
+    const schema = JSON.parse(args[args.indexOf('--json-schema') + 1] ?? '') as { properties?: { outcome?: { enum?: string[] } } };
+    return (schema.properties?.outcome?.enum ?? []).includes('done');
+  } catch {
+    return false;
+  }
+})();
 const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'commands' | 'judge' | 'tryout' = !args.includes('--json-schema')
   ? 'tryout'
   : kinds.includes('agree')
@@ -349,7 +358,7 @@ const purpose: 'intake' | 'execute' | 'negotiate' | 'resolve' | 'arbitrate' | 'c
         ? 'arbitrate'
         : kinds.includes('approach')
           ? 'resolve'
-          : tools.split(',').includes('Edit')
+          : tools.split(',').includes('Edit') || isWorkSchema
             ? 'execute'
             : 'intake';
 // A login that ran out (or is not there) fails a run as the real program's does, before it counts or edits anything.
@@ -365,7 +374,22 @@ if (script.tokens !== undefined) {
 // A scenario is chosen by the person's request alone. The rest of the prompt
 // (the work order, the documents) repeats words of other scenarios.
 const asked = /# The request, as the person wrote it\n\n([\s\S]*?)\n(?:\n# |$)/.exec(prompt)?.[1] ?? prompt;
-const scenario = (script.scenarios ?? []).find((s) => asked.includes(s.match));
+// A correction run is not given the request (it has no context but the answer it gave): it belongs to the scenario of the
+// last run that was noted.
+const lastMatch = (): string | null => {
+  try {
+    const lines = readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n');
+    for (const line of lines.reverse()) {
+      const call = JSON.parse(line) as { kind?: string; scenario?: string };
+      if (call.kind === 'print' && typeof call.scenario === 'string') return call.scenario;
+    }
+  } catch {
+    // Nothing noted: no scenario.
+  }
+  return null;
+};
+const corrected = prompt.startsWith('The service could not read your previous answer') ? lastMatch() : null;
+const scenario = (script.scenarios ?? []).find((s) => (corrected !== null ? s.match === corrected : asked.includes(s.match)));
 // Counted per scenario by its text, so that a test can replace the script without moving the count.
 const counter = join(dir, `count-${Buffer.from(scenario?.match ?? '').toString('hex').slice(0, 80)}-${purpose}`);
 const n = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) + 1 : 1;
@@ -374,7 +398,7 @@ try {
 } catch {
   // Read-only behind a wall.
 }
-note({ kind: 'print', purpose, n, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
+note({ kind: 'print', purpose, n, scenario: scenario?.match, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
 
 // A login kept in the keychain is not there for a program behind a wall (the
 // wall closes the keychain's services): the real program then answers that

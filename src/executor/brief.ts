@@ -63,6 +63,10 @@ export function toProposal(proposal: Record<string, unknown>, limits: { budget: 
   };
 }
 
+// The outcomes a worker's answer may have at a step.
+export const outcomesOf = (purpose: ExecutorRequest['purpose']): readonly string[] =>
+  purpose === 'intake' ? ['proposal', 'question'] : ['done', 'question', 'stop', 'change'];
+
 // The response without its usage. The service validates every field of it
 // again (parseExecutorResponse); `as` only says which kind it is meant to be.
 export function toResponse(answer: Record<string, unknown>, request: ExecutorRequest, budget: Budget, capabilities: readonly string[]): ExecutorResponse {
@@ -71,7 +75,7 @@ export function toResponse(answer: Record<string, unknown>, request: ExecutorReq
   // change, and otherwise the ones the owner set for the project.
   const limits = { budget: request.workOrder?.budget ?? budget, impactStudy: request.workOrder?.impactStudy ?? null };
   const outcome = answer.outcome;
-  const allowed = request.purpose === 'intake' ? ['proposal', 'question'] : ['done', 'question', 'stop', 'change'];
+  const allowed = outcomesOf(request.purpose);
   if (typeof outcome !== 'string' || !allowed.includes(outcome)) throw new AnswerError(`the outcome "${String(outcome)}" is not one of ${allowed.join(', ')}`);
   switch (outcome) {
     case 'question': {
