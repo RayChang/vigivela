@@ -4,7 +4,7 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md]
 created: 2026-12-13
 updated: 2026-12-19
 ---
@@ -53,6 +53,10 @@ Step 5 of the first version ran every role on Claude Code on a subscription, und
 ## An answer out of shape is asked for once more (2026-12-19)
 
 An answer of intake or work that the service cannot read is no longer a failed call at once. The adapter runs the service's own parser on the converted answer. Where it refuses, the program is started once more in the same call: through the same wall, with no tools, the same schema and what is left of the call's time limit (at most 300 seconds). It is given the answer and the reason, and is asked for the same answer with only that corrected. The corrected answer must keep the first answer's outcome, because a run without context and tools must not turn a `change` into `done`. An answer whose outcome is not one of the step's is not corrected. Every refused answer is kept with the attempt (masked, at most 64 KiB) and shown by `vigivela status`; no judging role is given it. The judging roles and the model API's worker get no correction run yet. Source: `tasks/2026-12-19-answer-shape-recovery/todo.md`; the lesson is in [[lessons/real-executors]].
+
+## What a run leaves on record (2026-12-19)
+
+Each run of the program leaves one usage record: for work, for its correction run, for a role's call and for each of the evaluator's two runs. The models, turns, duration and end come from the program's result (`modelUsage`, `num_turns`, `duration_ms`, `subtype`). A subtype that names a limit is read before the mark of an error, so that a run that ended at a limit and is also marked as an error is recorded with its limit. A run that was started and then stopped, or gave no result, leaves a record of unknown size. What the real program writes into these fields has not been seen yet; a live run needs the user's word (`tasks/2026-12-19-usage-record/spec.md`, section 8). What a record holds and why is on [[decisions/engine-and-acceptance]].
 
 ## What stays open
 

@@ -4,9 +4,9 @@ summary: The service calls the model itself, outside the wall, and carries out e
 category: decisions
 tags: [decisions, executors, billing, containment, secrets]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-19-usage-record/spec.md]
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-19
 ---
 
 # The model API as a project's executor
@@ -36,6 +36,8 @@ A tool call's input is read from the text the model service sent, as one whole J
 ## Limits and usage
 
 One usage record for each request, made when it returns, so a call that is cut short keeps what it spent. A request whose answer could not be read is recorded as unmeasured, which makes the order's total unknown instead of too low. A call stops when its requests have used what was left of the order's token budget, at 50 requests, and at its time limit. The budget is looked at before each request, so a call can pass it by one request at most.
+
+Since 2026-12-19 a request under way when the time limit or the service ends the call also leaves a record of unknown size. Each record names the models that answered, from the attempts the provider lists; where a fallback took over and an attempt has no name, the models are unknown and not guessed. What a record holds is on [[decisions/engine-and-acceptance]].
 
 ## Two executors on one machine
 

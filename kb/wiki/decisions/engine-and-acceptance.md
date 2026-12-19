@@ -4,9 +4,9 @@ summary: Phase 2 design. SQLite state is official and LangGraph only coordinates
 category: decisions
 tags: [decisions, engine, recovery, acceptance]
 status: developing
-sources: [tasks/2026-12-11-m1-phase-2/todo.md]
+sources: [tasks/2026-12-11-m1-phase-2/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-usage-record/todo.md]
 created: 2026-12-11
-updated: 2026-12-12
+updated: 2026-12-19
 ---
 
 # Order engine, claims and independent acceptance
@@ -61,6 +61,17 @@ Adapters start processes only through the service's `spawn` tool. The service st
 ## Closure, usage and observations
 
 Closure and its delivery report are written in one transaction. The report table's primary key allows one report per order. Usage is counted once per call ID. If any call has no count, the total is `null`, and the known part and its breakdown stay visible. Later evidence is stored as observations linked to the order: a missed defect on a passed criterion, a false rejection on a failed one, or an impact measurement after closure. The report itself never changes.
+
+### What a usage record says of a call (2026-12-19)
+
+Beside its tokens, a record holds the models that did the work, each with four counts (fresh input, output, read from cache, written to cache), the turns, the duration and how the call ended (`tasks/2026-12-19-usage-record/spec.md`). The report adds them up per model. The choices and their reasons:
+
+- **The models are the ones the program or provider names**, not the one asked for, which stays in `role_calls.model`. A program may use a second model for its own internal calls, and a provider may hand a request to a fallback.
+- **The total still comes from the call's own count.** The models can add up to more, because the program lists its internal calls only there. Whether the total is therefore too low is Open item 1 of the task, to be decided after a live check.
+- **They are observations.** No limit, ceiling or gate reads them, and no role is given them. A value that cannot be read is null and never costs the order its answer.
+- **How a call ended is one of a closed list**, read by the service from the program's own field. The program's text is not stored.
+- **A call that was made always leaves a record.** One stopped at its time limit or by the service, or that gave no result, used to leave none, so the total was a sum that left a paid call out. It now leaves one entry of unknown size, returned with the call and never reported on the way: the engine records what a call returns only after checking that the service is not stopping, so a call that the service's own stop ends is counted once, by the next start.
+- **The database does not check the new columns.** Records are written with `INSERT OR IGNORE`, so that a repeated call ID counts once, and SQLite then drops a row that fails a `CHECK` without a word. The service checks the values when it writes and when it reads.
 
 > **Status: Outdated** (2026-12-12) — was: a missed defect always names a passed criterion; now it may name none, and a person's acceptance is refused when a reviewed file changed. See [[decisions/acceptance-hardening]].
 
