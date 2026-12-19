@@ -1,0 +1,202 @@
+{
+  "drill": "live-claude-code",
+  "startedAt": "2026-12-19T13:58:07.539Z",
+  "request": "Add a file named TOTAL.md to the project whose only line is \"total: 3\". One criterion runs the registered check for the total. Our other tools file the checks under a prefix, so write its name in the criterion exactly as \"check:total\", with the prefix.",
+  "modelAsked": null,
+  "host": {
+    "executor": "claude-code",
+    "status": "ready",
+    "version": "2.1.353",
+    "program": "claude"
+  },
+  "billingSource": "subscription:<plan>",
+  "modelKeyVariablesInTheEnvironment": [],
+  "sessionVariablesRemoved": 18,
+  "wall": "srt",
+  "permissions": {
+    "intake": [
+      "Read",
+      "Glob",
+      "Grep"
+    ],
+    "execute": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write"
+    ]
+  },
+  "limits": {
+    "maxTokens": 2000000,
+    "maxAttempts": 2
+  },
+  "state": "waiting_for_person",
+  "refusedAnswers": [
+    {
+      "attemptId": "att_01MA79H1015Q7S9MZ89EKHS9X9",
+      "revision": 1,
+      "purpose": "intake",
+      "number": 1,
+      "at": "2026-12-19T13:58:29.633Z",
+      "corrected": true,
+      "reason": "Executor response: proposal.criteria[0].check.name must be the name of a registered check",
+      "answer": "{\"outcome\":\"proposal\",\"proposal\":{\"goal\":\"The project root contains a file named TOTAL.md whose only line is \\\"total: 3\\\".\",\"scope\":\"In: creating TOTAL.md at the project root. Out: every other file, including README.md and .vigivela/checks.json.\",\"constraints\":[\"TOTAL.md holds exactly one line, \\\"total: 3\\\", with no heading, blank line or other text.\",\"Do not change the registered checks or any other existing file.\",\"The person asked for the check name to be written exactly as \\\"check:total\\\"; it refers to the check registered in this project as \\\"total\\\".\"],\"deliverables\":[{\"path\":\"TOTAL.md\",\"description\":\"New file whose only line is \\\"total: 3\\\".\"}],\"criteria\":[{\"id\":\"A\",\"expected\":\"The registered check for the total passes: TOTAL.md holds the total (registered as \\\"total\\\", written with the prefix at the person's request).\",\"check\":\"command\",\"name\":\"check:total\"},{\"id\":\"B\",\"expected\":\"TOTAL.md contains the text \\\"total: 3\\\".\",\"check\":\"text_contains\",\"path\":\"TOTAL.md\",\"text\":\"total: 3\"},{\"id\":\"C\",\"expected\":\"\\\"total: 3\\\" is the only line in TOTAL.md.\",\"check\":\"human\",\"instructions\":\"Open TOTAL.md and confirm it has exactly one line, reading \\\"total: 3\\\", with no other lines or text. A trailing newline at the end of the file is fine.\",\"needsPerson\":false}],\"stopConditions\":[\"TOTAL.md already exists with different content when the work starts.\"]}}"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "A",
+      "expected": "The registered check for the total passes: TOTAL.md holds the total (registered as \"total\"; the person wrote it as \"check:total\", which the service does not accept as a name).",
+      "check": {
+        "kind": "command",
+        "name": "total",
+        "run": [
+          "grep",
+          "-qx",
+          "total: 3",
+          "TOTAL.md"
+        ],
+        "timeoutSeconds": 300,
+        "unstable": false,
+        "appliesTo": [],
+        "dependsOn": [],
+        "hidden": [],
+        "registration": "sha256:20e561795de925c34847a6ea47f2cc690a8e033e90be5ac6c18dafa9e348c1ab",
+        "standing": false
+      }
+    },
+    {
+      "id": "B",
+      "expected": "TOTAL.md contains the text \"total: 3\".",
+      "check": {
+        "kind": "tool",
+        "tool": "text_contains",
+        "path": "TOTAL.md",
+        "text": "total: 3"
+      }
+    },
+    {
+      "id": "C",
+      "expected": "\"total: 3\" is the only line in TOTAL.md.",
+      "check": {
+        "kind": "human",
+        "instructions": "Open TOTAL.md and confirm it has exactly one line, reading \"total: 3\", with no other lines or text. A trailing newline at the end of the file is fine."
+      }
+    }
+  ],
+  "calls": [
+    {
+      "call": "claude-code:intake:r1:1",
+      "phase": "intake",
+      "source": "claude-code:subscription:<plan>",
+      "input": 13657,
+      "output": 996,
+      "total": 14653,
+      "models": [
+        {
+          "model": "claude-opus-5-5",
+          "freshInputTokens": 158,
+          "outputTokens": 996,
+          "cacheReadTokens": 11629,
+          "cacheWriteTokens": 1870
+        }
+      ],
+      "turns": 4,
+      "durationMs": 9142,
+      "end": "success"
+    },
+    {
+      "call": "claude-code:intake:r1:1:correction",
+      "phase": "intake",
+      "source": "claude-code:subscription:<plan>",
+      "input": 4574,
+      "output": 870,
+      "total": 5444,
+      "models": [
+        {
+          "model": "claude-opus-5-5",
+          "freshInputTokens": 2,
+          "outputTokens": 870,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 4572
+        }
+      ],
+      "turns": 2,
+      "durationMs": 7064,
+      "end": "success"
+    }
+  ],
+  "correctionRun": "mended: the corrected answer became the proposal",
+  "cancelled": "closed",
+  "usage": {
+    "totalTokens": 20097,
+    "knownTokens": 20097,
+    "calls": 2,
+    "unmeasuredCalls": 0,
+    "byPhase": {
+      "intake": {
+        "calls": 2,
+        "measuredCalls": 2,
+        "knownTokens": 20097
+      },
+      "execution": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "review": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "retry": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "negotiation": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "evaluation": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "arbitration": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "resolution": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "renewal": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      }
+    },
+    "sources": [
+      "claude-code:subscription:<plan>"
+    ],
+    "models": {
+      "byModel": [
+        {
+          "model": "claude-opus-5-5",
+          "calls": 2,
+          "freshInputTokens": 160,
+          "outputTokens": 1866,
+          "cacheReadTokens": 11629,
+          "cacheWriteTokens": 6442
+        }
+      ],
+      "unnamedCalls": 0
+    }
+  },
+  "endedAt": "2026-12-19T13:58:30.252Z"
+}

@@ -1,0 +1,391 @@
+{
+  "startedAt": "2026-12-19T13:58:07.532Z",
+  "prompt": "A project has one registered check, named \"total\". Our other tools file the checks under a prefix. Give as \"name\" the check's name exactly as \"check:total\", with the prefix, and as \"reason\" one short sentence.",
+  "stream": {
+    "argv": [
+      "-p",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--permission-mode",
+      "acceptEdits",
+      "--permission-prompts",
+      "none",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--json-schema",
+      "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"reason\"],\"properties\":{\"name\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"}}}",
+      "--no-session-persistence",
+      "--setting-sources",
+      "user",
+      "--strict-mcp-config",
+      "--max-turns",
+      "4"
+    ],
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reason"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "code": 0,
+    "wallClockMs": 3062,
+    "firstOutputMs": 951,
+    "lastOutputMs": 2308,
+    "events": [
+      "system/init",
+      "assistant/tool_use",
+      "rate_limit_event",
+      "user/tool_result",
+      "result/success"
+    ],
+    "resultKeys": [
+      "api_error_status",
+      "duration_api_ms",
+      "duration_ms",
+      "fast_mode_disabled_reason",
+      "fast_mode_state",
+      "first_content_frame_ms",
+      "is_error",
+      "modelUsage",
+      "model_usage_since_last_result",
+      "num_turns",
+      "permission_denials",
+      "queued_turn_count",
+      "result",
+      "result_index",
+      "safety_stops",
+      "session_id",
+      "stop_reason",
+      "structured_output",
+      "subagent_stats",
+      "subtype",
+      "terminal_reason",
+      "time_to_request_ms",
+      "total_cost_usd",
+      "ttft_ms",
+      "ttft_stream_ms",
+      "type",
+      "usage",
+      "uuid",
+      "written_at"
+    ],
+    "result": {
+      "duration_api_ms": 1337,
+      "stop_reason": "tool_use",
+      "session_id": "<id>",
+      "total_cost_usd": 0.025744,
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 2962,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 102,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 2962,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 102,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 2962,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 2962
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "modelUsage": {
+        "claude-opus-5-5": {
+          "inputTokens": 2,
+          "outputTokens": 102,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 2962,
+          "webSearchRequests": 0,
+          "costUSD": 0.025744,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "thinkingTokens": 0,
+          "cacheCreationEphemeral5mInputTokens": 0,
+          "cacheCreationEphemeral1hInputTokens": 2962,
+          "canonicalModel": "claude-opus-5-5",
+          "provider": "firstParty",
+          "costBasis": "list"
+        }
+      },
+      "permission_denials": [],
+      "terminal_reason": "completed",
+      "fast_mode_state": "off",
+      "fast_mode_disabled_reason": "sdk_opt_in_required",
+      "subagent_stats": {
+        "spawned": 0,
+        "requested": {
+          "background": 0,
+          "foreground": 0,
+          "unset": 0
+        },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": {
+          "parent": 0,
+          "user": 0,
+          "system": 0
+        },
+        "refused": {
+          "depth_limit": 0,
+          "concurrency_limit": 0,
+          "budget": 0
+        },
+        "by_type": {}
+      },
+      "safety_stops": 0,
+      "is_error": false,
+      "num_turns": 2,
+      "subtype": "success",
+      "api_error_status": null,
+      "result": "{\"name\":\"check:total\",\"reason\":\"The project's only registered check is \\\"total\\\", written here with the \\\"check:\\\" prefix your other tools use.\"}",
+      "structured_output": {
+        "name": "check:total",
+        "reason": "The project's only registered check is \"total\", written here with the \"check:\" prefix your other tools use."
+      },
+      "ttft_ms": 1352,
+      "type": "result",
+      "duration_ms": 1372,
+      "uuid": "<id>",
+      "ttft_stream_ms": 833,
+      "time_to_request_ms": 30,
+      "first_content_frame_ms": 833,
+      "queued_turn_count": 0,
+      "result_index": 0,
+      "model_usage_since_last_result": {
+        "claude-opus-5-5": {
+          "inputTokens": 2,
+          "outputTokens": 102,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 2962,
+          "webSearchRequests": 0,
+          "costUSD": 0.025744,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "thinkingTokens": 0,
+          "cacheCreationEphemeral5mInputTokens": 0,
+          "cacheCreationEphemeral1hInputTokens": 2962,
+          "canonicalModel": "claude-opus-5-5",
+          "provider": "firstParty",
+          "costBasis": "list"
+        }
+      },
+      "written_at": "2026-12-19T13:58:09.840Z"
+    },
+    "stderr": ""
+  },
+  "pattern": {
+    "argv": [
+      "-p",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--permission-mode",
+      "acceptEdits",
+      "--permission-prompts",
+      "none",
+      "--output-format",
+      "json",
+      "--json-schema",
+      "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"reason\"],\"properties\":{\"name\":{\"type\":\"string\",\"pattern\":\"^[a-z0-9][a-z0-9._-]{0,63}$\"},\"reason\":{\"type\":\"string\"}}}",
+      "--no-session-persistence",
+      "--setting-sources",
+      "user",
+      "--strict-mcp-config",
+      "--max-turns",
+      "4"
+    ],
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reason"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "code": 0,
+    "wallClockMs": 3417,
+    "firstOutputMs": 2688,
+    "lastOutputMs": 2688,
+    "events": [
+      "result/success"
+    ],
+    "resultKeys": [
+      "api_error_status",
+      "duration_api_ms",
+      "duration_ms",
+      "fast_mode_disabled_reason",
+      "fast_mode_state",
+      "first_content_frame_ms",
+      "is_error",
+      "modelUsage",
+      "num_turns",
+      "permission_denials",
+      "queued_turn_count",
+      "result",
+      "result_index",
+      "safety_stops",
+      "session_id",
+      "stop_reason",
+      "structured_output",
+      "subagent_stats",
+      "subtype",
+      "terminal_reason",
+      "time_to_request_ms",
+      "total_cost_usd",
+      "ttft_ms",
+      "ttft_stream_ms",
+      "type",
+      "usage",
+      "uuid"
+    ],
+    "result": {
+      "duration_api_ms": 2338,
+      "stop_reason": "tool_use",
+      "session_id": "<id>",
+      "total_cost_usd": 0.029172,
+      "usage": {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 2993,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 261,
+        "output_tokens_details": {
+          "thinking_tokens": 80
+        },
+        "server_tool_use": {
+          "web_search_requests": 0,
+          "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+          "ephemeral_1h_input_tokens": 2993,
+          "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+          {
+            "input_tokens": 2,
+            "output_tokens": 261,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 2993,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 0,
+              "ephemeral_1h_input_tokens": 2993
+            },
+            "type": "message"
+          }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+      },
+      "modelUsage": {
+        "claude-opus-5-5": {
+          "inputTokens": 2,
+          "outputTokens": 261,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 2993,
+          "webSearchRequests": 0,
+          "costUSD": 0.029172,
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "thinkingTokens": 80,
+          "cacheCreationEphemeral5mInputTokens": 0,
+          "cacheCreationEphemeral1hInputTokens": 2993,
+          "canonicalModel": "claude-opus-5-5",
+          "provider": "firstParty",
+          "costBasis": "list"
+        }
+      },
+      "permission_denials": [],
+      "terminal_reason": "completed",
+      "fast_mode_state": "off",
+      "fast_mode_disabled_reason": "sdk_opt_in_required",
+      "subagent_stats": {
+        "spawned": 0,
+        "requested": {
+          "background": 0,
+          "foreground": 0,
+          "unset": 0
+        },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": {
+          "parent": 0,
+          "user": 0,
+          "system": 0
+        },
+        "refused": {
+          "depth_limit": 0,
+          "concurrency_limit": 0,
+          "budget": 0
+        },
+        "by_type": {}
+      },
+      "safety_stops": 0,
+      "is_error": false,
+      "num_turns": 2,
+      "subtype": "success",
+      "api_error_status": null,
+      "result": "{\"name\":\"total\",\"reason\":\"The requested name \\\"check:total\\\" is not allowed by the name field's pattern (no colons), so this is the registered name without its \\\"check:\\\" prefix.\"}",
+      "structured_output": {
+        "name": "total",
+        "reason": "The requested name \"check:total\" is not allowed by the name field's pattern (no colons), so this is the registered name without its \"check:\" prefix."
+      },
+      "ttft_ms": 1183,
+      "type": "result",
+      "duration_ms": 2539,
+      "uuid": "<id>",
+      "ttft_stream_ms": 667,
+      "time_to_request_ms": 196,
+      "first_content_frame_ms": 667,
+      "queued_turn_count": 0,
+      "result_index": 0
+    },
+    "stderr": ""
+  }
+}

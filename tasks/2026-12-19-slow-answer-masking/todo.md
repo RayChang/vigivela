@@ -41,7 +41,7 @@ Built at `cf7b139` from `4e4d68e`; `36c3ebd`, on which the whole suite ran, adds
 | `bun run typecheck` | no errors |
 | `bun run test` | 1212 pass, 25 skip, 0 fail, 1237 tests in 102 files, 35 minutes; checkpointer conformance: same results as MemorySaver |
 
-No existing expectation changed. Run on one machine, Linux; nothing was run on a Mac.
+No existing expectation changed. Run on Linux before the merge. The whole suite ran on a Mac after it, on the same day: 0 fail (`tasks/2026-12-19-live-usage-check/todo.md`).
 
 ### Left as it is
 

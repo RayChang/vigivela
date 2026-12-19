@@ -4,9 +4,9 @@ summary: Pitfalls found while the main session waited on workers, verifiers and 
 category: lessons
 tags: [lessons, delegation, mac, reporting]
 status: seedling
-sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md]
+sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md]
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-19
 ---
 
 # Agent coordination lessons
@@ -30,6 +30,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The Mac was asked to send its suite report back by Herdr. Its send failed at 02:42 because the Mac's SSH agent refused to sign, and the main session, busy with other work and with no check of its own scheduled, read the Mac's pane only at about 03:25.
 - **Signal.** The Mac's own record of the night: a first failed send at 02:42, a second at 02:57.
 - **Tripwire.** After handing work to the Mac, the main session waits on the Mac's pane (`herdr --machine mac agent wait`, then `agent read`) rather than counting on a message back; a message back is a convenience, not the way the result is collected.
+
+## Two changes were merged before the Mac had run them
+
+- **Failure mode.** The improvement plan asks for the whole suite on Linux and on a Mac before a merge. The task's own criteria named only `bun run test`, so the usage record and the masking fix were merged after Linux alone. The user was told that no Mac had run them, but not that the plan asks for it.
+- **Signal.** Rereading the plan's last section for the next step, after both merges. The Mac's suite then passed.
+- **Tripwire.** A task of the plan writes "the whole suite on Linux and on a Mac" into its own checklist, and the question to the user whether to merge names both results, or the one that is missing and the rule it breaks.
 
 ## See Also
 
