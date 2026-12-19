@@ -132,3 +132,37 @@ test('the models, turns, duration and end of a call are stored as reported, and 
   assert.deepEqual(by('call-z'), { call_id: 'call-z', total_tokens: 1, models: null, turns: null, duration_ms: null, end_kind: null });
   assert.equal((await report(d, orderId)).report?.usage.totalTokens, 88);
 });
+
+test('the report says, per model, how many calls used it and the four counts, and how many calls named none; status holds none of it', async () => {
+  const d = await setup(SCRIPT);
+  const orderId = await submit(d, 'An observed order');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  await until(d, orderId, 'closure', inState('closed'));
+  // The JSON as the command gives it: the keys of usage, of usage.models and of one model.
+  const json = JSON.parse((await runCli(d.sb, d.project, ['report', orderId, '--json'])).stdout) as { report: { usage: Record<string, unknown> } };
+  const usage = json.report.usage as { models: { byModel: Record<string, unknown>[]; unnamedCalls: number } };
+  assert.deepEqual(Object.keys(json.report.usage).sort(), ['byPhase', 'calls', 'knownTokens', 'models', 'sources', 'totalTokens', 'unmeasuredCalls']);
+  assert.deepEqual(Object.keys(usage.models).sort(), ['byModel', 'unnamedCalls']);
+  assert.deepEqual(Object.keys(usage.models.byModel[0] ?? {}).sort(), ['cacheReadTokens', 'cacheWriteTokens', 'calls', 'freshInputTokens', 'model', 'outputTokens']);
+  assert.deepEqual(usage.models, {
+    byModel: [
+      { model: 'scripted-model', calls: 1, freshInputTokens: 10, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: null },
+      { model: 'cb-model', calls: 1, freshInputTokens: null, outputTokens: 7, cacheReadTokens: null, cacheWriteTokens: null },
+    ],
+    // call-x (one bad name spoils its list) and call-z name none.
+    unnamedCalls: 2,
+  });
+  const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');
+  const at = plain.indexOf("  by model, as reported (the program's internal calls included):");
+  assert.ok(at > 0, plain.join('\n'));
+  assert.deepEqual(plain.slice(at, at + 4), [
+    "  by model, as reported (the program's internal calls included):",
+    '    scripted-model: 1 call(s), 10 fresh input, 0 read from cache, unknown written to cache, 20 output',
+    '    cb-model: 1 call(s), unknown fresh input, unknown read from cache, unknown written to cache, 7 output',
+    '  2 call(s) did not report a model',
+  ]);
+  // Status does not carry it.
+  const status = (await runCli(d.sb, d.project, ['status', orderId, '--json'])).stdout;
+  assert.ok(!status.includes('"models"') && !status.includes('byModel'), status);
+});

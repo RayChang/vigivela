@@ -1,7 +1,7 @@
 // Token usage across an order's model calls. Each distinct call counts once;
 // one call without a count makes the total unknown (null) while the measured
 // part and its breakdown stay visible.
-import { USAGE_PHASES, type UsageBreakdown, type UsageEntry, type UsagePhase, type UsageSummary } from '../core/contracts.ts';
+import { USAGE_PHASES, type ModelUsageTotal, type UsageBreakdown, type UsageEntry, type UsagePhase, type UsageSummary } from '../core/contracts.ts';
 
 // The canonical total when the provider gave one, otherwise the sum of the
 // disjoint input and output counts, otherwise unknown.
@@ -27,11 +27,31 @@ export function summarizeUsage(entries: readonly UsageEntry[]): UsageSummary {
   let calls = 0;
   let unmeasured = 0;
   let known = 0;
+  const byModel = new Map<string, ModelUsageTotal>();
+  let unnamedCalls = 0;
   for (const entry of entries) {
     if (seen.has(entry.callId)) continue;
     seen.add(entry.callId);
     calls += 1;
     if (!sources.includes(entry.source)) sources.push(entry.source);
+    if (entry.models === null) unnamedCalls += 1;
+    else {
+      // A model named twice in one entry counts one call; its counts are both added.
+      const named = new Set<string>();
+      for (const m of entry.models) {
+        let total = byModel.get(m.model);
+        if (!total) {
+          total = { model: m.model, calls: 0, freshInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+          byModel.set(m.model, total);
+        }
+        if (!named.has(m.model)) total.calls += 1;
+        named.add(m.model);
+        for (const k of ['freshInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
+          const have = total[k];
+          total[k] = have === null || m[k] === null ? null : have + m[k];
+        }
+      }
+    }
     const phase = byPhase[entry.phase];
     phase.calls += 1;
     const tokens = measuredTokens(entry);
@@ -43,5 +63,5 @@ export function summarizeUsage(entries: readonly UsageEntry[]): UsageSummary {
     phase.measuredCalls += 1;
     phase.knownTokens += tokens;
   }
-  return { totalTokens: unmeasured > 0 ? null : known, knownTokens: known, calls, unmeasuredCalls: unmeasured, byPhase, sources };
+  return { totalTokens: unmeasured > 0 ? null : known, knownTokens: known, calls, unmeasuredCalls: unmeasured, byPhase, sources, models: { byModel: [...byModel.values()], unnamedCalls } };
 }
