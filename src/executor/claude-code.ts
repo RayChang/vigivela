@@ -20,8 +20,10 @@ import type { Budget, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import type { ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
+import type { RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
+import { masked } from './masking.ts';
 import {
   AnswerError,
   checksSection,
@@ -45,6 +47,7 @@ import {
   roleSystem,
   section,
   shared,
+  outcomesOf,
   text,
   toResponse,
   WORK_SCHEMA,
@@ -132,6 +135,9 @@ export const CLAUDE_CODE_ROLE_TOOLS = {
 export const CLAUDE_CODE_ROLE_TURNS = 12;
 // A judgment is two runs of the program in one call, so each gets half: 6 turns (12 where no command may run and one run judges).
 export const CLAUDE_CODE_JUDGE_TURNS = 6;
+// A correction run (an answer the service could not read, asked for once more): no tools, so few turns.
+export const CLAUDE_CODE_CORRECTION_TURNS = 4;
+const CORRECTION_LIMIT_MS = 300_000;
 const roleOptions = (turns: number): string[] => ['--setting-sources', 'user', '--strict-mcp-config', '--max-turns', String(turns)];
 const ROLE_OPTIONS = roleOptions(CLAUDE_CODE_ROLE_TURNS);
 
@@ -193,12 +199,7 @@ function isExecutable(path: string): boolean {
 }
 
 export const short = (value: string): string => (value.length > DETAIL_CHARS ? `${value.slice(0, DETAIL_CHARS)}…` : value);
-// What a program printed, as it may be repeated in a message: without a key or an address in it.
-export const masked = (value: string): string =>
-  value
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<address>')
-    .replace(/\bBearer\s+\S+/g, 'Bearer <key>')
-    .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, '<key>');
+export { masked };
 // Names only: a field of the status that could hold more is not carried over.
 const label = (value: unknown): string | null => {
   const s = text(value);
@@ -592,13 +593,78 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const renew = this.renewOf(tools);
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) };
-    const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, intake ? INTAKE_SCHEMA : WORK_SCHEMA);
+    const schema = intake ? INTAKE_SCHEMA : WORK_SCHEMA;
+    const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, schema);
+    // One deadline for the whole call, from the start of its first run.
+    const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
     const started = await this.start((a, o) => tools.spawn(a, o), argv, intake ? intakePrompt(request) : workPrompt(request), ready.program, signal);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return started.stopped;
+    const refusal = shapeRefusal(started.exit, request, ready.source, this.settings.budget);
+    if (refusal !== null) {
+      // An answer whose outcome is not one of the step's has no outcome to keep: it is not corrected, and is kept.
+      if (!outcomesOf(request.purpose).includes(String(refusal.answer.outcome))) {
+        return { kind: 'error', message: `Claude Code's answer is not in the agreed shape: ${refusal.reason}`, retryable: false, usage: [refusal.entry], rejectedAnswers: [keep(refusal.reason, refusal.answer)] };
+      }
+      return this.correct(request, tools, signal, ready, renew, schema, refusal, deadline);
+    }
     const answered = readAnswer(started.exit, request, ready.source, this.settings.budget);
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as ExecutorResponse;
     return answered;
+  }
+
+  // One correction run: the program is asked once more, with no tools, for the answer it gave with only what the
+  // reason names corrected. The first answer is kept whatever comes of it.
+  private async correct(
+    request: ExecutorRequest,
+    tools: ExecutorTools,
+    signal: AbortSignal,
+    first: { program: string; source: string },
+    renew: ExecutorTools['renew'] | undefined,
+    schema: unknown,
+    refusal: ShapeRefusal,
+    deadline: number,
+  ): Promise<ExecutorResponse> {
+    const kept: RejectedAnswer[] = [keep(refusal.reason, refusal.answer)];
+    const withFirst = (response: Failed): ExecutorResponse => ({ ...response, usage: [refusal.entry, ...response.usage], rejectedAnswers: kept });
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      return withFirst({ kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] });
+    }
+    const ready = await this.ready();
+    if ('kind' in ready) return withFirst(ready);
+    const stop = await this.renewBefore(renew, ready);
+    if (stop !== null) return withFirst({ kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) });
+    const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, correctionPrompt(request, refusal.answer, refusal.reason), ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left));
+    if ('refused' in started) return withFirst(started.refused);
+    if ('stopped' in started) return withFirst(started.stopped);
+    const result = resultOf(started.exit);
+    if ('kind' in result) return withFirst(result as Failed);
+    const entry: UsageEntry = { ...usageOf(result, request, ready.source), callId: `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}:correction` };
+    const failed = failedResult(result, [entry]);
+    if (failed !== null) {
+      if (failed.kind === 'unavailable' && failed.reason === 'login') return withFirst((await this.afterLoginFailure(failed, renew, ready)).response);
+      return withFirst(failed);
+    }
+    const both = [refusal.entry, entry];
+    const second = result.structured_output;
+    if (!isRecord(second)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage: both, rejectedAnswers: kept };
+    const judged = judgeAnswer(second, request, both, this.settings.budget);
+    let reason: string | null = 'reason' in judged ? judged.reason : null;
+    if (reason === null && second.outcome !== refusal.answer.outcome) {
+      reason = `the corrected answer changed the outcome from "${String(refusal.answer.outcome)}" to "${String(second.outcome)}"`;
+    }
+    if (reason !== null) {
+      return {
+        kind: 'error',
+        message: `Claude Code's answer is not in the agreed shape after one correction: ${reason}`,
+        retryable: false,
+        usage: both,
+        rejectedAnswers: [...kept, keep(reason, second)],
+      };
+    }
+    return { ...(judged as { response: ExecutorResponse }).response, usage: both, rejectedAnswers: kept };
   }
 
   // One try-out: one run of the same program, by the same path as a work call (who pays is asked first and the
@@ -733,6 +799,56 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 }
 
 // --- The agent's answer ---------------------------------------------------------------
+
+// A refused answer as it is kept: the JSON the agent gave, masked, then cut.
+const keep = (reason: string, answer: Record<string, unknown>): RejectedAnswer => rejectedAnswer(masked(reason), masked(JSON.stringify(answer)));
+
+// The adapter's conversion of a structured answer, then the service's own parser on it: the answer, or why it is refused.
+function judgeAnswer(answer: Record<string, unknown>, request: ExecutorRequest, usage: UsageEntry[], budget: Budget): { response: ExecutorResponse } | { reason: string } {
+  try {
+    const response = { ...toResponse(answer, request, budget, CAPABILITIES), usage };
+    parseExecutorResponse(response);
+    return { response };
+  } catch (error) {
+    if (error instanceof AnswerError || (error instanceof VigivelaError && error.code === 'invalid_executor_response')) return { reason: error.message };
+    throw error;
+  }
+}
+
+interface ShapeRefusal {
+  answer: Record<string, unknown>;
+  reason: string;
+  entry: UsageEntry;
+}
+
+// Where a run ended with a result that succeeded and a structured answer that the service cannot read: that answer,
+// why, and what the run used. Null for every other end of a run, and for an answer that can be read.
+function shapeRefusal(exit: Exit, request: ExecutorRequest, source: string, budget: Budget): ShapeRefusal | null {
+  const result = resultOf(exit);
+  if ('kind' in result) return null;
+  const entry = usageOf(result, request, source);
+  if (failedResult(result, [entry]) !== null) return null;
+  const answer = result.structured_output;
+  if (!isRecord(answer)) return null;
+  const judged = judgeAnswer(answer, request, [entry], budget);
+  return 'reason' in judged ? { answer, reason: judged.reason, entry } : null;
+}
+
+// What the program is given for a correction run: why the previous answer was not read, the answer, and the same
+// help with the shape that the first run had. It has no tools and does no other work.
+export function correctionPrompt(request: ExecutorRequest, answer: Record<string, unknown>, reason: string): string {
+  const outcome = String(answer.outcome);
+  const parts = [
+    `The service could not read your previous answer for this ${request.purpose === 'intake' ? 'intake' : 'work'} step.`,
+    section('Why it was refused', reason),
+    section('Your previous answer', JSON.stringify(answer, null, 2)),
+    'Give the same answer again as the structured output, with only what the reason names corrected.',
+    `Keep the outcome "${outcome}".`,
+    'You have no tools; do no other work.',
+  ];
+  if (outcome === 'proposal' || outcome === 'change') parts.push(section('What a proposal holds', PROPOSAL_RULES), checksSection(request));
+  return parts.join('\n\n');
+}
 
 const count = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
 

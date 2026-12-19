@@ -480,42 +480,105 @@ test('the registered checks are offered to the agent by name, and the service ru
   assert.equal(readFileSync(join(d.project, 'report.txt'), 'utf8'), 'total: 3\n');
 });
 
-test('an answer that is not in the agreed shape is a failed call with the reason, never a proposal or a candidate', async () => {
+// What an order's attempts recorded of the answers the service refused, oldest first.
+const keptAnswers = (d: ClaudeDrill, orderId: string): { reason: string; answer: string }[] =>
+  queryDb<{ response: string }>(d.sb, 'SELECT response FROM attempts WHERE order_id = ? ORDER BY rowid', orderId).flatMap((r) => (JSON.parse(r.response) as { rejectedAnswers?: { reason: string; answer: string }[] }).rejectedAnswers ?? []);
+
+test('an answer that cannot be read is asked for once more where it was a structured answer and refused: no JSON, no answer, a server error and an outcome of the other step make one run, the others two and a block that keeps both answers', async () => {
+  const half = { answer: { outcome: 'proposal' } };
   const d = await setupClaude({
     auth: SUBSCRIPTION,
     scenarios: [
       { match: 'no json', intake: [{ raw: 'I could not do that.\n', exit: 1 }] },
       { match: 'no answer', intake: [{}] },
-      { match: 'half an answer', intake: [{ answer: { outcome: 'proposal' } }] },
-      { match: 'absolute path', intake: [{ answer: proposalAnswer({ deliverables: [{ path: '/etc/passwd', description: 'x' }] }) }] },
-      { match: 'own command', intake: [{ answer: proposalAnswer({ criteria: [{ id: 'A', expected: 'runs', check: 'run', path: 'sh -c true' }] }) }] },
+      { match: 'half an answer', intake: [half, half] },
+      { match: 'absolute path', intake: [{ answer: proposalAnswer({ deliverables: [{ path: '/etc/passwd', description: 'x' }] }) }, { answer: proposalAnswer({ deliverables: [{ path: '/etc/passwd', description: 'y' }] }) }] },
+      { match: 'own command', intake: [{ answer: proposalAnswer({ criteria: [{ id: 'A', expected: 'runs', check: 'run', path: 'sh -c true' }] }) }, { answer: proposalAnswer({ criteria: [{ id: 'A', expected: 'runs', check: 'run', path: 'sh -c true' }] }) }] },
       { match: 'server error', intake: [{ failure: { status: 529, text: 'overloaded' } }] },
-      { match: 'wrong work', intake: [{ answer: proposalAnswer() }], execute: [{ answer: { outcome: 'proposal' }, edits: [{ path: 'greeting.txt', content: 'hello\n' }] }] },
+      { match: 'wrong work', intake: [{ answer: proposalAnswer() }], execute: [{ answer: { outcome: 'proposal' }, edits: [{ path: 'greeting.txt', content: 'hello\n' }] }, { answer: { outcome: 'done', summary: 'not asked for' } }] },
     ],
   });
-  const blockedWith = async (request: string, reason: RegExp): Promise<void> => {
+  // A correction run is not given the request; the stand-in notes which scenario it belongs to.
+  const printsFor = (word: string): number => d.fake.prints().filter((p) => (p as { scenario?: string }).scenario !== undefined && word.includes((p as { scenario?: string }).scenario ?? '\u0000')).length;
+  const blockedWith = async (request: string, reason: RegExp, runs: number, kept: number, usages = runs): Promise<void> => {
     const orderId = await submit(d, request);
     const blocked = await until(d, orderId, `the block of "${request}"`, inState('blocked'));
     assert.match(blocked.waiting?.detail ?? '', reason, request);
     assert.equal(blocked.workOrder?.goal ?? null, null, 'nothing was taken as a proposal');
+    assert.equal(printsFor(request), runs, `${request}: runs of the program`);
+    assert.equal(keptAnswers(d, orderId).length, kept, `${request}: answers kept`);
+    assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE order_id = ?', orderId)[0]?.n, usages, `${request}: usage of every run`);
   };
-  await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./);
-  await blockedWith('no answer please', /finished without the structured answer it was asked for/);
-  await blockedWith('half an answer please', /not in the agreed shape: the outcome is "proposal" but "proposal" is missing/);
-  await blockedWith('absolute path please', /deliverables\[0\]\.path/);
-  await blockedWith('own command please', /unknown check "run"/);
+  await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./, 1, 0, 0);
+  await blockedWith('no answer please', /finished without the structured answer it was asked for/, 1, 0);
+  await blockedWith('half an answer please', /not in the agreed shape after one correction: the outcome is "proposal" but "proposal" is missing/, 2, 2);
+  await blockedWith('absolute path please', /after one correction: .*deliverables\[0\]\.path/, 2, 2);
+  await blockedWith('own command please', /after one correction: .*unknown check "run"/, 2, 2);
 
   // A failure of the model's service may pass: the order waits for a retry.
   const overloaded = await submit(d, 'server error please');
   const retry = await until(d, overloaded, 'the wait', inState('waiting_for_retry'));
   assert.match(retry.waiting?.detail ?? '', /\(529\): overloaded/);
+  assert.equal(printsFor('server error please'), 1);
 
   // During the work: nothing of such a call reaches the project.
   const orderId = await approved(d, 'wrong work please');
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
-  assert.match(blocked.waiting?.detail ?? '', /the outcome "proposal" is not one of done, question, stop, change/);
+  // An outcome that is not one of the step's has none to keep: no correction run, and the answer is kept.
+  assert.match(blocked.waiting?.detail ?? '', /not in the agreed shape: the outcome "proposal" is not one of done, question, stop, change/);
+  assert.doesNotMatch(blocked.waiting?.detail ?? '', /after one correction/);
+  assert.equal(printsFor('wrong work please'), 2, 'intake and one work run');
   assert.equal(existsSync(join(d.project, 'greeting.txt')), false);
+  assert.equal(keptAnswers(d, orderId).length, 1);
   assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM reviews WHERE order_id = ?', orderId)[0]?.n, 0, 'no candidate was reviewed');
+});
+
+test('a change that names a check wrongly is corrected in the same call: the order waits for the change\'s decision, both runs are recorded, and the first answer is kept', async () => {
+  const change = (name: string): Record<string, unknown> => ({
+    outcome: 'change',
+    change: {
+      reason: 'The report must be checked.',
+      proposal: {
+        goal: 'The report states the total and is listed.',
+        scope: null,
+        constraints: [],
+        deliverables: [
+          { path: 'report.txt', description: 'The report.' },
+          { path: 'index.txt', description: 'The list of files.' },
+        ],
+        criteria: [{ id: 'A', expected: 'The report states the right total.', check: 'command', name }],
+        stopConditions: [],
+      },
+    },
+  });
+  const d = await setupClaude(
+    {
+      auth: SUBSCRIPTION,
+      scenarios: [
+        {
+          match: 'report',
+          intake: [{ answer: proposalAnswer({ goal: 'The report states the total.', deliverables: [{ path: 'report.txt', description: 'The report.' }], criteria: [{ id: 'A', expected: 'The report states the right total.', check: 'command', name: 'total' }] }) }],
+          execute: [{ answer: change('check:total') }, { answer: change('total') }],
+        },
+      ],
+    },
+    { '.vigivela/checks.json': checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['grep', '-q', 'total: 3', 'report.txt'] }]) },
+  );
+  await acceptChecks(d);
+  const orderId = await approved(d, 'Write the report');
+  const decision = await until(d, orderId, 'the change', pendingKind('approve_change'));
+  assert.notEqual(decision.state, 'blocked');
+  const usage = queryDb<{ call_id: string }>(d.sb, 'SELECT call_id FROM usage_records WHERE order_id = ? ORDER BY rowid', orderId).map((u) => u.call_id);
+  assert.equal(usage.length, 3, 'intake, the work call and its correction run');
+  assert.ok(usage[2]?.endsWith(':correction'), String(usage[2]));
+  assert.equal(new Set(usage).size, 3);
+  const kept = keptAnswers(d, orderId);
+  assert.equal(kept.length, 1);
+  assert.ok(kept[0]?.answer.includes('check:total'));
+  assert.match(kept[0]?.reason ?? '', /must be the name of a registered check/);
+  const correction = d.fake.prints()[2];
+  assert.ok((correction?.prompt ?? '').includes('Keep the outcome "change".'));
+  assert.equal(flag(correction?.argv, '--tools'), '');
 });
 
 test('a call the service stops ends the agent, and nothing it wrote is brought in', async () => {

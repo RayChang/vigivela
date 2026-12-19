@@ -46,6 +46,8 @@ import { newId } from '../core/ids.ts';
 import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
   parseExecutorResponse,
+  parseUsageEntry,
+  rejectedAnswer,
   type AnsweredQuestion,
   type ContextDocument,
   type ExecutorAdapter,
@@ -4810,17 +4812,26 @@ export class Engine {
     const controller = new AbortController();
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
+    let returned: unknown;
     try {
       // A person's retry of a block the hold caused lifts the hold, before the adapter is called again.
       this.liftIfRetried(orderId);
-      response = parseExecutorResponse(await executor.run(request, tools, controller.signal));
+      returned = await executor.run(request, tools, controller.signal);
+      response = parseExecutorResponse(returned);
     } catch (error) {
-      response = {
-        kind: 'error',
-        message: error instanceof VigivelaError ? error.message : `The executor failed: ${(error as Error).message}`,
-        retryable: false,
-        usage: [],
-      };
+      const message = error instanceof VigivelaError ? error.message : `The executor failed: ${(error as Error).message}`;
+      response = { kind: 'error', message, retryable: false, usage: [] };
+      // The service's own parser refused what the executor returned: its usage is still what the call used, and
+      // the answer is kept (masked, cut). The text is never written to the log.
+      if (returned !== undefined && error instanceof VigivelaError) {
+        let said = '';
+        try {
+          said = JSON.stringify(returned) ?? '';
+        } catch {
+          said = '';
+        }
+        response = { ...response, usage: lenientUsage(returned), rejectedAnswers: [rejectedAnswer(masked(message), masked(said))] };
+      }
     } finally {
       this.calls.delete(orderId);
       await this.settleChild(this.attemptHome(orderId, attemptId));
@@ -4829,7 +4840,7 @@ export class Engine {
     this.refused.delete(attemptId);
     if (this.stopping) throw new Error('The service is stopping.');
     // A call the service ended is a failed call, whatever the executor returned from it.
-    if (refused?.ended) response = { kind: 'error', message: `The service ended the call: ${endedBecause(refused)}`, retryable: false, usage: response.usage };
+    if (refused?.ended) response = { kind: 'error', message: `The service ended the call: ${endedBecause(refused)}`, retryable: false, usage: response.usage, ...(response.rejectedAnswers ? { rejectedAnswers: response.rejectedAnswers } : {}) };
     const recorded = response;
     const now = this.now();
     transaction(this.db, () => {
@@ -5280,4 +5291,20 @@ function agreed(workOrder: WorkOrder, field: WorkOrderField): unknown {
 // Agreement fields where a proposed work order differs from the one in force.
 function changedFields(current: WorkOrder, proposed: WorkOrder): WorkOrderField[] {
   return WORK_ORDER_FIELDS.filter((f) => JSON.stringify(agreed(current, f)) !== JSON.stringify(agreed(proposed, f)));
+}
+
+// The usage of an executor's return value that the service's parser refused: the entries that are valid, else none.
+function lenientUsage(returned: unknown): UsageEntry[] {
+  if (typeof returned !== 'object' || returned === null) return [];
+  const list = (returned as { usage?: unknown }).usage;
+  if (!Array.isArray(list)) return [];
+  const entries: UsageEntry[] = [];
+  for (const item of list) {
+    try {
+      entries.push(parseUsageEntry(item));
+    } catch {
+      // An entry that is not valid is not recorded.
+    }
+  }
+  return entries;
 }

@@ -448,7 +448,8 @@ test('one call starts the program once, with the request on its input, its own c
   assert.equal(executor.version, 'unknown', 'before it was looked for');
   await executor.prepare();
   assert.equal(executor.version, '2.1.346');
-  const { tools, started } = fakeTools(async () => result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } }));
+  let intake = true;
+  const { tools, started } = fakeTools(async () => result({ structured_output: intake ? { outcome: 'proposal', proposal: PROPOSAL } : { outcome: 'done', summary: 'Done.' } }));
   const response = await executor.run(request(), tools, new AbortController().signal);
   assert.equal(response.kind, 'result');
   assert.equal(probes, 1, 'the look taken before the call serves it');
@@ -471,6 +472,7 @@ test('one call starts the program once, with the request on its input, its own c
   assert.ok(!call?.argv.some((a) => a.includes('Add a changelog entry')), 'the request is not an argument');
 
   // The next call asks again who pays.
+  intake = false;
   await executor.run(request({ purpose: 'execute', workOrder: ORDER }), tools, new AbortController().signal);
   assert.equal(probes, 2);
   assert.equal(flag(started[1]?.argv ?? [], '--tools'), 'Read,Glob,Grep,Edit,Write');
@@ -852,4 +854,175 @@ test('each run of a judging role has its own renewal: a judgment that may run co
   await executor.judge(judgeRequest, tools as unknown as Parameters<ClaudeCodeExecutor['judge']>[1], new AbortController().signal);
   assert.equal(renewals.length, 2, 'one before each of the two runs');
   assert.equal(base.started.length, 2);
+});
+
+// --- A correction run ---------------------------------------------------------------------------
+
+const WORK_CHECKS = [{ name: 'web-unit', expected: 'The unit tests pass', appliesTo: ['web/**'] }];
+const workRequest = (): ExecutorRequest => request({ purpose: 'execute', workOrder: ORDER, revision: 2, checks: WORK_CHECKS });
+const changeWith = (name: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  outcome: 'change',
+  change: { reason: 'The web tests must run.', proposal: { ...PROPOSAL, criteria: [...PROPOSAL.criteria.slice(0, 1), { id: 'W', expected: 'The unit tests pass', check: 'command', name }], ...extra } },
+});
+type Exit = { code: number | null; signal: string | null; stdout: string; stderr: string };
+
+// Tools whose n-th start ends with the n-th exit; the starts are recorded.
+function sequence(exits: Array<Exit | (() => Promise<Exit>)>): ReturnType<typeof fakeTools> {
+  let n = 0;
+  return fakeTools(async () => {
+    const next = exits[Math.min(n, exits.length - 1)];
+    n += 1;
+    return typeof next === 'function' ? next() : next as Exit;
+  });
+}
+
+test('an answer the service cannot read is asked for once more, with no tools; the corrected answer is the call\'s, and the first is kept', async () => {
+  const { tools, started } = sequence([
+    result({ structured_output: changeWith('check:web-unit') }),
+    result({ structured_output: changeWith('web-unit'), usage: { input_tokens: 2, output_tokens: 7 } }),
+  ]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, new AbortController().signal);
+  assert.equal(response.kind, 'result');
+  if (response.kind !== 'result') return;
+  assert.equal(response.proposal?.criteria.find((c) => c.id === 'W')?.check.kind, 'command');
+  assert.equal(started.length, 2);
+  assert.equal(response.usage.length, 2);
+  assert.notEqual(response.usage[0]?.callId, response.usage[1]?.callId);
+  assert.equal(response.usage[0]?.callId, 'claude-code:execute:r2:1');
+  assert.equal(response.usage[1]?.callId, 'claude-code:execute:r2:1:correction');
+  assert.equal(response.usage[1]?.phase, response.usage[0]?.phase);
+  assert.equal(response.rejectedAnswers?.length, 1);
+  assert.deepEqual(JSON.parse(response.rejectedAnswers?.[0]?.answer ?? ''), changeWith('check:web-unit'));
+  assert.match(response.rejectedAnswers?.[0]?.reason ?? '', /must be the name of a registered check/);
+  const again = started[1];
+  assert.equal(flag(again?.argv ?? [], '--tools'), '');
+  assert.deepEqual(JSON.parse(flag(again?.argv ?? [], '--json-schema') ?? ''), WORK_SCHEMA);
+  assert.equal(flag(again?.argv ?? [], '--max-turns'), '4');
+  const input = again?.options?.stdin ?? '';
+  assert.ok(input.includes('must be the name of a registered check'), 'the reason');
+  assert.ok(input.includes('check:web-unit'), 'the first answer');
+  assert.ok(input.includes('web-unit') && input.includes('The unit tests pass'), 'the registered checks');
+  assert.ok(input.includes('Keep the outcome "change".'));
+  assert.deepEqual(parseExecutorResponse(response).kind, 'result', 'the service\'s parser takes it');
+});
+
+test('a correction run whose answer is refused too ends the call, with both answers and both usages', async () => {
+  const { tools, started } = sequence([result({ structured_output: changeWith('check:web-unit') }), result({ structured_output: changeWith('check:other') })]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, new AbortController().signal);
+  assert.equal(started.length, 2);
+  assert.equal(response.kind, 'error');
+  if (response.kind !== 'error') return;
+  assert.match(response.message, /^Claude Code's answer is not in the agreed shape after one correction: /);
+  assert.equal(response.retryable, false);
+  assert.equal(response.usage.length, 2);
+  assert.equal(response.rejectedAnswers?.length, 2);
+  assert.ok(response.rejectedAnswers?.[1]?.answer.includes('check:other'));
+});
+
+test('an answer whose outcome is not one of the step\'s is not corrected: one start, and the answer is kept with its usage', async () => {
+  const { tools, started } = sequence([result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } }), result({ structured_output: { outcome: 'done', summary: 'Done.' } })]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, new AbortController().signal);
+  assert.equal(started.length, 1);
+  assert.equal(response.kind, 'error');
+  if (response.kind !== 'error') return;
+  assert.match(response.message, /^Claude Code's answer is not in the agreed shape: the outcome "proposal" is not one of done, question, stop, change/);
+  assert.equal(response.usage.length, 1);
+  assert.equal(response.rejectedAnswers?.length, 1);
+  assert.equal(parseExecutorResponse(response).kind, 'error');
+});
+
+test('a correction run that changes the outcome is refused, naming the change', async () => {
+  const { tools } = sequence([result({ structured_output: changeWith('check:web-unit') }), result({ structured_output: { outcome: 'done', summary: 'Done.' } })]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, new AbortController().signal);
+  assert.equal(response.kind, 'error');
+  if (response.kind !== 'error') return;
+  assert.match(response.message, /after one correction: the corrected answer changed the outcome from "change" to "done"/);
+  assert.equal(response.rejectedAnswers?.length, 2);
+});
+
+test('only an answer the service cannot read earns a correction run: every other end of a call is one start', async () => {
+  const cases: Array<[string, Exit | (() => Promise<Exit>), (r: ExecutorResponse) => boolean]> = [
+    ['no result', { code: 1, signal: null, stdout: '', stderr: 'boom' }, (r) => r.kind === 'error'],
+    ['no structured answer', result({}), (r) => r.kind === 'error'],
+    ['a failed result', result({ is_error: true, subtype: 'error_during_execution', structured_output: changeWith('check:web-unit') }), (r) => r.kind === 'error'],
+    ['quota', result({ is_error: true, subtype: 'error_during_execution', api_error_status: 429 }), (r) => r.kind === 'unavailable'],
+    ['a stop', async () => ({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' }), (r) => r.kind === 'error'],
+  ];
+  for (const [name, exit, fits] of cases) {
+    const controller = new AbortController();
+    const { tools, started } = sequence([typeof exit === 'function' ? async () => { controller.abort(); return exit(); } : exit]);
+    const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, controller.signal);
+    assert.equal(started.length, 1, name);
+    assert.ok(fits(response), name);
+    assert.equal('rejectedAnswers' in response, false, name);
+  }
+  const slow = fakeTools(never);
+  await new ClaudeCodeExecutor({ ...SETTINGS, callTimeoutSeconds: 0.05 }, async () => READY).run(workRequest(), slow.tools, new AbortController().signal);
+  assert.equal(slow.started.length, 1, 'a time-out');
+  const walled = fakeTools(never, new WallRefusal('no wall'));
+  const refused = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), walled.tools, new AbortController().signal);
+  assert.equal(refused.kind, 'unavailable');
+});
+
+test('a correction run that would start after the call\'s deadline is not started: a time-out failure that keeps the first answer and its usage', async () => {
+  const real = Date.now;
+  let skew = 0;
+  Date.now = () => real() + skew;
+  try {
+    const { tools, started } = sequence([
+      async () => {
+        // The first run ends inside its limit, but the call's time is used up by then.
+        skew = 61_000;
+        return result({ structured_output: changeWith('check:web-unit') });
+      },
+    ]);
+    const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, new AbortController().signal);
+    assert.equal(started.length, 1);
+    assert.equal(response.kind, 'error');
+    if (response.kind !== 'error') return;
+    assert.match(response.message, /did not finish within 60 second\(s\) and was stopped/);
+    assert.equal(response.usage.length, 1);
+    assert.equal(response.rejectedAnswers?.length, 1);
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('a login refused in the correction run goes through the renewal, and the result keeps the first run\'s usage and answer', async () => {
+  const { tools } = sequence([result({ structured_output: changeWith('check:web-unit') }), result({ is_error: true, subtype: 'error_during_execution', api_error_status: 401 })]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(workRequest(), tools, new AbortController().signal);
+  assert.equal(response.kind, 'unavailable');
+  assert.equal(response.usage[0]?.callId, 'claude-code:execute:r2:1');
+  assert.equal(response.rejectedAnswers?.length, 1);
+});
+
+test('a kept answer is masked, and cut at 65 536 characters', async () => {
+  const long = 'x'.repeat(70_000);
+  const odd = { ...PROPOSAL, goal: `mail me at someone@example.invalid with sk-abcdef123456 ${long}` };
+  const bad = { outcome: 'proposal', proposal: { ...odd, criteria: [{ id: 'A', expected: 'e', check: 'command', name: 'check:web-unit' }] } };
+  const { tools } = sequence([result({ structured_output: bad }), result({ structured_output: bad })]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request({ checks: WORK_CHECKS }), tools, new AbortController().signal);
+  const kept = response.kind === 'error' ? response.rejectedAnswers?.[0]?.answer ?? '' : '';
+  assert.equal(kept.length, 65_536);
+  assert.ok(kept.includes('<address>') && kept.includes('<key>'));
+  assert.ok(!kept.includes('someone@example') && !kept.includes('sk-abcdef'));
+});
+
+test('the parser keeps rejectedAnswers where valid and refuses them where not', () => {
+  const base = { kind: 'error', message: 'm', retryable: false, usage: [] };
+  const one = { reason: 'r', answer: 'a' };
+  for (const response of [
+    { kind: 'result', proposal: null, artifacts: [], summary: null, usage: [] },
+    { kind: 'needsDecision', question: 'q', evidence: [], expectedDecision: 'd', category: null, usage: [] },
+    { kind: 'stopConditionMet', condition: 'c', evidence: [], usage: [] },
+    { kind: 'unavailable', reason: 'other', detail: 'd', usage: [] },
+    base,
+  ]) {
+    const parsed = parseExecutorResponse({ ...response, rejectedAnswers: [one] });
+    assert.deepEqual((parsed as { rejectedAnswers?: unknown }).rejectedAnswers, [one], response.kind);
+    assert.equal('rejectedAnswers' in parseExecutorResponse(response), false);
+  }
+  const bad: unknown[] = ['x', [one, one, one, one, one], ['x'], [{ reason: 1, answer: 'a' }], [{ reason: 'r', answer: 1 }], [{ reason: 'r', answer: 'a'.repeat(65_537) }], [{ reason: 'r'.repeat(2_001), answer: 'a' }]];
+  for (const rejectedAnswers of bad) assert.throws(() => parseExecutorResponse({ ...base, rejectedAnswers }), /rejectedAnswers/);
+  assert.equal(parseExecutorResponse({ ...base, rejectedAnswers: [{ reason: 'r'.repeat(2_000), answer: 'a'.repeat(65_536) }] }).kind, 'error');
 });

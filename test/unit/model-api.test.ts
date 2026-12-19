@@ -1167,3 +1167,23 @@ test('judgeRequest carries the answers it is given, field by field, with answere
   assert.deepEqual(Object.keys(request.answers[0] ?? {}).sort(), ['answer', 'questionId']);
   assert.deepEqual(Object.keys(request.answers[1] ?? {}).sort(), ['answer', 'answeredBy', 'questionId']);
 });
+
+test('an answer the adapter cannot convert is kept with the reason, masked and cut, and the call fails once with no second request', async () => {
+  const bad = { outcome: 'proposal', note: `mail someone@example.invalid, key ${STORED_KEY} and sk-abcdef123456 ${'x'.repeat(70_000)}` };
+  await withRig(
+    () => finish(bad),
+    async ({ model, executor, tools }) => {
+      const response = await executor.run(intakeRequest([]), tools as never, noSignal);
+      assert.equal(response.kind, 'error');
+      if (response.kind !== 'error') return;
+      assert.match(response.message, /not in the agreed shape/);
+      assert.equal(model.requests.length, 1, 'no correction run');
+      assert.equal(response.rejectedAnswers?.length, 1);
+      const kept = response.rejectedAnswers?.[0];
+      assert.match(kept?.reason ?? '', /"proposal" is missing/);
+      assert.equal(kept?.answer.length, 65_536);
+      assert.ok(kept?.answer.startsWith('{"outcome":"proposal","note":"mail someone@example.invalid, key <key> and <key> '), 'the key and the key-shaped word are masked');
+      assert.ok(!kept?.answer.includes(STORED_KEY) && !kept?.answer.includes('sk-abcdef'));
+    },
+  );
+});
