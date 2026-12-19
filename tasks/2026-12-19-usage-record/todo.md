@@ -14,9 +14,9 @@ Branch `feature/usage-record-models`, worktree `.worktrees/feature-usage-record-
 - [x] Write the specification
 - [x] A fresh reader checks it against the plan, the maintained specification and the code; every finding answered
 - [x] The user agrees to the specification, to section 7 and to the dispatch table
-- [ ] Build, task by task, each checked by someone who did not write it
+- [x] Build, task by task, each checked by someone who did not write it
 - [x] Change `docs/vigivela-implementation-spec.md` (S1 to S4)
-- [ ] The knowledge base
+- [x] The knowledge base
 - [ ] Criteria 1 to 12 one by one; the whole suite
 - [ ] Ask before merging
 
@@ -53,6 +53,7 @@ Second pass, the same reader on the changes: PASS. It agreed that the canary run
 
 - **Task 1, the record.** Written by a worker, read by the main session, checked by a verifier that did not write it: PASS, no defect. Two departures. The worker wrote the code before the tests, so its red run was made afterwards by breaking the code (4 of 12 new tests failed). The end kind of a role's call cut short had no test of its own; one assertion was added to `test/integration/drill-negotiate.test.ts` and seen red without the code. Taken from the verifier's notes: turns and duration are also made good when they are read from the store. Expectations changed: the added columns in `test/unit/database.test.ts`, the four null fields in literals, and `test/unit/login-holds.test.ts` now seeds the migrations below 20, the one it tests, and not all below the latest.
 - **Task 2, the two adapters.** Written by a worker, tests first: 12 unit tests and 9 drill tests red before the change. Read by the main session, which changed three things: a renewal that reached a model and gave no result ends as `no_result` (it was null); a model name of more than 2 000 characters is refused without being masked (Open item 6); the drill that shows that no role sees a refused answer now also plants a model name and a turn count in the worker's calls and looks for them in every role's input, because the unit test of the request keys compares literals of its own. Checked by a verifier that did not write it: PASS, no defect, no path with a missing or a double entry, four mutations each killed by a test. Expectations changed, all because a call that was made now leaves a record or a field is filled: the stopped call and four entries in `test/unit/claude-code.test.ts`, one entry in `test/unit/model-api.test.ts`, "no json please" (0 to 1 records) in `test/integration/drill-claude-code.test.ts`, and a person's stop (`[120, 1000]` to `[120, 1000, null]`) in `test/integration/drill-model-api.test.ts`.
+- **Task 3, the report.** Written by a worker, read by the main session without a change, checked by a verifier that did not write it: PASS, no defect, six mutations each killed by a test. The worker again wrote the code before the tests; it then ran the new tests on the source of the commit before (9 failed) and put the code back. The keys of the summary are pinned where a report is really built, in `test/integration/drill-usage.test.ts` and `test/integration/drill-clarify.test.ts`, not under `test/contract`. Expectations changed, both for the added field: the key list in `drill-clarify` and the older stored report in `test/unit/usage.test.ts`, which now reads `models` null.
 
 ## Results
 

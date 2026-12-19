@@ -4,7 +4,7 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md]
 created: 2026-12-13
 updated: 2026-12-19
 ---
@@ -240,6 +240,18 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The briefs for the correction run named the test files to change and to run. `test/integration/contract-executors.test.ts`, which holds the same expectation for every executor, also asserted that a half answer at intake fails at once. The implementer and both verifiers ran only the named files, and the full suite found it 34 minutes later.
 - **Signal.** The full `bun test` run: 1 fail, `fake claude: no intake step 2 for this prompt`.
 - **Tripwire.** Before a brief changes a behavior, grep the tests for the old message (here `not in the agreed shape`) and list every file that asserts it; the shared contract test of the executors is always on the list when an executor's answer handling changes.
+
+## A call that was paid for left no record
+
+- **Failure mode.** A run of Claude Code stopped at its time limit, or one that ended without a result, returned a failure with no usage. The order's total was then shown as complete, although a paid call was missing from it. Only a call cut short by a restart was recorded as unknown.
+- **Signal.** A probe written for the specification, before any code: a role's call stopped at 3 seconds left one record, of intake, and a total of 3 250 tokens.
+- **Tripwire.** Every path on which a started run ends leaves exactly one entry. Drills: "a run that was started and was stopped at the time limit or gave no result leaves an entry of unknown size…" (`test/integration/drill-claude-code.test.ts`), "judgment: a run of the program that was started and stopped…" (`test/integration/drill-claude-code-roles.test.ts`) and the two of an orderly stop of the service in `test/integration/drill-billing-recovery.test.ts`. A new path that returns a failure after a start is listed with its record.
+
+## A test of what roles are shown compared its own literals
+
+- **Failure mode.** A worker proved "no role is given the new observations" by listing the keys of requests that the test file itself builds. It would pass whatever the engine put into a real request.
+- **Signal.** The main session read what the test compares, not its name.
+- **Tripwire.** What a role is shown is tested from its side: plant a marker at the source (here a model name and a turn count in the worker's results), check that it reached the store, and look for it in the whole input of every role's run ("an answer the service could not read is kept, and no role called afterwards…", `test/integration/drill-claude-code-roles.test.ts`).
 
 ## See also
 
