@@ -66,7 +66,7 @@ test('a report stored before the judging roles existed reads with their phases e
   };
   db.query("INSERT INTO reports VALUES ('ord_1', 1, 'succeeded', ?, 't')").run(JSON.stringify(stored));
   const usage = getReport(db, 'ord_1')?.usage;
-  assert.deepEqual(usage, { ...stored.usage, byPhase: { intake, execution: empty, review: empty, retry: empty, negotiation: empty, evaluation: empty, arbitration: empty, resolution: empty, renewal: empty } });
+  assert.deepEqual(usage, { ...stored.usage, models: null, byPhase: { intake, execution: empty, review: empty, retry: empty, negotiation: empty, evaluation: empty, arbitration: empty, resolution: empty, renewal: empty } });
   db.close();
 });
 
@@ -113,5 +113,60 @@ test('a report stored without autonomy.assumptions or autonomy.resolverAnswers r
   // A report stored with lines and without the new list keeps its lines as they are.
   assert.deepEqual(getReport(db, 'ord_4')?.autonomy?.assumptions, ['an earlier line']);
   assert.deepEqual(getReport(db, 'ord_4')?.autonomy?.resolverAnswers, []);
+  db.close();
+});
+
+const mu = (model: string, fresh: number | null, out: number | null, read: number | null = 0, write: number | null = 0) => ({ model, freshInputTokens: fresh, outputTokens: out, cacheReadTokens: read, cacheWriteTokens: write });
+const named = (callId: string, models: UsageEntry['models']): UsageEntry => ({ ...call(callId, 10), models });
+
+test('models: two models in one call each count the call once, in the order of first use', () => {
+  const usage = summarizeUsage([named('a', [mu('big', 1, 2, 3, 4), mu('small', 5, 6)])]);
+  assert.deepEqual(usage.models, {
+    byModel: [
+      { model: 'big', calls: 1, freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+      { model: 'small', calls: 1, freshInputTokens: 5, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    ],
+    unnamedCalls: 0,
+  });
+});
+
+test('models: one model in two calls adds the counts and counts two calls', () => {
+  const usage = summarizeUsage([named('a', [mu('big', 1, 2, 3, 4)]), named('b', [mu('big', 10, 20, 30, 40)])]);
+  assert.deepEqual(usage.models?.byModel, [{ model: 'big', calls: 2, freshInputTokens: 11, outputTokens: 22, cacheReadTokens: 33, cacheWriteTokens: 44 }]);
+});
+
+test('models: a count one call did not report makes that count null, the others stay', () => {
+  const usage = summarizeUsage([named('a', [mu('big', 1, 2, null, 4)]), named('b', [mu('big', 10, 20, 30, 40)])]);
+  assert.deepEqual(usage.models?.byModel, [{ model: 'big', calls: 2, freshInputTokens: 11, outputTokens: 22, cacheReadTokens: null, cacheWriteTokens: 44 }]);
+});
+
+test('models: a model named twice in one entry counts one call and both counts', () => {
+  const usage = summarizeUsage([named('a', [mu('big', 1, 2), mu('big', 3, 4)])]);
+  assert.deepEqual(usage.models?.byModel, [{ model: 'big', calls: 1, freshInputTokens: 4, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0 }]);
+});
+
+test('models: an empty list adds neither a model nor an unnamed call; a null list is an unnamed call', () => {
+  const usage = summarizeUsage([named('a', []), named('b', null), named('c', null)]);
+  assert.deepEqual(usage.models, { byModel: [], unnamedCalls: 2 });
+  assert.equal(usage.calls, 3);
+});
+
+test('models: no calls give an empty list and no unnamed call; a repeated callId counts once', () => {
+  assert.deepEqual(summarizeUsage([]).models, { byModel: [], unnamedCalls: 0 });
+  const usage = summarizeUsage([named('a', [mu('big', 1, 2)]), named('a', [mu('big', 1, 2)])]);
+  assert.equal(usage.models?.byModel[0]?.calls, 1);
+  assert.equal(usage.models?.byModel[0]?.freshInputTokens, 1);
+});
+
+test('models: a report stored without the field reads models null; one with it is kept', () => {
+  const db = new Database(':memory:');
+  db.run('CREATE TABLE reports (order_id TEXT PRIMARY KEY, revision INTEGER, outcome TEXT, report TEXT, created_at TEXT)');
+  const empty = { calls: 0, measuredCalls: 0, knownTokens: 0 };
+  const base = { totalTokens: 0, knownTokens: 0, calls: 0, unmeasuredCalls: 0, byPhase: { intake: empty }, sources: [] };
+  const stored = (id: string, usage: object) => db.query("INSERT INTO reports VALUES (?, 1, 'succeeded', ?, 't')").run(id, JSON.stringify({ orderId: id, usage, firstDelivery: null, finalReview: null, earlierRevisions: [] }));
+  stored('old', base);
+  stored('new', { ...base, models: { byModel: [], unnamedCalls: 3 } });
+  assert.equal(getReport(db, 'old')?.usage.models, null);
+  assert.deepEqual(getReport(db, 'new')?.usage.models, { byModel: [], unnamedCalls: 3 });
   db.close();
 });

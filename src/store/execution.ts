@@ -398,8 +398,8 @@ export function getReport(db: Database, orderId: string): DeliveryReport | undef
           resolverAnswers: stored.autonomy.resolverAnswers ?? [],
         }
       : null,
-    // A report stored before the judging roles existed lacks their usage phases.
-    usage: { ...stored.usage, byPhase: withEveryPhase(stored.usage.byPhase) },
+    // A report stored before the judging roles existed lacks their usage phases; one stored before models were recorded has none.
+    usage: { ...stored.usage, byPhase: withEveryPhase(stored.usage.byPhase), models: stored.usage.models ?? null },
     firstDelivery: stored.firstDelivery ? withCandidate(stored.firstDelivery) : null,
     finalReview: stored.finalReview ? withCandidate(stored.finalReview) : null,
     earlierRevisions: stored.earlierRevisions.map((r) => ({ ...r, reviews: r.reviews.map(withCandidate) })),

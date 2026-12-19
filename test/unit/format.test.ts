@@ -103,7 +103,8 @@ test('criterion lines: a criterion a person or the evaluator judges says how it 
 const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
 const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total, models: null, turns: null, durationMs: null, end: null });
 
-function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[]): string[] {
+// `usageField` replaces fields of the summary, to read what an older stored report holds.
+function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}): string[] {
   const report: DeliveryReport = {
     schemaVersion: SCHEMA_VERSION,
     orderId: ORDER,
@@ -116,7 +117,7 @@ function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[]): str
     firstDelivery: null,
     finalReview: null,
     interventions: { corrections: 0, reworks: 0, clarifications: 0, approvals: 1, events: [] },
-    usage: usageOf(usage),
+    usage: { ...usageOf(usage), ...usageField } as DeliveryReport['usage'],
     timing: { createdAt: 't', closedAt: 't', queueMs: 0, executionMs: 0, hostWaitMs: 0, humanWaitMs: 0, retries: 0 },
     unresolvedCriteria: [],
     exceptions: [],
@@ -176,6 +177,31 @@ test('report: the line of what the roles used, by phase, with calls left unmeasu
   const lines = reportWith({}, [entry('a', 'execution', 10), entry('n1', 'negotiation', 40), entry('e1', 'evaluation', 100), entry('e2', 'evaluation', 20), entry('e3', 'evaluation', null), entry('r1', 'resolution', 5)]);
   const at = lines.findIndex((l) => l.startsWith('  usage:'));
   assert.equal(lines[at + 1], '  of which roles: negotiation 40 tokens over 1 call(s), evaluation 120 tokens over 3 call(s) (1 unmeasured), resolution 5 tokens over 1 call(s)');
+});
+
+test('report: the lines by model, with unknown counts, unnamed calls, and nothing where models is null or absent', () => {
+  const u = (models: UsageEntry['models'], id = 'a'): UsageEntry => ({ ...entry(id, 'execution', 10), models });
+  const m = (model: string, fresh: number | null, out: number | null, read: number | null, write: number | null) => ({ model, freshInputTokens: fresh, outputTokens: out, cacheReadTokens: read, cacheWriteTokens: write });
+  const HEAD = "  by model, as reported (the program's internal calls included):";
+  // With models, and one call unnamed.
+  const some = reportWith({}, [u([m('opus', 1200, 3400, 40210, 3500), m('haiku', 900, 120, null, 0)]), u(null, 'b')]);
+  assert.deepEqual(
+    some.filter((l) => l === HEAD || l.startsWith('    opus') || l.startsWith('    haiku') || l.includes('did not report')),
+    [HEAD, '    opus: 1 call(s), 1200 fresh input, 40210 read from cache, 3500 written to cache, 3400 output', '    haiku: 1 call(s), 900 fresh input, unknown read from cache, 0 written to cache, 120 output', '  1 call(s) did not report a model'],
+  );
+  const at = some.indexOf(HEAD);
+  assert.ok(some[at - 1]?.startsWith('  usage:'), 'right after the usage line when no role was used');
+  // All unnamed: no heading, only the count.
+  const none = reportWith({}, [u(null), u(null, 'b')]);
+  assert.ok(!none.includes(HEAD));
+  assert.ok(none.includes('  2 call(s) did not report a model'));
+  // Named only: no unnamed line.
+  assert.ok(!reportWith({}, [u([m('opus', 1, 2, 3, 4)])]).some((l) => l.includes('did not report')));
+  // Null and absent (a service of an earlier version sends none): nothing.
+  for (const models of [null, undefined]) {
+    const lines = reportWith({}, [u(null)], { models });
+    assert.ok(!lines.includes(HEAD) && !lines.some((l) => l.includes('did not report')), String(models));
+  }
 });
 
 test('audits: a marked order is listed with how it was accepted and the command to say it was looked at', () => {

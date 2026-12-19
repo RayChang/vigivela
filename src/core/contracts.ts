@@ -1247,8 +1247,20 @@ export interface UsageBreakdown {
   knownTokens: number;
 }
 
+// One model across an order's calls: the calls that used it and the four counts added up.
+// A count is null as soon as one call of that model did not report it.
+export interface ModelUsageTotal {
+  model: string;
+  calls: number;
+  freshInputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+}
+
 // totalTokens is null as soon as one distinct call has no count; knownTokens
 // and the per-phase breakdown keep what was measured.
+// `models` is null only in a report stored before models were recorded; unnamedCalls counts the calls that named no model.
 export interface UsageSummary {
   totalTokens: number | null;
   knownTokens: number;
@@ -1256,6 +1268,7 @@ export interface UsageSummary {
   unmeasuredCalls: number;
   byPhase: Record<UsagePhase, UsageBreakdown>;
   sources: string[];
+  models: { byModel: ModelUsageTotal[]; unnamedCalls: number } | null;
 }
 
 export type InterventionKind = 'clarification' | 'approval' | 'correction' | 'rework' | 'cancellation' | 'retry' | 'failure';

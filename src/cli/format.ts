@@ -452,6 +452,22 @@ function rolesUsageLine(usage: UsageSummary): string[] {
   return parts.length > 0 ? [`  of which roles: ${parts.join(', ')}`] : [];
 }
 
+// What each model reported, as the program said; nothing for a report stored before models were recorded.
+function modelsUsageLines(usage: UsageSummary): string[] {
+  const m = usage.models;
+  if (!m) return [];
+  const n = (count: number | null) => (count === null ? 'unknown' : String(count));
+  const lines: string[] = [];
+  if (m.byModel.length > 0) {
+    lines.push("  by model, as reported (the program's internal calls included):");
+    for (const t of m.byModel) {
+      lines.push(`    ${t.model}: ${t.calls} call(s), ${n(t.freshInputTokens)} fresh input, ${n(t.cacheReadTokens)} read from cache, ${n(t.cacheWriteTokens)} written to cache, ${n(t.outputTokens)} output`);
+    }
+  }
+  if (m.unnamedCalls > 0) lines.push(`  ${m.unnamedCalls} call(s) did not report a model`);
+  return lines;
+}
+
 export function reportView(v: ReportView): string {
   const lines = [`Order ${v.orderId} (project ${v.projectId}), revision ${v.revision}, state ${v.state} (version ${v.stateVersion})`];
   const r = v.report;
@@ -480,6 +496,7 @@ export function reportView(v: ReportView): string {
       `  interventions:  ${i.corrections} correction(s), ${i.reworks} rework(s), ${i.clarifications} clarification(s), ${i.approvals} approval(s)`,
       `  usage:          ${usageLine(r.usage)}`,
       ...rolesUsageLine(r.usage),
+      ...modelsUsageLines(r.usage),
       `  timing:         queue ${r.timing.queueMs} ms, execution ${r.timing.executionMs} ms, host wait ${r.timing.hostWaitMs} ms, human wait ${r.timing.humanWaitMs} ms, ${r.timing.retries} retr${r.timing.retries === 1 ? 'y' : 'ies'}`,
       `  artifacts:      ${r.artifacts.map((a) => `${a.path} ${a.digest}`).join(', ') || 'none'}`,
     );
