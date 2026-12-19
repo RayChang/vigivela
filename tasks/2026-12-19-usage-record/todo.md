@@ -17,7 +17,7 @@ Branch `feature/usage-record-models`, worktree `.worktrees/feature-usage-record-
 - [x] Build, task by task, each checked by someone who did not write it
 - [x] Change `docs/vigivela-implementation-spec.md` (S1 to S4)
 - [x] The knowledge base
-- [ ] Criteria 1 to 12 one by one; the whole suite
+- [x] Criteria 1 to 12 one by one; the whole suite
 - [ ] Ask before merging
 
 ## Working notes
@@ -57,4 +57,35 @@ Second pass, the same reader on the changes: PASS. It agreed that the canary run
 
 ## Results
 
-(to be written)
+Built on `feature/usage-record-models` from `d01818d`. The code is complete at `eaa874b`; `f997a25`, on which the whole suite ran, adds the knowledge base. Every run and request of the two executors now leaves one usage record with its models, turns, duration and end, also when it was stopped or gave no result, and the report lists the use per model.
+
+### Checks on 2026-12-19, at `f997a25`
+
+| Command | Outcome |
+|---|---|
+| `bun run typecheck` | no errors |
+| `bun run test` (build, all tests, checkpointer conformance) | 1208 pass, 25 skip, 0 fail, 1233 tests in 101 files, 35 minutes; conformance: same results as MemorySaver |
+
+The 25 skipped tests are as many as in the run before this task (`tasks/2026-12-19-answer-shape-recovery/todo.md`); the change adds no skip. This was one machine, Linux. Nothing was run on a Mac.
+
+### The criteria
+
+| # | Shown by |
+|---|---|
+| 1, 2 | `drill-claude-code`: "a result with two models, its turns, duration and subtype is recorded with the call…" |
+| 3 | `unit/claude-code`: "the end of a run is read from the subtype…"; `unit/usage-facts`: "an end outside the closed list is null…" |
+| 4 | `unit/usage-facts` (lists, names, counts, turns); `drill-usage`: "the models, turns, duration and end of a call are stored as reported…" |
+| 5 | `drill-claude-code`: "a run that was started and was stopped at the time limit or gave no result…" and "a work run the service stops…"; `drill-claude-code-roles`: "the time limit of the executor covers a role call…" and "judgment: a run of the program that was started and stopped…"; the same paths in `unit/claude-code` |
+| 6 | `drill-model-api`: "a call ends at what is left of the token budget…"; `unit/model-api`: "a request that was made and could not be read, one under way…" |
+| 7 | `unit/claude-code`: "what was not started leaves no entry…"; `drill-billing-recovery`: the two of an orderly stop; `drill-claude-code-roles`: "a canary run whose evaluator timed out…" |
+| 8 | `drill-model-api`: "the usage record keeps the model of each request…"; `unit/model-api` |
+| 9 | `unit/model-api`: the keys of the role requests; `drill-claude-code-roles`: "an answer the service could not read is kept…, nor of the models and turns of the calls before"; for `role_calls.model`, the labels and the limits, the existing tests pass without a change and the verifiers read the code |
+| 10 | `unit/database`: "a version 20 database opens with the four observations added…"; `unit/usage`: "a report stored without the field reads models null…"; `unit/format` |
+| 11 | `drill-usage`: "the report says, per model…" (keys, lines, and `status` without them); `drill-clarify` (keys) |
+| 12 | The table above; the changed expectations are listed under Build. Those of `drill-claude-code`, `drill-model-api` and the stopped call follow section 4, the filled fields section 3, the report's keys and the older report section 5 |
+
+### Pending
+
+- **What the real program writes into these fields has not been seen.** Every check uses a stand-in. One live call on the subscription shows it, on the user's word. Open item 1 (is the total too low?) is decided with it.
+- Open item 6, the slow masking of a long unbroken text, is older than this task and is not fixed.
+- Merging to `develop`: the user is asked.
