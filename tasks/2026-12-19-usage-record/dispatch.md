@@ -1,6 +1,6 @@
 # Dispatch: the usage record
 
-From `spec.md`. **Waiting for the user's approval**; no worker that edits files starts before it.
+From `spec.md`. Approved by the user on 2026-12-19 (D2 of `todo.md`).
 
 The tasks build on one another and share files, so they run one after another, one file-editing worker at a time in this worktree. Each writes its tests first and keeps the red run's output.
 
