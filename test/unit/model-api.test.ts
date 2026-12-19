@@ -180,6 +180,7 @@ test('one request is one usage record: input counts new input and what was writt
     inputTokens: 2340,
     outputTokens: 25,
     totalTokens: 2365,
+    models: null, turns: null, durationMs: null, end: null,
   });
   // Counts the provider leaves out are none.
   const bare = usageOf({ model: 'm', usage: usage({ input_tokens: 7, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens: 3 }) }, { ...REQUEST, purpose: 'intake' }, 's', 1);

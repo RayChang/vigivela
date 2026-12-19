@@ -2,6 +2,7 @@
 // hold on Vigivela's login. The hold is kept by rows that are only added: a "set" row, then a "lift" row. It stands
 // while the newest row is a "set". Nothing here decides when a hold is set or lifted; the service does.
 import { RENEWAL_EVENT_KIND, type LoginRenewalEvent, type OrderState, type UsageEntry } from '../core/contracts.ts';
+import { withFacts } from '../executor/usage-facts.ts';
 import { newId } from '../core/ids.ts';
 import type { Database } from './database.ts';
 import { transaction } from './database.ts';
@@ -90,7 +91,11 @@ const inTransaction = <T>(db: Database, fn: () => T): T => (db.inTransaction ? f
 
 function newest(db: Database): HoldRow | null {
   const raw = db.query<Raw, []>('SELECT hold_id, kind, at, cause FROM login_holds ORDER BY rowid DESC LIMIT 1').get();
-  return raw ? ({ holdId: raw.hold_id, kind: raw.kind, at: raw.at, cause: JSON.parse(raw.cause) } as HoldRow) : null;
+  if (!raw) return null;
+  const cause = JSON.parse(raw.cause);
+  // Entries stored before the four observations existed read them as null.
+  if (raw.kind === 'set' && Array.isArray(cause.usage)) cause.usage = cause.usage.map(withFacts);
+  return { holdId: raw.hold_id, kind: raw.kind, at: raw.at, cause } as HoldRow;
 }
 
 // The hold in force: the newest row where it is a set, else null.

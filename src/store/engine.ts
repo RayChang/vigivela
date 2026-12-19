@@ -2,6 +2,7 @@
 // attempts and usage. Callers run these inside a transaction when several
 // writes must land together.
 import type { ProcessRecord } from '../executor/process.ts';
+import { count, readEnd, readModels } from '../executor/usage-facts.ts';
 import type {
   ResolverAnswer,
   ArtifactRef,
@@ -10,6 +11,7 @@ import type {
   OrderState,
   Question,
   RefusedWrite,
+  ModelUsage,
   UsageEntry,
   WorkOrder,
 } from '../core/contracts.ts';
@@ -501,19 +503,56 @@ export function recordUsage(db: Database, orderId: string, attemptId: string | n
   const result = db
     .query(
       `INSERT OR IGNORE INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens,
-         total_tokens, recorded_at, role_call_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         total_tokens, recorded_at, role_call_id, models, turns, duration_ms, end_kind)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(orderId, entry.callId, attemptId, entry.phase, entry.source, entry.inputTokens, entry.outputTokens, entry.totalTokens, now, roleCallId);
+    .run(
+      orderId,
+      entry.callId,
+      attemptId,
+      entry.phase,
+      entry.source,
+      entry.inputTokens,
+      entry.outputTokens,
+      entry.totalTokens,
+      now,
+      roleCallId,
+      // A callback may hand over an entry without the four: undefined is stored as null.
+      entry.models == null ? null : JSON.stringify(entry.models),
+      entry.turns ?? null,
+      entry.durationMs ?? null,
+      entry.end ?? null,
+    );
   return result.changes === 1;
+}
+
+// The models of a stored row: JSON that cannot be read gives null, never an exception.
+function storedModels(json: string | null): ModelUsage[] | null {
+  if (json === null) return null;
+  try {
+    return readModels(JSON.parse(json));
+  } catch {
+    return null;
+  }
 }
 
 export function listUsage(db: Database, orderId: string): UsageEntry[] {
   return db
     .query<
-      { call_id: string; phase: string; source: string; input_tokens: number | null; output_tokens: number | null; total_tokens: number | null },
+      {
+        call_id: string;
+        phase: string;
+        source: string;
+        input_tokens: number | null;
+        output_tokens: number | null;
+        total_tokens: number | null;
+        models: string | null;
+        turns: number | null;
+        duration_ms: number | null;
+        end_kind: string | null;
+      },
       [string]
-    >('SELECT call_id, phase, source, input_tokens, output_tokens, total_tokens FROM usage_records WHERE order_id = ? ORDER BY rowid')
+    >('SELECT call_id, phase, source, input_tokens, output_tokens, total_tokens, models, turns, duration_ms, end_kind FROM usage_records WHERE order_id = ? ORDER BY rowid')
     .all(orderId)
     .map((r) => ({
       callId: r.call_id,
@@ -522,5 +561,9 @@ export function listUsage(db: Database, orderId: string): UsageEntry[] {
       inputTokens: r.input_tokens,
       outputTokens: r.output_tokens,
       totalTokens: r.total_tokens,
+      models: storedModels(r.models),
+      turns: count(r.turns),
+      durationMs: count(r.duration_ms),
+      end: readEnd(r.end_kind),
     }));
 }

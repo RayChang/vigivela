@@ -792,7 +792,7 @@ const phaseOf = (request: Counted): UsageEntry['phase'] =>
 
 // A request whose answer could not be read: it was made, and its size is not known.
 export function unmeasured(request: Counted, source: string, n: number): UsageEntry {
-  return { callId: callIdOf(request, n), phase: phaseOf(request), source, inputTokens: null, outputTokens: null, totalTokens: null };
+  return { callId: callIdOf(request, n), phase: phaseOf(request), source, inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null, end: null };
 }
 
 // What one request used, counted as `usageOf` counts it: every token the model read, and what it wrote.
@@ -823,6 +823,7 @@ export function usageOf(message: Pick<Message, 'usage' | 'model'>, request: Coun
     inputTokens: input,
     outputTokens: output,
     totalTokens: input + output,
+    models: null, turns: null, durationMs: null, end: null,
   };
 }
 

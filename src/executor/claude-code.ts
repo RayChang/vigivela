@@ -404,7 +404,7 @@ const refusedLogin = (answer: RenewalAnswer, result: Record<string, unknown> | n
 export function readRenewal(answer: RenewalAnswer, before: number, source: string): RenewalReading {
   const result = renewalResult(answer);
   if (!answer.timedOut && reachedModel(answer, result)) {
-    const entry: UsageEntry = { callId: `${CLAUDE_CODE}:renewal:${randomUUID().slice(0, 8)}`, phase: 'renewal', source, ...renewalCounts(result ?? {}) };
+    const entry: UsageEntry = { callId: `${CLAUDE_CODE}:renewal:${randomUUID().slice(0, 8)}`, phase: 'renewal', source, ...renewalCounts(result ?? {}), models: null, turns: null, durationMs: null, end: null };
     return { outcome: 'reached_model', authFailure: false, usage: [entry] };
   }
   if (renewalExpected(answer)) return { outcome: answer.loginChanged ? 'renewed' : 'current', authFailure: false, usage: [] };
@@ -890,6 +890,7 @@ export function usageOf(result: Record<string, unknown>, request: Pick<ExecutorR
     phase: request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry',
     source,
     ...counts(result),
+    models: null, turns: null, durationMs: null, end: null,
   };
 }
 
@@ -897,7 +898,7 @@ export function usageOf(result: Record<string, unknown>, request: Pick<ExecutorR
 // all the first of their revision), and the number of the run within the call. The service names the phase
 // from the purpose, as it does for the model API's roles.
 export function roleUsageOf(result: Record<string, unknown>, request: Pick<RoleRequest, 'purpose' | 'roleCallId'>, source: string, run: number): UsageEntry {
-  return { callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}`, phase: PHASE_OF[request.purpose], source, ...counts(result) };
+  return { callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}`, phase: PHASE_OF[request.purpose], source, ...counts(result), models: null, turns: null, durationMs: null, end: null };
 }
 
 type Exit = { code: number | null; signal: string | null; stdout: string; stderr: string };
