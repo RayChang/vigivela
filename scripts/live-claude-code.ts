@@ -284,8 +284,12 @@ try {
   record.serviceLogTail = shown(serviceLog.split('\n').slice(-25).join('\n'));
 } finally {
   record.endedAt = new Date().toISOString();
-  service.kill('SIGTERM');
-  await new Promise((resolve) => service.once('exit', resolve));
+  // One that has ended by itself gives no second "exit" to wait for.
+  if (service.exitCode === null && service.signalCode === null) {
+    const ended = new Promise((done) => service.once('exit', done));
+    service.kill('SIGTERM');
+    await ended;
+  }
   if (out) {
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, `${shown(JSON.stringify(record, null, 2))}\n`);
