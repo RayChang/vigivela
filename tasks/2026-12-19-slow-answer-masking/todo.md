@@ -1,0 +1,33 @@
+# Masking a long unbroken text held the service up
+
+Started 2026-12-19 on branch `bugfix/slow-answer-masking` from `develop` at `7700ddf`. It is Open item 6 of `tasks/2026-12-19-usage-record/todo.md`; the user agreed to fix it as a step of its own ("go", 2026-12-19). One small change, so the main session wrote it and a verifier that did not write it checks it.
+
+## Checklist
+
+- [x] Measure the three masking rules on worst-case texts, and look for the same pattern elsewhere in `src/`
+- [x] Tests first, seen red
+- [x] Change the two slow rules
+- [x] Compare old and new on many texts
+- [x] Knowledge base: the lesson
+- [ ] Independent verification
+- [ ] `bun run build`, `bun run typecheck`, `bun run test`
+- [ ] Ask before merging
+
+## Acceptance criteria
+
+1. Each of the three rules masks 40 000 characters of any of twelve shapes (letters, dashes, dots, at signs, the start of a key, …) in under a second. Red before the change.
+2. What is masked does not change: for every text of up to six pieces from a small set, each changed rule gives what the plain pattern gives.
+3. `bun run build`, `bun run typecheck` and `bun run test` pass, and no existing expectation changes.
+
+## Working notes
+
+- **Cause.** `[local]+@…` is tried again from every character of a run that holds no `@`, and each try reads to the end of the run. The time grows with the square of the length, and JavaScript does nothing else meanwhile, so the whole service stands still. The same holds for the token with dots in `src/store/login-holds.ts`, where a run with many dashes has a word boundary at every one.
+- **Measured before**, 10 000 / 20 000 / 40 000 characters: `masked` of `src/executor/masking.ts` 228 / 910 / 3 645 ms for letters, and the same for dashes, dots, percent signs and `sk-`; the renewal's rule 242 / 972 / 3 888 ms for `a-a-a-…`, and quick for the rest. `masked` of `src/executor/model-api.ts` is quick for every shape and is not changed.
+- **Where a long text comes from.** A refused answer is masked whole before it is cut to 65 536 characters, and so is what the program printed when it gave no result.
+- **The address rule takes the whole run**, with the rest of an address where one follows, so a run is read once. A look behind ("only at the start of a run") was not used for it: after one address the next may begin in the middle of a run (`a@b.com1x@c.com`), and the second would then stay in the text.
+- **The token rule looks behind.** Its first part ends where the run ends, so if the first possible start of a run fails, every later one does too.
+- **The limit of 2 000 characters on a raw model name stays** (`src/executor/usage-facts.ts`). Its reason was this slowness; now it only says that such a text is no name.
+
+## Results
+
+(to be written)

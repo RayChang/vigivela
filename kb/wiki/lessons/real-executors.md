@@ -4,7 +4,7 @@ summary: Pitfalls found while connecting Claude Code and the model API as a proj
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md]
 created: 2026-12-13
 updated: 2026-12-19
 ---
@@ -252,6 +252,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** A worker proved "no role is given the new observations" by listing the keys of requests that the test file itself builds. It would pass whatever the engine put into a real request.
 - **Signal.** The main session read what the test compares, not its name.
 - **Tripwire.** What a role is shown is tested from its side: plant a marker at the source (here a model name and a turn count in the worker's results), check that it reached the store, and look for it in the whole input of every role's run ("an answer the service could not read is kept, and no role called afterwards…", `test/integration/drill-claude-code-roles.test.ts`).
+
+## A pattern that masks held the whole service up
+
+- **Failure mode.** The rule that takes addresses out of a program's words began with `[characters]+@`. On a long text with no space and no `@`, it is tried again from every character and reads to the end each time: 80 000 letters took 14.6 seconds, and the service answers nobody meanwhile. A second rule, for tokens in a renewal's words, did the same on a text with many dashes.
+- **Signal.** A unit test with 70 000 letters took 22 seconds alone and went over its 30-second limit beside others. It had been slow since it was written, and passed.
+- **Tripwire.** `test/unit/masking.test.ts` gives every masking rule 40 000 characters of twelve shapes and allows a second for each, and compares the changed rules with the plain pattern on every short text. A new masking rule is added to both. A unit test that takes seconds is looked into and not only given a longer limit.
 
 ## See also
 

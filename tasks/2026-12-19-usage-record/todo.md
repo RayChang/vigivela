@@ -47,7 +47,7 @@ Second pass, the same reader on the changes: PASS. It agreed that the canary run
 3. **Names of models can vary for one model** (an alias, a suffix, a provider's own ID). They are stored as given. Recommended: decide on a common name in B2, where models are compared.
 4. **A model API request that ends in the provider's error leaves no entry**, and one that broke off in the middle may have been charged. Recommended: leave it; nothing says what it used, and recording every refused request as unknown would make the total unknown for orders that only met a busy service.
 5. **An adapter that throws** leaves no entry for the run it was in, because the engine's `catch` records an error without usage. Both adapters return their failures, so it takes a fault in the adapter itself. Recommended: leave it.
-6. **Masking a long unbroken text holds the service up** (older than this task). `masked` in `src/executor/masking.ts` looks for addresses with a pattern whose time grows with the square of the text: 20 000 letters take 0.9 s and 80 000 take 14.6 s on this machine, and the service does nothing else meanwhile. A kept answer is masked whole before it is cut (the unit test "a kept answer is masked, and cut at 65 536 characters" takes 22 s for it, and went over its 30 s limit in one run beside others). It needs a long text with no space or sign in it, so it is rare. Recommended: a fix of its own after this task, red first.
+6. **Masking a long unbroken text holds the service up** (older than this task). `masked` in `src/executor/masking.ts` looks for addresses with a pattern whose time grows with the square of the text: 20 000 letters take 0.9 s and 80 000 take 14.6 s on this machine, and the service does nothing else meanwhile. A kept answer is masked whole before it is cut (the unit test "a kept answer is masked, and cut at 65 536 characters" takes 22 s for it, and went over its 30 s limit in one run beside others). It needs a long text with no space or sign in it, so it is rare. Fixed in `tasks/2026-12-19-slow-answer-masking/`.
 
 ## Build
 
@@ -87,5 +87,5 @@ The 25 skipped tests are as many as in the run before this task (`tasks/2026-12-
 ### Pending
 
 - **What the real program writes into these fields has not been seen.** Every check uses a stand-in. One live call on the subscription shows it, on the user's word. Open item 1 (is the total too low?) is decided with it.
-- Open item 6, the slow masking of a long unbroken text, is older than this task and is not fixed.
+- Open item 6, the slow masking of a long unbroken text, is older than this task and is fixed in a task of its own.
 - Merging to `develop`: the user is asked.
