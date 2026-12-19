@@ -93,3 +93,16 @@ test('--misnamed-check: an answer in shape at once says so, and one that stays o
   assert.equal(stuck.record.correctionRun, 'did not mend the answer');
   assert.equal((stuck.record.calls as Call[]).length, 2);
 });
+
+test('--misnamed-check: a call that gives no answer is not taken for one in shape, and a correction of another fault is not taken for the one asked for', async () => {
+  const none = await drill({ auth: SUBSCRIPTION, scenarios: [{ match: 'TOTAL.md', intake: [{ raw: 'garbage\n', exit: 1 }] }] }, ['--misnamed-check']);
+  assert.equal(none.code, 1, none.output);
+  assert.equal(none.record.correctionRun, 'not brought about: the order came to no proposal');
+  assert.match(String(none.record.stopped), /blocked/);
+  assert.deepEqual((none.record.calls as Call[]).map((c) => c.end), ['no_result']);
+  const path = { ...total('total') } as { proposal: { deliverables: { path: string; description: string }[] } };
+  const odd = { ...path, proposal: { ...path.proposal, deliverables: [{ path: '/etc/passwd', description: 'x' }] } };
+  const other = await drill({ auth: SUBSCRIPTION, scenarios: [{ match: 'TOTAL.md', intake: [{ answer: odd }, { answer: total('total') }] }] }, ['--misnamed-check']);
+  assert.equal(other.code, 0, other.output);
+  assert.equal(other.record.correctionRun, 'mended another fault than the one asked for: the corrected answer became the proposal');
+});

@@ -146,7 +146,10 @@ async function misnamed(): Promise<string | null> {
   record.calls = callsOf(orderId);
   if (stop !== null) record.stopped = shown(stop);
   const mended = refused.length === 1 && refused[0]?.corrected === true && stop === null;
-  record.correctionRun = refused.length === 0 ? 'not brought about: the first answer was in shape' : mended ? 'mended: the corrected answer became the proposal' : 'did not mend the answer';
+  const asked = refused.some((r) => r.reason.includes('must be the name of a registered check'));
+  if (refused.length === 0) record.correctionRun = stop === null ? 'not brought about: the first answer was in shape' : 'not brought about: the order came to no proposal';
+  else if (!mended) record.correctionRun = 'did not mend the answer';
+  else record.correctionRun = `mended${asked ? '' : ' another fault than the one asked for'}: the corrected answer became the proposal`;
   say(`The correction run: ${String(record.correctionRun)}.`);
   for (const r of refused) say(`     refused: ${r.reason}`);
   if (status.state !== 'closed') {
@@ -154,7 +157,8 @@ async function misnamed(): Promise<string | null> {
     record.cancelled = closed.state ?? true;
   }
   record.usage = (must(['report', orderId]).report as { usage?: unknown } | null)?.usage ?? null;
-  return refused.length > 0 && !mended ? 'the correction run did not mend the answer' : null;
+  if (refused.length > 0) return mended ? null : 'the correction run did not mend the answer';
+  return stop;
 }
 
 async function until(orderId: string, what: string, minutes: number, check: (status: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {

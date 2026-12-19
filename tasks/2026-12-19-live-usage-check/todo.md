@@ -50,6 +50,10 @@ Each ran once. 65 988 tokens in all with cached input counted, against an estima
 
 Also seen: `modelUsage` gives each model a `canonicalModel` and a `provider`, which would settle the differing names of one model (Open item 3 of the usage record) without a table of our own.
 
+### The script, after the sitting
+
+A verifier that did not write it found the records and the figures above right, and one fault in `--misnamed-check`: an order that came to no proposal, with no answer refused, was recorded as "the first answer was in shape" and passed. It also took the mending of any fault for the one asked for. Both are fixed, the first seen red. Neither touches the run above: there the refusal named the check, and the corrected answer became the proposal.
+
 ### What follows, for the user to decide
 
 - **The order's total stays as it is.** Both figures are recorded with every call, so a difference in a later, longer order shows itself in its report.
