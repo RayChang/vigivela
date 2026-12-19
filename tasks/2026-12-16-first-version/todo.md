@@ -34,8 +34,8 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
 - [x] Step 4: the roles in the basic policy, in `shadow` (the user's decisions D1 and D2 of `tasks/2026-12-17-basic-policy-roles/todo.md`, 2026-12-17; branch `feature/basic-policy-roles`, 9a719e1, stacked on step 3's branch, unmerged), 2026-12-17
   - [x] A new version of the basic policy: the resolver and the evaluator in shadow, the review of the draft (two rounds) and the arbiter acting; a project that accepted the earlier one keeps it
   - [x] The whole suite at e8f02ad: Linux 1024 pass, 0 fail; Mac 1005 pass, 0 fail
-- [ ] Step 5: live runs on the subscription, Linux and Mac (the user's word for each)
-- [ ] Step 6: the Acme pilot
+- [x] Step 5: live runs on the subscription, Linux and Mac (the user's word for each): rounds 2 and 3 in `tasks/2026-12-17-live-subscription-runs/todo.md` (round 3, 2026-12-17 to 2026-12-18: Linux 36 of 36 ok; the Mac 35 ok and 1 not brought about)
+- [x] Step 6: the Acme pilot, 2026-12-19: one order on a Acme copy, closed `succeeded` after a return and one retry; one Vigivela fix on the way (`e238081`). Results and open items in `tasks/2026-12-19-acme-pilot/todo.md`
 
 ## Open items
 
