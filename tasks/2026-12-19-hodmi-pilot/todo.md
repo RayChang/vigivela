@@ -85,7 +85,8 @@ The gate: each criterion's first and final result, the correction and retries, t
 Not done or left open:
 - The correction run of `a2ff365` has not been seen live: attempt 3 answered in shape.
 - The second phone test was not recorded; the user reported it.
-- Left for the user: closing the `ufw` rule that opened port 5175 to the home network for the phone test; the `.vite` and `.vite-temp` caches in the registered copy's `apps/web/node_modules`; the registered copy itself (Hodmi worktree `test-vigivela-switcher-pilot`, branch `test/vigivela-switcher-pilot`, local only, 1.4 GB) and its project in the user's Vigivela.
+- The `ufw` rule that opened port 5175 to the home network for the phone test: closed by the user (2026-12-19, their word).
+- Left for the user: the `.vite` and `.vite-temp` caches in the registered copy's `apps/web/node_modules`; the registered copy itself (Hodmi worktree `test-vigivela-switcher-pilot`, branch `test/vigivela-switcher-pilot`, local only, 1.4 GB) and its project in the user's Vigivela.
 - Findings 1 to 3 and 8 above are follow-ups for after the first version; finding 7 waits on the user's decision on limits.
 
 ## Follow-ups
