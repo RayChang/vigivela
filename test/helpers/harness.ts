@@ -59,6 +59,14 @@ export async function makeTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
+// A short directory under /tmp, for what makes a socket below it: on a Mac the temporary directory is long
+// (/private/var/folders/…), and the path of a socket has a limit.
+export async function shortTempDir(): Promise<string> {
+  const dir = await realpath(await mkdtemp('/tmp/vgv-'));
+  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
 function newestMtime(path: string): number {
   const stat = statSync(path);
   if (!stat.isDirectory()) return stat.mtimeMs;

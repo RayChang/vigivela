@@ -7,12 +7,12 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { maxSocketPathBytes } from '../../src/core/paths.ts';
 import { doneAnswer, proposalAnswer, standInPaths, SUBSCRIPTION, useFakeClaude, type FakeScript } from '../helpers/claude.ts';
-import { addCleanup, cleanup, isAlive, makeSandbox, makeTempDir, waitFor } from '../helpers/harness.ts';
+import { addCleanup, cleanup, isAlive, makeSandbox, makeTempDir, shortTempDir, waitFor } from '../helpers/harness.ts';
 import { runIdsToldTo, scripted, startFakeModel, STORED_KEY, type FakeModel, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
 import { bridgePrefix, MAC } from '../helpers/wall.ts';
 
@@ -179,12 +179,6 @@ interface ClaudeSetup {
   // What the wall must show for the stand-in to run behind it.
   read: string[];
   login: string;
-}
-
-async function shortTempDir(): Promise<string> {
-  const made = await realpath(await mkdtemp('/tmp/vgv-'));
-  addCleanup(() => rm(made, { recursive: true, force: true }));
-  return made;
 }
 
 async function launch(b: Behaviour, extra: string[] = [], options: Options = {}): Promise<Launched> {

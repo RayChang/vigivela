@@ -54,6 +54,8 @@ Also seen: `modelUsage` gives each model a `canonicalModel` and a `provider`, wh
 
 A verifier that did not write it found the records and the figures above right, and one fault in `--misnamed-check`: an order that came to no proposal, with no answer refused, was recorded as "the first answer was in shape" and passed. It also took the mending of any fault for the one asked for. Both are fixed, the first seen red. Neither touches the run above: there the refusal named the check, and the corrected answer became the proposal.
 
+The dry test then failed on the Mac, all of it, where it had passed on Linux. Its temporary directory made the path of the service's socket too long there, which is a lesson already on record (`kb/wiki/lessons/judging-roles.md`) and was not followed. It also showed an older fault of `scripts/live-claude-code.ts` and `scripts/live-model-api.ts`: where the service does not start, the script waited for an end that had already come and wrote no record. Both scripts are fixed; the first has a test, seen red on Linux. The second has the same three lines and no test of its own for this. The helper for a short directory is now shared (`test/helpers/harness.ts`).
+
 ### What follows, for the user to decide
 
 - **The order's total stays as it is.** Both figures are recorded with every call, so a difference in a later, longer order shows itself in its report.

@@ -6,7 +6,7 @@
 
 ## [2026-12-19] capture | What one sitting with the real Claude Code showed
 - The usage fields, a correction run, streaming with a schema and a pattern in it, each seen once.
-- Pages updated: [[decisions/claude-code-executor]], [[decisions/engine-and-acceptance]], [[lessons/agent-coordination]] (two merges before the Mac had run them)
+- Pages updated: [[decisions/claude-code-executor]], [[decisions/engine-and-acceptance]], [[lessons/agent-coordination]] (two merges before the Mac had run them), [[lessons/judging-roles]] (the long socket path on a Mac, again)
 
 ## [2026-12-19] capture | A masking pattern that held the service up
 - Two rules took a time that grows with the square of an unbroken text; both now read it once.

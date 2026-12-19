@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'bun:test';
 import { doneAnswer, proposalAnswer, SUBSCRIPTION, useFakeClaude, type FakeScript } from '../helpers/claude.ts';
-import { cleanup, makeSandbox } from '../helpers/harness.ts';
+import { cleanup, makeSandbox, shortTempDir } from '../helpers/harness.ts';
+import { MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -23,15 +24,18 @@ interface Call {
   end: string | null;
 }
 
-async function drill(script: FakeScript, args: string[]): Promise<{ code: number | null; output: string; record: Record<string, unknown>; login: string }> {
+async function drill(script: FakeScript, args: string[], deepTmp = false): Promise<{ code: number | null; output: string; record: Record<string, unknown>; login: string }> {
   const sb = await makeSandbox();
   const fake = await useFakeClaude(sb, script);
   const login = join(sb.base, 'live-login', 'login');
   await mkdir(login, { recursive: true, mode: 0o700 });
   await writeFile(join(login, '.credentials.json'), `${JSON.stringify({ fake: true, freshUntil: Date.now() + 3_600_000, ended: false })}\n`, { mode: 0o600 });
   const out = join(sb.base, 'record.json');
-  const tmp = join(sb.base, 'live-tmp');
-  await mkdir(tmp);
+  // The script makes the service's directory in its temporary one, and the path of a socket has a limit: on a Mac the
+  // temporary directory is long, so it is given a short one (kb/wiki/lessons/judging-roles.md).
+  const shallow = MAC ? await shortTempDir() : join(sb.base, 'live-tmp');
+  const tmp = deepTmp ? join(shallow, 'd'.repeat(100)) : shallow;
+  await mkdir(tmp, { recursive: true });
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: sb.base, LANG: 'C.UTF-8', TMPDIR: tmp, VIGIVELA_CLAUDE: fake.program, VIGIVELA_CLAUDE_LOGIN_DIR: login };
   const child = spawn(process.execPath, [SCRIPT, '--out', out, ...args], { cwd: sb.base, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
@@ -105,4 +109,10 @@ test('--misnamed-check: a call that gives no answer is not taken for one in shap
   const other = await drill({ auth: SUBSCRIPTION, scenarios: [{ match: 'TOTAL.md', intake: [{ answer: odd }, { answer: total('total') }] }] }, ['--misnamed-check']);
   assert.equal(other.code, 0, other.output);
   assert.equal(other.record.correctionRun, 'mended another fault than the one asked for: the corrected answer became the proposal');
+});
+
+test('a service that does not start ends the script with the reason in the record, and not in a wait for it', async () => {
+  const run = await drill({ auth: SUBSCRIPTION, scenarios: [] }, [], true);
+  assert.equal(run.code, 1, run.output);
+  assert.match(String(run.record.error), /the service exited with .*socket path/s);
 });

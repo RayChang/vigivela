@@ -125,7 +125,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The dry test of the live script gave the script `TMPDIR=<the test's temporary directory>/tmp`, and the script made its own directory inside it for the service. On Linux (`/tmp`) the service's socket path was about 75 bytes; on a Mac, under `/private/var/folders/…/T/`, it was 127, past the limit of 107, and the service refused to start. 11 of 21 tests failed on the Mac; the script's real run, one level deep, was 96 bytes and not affected.
 - **Signal.** The first run of the test on a Mac: "The socket path <tmp>/run/vigivela.sock is longer than 107 bytes."
-- **Tripwire.** A test that starts a service under a directory it made keeps the nesting to one level below the system's temporary directory, or on a Mac gives it a short directory under `/tmp` (as `test/helpers/fake-claude.ts` and the dry test now do). A test new on Linux runs once on a Mac before a brief sends it there.
+- **Tripwire.** A test that starts a service under a directory it made keeps the nesting to one level below the system's temporary directory, or on a Mac gives it a short directory under `/tmp` (as `test/helpers/fake-claude.ts` and the dry test now do). A test new on Linux runs once on a Mac before a brief sends it there. It happened again on 2026-12-19 with the dry test of `scripts/live-claude-code.ts`; the helper `shortTempDir` is now in `test/helpers/harness.ts`, for any test that starts a service in a directory of its own making.
 
 ## A role's request asked for the form of its answer in words only
 
