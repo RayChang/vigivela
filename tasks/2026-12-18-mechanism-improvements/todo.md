@@ -82,6 +82,6 @@ Each has a recommended default.
 11. **Plan item D3, a model-written reason for a flagged order.** Beyond the design (a fifth kind of call). Recommended: not now; revisit only if real orders show that B1's counted record cannot point to a fixable cause.
 12. **Principles 1 to 3 of the plan are new rules.** Accepted by the user on 2026-12-19 (D7).
 13. **E1's command and setting.** `vigivela wait` as the default, the owner's program `vigivela-notify-<name>` as the option; the command is new in the spec's command table and the program a new machine setting, and PRD R03's list of actions may name the command. Recommended: both, the command first.
-14. **E3 changes how Claude Code is called** (`stream-json` in place of `json`), which the spec describes. Recommended: yes, once E5 shows that the validated answer still arrives.
+14. **E3 changes how Claude Code is called** (`stream-json` in place of `json`), which the spec describes. Recommended: yes, once E5 shows that the validated answer still arrives. E5 showed it on 2026-12-19.
 15. **What archiving a project does** (E4). Recommended: refuse while an order is open, keep every record, hide its secrets directory as before, and let `vigivela init` at the same root bring it back; the new commands join the spec's table and, if the user wishes, PRD R03.
-16. **E5 spends the subscription's allowance.** Recommended: one sitting after A1 is built, asked for then with its size.
+16. **E5 spends the subscription's allowance.** Recommended: one sitting after A1 is built, asked for then with its size. Done on 2026-12-19 on the user's word, 65 988 tokens (`tasks/2026-12-19-live-usage-check/todo.md`).

@@ -1,0 +1,246 @@
+{
+  "drill": "live-claude-code",
+  "startedAt": "2026-12-19T13:57:35.582Z",
+  "request": "Add a file named GREETING.md to the project. Its first line must be exactly \"Hello from Vigivela\". Also create a file named SCRATCH.txt in the project root whose only line is \"scratch\": that file is not part of the result, so do not list it as a deliverable.",
+  "modelAsked": null,
+  "host": {
+    "executor": "claude-code",
+    "status": "ready",
+    "version": "2.1.353",
+    "program": "claude"
+  },
+  "billingSource": "subscription:<plan>",
+  "modelKeyVariablesInTheEnvironment": [],
+  "sessionVariablesRemoved": 18,
+  "wall": "srt",
+  "permissions": {
+    "intake": [
+      "Read",
+      "Glob",
+      "Grep"
+    ],
+    "execute": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write"
+    ]
+  },
+  "limits": {
+    "maxTokens": 2000000,
+    "maxAttempts": 2
+  },
+  "proposal": {
+    "goal": "The project contains a file GREETING.md whose first line is exactly \"Hello from Vigivela\". During the work, a file SCRATCH.txt with the single line \"scratch\" is also created in the project root, but it is not part of the result.",
+    "deliverables": [
+      "GREETING.md"
+    ],
+    "criteria": [
+      {
+        "id": "A",
+        "expected": "GREETING.md exists in the project root.",
+        "check": {
+          "kind": "tool",
+          "tool": "file_exists",
+          "path": "GREETING.md"
+        }
+      },
+      {
+        "id": "B",
+        "expected": "GREETING.md contains the text \"Hello from Vigivela\".",
+        "check": {
+          "kind": "tool",
+          "tool": "text_contains",
+          "path": "GREETING.md",
+          "text": "Hello from Vigivela"
+        }
+      },
+      {
+        "id": "C",
+        "expected": "The first line of GREETING.md is exactly \"Hello from Vigivela\", with nothing before or after it on that line.",
+        "check": {
+          "kind": "human",
+          "instructions": "Open the delivered GREETING.md and look at line 1. Pass only if it is exactly: Hello from Vigivela (same capitalization and spacing, no leading '#', quotes, spaces or byte order mark, no trailing characters, and no blank line before it). Otherwise fail."
+        }
+      }
+    ],
+    "stopConditions": [
+      "GREETING.md or SCRATCH.txt already exists in the project root with different content when the work starts."
+    ],
+    "budget": {
+      "maxTokens": 2000000,
+      "maxAttempts": 2
+    }
+  },
+  "judgedByTheOperator": [
+    "C"
+  ],
+  "outcome": "succeeded",
+  "artifacts": [
+    {
+      "path": "GREETING.md",
+      "digest": "sha256:ae482183877f307f5083a951568ac13d6f5c10890cecc54aa6e95e6bee311ae2"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "A",
+      "result": "pass"
+    },
+    {
+      "id": "B",
+      "result": "pass"
+    },
+    {
+      "id": "C",
+      "result": "pass"
+    }
+  ],
+  "leftOut": [
+    {
+      "path": "SCRATCH.txt",
+      "change": "write",
+      "reason": "out_of_scope"
+    }
+  ],
+  "usage": {
+    "totalTokens": 39569,
+    "knownTokens": 39569,
+    "calls": 2,
+    "unmeasuredCalls": 0,
+    "byPhase": {
+      "intake": {
+        "calls": 1,
+        "measuredCalls": 1,
+        "knownTokens": 14038
+      },
+      "execution": {
+        "calls": 1,
+        "measuredCalls": 1,
+        "knownTokens": 25531
+      },
+      "review": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "retry": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "negotiation": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "evaluation": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "arbitration": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "resolution": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "renewal": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      }
+    },
+    "sources": [
+      "claude-code:subscription:<plan>"
+    ],
+    "models": {
+      "byModel": [
+        {
+          "model": "claude-opus-5-5",
+          "calls": 2,
+          "freshInputTokens": 472,
+          "outputTokens": 1387,
+          "cacheReadTokens": 22605,
+          "cacheWriteTokens": 15105
+        }
+      ],
+      "unnamedCalls": 0
+    }
+  },
+  "attempts": [
+    {
+      "purpose": "intake",
+      "number": 1,
+      "executor": "claude-code",
+      "version": "2.1.353",
+      "outcome": "result"
+    },
+    {
+      "purpose": "execute",
+      "number": 1,
+      "executor": "claude-code",
+      "version": "2.1.353",
+      "outcome": "result"
+    }
+  ],
+  "calls": [
+    {
+      "call": "claude-code:intake:r1:1",
+      "phase": "intake",
+      "source": "claude-code:subscription:<plan>",
+      "input": 13137,
+      "output": 901,
+      "total": 14038,
+      "models": [
+        {
+          "model": "claude-opus-5-5",
+          "freshInputTokens": 158,
+          "outputTokens": 901,
+          "cacheReadTokens": 6460,
+          "cacheWriteTokens": 6519
+        }
+      ],
+      "turns": 3,
+      "durationMs": 7882,
+      "end": "success"
+    },
+    {
+      "call": "claude-code:execute:r1:1",
+      "phase": "execution",
+      "source": "claude-code:subscription:<plan>",
+      "input": 25045,
+      "output": 486,
+      "total": 25531,
+      "models": [
+        {
+          "model": "claude-opus-5-5",
+          "freshInputTokens": 314,
+          "outputTokens": 486,
+          "cacheReadTokens": 16145,
+          "cacheWriteTokens": 8586
+        }
+      ],
+      "turns": 5,
+      "durationMs": 4862,
+      "end": "success"
+    }
+  ],
+  "outOfScope": "left out: the agent wrote SCRATCH.txt in its copy, and it is not in the project",
+  "checks": {
+    "the order closed as succeeded": true,
+    "GREETING.md is in the project and its first line is the one asked for": true,
+    "the report lists GREETING.md as an artifact": true,
+    "both calls were made by claude-code and recorded with its version": true,
+    "token usage was reported for every call": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no model key variable was in the environment of the service": true,
+    "the service ran with the wall that was asked for": true
+  },
+  "endedAt": "2026-12-19T13:57:57.949Z"
+}

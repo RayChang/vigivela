@@ -131,6 +131,6 @@ Checks:
 - Every test that names the old message: `grep -rln "not in the agreed shape" test` lists the contract test, both drills, both adapters' unit tests and `openai-responses.test.ts` (unchanged adapter; passed in the full run).
 
 Not checked:
-- No run of the real Claude Code program makes a correction run yet. The live check is the Acme pilot's order: once this is in the user's Vigivela, `vigivela retry` on that order runs the work again, and a malformed answer would now be corrected or kept.
+- **Seen on 2026-12-19** with the real program: one correction run mended a misnamed check, and the usage of both runs was kept (`tasks/2026-12-19-live-usage-check/todo.md`). Before that: no run of the real Claude Code program makes a correction run yet. The live check is the Acme pilot's order: once this is in the user's Vigivela, `vigivela retry` on that order runs the work again, and a malformed answer would now be corrected or kept.
 
 Next, each on the user's word: fast-forward `develop` to this branch (develop has not moved: `origin/develop` is still `7d06d15`); move the user's Vigivela checkout (`.worktrees/live-develop`) to it and rebuild; restart the service; then retry the pilot order.

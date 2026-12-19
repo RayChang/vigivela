@@ -4,7 +4,7 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-live-usage-check/todo.md]
 created: 2026-12-13
 updated: 2026-12-19
 ---
@@ -56,7 +56,7 @@ An answer of intake or work that the service cannot read is no longer a failed c
 
 ## What a run leaves on record (2026-12-19)
 
-Each run of the program leaves one usage record: for work, for its correction run, for a role's call and for each of the evaluator's two runs. The models, turns, duration and end come from the program's result (`modelUsage`, `num_turns`, `duration_ms`, `subtype`). A subtype that names a limit is read before the mark of an error, so that a run that ended at a limit and is also marked as an error is recorded with its limit. A run that was started and then stopped, or gave no result, leaves a record of unknown size. What the real program writes into these fields has not been seen yet; a live run needs the user's word (`tasks/2026-12-19-usage-record/spec.md`, section 8). What a record holds and why is on [[decisions/engine-and-acceptance]].
+Each run of the program leaves one usage record: for work, for its correction run, for a role's call and for each of the evaluator's two runs. The models, turns, duration and end come from the program's result (`modelUsage`, `num_turns`, `duration_ms`, `subtype`). A subtype that names a limit is read before the mark of an error, so that a run that ended at a limit and is also marked as an error is recorded with its limit. A run that was started and then stopped, or gave no result, leaves a record of unknown size. Seen with the real program on 2026-12-19 (2.1.353, six small runs): the models add up to exactly the call's own count, one model each time; a correction run mended a misnamed check and both runs were on record; `stream-json` with a schema still ends in the checked answer; a `pattern` in the schema is accepted and the model kept to it (`tasks/2026-12-19-live-usage-check/todo.md`). What a record holds and why is on [[decisions/engine-and-acceptance]].
 
 ## What stays open
 

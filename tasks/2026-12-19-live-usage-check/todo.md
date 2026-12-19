@@ -11,11 +11,12 @@ Item E5 of `tasks/2026-12-18-mechanism-improvements/plan.md`. Branch `test/live-
 
 ## Checklist
 
-- [ ] The whole suite on the Mac at `eb402c9`: the plan asks for Linux and a Mac before a merge, and the usage record and the masking fix were merged on Linux alone
+- [x] The whole suite on the Mac at `eb402c9`: the plan asks for Linux and a Mac before a merge, and the usage record and the masking fix were merged on Linux alone
 - [x] `scripts/live-claude-code.ts` records the new fields of every call, and `--misnamed-check` brings about the pilot's fault; a dry test against the stand-in
 - [x] `probe.ts` for questions 3 and 4, tried against a stub
-- [ ] The four checks, each once
-- [ ] The answers written down; what follows from them proposed to the user
+- [x] The four checks, each once
+- [x] The answers written down; what follows from them is below, for the user to decide
+- [ ] Ask before merging
 
 ## Rules of the sitting
 
@@ -25,4 +26,32 @@ Item E5 of `tasks/2026-12-18-mechanism-improvements/plan.md`. Branch `test/live-
 
 ## Results
 
-(to be written)
+### The Mac, 2026-12-19, at `eb402c9`
+
+`bun run build`, `bun run typecheck` and `bun run test` in a detached checkout, run over SSH: 1188 pass, 49 skip, 0 fail, 1237 tests in 102 files, 20 minutes; checkpointer conformance: same results as MemorySaver. The skips read were those of bubblewrap and of other Linux-only cases. So the usage record and the masking fix have now run on both systems, after their merge and not before it as the plan asks.
+
+### The four checks, 2026-12-19, 13:57 to 13:58 UTC, Linux, Claude Code 2.1.353
+
+Each ran once. 65 988 tokens in all with cached input counted, against an estimate of 100 000 to 200 000. Records: `live/order.json`, `live/correction.json`, `live/probes.json` (the expiry time of the login, which the program puts into its result, was taken out of the last).
+
+| Run | Tokens | Added up from its models | Turns | Duration | End |
+|---|---|---|---|---|---|
+| Order, intake | 14 038 | 14 038 | 3 | 7.9 s | success |
+| Order, work | 25 531 | 25 531 | 5 | 4.9 s | success |
+| Misnamed check, intake | 14 653 | 14 653 | 4 | 9.1 s | success |
+| Misnamed check, correction | 5 444 | 5 444 | 2 | 7.1 s | success |
+| Probe, streaming | 3 066 | 3 066 | 2 | 1.4 s | success |
+| Probe, pattern | 3 256 | 3 256 | 2 | 2.5 s | success |
+
+1. **The fields are what the specification took them to be, and no total was too low.** `modelUsage` has one entry per model with `inputTokens`, `outputTokens`, `cacheReadInputTokens` and `cacheCreationInputTokens`. In all six runs it named one model and added up to exactly what `usage` gives. The program used no second model of its own here. These runs were small: a long run, which may be compacted or use a smaller model inside, was not seen.
+2. **The correction run works with the real program.** The first answer named `check:total`, the service refused it with `proposal.criteria[0].check.name must be the name of a registered check`, the second run gave the same proposal with `total`, and it became the order's proposal. Both runs are on record with their usage, and the refused answer is kept and shown by `vigivela status`.
+3. **`stream-json` works with `--json-schema`.** Five events: `system/init`, the assistant's message, `rate_limit_event`, the tool result, and `result/success`, which carries `structured_output`, `usage` and `modelUsage` as the `json` format does. The first came after 1.0 s, the last after 2.3 s.
+4. **A `pattern` is accepted, and the model kept to it.** Asked in so many words for `check:total`, it answered `total` and gave the pattern as the reason. It did so in its first message, so whether the program would send back an answer that breaks the pattern was not seen.
+
+Also seen: `modelUsage` gives each model a `canonicalModel` and a `provider`, which would settle the differing names of one model (Open item 3 of the usage record) without a table of our own.
+
+### What follows, for the user to decide
+
+- **The order's total stays as it is.** Both figures are recorded with every call, so a difference in a later, longer order shows itself in its report.
+- **The pattern for check names goes into the schema of a proposal**, so that the pilot's fault is prevented in the first run and the correction run stays as the backstop. Small. Both executors share the schema, so whether the model API accepts the keyword is checked against its documentation first.
+- **E3, progress while Claude Code works, can be built** as planned; it changes a sentence of the maintained specification (Open item 14 of the plan).
