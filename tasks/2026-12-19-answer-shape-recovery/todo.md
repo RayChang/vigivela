@@ -91,8 +91,8 @@ Beyond the decision's words, and marked so (each to be agreed explicitly): the o
 ## Checklist
 
 - [x] Fresh reader checks this design against the spec and the design documents (2026-12-19, Sonnet, read-only): no blocker, no rule forbids asking again within a call (PRD: "tries the ways out of a block ... before it asks anyone"); its changes are in: one deadline for the call, masking of the kept answer, the field kept in every case of the parser and when the service ends the call, distinct call IDs checked, a test that no judging role is given the kept answer, a contract test of `OrderStatus`, tokens not checked before the correction run stated.
-- [ ] The user agrees to the spec change and the dispatch table
-- [ ] Spec S1 to S4 written to `docs/vigivela-implementation-spec.md`
+- [x] The user agrees to the spec change, the three rules beyond their words and the dispatch table (2026-12-19: "好")
+- [x] Spec S1 to S4 written to `docs/vigivela-implementation-spec.md` (S1 also says the call starts the program twice where the correction run is needed, the correction run's time, and that the kept answer is never given to a judging role)
 - [ ] Slice 1: red, green, verifier
 - [ ] Slice 2: red, green, verifier
 - [ ] Full build, typecheck, test
