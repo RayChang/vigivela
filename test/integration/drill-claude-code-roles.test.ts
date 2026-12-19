@@ -617,3 +617,32 @@ test('judgment: the time limit of the executor covers both runs and the commands
   // The command was stopped by the limit, not left to its minute.
   assert.deepEqual(commandRuns(d, orderId).map((r) => r.outcome), ['timed_out']);
 });
+
+// --- Guard: a kept answer is given to no judging role ---------------------------------------------------
+
+test('an answer the service could not read is kept, and no role called afterwards (the arbiter at the change gate, the resolver at the unblock gate) is shown a word of it', async () => {
+  const KEPT = 'MARK-KEPT';
+  // The first work answer asks for a change, names a check that is not registered, and holds the marker in its reason.
+  const bad = widening(PLAIN) as { change: { reason: string; proposal: { criteria: unknown[] } } };
+  bad.change.reason = `${KEPT} the work needs a second note.`;
+  bad.change.proposal.criteria.push({ id: 'C', expected: 'A check that is not registered.', check: 'command', name: 'check:nothing' });
+  const flow = worker(PLAIN, 'Guard flow');
+  // The correction run is told to keep the outcome; it answers with the readable change.
+  flow.execute = [{ when: { promptHas: ['Keep the outcome "change".'] }, answer: widening(PLAIN) }, ...(flow.execute ?? []).slice(0, -1), { answer: bad }];
+  const d = await drill({ auth: SUBSCRIPTION, markers: [...MARKERS, KEPT], scenarios: [flow] });
+  const { orderId } = await ranToThePerson(d, 'Guard flow: write the result');
+  // The marker did reach the store, in the kept answer.
+  const kept = queryDb<{ response: string }>(d.sb, 'SELECT response FROM attempts WHERE order_id = ? AND response IS NOT NULL ORDER BY rowid', orderId).flatMap((r) => (JSON.parse(r.response) as { rejectedAnswers?: { answer: string }[] }).rejectedAnswers ?? []);
+  assert.equal(kept.length, 1);
+  assert.ok(kept[0]?.answer.includes(KEPT), 'the kept answer holds the marker');
+  assert.equal((await status(d, orderId)).rejectedAnswers.some((v) => v.answer.includes(KEPT) && v.corrected), true);
+  // Every role run: the marker is in no input, argument or variable it saw.
+  const runs = roleRuns(d, orderId);
+  assert.deepEqual(asked(runs), ['negotiate', 'arbitrate', 'resolve']);
+  for (const run of runs) {
+    // `markersFound` is computed on the whole prompt, also where the copy of the input in the record is cut.
+    assert.deepEqual(run.seen?.markersFound.filter((m) => m === KEPT), [], `${run.purpose}: the kept answer is not in its run`);
+    assert.equal((run.seen?.stdin ?? '').includes(KEPT), false, `${run.purpose}: nor in its input`);
+  }
+  // Not reached here: the evaluator's judgment of a criterion (`acceptance.evaluatorMayJudge` is off in this drill).
+});

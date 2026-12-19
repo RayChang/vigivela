@@ -9,13 +9,15 @@ import {
   type Criterion,
   type DeliveryReport,
   type PolicyRules,
+  type OrderStatus,
   type PolicyView,
+  type RejectedAnswerView,
   type ReportView,
   type ResolverAnswer,
   type UsageEntry,
 } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { auditsView, criterionLine, policyView, reportView } from '../../src/cli/format.ts';
+import { auditsView, criterionLine, orderStatus, policyView, reportView } from '../../src/cli/format.ts';
 import { summarizeUsage } from '../../src/engine/usage.ts';
 import { BASIC_POLICY } from '../../src/project/policy-file.ts';
 
@@ -209,4 +211,54 @@ test('the Mac sign-in profile allows everything else, closes each service as a g
 
 test('the sign-in command a script is told names the directory and the program', () => {
   assert.equal(signInCommand('/x/login', '/bin/claude'), 'CLAUDE_CONFIG_DIR=/x/login /bin/claude auth login');
+});
+
+// --- status: the answers the service could not read ---------------------------------------------------
+
+const keptView = (more: Partial<RejectedAnswerView> = {}): RejectedAnswerView => ({
+  attemptId: 'att_1',
+  revision: 2,
+  purpose: 'execute',
+  number: 3,
+  at: '2026-01-01T00:00:00Z',
+  corrected: false,
+  reason: 'the outcome is "change" but "change" is missing',
+  answer: '{"outcome":"change"}',
+  ...more,
+});
+const statusWith = (rejectedAnswers: RejectedAnswerView[]): string =>
+  orderStatus({
+    orderId: ORDER,
+    projectId: PROJECT,
+    state: 'blocked',
+    revision: 2,
+    stateVersion: 5,
+    originalRequest: 'x',
+    waiting: null,
+    pendingQuestion: null,
+    pendingDecision: null,
+    outcome: null,
+    workOrder: null,
+    latestReview: null,
+    proposedWorkOrder: null,
+    blocks: [],
+    nextAction: { actor: 'person', description: 'look' },
+    createdAt: 'c',
+    updatedAt: 'u',
+    rejectedAnswers,
+  } as unknown as OrderStatus);
+
+test('status: a kept answer is one line with its reason and the answer below, indented', () => {
+  const lines = statusWith([keptView()]).split('\n');
+  const at = lines.indexOf('  answer not read: attempt 3 (execute, revision 2): the outcome is "change" but "change" is missing');
+  assert.ok(at > 0, lines.join('\n'));
+  assert.equal(lines[at + 1], '    {"outcome":"change"}');
+  assert.equal(statusWith([]).includes('answer not read'), false);
+});
+
+test('status: a corrected answer says so, and a long answer is cut at 1 500 characters with the pointer to the JSON', () => {
+  const text = statusWith([keptView({ corrected: true, purpose: 'intake', revision: 1, number: 1, answer: `${'a'.repeat(1_500)}TAIL\nmore` })]);
+  assert.ok(text.includes('  answer not read: attempt 1 (intake, revision 1), corrected in the same call: the outcome'));
+  assert.ok(text.includes(`    ${'a'.repeat(1_500)}… (the whole answer: vigivela status ${ORDER} --json)`));
+  assert.equal(text.includes('TAIL'), false);
 });

@@ -132,9 +132,23 @@ export function orderStatus(s: OrderStatus): string {
     ['created', s.createdAt],
     ['updated', s.updatedAt],
   ];
-  return [`Order ${s.orderId} (project ${s.projectId})`, ...rows.map(([k, v]) => `  ${`${k}:`.padEnd(15)}${v}`)].join(
+  return [`Order ${s.orderId} (project ${s.projectId})`, ...rows.map(([k, v]) => `  ${`${k}:`.padEnd(15)}${v}`), ...rejectedAnswerLines(s)].join(
     '\n',
   );
+}
+
+const REJECTED_ANSWER_SHOWN = 1_500;
+
+// Each answer the service could not read: one line with the reason, then the answer, indented, cut after 1 500 characters.
+function rejectedAnswerLines(s: OrderStatus): string[] {
+  return (s.rejectedAnswers ?? []).flatMap((v) => {
+    const cut = v.answer.length > REJECTED_ANSWER_SHOWN;
+    const shown = cut ? `${v.answer.slice(0, REJECTED_ANSWER_SHOWN)}… (the whole answer: vigivela status ${s.orderId} --json)` : v.answer;
+    return [
+      `  answer not read: attempt ${v.number} (${v.purpose}, revision ${v.revision})${v.corrected ? ', corrected in the same call' : ''}: ${v.reason}`,
+      ...shown.split(/\r\n|\r|\n/).map((line) => `    ${line}`),
+    ];
+  });
 }
 
 const RUNGS = ['', 'recover in place', 'resolver', 'rules and arbiter', 'a person'];
