@@ -227,7 +227,9 @@ const strings = { type: 'array', items: { type: 'string' } } as const;
 // The schema of each judging role's answers, in the form of the worker's: one
 // object whose `kind` is an enum and which holds the fields of every kind of
 // that role. The parsers in roles.ts stay the judges of the shape; a schema is
-// never narrower than its parser, and a list of words is the parser's own.
+// never narrower than its parser (but for a `name` in other characters on a
+// criterion that names no check, which the parser does not read), and a list
+// of words is the parser's own.
 export const ROLE_SCHEMAS = {
   negotiate: {
     type: 'object',

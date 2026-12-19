@@ -1,7 +1,8 @@
 // The schemas of the judging roles' answers (F1 of tasks/2026-12-15-judging-roles-live-findings): the validator the tests hold them to, the examples and the edges of each parser against them, and the keywords they use.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { INTAKE_SCHEMA, JUDGE_COMMANDS_EXAMPLE, JUDGE_COMMANDS_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { INTAKE_SCHEMA, JUDGE_COMMANDS_EXAMPLE, JUDGE_COMMANDS_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, toResponse, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { parseExecutorResponse, type ExecutorRequest } from '../../src/executor/adapter.ts';
 import { parseArbitrateResponse, parseJudgeCommands, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type RoleRequest } from '../../src/executor/roles.ts';
 import { CHECK_NAME, CHECK_NAME_PATTERN } from '../../src/project/checks-file.ts';
 import { keywordsOf, limitsOf, violations } from '../helpers/schema.ts';
@@ -226,13 +227,26 @@ test('a proposal names a check by a name in the form of a registered one, at int
   }
 });
 
-test('the pattern for a check name says what the service accepts, but for the length, and only in the terms the model API documents', () => {
+test('an empty name is no fault where the check needs none, and is the service\'s to refuse where it does', () => {
+  const answer = (name: string | undefined) => ({ outcome: 'proposal', proposal: { ...EVERY_CHECK, criteria: EVERY_CHECK.criteria.map((c) => (c.check === 'command' || name === undefined ? c : { ...c, name })) } });
+  const intake = { purpose: 'intake', workOrder: null } as unknown as ExecutorRequest;
+  const read = (value: unknown) => parseExecutorResponse(toResponse(value as Record<string, unknown>, intake, { maxTokens: null, maxAttempts: 2 }, ['workspace.write']));
+  assert.deepEqual(violations(INTAKE_SCHEMA, answer('')), []);
+  assert.deepEqual(read(answer('')), read(answer(undefined)), 'it is read as one that was left out');
+  const unnamed = { outcome: 'proposal', proposal: { ...EVERY_CHECK, criteria: [{ id: 'D', expected: 'lints', check: 'command', name: '' }] } };
+  assert.deepEqual(violations(INTAKE_SCHEMA, unnamed), []);
+  assert.throws(() => read(unnamed), /criteria\[0\]\.check\.name/);
+});
+
+test('the pattern for a check name says what the service accepts, but for the length and the empty name, and only in the terms the model API documents', () => {
   const pattern = new RegExp(CHECK_NAME_PATTERN, 'u');
   // Every character at the start and after it, then whole names.
   const names = Array.from({ length: 0x180 }, (_, i) => String.fromCharCode(i)).flatMap((c) => [c, `a${c}`, `a${c}b`]);
-  names.push('', 'tests', 'unit-tests', 'a.b_c-1', '0', 'check:total', 'Total', '-a', 'a b', 'tests\n', '\u{1F600}', 'a'.repeat(64));
+  names.push('tests', 'unit-tests', 'a.b_c-1', '0', 'check:total', 'Total', '-a', 'a b', 'tests\n', '\u{1F600}', 'a'.repeat(64));
   for (const name of names) assert.equal(pattern.test(name), CHECK_NAME.test(name), JSON.stringify(name));
   assert.equal(CHECK_NAME.test('a'.repeat(65)), false, 'the length is the service\'s to check');
   assert.equal(pattern.test('a'.repeat(65)), true);
-  assert.match(CHECK_NAME_PATTERN, /^\^(\[[a-z0-9._-]+\]\*?)+\$$/, 'anchors, character classes and "*"');
+  assert.equal(CHECK_NAME.test(''), false, 'and so is a name that is missing');
+  assert.equal(pattern.test(''), true);
+  assert.match(CHECK_NAME_PATTERN, /^\^\((\[[a-z0-9._-]+\]\*?)+\)\?\$$/, 'anchors, a group, character classes, "*" and "?"');
 });
