@@ -19,6 +19,9 @@ const MAX_PATHS = 64;
 
 // A check name is typed by people and used inside criterion IDs.
 export const CHECK_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// The same for the schema an agent answers in, without the length: a provider may refuse a pattern with a long range,
+// and the service checks the length itself.
+export const CHECK_NAME_PATTERN = '^[a-z0-9][a-z0-9._-]*$';
 
 export class ChecksFileError extends Error {}
 

@@ -1,7 +1,7 @@
 // A validator of JSON Schema for the tests, for the keywords the service's
 // schemas use and no others: a keyword it does not know makes it throw, so that
 // an empty list of violations means something. It is test code only.
-const KEYWORDS: ReadonlySet<string> = new Set(['type', 'properties', 'required', 'additionalProperties', 'enum', 'items']);
+const KEYWORDS: ReadonlySet<string> = new Set(['type', 'properties', 'required', 'additionalProperties', 'enum', 'items', 'pattern']);
 const TYPES = ['string', 'boolean', 'null', 'array', 'object'] as const;
 
 type Json = Record<string, unknown>;
@@ -28,6 +28,11 @@ export function violations(schema: unknown, value: unknown, path = '$'): string[
   if (schema.enum !== undefined) {
     if (!Array.isArray(schema.enum)) throw new Error(`${path}: enum must be an array`);
     if (!schema.enum.some((e) => JSON.stringify(e) === JSON.stringify(value))) found.push(`${path}: ${JSON.stringify(value)} is not one of ${JSON.stringify(schema.enum)}`);
+  }
+  if (schema.pattern !== undefined) {
+    if (typeof schema.pattern !== 'string') throw new Error(`${path}: pattern must be a string`);
+    // It holds for a string and says nothing of any other value.
+    if (typeof value === 'string' && !new RegExp(schema.pattern, 'u').test(value)) found.push(`${path}: ${JSON.stringify(value)} does not match ${schema.pattern}`);
   }
   if (isObject(value)) {
     const properties = schema.properties === undefined ? {} : schema.properties;

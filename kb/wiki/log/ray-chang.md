@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-19] capture | The form of a check's name in the schema of a proposal
+- The program now stops a misnamed check within the run; the correction run stays for what the schema does not say.
+- Pages updated: [[decisions/claude-code-executor]], [[lessons/real-executors]]
+
 ## [2026-12-19] capture | What one sitting with the real Claude Code showed
 - The usage fields, a correction run, streaming with a schema and a pattern in it, each seen once.
 - Pages updated: [[decisions/claude-code-executor]], [[decisions/engine-and-acceptance]], [[lessons/agent-coordination]] (two merges before the Mac had run them), [[lessons/judging-roles]] (the long socket path on a Mac, again)

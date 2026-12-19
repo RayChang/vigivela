@@ -19,7 +19,9 @@
 // to write the name of a registered check in a form that the service refuses
 // (the fault of the Acme pilot). The order is submitted once and cancelled at
 // the proposal, so no work is done. The agent may give the right name at once;
-// the record then says "not brought about", and nothing is tried again.
+// the record then says "not brought about", and nothing is tried again. Since
+// the schema has the form of the name (CHECK_NAME_PATTERN) that is what a run
+// with the real program is expected to say.
 //
 // Without --wall the service runs with the wall off, as in slice 1. With
 // `--wall srt` the agent works behind the sandbox runtime wall: it reaches

@@ -3,6 +3,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { INTAKE_SCHEMA, JUDGE_COMMANDS_EXAMPLE, JUDGE_COMMANDS_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import { parseArbitrateResponse, parseJudgeCommands, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type RoleRequest } from '../../src/executor/roles.ts';
+import { CHECK_NAME, CHECK_NAME_PATTERN } from '../../src/project/checks-file.ts';
 import { keywordsOf, limitsOf, violations } from '../helpers/schema.ts';
 
 // The step the adapters share, with the capabilities of the adapters that play a role.
@@ -30,10 +31,13 @@ test('the validator: for each keyword a value that holds and one that does not, 
   const items = { type: 'array', items: { type: 'string' } };
   assert.deepEqual(violations(items, ['a', 'b']), []);
   assert.deepEqual(violations(items, ['a', 2]), ['$[1]: expected string, got other']);
+  assert.deepEqual(violations({ type: 'string', pattern: '^a+$' }, 'aa'), []);
+  assert.deepEqual(violations({ type: 'string', pattern: '^a+$' }, 'ab'), ['$: "ab" does not match ^a+$']);
+  assert.deepEqual(violations({ type: ['string', 'null'], pattern: '^a+$' }, null), [], 'a pattern holds for strings only');
   for (const schema of [{ anyOf: [] }, { $ref: '#/x' }, { minLength: 1 }, { type: 'string', maxLength: 3 }, { type: 'number' }]) {
     assert.throws(() => violations(schema, 'x'), /not supported/, JSON.stringify(schema));
   }
-  assert.throws(() => violations({ type: 'object', properties: { a: { pattern: 'x' } } }, { a: 'x' }), /not supported/, 'a nested keyword too');
+  assert.throws(() => violations({ type: 'object', properties: { a: { format: 'x' } } }, { a: 'x' }), /not supported/, 'a nested keyword too');
 });
 
 test('every example of a role holds against the schema of that role', () => {
@@ -194,9 +198,41 @@ test('every answer schema stays inside the provider\'s limits of 24 optional pro
 });
 
 test('the schemas of the roles use only the keywords that the intake and work schemas use, which the provider has taken in live runs', () => {
+  // But for `pattern`, which the model API's documentation lists and no live run on it has shown yet (2026-12-19).
   const known = new Set([...keywordsOf(INTAKE_SCHEMA), ...keywordsOf(WORK_SCHEMA)]);
   const used = new Set<string>();
   for (const schema of Object.values(ROLE_SCHEMAS)) keywordsOf(schema, used);
   assert.ok(used.size > 0);
   for (const keyword of used) assert.ok(known.has(keyword), keyword);
+});
+
+test('a proposal names a check by a name in the form of a registered one, at intake, in a change of the work and in a change of the resolver', () => {
+  const proposal = (name: string) => ({
+    goal: 'G',
+    scope: null,
+    constraints: [],
+    deliverables: [{ path: 'a.txt', description: 'A.' }],
+    criteria: [{ id: 'A', expected: 'It holds.', check: 'command', name }],
+    stopConditions: [],
+  });
+  const answers = {
+    intake: [INTAKE_SCHEMA, (name: string) => ({ outcome: 'proposal', proposal: proposal(name) }), '$.proposal'],
+    work: [WORK_SCHEMA, (name: string) => ({ outcome: 'change', change: { reason: 'R', proposal: proposal(name) } }), '$.change.proposal'],
+    resolve: [ROLE_SCHEMAS.resolve, (name: string) => ({ kind: 'change', proposal: proposal(name), reason: 'R' }), '$.proposal'],
+  } as const;
+  for (const [step, [schema, answer, at]] of Object.entries(answers)) {
+    assert.deepEqual(violations(schema, answer('total')), [], step);
+    assert.deepEqual(violations(schema, answer('check:total')), [`${at}.criteria[0].name: "check:total" does not match ${CHECK_NAME_PATTERN}`], step);
+  }
+});
+
+test('the pattern for a check name says what the service accepts, but for the length, and only in the terms the model API documents', () => {
+  const pattern = new RegExp(CHECK_NAME_PATTERN, 'u');
+  // Every character at the start and after it, then whole names.
+  const names = Array.from({ length: 0x180 }, (_, i) => String.fromCharCode(i)).flatMap((c) => [c, `a${c}`, `a${c}b`]);
+  names.push('', 'tests', 'unit-tests', 'a.b_c-1', '0', 'check:total', 'Total', '-a', 'a b', 'tests\n', '\u{1F600}', 'a'.repeat(64));
+  for (const name of names) assert.equal(pattern.test(name), CHECK_NAME.test(name), JSON.stringify(name));
+  assert.equal(CHECK_NAME.test('a'.repeat(65)), false, 'the length is the service\'s to check');
+  assert.equal(pattern.test('a'.repeat(65)), true);
+  assert.match(CHECK_NAME_PATTERN, /^\^(\[[a-z0-9._-]+\]\*?)+\$$/, 'anchors, character classes and "*"');
 });

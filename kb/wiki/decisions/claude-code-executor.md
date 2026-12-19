@@ -4,7 +4,7 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-live-usage-check/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/2026-12-19-check-name-pattern/todo.md]
 created: 2026-12-13
 updated: 2026-12-19
 ---
@@ -53,6 +53,8 @@ Step 5 of the first version ran every role on Claude Code on a subscription, und
 ## An answer out of shape is asked for once more (2026-12-19)
 
 An answer of intake or work that the service cannot read is no longer a failed call at once. The adapter runs the service's own parser on the converted answer. Where it refuses, the program is started once more in the same call: through the same wall, with no tools, the same schema and what is left of the call's time limit (at most 300 seconds). It is given the answer and the reason, and is asked for the same answer with only that corrected. The corrected answer must keep the first answer's outcome, because a run without context and tools must not turn a `change` into `done`. An answer whose outcome is not one of the step's is not corrected. Every refused answer is kept with the attempt (masked, at most 64 KiB) and shown by `vigivela status`; no judging role is given it. The judging roles and the model API's worker get no correction run yet. Source: `tasks/2026-12-19-answer-shape-recovery/todo.md`; the lesson is in [[lessons/real-executors]].
+
+**The form of a check's name is in the schema (2026-12-19).** The fault that began this, `check:…` given for a registered check's name, is now stopped earlier: the name in a proposal has a `pattern` with the characters a name may have. The program checks it within the run and asks the model again, five attempts in all by its documentation; five failures end the run with `error_max_structured_output_retries`, a failed call without a correction run and without a kept answer. The correction run stays for what the schema does not say, such as a name of more than 64 characters: the length is left out because the model API may refuse a pattern with a long range. Source: `tasks/2026-12-19-check-name-pattern/todo.md`.
 
 ## What a run leaves on record (2026-12-19)
 

@@ -410,6 +410,12 @@ test('a choice that may be left out allows null among its values', () => {
   });
 });
 
+test('a pattern stays beside the null of a text that may be left out', () => {
+  const name = { type: 'string', pattern: '^[a-z]*$' };
+  assert.deepEqual(strictSchema({ type: 'object', properties: { name }, required: [] }).properties, { name: { type: ['string', 'null'], pattern: '^[a-z]*$' } });
+  assert.match(JSON.stringify(strictSchema(INTAKE_SCHEMA)), /"name":\{"type":\["string","null"\],"pattern":"/);
+});
+
 test('an answer in the strict form reads back as the answer the other adapters give', () => {
   const criterion = { id: 'A', expected: 'It is there.', check: 'file_exists', path: 'a.txt' };
   const proposal = { goal: 'G', scope: null, constraints: [], deliverables: [{ path: 'a.txt', description: 'A.' }], criteria: [criterion], stopConditions: [] };

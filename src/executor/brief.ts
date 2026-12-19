@@ -3,6 +3,7 @@
 // of a request that say what the service's records hold. How the model is
 // reached, and what it is told about its tools, is each adapter's own.
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
+import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ExecutorRequest, ExecutorResponse } from './adapter.ts';
 import { ARBITER_VERDICTS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
 
@@ -181,7 +182,8 @@ const PROPOSAL_SCHEMA = {
           check: { type: 'string', enum: ['file_exists', 'text_contains', 'text_absent', 'command', 'human'] },
           path: { type: 'string' },
           text: { type: 'string' },
-          name: { type: 'string' },
+          // The form of a registered check's name, so that the criterion's own ID ("check:…") is not given for it.
+          name: { type: 'string', pattern: CHECK_NAME_PATTERN },
           instructions: { type: 'string' },
           needsPerson: { type: 'boolean' },
         },
