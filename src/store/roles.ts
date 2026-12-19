@@ -110,6 +110,19 @@ export function getRoleCall(db: Database, callId: string): RoleCallRow | undefin
   return row ? toRoleCall(row) : undefined;
 }
 
+// The call of a role that is under way (its end is not recorded), without its response: who makes it and its start.
+export interface OpenRoleCall {
+  executor: string;
+  startedAt: string;
+}
+export function openRoleCall(db: Database, orderId: string, purpose: RolePurpose): OpenRoleCall | undefined {
+  return (
+    db
+      .query<OpenRoleCall, [string, string]>('SELECT executor, started_at AS startedAt FROM role_calls WHERE order_id = ? AND purpose = ? AND ended_at IS NULL ORDER BY number DESC LIMIT 1')
+      .get(orderId, purpose) ?? undefined
+  );
+}
+
 // The calls of an order, all revisions, oldest first; of one purpose when given.
 export function listRoleCalls(db: Database, orderId: string, purpose?: RolePurpose): RoleCallRow[] {
   const rows = purpose

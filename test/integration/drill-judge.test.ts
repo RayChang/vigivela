@@ -489,7 +489,9 @@ test('no call is made without a wall: a service restarted with the wall off leav
   ]);
   const d = await setup(executorScript, rules());
   const orderId = await submit(d, 'no wall');
-  await until(d, orderId, 'the evaluator\'s call', () => judgeCalls(d, orderId).length === 1);
+  const judged = await until(d, orderId, 'the evaluator\'s call', () => judgeCalls(d, orderId).length === 1);
+  assert.deepEqual([judged.state, judged.nextAction.actor], ['review', 'service']);
+  assert.match((await status(d, orderId)).nextAction.description, /^Check the result against every criterion\. The evaluator \(scripted\) is judging it \(started \d\d:\d\d UTC, (just now|\d+ min ago)\)\.$/);
   await d.service.kill();
   d.sb.env.VIGIVELA_WALL = 'off';
   d.service = await startService(d.sb);

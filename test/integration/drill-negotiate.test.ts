@@ -561,7 +561,7 @@ test('an order cancelled while the evaluator works is closed at once, and what t
   );
   const orderId = await submit(d, 'cancel');
   const running = await until(d, orderId, 'the evaluator\'s call', (s) => s.state === 'draft' && roleCalls(d, orderId).length === 1);
-  assert.match(running.nextAction.description, /evaluator/);
+  assert.match(running.nextAction.description, /^The evaluator \(scripted\) is reviewing the draft before work starts \(started \d\d:\d\d UTC, (just now|\d+ min ago)\)\.$/);
   await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'cancelled');

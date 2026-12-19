@@ -101,12 +101,12 @@ test('the agent has used up its quota: the order waits and says what to do, and 
     assert.equal(s.outcome ?? null, null, 'the order is kept, not closed');
     // The next action is a person's, and names the command.
     assert.equal(s.nextAction.actor, 'person');
-    assert.equal(s.nextAction.description, `Restore the executor, then vigivela retry ${s.orderId} --at ${s.stateVersion} (or fail or cancel).`);
+    assert.equal(s.nextAction.description, `Make Claude Code available again, then vigivela retry ${s.orderId} --at ${s.stateVersion}, or close the order with vigivela fail ${s.orderId} "<reason>" --at ${s.stateVersion} or vigivela cancel ${s.orderId} "<reason>" --at ${s.stateVersion}.`);
     assert.deepEqual(s.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
   }
   const shown = (await runCli(d.sb, d.project, ['status', early])).stdout;
   assert.match(shown, /waiting: +executor_quota: Claude Code reports that its usage limit is reached/);
-  assert.match(shown, /next action: +person: Restore the executor, then vigivela retry/);
+  assert.match(shown, /next action: +person: Make Claude Code available again, then vigivela retry/);
   untouched('with the quota used up');
 
   // A person's retry while the quota is still used up waits again. Nothing falls back.

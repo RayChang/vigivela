@@ -27,6 +27,7 @@ import {
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type LoginShowResult, type RpcMethod } from '../core/protocol.ts';
+import { executorName } from '../core/words.ts';
 import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
@@ -77,8 +78,6 @@ export function payer(billing: string): string {
   if (billing.startsWith('subscription:')) return `your subscription (${billing.slice('subscription:'.length)})`;
   return `use of a key (${billing})`;
 }
-
-const executorName = (executor: string): string => (executor === CLAUDE_CODE ? 'Claude Code' : executor === MODEL_API ? 'the model API' : executor);
 
 export function limitsLine(d: Pick<MachineDefaultExecutor, 'budget' | 'callTimeoutSeconds'>): string {
   const minutes = d.callTimeoutSeconds % 60 === 0 ? `${d.callTimeoutSeconds / 60} minutes` : `${d.callTimeoutSeconds} seconds`;

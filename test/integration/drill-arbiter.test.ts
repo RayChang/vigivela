@@ -739,7 +739,7 @@ test('an arbiter call cut short by a restart is counted as a call of unknown siz
   await until(d, orderId, 'the arbiter call', callIsOpen(d, orderId));
   const running = await status(d, orderId);
   assert.equal(running.nextAction.actor, 'executor');
-  assert.match(running.nextAction.description, /arbitrate/);
+  assert.match(running.nextAction.description, /^The arbiter \(scripted\) is deciding on the change to the agreement \(started \d\d:\d\d UTC, (just now|\d+ min ago)\)\.$/);
   await d.service.kill();
   d.service = await startService(d.sb);
   const closed = await until(d, orderId, 'closure', inState('closed'));

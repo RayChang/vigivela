@@ -37,6 +37,7 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import { capitalized, executorName, startedWords } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -64,9 +65,11 @@ import { findRequest, recordRequest } from '../store/requests.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
+import type { RolePurpose } from '../executor/roles.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
-import { getQuestion, getRevision, listOrderAttemptResponses } from '../store/engine.ts';
+import { getQuestion, getRevision, listOrderAttemptResponses, openAttempt } from '../store/engine.ts';
+import { openRoleCall } from '../store/roles.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
@@ -371,6 +374,17 @@ function executorTakenAway(then: string): { waiting: WaitingReason | null; nextA
   };
 }
 
+// Who does what, with the attempt and the start where one is under way; without them between its end and the next state.
+function workerDoes(ctx: ServiceContext, row: OrderRow, purpose: 'intake' | 'execute', doing: string): string {
+  const open = openAttempt(ctx.db, row.orderId, row.revision, purpose);
+  const name = open?.executor ?? ctx.engine.executorFor(row.projectId)?.name ?? 'the executor';
+  return `${capitalized(executorName(name))} is ${doing}${open ? ` (attempt ${open.number}, ${startedWords(open.startedAt, ctx.now())})` : ''}.`;
+}
+function roleDoes(ctx: ServiceContext, row: OrderRow, purpose: RolePurpose, role: string, doing: string): string {
+  const open = openRoleCall(ctx.db, row.orderId, purpose);
+  return open ? `The ${role} (${executorName(open.executor)}) is ${doing} (${startedWords(open.startedAt, ctx.now())}).` : `The ${role} is ${doing}.`;
+}
+
 // What the order waits for and who acts next, from its state and pending decision.
 function describeState(
   ctx: ServiceContext,
@@ -379,25 +393,27 @@ function describeState(
   const id = row.orderId;
   const at = `--at ${row.stateVersion}`;
   const pending = row.pendingDecision;
+  const cancel = `vigivela cancel ${id} "<reason>" ${at}`;
+  const chosenName = (): string => executorName(ctx.engine.executorFor(row.projectId)?.name ?? 'the executor');
   switch (row.state) {
     case 'received':
       if (!ctx.engine.executorFor(row.projectId)) {
         return {
           waiting: {
             cause: 'intake_not_started',
-            detail: 'The request is saved. No executor is chosen for the project, so intake has not started.',
+            detail: 'The request is saved. No executor is chosen for the project, so its work order is not drafted yet.',
           },
-          nextAction: { actor: 'person', description: 'Choose an executor (vigivela config); intake starts as soon as one is chosen.' },
+          nextAction: { actor: 'person', description: 'Choose an executor (vigivela config); the work order is drafted as soon as one is chosen.' },
         };
       }
       return {
-        waiting: { cause: 'intake_not_started', detail: 'The request is saved and waits for intake.' },
-        nextAction: { actor: 'service', description: 'Start intake with the configured executor.' },
+        waiting: { cause: 'intake_not_started', detail: 'The request is saved. Its work order is not drafted yet.' },
+        nextAction: { actor: 'service', description: `Have ${chosenName()} draft the work order from the request.` },
       };
     case 'draft':
-      if (!ctx.engine.executorFor(row.projectId)) return executorTakenAway('Intake goes on');
-      if (row.step === 'negotiate') return { waiting: null, nextAction: { actor: 'executor', description: 'The evaluator reviews the draft contract before work starts.' } };
-      return { waiting: null, nextAction: { actor: 'executor', description: 'Draft the work order from the request and project context.' } };
+      if (!ctx.engine.executorFor(row.projectId)) return executorTakenAway('The draft goes on');
+      if (row.step === 'negotiate') return { waiting: null, nextAction: { actor: 'executor', description: roleDoes(ctx, row, 'negotiate', 'evaluator', 'reviewing the draft before work starts') } };
+      return { waiting: null, nextAction: { actor: 'executor', description: workerDoes(ctx, row, 'intake', 'drafting the work order from the request') } };
     case 'waiting_for_person':
       if (pending?.kind === 'answer_question') {
         return {
@@ -408,7 +424,7 @@ function describeState(
       if (pending?.kind === 'approve_revision') {
         return {
           waiting: row.waiting,
-          nextAction: { actor: 'person', description: `Review revision ${pending.revision}, then vigivela approve ${id} ${at} (or cancel).` },
+          nextAction: { actor: 'person', description: `Read the work order (revision ${pending.revision}), then start the work with vigivela approve ${id} ${at}, or close the order with ${cancel}.` },
         };
       }
       if (pending?.kind === 'approve_change') {
@@ -417,7 +433,7 @@ function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Review the proposed revision ${pending.revision} (changes ${pending.changed.join(', ')}): ${approve}vigivela return ${id} "<reason>" ${at} to keep revision ${pending.fromRevision}, or vigivela cancel ${id} ${at}.`,
+            description: `Review the proposed revision ${pending.revision} (changes ${pending.changed.join(', ')}): ${approve}vigivela return ${id} "<reason>" ${at} to keep revision ${pending.fromRevision}, or ${cancel} to close the order.`,
           },
         };
       }
@@ -426,7 +442,7 @@ function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Judge ${pending.criteria.join(', ')} on the tested artifacts: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,
+            description: `Judge ${pending.criteria.join(', ')} on the files that were checked: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,
           },
         };
       }
@@ -447,12 +463,25 @@ function describeState(
           },
         };
       }
-      return { waiting: null, nextAction: { actor: 'service', description: 'Claim the next step and start the executor.' } };
+      return { waiting: null, nextAction: { actor: 'service', description: `Have ${chosenName()} start on the work.` } };
     }
     case 'running':
-      return { waiting: null, nextAction: { actor: 'executor', description: `Carry out step ${row.step ?? 'execute'}.` } };
-    case 'review':
-      return { waiting: null, nextAction: { actor: 'service', description: 'Check every criterion on the submitted artifacts.' } };
+      return {
+        waiting: null,
+        nextAction: {
+          actor: 'executor',
+          description:
+            row.step === 'resolve'
+              ? roleDoes(ctx, row, 'resolve', 'resolver', 'working out how the order can go on')
+              : row.step === 'arbitrate'
+                ? roleDoes(ctx, row, 'arbitrate', 'arbiter', 'deciding on the change to the agreement')
+                : workerDoes(ctx, row, 'execute', 'working on the order'),
+        },
+      };
+    case 'review': {
+      const judging = openRoleCall(ctx.db, id, 'judge') ? ` ${roleDoes(ctx, row, 'judge', 'evaluator', 'judging it')}` : '';
+      return { waiting: null, nextAction: { actor: 'service', description: `Check the result against every criterion.${judging}` } };
+    }
     case 'waiting_for_executor':
     case 'waiting_for_retry': {
       // The service retries by itself where the rules let it; a person may still decide earlier.
@@ -467,7 +496,7 @@ function describeState(
       if (row.state === 'waiting_for_executor') {
         return {
           waiting: row.waiting,
-          nextAction: { actor: 'person', description: `Restore the executor, then vigivela retry ${id} ${at} (or fail or cancel).` },
+          nextAction: { actor: 'person', description: `Make ${chosenName()} available again, then vigivela retry ${id} ${at}, or close the order with vigivela fail ${id} "<reason>" ${at} or ${cancel}.` },
         };
       }
       return {

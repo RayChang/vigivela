@@ -631,7 +631,7 @@ test('an order cancelled while the resolver works is closed at once, and what th
   const d = await setup(r.executorScript, CLARIFY);
   const orderId = await approved(d, 'Add up the totals');
   const running = await until(d, orderId, 'the resolver call', (s) => s.state === 'running' && roleCalls(d, orderId).length === 1);
-  assert.match(running.nextAction.description, /resolve/);
+  assert.match(running.nextAction.description, /^The resolver \(scripted\) is working out how the order can go on \(started \d\d:\d\d UTC, (just now|\d+ min ago)\)\.$/);
   await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'cancelled');

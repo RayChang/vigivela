@@ -232,7 +232,7 @@ test('an order under way when the executor is taken away waits where it is, cann
   await decideOk(d, 'reply', asking, asked.stateVersion, 'English.');
   const kept = await status(d, asking);
   assert.deepEqual([kept.state, kept.waiting?.cause, kept.nextAction.actor], ['draft', 'executor_not_chosen', 'person']);
-  assert.match(kept.nextAction.description, /Choose an executor \(vigivela config\)\. Intake goes on as soon as one is chosen\./);
+  assert.match(kept.nextAction.description, /Choose an executor \(vigivela config\)\. The draft goes on as soon as one is chosen\./);
   // A proposal cannot be authorized for an executor that is not there.
   const refused = await decide(d, 'approve', proposing, proposed.stateVersion);
   assert.notEqual(refused.code, 0);

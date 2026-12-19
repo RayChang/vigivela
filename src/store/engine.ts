@@ -428,6 +428,23 @@ export function listOrderAttempts(db: Database, orderId: string, purpose: Execut
     .map(toAttempt);
 }
 
+// The attempt of a revision that is under way (its end is not recorded), without its response: who makes it, its number
+// and its start.
+export interface OpenAttempt {
+  executor: string;
+  number: number;
+  startedAt: string;
+}
+export function openAttempt(db: Database, orderId: string, revision: number, purpose: ExecutorPurpose): OpenAttempt | undefined {
+  return (
+    db
+      .query<OpenAttempt, [string, number, string]>(
+        'SELECT executor, number, started_at AS startedAt FROM attempts WHERE order_id = ? AND revision = ? AND purpose = ? AND ended_at IS NULL ORDER BY number DESC LIMIT 1',
+      )
+      .get(orderId, revision, purpose) ?? undefined
+  );
+}
+
 // What `vigivela status` reads of every attempt of the order (all revisions, both purposes), oldest first: the
 // recorded response stays text, so a row that does not parse is the reader's to skip.
 export interface AttemptResponseText {

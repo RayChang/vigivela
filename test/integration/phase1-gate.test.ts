@@ -84,7 +84,7 @@ test('phase 1 gate', async () => {
   assert.equal(status.pendingQuestion, null);
   // No executor is configured in this test, so intake cannot start: a person acts next.
   assert.equal(status.nextAction.actor, 'person');
-  assert.match(status.nextAction.description, /executor/);
+  assert.equal(status.nextAction.description, 'Choose an executor (vigivela config); the work order is drafted as soon as one is chosen.');
   assert.ok(status.nextAction.description.trim().length > 0, 'the next action is described');
   assert.deepEqual(status.source, { kind: 'direct', interface: 'cli', requester: status.source.requester });
   assert.equal(countRows(sb, 'orders'), 1);
