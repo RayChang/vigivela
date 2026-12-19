@@ -19,6 +19,7 @@ Two more on 2026-12-19:
 
 - **D5. The six follow-ups join the plan:** asked whether to write them into the plan and the reading version, documents only, no code and no push, the user answered "先寫吧". They are layer E and, for the model of each call, A1.
 - **D6. Raw tokens are no limit:** during the pilot the user set the token ceiling aside, because tokens of different models cost differently; usage is still recorded, and the model of each call with it (`tasks/2026-12-19-answer-shape-recovery/todo.md`). A1 and B2 follow from it.
+- **D7. The way on:** asked whether to push this branch to `develop` and begin the specification of step 1 (A1, the usage record), which also accepts principles 1 to 3, the user answered "好" after reading the plan. Each later step is agreed on its own: the specification first, then the code, then the merge.
 
 D2's condition is met: the first version is on `develop`. Code still starts only on the user's word, item by item.
 
@@ -76,10 +77,10 @@ Each has a recommended default.
 6. **Whether a checks file accepted before `doesNotCover` existed keeps its digest** (A2). Recommended: it does (an absent optional field changes nothing); A2's specification confirms it from the code before the build.
 7. **Where the process record of B1 is kept.** Recommended: in the report's autonomy part, so the reviewer finds it where the rest of the order's story is, with what metrics need copied into a column; the contract test of principle 1 then shows that no role request (the arbiter's included) carries it.
 8. **The Acme pilot's order has no turn counts and no models**, since it ran before A1 exists. Recommended: B1 and B2 mark them unknown for it.
-9. **Pushing and merging.** This branch carries the three research notes and the plan, so it is the only one to push; the branches `docs/vigilo-comparison` and `docs/software-factory-sources` then add nothing. Recommended: fast-forward `develop` to this branch on the user's word, then remove those two local branches and their worktrees.
+9. **Pushing and merging.** The push was agreed on 2026-12-19 (D7); removing the two older branches is still to be asked. This branch carries the three research notes and the plan, so it is the only one to push; the branches `docs/vigilo-comparison` and `docs/software-factory-sources` then add nothing. Recommended: fast-forward `develop` to this branch on the user's word, then remove those two local branches and their worktrees.
 10. **The spec's field lists for layer A.** A1 to A3 add fields to contracts the implementation spec lists field by field; new optional fields are additive (design section 14), but the spec changes only with the user's agreement (design 14.1, U6). Recommended: agree per item, when its specification is shown.
 11. **Plan item D3, a model-written reason for a flagged order.** Beyond the design (a fifth kind of call). Recommended: not now; revisit only if real orders show that B1's counted record cannot point to a fixable cause.
-12. **Principles 1 to 3 of the plan are new rules** (a score, flag, notice or progress line is an observation and reaches no role; layers A to C and E add no new kind of model call; nothing new spends the plan's allowance but the one live check E5). Recommended: accept them with the plan.
+12. **Principles 1 to 3 of the plan are new rules.** Accepted by the user on 2026-12-19 (D7).
 13. **E1's command and setting.** `vigivela wait` as the default, the owner's program `vigivela-notify-<name>` as the option; the command is new in the spec's command table and the program a new machine setting, and PRD R03's list of actions may name the command. Recommended: both, the command first.
 14. **E3 changes how Claude Code is called** (`stream-json` in place of `json`), which the spec describes. Recommended: yes, once E5 shows that the validated answer still arrives.
 15. **What archiving a project does** (E4). Recommended: refuse while an order is open, keep every record, hide its secrets directory as before, and let `vigivela init` at the same root bring it back; the new commands join the spec's table and, if the user wishes, PRD R03.

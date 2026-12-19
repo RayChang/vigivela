@@ -8,13 +8,13 @@ It was written on 2026-12-18 from two studies, and on 2026-12-19 took in the six
 - [factory note](../2026-12-18-software-factory-sources/research.md): Ben Holmes's articles on self-improving software factories, Warp's two scorers, a cost-outlier post and the DORA guide ("factory §n" below).
 - [pilot note](../2026-12-19-pilot-followups/research.md): the six follow-ups checked in the code, in vigilo's source and in Claude Code's documentation ("pilot item n" below). The pilot itself is recorded in [its task file](../2026-12-19-acme-pilot/todo.md) ("finding n" below).
 
-The user's choices that shape it are in [todo.md](todo.md), Decisions D1 to D6. In short: this is a plan only. The first version is merged, so code changes may start, each item on the user's word; the items that would change a recorded decision or go beyond the design (D1 to D3) are listed and left to the user.
+The user's choices that shape it are in [todo.md](todo.md), Decisions D1 to D7. In short: this is a plan only. The first version is merged, so code changes may start, each item on the user's word; the items that would change a recorded decision or go beyond the design (D1 to D3) are listed and left to the user.
 
 Code anchors are as of `develop` at `61c89a6`; the code there is unchanged since `e238081`.
 
 ## Principles
 
-Every item keeps these, with the one exception principle 3 names. Principle 4 restates a recorded rule. Principles 1 to 3 are this plan's own, drawn from the nearest recorded ones, and are the user's to accept with the plan (Open item 12).
+Every item keeps these, with the one exception principle 3 names. Principle 4 restates a recorded rule. Principles 1 to 3 are this plan's own, drawn from the nearest recorded ones; the user accepted them on 2026-12-19 (D7).
 
 1. **A new score or flag is an observation, never a gate.** It does not move an order, a gate or the dial; once C5 is adopted, a flag can at most become an improvement candidate that the owner reviews. No role request carries it: the arbiter reads facts the service recorded, so a contract test keeps the output of B1 and B2, and the notice and progress of layer E, out of every role request. Nearest recorded rule: block records, the brief and the report's autonomy part are written for every order "because they observe and decide nothing" (`kb/wiki/decisions/autonomous-delivery.md`, "Records always, caps only with rules"). The gates, the ladder and the floor stay as `design.md` sections 8 and 12 set them.
 2. **Counted facts, no new model call.** Where a measure can be computed from records the service already keeps, it is, and layers A to C and E add no new kind of model call. Nearest recorded rules: a gate decision goes to the policy's rules in code before any model, and the arbiter gets only what is still undecided (`design.md` section 6, order of evaluation); and a judge's `pass` counts only with a run the service recorded, "anything less is stored as pending" (`kb/wiki/decisions/judging-roles.md`, J9).
