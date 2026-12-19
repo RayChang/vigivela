@@ -18,7 +18,7 @@ The user answered four questions on 2026-12-18, each by taking the recommended o
 - [x] The plan, [plan.md](plan.md)
 - [x] This file and [dispatch.md](dispatch.md)
 - [x] A fresh reader checks the plan against the design and the recorded decisions; every finding answered (below)
-- [x] Privacy scan of the outgoing files; a local commit (no push), 27347b6
+- [x] Privacy scan of the outgoing files; a local commit (no push), e5941e9 (27347b6 before the branch was rebased on `develop` at `61c89a6`)
 - [x] The private zh-TW reading page (its link is kept out of the repository)
 
 ## What the fresh reader found
