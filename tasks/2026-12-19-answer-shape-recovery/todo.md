@@ -97,14 +97,17 @@ Beyond the decision's words, and marked so (each to be agreed explicitly): the o
   - Built by a Sonnet implementer. It wrote criterion 1's unit test and the 8a drill after the code, so the main session ran the red check: the two new drills on a detached copy of `9685d27` (the commit before the code) with only the new drill file and stand-in program copied in, junit reporter. Both failed for the expected reason: "half an answer please" blocked without a correction run (`actual: "…not in the agreed shape: the outcome is "proposal" but "proposal" is missing"`), and the 8a order never reached the change's decision (`Timed out after 15000 ms waiting for the change`). For criterion 6 the implementer disabled the engine change and saw the drill fail (`expected: 1`).
   - Main-session change after review: an answer whose outcome is not one of the step's (an `execute` answer with `proposal`) is not corrected: the outcome rule would ask it to keep an outcome that can never be read. One start, the call fails with the reason, and the answer is kept. Spec S1 gained the sentence "An answer whose outcome is not one of the step's has no outcome to keep: it is not corrected, and the call fails with the reason." Unit test and the drill's "wrong work" case cover it.
   - 7b left undone: the role requests are built inline by the engine's private methods, so there is no seam to call on a database. The judging code reads no attempt response (`src/engine/judging.ts`, `arbiter.ts`); a guard would be a drill in `test/integration/drill-claude-code-roles.test.ts` (see Follow-ups).
-- [ ] Slice 2: red, green, verifier
-- [ ] Full build, typecheck, test
-- [ ] KB capture
-- [ ] Results
+- [x] Slice 2: red, green, verifier (Sonnet implementer saw the drills red first: `TypeError: undefined is not an object (evaluating 'shown.rejectedAnswers.length')`; Sonnet verifier: PASS; build, typecheck, `bun test test/unit` 464 pass 5 skip 0 fail, three drill files 60 pass 0 fail)
+  - The text lines come after the status rows, not as `[label, value]` pairs: the label is longer than the column.
+  - The status record's key list is asserted in `test/integration/drill-ladder.test.ts` ("status lists the blocks of an order"), now with `rejectedAnswers` (`[]` for an order with none); the eight keys of a view in the drill-claude-code test.
+  - Criterion 7b done in `test/integration/drill-claude-code-roles.test.ts`: a refused work answer holding a marker, then corrected; the marker is in the kept answer and in no run of the evaluator at negotiation, the arbiter or the resolver. The evaluator at judgment is not reached there (`acceptance.evaluatorMayJudge` is off in that drill), and the negotiation run comes before the work call.
+- [x] Full build, typecheck, test (one shared contract test failed in the full run and was fixed; see Results)
+- [x] KB capture: [[lessons/real-executors]] (two entries), [[decisions/claude-code-executor]] ("An answer out of shape is asked for once more"), log
+- [x] Results
 
 ## Follow-ups (not in this task)
 
-- Criterion 7b: a drill in `test/integration/drill-claude-code-roles.test.ts` that puts a marker in a refused answer and checks that no role's prompt holds it. Not done in slice 1 (no seam short of the roles drill).
+- Criterion 7b covers the arbiter, the resolver and the evaluator at negotiation. The evaluator at judgment is not covered: the roles drill runs with `acceptance.evaluatorMayJudge` off. A drill with it on would close that.
 - The judging roles still go to a person on an answer out of shape (spec "Four roles judge…"). The same correction run would fit them; left out because the decision was about the worker's answer.
 - The model API's worker gets no correction: it runs the conversation itself and could send the reason back as a message. Left out: the first version runs on a subscription.
 - Prevention: Claude Code validates `structured_output` against `--json-schema` and asks the model again within the call on a mismatch (docs, structured outputs). A `pattern` for `name` in `PROPOSAL_SCHEMA` (the same as `CHECK_NAME`) would stop this error inside the first run. Not done: whether the program and the model accept every keyword has to be tried on the real program first.
@@ -114,4 +117,20 @@ Beyond the decision's words, and marked so (each to be agreed explicitly): the o
 
 ## Results
 
-(pending)
+Starting commit: `develop` `7d06d15`. Branch `bugfix/executor-answer-shape-recovery`, not pushed.
+
+Commits: `a3697ad` plan, `9685d27` spec S1 to S4, `dc1d09d` the correction run and the kept answers (slice 1), `6d3b468` spec sentence on an outcome of another step, `1568a3e` `vigivela status` shows the kept answers (slice 2), then the contract-test fix and these notes.
+
+Checks:
+- Red: the two new drills of slice 1 on a detached copy of `9685d27` failed for the expected reasons (see slice 1); slice 2's drills failed first on the missing field (see slice 2).
+- Slice 1 verifier (Sonnet, fresh): PASS. Slice 2 verifier (Sonnet, fresh): PASS.
+- `bun run build` → pass. `bun run typecheck` → pass.
+- Full suite as `bun run test` runs it (`bun run build && bun test --timeout 30000 test/ && bun run scripts/checkpointer-conformance.ts`), at `1568a3e`: 1 188 tests, 1 162 pass, 25 skip, **1 fail** (2 055 s): `claude-code > an answer that is not in the agreed shape is a failed call, never a proposal or a candidate` in `test/integration/contract-executors.test.ts`, which still expected a half answer at intake to fail at once; Claude Code now makes a correction run, and the stand-in had no second step (`fake claude: no intake step 2 for this prompt`). Conformance: "same results as MemorySaver" (exit 0).
+- Fix: the test gives the half answer a second malformed step and expects "after one correction" for Claude Code only. `bun run typecheck` → pass; `bun test test/integration/contract-executors.test.ts` → 14 pass, 0 fail.
+- **Not re-run:** the whole suite after that one-file test change. No source file changed after the full run; to re-run: `bun run test` in this worktree.
+- Every test that names the old message: `grep -rln "not in the agreed shape" test` lists the contract test, both drills, both adapters' unit tests and `openai-responses.test.ts` (unchanged adapter; passed in the full run).
+
+Not checked:
+- No run of the real Claude Code program makes a correction run yet. The live check is the Acme pilot's order: once this is in the user's Vigivela, `vigivela retry` on that order runs the work again, and a malformed answer would now be corrected or kept.
+
+Next, each on the user's word: fast-forward `develop` to this branch (develop has not moved: `origin/develop` is still `7d06d15`); move the user's Vigivela checkout (`.worktrees/live-develop`) to it and rebuild; restart the service; then retry the pilot order.
