@@ -736,6 +736,9 @@ test('a call ends at what is left of the token budget, at its cap on requests, a
   const late = await until(d, slow, 'the block', inState('blocked'));
   assert.match(late.waiting?.detail ?? '', /The model did not give its answer within 2 second\(s\); the request under way was ended\./);
   await waitFor('the request to be dropped', async () => (d.model.dropped() === 1 ? true : undefined));
+  // The request under way was made: it is on record, of unknown size, with the end "timed_out" and the time it lasted.
+  assert.deepEqual(endsOf(d, slow).map((u) => [u.call_id, u.total_tokens, u.models, u.turns, u.end_kind]), [['model-api:intake:r1:1:1', null, null, null, 'timed_out']]);
+  assert.ok((endsOf(d, slow)[0]?.duration_ms ?? 0) >= 1500, 'it lasted the time limit');
 
   // A person's stop: the request under way is ended, and what the earlier request used is kept.
   assert.equal((await chooseModel(d)).code, 0);
@@ -747,7 +750,55 @@ test('a call ends at what is left of the token budget, at its cap on requests, a
   const closed = await until(d, stopped, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'cancelled');
   await waitFor('the request to be dropped', async () => (d.model.dropped() === 2 ? true : undefined));
-  assert.deepEqual(usageRows(d, stopped).map((u) => u.total_tokens), [120, 1000]);
+  // The request under way was made too: it is on record as stopped.
+  assert.deepEqual(usageRows(d, stopped).map((u) => u.total_tokens), [120, 1000, null]);
+  assert.deepEqual(endsOf(d, stopped).map((u) => u.end_kind), ['success', 'success', 'stopped']);
+});
+
+const endsOf = (d: ModelDrill, orderId: string): { call_id: string; total_tokens: number | null; models: string | null; turns: number | null; duration_ms: number | null; end_kind: string | null }[] =>
+  queryDb(d.sb, 'SELECT call_id, total_tokens, models, turns, duration_ms, end_kind FROM usage_records WHERE order_id = ? ORDER BY rowid', orderId);
+
+test('the usage record keeps the model of each request: one model, a fallback that took the request over, and an answer that could not be read; no entry has turns, each has a duration', async () => {
+  const text = (value: unknown): Record<string, unknown> => ({ type: 'text', text: JSON.stringify(value) });
+  const proposal = (path: string): unknown => (proposalFor(path) as { answer: unknown }).answer;
+  const attempt = (type: string, model: string | null, input: number, output: number): Record<string, unknown> => ({ type, input_tokens: input, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: output, ...(model === null ? {} : { model }) });
+  const d = await setupModel(
+    scripted([
+      { match: 'one model', intake: [{ ...proposalFor('out/a.txt'), usage: { input: 50, cacheRead: 7, cacheWrite: 3, output: 11 } }] },
+      {
+        match: 'a fallback',
+        intake: [{ blocks: [text(proposal('out/b.txt'))], stop: 'end_turn', model: 'claude-test-fallback', iterations: [attempt('message', 'claude-test-first', 40, 5), attempt('fallback_message', 'claude-test-fallback', 50, 70)] }],
+      },
+      { match: 'an attempt with no name', intake: [{ blocks: [text(proposal('out/c.txt'))], stop: 'end_turn', model: 'claude-test-fallback', iterations: [attempt('compaction', null, 9, 2), attempt('fallback_message', 'claude-test-fallback', 50, 70)] }] },
+      { match: 'unreadable', intake: [{ calls: [{ name: 'read_file', raw: 'not json' }] }] },
+    ]),
+  );
+  const one = await submit(d, 'one model');
+  await until(d, one, 'the proposal', pendingKind('approve_revision'));
+  const [first] = endsOf(d, one);
+  assert.deepEqual(JSON.parse(first?.models ?? 'null'), [{ model: d.model.requests.find((r) => r.brief.includes('one model'))?.body.model, freshInputTokens: 50, outputTokens: 11, cacheReadTokens: 7, cacheWriteTokens: 3 }]);
+  assert.deepEqual([first?.turns, first?.end_kind, typeof first?.duration_ms], [null, 'success', 'number']);
+
+  const fell = await submit(d, 'a fallback');
+  await until(d, fell, 'the proposal', pendingKind('approve_revision'));
+  const [second] = endsOf(d, fell);
+  assert.deepEqual(
+    (JSON.parse(second?.models ?? 'null') as { model: string; freshInputTokens: number; outputTokens: number }[]).map((m) => [m.model, m.freshInputTokens, m.outputTokens]),
+    [['claude-test-first', 40, 5], ['claude-test-fallback', 50, 70]],
+  );
+  assert.deepEqual([second?.turns, second?.end_kind, typeof second?.duration_ms], [null, 'success', 'number']);
+
+  // An attempt with no name, where a fallback took over: the models are not guessed.
+  const unnamed = await submit(d, 'an attempt with no name');
+  await until(d, unnamed, 'the proposal', pendingKind('approve_revision'));
+  assert.deepEqual([endsOf(d, unnamed)[0]?.models, endsOf(d, unnamed)[0]?.end_kind], [null, 'success']);
+
+  // The request whose answer could not be read: reported and returned, with no_result, no models and a duration.
+  const lost = await submit(d, 'unreadable');
+  await until(d, lost, 'the wait', inState('waiting_for_retry'));
+  const rows = endsOf(d, lost);
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every((u) => u.end_kind === 'no_result' && u.models === null && u.turns === null && u.total_tokens === null && typeof u.duration_ms === 'number'));
 });
 
 test('an answer the adapter converts but the service\'s own parser refuses blocks the order, keeps what the call used, and keeps the answer with the parser\'s reason', async () => {

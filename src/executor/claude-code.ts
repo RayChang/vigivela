@@ -16,7 +16,7 @@ import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:
 import { homedir, tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join } from 'node:path';
-import type { Budget, UsageEntry } from '../core/contracts.ts';
+import type { Budget, UsageEnd, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
@@ -24,6 +24,7 @@ import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
 import type { RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
 import { masked } from './masking.ts';
+import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
   AnswerError,
   checksSection,
@@ -404,7 +405,7 @@ const refusedLogin = (answer: RenewalAnswer, result: Record<string, unknown> | n
 export function readRenewal(answer: RenewalAnswer, before: number, source: string): RenewalReading {
   const result = renewalResult(answer);
   if (!answer.timedOut && reachedModel(answer, result)) {
-    const entry: UsageEntry = { callId: `${CLAUDE_CODE}:renewal:${randomUUID().slice(0, 8)}`, phase: 'renewal', source, ...renewalCounts(result ?? {}), models: null, turns: null, durationMs: null, end: null };
+    const entry: UsageEntry = { callId: `${CLAUDE_CODE}:renewal:${randomUUID().slice(0, 8)}`, phase: 'renewal', source, ...renewalCounts(result ?? {}), ...(result === null ? { ...NO_FACTS, end: 'no_result' as const } : factsOf(result)) };
     return { outcome: 'reached_model', authFailure: false, usage: [entry] };
   }
   if (renewalExpected(answer)) return { outcome: answer.loginChanged ? 'renewed' : 'current', authFailure: false, usage: [] };
@@ -599,7 +600,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
     const started = await this.start((a, o) => tools.spawn(a, o), argv, intake ? intakePrompt(request) : workPrompt(request), ready.program, signal);
     if ('refused' in started) return started.refused;
-    if ('stopped' in started) return started.stopped;
+    if ('stopped' in started) return withEntry(started.stopped, unfinished(usageOf({}, request, ready.source), endOfStop(started)));
     const refusal = shapeRefusal(started.exit, request, ready.source, this.settings.budget);
     if (refusal !== null) {
       // An answer whose outcome is not one of the step's has no outcome to keep: it is not corrected, and is kept.
@@ -637,11 +638,12 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if (stop !== null) return withFirst({ kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) });
     const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
     const started = await this.start((a, o) => tools.spawn(a, o), argv, correctionPrompt(request, refusal.answer, refusal.reason), ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left));
+    const correctionId = `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}:correction`;
     if ('refused' in started) return withFirst(started.refused);
-    if ('stopped' in started) return withFirst(started.stopped);
+    if ('stopped' in started) return withFirst(withEntry(started.stopped, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, endOfStop(started))));
     const result = resultOf(started.exit);
-    if ('kind' in result) return withFirst(result as Failed);
-    const entry: UsageEntry = { ...usageOf(result, request, ready.source), callId: `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}:correction` };
+    if ('kind' in result) return withFirst(withEntry(result as Failed, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, 'no_result')));
+    const entry: UsageEntry = { ...usageOf(result, request, ready.source), callId: correctionId };
     const failed = failedResult(result, [entry]);
     if (failed !== null) {
       if (failed.kind === 'unavailable' && failed.reason === 'login') return withFirst((await this.afterLoginFailure(failed, renew, ready)).response);
@@ -740,7 +742,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_JUDGE_TURNS));
       const started = await this.start(spawn, argv, commandsPrompt(request), first.program, signal, left());
       if ('refused' in started) return started.refused;
-      if ('stopped' in started) return started.stopped;
+      if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, first.source, run), endOfStop(started)));
       const named = readCommandsAnswer(started.exit, request, first.source, run, report);
       if ('kind' in named) {
         if (named.kind === 'unavailable' && named.reason === 'login') return (await this.afterLoginFailure(named, renew, first)).response as JudgeResponse;
@@ -772,7 +774,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, roleOptions(turns));
     const started = await this.start(spawn, argv, judgePrompt(request, outcomes), second.program, signal, left());
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
-    if ('stopped' in started) return { ...started.stopped, usage: [...usage] };
+    // The first run's entry stays: the stopped run's is added to it, not put in its place.
+    if ('stopped' in started) return { ...started.stopped, usage: [...usage, unfinished(roleUsageOf({}, request, second.source, run), endOfStop(started))] };
     const answered = readRoleAnswer(started.exit, request, second.source, run, report) as JudgeResponse;
     if (answered.kind === 'unavailable' && answered.reason === 'login') {
       const after = await this.afterLoginFailure(answered, renew, second);
@@ -791,7 +794,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const argv = this.argvFor(ready.program, toolNames, ROLE_SCHEMAS[request.purpose], ROLE_OPTIONS);
     const started = await this.start((a, o) => tools.spawn(a, o), argv, rolePrompt(request), ready.program, signal);
     if ('refused' in started) return started.refused;
-    if ('stopped' in started) return started.stopped;
+    if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)));
     const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as RoleResponse;
     return answered;
@@ -852,6 +855,47 @@ export function correctionPrompt(request: ExecutorRequest, answer: Record<string
 
 const count = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
 
+// --- What a result says of the run, apart from its counts ----------------------------------------
+
+const NO_FACTS: UsageFacts = { models: null, turns: null, durationMs: null, end: null };
+
+// How the run ended, from the result: a subtype that names a limit or an error, then the mark of an error (so a
+// "success" marked as one is an error), then "success", then other. The program's own text is never kept.
+function endOf(result: Record<string, unknown>): UsageEnd {
+  switch (result.subtype) {
+    case 'error_max_turns':
+      return 'max_turns';
+    case 'error_max_budget_usd':
+      return 'max_budget';
+    case 'error_max_structured_output_retries':
+      return 'schema_retries';
+    case 'error_during_execution':
+      return 'error';
+    default:
+      if (result.is_error === true) return 'error';
+      return result.subtype === 'success' ? 'success' : 'other';
+  }
+}
+
+// The models, turns, duration and end that the result reports. `modelUsage` has one key per model, in the order the
+// program wrote them; absent or not an object it says nothing (null), and `{}` says that no model ran.
+function factsOf(result: Record<string, unknown>): UsageFacts {
+  const per = result.modelUsage;
+  const models = isRecord(per)
+    ? readModels(
+        Object.entries(per).map(([model, use]) => (isRecord(use) ? { model, freshInputTokens: use.inputTokens, outputTokens: use.outputTokens, cacheReadTokens: use.cacheReadInputTokens, cacheWriteTokens: use.cacheCreationInputTokens } : null)),
+      )
+    : null;
+  return { models, turns: factCount(result.num_turns), durationMs: factCount(result.duration_ms), end: endOf(result) };
+}
+
+// A run that was started and has no result to read: the entry it would have had, of unknown size, with how it ended.
+// It travels in the usage the call returns and never by the usage callback.
+const unfinished = (entry: UsageEntry, end: UsageEnd): UsageEntry => ({ ...entry, ...NO_FACTS, inputTokens: null, outputTokens: null, totalTokens: null, end });
+const endOfStop = (started: { late: boolean }): 'timed_out' | 'stopped' => (started.late ? 'timed_out' : 'stopped');
+// The failed call with one entry more in its usage.
+const withEntry = <T extends { usage: UsageEntry[] }>(failed: T, entry: UsageEntry): T => ({ ...failed, usage: [...failed.usage, entry] });
+
 // What one run used. Input counts every token the model read: new input and
 // what was written to or read from the prompt cache. Null where the program
 // reported no usage.
@@ -890,7 +934,7 @@ export function usageOf(result: Record<string, unknown>, request: Pick<ExecutorR
     phase: request.purpose === 'intake' ? 'intake' : request.priorReview === null ? 'execution' : 'retry',
     source,
     ...counts(result),
-    models: null, turns: null, durationMs: null, end: null,
+    ...factsOf(result),
   };
 }
 
@@ -898,7 +942,7 @@ export function usageOf(result: Record<string, unknown>, request: Pick<ExecutorR
 // all the first of their revision), and the number of the run within the call. The service names the phase
 // from the purpose, as it does for the model API's roles.
 export function roleUsageOf(result: Record<string, unknown>, request: Pick<RoleRequest, 'purpose' | 'roleCallId'>, source: string, run: number): UsageEntry {
-  return { callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}`, phase: PHASE_OF[request.purpose], source, ...counts(result), models: null, turns: null, durationMs: null, end: null };
+  return { callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}`, phase: PHASE_OF[request.purpose], source, ...counts(result), ...factsOf(result) };
 }
 
 type Exit = { code: number | null; signal: string | null; stdout: string; stderr: string };
@@ -936,7 +980,7 @@ function failedResult(result: Record<string, unknown>, usage: UsageEntry[]): Fai
 // `budget` is what a proposal is given where no agreement is in force yet.
 export function readAnswer(exit: Exit, request: ExecutorRequest, source: string, budget: Budget): ExecutorResponse {
   const result = resultOf(exit);
-  if ('kind' in result) return result as Failed;
+  if ('kind' in result) return withEntry(result as Failed, unfinished(usageOf({}, request, source), 'no_result'));
   const usage = [usageOf(result, request, source)];
   const failed = failedResult(result, usage);
   if (failed !== null) return failed;
@@ -955,7 +999,9 @@ export function readAnswer(exit: Exit, request: ExecutorRequest, source: string,
 // name whatever the agent wrote. `report` tells the service the usage as soon as it is known.
 export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string, run: number, report: (entry: UsageEntry) => void): RoleResponse {
   const result = resultOf(exit);
-  if ('kind' in result) return result as Failed;
+  // A run that ended with no result leaves its entry in the usage the call returns, and is not reported: the service
+  // records returned usage only where it is not itself stopping.
+  if ('kind' in result) return withEntry(result as Failed, unfinished(roleUsageOf({}, request, source, run), 'no_result'));
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
@@ -975,7 +1021,7 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
 // service gives, more than 20 commands, a criterion that was not asked about) fails the call.
 export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: string, run: number, report: (entry: UsageEntry) => void): JudgeCommand[] | Failed {
   const result = resultOf(exit);
-  if ('kind' in result) return result as Failed;
+  if ('kind' in result) return withEntry(result as Failed, unfinished(roleUsageOf({}, request, source, run), 'no_result'));
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];

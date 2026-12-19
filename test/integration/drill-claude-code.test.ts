@@ -509,7 +509,7 @@ test('an answer that cannot be read is asked for once more where it was a struct
     assert.equal(keptAnswers(d, orderId).length, kept, `${request}: answers kept`);
     assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE order_id = ?', orderId)[0]?.n, usages, `${request}: usage of every run`);
   };
-  await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./, 1, 0, 0);
+  await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./, 1, 0, 1);
   await blockedWith('no answer please', /finished without the structured answer it was asked for/, 1, 0);
   await blockedWith('half an answer please', /not in the agreed shape after one correction: the outcome is "proposal" but "proposal" is missing/, 2, 2);
   const halfId = queryDb<{ order_id: string }>(d.sb, "SELECT order_id FROM orders WHERE original_request LIKE 'half an answer%'")[0]?.order_id ?? '';
@@ -667,4 +667,116 @@ test('the agent asks a question, proposes a change and reports a stop condition 
   // A stop condition of the agreement in force stops the order for a person.
   const stopped = await until(d, orderId, 'the stop', (s) => s.state === 'blocked' || s.pendingDecision?.kind === 'resolve_block');
   assert.match(stopped.waiting?.detail ?? '', /The project already has a greeting\./);
+});
+
+// --- The usage record: what the program reports of each run, and a run that did not come to a result ---------------
+
+interface Observed {
+  call_id: string;
+  phase: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  models: string | null;
+  turns: number | null;
+  duration_ms: number | null;
+  end_kind: string | null;
+}
+const observed = (d: ClaudeDrill, orderId: string): Observed[] =>
+  queryDb<Observed>(d.sb, 'SELECT call_id, phase, input_tokens, output_tokens, total_tokens, models, turns, duration_ms, end_kind FROM usage_records WHERE order_id = ? ORDER BY rowid', orderId);
+// What the order's report would say of these rows: the total is unknown where one call is, and the known part is kept.
+const summed = (rows: Observed[]): { total: number | null; known: number; unmeasured: number } => {
+  const known = rows.reduce((sum, r) => sum + (r.total_tokens ?? 0), 0);
+  const unmeasured = rows.filter((r) => r.total_tokens === null).length;
+  return { total: unmeasured > 0 ? null : known, known, unmeasured };
+};
+
+const TWO_MODELS = {
+  'claude-opus-5-5': { inputTokens: 12, outputTokens: 34, cacheReadInputTokens: 560, cacheCreationInputTokens: 78, costUSD: 0.5 },
+  'claude-haiku-5-5': { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.01 },
+};
+const MODELS_AS_STORED = [
+  { model: 'claude-opus-5-5', freshInputTokens: 12, outputTokens: 34, cacheReadTokens: 560, cacheWriteTokens: 78 },
+  { model: 'claude-haiku-5-5', freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+];
+
+test('a result with two models, its turns, duration and subtype is recorded with the call; the same result without them leaves them null, and the tokens and the end are the same', async () => {
+  const d = await setupClaude({
+    auth: SUBSCRIPTION,
+    scenarios: [
+      {
+        match: 'with facts',
+        intake: [{ answer: proposalAnswer(), result: { modelUsage: TWO_MODELS, num_turns: 3, duration_ms: 1200, subtype: 'success' } }],
+        execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }], result: { modelUsage: TWO_MODELS, num_turns: 5, duration_ms: 4100 } }],
+      },
+      { match: 'without facts', intake: [{ answer: proposalAnswer() }], execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }] }] },
+    ],
+  });
+  const withFacts = await approved(d, 'Write a greeting file with facts');
+  assert.equal((await until(d, withFacts, 'closure', inState('closed'))).outcome, 'succeeded');
+  const [intake, work] = observed(d, withFacts);
+  assert.deepEqual([intake?.call_id, intake?.phase, intake?.turns, intake?.duration_ms, intake?.end_kind], ['claude-code:intake:r1:1', 'intake', 3, 1200, 'success']);
+  assert.deepEqual(JSON.parse(intake?.models ?? 'null'), MODELS_AS_STORED);
+  assert.deepEqual([work?.call_id, work?.phase, work?.turns, work?.duration_ms, work?.end_kind], ['claude-code:execute:r1:1', 'execution', 5, 4100, 'success']);
+  assert.deepEqual(JSON.parse(work?.models ?? 'null'), MODELS_AS_STORED);
+
+  const without = await approved(d, 'Write a greeting file without facts');
+  assert.equal((await until(d, without, 'closure', inState('closed'))).outcome, 'succeeded');
+  const rows = observed(d, without);
+  assert.equal(rows.length, 2);
+  for (const [i, row] of rows.entries()) {
+    assert.deepEqual([row.models, row.turns, row.duration_ms, row.end_kind], [null, null, null, 'success'], `row ${i}`);
+    // The same tokens as with them: the entry's counts come from `usage`, as before.
+    assert.deepEqual([row.input_tokens, row.output_tokens, row.total_tokens], [3210, 40, 3250], `row ${i}`);
+    assert.deepEqual([observed(d, withFacts)[i]?.input_tokens, observed(d, withFacts)[i]?.total_tokens], [3210, 3250], `row ${i} with facts`);
+  }
+});
+
+test('a run that was started and was stopped at the time limit or gave no result leaves an entry of unknown size, for a work call and for its correction run; the order\'s total is unknown and the known part is kept', async () => {
+  const change = (name: string): Record<string, unknown> => ({
+    outcome: 'change',
+    change: { reason: 'The report must be checked.', proposal: { goal: 'The report.', scope: null, constraints: [], deliverables: [{ path: 'report.txt', description: 'The report.' }], criteria: [{ id: 'A', expected: 'It is right.', check: 'command', name }], stopConditions: [] } },
+  });
+  const proposal = { answer: proposalAnswer() };
+  const d = await setupClaude(
+    {
+      auth: SUBSCRIPTION,
+      scenarios: [
+        { match: 'times out at work', intake: [proposal], execute: [{ answer: doneAnswer(), delayMs: 60_000 }] },
+        { match: 'no result at work', intake: [proposal], execute: [{ raw: 'garbage\n', exit: 1 }] },
+        { match: 'times out in correction', intake: [proposal], execute: [{ answer: change('check:total') }, { answer: change('total'), delayMs: 60_000 }] },
+        { match: 'no result in correction', intake: [proposal], execute: [{ answer: change('check:total') }, { raw: 'garbage\n', exit: 1 }] },
+      ],
+    },
+    {},
+    { settings: ['--call-timeout', '3'] },
+  );
+  const cases: Array<[string, string, string[][]]> = [
+    ['times out at work', 'timed_out', [['claude-code:intake:r1:1', 'success'], ['claude-code:execute:r1:1', 'timed_out']]],
+    ['no result at work', 'no_result', [['claude-code:intake:r1:1', 'success'], ['claude-code:execute:r1:1', 'no_result']]],
+    ['times out in correction', 'timed_out', [['claude-code:intake:r1:1', 'success'], ['claude-code:execute:r1:1', 'success'], ['claude-code:execute:r1:1:correction', 'timed_out']]],
+    ['no result in correction', 'no_result', [['claude-code:intake:r1:1', 'success'], ['claude-code:execute:r1:1', 'success'], ['claude-code:execute:r1:1:correction', 'no_result']]],
+  ];
+  for (const [request, end, ids] of cases) {
+    const orderId = await approved(d, `${request} please`);
+    await until(d, orderId, `the block of "${request}"`, inState('blocked'));
+    const rows = observed(d, orderId);
+    assert.deepEqual(rows.map((r) => [r.call_id, r.end_kind]), ids, request);
+    const last = rows.at(-1);
+    assert.deepEqual([last?.end_kind, last?.input_tokens, last?.output_tokens, last?.total_tokens, last?.models, last?.turns, last?.duration_ms], [end, null, null, null, null, null, null], request);
+    assert.equal(last?.phase, 'execution', request);
+    // Intake (and a first run that had a result) are measured; the run that was started is not.
+    assert.deepEqual(summed(rows), { total: null, known: 3250 * (ids.length - 1), unmeasured: 1 }, request);
+  }
+});
+
+test('a work run the service stops (a person cancels the order) leaves an entry of unknown size with the end "stopped"', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] }] });
+  const orderId = await approved(d, 'Write a greeting file');
+  await waitFor('the agent at work', async () => (existsSync(join(d.fake.dir, 'waiting')) ? true : undefined));
+  const running = await status(d, orderId);
+  await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
+  await until(d, orderId, 'closure', inState('closed'));
+  const rows = observed(d, orderId);
+  assert.deepEqual(rows.map((r) => [r.call_id, r.end_kind, r.total_tokens]), [['claude-code:intake:r1:1', 'success', 3250], ['claude-code:execute:r1:1', 'stopped', null]]);
 });

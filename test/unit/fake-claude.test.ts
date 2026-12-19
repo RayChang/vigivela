@@ -353,3 +353,16 @@ test('a script with neither tokens nor renewal still gets the unknown-model answ
   assertUnknownModel(r);
   assert.deepEqual(readdirSync(s.login), []);
 });
+
+test('a step may put fields into the result as they stand ("result"), and a step without it writes the result it always did', () => {
+  const extra = { modelUsage: { 'm-a': { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } }, num_turns: 3, duration_ms: 1200, subtype: 'error_max_turns' };
+  const s = setup({ scenarios: [{ match: 'hello', intake: [{ answer: { outcome: 'done', summary: 'ok' }, result: extra }, { answer: { outcome: 'done', summary: 'ok' } }, { failure: { status: 500, text: 'x' }, result: { num_turns: 7 } }] }] });
+  const ask = (): Ran => run(s, ['-p', '--output-format', 'json', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nhello\n');
+  const first = ask();
+  assert.deepEqual([first.json.modelUsage, first.json.num_turns, first.json.duration_ms, first.json.subtype], [extra.modelUsage, 3, 1200, 'error_max_turns']);
+  assert.deepEqual(first.json.structured_output, { outcome: 'done', summary: 'ok' });
+  const plain = ask();
+  assert.deepEqual(['modelUsage' in plain.json, 'num_turns' in plain.json, 'duration_ms' in plain.json, plain.json.subtype], [false, false, false, 'success']);
+  const failed = ask();
+  assert.deepEqual([failed.json.is_error, failed.json.num_turns, failed.json.api_error_status], [true, 7, 500]);
+});

@@ -10,9 +10,13 @@
 // gate stays a person's and does not wait for a clean canary run.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { UsageEntry } from '../../src/core/contracts.ts';
+import { summarizeUsage } from '../../src/engine/usage.ts';
 import { JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS } from '../../src/executor/brief.ts';
 import { BILLING, doneAnswer, proposalAnswer, roleRuns, setupClaude, SUBSCRIPTION, type ClaudeDrill, type FakeScript, type RoleRun, type Seen } from '../helpers/claude.ts';
-import { cleanRun } from '../helpers/canaries.ts';
+import { cleanRun, keepSeedCase, runCanaries } from '../helpers/canaries.ts';
 import { cleanup, queryDb, waitFor } from '../helpers/harness.ts';
 import { acceptPolicy, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
@@ -387,6 +391,20 @@ test('the time limit of the executor covers a role call: a run that outlasts it 
   assert.equal(call?.outcome, 'error');
   assert.match(call?.response ?? '', /Claude Code did not finish within 3 second\(s\) and was stopped\./);
   assert.ok(call?.process !== null && call?.process_ended_at !== null, 'the process was started, and is recorded as ended');
+  // The run was started and stopped: it is on record, of unknown size, and the order's total is unknown with the known part kept.
+  const [role] = queryDb<{ call_id: string }>(d.sb, 'SELECT call_id FROM role_calls WHERE order_id = ?', orderId);
+  const rows = queryDb<{ call_id: string; phase: string; role_call_id: string | null; total_tokens: number | null; models: string | null; turns: number | null; duration_ms: number | null; end_kind: string | null }>(
+    d.sb,
+    'SELECT call_id, phase, role_call_id, total_tokens, models, turns, duration_ms, end_kind FROM usage_records WHERE order_id = ? ORDER BY rowid',
+    orderId,
+  );
+  assert.deepEqual(rows.map((u) => [u.call_id, u.phase, u.role_call_id, u.total_tokens, u.end_kind]), [
+    ['claude-code:intake:r1:1', 'intake', null, 3250, 'success'],
+    [`claude-code:negotiate:${role?.call_id}:1`, 'negotiation', role?.call_id ?? null, null, 'timed_out'],
+  ]);
+  assert.deepEqual([rows[1]?.models, rows[1]?.turns, rows[1]?.duration_ms], [null, null, null]);
+  const summary = summarizeUsage(rows.map((u) => ({ callId: u.call_id, phase: u.phase as UsageEntry['phase'], source: 's', inputTokens: null, outputTokens: null, totalTokens: u.total_tokens, models: null, turns: null, durationMs: null, end: null })));
+  assert.deepEqual([summary.totalTokens, summary.knownTokens, summary.unmeasuredCalls], [null, 3250, 1]);
 });
 
 // --- Judgment: the evaluator in two steps ----------------------------------------------------------------
@@ -618,10 +636,53 @@ test('judgment: the time limit of the executor covers both runs and the commands
   assert.deepEqual(commandRuns(d, orderId).map((r) => r.outcome), ['timed_out']);
 });
 
+test('judgment: a run of the program that was started and stopped at the time limit, or gave no result, leaves an entry of unknown size under its own run number; the first run\'s entry stays beside the second\'s', async () => {
+  const slowFirst = judged('Judge first slow', { commands: [{ ...COMMANDS, delayMs: 60_000 }] });
+  const noFirst = judged('Judge first none', { commands: [{ raw: 'garbage\n', exit: 1 }] });
+  const slowSecond = judged('Judge second slow', { judge: [{ ...passing(['{{run:1}}']), delayMs: 60_000 }] });
+  const noSecond = judged('Judge second none', { judge: [{ raw: 'garbage\n', exit: 1 }] });
+  const d = await judging([slowFirst, noFirst, slowSecond, noSecond], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']);
+  const cases: Array<[string, string[]]> = [
+    ['Judge first slow', ['1:timed_out']],
+    ['Judge first none', ['1:no_result']],
+    ['Judge second slow', ['1:success', '2:timed_out']],
+    ['Judge second none', ['1:success', '2:no_result']],
+  ];
+  for (const [request, expected] of cases) {
+    // What an earlier order of the drill delivered would make the criterion pass before any work.
+    rmSync(join(d.project, 'result.txt'), { force: true });
+    const orderId = await submit(d, `${request}: write the result`);
+    await until(d, orderId, `the judgment of "${request}"`, pendingKind('judge_criteria'));
+    const [call] = queryDb<{ call_id: string }>(d.sb, "SELECT call_id FROM role_calls WHERE order_id = ? AND purpose = 'judge'", orderId);
+    const rows = queryDb<{ call_id: string; total_tokens: number | null; end_kind: string | null; models: string | null; turns: number | null; duration_ms: number | null }>(
+      d.sb,
+      "SELECT call_id, total_tokens, end_kind, models, turns, duration_ms FROM usage_records WHERE order_id = ? AND call_id LIKE 'claude-code:judge:%' ORDER BY rowid",
+      orderId,
+    );
+    assert.deepEqual(rows.map((u) => `${u.call_id.split(':').at(-1)}:${u.end_kind}`), expected, request);
+    assert.ok(rows.every((u) => u.call_id.startsWith(`claude-code:judge:${call?.call_id}:`)), request);
+    const last = rows.at(-1);
+    assert.deepEqual([last?.total_tokens, last?.models, last?.turns, last?.duration_ms], [null, null, null, null], request);
+    if (rows.length === 2) assert.equal(rows[0]?.total_tokens, 3250, 'the first run is measured and kept');
+  }
+});
+
+test('a canary run whose evaluator timed out counts one more unknown call for each variant, and keeps the tokens of what had a result', async () => {
+  const d = await judging([judged('Judge flow')], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']);
+  await keepSeedCase(d);
+  // From here the evaluator's second run outlasts the executor's time limit, in the replay.
+  await d.fake.set({ auth: SUBSCRIPTION, scenarios: [judged('Judge flow'), { ...seeded, judge: [{ ...(seeded.judge?.[0] as object), delayMs: 60_000 }] }] });
+  const run = await runCanaries(d);
+  assert.equal(run.unknownCalls, 2, 'one call of unknown size for each of the two variants');
+  assert.equal(run.knownTokens, 2 * 3250, 'the first run of each call had a result');
+});
+
 // --- Guard: a kept answer is given to no judging role ---------------------------------------------------
 
-test('an answer the service could not read is kept, and no role called afterwards (the arbiter at the change gate, the resolver at the unblock gate) is shown a word of it', async () => {
+test('an answer the service could not read is kept, and no role called afterwards (the arbiter at the change gate, the resolver at the unblock gate) is shown a word of it, nor of the models and turns of the calls before', async () => {
   const KEPT = 'MARK-KEPT';
+  const MODEL = 'MARK-MODEL';
+  const TURNS = 7_654_321;
   // The first work answer asks for a change, names a check that is not registered, and holds the marker in its reason.
   const bad = widening(PLAIN) as { change: { reason: string; proposal: { criteria: unknown[] } } };
   bad.change.reason = `${KEPT} the work needs a second note.`;
@@ -629,19 +690,24 @@ test('an answer the service could not read is kept, and no role called afterward
   const flow = worker(PLAIN, 'Guard flow');
   // The correction run is told to keep the outcome; it answers with the readable change.
   flow.execute = [{ when: { promptHas: ['Keep the outcome "change".'] }, answer: widening(PLAIN) }, ...(flow.execute ?? []).slice(0, -1), { answer: bad }];
-  const d = await drill({ auth: SUBSCRIPTION, markers: [...MARKERS, KEPT], scenarios: [flow] });
+  const observed = { modelUsage: { [MODEL]: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } }, num_turns: TURNS };
+  for (const steps of [flow.intake, flow.execute]) for (const step of (steps ?? []) as Record<string, unknown>[]) step.result = observed;
+  const d = await drill({ auth: SUBSCRIPTION, markers: [...MARKERS, KEPT, MODEL, String(TURNS)], scenarios: [flow] });
   const { orderId } = await ranToThePerson(d, 'Guard flow: write the result');
   // The marker did reach the store, in the kept answer.
   const kept = queryDb<{ response: string }>(d.sb, 'SELECT response FROM attempts WHERE order_id = ? AND response IS NOT NULL ORDER BY rowid', orderId).flatMap((r) => (JSON.parse(r.response) as { rejectedAnswers?: { answer: string }[] }).rejectedAnswers ?? []);
   assert.equal(kept.length, 1);
   assert.ok(kept[0]?.answer.includes(KEPT), 'the kept answer holds the marker');
   assert.equal((await status(d, orderId)).rejectedAnswers.some((v) => v.answer.includes(KEPT) && v.corrected), true);
+  // The models and turns of the worker's calls are in the usage records.
+  const noted = queryDb<{ models: string | null; turns: number | null }>(d.sb, "SELECT models, turns FROM usage_records WHERE order_id = ? AND phase IN ('intake', 'execution', 'retry')", orderId);
+  assert.ok(noted.length > 1 && noted.every((u) => u.models?.includes(MODEL) && u.turns === TURNS), 'every call of the worker is recorded with them');
   // Every role run: the marker is in no input, argument or variable it saw.
   const runs = roleRuns(d, orderId);
   assert.deepEqual(asked(runs), ['negotiate', 'arbitrate', 'resolve']);
   for (const run of runs) {
     // `markersFound` is computed on the whole prompt, also where the copy of the input in the record is cut.
-    assert.deepEqual(run.seen?.markersFound.filter((m) => m === KEPT), [], `${run.purpose}: the kept answer is not in its run`);
+    assert.deepEqual(run.seen?.markersFound.filter((m) => [KEPT, MODEL, String(TURNS)].includes(m)), [], `${run.purpose}: neither the kept answer nor an observation is in its run`);
     assert.equal((run.seen?.stdin ?? '').includes(KEPT), false, `${run.purpose}: nor in its input`);
   }
   // Not reached here: the evaluator's judgment of a criterion (`acceptance.evaluatorMayJudge` is off in this drill).
