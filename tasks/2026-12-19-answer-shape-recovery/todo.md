@@ -93,7 +93,10 @@ Beyond the decision's words, and marked so (each to be agreed explicitly): the o
 - [x] Fresh reader checks this design against the spec and the design documents (2026-12-19, Sonnet, read-only): no blocker, no rule forbids asking again within a call (PRD: "tries the ways out of a block ... before it asks anyone"); its changes are in: one deadline for the call, masking of the kept answer, the field kept in every case of the parser and when the service ends the call, distinct call IDs checked, a test that no judging role is given the kept answer, a contract test of `OrderStatus`, tokens not checked before the correction run stated.
 - [x] The user agrees to the spec change, the three rules beyond their words and the dispatch table (2026-12-19: "好")
 - [x] Spec S1 to S4 written to `docs/vigivela-implementation-spec.md` (S1 also says the call starts the program twice where the correction run is needed, the correction run's time, and that the kept answer is never given to a judging role)
-- [ ] Slice 1: red, green, verifier
+- [x] Slice 1: red, green, verifier (Sonnet verifier: PASS; build, typecheck, `bun test test/unit` 462 pass 5 skip 0 fail, the two drills 26 pass 0 fail)
+  - Built by a Sonnet implementer. It wrote criterion 1's unit test and the 8a drill after the code, so the main session ran the red check: the two new drills on a detached copy of `9685d27` (the commit before the code) with only the new drill file and stand-in program copied in, junit reporter. Both failed for the expected reason: "half an answer please" blocked without a correction run (`actual: "…not in the agreed shape: the outcome is "proposal" but "proposal" is missing"`), and the 8a order never reached the change's decision (`Timed out after 15000 ms waiting for the change`). For criterion 6 the implementer disabled the engine change and saw the drill fail (`expected: 1`).
+  - Main-session change after review: an answer whose outcome is not one of the step's (an `execute` answer with `proposal`) is not corrected: the outcome rule would ask it to keep an outcome that can never be read. One start, the call fails with the reason, and the answer is kept. Spec S1 gained the sentence "An answer whose outcome is not one of the step's has no outcome to keep: it is not corrected, and the call fails with the reason." Unit test and the drill's "wrong work" case cover it.
+  - 7b left undone: the role requests are built inline by the engine's private methods, so there is no seam to call on a database. The judging code reads no attempt response (`src/engine/judging.ts`, `arbiter.ts`); a guard would be a drill in `test/integration/drill-claude-code-roles.test.ts` (see Follow-ups).
 - [ ] Slice 2: red, green, verifier
 - [ ] Full build, typecheck, test
 - [ ] KB capture
@@ -101,6 +104,7 @@ Beyond the decision's words, and marked so (each to be agreed explicitly): the o
 
 ## Follow-ups (not in this task)
 
+- Criterion 7b: a drill in `test/integration/drill-claude-code-roles.test.ts` that puts a marker in a refused answer and checks that no role's prompt holds it. Not done in slice 1 (no seam short of the roles drill).
 - The judging roles still go to a person on an answer out of shape (spec "Four roles judge…"). The same correction run would fit them; left out because the decision was about the worker's answer.
 - The model API's worker gets no correction: it runs the conversation itself and could send the reason back as a message. Left out: the first version runs on a subscription.
 - Prevention: Claude Code validates `structured_output` against `--json-schema` and asks the model again within the call on a mismatch (docs, structured outputs). A `pattern` for `name` in `PROPOSAL_SCHEMA` (the same as `CHECK_NAME`) would stop this error inside the first run. Not done: whether the program and the model accept every keyword has to be tried on the real program first.
