@@ -9,13 +9,13 @@ import { newOrderId, newProjectId } from '../../src/core/ids.ts';
 import { openDatabase } from '../../src/store/database.ts';
 import { listUsage } from '../../src/store/engine.ts';
 import { activeHold, liftHold, setHold } from '../../src/store/login-holds.ts';
-import { LATEST_MIGRATION, MIGRATIONS } from '../../src/store/migrations.ts';
+import { MIGRATIONS } from '../../src/store/migrations.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
 const AT = '2026-12-17T10:00:00.000Z';
-const renewalUsage = (callId: string): UsageEntry => ({ callId, phase: 'renewal', source: 'claude-code', inputTokens: 5, outputTokens: 7, totalTokens: 12 });
+const renewalUsage = (callId: string): UsageEntry => ({ callId, phase: 'renewal', source: 'claude-code', inputTokens: 5, outputTokens: 7, totalTokens: 12, models: null, turns: null, durationMs: null, end: null });
 
 async function freshDb(): Promise<{ db: Database; orderId: string }> {
   const path = join(await makeTempDir('vgv-hold-'), 'test.db');
@@ -34,7 +34,8 @@ test('the migration adds the phase renewal and keeps every usage row with its va
   const path = join(await makeTempDir('vgv-mig-'), 'test.db');
   const seed = new Database(path);
   seed.run('PRAGMA foreign_keys = OFF');
-  const before = MIGRATIONS.filter((m) => m.version < LATEST_MIGRATION);
+  // The migration under test is 20: the later ones add columns of their own (checked in database.test.ts).
+  const before = MIGRATIONS.filter((m) => m.version < 20);
   for (const m of before) {
     seed.run(m.sql);
     seed.run(`PRAGMA user_version = ${m.version}`);
@@ -48,7 +49,7 @@ test('the migration adds the phase renewal and keeps every usage row with its va
   insert.run('ord_a', 'c1', 'execution', null, null, AT);
   insert.run('ord_a', 'c3', 'resolution', 1, 2, AT);
   assert.throws(() => insert.run('ord_a', 'bad', 'renewal', 1, 1, AT));
-  const dump = (db: Database) => db.query<Record<string, unknown>, []>('SELECT * FROM usage_records ORDER BY rowid').all();
+  const dump = (db: Database) => db.query<Record<string, unknown>, []>('SELECT order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at, role_call_id FROM usage_records ORDER BY rowid').all();
   const was = dump(seed);
   seed.close();
   assert.equal(was.length, 3);

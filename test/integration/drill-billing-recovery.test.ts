@@ -281,6 +281,11 @@ test('the model API, killed while the model is asked for a proposal: it is asked
     ['model-api:execute:r1:1:1', 'execution', 120],
     ['model-api:execute:r1:1:2', 'execution', 120],
   ]);
+  // The call found cut short says so, and nothing else about itself.
+  assert.deepEqual(
+    queryDb(d.sb, "SELECT call_id, models, turns, duration_ms, end_kind FROM usage_records WHERE order_id = ? AND call_id LIKE '%cut-short'", orderId).map((u) => Object.values(u as object)),
+    [['model-api:intake:r1:1:cut-short', null, null, null, 'cut_short']],
+  );
   const r = (await report(d, orderId)).report;
   assert.deepEqual([r?.usage.calls, r?.usage.unmeasuredCalls, r?.usage.totalTokens, r?.usage.knownTokens], [4, 1, null, 490]);
   assert.deepEqual(r?.usage.sources, [`model-api:${d.billing}`]);

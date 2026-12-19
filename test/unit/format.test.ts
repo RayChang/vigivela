@@ -101,7 +101,7 @@ test('criterion lines: a criterion a person or the evaluator judges says how it 
 });
 
 const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
-const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total });
+const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total, models: null, turns: null, durationMs: null, end: null });
 
 function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[]): string[] {
   const report: DeliveryReport = {

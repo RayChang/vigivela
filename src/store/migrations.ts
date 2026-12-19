@@ -863,6 +863,20 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // What each model call reported beside its tokens: the models that ran (JSON), the turns, the duration and how
+    // the call ended. Additive; every earlier row reads NULL in all four. There is no CHECK on any of them: recordUsage
+    // uses INSERT OR IGNORE, and SQLite then drops a row that fails a CHECK without an error, so a bad observation would
+    // cost the record its tokens. Values are made good before the store. A CHECK on the list of end kinds would also
+    // need the table rebuilt for each later kind.
+    version: 21,
+    sql: `
+      ALTER TABLE usage_records ADD COLUMN models TEXT;
+      ALTER TABLE usage_records ADD COLUMN turns INTEGER;
+      ALTER TABLE usage_records ADD COLUMN duration_ms INTEGER;
+      ALTER TABLE usage_records ADD COLUMN end_kind TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

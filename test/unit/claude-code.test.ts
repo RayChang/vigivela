@@ -206,10 +206,10 @@ test('the program is found, asked its version and who pays; each way it can be m
 
 test('usage counts every token the model read and wrote; what the program did not report stays unknown', () => {
   const full = usageOf({ usage: { input_tokens: 4, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 30 } }, request(), 'claude-code:subscription:max');
-  assert.deepEqual(full, { callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134 });
+  assert.deepEqual(full, { callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: null });
   assert.deepEqual(usageOf({ usage: { input_tokens: 4, output_tokens: 30 } }, request(), 's').totalTokens, 34);
   const none = usageOf({}, request({ purpose: 'execute', revision: 3, attempt: 2 }), 's');
-  assert.deepEqual(none, { callId: 'claude-code:execute:r3:2', phase: 'execution', source: 's', inputTokens: null, outputTokens: null, totalTokens: null });
+  assert.deepEqual(none, { callId: 'claude-code:execute:r3:2', phase: 'execution', source: 's', inputTokens: null, outputTokens: null, totalTokens: null, models: null, turns: null, durationMs: null, end: null });
   assert.equal(usageOf({ usage: { input_tokens: 4 } }, request(), 's').totalTokens, null, 'half a count is not a total');
   assert.equal(usageOf({ usage: { input_tokens: -1, output_tokens: 2.5 } }, request(), 's').totalTokens, null);
   const rework = usageOf({}, request({ purpose: 'execute', priorReview: { reviewId: 'rev_1' } as never }), 's');
@@ -236,7 +236,7 @@ test('a proposal is taken as the agent wrote it, with the owner\'s limits and th
       { kind: 'human', instructions: 'Read the entry.' },
     ],
   );
-  assert.deepEqual(response.usage, [{ callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134 }]);
+  assert.deepEqual(response.usage, [{ callId: 'claude-code:intake:r1:1', phase: 'intake', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: null }]);
 });
 
 test('each outcome of the work becomes the response the service already knows', () => {
@@ -246,7 +246,7 @@ test('each outcome of the work becomes the response the service already knows', 
     proposal: null,
     artifacts: [],
     summary: 'Added the entry.',
-    usage: [{ callId: 'claude-code:execute:r2:1', phase: 'execution', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134 }],
+    usage: [{ callId: 'claude-code:execute:r2:1', phase: 'execution', source: 'claude-code:subscription:max', inputTokens: 1104, outputTokens: 30, totalTokens: 1134, models: null, turns: null, durationMs: null, end: null }],
   });
   const question = parseExecutorResponse(
     read(result({ structured_output: { outcome: 'question', question: { question: 'Which release?', evidence: ['Two are open.'], expectedDecision: 'A version.', category: 'fact_about_project' } } }), work),
@@ -813,7 +813,7 @@ test('no renewal where none is offered, where a key pays, or where the service a
 });
 
 test('in a try-out a renewal that reached a model fails it as billing with the usage, and a held login fails it the same way', async () => {
-  const entry = { callId: 'claude-code:renewal:abc', phase: 'renewal' as const, source: 'claude-code:subscription:max', inputTokens: 10, outputTokens: 2, totalTokens: 12 };
+  const entry = { callId: 'claude-code:renewal:abc', phase: 'renewal' as const, source: 'claude-code:subscription:max', inputTokens: 10, outputTokens: 2, totalTokens: 12, models: null, turns: null, durationMs: null, end: null };
   const reached = renewing('reached_model', { usage: [entry], heldBy: { orderId: null, tryoutId: 'try_9' } });
   const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(30, { spawn: reached.tools.spawn, renew: reached.tools.renew }, new AbortController().signal);
   assert.ok(response.kind === 'failed' && response.failure === 'billing' && response.usage?.[0]?.callId === 'claude-code:renewal:abc');

@@ -499,6 +499,11 @@ test('a call cut short by a restart is counted as a call of unknown size and mad
   // The cut-short call is on record: the total is unknown, and the measured part stays visible.
   assert.deepEqual(r?.usage.byPhase.negotiation, { calls: 2, measuredCalls: 1, knownTokens: 30 });
   assert.equal(r?.usage.totalTokens, null);
+  // Its record says how it ended, and nothing else about itself.
+  assert.deepEqual(
+    queryDb(d.sb, "SELECT models, turns, duration_ms, end_kind FROM usage_records WHERE order_id = ? AND call_id LIKE '%cut-short'", orderId),
+    [{ models: null, turns: null, duration_ms: null, end_kind: 'cut_short' }],
+  );
 });
 
 // J29: where the rules no longer ask for the review, a call a restart cut short is not made again.

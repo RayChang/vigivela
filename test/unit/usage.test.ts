@@ -14,6 +14,10 @@ const call = (callId: string, totalTokens: number | null, phase: UsageEntry['pha
   inputTokens: null,
   outputTokens: null,
   totalTokens,
+  models: null,
+  turns: null,
+  durationMs: null,
+  end: null,
 });
 
 test('calls of 400, 250 and 100 tokens total 750, and a duplicate callback adds nothing', () => {

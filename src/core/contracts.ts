@@ -1191,8 +1191,25 @@ export interface Review {
 export const USAGE_PHASES = ['intake', 'execution', 'review', 'retry', 'negotiation', 'evaluation', 'arbitration', 'resolution', 'renewal'] as const;
 export type UsagePhase = (typeof USAGE_PHASES)[number];
 
+// How a call ended, as one of a closed list: never the program's own text.
+export const USAGE_ENDS = ['success', 'max_turns', 'max_budget', 'schema_retries', 'declined', 'max_tokens', 'error', 'timed_out', 'stopped', 'no_result', 'cut_short', 'other'] as const;
+export type UsageEnd = (typeof USAGE_ENDS)[number];
+
+// One model that ran in a call, with its own counts as the program or provider reported them.
+// freshInputTokens is the input without the cache; a count is null where it was not reported.
+export interface ModelUsage {
+  model: string;
+  freshInputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+}
+
 // One model call. callId makes a repeated callback for the same call a no-op.
 // Token fields are null when the executor did not report them.
+// The last four are observations, never read by a limit or a gate. `models`: the models that ran (null: nobody
+// said which; an empty list: the program said none did). `turns` and `durationMs`: as the program reports them,
+// null where it did not. `end`: how the call ended, null where not known (an entry stored before these fields).
 export interface UsageEntry {
   callId: string;
   phase: UsagePhase;
@@ -1200,6 +1217,10 @@ export interface UsageEntry {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+  models: ModelUsage[] | null;
+  turns: number | null;
+  durationMs: number | null;
+  end: UsageEnd | null;
 }
 
 // The renewal of Claude Code's login, before a run behind a wall: how it ended, as the event of an attempt tells it.

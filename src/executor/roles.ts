@@ -56,6 +56,7 @@ import {
   type UnavailableReason,
   type WorkOrderProposal,
 } from './adapter.ts';
+import { readUsageFacts } from './usage-facts.ts';
 
 export const ROLE_PURPOSES = ['negotiate', 'judge', 'arbitrate', 'resolve'] as const;
 export type RolePurpose = (typeof ROLE_PURPOSES)[number];
@@ -352,6 +353,7 @@ export function parseRoleUsage(value: unknown, phase: UsagePhase, field = 'usage
     inputTokens: tokenCount(value.inputTokens, `${field}.inputTokens`),
     outputTokens: tokenCount(value.outputTokens, `${field}.outputTokens`),
     totalTokens: tokenCount(value.totalTokens, `${field}.totalTokens`),
+    ...readUsageFacts(value),
   };
 }
 

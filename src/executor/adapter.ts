@@ -35,6 +35,7 @@ import type {
   ResolveResponse,
   RoleTools,
 } from './roles.ts';
+import { readUsageFacts } from './usage-facts.ts';
 
 export type ExecutorPurpose = 'intake' | 'execute';
 
@@ -403,6 +404,7 @@ export function parseUsageEntry(value: unknown, field = 'usage'): UsageEntry {
     inputTokens: tokenCount(value.inputTokens, `${field}.inputTokens`),
     outputTokens: tokenCount(value.outputTokens, `${field}.outputTokens`),
     totalTokens: tokenCount(value.totalTokens, `${field}.totalTokens`),
+    ...readUsageFacts(value),
   };
 }
 

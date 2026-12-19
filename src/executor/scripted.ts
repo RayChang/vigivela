@@ -112,6 +112,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { resolveForWrite } from '../core/workspace.ts';
 import type { ExecutorAdapter, ExecutorPurpose, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
 import { parseUsageEntry } from './adapter.ts';
+import { readUsageFacts } from './usage-facts.ts';
 import { ROLE_PURPOSES, type JudgeTools, type RolePurpose, type RoleRequest } from './roles.ts';
 
 type Step = Record<string, unknown>;
@@ -379,7 +380,10 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
     const numbered = (entry: unknown): unknown => (isRecord(entry) && typeof entry.callId === 'string' ? { ...entry, callId: entry.callId.replaceAll('$seq', String(seq)) } : entry);
     const usage = Array.isArray(step.usage) ? step.usage.map(numbered) : [];
-    if (Array.isArray(step.usageCallbacks)) for (const entry of step.usageCallbacks) tools.reportUsage?.(numbered(entry) as never);
+    if (Array.isArray(step.usageCallbacks)) for (const entry of step.usageCallbacks) {
+      const n = numbered(entry);
+      tools.reportUsage?.({ ...(n as object), ...readUsageFacts(n) } as never);
+    }
     // What the tools gave, in words: a test reads it from the notes and the evidence.
     const seen: string[] = [];
     const ran: string[] = [];

@@ -6,6 +6,9 @@ import { ORDER_STATES } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { newOrderId, newProjectId } from '../../src/core/ids.ts';
 import { openDatabase, transaction } from '../../src/store/database.ts';
+import { listUsage } from '../../src/store/engine.ts';
+import { activeHold } from '../../src/store/login-holds.ts';
+import { getTryout } from '../../src/store/tryouts.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
 import { LATEST_MIGRATION, MIGRATIONS } from '../../src/store/migrations.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -292,7 +295,7 @@ test('a version 10 database keeps every usage record and system decision when th
       }
     });
   }
-  assert.deepEqual(Object.keys(after.usage_records?.[0] ?? {}).filter((c) => !(c in (expected.usage_records?.[0] ?? {}))), ['role_call_id']);
+  assert.deepEqual(Object.keys(after.usage_records?.[0] ?? {}).filter((c) => !(c in (expected.usage_records?.[0] ?? {}))), ['role_call_id', 'models', 'turns', 'duration_ms', 'end_kind']);
   assert.deepEqual(Object.keys(after.system_decisions?.[0] ?? {}).filter((c) => !(c in (expected.system_decisions?.[0] ?? {}))), ['call_id', 'input_digest']);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
   assert.deepEqual(db.query("SELECT name FROM sqlite_schema WHERE name LIKE '%before_11'").all(), [], 'the copies used for the rebuild are gone');
@@ -586,5 +589,49 @@ test('a version 18 database opens with the try-outs table and the machine settin
     () => db.run(`INSERT INTO machine_settings (setting_id, executor, settings, wall_read, changed, changed_by, changed_at, tryout_id) VALUES ('mst_3', 'claude-code', '{}', NULL, '["default_executor"]', 'person:a', '${at}', 'try_nowhere')`),
     /FOREIGN KEY constraint failed/,
   );
+  db.close();
+});
+
+test('a version 20 database opens with the four observations added to its usage records, and a try-out and a login hold stored before read them as null', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 20)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 20');
+  const at = '2026-12-19T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 4, 'running', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  const usage = seed.query('INSERT INTO usage_records (order_id, call_id, attempt_id, phase, source, input_tokens, output_tokens, total_tokens, recorded_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)');
+  usage.run('ord_1', 'call-b', 'intake', 'provider', 100, 20, 120, at);
+  usage.run('ord_1', 'call-a', 'execution', 'provider', null, null, null, at);
+  const stored = { callId: 'rn1', phase: 'renewal', source: 'claude-code', inputTokens: 5, outputTokens: 7, totalTokens: 12 };
+  seed.run(`INSERT INTO tryouts (tryout_id, candidate, requested_by, save_as_default, started_at, ended_at, outcome, usage) VALUES ('try_1', '{}', 'person:a', 0, '${at}', '${at}', 'failed', ?)`, [JSON.stringify([stored])]);
+  seed.run("INSERT INTO login_holds (hold_id, kind, at, cause) VALUES ('hld_1', 'set', ?, ?)", [at, JSON.stringify({ orderId: 'ord_1', attemptId: null, tryoutId: null, usage: [stored] })]);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 21);
+  const columns = db.query<{ name: string; type: string }, []>('PRAGMA table_info(usage_records)').all();
+  for (const [name, type] of [['models', 'TEXT'], ['turns', 'INTEGER'], ['duration_ms', 'INTEGER'], ['end_kind', 'TEXT']] as const) assert.ok(columns.some((c) => c.name === name && c.type === type), name);
+  // Every row is kept with its values, in order, and the new columns read null.
+  assert.deepEqual(
+    db.query('SELECT call_id, input_tokens, output_tokens, total_tokens, models, turns, duration_ms, end_kind FROM usage_records ORDER BY rowid').all(),
+    [
+      { call_id: 'call-b', input_tokens: 100, output_tokens: 20, total_tokens: 120, models: null, turns: null, duration_ms: null, end_kind: null },
+      { call_id: 'call-a', input_tokens: null, output_tokens: null, total_tokens: null, models: null, turns: null, duration_ms: null, end_kind: null },
+    ],
+  );
+  const nulls = { models: null, turns: null, durationMs: null, end: null };
+  assert.deepEqual(listUsage(db, 'ord_1').map((u) => [u.callId, u.models, u.turns, u.durationMs, u.end]), [['call-b', null, null, null, null], ['call-a', null, null, null, null]]);
+  assert.deepEqual(getTryout(db, 'try_1')?.usage, [{ ...stored, ...nulls }]);
+  assert.deepEqual(activeHold(db)?.cause, { orderId: 'ord_1', attemptId: null, tryoutId: null, usage: [{ ...stored, ...nulls }] });
+  // No CHECK on the new columns: a bad observation must not cost a record its tokens.
+  db.run("INSERT OR IGNORE INTO usage_records (order_id, call_id, phase, source, recorded_at, turns, end_kind) VALUES ('ord_1', 'odd', 'intake', 's', 't', -3, 'nonsense')");
+  assert.equal(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM usage_records WHERE call_id = 'odd'").get()?.n, 1);
+  assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
   db.close();
 });

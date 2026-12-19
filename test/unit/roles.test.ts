@@ -42,7 +42,7 @@ test('the evaluator at negotiation agrees, with procedures and marks for criteri
       procedures: [{ criterionId: 'H1', procedure: 'Run the page and read the title.' }],
       needsPerson: [{ criterionId: 'H2', reason: 'It needs a phone.' }],
       // The phase is the service's to name, whatever the adapter wrote.
-      usage: [{ callId: 'c1', phase: 'negotiation', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null }],
+      usage: [{ callId: 'c1', phase: 'negotiation', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null, models: null, turns: null, durationMs: null, end: null }],
     },
   );
   assert.deepEqual(parseNegotiateResponse({ kind: 'object', objections: [{ field: 'criteria', mustSay: 'Name the property, not the test.' }] }, human), {
@@ -75,7 +75,7 @@ test('the evaluator at acceptance gives a verdict for criteria it was asked abou
         { criterionId: 'H1', verdict: 'pass', runs: ['run_1'], note: 'The title is right.' },
         { criterionId: 'H2', verdict: 'cannot_judge', runs: [], note: 'No phone.' },
       ],
-      usage: [{ callId: 'c1', phase: 'evaluation', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null }],
+      usage: [{ callId: 'c1', phase: 'evaluation', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null, models: null, turns: null, durationMs: null, end: null }],
     },
   );
   // A criterion it leaves out has no verdict: that is in shape.
@@ -98,7 +98,7 @@ test('the arbiter answers allow, deny or escalate with a reason, and nothing els
     verdict: 'deny',
     rules: ['change.widenWithin'],
     reason: 'The added file is not what was asked for.',
-    usage: [{ callId: 'c1', phase: 'arbitration', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null }],
+    usage: [{ callId: 'c1', phase: 'arbitration', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null, models: null, turns: null, durationMs: null, end: null }],
   });
   for (const [value, message] of [
     [{ kind: 'decision', verdict: 'approve', reason: 'x' }, /verdict must be one of allow, deny, escalate/],
@@ -117,7 +117,7 @@ test('the resolver returns an approach, a change, that it is impossible, or an a
     kind: 'approach',
     approach: 'Write the header first.',
     evidence: ['src/a.ts has none'],
-    usage: [{ callId: 'c1', phase: 'resolution', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null }],
+    usage: [{ callId: 'c1', phase: 'resolution', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null, models: null, turns: null, durationMs: null, end: null }],
   });
   assert.deepEqual(parseResolveResponse({ kind: 'impossible', reason: 'The criterion contradicts the request.', options: ['Reword criterion B.'] }, false), {
     kind: 'impossible',
@@ -412,7 +412,7 @@ test('a scripted judge runs what its step names through the service, cites the r
   const request = { ...base, purpose: 'judge', call: 1, criteria: [] } as unknown as JudgeRequest;
   const response = parseJudgeResponse(await executor.judge?.(request, tools, never), new Set(['H1', 'H2', 'H3']));
   assert.deepEqual(ran, [['cat', 'result.txt']]);
-  assert.deepEqual(reported, [{ callId: 'j1', source: 'provider', inputTokens: 1, outputTokens: 1, totalTokens: null }]);
+  assert.deepEqual(reported, [{ callId: 'j1', source: 'provider', inputTokens: 1, outputTokens: 1, totalTokens: null, models: null, turns: null, durationMs: null, end: null }]);
   assert.deepEqual(response, {
     kind: 'verdicts',
     verdicts: [

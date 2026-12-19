@@ -3,6 +3,7 @@
 // run's are (the process group and the start time the kernel gave it, as JSON, and when it was seen to end),
 // so that the next start of the service stops one a crash left running.
 import type { TryoutFailureKind, UsageEntry } from '../core/contracts.ts';
+import { withFacts } from '../executor/usage-facts.ts';
 import type { ProcessRecord } from '../executor/process.ts';
 import type { Database } from './database.ts';
 
@@ -80,7 +81,7 @@ export function getTryout(db: Database, tryoutId: string): TryoutRow | undefined
         failureKind: raw.failure_kind,
         durationMs: raw.duration_ms,
         totalTokens: raw.total_tokens,
-        usage: raw.usage === null ? [] : (JSON.parse(raw.usage) as UsageEntry[]),
+        usage: raw.usage === null ? [] : (JSON.parse(raw.usage) as UsageEntry[]).map(withFacts),
       }
     : undefined;
 }

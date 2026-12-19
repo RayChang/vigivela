@@ -48,6 +48,10 @@ Second pass, the same reader on the changes: PASS. It agreed that the canary run
 4. **A model API request that ends in the provider's error leaves no entry**, and one that broke off in the middle may have been charged. Recommended: leave it; nothing says what it used, and recording every refused request as unknown would make the total unknown for orders that only met a busy service.
 5. **An adapter that throws** leaves no entry for the run it was in, because the engine's `catch` records an error without usage. Both adapters return their failures, so it takes a fault in the adapter itself. Recommended: leave it.
 
+## Build
+
+- **Task 1, the record.** Written by a worker, read by the main session, checked by a verifier that did not write it: PASS, no defect. Two departures. The worker wrote the code before the tests, so its red run was made afterwards by breaking the code (4 of 12 new tests failed). The end kind of a role's call cut short had no test of its own; one assertion was added to `test/integration/drill-negotiate.test.ts` and seen red without the code. Taken from the verifier's notes: turns and duration are also made good when they are read from the store. Expectations changed: the added columns in `test/unit/database.test.ts`, the four null fields in literals, and `test/unit/login-holds.test.ts` now seeds the migrations below 20, the one it tests, and not all below the latest.
+
 ## Results
 
 (to be written)
