@@ -5,6 +5,7 @@ Branch `feature/usage-record-models`, worktree `.worktrees/feature-usage-record-
 ## Decisions
 
 - **D1. Begin.** The user agreed on 2026-12-19 ("好") to push the plan and begin this specification (D7 of the plan). Writing code is a separate yes, asked with the specification.
+- **D2. Build it.** Asked whether to add the sentences of section 7 to the maintained specification and start writing the code, the repair of the missing records included, the user answered "go" on 2026-12-19. The question said that cheaper models write and check the code with the main session in charge, so this also approves `dispatch.md`. Merging is asked again.
 
 ## Checklist
 
@@ -12,9 +13,10 @@ Branch `feature/usage-record-models`, worktree `.worktrees/feature-usage-record-
 - [x] Probe what a call stopped at its time limit leaves
 - [x] Write the specification
 - [x] A fresh reader checks it against the plan, the maintained specification and the code; every finding answered
-- [ ] The user agrees to the specification, to section 7 and to the dispatch table
+- [x] The user agrees to the specification, to section 7 and to the dispatch table
 - [ ] Build, task by task, each checked by someone who did not write it
-- [ ] Change `docs/vigivela-implementation-spec.md` (S1 to S4) and the knowledge base
+- [x] Change `docs/vigivela-implementation-spec.md` (S1 to S4)
+- [ ] The knowledge base
 - [ ] Criteria 1 to 12 one by one; the whole suite
 - [ ] Ask before merging
 
