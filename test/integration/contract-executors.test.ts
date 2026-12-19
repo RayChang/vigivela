@@ -198,7 +198,8 @@ function contract<D extends Drill>(kit: Kit<D>): void {
     test('an answer that is not in the agreed shape is a failed call, never a proposal or a candidate', async () => {
       const d = await kit.setup(
         [
-          { match: 'half an answer', intake: [{ malformed: true }] },
+          // Claude Code asks once more for an answer it cannot read (a correction run); the model API does not.
+          { match: 'half an answer', intake: [{ malformed: true }, { malformed: true }] },
           { match: 'wrong work', intake: [{ propose: true }], execute: [{ malformed: true }] },
         ],
         SETTINGS,
@@ -206,7 +207,8 @@ function contract<D extends Drill>(kit: Kit<D>): void {
       const orderId = await submit(d, 'half an answer please');
       const blocked = await until(d, orderId, 'the block', inState('blocked'));
       assert.equal(blocked.waiting?.cause, 'executor_error');
-      assert.match(blocked.waiting?.detail ?? '', /not in the agreed shape: the outcome is "proposal" but "proposal" is missing/);
+      const corrected = kit.name === 'claude-code' ? ' after one correction' : '';
+      assert.match(blocked.waiting?.detail ?? '', new RegExp(`not in the agreed shape${corrected}: the outcome is "proposal" but "proposal" is missing`));
       assert.equal(blocked.workOrder?.goal ?? null, null, 'nothing was taken as a proposal');
 
       const work = await submit(d, 'wrong work please');
