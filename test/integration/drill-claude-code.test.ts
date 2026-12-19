@@ -16,7 +16,7 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
-import { cleanup, isAlive, queryDb, startService, waitFor } from '../helpers/harness.ts';
+import { cleanup, isAlive, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { engineMissing, MAC } from '../helpers/wall.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
@@ -512,6 +512,11 @@ test('an answer that cannot be read is asked for once more where it was a struct
   await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./, 1, 0, 0);
   await blockedWith('no answer please', /finished without the structured answer it was asked for/, 1, 0);
   await blockedWith('half an answer please', /not in the agreed shape after one correction: the outcome is "proposal" but "proposal" is missing/, 2, 2);
+  const halfId = queryDb<{ order_id: string }>(d.sb, "SELECT order_id FROM orders WHERE original_request LIKE 'half an answer%'")[0]?.order_id ?? '';
+  const halfStatus = await status(d, halfId);
+  assert.equal(halfStatus.rejectedAnswers.length, 2);
+  assert.deepEqual(halfStatus.rejectedAnswers.map((v) => v.corrected), [false, false]);
+  assert.ok(halfStatus.rejectedAnswers.every((v) => v.purpose === 'intake' && v.answer.includes('proposal')));
   await blockedWith('absolute path please', /after one correction: .*deliverables\[0\]\.path/, 2, 2);
   await blockedWith('own command please', /after one correction: .*unknown check "run"/, 2, 2);
 
@@ -579,6 +584,20 @@ test('a change that names a check wrongly is corrected in the same call: the ord
   const correction = d.fake.prints()[2];
   assert.ok((correction?.prompt ?? '').includes('Keep the outcome "change".'));
   assert.equal(flag(correction?.argv, '--tools'), '');
+  // `vigivela status` shows the kept answer, in JSON and in the text.
+  const shown = await status(d, orderId);
+  assert.equal(shown.rejectedAnswers.length, 1);
+  const view = shown.rejectedAnswers[0];
+  assert.deepEqual(Object.keys(view ?? {}).sort(), ['answer', 'at', 'attemptId', 'corrected', 'number', 'purpose', 'reason', 'revision']);
+  assert.equal(view?.purpose, 'execute');
+  assert.equal(view?.corrected, true);
+  assert.match(view?.reason ?? '', /must be the name of a registered check/);
+  assert.ok(view?.answer.includes('check:total'));
+  const text = await runCli(d.sb, d.project, ['status', orderId]);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /answer not read: attempt \d+ \(execute, revision \d+\), corrected in the same call: .*must be the name of a registered check/);
+  const list = await runCli(d.sb, d.project, ['list', '--json']);
+  assert.equal(list.stdout.includes('check:total'), false, 'list shows no kept answer');
 });
 
 test('a call the service stops ends the agent, and nothing it wrote is brought in', async () => {

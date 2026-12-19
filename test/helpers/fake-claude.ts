@@ -388,7 +388,8 @@ const lastMatch = (): string | null => {
   }
   return null;
 };
-const corrected = prompt.startsWith('The service could not read your previous answer') ? lastMatch() : null;
+// Behind a wall the notes cannot be read back: a script of one scenario then has the correction run's.
+const corrected = prompt.startsWith('The service could not read your previous answer') ? (lastMatch() ?? (script.scenarios?.length === 1 ? (script.scenarios[0]?.match ?? null) : null)) : null;
 const scenario = (script.scenarios ?? []).find((s) => (corrected !== null ? s.match === corrected : asked.includes(s.match)));
 // Counted per scenario by its text, so that a test can replace the script without moving the count.
 const counter = join(dir, `count-${Buffer.from(scenario?.match ?? '').toString('hex').slice(0, 80)}-${purpose}`);

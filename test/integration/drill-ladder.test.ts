@@ -849,6 +849,7 @@ test('status lists the blocks of an order, open and ended', async () => {
     'pendingQuestion',
     'projectId',
     'proposedWorkOrder',
+    'rejectedAnswers',
     'revision',
     'schemaVersion',
     'source',
@@ -858,4 +859,5 @@ test('status lists the blocks of an order, open and ended', async () => {
     'waiting',
     'workOrder',
   ]);
+  assert.deepEqual(closed.rejectedAnswers, []);
 });

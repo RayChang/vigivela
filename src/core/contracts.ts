@@ -142,6 +142,20 @@ export interface OrderView {
   updatedAt: string;
 }
 
+// An answer of an executor's call that the service could not read, kept as given (masked, cut) with the reason.
+export interface RejectedAnswerView {
+  attemptId: string;
+  revision: number;
+  purpose: 'intake' | 'execute';
+  number: number;
+  // When the attempt ended.
+  at: string;
+  // True when the same call asked once more and got an answer that was read (the attempt did not end in an error).
+  corrected: boolean;
+  reason: string;
+  answer: string;
+}
+
 export interface OrderStatus extends OrderView {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
@@ -154,6 +168,8 @@ export interface OrderStatus extends OrderView {
   // Every block of the order, oldest first: what stopped it, how far up the
   // ladder each went and how it ended.
   blocks: BlockRecord[];
+  // Every answer of the order's calls that the service could not read, oldest attempt first; [] when none.
+  rejectedAnswers: RejectedAnswerView[];
 }
 
 // `vigivela report`: the closure report once closed; for open work, the

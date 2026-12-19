@@ -426,6 +426,23 @@ export function listOrderAttempts(db: Database, orderId: string, purpose: Execut
     .map(toAttempt);
 }
 
+// What `vigivela status` reads of every attempt of the order (all revisions, both purposes), oldest first: the
+// recorded response stays text, so a row that does not parse is the reader's to skip.
+export interface AttemptResponseText {
+  attemptId: string;
+  revision: number;
+  purpose: ExecutorPurpose;
+  number: number;
+  endedAt: string | null;
+  response: string | null;
+}
+export function listOrderAttemptResponses(db: Database, orderId: string): AttemptResponseText[] {
+  return db
+    .query<RawAttempt, [string]>('SELECT * FROM attempts WHERE order_id = ? ORDER BY started_at, rowid')
+    .all(orderId)
+    .map((r) => ({ attemptId: r.attempt_id, revision: r.revision, purpose: r.purpose as ExecutorPurpose, number: r.number, endedAt: r.ended_at, response: r.response }));
+}
+
 export function recordAttemptProcess(db: Database, attemptId: string, record: ProcessRecord): void {
   db.query('UPDATE attempts SET process = ?, process_ended_at = NULL WHERE attempt_id = ?').run(JSON.stringify(record), attemptId);
 }

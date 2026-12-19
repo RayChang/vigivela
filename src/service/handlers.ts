@@ -21,6 +21,7 @@ import {
   type ReportView,
   type OrderList,
   type OrderStatus,
+  type RejectedAnswerView,
   type OrderView,
   type PendingDecision,
   type PolicySet,
@@ -65,7 +66,7 @@ import type { Engine } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
-import { getQuestion, getRevision } from '../store/engine.ts';
+import { getQuestion, getRevision, listOrderAttemptResponses } from '../store/engine.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
@@ -534,7 +535,32 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     latestReview: listReviews(ctx.db, row.orderId, row.revision).at(-1) ?? null,
     proposedWorkOrder: row.pendingDecision?.kind === 'approve_change' ? (getRevision(ctx.db, row.orderId, row.pendingDecision.revision)?.workOrder ?? null) : null,
     blocks: listBlocks(ctx.db, row.orderId).map(blockRecord),
+    rejectedAnswers: rejectedAnswerViews(ctx.db, row.orderId),
   };
+}
+
+// The kept answers of every attempt of the order. A response that does not parse, or an entry of another shape, is skipped.
+function rejectedAnswerViews(db: Database, orderId: string): RejectedAnswerView[] {
+  const views: RejectedAnswerView[] = [];
+  for (const a of listOrderAttemptResponses(db, orderId)) {
+    if (!a.response) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(a.response);
+    } catch {
+      continue;
+    }
+    if (typeof parsed !== 'object' || parsed === null) continue;
+    const { kind, rejectedAnswers } = parsed as { kind?: unknown; rejectedAnswers?: unknown };
+    if (!Array.isArray(rejectedAnswers)) continue;
+    for (const entry of rejectedAnswers) {
+      if (typeof entry !== 'object' || entry === null) continue;
+      const { reason, answer } = entry as { reason?: unknown; answer?: unknown };
+      if (typeof reason !== 'string' || typeof answer !== 'string') continue;
+      views.push({ attemptId: a.attemptId, revision: a.revision, purpose: a.purpose, number: a.number, at: a.endedAt ?? '', corrected: kind !== 'error' && kind !== 'unavailable', reason, answer });
+    }
+  }
+  return views;
 }
 
 export function handleList(ctx: ServiceContext, params: ListParams): OrderList {
