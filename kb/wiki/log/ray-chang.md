@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-19] capture | A masking pattern that held the service up
+- Two rules took a time that grows with the square of an unbroken text; both now read it once.
+- Pages updated: [[lessons/real-executors]]
+
 ## [2026-12-19] capture | What a usage record says of a call
 - Step 1 of the mechanism improvements: models, turns, duration and end of each call; a call that was made always leaves a record.
 - Pages updated: [[decisions/engine-and-acceptance]] (what a record holds and why), [[decisions/claude-code-executor]] and [[decisions/model-api-executor]] (what each leaves), [[lessons/real-executors]] (a paid call with no record; a test that compared its own literals)
