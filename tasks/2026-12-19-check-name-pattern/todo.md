@@ -24,9 +24,9 @@ The maintained specification needs no change: it says that the adapter gives the
 
 ## Checklist
 
-- [ ] Tests red, then green
-- [ ] The whole suite on Linux and on a Mac
-- [ ] A verifier that did not write it
+- [x] Tests red, then green
+- [x] The whole suite on Linux and on a Mac
+- [x] A verifier that did not write it
 - [ ] One live run with the whole schema, on the user's word (`scripts/live-claude-code.ts --misnamed-check`; expected: "not brought about: the first answer was in shape"). The probe of 2026-12-19 had the pattern in a schema of two fields, not in this one
 - [ ] Ask before merging
 
@@ -40,4 +40,15 @@ The maintained specification needs no change: it says that the adapter gives the
 
 ## Results
 
-(to be written)
+Started from `develop` `c1dddc1`. Branch `feature/check-name-pattern`: `fcc0094` the pattern, `181664a` the empty name.
+
+- Red before the code: "a proposal names a check by a name in the form of a registered one…" and "a pattern stays beside the null…" without the pattern in the schema; "an empty name is no fault…" with the pattern of `fcc0094`.
+- A verifier that did not write it: PASS on both commits. On the first it noted that an empty name was refused where no check is named, which `181664a` mends. It compared the pattern of `fcc0094` with `CHECK_NAME` on 300 000 random names of 1 to 64 characters: no difference. With the pattern taken out, widened or narrowed, a test failed each time.
+- The whole suite at `181664a` on 2026-12-19 (`bun run typecheck`, `bun run test` with its build; checkpointer conformance on both: same results as MemorySaver):
+
+| System | Pass | Skip | Fail | Tests | Duration |
+|---|---|---|---|---|---|
+| Linux | 1221 | 25 | 0 | 1246 in 103 files | 35 min |
+| Mac | 1197 | 49 | 0 | 1246 in 103 files | 20 min |
+
+Not shown yet: that the real program takes the pattern in the whole schema (the live run in the checklist), and that the model API does (from its documentation only; a run needs a key and the user's word).
