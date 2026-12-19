@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-19] capture | The Acme pilot: two deliveries, one fix of Vigivela, and a result not for the product
+- Step 6 of the first version closed `succeeded`; the phone caught what tool checks passed; a replayed fix was nearly proposed to Acme.
+- Pages created: [[lessons/acme-pilot]]
+
 ## [2026-12-19] capture | A worker's answer out of shape gets one correction run
 - From the Acme pilot: one malformed field had thrown away the agent's whole answer, its usage and any record of it.
 - Pages updated: [[lessons/real-executors]] (the failure and its drills; a worker's test written after the fix), [[decisions/claude-code-executor]] (the correction run and the kept answers)
