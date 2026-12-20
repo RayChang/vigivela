@@ -16,7 +16,7 @@ Stage 5 of [[decisions/autonomous-delivery]], built from 2026-12-14 to 2026-12-1
 
 ## A role returns a proposal, the service decides
 
-- **The service decides nothing by calling a role.** It validates the answer, applies the owner's rules and the floor first, and then acts. An answer out of shape is no answer, and a role that fails or is unavailable sends the decision to a person.
+- **The service decides nothing by calling a role.** It validates the answer, applies the owner's rules and the floor first, and then acts. An answer out of shape is no answer, and a role that fails or is unavailable sends the decision to a person. The exception since 2026-12-21: where the role's answer decides or shapes something and the limit of a subscription refused it, the order waits for the end of the limit and the role is asked again ([[decisions/claude-code-executor]]).
 - **One table holds the calls of all four roles** (`role_calls`), where the design had a table for the resolver only (J2). The roles share the same life cycle: asked, answered, applied, cut short by a restart.
 - **The project's chosen executor plays every role** (J1). A choice per role is not built. The model API executor and Claude Code play all four (Claude Code since 2026-12-16, see below).
 - **A role is not called where its gate is a person's at the moment of the call** (J29). The gate is read when the request is planned, when the call is made and when the answer is applied. The middle reading was missing at first: a call cut short by a restart was made again with no wall in force.

@@ -68,6 +68,8 @@ An order that met the five-hour or the weekly limit used up its attempts within 
 - **A refused call is no attempt.** Every reader of the order's attempts has to agree on that; the one that gives a person's one-round permission past a stop condition did not at first, and the permission was lost to a refused try. The rule is one function now (`usesNoAttempt`).
 - **The caps of an outage do not apply, two bounds of its own do.** A person decides after eight days of planned waits without one answer, or after three tries in a row that the limit cut off in their middle: each such try begins anew and could use up window after window.
 - **Waits are added up as they were planned, rows follow the order of the records.** A machine that slept, or a changed clock, counts for nothing.
+- **The judging roles wait at their own step.** The user's decision holds for the whole order. The way the hold on the login already took was no model: it has the draft written again before its review, and it sends the judgment and the resolver to a person. A role's wait therefore returns to the role's step, and a person's retry there asks the role again. Where the role only gives an opinion (`shadow`), nobody waits for it. The arbiter was missing from the first list of roles and was added while building, with the user's word.
+- **Rows span attempts and role calls.** They are kept in two tables, so they are put in one line by the time each call began; the calls of one order are made one after the other.
 - Rejected: reading the time of the reset from the program's sentence ("resets 1am" names no day under a weekly limit); the program's own waiting, which the wall does not pass on.
 
 ## What stays open

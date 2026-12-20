@@ -49,9 +49,11 @@ Two causes: `attemptsUsed` (`src/engine/claims.ts`) counts a call that the limit
 
 The user's decision holds for the whole of an order, and the limit is as likely to be met between the work and its judgment as in the work itself.
 
-- **Where the role's answer decides or shapes something**, a refusal that carries `passes` makes the order wait as work does, with the same waits, bound and words, and then the same role is asked again. This holds for the evaluator's review of the draft, for its judgment where `accept` is `auto`, and for the resolver where `unblock` is `auto`. The way exists: the hold on Vigivela's login already makes an order wait at these places, and a person's retry asks the role again (`src/engine/engine.ts`, the `hold` of a role's answer).
+- **Where the role's answer decides or shapes something**, a refusal that carries `passes` makes the order wait as work does, with the same waits, bound and words, and then the same role is asked again. This holds for the evaluator's review of the draft, for its judgment where `accept` is `auto`, for the resolver where `unblock` or `clarify` is `auto`, and for the arbiter where `change` is `auto` and the rules ask it. The order waits at the role's own step; the service's try and a person's retry both ask that role again. The draft is not written again, the work is not made again, and a refused judgment records no review.
+  - *Changed while building (2026-12-21).* The arbiter was missing from the list; the user agreed to add it ("Go" to the step that named it). The resolver at `clarify` is the same role at its other gate, and the rule says the same of it. The draft said the way already existed through the hold on Vigivela's login; it does not: that hold has the draft written again before its review, and it sends the judgment and the resolver to a person. The wait at a role's step was built instead.
 - **Where the role only gives an opinion** (`shadow`), nobody waits for it: the person decides now, as today, and the record says that the opinion is missing and why.
 - The refusals of a role's calls count in the order's row like those of its attempts.
+- A refused call uses none of the role's runs (`limits.resolutionRuns`), as a refused attempt uses no attempt.
 - The answers of the roles already have room for the mark (`src/executor/roles.ts`, slice 1).
 
 ## 4. Slice 3: the exact time
