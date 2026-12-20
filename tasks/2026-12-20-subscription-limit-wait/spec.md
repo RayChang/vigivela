@@ -86,6 +86,14 @@ What print mode returns at the limit was never seen, and it cannot be brought ab
 
 **Paid extra usage.** The specification already says, under "What `doctor` says of Claude Code", that work past the plan's limits is paid for where the account has usage credits turned on, that Vigivela cannot tell when, and that they are turned off or limited at claude.ai. `doctor` tells the owner so. (The first text of this section called that open.) The trial shows whether the output of a run tells it, which would let Vigivela notice.
 
+**First run, 2026-12-20, program 2.1.353, shortly before the weekly limit: both requests were answered.** The stream format carried the exact event in an ordinary run: `rate_limit_event`, `rate_limit_info` with `status` (`allowed_warning`), `resetsAt` (seconds since 1970), `rateLimitType` (`seven_day`), `utilization`, `isUsingOverage`, `overageStatus`, `overageEnabled`, and `unifiedWindows` with the use, the reset time and the status of `five_hour` and `seven_day` each. The `json` format carried none of it. What follows, and changes section 3 at the next revision:
+
+- The adapter should read the stream format and take the time from this event; the text of the message is the fallback. The fields are not documented, so a missing or odd event must never fail a call.
+- A time is known before the limit is met, from the last run that was answered.
+- `isUsingOverage` can tell that paid extra usage took over, which Vigivela could not notice until now.
+
+Not seen yet: the same at a limit that is reached.
+
 ## 7. Acceptance
 
 1. `auto`, three attempts, the limit met four times in work, then an answer: the order succeeds, and one attempt is used.
