@@ -31,6 +31,7 @@ import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
+import { cmdWait } from './wait.ts';
 import * as format from './format.ts';
 import { confirmDecision, reviewSources } from './interactive.ts';
 
@@ -139,7 +140,14 @@ Usage:
       Save a request as a new order in the current project and return its ID.
       Reusing --request-id with the same request returns the original order.
   vigivela list [--json]
-      Show the current project's orders, newest first.
+      Show the current project's orders, newest first, and mark the ones that
+      need you.
+  vigivela wait [<orderId>] [--json]
+      End when an order of the current project needs you, or when the named
+      order does or is closed, and show what to do: "vigivela wait && <any
+      command>" tells you in your own way. It only reads. Exit 3 when nothing
+      is left to wait for; exit 5 when the service has been gone for 30
+      seconds (it is not started again).
   vigivela status <orderId> [--json]
       Show one order of the current project: state, versions, waiting reason,
       pending question or decision, and the next action.
@@ -176,8 +184,9 @@ Commands find the service through its socket and start it when none answers
 VIGIVELA_RUNTIME_DIR override the XDG state and runtime directories.
 
 With --json, results and errors are printed to stdout as JSON.
-Exit codes: 0 ok, 1 failure, 2 usage, 3 not found, 4 project not registered,
-5 service unavailable, 6 conflict, 7 service already running.`;
+Exit codes: 0 ok, 1 failure, 2 usage, 3 not found or nothing to wait for,
+4 project not registered, 5 service unavailable, 6 conflict, 7 service
+already running.`;
 
 function parse<T>(fn: () => T): T {
   try {
@@ -712,6 +721,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdSubmit(rest);
     case 'list':
       return cmdList(rest);
+    case 'wait':
+      return cmdWait(rest);
     case 'status':
       return cmdStatus(rest);
     case 'report':

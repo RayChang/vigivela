@@ -1,0 +1,84 @@
+// `vigivela wait`: end when an order of the project needs its owner, so that a shell can tell them
+// (`vigivela wait && <any command>`). It only reads, with the request the list is made from.
+import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+import { connect, probe, readControlToken, rpc } from '../client/client.ts';
+import type { OrderList, OrderStatus } from '../core/contracts.ts';
+import { EXIT, VigivelaError } from '../core/errors.ts';
+import { resolvePaths, type VigivelaPaths } from '../core/paths.ts';
+import type { RpcMethod } from '../core/protocol.ts';
+import { waitsForOwner } from '../core/words.ts';
+import * as format from './format.ts';
+
+const LOOK_EVERY_MS = 2_000;
+// A service that is restarted is back well within this; one that was stopped stays so.
+const GONE_AFTER_MS = 30_000;
+
+// One request, or undefined while no service answers. A service that went away is never started again from here: the
+// owner may have stopped it.
+async function ask<T>(paths: VigivelaPaths, method: RpcMethod, params: unknown): Promise<T | undefined> {
+  try {
+    return await rpc<T>(paths.socketPath, method, params, undefined, { via: 'cli', token: readControlToken(paths) });
+  } catch (error) {
+    if (error instanceof VigivelaError && error.code !== 'service_unavailable') throw error;
+    // Nothing listens, no answer came in time, or the service stopped in the middle of one.
+    return undefined;
+  }
+}
+
+// Whether a service answers, and is one this program can talk to: it may be another one than before.
+async function isBack(paths: VigivelaPaths): Promise<boolean> {
+  try {
+    return (await probe(paths)) !== undefined;
+  } catch (error) {
+    if (error instanceof VigivelaError && error.code !== 'service_unavailable') throw error;
+    return false;
+  }
+}
+
+// The orders that end the wait, or undefined while it goes on.
+function found(list: OrderList, orderId: string | undefined): OrderList | undefined {
+  const orders = orderId === undefined ? list.orders.filter(waitsForOwner) : list.orders.filter((o) => o.orderId === orderId && (waitsForOwner(o) || o.state === 'closed'));
+  return orders.length > 0 ? { ...list, orders } : undefined;
+}
+
+export async function cmdWait(args: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } });
+  } catch (error) {
+    throw new VigivelaError('usage', `${(error as Error).message} Run "vigivela help".`);
+  }
+  if (parsed.positionals.length > 1) throw new VigivelaError('usage', 'Usage: vigivela wait [<orderId>].');
+  const orderId = parsed.positionals[0];
+  const paths = resolvePaths();
+  const cwd = process.cwd();
+  await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
+  // An order this project does not have is refused as `vigivela status` refuses it.
+  if (orderId !== undefined) await ask<OrderStatus>(paths, 'order.status', { cwd, orderId });
+
+  let answeredAt = Date.now();
+  for (let first = true; ; ) {
+    const list = await ask<OrderList>(paths, 'order.list', { cwd });
+    if (list) {
+      answeredAt = Date.now();
+      const result = found(list, orderId);
+      if (result) {
+        process.stdout.write(parsed.values.json ? `${JSON.stringify(result, null, 2)}\n` : `${format.ordersFound(result)}\n`);
+        return EXIT.ok;
+      }
+      if (orderId === undefined && list.orders.every((o) => o.state === 'closed')) {
+        throw new VigivelaError('nothing_to_wait_for', first ? 'No order of this project is open: there is nothing to wait for.' : 'Every order of this project is closed now, and none needed you: there is nothing left to wait for.');
+      }
+      first = false;
+      await delay(LOOK_EVERY_MS);
+      continue;
+    }
+    do {
+      if (Date.now() - answeredAt >= GONE_AFTER_MS) {
+        throw new VigivelaError('service_unavailable', `The service has not answered for ${GONE_AFTER_MS / 1000} seconds, so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
+      }
+      await delay(500);
+    } while (!(await isBack(paths)));
+  }
+}

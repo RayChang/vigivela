@@ -244,6 +244,9 @@ test('an order under way when the executor is taken away waits where it is, cann
   const queued = await status(d, failing);
   assert.deepEqual([queued.state, queued.waiting?.cause], ['queued', 'executor_not_chosen']);
   assert.match(queued.nextAction.description, /The work starts as soon as one is chosen\./);
+  // Nobody can take any of the three further but the owner, who is told so.
+  for (const orderId of [failing, asking, proposing]) assert.equal((await runCli(d.sb, d.project, ['wait', orderId])).code, 0);
+  assert.match((await runCli(d.sb, d.project, ['list'])).stdout, /\n3 orders need you: /);
   assert.equal(d.fake.prints().length, calls, 'the agent was not started meanwhile');
 
   // With an executor again, both go on from where they were.

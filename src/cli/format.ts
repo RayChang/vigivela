@@ -29,6 +29,7 @@ import type {
   SubmissionResult,
 } from '../core/contracts.ts';
 import type { HealthResult } from '../core/protocol.ts';
+import { waitsForOwner } from '../core/words.ts';
 
 // The display order of sources; interactive init numbers them in this order.
 export function numberedSources(set: SourceSet): ProjectSource[] {
@@ -86,13 +87,26 @@ export function submission(s: SubmissionResult): string {
   ].join('\n');
 }
 
+const NEEDS_YOU = 'needs you';
+
 export function orderList(l: OrderList): string {
   if (l.orders.length === 0) return `No orders in project ${l.projectId}.`;
   const lines = [`Orders in project ${l.projectId} (newest first):`];
+  const waiting = l.orders.filter(waitsForOwner).length;
+  // The column is there only while an order needs it.
+  const width = waiting > 0 ? NEEDS_YOU.length + 2 : 0;
+  const mark = (o: OrderList['orders'][number]): string => (waitsForOwner(o) ? NEEDS_YOU : '');
   for (const o of l.orders) {
-    lines.push(`  ${o.orderId}  ${o.state.padEnd(20)} ${o.createdAt}  ${oneLine(o.originalRequest, 60)}`);
+    lines.push(`  ${o.orderId}  ${o.state.padEnd(20)}  ${mark(o).padEnd(width)}${o.createdAt}  ${oneLine(o.originalRequest, 60)}`);
   }
+  if (waiting === 1) lines.push('1 order needs you: vigivela status <id> shows what to do.');
+  if (waiting > 1) lines.push(`${waiting} orders need you: vigivela status <id> shows what to do.`);
   return lines.join('\n');
+}
+
+// What `vigivela wait` ended with: orders that wait for their owner, or the one named, closed.
+export function ordersFound(l: OrderList): string {
+  return l.orders.map((o) => `${o.orderId}  ${o.state}${o.outcome ? ` (${o.outcome})` : ''}${waitsForOwner(o) ? `  ${NEEDS_YOU}` : ''}\n  ${o.nextAction.description}`).join('\n');
 }
 
 export function orderStatus(s: OrderStatus): string {

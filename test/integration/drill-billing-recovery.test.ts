@@ -154,6 +154,9 @@ test('the agent has used up its quota: the order waits and says what to do, and 
       `Choose claude-code again (vigivela config): the work goes on as soon as it is chosen. To have model-api do the work instead, cancel this order (vigivela cancel ${orderId} "<reason>" --at ${kept.stateVersion}) and submit the request again.`,
     );
   }
+  const told = await runCli(d.sb, d.project, ['wait', late]);
+  assert.equal(told.code, 0, told.stderr);
+  assert.match(told.stdout, /needs you\n {2}Choose claude-code again/);
   // Looked at again, it is still there: nothing was started for either.
   assert.equal((await status(d, late)).state, 'queued');
   assert.equal(d.model.requests.length, asked);

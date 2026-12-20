@@ -1,4 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
+import type { OrderView } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor);
@@ -11,3 +12,7 @@ export function startedWords(startedAt: string, now: string): string {
   const ago = minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
   return `started ${new Date(startedAt).toISOString().slice(11, 16)} UTC, ${ago}`;
 }
+
+// Whether an order waits for its owner: it is open and the next step is theirs. A closed order names the person too
+// (its report can be read), and nothing waits there.
+export const waitsForOwner = (order: Pick<OrderView, 'state' | 'nextAction'>): boolean => order.state !== 'closed' && order.nextAction.actor === 'person';
