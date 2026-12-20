@@ -19,7 +19,7 @@ import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
-import { transition } from '../engine/transitions.ts';
+import { goingOnFrom, transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
 import { transaction } from '../store/database.ts';
 import { answerQuestion, approveRevision, getRevision, lastEventId, markEventsInterface, questionReturnStep, saveDraft, supersedeRevision } from '../store/engine.ts';
@@ -348,7 +348,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   // person resolved, or while a judgment is pending.
   'order.retry': (ctx, row, params, actor, now) => {
     if (!row.pendingDecision?.commands.includes('retry')) throw notPending(row, 'retry');
-    const to = row.step === 'intake' ? 'draft' : row.step === 'review' ? 'review' : 'queued';
+    const to = goingOnFrom(row.step);
     return transition(
       ctx.db,
       { orderId: row.orderId, expectedVersion: params.at, from: [row.state], to, kind: 'retry', actor, reason: row.waiting?.detail ?? null, step: row.step },

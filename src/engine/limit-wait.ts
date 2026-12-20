@@ -4,7 +4,9 @@
 // the service planned, never by the time between two records, so a machine that slept or a changed clock counts for nothing.
 import type { Passing } from '../core/contracts.ts';
 import type { ExecutorResponse } from '../executor/adapter.ts';
+import type { RoleResponse } from '../executor/roles.ts';
 import type { AttemptRow, OrderEvent } from '../store/engine.ts';
+import type { RoleCallRow } from '../store/roles.ts';
 import type { LadderLimits } from './ladder.ts';
 
 const HOUR_MS = 3_600_000;
@@ -15,7 +17,7 @@ const MOST_CUT_OFF = 3;
 
 // What an order's event of kind `executor_unavailable` or `resumed` holds under `limit`, where the wait is for the end of a limit.
 export interface LimitWait {
-  // The attempt that was refused, and the first of its row.
+  // The call that was refused, and the first of its row: an attempt, or a call of a judging role (its call id).
   attemptId: string;
   first: string;
   // How long the service planned to wait; null where a person retries.
@@ -26,7 +28,7 @@ export interface LimitWait {
   asked: boolean;
 }
 
-// The refusals in a row that end with the newest attempt.
+// The refusals in a row that end with the newest call.
 export interface LimitRow {
   first: string;
   // When the first refusal came.
@@ -39,12 +41,13 @@ export interface LimitRow {
 }
 
 // The mark of a refusal that ends without anybody doing anything, or null.
-export function passingOf(response: ExecutorResponse | null): Passing | null {
+export function passingOf(response: ExecutorResponse | RoleResponse | null): Passing | null {
   return response?.kind === 'unavailable' && response.reason === 'quota' ? (response.passes ?? null) : null;
 }
 
-// Whether an attempt counts for nothing in the limit of the agreement: it was cut short by a restart, or a quota was used up.
-export function usesNoAttempt(attempt: Pick<AttemptRow, 'outcome' | 'response'>): boolean {
+// Whether an attempt counts for nothing in the limit of the agreement, and a role's call for nothing in the caps on the
+// role: it was cut short by a restart, or a quota was used up.
+export function usesNoAttempt(attempt: { outcome: string | null; response: ExecutorResponse | RoleResponse | null }): boolean {
   return attempt.outcome === 'interrupted' || (attempt.response?.kind === 'unavailable' && attempt.response.reason === 'quota');
 }
 
@@ -55,14 +58,37 @@ export function limitWaitOf(event: Pick<OrderEvent, 'payload'>): LimitWait | nul
 }
 
 // The renewal of a login is no work, so what it used does not make a refused call one that was cut off.
-const cutOff = (response: ExecutorResponse): boolean => response.usage.some((u) => u.phase !== 'renewal' && (u.outputTokens ?? 0) > 0);
+const cutOff = (response: ExecutorResponse | RoleResponse): boolean => response.usage.some((u) => u.phase !== 'renewal' && (u.outputTokens ?? 0) > 0);
 
-// `attempts`: every attempt of the order, at intake and in work, oldest first. Null where the newest was no such refusal.
-export function limitRow(attempts: readonly AttemptRow[], events: readonly OrderEvent[]): LimitRow | null {
+// A call of the order as the row reads it: an attempt at intake or in work, or a call of a judging role, whose call id
+// stands in `attemptId`.
+export interface MadeCall {
+  attemptId: string;
+  outcome: string | null;
+  response: ExecutorResponse | RoleResponse | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+// The attempts of the order and the calls of its roles, each in the order of its records, in one line. The two are kept
+// apart, so they are put together by the time each call began. The calls of one order are made one after the other:
+// only a clock set back between two calls can put one of them in the wrong place.
+export function callsAsMade(attempts: readonly AttemptRow[], roleCalls: readonly RoleCallRow[]): MadeCall[] {
+  const calls: MadeCall[] = [];
+  let i = 0;
+  for (const call of roleCalls) {
+    for (; i < attempts.length && (attempts[i] as AttemptRow).startedAt <= call.startedAt; i += 1) calls.push(attempts[i] as AttemptRow);
+    calls.push({ attemptId: call.callId, outcome: call.outcome, response: call.response, startedAt: call.startedAt, endedAt: call.endedAt });
+  }
+  return [...calls, ...attempts.slice(i)];
+}
+
+// `calls`: every call of the order, oldest first (callsAsMade). Null where the newest was no such refusal.
+export function limitRow(calls: readonly MadeCall[], events: readonly OrderEvent[]): LimitRow | null {
   const waits = events.map((event) => ({ kind: event.kind, wait: limitWaitOf(event) }));
   const asked = new Set(waits.flatMap(({ wait }) => (wait?.asked ? [wait.attemptId] : [])));
-  const row: AttemptRow[] = [];
-  for (const attempt of attempts.toReversed()) {
+  const row: MadeCall[] = [];
+  for (const attempt of calls.toReversed()) {
     if (attempt.outcome === 'interrupted' || attempt.response === null) continue;
     if (passingOf(attempt.response) === null || asked.has(attempt.attemptId)) break;
     row.push(attempt);

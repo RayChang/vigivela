@@ -6,9 +6,11 @@ import type { UsageEntry } from '../../src/core/contracts.ts';
 import { parseExecutorResponse, type ExecutorResponse } from '../../src/executor/adapter.ts';
 import { parseJudgeResponse } from '../../src/executor/roles.ts';
 import { DEFAULT_LIMITS } from '../../src/engine/ladder.ts';
-import { limitPlan, limitRow, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
+import { callsAsMade, limitPlan, limitRow, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
+import { goingOnFrom } from '../../src/engine/transitions.ts';
 import { autonomyDecisions } from '../../src/engine/report.ts';
 import type { AttemptRow, OrderEvent } from '../../src/store/engine.ts';
+import type { RoleCallRow } from '../../src/store/roles.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -27,6 +29,33 @@ let n = 0;
 const event = (kind: string, payload: unknown, at = T(n)): OrderEvent => ({ eventId: ++n, kind, actor: 'service', reason: 'r', payload, createdAt: at }) as unknown as OrderEvent;
 const waited = (attemptId: string, more: Partial<LimitWait> = {}): OrderEvent => event('executor_unavailable', { limit: { attemptId, first: 'a1', waitMs: 1000, until: null, asked: false, ...more } });
 const resumed = (attemptId: string, waitMs: number, first = 'a1', at?: string): OrderEvent => event('resumed', { blockId: 'b', policyDigest: 'p', limit: { attemptId, first, waitMs, until: null, asked: false } }, at);
+
+test("the calls of the roles stand in the row with the attempts, in the order they began; a role's refusals lengthen it, its answer ends it", () => {
+  const at = (minute: number, id: string, answer: ExecutorResponse | 'interrupted'): AttemptRow =>
+    ({ attemptId: id, startedAt: T(minute), endedAt: T(minute), outcome: answer === 'interrupted' ? answer : answer.kind, response: answer === 'interrupted' ? null : answer }) as unknown as AttemptRow;
+  const role = (minute: number, id: string, answer: ExecutorResponse | null): RoleCallRow =>
+    ({ callId: id, startedAt: T(minute), endedAt: answer ? T(minute) : null, outcome: answer?.kind ?? null, response: answer }) as unknown as RoleCallRow;
+  const made = callsAsMade([at(1, 'a1', DONE), at(5, 'a2', DONE)], [role(2, 'j1', refused()), role(3, 'j2', refused()), role(6, 'j3', refused())]);
+  assert.deepEqual(made.map((c) => c.attemptId), ['a1', 'j1', 'j2', 'a2', 'j3']);
+  // A call made at the same time as an attempt stands after it.
+  assert.deepEqual(callsAsMade([at(1, 'a1', DONE)], [role(1, 'r1', null)]).map((c) => c.attemptId), ['a1', 'r1']);
+  assert.deepEqual(callsAsMade([], []), []);
+  // The attempt that went through between them ends the first row: the newest refusal stands alone.
+  assert.deepEqual([limitRow(made, [])?.first, limitRow(made, [])?.refusals], ['j3', 1]);
+  assert.deepEqual([limitRow(made.slice(0, 3), [])?.first, limitRow(made.slice(0, 3), [])?.refusals], ['j1', 2]);
+  // A role that answered ends the row as an attempt does; one cut short by a restart is passed over.
+  const answered = callsAsMade([at(1, 'a1', refused())], [role(2, 'j1', DONE), role(3, 'j2', refused())]);
+  assert.equal(limitRow(answered, [])?.refusals, 1);
+  const cut = callsAsMade([at(1, 'a1', refused())], [role(2, 'j1', null), role(3, 'j2', refused())]);
+  assert.equal(limitRow(cut, [])?.refusals, 2);
+});
+
+test('an order that waited goes on at its own step: a role is asked again, and the work before it is not made again', () => {
+  assert.deepEqual(
+    ['intake', 'negotiate', 'review', 'resolve', 'arbitrate', 'execute', null].map(goingOnFrom),
+    ['draft', 'draft', 'review', 'running', 'running', 'queued', 'queued'],
+  );
+});
 
 test('a refusal that passes by itself is one only for a used-up quota, and both parsers keep the mark', () => {
   const given = { kind: 'unavailable', reason: 'quota', detail: 'x', usage: [] };

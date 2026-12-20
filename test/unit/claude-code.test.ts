@@ -12,7 +12,7 @@ import { checkClaudeLogin, claudeLoginDir } from '../../src/executor/claude-logi
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { objectionsSection, returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type RenewalAnswer, type RenewRequest, type RenewResult, type SpawnOptions } from '../../src/executor/adapter.ts';
-import { parseNegotiateResponse } from '../../src/executor/roles.ts';
+import { parseNegotiateResponse, type RoleRequest } from '../../src/executor/roles.ts';
 import {
   billingSourceOf,
   CLAUDE_CODE_HOSTS,
@@ -27,6 +27,7 @@ import {
   intakePrompt,
   probeClaudeCode,
   readAnswer,
+  readRoleAnswer,
   roleUsageOf,
   usageOf,
   WORK_SCHEMA,
@@ -296,6 +297,12 @@ test('a used-up limit and a refused login are the executor being unavailable, wi
   };
   assert.deepEqual([refusedFor('claude-code:subscription:max'), refusedFor('claude-code:subscription:pro')], [{ until: null }, { until: null }]);
   assert.deepEqual([refusedFor('claude-code:api_key:ANTHROPIC_API_KEY'), refusedFor('claude-code:subscription:max', 401)], [null, null]);
+  // A role's call carries the same mark, so that the role is asked again after the limit (section 3 of the specification).
+  const roleRefusedFor = (source: string): unknown => {
+    const got = readRoleAnswer(result({ is_error: true, api_error_status: 429, result: 'no' }), { purpose: 'judge', roleCallId: 'rc_1' } as unknown as RoleRequest, source, 1, () => {});
+    return got.kind === 'unavailable' ? (got.passes ?? null) : 'another kind';
+  };
+  assert.deepEqual([roleRefusedFor('claude-code:subscription:max'), roleRefusedFor('claude-code:api_key:ANTHROPIC_API_KEY')], [{ until: null }, null]);
   for (const status of [401, 403]) {
     const login = read(result({ is_error: true, api_error_status: status, result: 'invalid token' }));
     assert.deepEqual([login.kind, login.kind === 'unavailable' && login.reason], ['unavailable', 'login']);

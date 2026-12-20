@@ -156,7 +156,7 @@ import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaselin
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
-import { limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitWait } from './limit-wait.ts';
+import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -174,7 +174,7 @@ import { closeOrder } from './report.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
 import { measuredTokens, summarizeUsage } from './usage.ts';
-import { loadOrder, transition } from './transitions.ts';
+import { goingOnFrom, loadOrder, transition } from './transitions.ts';
 
 export { SERVICE_ACTOR };
 
@@ -1735,6 +1735,7 @@ export class Engine {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
+      this.executorAnswered(row, response, now);
       const evaluator = roleActor('negotiate', call.executor, call.model);
       const round = this.answeredNegotiations(row).length;
       const proposer = this.lastIntakeExecutor(row);
@@ -1771,7 +1772,8 @@ export class Engine {
           // The hold on Vigivela's login: the order waits as intake does, so that a person's retry lifts the hold and the draft is reviewed again.
           const intake = listAttempts(this.db, row.orderId, row.revision, 'intake').at(-1);
           if (response.hold === true && intake) this.waitForExecutor(row, intake, response.reason, `The evaluator could not be asked: ${response.detail}`, 'intake', now, true);
-          else none(`The evaluator could not be asked (${response.reason}: ${response.detail}).`);
+          // At the limit of a subscription the draft is reviewed after it, and not written again.
+          else if (!this.roleAtLimit(row, call, 'The evaluator', 'negotiate', intake?.number ?? null, now)) none(`The evaluator could not be asked (${response.reason}: ${response.detail}).`);
           break;
         }
         case 'error':
@@ -2922,6 +2924,14 @@ export class Engine {
         if (judging) markRoleCallApplied(this.db, judging.call.callId, now);
         return;
       }
+      if (judging) {
+        this.executorAnswered(current, judging.call.response, now);
+        // With accept at auto the judgment decides: one the limit of a subscription refused is made after it, and no review is recorded meanwhile.
+        if (judging.mode === 'auto' && this.roleAtLimit(current, judging.call, 'The evaluator', 'review', attempt.number, now)) {
+          markRoleCallApplied(this.db, judging.call.callId, now);
+          return;
+        }
+      }
       const judgment = judging ? this.judgment(judging, revision.workOrder, checks.criteria, artifacts, now) : null;
       let concluded = false;
       const criteria = judgment?.criteria ?? checks.criteria;
@@ -3714,7 +3724,7 @@ export class Engine {
     if (!gate) return { person: this.unblockIsPersons() };
     const executor = this.executorFor(row.projectId);
     if (!executor?.resolve) return { person: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the resolver. A person decides.` };
-    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => c.outcome !== 'interrupted').length;
+    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => !usesNoAttempt(c)).length;
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
     const caps = resolverCaps(gate.rules.limits, asked, used, grant.limits.maxTokens);
     return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };
@@ -3991,6 +4001,7 @@ export class Engine {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
+      this.executorAnswered(row, response, now);
       const clarifying = this.clarificationAsked(row.orderId);
       if (clarifying) {
         if (call.subject === clarifying.blockId) this.applyClarification(call, row, clarifying, response, now);
@@ -4015,6 +4026,11 @@ export class Engine {
       // The gate is read again: the owner may have accepted another policy, or the wall may be gone.
       if (!gate || !rules) {
         this.toPerson(row, asked, this.unblockIsPersons(), now);
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      // With unblock at auto the resolver's answer decides: at the limit of a subscription it is asked again after it.
+      if (gate.mode === 'auto' && this.roleAtLimit(row, call, 'The resolver', 'resolve', asked.attempt, now)) {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
@@ -4146,6 +4162,8 @@ export class Engine {
       this.questionToPerson(row, question, block, this.clarifyIsPersons(), now);
       return;
     }
+    // With clarify at auto the resolver's answer is given to the worker: at the limit of a subscription it is asked again after it.
+    if (gate.mode === 'auto' && this.roleAtLimit(row, call, 'The resolver', 'resolve', block.attempt, now)) return;
     const decider = roleActor('resolve', call.executor, call.model);
     const conclude = (verdict: 'allow' | 'escalate', reason: string, stateVersion: number | null): void =>
       insertSystemDecision(this.db, {
@@ -4368,10 +4386,18 @@ export class Engine {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
+      this.executorAnswered(row, response, now);
       if (!proposal) this.arbitrationNotOnRecord(row, 'The arbiter answered, but the change it was asked about is not on record.', now);
-      else this.settleArbitration(row, proposal, arbiterConclusion(response, proposal.changed), call, now);
+      else if (!this.arbiterAtLimit(row, proposal, call, now)) this.settleArbitration(row, proposal, arbiterConclusion(response, proposal.changed), call, now);
       markRoleCallApplied(this.db, call.callId, now);
     });
+  }
+
+  // Where the arbiter's answer decides (the change gate at auto, the rules allow the change and ask the arbiter), a call
+  // the limit of a subscription refused is made again after it. Call inside transaction().
+  private arbiterAtLimit(row: OrderRow, proposal: ChangeProposal, call: RoleCallRow, now: string): boolean {
+    const { gate, verdict } = this.ruleVerdict(row, proposal);
+    return gate?.mode === 'auto' && verdict?.verdict === 'allow' && gate.rules.change.arbiter === true && this.roleAtLimit(row, call, 'The arbiter', 'arbitrate', null, now);
   }
 
   // What the arbiter concluded (or, with no call, why it was not asked) is
@@ -5131,7 +5157,7 @@ export class Engine {
     if (!gate) return { person: this.clarifyIsPersons() };
     const executor = this.executorFor(row.projectId);
     if (!executor?.resolve) return { person: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the resolver. A person answers.` };
-    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => c.outcome !== 'interrupted').length;
+    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => !usesNoAttempt(c)).length;
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
     const caps = resolverCaps(gate.rules.limits, asked, used, activeAuthorization(this.db, row.orderId, row.revision)?.limits.maxTokens ?? null, 'A person answers.');
     return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };
@@ -5146,8 +5172,8 @@ export class Engine {
 
   // The executor answered a call. If the order had waited for it to be usable
   // again, it got past that block without a person.
-  private executorAnswered(row: OrderRow, response: ExecutorResponse, now: string): void {
-    if (response.kind === 'unavailable' || (response.kind === 'error' && response.retryable)) return;
+  private executorAnswered(row: OrderRow, response: ExecutorResponse | RoleResponse | null, now: string): void {
+    if (response === null || response.kind === 'unavailable' || (response.kind === 'error' && response.retryable)) return;
     endBlocks(this.db, row.orderId, (b) => b.kind === 'unavailable', { ending: 'recovered', by: SERVICE_ACTOR, what: `The executor answered the call (${response.kind}).` }, now);
   }
 
@@ -5177,7 +5203,7 @@ export class Engine {
   // Otherwise, and at the caps, a person decides. Call inside transaction().
   private waitOnExecutor(
     row: OrderRow,
-    attempt: AttemptRow,
+    attempt: RefusedCall,
     wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string; hold?: boolean; passes?: Passing | null },
     now: string,
   ): void {
@@ -5189,7 +5215,7 @@ export class Engine {
     let concluded: GateVerdict | null = null;
     let delayMs: number | null = null;
     let why = '';
-    const limit = wait.passes ? limitRow(listAttemptsAsMade(this.db, row.orderId), listEvents(this.db, row.orderId)) : null;
+    const limit = wait.passes ? limitRow(callsAsMade(listAttemptsAsMade(this.db, row.orderId), listRoleCalls(this.db, row.orderId)), listEvents(this.db, row.orderId)) : null;
     let asked = false;
     if (!mayResume(wait.cause)) {
       why = personsBecause(wait.cause);
@@ -5240,7 +5266,7 @@ export class Engine {
       {
         kind: 'unavailable',
         attempt: attempt.number,
-        step: wait.step === 'intake' ? 'intake' : 'execute',
+        step: wait.step === 'intake' || wait.step === 'negotiate' ? 'intake' : wait.step === 'review' ? 'review' : 'execute',
         facts: facts(wait.detail, { cause: wait.hold === true ? HOLD_CAUSE : wait.cause, ...(limit && wait.passes ? { passes: wait.passes } : {}) }),
         rung: resumeAt === null ? 4 : 1,
         what: `${before}${resumeAt === null ? `${why} A person decides.` : `The service ${limit ? 'tries again' : 'retries the call by itself'} at ${resumeAt}.`}`,
@@ -5359,7 +5385,7 @@ export class Engine {
             orderId: row.orderId,
             expectedVersion: row.stateVersion,
             from: [row.state],
-            to: row.step === 'intake' ? 'draft' : 'queued',
+            to: goingOnFrom(row.step),
             kind: 'resumed',
             actor: SERVICE_ACTOR,
             reason: `The service retried the call by itself. It had waited on: ${block.facts.detail}`,
@@ -5407,13 +5433,24 @@ export class Engine {
     }
   }
 
-  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: UnavailableReason, detail: string, step: string, now: string, hold = false, passes: Passing | null = null): void {
+  private waitForExecutor(row: OrderRow, attempt: RefusedCall, reason: UnavailableReason, detail: string, step: string, now: string, hold = false, passes: Passing | null = null): void {
     this.waitOnExecutor(
       row,
       attempt,
       { to: 'waiting_for_executor', kind: 'executor_unavailable', cause: reason, waitingCause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).`, step, hold, passes },
       now,
     );
+  }
+
+  // A judging role met the limit of a subscription where its answer decides or shapes something: the order waits for the
+  // end of the limit as work does, at the role's step, and the same role is asked again (tasks/2026-12-20-subscription-
+  // limit-wait, section 3). False where the refusal says nothing of a limit that passes by itself. Call inside transaction().
+  private roleAtLimit(row: OrderRow, call: RoleCallRow, role: string, step: 'negotiate' | 'review' | 'resolve' | 'arbitrate', attempt: number | null, now: string): boolean {
+    const response = call.response;
+    const passes = passingOf(response);
+    if (passes === null || response?.kind !== 'unavailable') return false;
+    this.waitForExecutor(row, { attemptId: call.callId, number: attempt }, response.reason, `${role} could not be asked: ${response.detail}`, step, now, false, passes);
+    return true;
   }
 
   private failedCall(row: OrderRow, attempt: AttemptRow, message: string, retryable: boolean, step: string, now: string): void {
@@ -5425,6 +5462,9 @@ export class Engine {
     this.waitOnExecutor(row, attempt, { to: 'waiting_for_retry', kind: 'temporary_failure', cause: 'temporary_failure', waitingCause: 'temporary_failure', detail: reason, step }, now);
   }
 }
+
+// The call an order waits on: an attempt, or a call of a judging role (its call id), with the number of the attempt the block is about.
+type RefusedCall = { attemptId: string; number: number | null };
 
 // What a block's facts name as its cause where the hold on Vigivela's login of Claude Code caused it (`billing` otherwise).
 export const HOLD_CAUSE = 'billing_hold';

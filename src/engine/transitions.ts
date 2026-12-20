@@ -47,6 +47,23 @@ export function staleState(row: OrderRow, seen: number): VigivelaError {
 }
 
 // Call inside transaction(). Returns the order as written.
+// The state in which an order that waits goes on at its step, when the call it waited for is made again: by the service
+// after a wait, or at a person's retry. A judging role is asked again at its own step, not the work before it.
+export function goingOnFrom(step: string | null): OrderState {
+  switch (step) {
+    case 'intake':
+    case 'negotiate':
+      return 'draft';
+    case 'review':
+      return 'review';
+    case 'resolve':
+    case 'arbitrate':
+      return 'running';
+    default:
+      return 'queued';
+  }
+}
+
 export function transition(db: Database, input: TransitionInput, now: string): OrderRow {
   const row = loadOrder(db, input.orderId);
   if (row.stateVersion !== input.expectedVersion) throw staleState(row, input.expectedVersion);
