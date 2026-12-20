@@ -4,9 +4,9 @@ summary: The service calls the model itself, outside the wall, and carries out e
 category: decisions
 tags: [decisions, executors, billing, containment, secrets]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-19-usage-record/spec.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-20-model-api-cost-limits/spec.md]
 created: 2026-12-13
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # The model API as a project's executor
@@ -35,7 +35,13 @@ A tool call's input is read from the text the model service sent, as one whole J
 
 ## Limits and usage
 
-One usage record for each request, made when it returns, so a call that is cut short keeps what it spent. A request whose answer could not be read is recorded as unmeasured, which makes the order's total unknown instead of too low. A call stops when its requests have used what was left of the order's token budget, at 50 requests, and at its time limit. The budget is looked at before each request, so a call can pass it by one request at most.
+One usage record for each request, made when it returns, so a call that is cut short keeps what it spent. A request whose answer could not be read is recorded as unmeasured, which makes the order's total unknown instead of too low. Every call of an order stops when its requests have used what was left of the order's token limit, at 50 requests (12 for a role, one for the arbiter), and at its time limit. The limit is looked at before each request, so a call can pass it by one request at most.
+
+Since 2026-12-20 the limit holds for the intake and the evaluator too. Before an approval it is the one the proposal will carry: the draft's, or the one the executor was chosen with. It reaches the call beside the request, with the tools, because the digest of a role's request is evidence of what was asked, and because a judgment must not depend on what it costs. Only an adapter that names the limits it was chosen with is held to one before an approval, so Claude Code is not. The user had set token limits aside on 2026-12-19, since tokens of different models do not cost the same, and agreed to this on 2026-12-20: what is left is worked out in one function (`leftOf` in `src/engine/claims.ts`), where a limit weighted by price can take its place.
+
+## A request is sent once
+
+Since 2026-12-20 the service alone decides whether a request is made again. The provider's client is made without retries of its own, and every request has a connection of its own, because Bun's `fetch` can send one again by itself on a kept connection. A turn is sent three times at most. Where a request was sent and no whole answer came, it is on record with an unknown size before the turn is asked for again: it may have been paid for. Where no connection was made, or the provider refused for the moment, it is asked for again after the wait the provider names, and no record is made. Why ask again at all: a call that ends begins its conversation anew, which costs every turn made so far. What the two kinds are, and what is only assumed about refusals with a status of 500 and above, is in `tasks/2026-12-20-model-api-cost-limits/spec.md`, section 2.
 
 Since 2026-12-19 a request under way when the time limit or the service ends the call also leaves a record of unknown size. Each record names the models that answered, from the attempts the provider lists; where a fallback took over and an attempt has no name, the models are unknown and not guessed. What a record holds is on [[decisions/engine-and-acceptance]].
 

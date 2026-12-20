@@ -6,7 +6,7 @@ tags: [lessons, testing, delegation, containment]
 status: seedling
 sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md, tasks/2026-12-15-judging-roles-mac-round/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-20
 ---
 
 # Judging roles lessons
@@ -89,7 +89,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The header of the live script for the roles said that a run of four orders spends at most four times an order's budget, and the lead told the owner the same. Only the worker's calls and the resolver's stop at the budget. The intake call, the evaluator's calls and the arbiter's end after a number of requests, whatever they have used.
 - **Signal.** The verifier's brief asked for the bound to be shown from the product, call by call, with `path:line`.
-- **Tripwire.** `grep -n "remainingLimits: null\|MAX_ROLE_REQUESTS, null" src/engine/engine.ts src/executor/model-api.ts` lists the calls that no budget stops. A number about money is said to the owner only after each call that can spend has its stop named. The corrected statement then failed twice more, each time for a list that left a case out: first that an objection repeats the draft and the evaluator's reading, then that a denied change lets the arbiter be asked again. A statement of what is not bounded names the class and gives examples; it does not claim a complete list.
+- **Tripwire.** (Until 2026-12-20, `grep -n "remainingLimits: null\|MAX_ROLE_REQUESTS, null"` listed the calls that no budget stopped. Since then every call of an order on the model API stops at its limit, the arbiter's one request aside; `test/integration/drill-model-limit.test.ts` shows it call by call. A canary run has no limit but its requests.) A number about money is said to the owner only after each call that can spend has its stop named. The corrected statement then failed twice more, each time for a list that left a case out: first that an objection repeats the draft and the evaluator's reading, then that a denied change lets the arbiter be asked again. A statement of what is not bounded names the class and gives examples; it does not claim a complete list.
 
 ## A field that says "handled" was reported as "acted on"
 

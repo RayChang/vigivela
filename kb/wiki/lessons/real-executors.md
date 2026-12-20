@@ -6,7 +6,7 @@ tags: [lessons, executors, testing]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md]
 created: 2026-12-13
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # Real executor lessons
@@ -258,6 +258,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The rule that takes addresses out of a program's words began with `[characters]+@`. On a long text with no space and no `@`, it is tried again from every character and reads to the end each time: 80 000 letters took 14.6 seconds, and the service answers nobody meanwhile. A second rule, for tokens in a renewal's words, did the same on a text with many dashes.
 - **Signal.** A unit test with 70 000 letters took 22 seconds alone and went over its 30-second limit beside others. It had been slow since it was written, and passed.
 - **Tripwire.** `test/unit/masking.test.ts` gives every masking rule 40 000 characters of twelve shapes and allows a second for each, and compares the changed rules with the plain pattern on every short text. A new masking rule is added to both. A unit test that takes seconds is looked into and not only given a longer limit.
+
+## Two layers below the product repeated a paid request, and nothing was on record
+
+- **Failure mode.** The provider's client repeats a failed request up to twice by default, and Bun 1.3.11's `fetch` once more where a kept connection drops. One turn arrived up to four times with no usage entry, because only an answer that could not be read was recorded and a dropped connection was not. The open item had first been put off as not reachable from the product, which was true of the other provider's client only.
+- **Signal.** A stand-in on a bare socket that counts what arrives, driven through the product's own class. A first trial with the provider's client alone had missed that no entry was kept, and had taken a difference between two versions of Bun for one between Linux and the Mac.
+- **Tripwire.** `test/unit/model-api-requests.test.ts` compares arrivals with entries for each way a turn can fail. It is run with the suite's Bun and with a newer one. Before a client library or Bun is upgraded, this file is what says whether the number of requests is still the service's own. A trial of a cost goes through the class the product uses, and looks at the records too.
 
 ## See also
 

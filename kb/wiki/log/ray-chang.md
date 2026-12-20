@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-20] capture | What a call of the model API may cost
+- The service alone repeats a request, each that may have been paid for is on record, and an order's token limit holds for the intake and the evaluator.
+- Pages updated: [[decisions/model-api-executor]], [[lessons/real-executors]], [[lessons/judging-roles]]
+
 ## [2026-12-20] capture | Telling the owner of a waiting order, and an order that an error stopped
 - One meaning of a wait for the list, the command and the owner's program; three faults of an order that an error stops, two found by drills and one by a verifier.
 - Pages created: [[decisions/owner-notices]], [[lessons/owner-notices]]
