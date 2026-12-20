@@ -44,7 +44,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 
 ## 4. Decided, for the formal release
 
-22. **Done on 2026-12-21** (`tasks/2026-12-21-public-history-cleanup/todo.md`): the details in the public history from before 2026-12-12 are cleared from every commit on `develop` and `main`. Still open there: GitHub shows the old commits to whoever knows their ID until its Support removes them.
+22. **Done and closed on 2026-12-21** (`tasks/2026-12-21-public-history-cleanup/todo.md`): the details in the public history from before 2026-12-12 are cleared from every commit on `develop` and `main`. GitHub still shows an old commit to whoever knows its ID; the user decided to leave it at that.
 23. `main` holds the first commit only. It is brought up to date at the formal release (the user, 2026-12-20).
 
 ## 5. Smaller follow-ups, recorded and not checked again

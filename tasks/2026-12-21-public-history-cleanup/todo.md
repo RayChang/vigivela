@@ -18,8 +18,8 @@ The user decided on 2026-12-20 to clear item 22 of `tasks/open-items.md`, and to
 - [x] The user puts the copy in the place of the published history (a forced push, guarded by the expected old commits).
 - [x] Search a fresh download from GitHub.
 - [x] Move the work in progress and the Mac's copy to the new history.
-- [ ] Ask GitHub Support to remove the old commits (the user; the request is drafted for them).
-- [ ] Remove the old branches and worktrees (needs the user's word; list them first).
+
+**Closed by the user on 2026-12-21.** GitHub Support is not asked to remove the old commits, and the old branches and worktrees stay as they are.
 
 ## Results (2026-12-21)
 
@@ -37,8 +37,8 @@ The user decided on 2026-12-20 to clear item 22 of `tasks/open-items.md`, and to
 
 The way to the result: `git filter-repo` was tried first. It drops signatures and left three commit IDs behind that a file named before it had reached those commits, so a script of our own built the new commits in order of date.
 
-## Open items
+## What stays as it is
 
-1. GitHub shows an old commit to whoever knows its ID (seen on 2026-12-21, after the push). Its documentation says Support removes such commits only where it judges the data sensitive and the risk cannot be removed by changing a credential. It may refuse. Deleting the repository and making it anew is the other way; it has not been looked into.
-2. **What keeps the details from coming back.** A copy with the old history must never be pushed: before a push, check that the outgoing commits stand on `origin/develop`. Search the outgoing diff for the cleared strings. This record does not name them, nor any old commit ID, because either would lead a reader to the old content.
+1. GitHub shows an old commit to whoever knows its ID (seen on 2026-12-21, after the push). Its documentation says Support removes such commits only where it judges the data sensitive and the risk cannot be removed by changing a credential. The user decided to leave it at that.
+2. **What keeps the details from coming back.** Branches and worktrees on the old history are still on the user's two machines. None of them may be pushed: before a push, check that the outgoing commits stand on `origin/develop`. Search the outgoing diff for the cleared strings. This record does not name them, nor any old commit ID, because either would lead a reader to the old content.
 3. The old-to-new list of commit IDs is kept with the backup, outside the repository.
