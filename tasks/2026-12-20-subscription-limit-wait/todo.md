@@ -67,7 +67,7 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 
 ### Slice 2: the judging roles wait as well (2026-12-21)
 
-- Starting commit `35af245`'s parent line: slice 1 on `develop` (`1509e55`); built in `ba70766`, documents in `4d692ea`.
+- Starting from slice 1 on `develop` (`1509e55`); built in `ba70766`, documents in `4d692ea`.
 - Red first: `test/integration/drill-limit-roles.test.ts` (7 drills) against the program of slice 1: 6 failed as the user would have seen it (the review of the draft passed over, the judgment, the resolver at a block and at a question, and the arbiter sent to a person; the order at the bound never reached); the seventh, the judgment in `shadow`, passed before and after, as it should. New unit tests for `callsAsMade` and `goingOnFrom` could not load before the change; the one for the mark on a role's answer passed before, because slice 1 had already given it.
 - `bun run typecheck` → no error; unit suite 546 pass, 5 skip, 0 fail; the drills of the roles, the waits and the ladder (15 files) 275 pass, 0 fail.
 - Whole suite on Linux, `4d692ea`: exit 0, 1324 pass, 25 skip, 0 fail, 1349 tests in 115 files, 2579 s; conformance the same as MemorySaver.
