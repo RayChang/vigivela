@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-20] capture | The status of an order in the owner's words
+- The next action names who works, the attempt and the start; a command it gave could not be typed as shown.
+- Pages updated: [[lessons/acme-pilot]]
+
 ## [2026-12-19] capture | The form of a check's name in the schema of a proposal
 - The program now stops a misnamed check within the run; the correction run stays for what the schema does not say.
 - Pages updated: [[decisions/claude-code-executor]], [[lessons/real-executors]]

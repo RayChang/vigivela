@@ -42,11 +42,28 @@ The other sentences were read and stay: they say what to do in plain words and g
 
 ## Checklist
 
-- [ ] Tests red, then green
-- [ ] The whole suite on Linux and on a Mac
-- [ ] A verifier that did not write it
+- [x] Tests red, then green
+- [x] The whole suite on Linux and on a Mac
+- [x] A verifier that did not write it
 - [ ] Ask before merging
 
 ## Results
 
-(to be written)
+Started from `develop` `8c8a120`. Branch `feature/plain-order-status`, code in `2815d6e`.
+
+- Red before the code: the new drill, the unit test and the assertions tightened in eight existing files, each for its old sentence (or the missing module). Green after it: 19 tests in those ten files.
+- A verifier that did not write it: PASS, no defects. With the attempt left out, with a wrong purpose in one role's sentence, or without the reason in the cancel command, a test failed each time.
+- The whole suite at `2815d6e` on 2026-12-20 (`bun run typecheck`, `bun run test` with its build; checkpointer conformance on both: same results as MemorySaver):
+
+| System | Pass | Skip | Fail | Tests | Duration |
+|---|---|---|---|---|---|
+| Linux | 1225 | 25 | 0 | 1250 in 105 files | 35 min |
+| Mac | 1201 | 49 | 0 | 1250 in 105 files | 19 min |
+
+Left as they are, noted by the verifier:
+
+- Where an order waits for an executor and the person has chosen another one meanwhile, the sentence names the one chosen now and not the one that became unavailable (`src/service/handlers.ts`, `waiting_for_executor`). The commands are right either way, and the reason under `waiting` is the stored one.
+- For a moment between a start of the service and its recovery, a call cut short by the stop may still read as under way.
+- A call of more than a day reads "26 h 5 min ago"; a call's time limit is far below that.
+
+Not done here: the owner is still told nothing without asking (plan item E1), and nothing shows progress within a call (E3).

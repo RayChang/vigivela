@@ -152,6 +152,8 @@ The items above make the service's own record complete. These make the way there
 
 ### E2. Status in the owner's words
 
+Built on 2026-12-20: `tasks/2026-12-20-plain-order-status/todo.md`.
+
 - **Why.** A running order reads "executor: Carry out step execute." (finding 2): internal words, with no attempt number and no start time.
 - **Today.** The sentence is built in `src/service/handlers.ts` L453 and printed as it is (`src/cli/format.ts` L131 and L461). The attempt's number and start time are stored.
 - **Change.** Say what is being done, by which executor, in which attempt and since when, for example "Claude Code is working on the order (attempt 1, since 02:56)". The sentences of the other states are read through in the same change.
