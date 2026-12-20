@@ -2,6 +2,8 @@
 // then the order waits for its owner (tasks/2026-12-20-notify-waiting-owner, section 13).
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
@@ -76,6 +78,40 @@ for (const { fault, start, step, asked } of CASES) {
     assert.equal(engineErrors(d), 0);
   }, 60_000);
 }
+
+test('an error around the call of a role leaves no call open, and the retry asks afresh', async () => {
+  const draft = proposal({ budget: { maxTokens: 5000, maxAttempts: 3 } });
+  const d = await setup(
+    script([{ match: 'do it', intake: [{ respond: 'proposal', proposal: draft }, { respond: 'proposal', proposal: draft }], negotiate: [{ respond: 'agree' }, { respond: 'agree' }, { respond: 'agree' }], execute: [WRITES] }]),
+    {},
+    'project',
+    { VIGIVELA_TEST_FAULT: 'role_error' },
+  );
+  await acceptPolicy(d, { gates: { start: 'auto' }, admission: [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 10_000, maxAttempts: 6 }], limits: { negotiationRounds: 1 } });
+  const orderId = await submit(d, 'do it');
+  const s = await until(d, orderId, 'the block', inState('blocked'));
+  assert.match(s.waiting?.detail ?? '', /^An error inside Vigivela stopped the drafting of the work order twice \(test fault: role_error\)/);
+  const calls = queryDb<{ outcome: string | null; ended_at: string | null; applied_at: string | null }>(d.sb, 'SELECT outcome, ended_at, applied_at FROM role_calls WHERE order_id = ?', orderId);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.outcome === 'interrupted' && c.ended_at !== null && c.applied_at !== null), JSON.stringify(calls));
+  await restart(d, { VIGIVELA_TEST_FAULT: undefined });
+  await decideOk(d, 'retry', orderId, s.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.equal((await report(d, orderId)).report?.usage.unmeasuredCalls, 2, 'what the two calls used is unknown, and said so');
+}, 60_000);
+
+test('the work copy of an attempt that an error stopped is gone when the order waits', async () => {
+  const edits = { respond: 'artifacts', files: [], edits: [{ path: 'result.txt', content: 'one\n' }] };
+  const d = await setup({ ...script([{ ...WORK, execute: [edits, edits, edits] }]), writes: 'work_copy' }, {}, 'project', { VIGIVELA_TEST_FAULT: 'work_apply_error' });
+  const orderId = await approved(d);
+  const s = await until(d, orderId, 'the block', inState('blocked'));
+  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'work')), []);
+  await restart(d, { VIGIVELA_TEST_FAULT: undefined });
+  await decideOk(d, 'retry', orderId, s.stateVersion);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  assert.equal(readFileSync(join(d.project, 'result.txt'), 'utf8'), 'one\n');
+}, 60_000);
 
 test('the owner can also close the order that an error stopped, as failed or cancelled', async () => {
   const d = await faulty('work_error');

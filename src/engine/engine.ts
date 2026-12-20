@@ -213,8 +213,8 @@ interface RunRecorder {
 // engine does not foresee, each time its point is reached, or with errors_once the first
 // time only for each order: before the intake's call (intake_error) and once its answer is
 // on record (intake_apply_error), the same for the work (work_error, work_apply_error), in a
-// review (review_error), where an order is set to wait (wait_error), and where the service
-// starts a retry it owes (resume_error).
+// review (review_error), before the answer of a role is on record (role_error), where an order
+// is set to wait (wait_error), and where the service starts a retry it owes (resume_error).
 export const FAULTS = [
   'crash_after_publish_write',
   'race_second_worker',
@@ -225,6 +225,7 @@ export const FAULTS = [
   'work_error',
   'work_apply_error',
   'review_error',
+  'role_error',
   'wait_error',
   'resume_error',
   'errors_once',
@@ -473,7 +474,10 @@ export class Engine {
     if (this.stopping) return;
     // An order whose project has no executor stays as it is: nothing could work it.
     const order = getOrderById(this.db, orderId);
-    if (!order || !this.executorFor(order.projectId)) return;
+    if (!order || !this.executorFor(order.projectId)) {
+      this.runErrors.delete(orderId);
+      return;
+    }
     if (this.runners.has(orderId)) {
       this.dirty.add(orderId);
       return;
@@ -543,16 +547,30 @@ export class Engine {
 
   private blockAfterErrors(row: OrderRow, step: WorkStep, error: unknown): void {
     const now = this.now();
-    const purpose = step === 'intake' ? 'intake' : 'execute';
+    const attempts = listAttempts(this.db, row.orderId, row.revision, step === 'intake' ? 'intake' : 'execute');
     transaction(this.db, () => {
       // A call that was begun and never answered is over, and what it used is unknown.
-      for (const attempt of listAttempts(this.db, row.orderId, row.revision, purpose)) {
-        if (attempt.endedAt) continue;
-        finishAttempt(this.db, attempt.attemptId, 'interrupted', null, now);
-        this.recordCutShort(row, attempt);
+      for (const attempt of attempts) {
+        if (!attempt.endedAt) {
+          finishAttempt(this.db, attempt.attemptId, 'interrupted', null, now);
+          this.recordCutShort(row, attempt);
+        } else if (attempt.response && !attempt.appliedAt && step !== 'intake') {
+          // A retry begins the work anew. (A draft on record is taken up by the retry of the intake.)
+          markAttemptApplied(this.db, attempt.attemptId, now);
+        }
+      }
+      // The calls of the roles too: a retry goes back to the step they belonged to and asks afresh.
+      for (const call of listRoleCalls(this.db, row.orderId)) {
+        if (call.appliedAt !== null) continue;
+        if (call.response === null) {
+          finishRoleCall(this.db, call.callId, 'interrupted', null, now);
+          this.recordRoleCutShort(row, call, now);
+        }
+        markRoleCallApplied(this.db, call.callId, now);
       }
       blockOrder(this.db, row, { kind: SERVICE_ERROR, reason: serviceErrorReason(step, error), step, commands: ['retry', 'fail', 'cancel'] }, now);
     });
+    if (step === 'execute') for (const attempt of attempts) if (!attempt.appliedAt) this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
     this.log(`order ${row.orderId}: blocked after two errors in a row in the same step; a person decides`);
   }
 
@@ -3888,6 +3906,7 @@ export class Engine {
       await held?.dispose?.();
     }
     if (this.stopping) throw new Error('The service is stopping.');
+    this.faultAt('role_error', row.orderId);
     const now = this.now();
     const recorded = response;
     transaction(this.db, () => {
