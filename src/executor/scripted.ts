@@ -48,7 +48,7 @@
 //                                    { "path", "remove": true }, { "path", "linkTo": target },
 //                                    { "path", "hardLinkTo": absolute path }, { "path", "pipe": true },
 //                                    { "path", "lockedDir": true } (a directory nobody may read)
-//   { "respond": "unavailable", "reason", "detail" }
+//   { "respond": "unavailable", "reason", "detail", "passes"?: { "until": time or null } }
 //   { "respond": "error", "message", "retryable" }
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
@@ -442,7 +442,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         await waitForAbort(signal);
         return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };
       case 'unavailable':
-        return { kind: 'unavailable', reason: String(step.reason), detail: String(step.detail ?? ''), usage };
+        return { kind: 'unavailable', reason: String(step.reason), detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes }) };
       case 'error':
         return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
       case 'agree':
@@ -590,7 +590,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         return { kind: 'result', proposal: null, artifacts: published, summary: typeof step.summary === 'string' || also !== '' ? `${typeof step.summary === 'string' ? step.summary : ''}${also}`.trim() : null, usage };
       }
       case 'unavailable':
-        return { kind: 'unavailable', reason: String(step.reason) as never, detail: String(step.detail ?? ''), usage };
+        return { kind: 'unavailable', reason: String(step.reason) as never, detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes as never }) };
       case 'error':
         return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
       case 'wait':

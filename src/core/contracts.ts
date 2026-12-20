@@ -460,6 +460,12 @@ export interface BlockPath {
 }
 
 // What the service recorded about a block. Every field is always present.
+// A refusal that ends without anybody doing anything, as the limit of a
+// subscription does, and when, where the executor names the time.
+export interface Passing {
+  until: string | null;
+}
+
 export interface BlockFacts {
   // One sentence written by the service.
   detail: string;
@@ -475,6 +481,8 @@ export interface BlockFacts {
   questionId: string | null;
   // stop_condition: the condition of the agreement, word for word.
   condition: string | null;
+  // unavailable: the cause is a limit that passes by itself. Absent for every other cause.
+  passes?: Passing;
 }
 
 // One thing that was tried or happened on a rung of the ladder.
@@ -484,6 +492,8 @@ export interface BlockStep {
   rung: number;
   at: string;
   what: string;
+  // How many tries in a row, all refused by a limit that passes by itself, the step stands for. Absent on every other step.
+  tries?: number;
 }
 
 // recovered: the work got past it without a person. superseded: the work loop
@@ -549,6 +559,8 @@ export interface SystemDecision {
   // a decision recorded before policies existed.
   policyDigest: string | null;
   ruleId: string | null;
+  // Present where the decision is a row of tries at the limit of a subscription: how many, and when the last was made (`at` is the first).
+  tries?: { count: number; lastAt: string };
 }
 
 // A gate decision a person took, with what the system concluded beside it. In

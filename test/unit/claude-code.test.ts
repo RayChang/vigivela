@@ -289,6 +289,13 @@ test('a used-up limit and a refused login are the executor being unavailable, wi
   const quota = read(result({ is_error: true, api_error_status: 429, result: 'limit reached, resets at 3am' }));
   assert.deepEqual([quota.kind, quota.kind === 'unavailable' && quota.reason, quota.usage.length], ['unavailable', 'quota', 1]);
   assert.match(quota.kind === 'unavailable' ? quota.detail : '', /usage limit is reached: limit reached, resets at 3am/);
+  // The limit of a subscription passes by itself; a key's may need its owner, and a refused login never passes.
+  const refusedFor = (source: string, status = 429): unknown => {
+    const got = readAnswer(result({ is_error: true, api_error_status: status, result: 'no' }), request(), source, BUDGET);
+    return got.kind === 'unavailable' ? (got.passes ?? null) : 'another kind';
+  };
+  assert.deepEqual([refusedFor('claude-code:subscription:max'), refusedFor('claude-code:subscription:pro')], [{ until: null }, { until: null }]);
+  assert.deepEqual([refusedFor('claude-code:api_key:ANTHROPIC_API_KEY'), refusedFor('claude-code:subscription:max', 401)], [null, null]);
   for (const status of [401, 403]) {
     const login = read(result({ is_error: true, api_error_status: status, result: 'invalid token' }));
     assert.deepEqual([login.kind, login.kind === 'unavailable' && login.reason], ['unavailable', 'login']);

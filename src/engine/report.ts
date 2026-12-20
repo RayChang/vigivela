@@ -25,6 +25,7 @@ import { getRevision, listAttempts, listEvents, listOrderAttempts, listResolverA
 import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listIntents, listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
+import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
@@ -108,10 +109,21 @@ function latestArtifacts(db: Database, orderId: string, revision: number): Artif
 // in `auto`, and everything in `shadow`.
 export function autonomyDecisions(events: readonly OrderEvent[], concluded: readonly SystemDecisionRow[]): { decisions: SystemDecision[]; referred: ReferredDecision[] } {
   const tookByItself = (d: SystemDecisionRow): boolean => d.mode === 'auto' && (d.verdict === 'allow' || d.verdict === 'deny');
+  // Tries at the limit of a subscription follow each other for days: a row of them is one decision.
+  const rows = new Map<string, { count: number; lastAt: string }>();
+  const retries = events.filter((e) => {
+    const limit = e.kind === 'resumed' ? limitWaitOf(e) : null;
+    if (limit === null) return e.kind === 'resumed';
+    const row = rows.get(limit.first);
+    rows.set(limit.first, { count: (row?.count ?? 0) + 1, lastAt: e.createdAt });
+    return row === undefined;
+  });
+  const triesOf = (e: OrderEvent): { tries?: { count: number; lastAt: string } } => {
+    const tries = rows.get(limitWaitOf(e)?.first ?? '');
+    return tries ? { tries } : {};
+  };
   const decisions: SystemDecision[] = [
-    ...events
-      .filter((e) => e.kind === 'resumed')
-      .map((e) => ({
+    ...retries.map((e) => ({
         gate: 'resume' as const,
         mode: 'auto' as const,
         decider: 'rule',
@@ -120,6 +132,7 @@ export function autonomyDecisions(events: readonly OrderEvent[], concluded: read
         at: e.createdAt,
         policyDigest: (e.payload as { policyDigest?: string | null } | null)?.policyDigest ?? null,
         ruleId: null,
+        ...triesOf(e),
       })),
     ...concluded.filter(tookByItself).map((d) => ({
       gate: d.gate,

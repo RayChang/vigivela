@@ -20,7 +20,8 @@ export function facts(detail: string, more: Partial<Omit<BlockFacts, 'detail'>> 
 }
 
 // What a further occurrence adds to the facts of an open block: the latest
-// sentence and values, and every path and criterion seen so far.
+// sentence and values, and every path and criterion seen so far. Whether the
+// cause passes by itself is said of the latest occurrence alone.
 function mergeFacts(before: BlockFacts, now: BlockFacts): BlockFacts {
   const paths = new Map<string, BlockPath>();
   for (const p of [...before.paths, ...now.paths]) paths.set(`${p.change}:${p.path}`, p);
@@ -32,6 +33,7 @@ function mergeFacts(before: BlockFacts, now: BlockFacts): BlockFacts {
     category: now.category ?? before.category,
     questionId: now.questionId ?? before.questionId,
     condition: now.condition ?? before.condition,
+    ...(now.passes ? { passes: now.passes } : {}),
   };
 }
 
@@ -44,14 +46,18 @@ export interface BlockInput {
   // The rung this occurrence is on, and what happens there.
   rung: number;
   what: string;
+  // How many refused tries in a row the step stands for (see BlockStep).
+  tries?: number;
 }
 
 // Record a block. A block of the same kind that is still open for the order is
-// the same block: this occurrence is added to it as a further step.
+// the same block: this occurrence is added to it as a further step. Of a row of
+// tries at a limit the block keeps the first step and the last.
 export function openBlock(db: Database, order: { orderId: string; revision: number }, input: BlockInput, now: string): BlockRow {
-  const step: BlockStep = { rung: input.rung, at: now, what: input.what };
+  const step: BlockStep = { rung: input.rung, at: now, what: input.what, ...(input.tries === undefined ? {} : { tries: input.tries }) };
   const open = listOpenBlocks(db, order.orderId).find((b) => b.kind === input.kind);
   const blockId = open?.blockId ?? newId('blk');
+  const replaced = input.tries !== undefined && (open?.steps.at(-1)?.tries ?? 0) > 1;
   if (open) {
     updateBlock(db, {
       blockId,
@@ -59,7 +65,7 @@ export function openBlock(db: Database, order: { orderId: string; revision: numb
       attempt: input.attempt ?? open.attempt,
       facts: mergeFacts(open.facts, input.facts),
       rung: Math.max(open.rung, input.rung),
-      steps: [...open.steps, step],
+      steps: [...(replaced ? open.steps.slice(0, -1) : open.steps), step],
     });
   } else {
     insertBlock(db, { blockId, orderId: order.orderId, revision: order.revision, kind: input.kind, attempt: input.attempt, step: input.step, facts: input.facts, rung: input.rung, steps: [step], openedAt: now });

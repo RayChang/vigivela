@@ -33,6 +33,7 @@ import {
   type Gate,
   type LeftOutReason,
   type NeedsDecisionCategory,
+  type Passing,
   type Review,
   type UsageEntry,
   type UsagePhase,
@@ -53,6 +54,7 @@ import {
   type ExecutorTools,
   type OfferedCheck,
   type SpawnOptions,
+  passingIn,
   type UnavailableReason,
   type WorkOrderProposal,
 } from './adapter.ts';
@@ -265,7 +267,7 @@ export type ResolveResponse =
 // --- Common --------------------------------------------------------------------
 
 // `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model); a person's retry lifts it.
-export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
 
 export type RoleRequest = NegotiateRequest | JudgeRequest | ArbitrateRequest | ResolveRequest;
 export type RoleResponse = NegotiateResponse | JudgeResponse | ArbitrateResponse | ResolveResponse;
@@ -367,7 +369,7 @@ function failure(value: Record<string, unknown>, usage: UsageEntry[]): RoleFailu
   if (value.kind === 'unavailable') {
     const reason = str(value.reason, 'reason');
     if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}) };
+    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...passingIn(value, reason) };
   }
   if (value.kind === 'error') {
     if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');

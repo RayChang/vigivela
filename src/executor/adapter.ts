@@ -11,6 +11,7 @@ import {
   type Deliverable,
   type ImpactStudy,
   type NeedsDecisionCategory,
+  type Passing,
   type RenewalOutcome,
   type Review,
   type ToolCheck,
@@ -170,7 +171,8 @@ export type ExecutorResponse =
   // `confinement`: the wall in force cannot give the executor what it needs.
   // `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model), which only a
   // person's retry or a try-out lifts. The engine keeps the mark with the block.
-  | ({ kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true } & Kept)
+  // `passes`: with `quota` alone, where the refusal ends without anybody doing anything (the limit of a subscription).
+  | ({ kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing } & Kept)
   | ({ kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] } & Kept);
 
 export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
@@ -520,6 +522,14 @@ function rejectedList(value: unknown): Kept {
 const UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(UNAVAILABLE_REASON_LIST);
 const CATEGORY_GIVEN_CHARS = 80;
 
+// The mark of a refusal that passes by itself, in the answer of a work call and of a role alike.
+export function passingIn(value: Record<string, unknown>, reason: string): { passes?: Passing } {
+  if (value.passes === undefined || value.passes === null) return {};
+  if (reason !== 'quota') fail('passes is given only with the reason "quota"');
+  if (!isRecord(value.passes)) fail('passes must be an object');
+  return { passes: { until: nullableStr(value.passes.until, 'passes.until') } };
+}
+
 export function parseExecutorResponse(value: unknown): ExecutorResponse {
   if (!isRecord(value)) fail('must be an object');
   const usage = usageList(value.usage);
@@ -554,7 +564,7 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
     case 'unavailable': {
       const reason = str(value.reason, 'reason');
       if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...kept };
+      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...passingIn(value, reason), ...kept };
     }
     case 'error':
       if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');

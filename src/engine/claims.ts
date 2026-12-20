@@ -26,6 +26,7 @@ import {
 } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { facts, openBlock, supersedeWorkLoop, type BlockInput } from './blocks.ts';
+import { usesNoAttempt } from './limit-wait.ts';
 import { loadOrder, staleState, transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 
@@ -39,9 +40,9 @@ export interface ExecutorIdentity {
 
 // Execute attempts that count against the attempt limit, across every revision
 // of the order (an approved change does not reset the limit): an attempt cut
-// short by a restart and rerun does not count.
+// short by a restart and rerun does not count, nor does one that met a used-up quota.
 export function attemptsUsed(db: Database, orderId: string): number {
-  return listOrderAttempts(db, orderId, 'execute').filter((a) => a.outcome !== 'interrupted').length;
+  return listOrderAttempts(db, orderId, 'execute').filter((a) => !usesNoAttempt(a)).length;
 }
 
 export interface Limits {

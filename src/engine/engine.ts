@@ -37,6 +37,7 @@ import type {
   WaitingReason,
   WorkOrder,
   WorkOrderField,
+  Passing,
 } from '../core/contracts.ts';
 import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
@@ -102,6 +103,7 @@ import {
   insertQuestion,
   resolverAnswerers,
   listAttempts,
+  listAttemptsAsMade,
   listEvents,
   listOpenProcessAttempts,
   listOrderAttempts,
@@ -154,6 +156,7 @@ import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaselin
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
+import { limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -1461,7 +1464,7 @@ export class Engine {
           break;
         }
         case 'unavailable':
-          this.waitForExecutor(row, attempt, response.reason, response.detail, 'intake', now, response.hold === true);
+          this.waitForExecutor(row, attempt, response.reason, response.detail, 'intake', now, response.hold === true, passingOf(response));
           break;
         case 'error': {
           // With nothing left a retry would stop at once, whatever the call ended with: the limit is what the person has to settle.
@@ -2094,9 +2097,10 @@ export class Engine {
 
   // The stop conditions a person decided to go on past, for this attempt only.
   // A person's retry on a met stop condition is their override for one round:
-  // it holds for the first execution attempt after it, and for no later one.
+  // it holds for the first execution attempt after it, and for no later one. A
+  // try that a used-up quota refused was no round (see usesNoAttempt).
   private overriddenStops(orderId: string, attemptId: string): string[] {
-    const attempts = listOrderAttempts(this.db, orderId, 'execute').filter((a) => a.outcome !== 'interrupted' || a.attemptId === attemptId);
+    const attempts = listOrderAttempts(this.db, orderId, 'execute').filter((a) => !usesNoAttempt(a) || a.attemptId === attemptId);
     return listBlocks(this.db, orderId)
       .filter((b) => b.kind === 'stop_condition' && b.ending === 'person' && b.command === 'retry' && b.endedAt !== null && b.facts.condition !== null)
       .filter((b) => attempts.find((a) => a.startedAt >= (b.endedAt ?? ''))?.attemptId === attemptId)
@@ -2464,7 +2468,7 @@ export class Engine {
           break;
         case 'unavailable':
           endActiveClaim(this.db, row.orderId, 'released', now);
-          this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now, response.hold === true);
+          this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now, response.hold === true, passingOf(response));
           break;
         case 'error':
           endActiveClaim(this.db, row.orderId, 'released', now);
@@ -5155,7 +5159,8 @@ export class Engine {
     let count = 0;
     let waitedMs = 0;
     events.forEach((event, i) => {
-      if (event.kind !== 'resumed') return;
+      // A wait for the end of a limit takes nothing from what is left for an outage.
+      if (event.kind !== 'resumed' || limitWaitOf(event) !== null) return;
       count += 1;
       // The events of renewals are written during a call: the wait is measured against the event of the state before it.
       const before = events.slice(0, i).reverse().find((e) => e.kind !== RENEWAL_EVENT_KIND);
@@ -5167,12 +5172,13 @@ export class Engine {
   // The order waits for an executor that could not be used, or that failed in
   // a way that may pass. Where the rules give the service the `resume` gate, a
   // wall is in force and the cause is one that waiting can cure, the service
-  // retries the call by itself after a growing wait, inside its caps.
+  // retries the call by itself after a growing wait, inside its caps, or, for a
+  // limit that passes by itself, until it has passed (see limit-wait.ts).
   // Otherwise, and at the caps, a person decides. Call inside transaction().
   private waitOnExecutor(
     row: OrderRow,
     attempt: AttemptRow,
-    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string; hold?: boolean },
+    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string; hold?: boolean; passes?: Passing | null },
     now: string,
   ): void {
     const rules = this.rules(row.projectId);
@@ -5183,20 +5189,24 @@ export class Engine {
     let concluded: GateVerdict | null = null;
     let delayMs: number | null = null;
     let why = '';
+    const limit = wait.passes ? limitRow(listAttemptsAsMade(this.db, row.orderId), listEvents(this.db, row.orderId)) : null;
+    let asked = false;
     if (!mayResume(wait.cause)) {
       why = personsBecause(wait.cause);
       concluded = { verdict: 'escalate', reason: why, ruleId: null };
     } else if (rules && (barred === null || shadow)) {
       const made = this.resumesMade(row.orderId);
-      const plan = resumePlan(rules.limits, made.count, made.waitedMs);
+      const plan = limit ? limitPlan(rules.limits, limit) : resumePlan(rules.limits, made.count, made.waitedMs);
       if ('stop' in plan) {
+        asked = limit !== null;
         why = plan.stop;
         concluded = { verdict: 'escalate', reason: plan.stop, ruleId: null };
       } else if (barred === null) {
         delayMs = plan.delayMs;
       } else {
         why = barred;
-        concluded = { verdict: 'allow', reason: `The service would have retried the call by itself after ${Math.round(plan.delayMs / 1000)} second(s).`, ruleId: null };
+        // Of a row of refusals the first is concluded on, and its end (above), not every try between.
+        concluded = limit !== null && limit.refusals > 1 ? null : { verdict: 'allow', reason: `The service would have retried the call by itself after ${Math.round(plan.delayMs / 1000)} second(s).`, ruleId: null };
       }
     } else {
       why = barred ?? '';
@@ -5218,9 +5228,12 @@ export class Engine {
         pendingDecision: { kind: 'resolve_block', reason: wait.detail, commands: ['retry', 'fail', 'cancel'] },
         waiting: { cause: wait.waitingCause, detail: wait.detail },
         step: wait.step,
+        ...(limit ? { payload: { limit: { attemptId: attempt.attemptId, first: limit.first, waitMs: delayMs, until: wait.passes?.until ?? null, asked } satisfies LimitWait } } : {}),
       },
       now,
     );
+    // Of a limit the sentence tells the whole row; at a bound the reason does.
+    const before = limit && !asked ? `${limitSentence(limit)} ` : '';
     const block = openBlock(
       this.db,
       row,
@@ -5228,9 +5241,10 @@ export class Engine {
         kind: 'unavailable',
         attempt: attempt.number,
         step: wait.step === 'intake' ? 'intake' : 'execute',
-        facts: facts(wait.detail, { cause: wait.hold === true ? HOLD_CAUSE : wait.cause }),
+        facts: facts(wait.detail, { cause: wait.hold === true ? HOLD_CAUSE : wait.cause, ...(limit && wait.passes ? { passes: wait.passes } : {}) }),
         rung: resumeAt === null ? 4 : 1,
-        what: resumeAt === null ? `${why} A person decides.` : `The service retries the call by itself at ${resumeAt}.`,
+        what: `${before}${resumeAt === null ? `${why} A person decides.` : `The service ${limit ? 'tries again' : 'retries the call by itself'} at ${resumeAt}.`}`,
+        ...(limit ? { tries: limit.refusals } : {}),
       },
       now,
     );
@@ -5293,8 +5307,7 @@ export class Engine {
         continue;
       }
       this.unarmable.delete(block.blockId);
-      // A timer takes no wait above 2^31 ms and fires at once when given one:
-      // a longer wait is cut here, and resume() arms again when it is early.
+      // A longer wait is cut here, and resume() arms again when it is early.
       const delay = Math.min(MAX_TIMER_MS, Math.max(0, Date.parse(block.resumeAt) - Date.parse(this.now())));
       this.resumeTimers.set(
         block.blockId,
@@ -5338,6 +5351,8 @@ export class Engine {
           return;
         }
         this.faultAt('resume_error', row.orderId);
+        // The order still stands where this wait put it, so the newest event that tells of a wait is its own.
+        const limit = block.facts.passes ? (listEvents(this.db, row.orderId).map(limitWaitOf).findLast((w) => w !== null) ?? null) : null;
         transition(
           this.db,
           {
@@ -5348,13 +5363,14 @@ export class Engine {
             kind: 'resumed',
             actor: SERVICE_ACTOR,
             reason: `The service retried the call by itself. It had waited on: ${block.facts.detail}`,
-            payload: { blockId, policyDigest: this.rules(row.projectId)?.digest ?? null },
+            payload: { blockId, policyDigest: this.rules(row.projectId)?.digest ?? null, ...(limit ? { limit } : {}) },
             step: row.step,
           },
           now,
         );
         setBlockResume(this.db, blockId, null, null);
-        addBlockStep(this.db, block, 1, 'The service retried the call.', now);
+        // What becomes of a try at a limit is the next step of the block, or its end.
+        if (!limit) addBlockStep(this.db, block, 1, 'The service retried the call.', now);
         resumed = row.orderId;
       });
     } catch (error) {
@@ -5391,11 +5407,11 @@ export class Engine {
     }
   }
 
-  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: UnavailableReason, detail: string, step: string, now: string, hold = false): void {
+  private waitForExecutor(row: OrderRow, attempt: AttemptRow, reason: UnavailableReason, detail: string, step: string, now: string, hold = false, passes: Passing | null = null): void {
     this.waitOnExecutor(
       row,
       attempt,
-      { to: 'waiting_for_executor', kind: 'executor_unavailable', cause: reason, waitingCause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).`, step, hold },
+      { to: 'waiting_for_executor', kind: 'executor_unavailable', cause: reason, waitingCause: `executor_${reason}`, detail: detail || `The executor is unavailable (${reason}).`, step, hold, passes },
       now,
     );
   }
@@ -5421,8 +5437,9 @@ interface RenewalWho {
   canaryRunId?: string | null;
 }
 
-// The longest wait a timer takes (setTimeout treats a longer one as none).
-const MAX_TIMER_MS = 2_000_000_000;
+// The longest a timer is set for; a longer wait is armed again. setTimeout takes some 24 days, but a timer stands still
+// while the machine sleeps: after an hour at most the service looks at the clock again.
+const MAX_TIMER_MS = 3_600_000;
 
 // Why the service ended a call, as a sentence.
 const CALL_ENDED_START = 'The call has ended: no process can start.';

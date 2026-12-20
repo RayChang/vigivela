@@ -428,6 +428,11 @@ export function listOrderAttempts(db: Database, orderId: string, purpose: Execut
     .map(toAttempt);
 }
 
+// Every attempt of the order at intake and in work, in the order they were made whatever the clock said.
+export function listAttemptsAsMade(db: Database, orderId: string): AttemptRow[] {
+  return db.query<RawAttempt, [string]>('SELECT * FROM attempts WHERE order_id = ? ORDER BY rowid').all(orderId).map(toAttempt);
+}
+
 // The attempt of a revision that is under way (its end is not recorded), without its response: who makes it, its number
 // and its start.
 export interface OpenAttempt {

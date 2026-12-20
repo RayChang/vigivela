@@ -501,12 +501,15 @@ function describeState(
     case 'waiting_for_executor':
     case 'waiting_for_retry': {
       // The service retries by itself where the rules let it; a person may still decide earlier.
-      const resumeAt = listOpenBlocks(ctx.db, row.orderId).find((b) => b.resumeAt !== null && b.waitVersion === row.stateVersion)?.resumeAt;
+      const block = listOpenBlocks(ctx.db, row.orderId).find((b) => b.resumeAt !== null && b.waitVersion === row.stateVersion);
+      const resumeAt = block?.resumeAt;
       if (resumeAt) {
+        const passes = block.facts.passes !== undefined;
+        const how = passes ? `The limit of a subscription passes by itself: the service tries again at ${resumeAt}.` : `The service retries by itself at ${resumeAt}.`;
         return {
           // The time is on the block, not in the stored reason: it is shown only while the retry is pending.
-          waiting: row.waiting ? { ...row.waiting, detail: `${row.waiting.detail} The service retries by itself at ${resumeAt}.` } : row.waiting,
-          nextAction: { actor: 'service', description: `Retry the call by itself at ${resumeAt}. To decide earlier: vigivela retry ${id} ${at}, or vigivela fail ${id} "<reason>" ${at}.` },
+          waiting: row.waiting ? { ...row.waiting, detail: `${row.waiting.detail}${passes && !/[.!?]$/.test(row.waiting.detail) ? '.' : ''} ${how}` } : row.waiting,
+          nextAction: { actor: 'service', description: `Retry the call by itself at ${resumeAt}${passes ? ', in case the limit has passed' : ''}. To decide earlier: vigivela retry ${id} ${at}, or vigivela fail ${id} "<reason>" ${at}.` },
         };
       }
       if (row.state === 'waiting_for_executor') {

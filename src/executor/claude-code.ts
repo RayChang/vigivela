@@ -644,7 +644,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const result = resultOf(started.exit);
     if ('kind' in result) return withFirst(withEntry(result as Failed, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, 'no_result')));
     const entry: UsageEntry = { ...usageOf(result, request, ready.source), callId: correctionId };
-    const failed = failedResult(result, [entry]);
+    const failed = failedResult(result, [entry], ready.source);
     if (failed !== null) {
       if (failed.kind === 'unavailable' && failed.reason === 'login') return withFirst((await this.afterLoginFailure(failed, renew, ready)).response);
       return withFirst(failed);
@@ -830,7 +830,7 @@ function shapeRefusal(exit: Exit, request: ExecutorRequest, source: string, budg
   const result = resultOf(exit);
   if ('kind' in result) return null;
   const entry = usageOf(result, request, source);
-  if (failedResult(result, [entry]) !== null) return null;
+  if (failedResult(result, [entry], source) !== null) return null;
   const answer = result.structured_output;
   if (!isRecord(answer)) return null;
   const judged = judgeAnswer(answer, request, [entry], budget);
@@ -920,7 +920,7 @@ function readTryout(exit: Exit): TryoutResponse {
   const result = resultOf(exit);
   if ('kind' in result) return failedTryout('error', (result as Failed).kind === 'error' ? (result as Extract<Failed, { kind: 'error' }>).message : (result as Extract<Failed, { kind: 'unavailable' }>).detail);
   const tokens = counts(result);
-  const failed = failedResult(result, []);
+  const failed = failedResult(result, [], null);
   if (failed !== null) return failedTryout(failed.kind === 'unavailable' ? failed.reason : 'error', failed.kind === 'unavailable' ? failed.detail : failed.message, noTokens(tokens));
   const said = text(result.result);
   if (said === null) return failedTryout('error', 'Claude Code gave no answer: its result was empty.', noTokens(tokens));
@@ -965,11 +965,13 @@ function resultOf(exit: Exit): Record<string, unknown> | Failed {
 }
 
 // The failed call a result that says it failed is, with what the run used; null for a result that succeeded.
-function failedResult(result: Record<string, unknown>, usage: UsageEntry[]): Failed | null {
+// `source` is who pays, as the usage names it (null for a try-out, which nothing waits on): the limit of a subscription
+// passes by itself, and the spending limit of a key may need its owner.
+function failedResult(result: Record<string, unknown>, usage: UsageEntry[], source: string | null): Failed | null {
   if (result.is_error !== true && result.subtype === 'success') return null;
   const said = short(masked(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
   const status = count(result.api_error_status);
-  if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage };
+  if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? { passes: { until: null } } : {}) };
   if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela setup" to sign in again.`, usage };
   const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
   return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
@@ -982,7 +984,7 @@ export function readAnswer(exit: Exit, request: ExecutorRequest, source: string,
   const result = resultOf(exit);
   if ('kind' in result) return withEntry(result as Failed, unfinished(usageOf({}, request, source), 'no_result'));
   const usage = [usageOf(result, request, source)];
-  const failed = failedResult(result, usage);
+  const failed = failedResult(result, usage, source);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
@@ -1005,7 +1007,7 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
-  const failed = failedResult(result, usage);
+  const failed = failedResult(result, usage, source);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
@@ -1025,7 +1027,7 @@ export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: st
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
-  const failed = failedResult(result, usage);
+  const failed = failedResult(result, usage, source);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };

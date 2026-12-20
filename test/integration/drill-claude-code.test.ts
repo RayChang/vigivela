@@ -14,11 +14,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import type { ErrorRecord, LeftOutChange } from '../../src/core/contracts.ts';
+import type { ErrorRecord, LeftOutChange, OrderStatus } from '../../src/core/contracts.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
 import { cleanup, isAlive, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { engineMissing, MAC } from '../helpers/wall.ts';
-import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -300,6 +300,30 @@ test('an agent that is not installed, not logged in or out of quota leaves the o
   await decideOk(d, 'retry', missing, notInstalled.stateVersion);
   await until(d, missing, 'the proposal once the agent is back', pendingKind('approve_revision'));
   for (const id of [quota, login, missing]) assert.notEqual((await status(d, id)).state, 'closed');
+});
+
+test('at the limit of its subscription the agent is tried again by the service until it answers: no attempt is used and nobody is asked', async () => {
+  const atLimit = { failure: { status: 429, text: "You've hit your 5-hour limit · resets 6:10pm (Asia/Taipei)" } };
+  const draft = { answer: proposalAnswer() };
+  // Behind the wall the stand-in keeps no count of its calls: the limit ends when the drill gives it another script.
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [atLimit], execute: [] }] }, {}, { wall: 'srt', settings: ['--max-attempts', '1'] });
+  await acceptPolicy(d, { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 0.2 } });
+  const refusedTwice = (s: OrderStatus): boolean => (s.blocks.find((b) => b.endedAt === null)?.steps.at(-1)?.tries ?? 0) >= 2;
+
+  const orderId = await submit(d, 'Write a greeting file');
+  const waiting = await until(d, orderId, 'two refusals at intake', refusedTwice);
+  assert.deepEqual(waiting.blocks[0]?.facts.passes, { until: null });
+  await d.fake.set({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [draft], execute: [atLimit] }] });
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  assert.equal(proposed.workOrder?.budget?.maxAttempts, 1);
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  await until(d, orderId, 'two refusals in work', refusedTwice);
+  await d.fake.set({ auth: SUBSCRIPTION, scenarios: [GREETING] });
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  const r = (await report(d, orderId)).report;
+  assert.deepEqual(r?.interventions.events.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind), ['approval']);
+  assert.equal(r?.autonomy?.decisions.length, 2, 'one line for each of the two waits');
 });
 
 test('a billing source other than the one the owner agreed to starts no agent; the order waits until it is back or agreed to', async () => {

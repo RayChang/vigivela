@@ -422,3 +422,16 @@ test('two projects: the name of the one whose order waits is told', async () => 
   assert.equal(got.input.project, 'the other one');
   assert.ok(!JSON.stringify(got.input).includes(d.sb.base), 'no path');
 });
+
+test('an order that waits for the limit of a subscription to pass is no wait of its owner: the program is not run until one is', async () => {
+  const limit = { respond: 'unavailable', reason: 'quota', detail: 'Used up.', passes: { until: null } };
+  const d = await notified([{ match: 'limited', intake: [limit, limit, limit, DRAFTS] }]);
+  await acceptPolicy(d, { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 0.05 } });
+  program(d, 'good');
+  assert.equal((await notify(d, 'good')).code, 0);
+  const orderId = await submit(d, 'Do the limited work');
+  await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await waitFor('the notice of the proposal', async () => (toldOf(d, orderId).length > 0 ? true : undefined));
+  // Three refusals came before it, and the owner heard of none of them.
+  assert.deepEqual(toldOf(d, orderId).map((t) => t.input.decision), ['approve_revision']);
+});

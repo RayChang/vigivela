@@ -98,6 +98,8 @@ export function orderList(l: OrderList): string {
   const mark = (o: OrderList['orders'][number]): string => (waitsForOwner(o) ? NEEDS_YOU : '');
   for (const o of l.orders) {
     lines.push(`  ${o.orderId}  ${o.state.padEnd(20)}  ${mark(o).padEnd(width)}${o.createdAt}  ${oneLine(o.originalRequest, 60)}`);
+    // An order that waits out a limit can stand still for days: the list says why, and when it goes on.
+    if (o.waiting?.cause === 'executor_quota' && o.nextAction.actor === 'service') lines.push(`    ${o.waiting.detail}`);
   }
   if (waiting === 1) lines.push('1 order needs you: vigivela status <id> shows what to do.');
   if (waiting > 1) lines.push(`${waiting} orders need you: vigivela status <id> shows what to do.`);
@@ -167,9 +169,14 @@ function rejectedAnswerLines(s: OrderStatus): string[] {
 
 const RUNGS = ['', 'recover in place', 'resolver', 'rules and arbiter', 'a person'];
 
+const triesWord = (n: number): string => (n === 1 ? '1 try' : `${n} tries`);
+
 function blockLine(b: BlockRecord): string {
+  // The numbers of the attempts run on through a limit, so the line says that the refused ones are not counted.
+  const tries = b.facts.passes ? b.steps.findLast((s) => s.tries !== undefined)?.tries : undefined;
+  const refused = tries === undefined ? '' : `; the limit refused ${triesWord(tries)}, which ${tries === 1 ? 'uses' : 'use'} no attempt of the agreement`;
   const ended = b.ending ? `, ended ${b.ending}${b.command ? ` (${b.command})` : ''}` : b.resumeAt ? `, the service retries at ${b.resumeAt}` : ', open';
-  return `${b.kind}${b.attempt === null ? '' : ` (attempt ${b.attempt})`}: reached rung ${b.rung} (${RUNGS[b.rung] ?? '?'})${ended}. ${b.facts.detail}`;
+  return `${b.kind}${b.attempt === null ? '' : ` (attempt ${b.attempt})`}: reached rung ${b.rung} (${RUNGS[b.rung] ?? '?'})${ended}${refused}. ${b.facts.detail}`;
 }
 
 // The brief of a pending decision: what was tried, each command, and the one the rules recommend.
@@ -190,7 +197,7 @@ function autonomyLines(a: AutonomyReport): string[] {
   lines.push(`  autonomy:       ${a.blocks.length} block(s), ${a.decisions.length} decision(s) by the service, ${stayedOut} change(s) kept out of the project`);
   for (const b of a.blocks) lines.push(`    block ${blockLine(b)}`);
   for (const d of a.decisions) {
-    lines.push(`    decision ${d.gate}: ${d.verdict === 'deny' ? 'deny (the work was returned)' : d.verdict} by ${d.decider}${d.ruleId ? ` ${d.ruleId}` : ''} at ${d.at}${d.policyDigest ? ` (policy ${d.policyDigest})` : ''}`);
+    lines.push(`    decision ${d.gate}: ${d.verdict === 'deny' ? 'deny (the work was returned)' : d.verdict} by ${d.decider}${d.ruleId ? ` ${d.ruleId}` : ''} at ${d.at}${d.tries ? `, ${triesWord(d.tries.count)} at the limit of the subscription, the last at ${d.tries.lastAt}` : ''}${d.policyDigest ? ` (policy ${d.policyDigest})` : ''}`);
   }
   for (const r of a.referred ?? []) {
     const person = r.person ? `a person chose ${r.person.command}${r.agreed === null ? '' : r.agreed ? ' (the same)' : ' (not the same)'}` : 'not decided yet';
