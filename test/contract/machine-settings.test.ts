@@ -5,7 +5,9 @@
 // (VIGIVELA_WALL=off) and no tool of its own.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { SCHEMA_VERSION, type MachineSettingsView, type WallLookResult } from '../../src/core/contracts.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SCHEMA_VERSION, type ErrorRecord, type MachineSettingsView, type WallLookResult } from '../../src/core/contracts.ts';
 import type { HealthResult } from '../../src/core/protocol.ts';
 import { cleanup, makeSandbox, runCli, startService } from '../helpers/harness.ts';
 import { BILLING, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
@@ -25,8 +27,8 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   // Nothing set: every part is absent and says so.
   const empty = (await serviceRpc<MachineSettingsView>(sb, 'machine.show', {})).body;
   assert.equal(empty.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'defaultExecutor', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
-  assert.deepEqual([empty.defaultExecutor, empty.wallDirectories, empty.changedBy, empty.changedAt], [null, null, null, null]);
+  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'defaultExecutor', 'notify', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual([empty.defaultExecutor, empty.wallDirectories, empty.notify, empty.changedBy, empty.changedAt], [null, null, null, null, null]);
   assert.deepEqual(keys(empty.wall), WALL);
   assert.deepEqual(empty.wall.containment.mode, 'off');
   assert.equal(typeof empty.wall.containment.detail, 'string');
@@ -36,7 +38,7 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   // The directories part, as a person sets it.
   const set = await serviceRpc<MachineSettingsView>(sb, 'machine.change', { wallRead: ['/opt/tools'], requester: 'ann' });
   assert.equal(set.status, 200);
-  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'defaultExecutor', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'defaultExecutor', 'notify', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
   assert.deepEqual(keys(set.body.wallDirectories ?? {}), ['directories', 'setAt', 'setBy']);
   assert.deepEqual(set.body.wallDirectories?.directories, ['/opt/tools']);
   assert.equal(set.body.wallDirectories?.setBy, 'person:ann');
@@ -55,6 +57,25 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   const health = (await runCli(sb, sb.base, ['service', 'status', '--json'])).json<HealthResult>();
   assert.ok(['environment', 'machine', 'none'].includes(health.wallReadFrom));
   assert.deepEqual(keys(health.containment), ['detail', 'mode']);
+});
+
+test('the program that tells of a waiting order is a record of this shape, and one that is not there is an error record', async () => {
+  const sb = await makeSandbox();
+  sb.env.VIGIVELA_WALL = 'off';
+  const bin = join(sb.base, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'vigivela-notify-me'), '#!/bin/sh\ncat > /dev/null\n', { mode: 0o755 });
+  sb.env.PATH = `${bin}:${sb.env.PATH}`;
+  await startService(sb);
+  const set = await serviceRpc<MachineSettingsView>(sb, 'machine.change', { notify: 'me', requester: 'ann' });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.deepEqual(keys(set.body.notify ?? {}), ['ordersWaiting', 'program', 'setAt', 'setBy']);
+  assert.deepEqual(set.body.notify && { ...set.body.notify, setAt: 'x' }, { program: 'vigivela-notify-me', setBy: 'person:ann', setAt: 'x', ordersWaiting: 0 });
+  assert.match(set.body.notify?.setAt ?? '', /^\d{4}-\d\d-\d\dT/);
+
+  const missing = await serviceRpc<ErrorRecord>(sb, 'machine.change', { notify: 'other', requester: 'ann' });
+  assert.equal(missing.status, 409);
+  assert.equal(missing.body.error.code, 'notify_failed');
 });
 
 test('the default executor is a record of this shape, and its credential is a reference or null', async () => {

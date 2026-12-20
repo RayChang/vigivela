@@ -15,7 +15,7 @@ test('the outcome of setup is a record of this shape: not ready with nothing set
   sb.env.VIGIVELA_WALL = 'off';
   await useFakeClaude(sb, { auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ text: 'ready' }] }] });
   await startService(sb);
-  const shape = ['defaultExecutor', 'projectsWithOtherChoice', 'result', 'schemaVersion', 'tryout', 'wall', 'wallDirectories', 'wontRun'];
+  const shape = ['defaultExecutor', 'notify', 'projectsWithOtherChoice', 'result', 'schemaVersion', 'tryout', 'wall', 'wallDirectories', 'wontRun'];
 
   // Directories only: no default, so not ready (exit 1), and the record says so.
   const empty = await runCli(sb, sb.base, ['setup', '--wall-dir', '/opt/tools', '--json']);
@@ -23,7 +23,7 @@ test('the outcome of setup is a record of this shape: not ready with nothing set
   const none = empty.json<SetupOutcome>();
   assert.deepEqual(keys(none), shape);
   assert.equal(none.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual([none.result, none.defaultExecutor, none.tryout, none.wontRun, none.projectsWithOtherChoice], ['not_ready', null, null, [], []]);
+  assert.deepEqual([none.result, none.defaultExecutor, none.notify, none.tryout, none.wontRun, none.projectsWithOtherChoice], ['not_ready', null, null, null, [], []]);
   assert.deepEqual(keys(none.wall), ['changedSince', 'containment', 'directories', 'readFrom', 'remedy']);
   assert.deepEqual(none.wallDirectories?.directories, ['/opt/tools']);
 
