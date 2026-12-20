@@ -14,6 +14,7 @@ import {
   type ConfigView,
   type InitPreview,
   type MachineSettingsView,
+  type OrderState,
   type ProjectWithOtherChoice,
   type InitResult,
   type NextAction,
@@ -37,7 +38,7 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
-import { capitalized, executorName, startedWords } from '../core/words.ts';
+import { capitalized, executorName, notifyProgram, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -50,7 +51,7 @@ import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.
 import { insertHold, latestRun, listCases, listHolds } from '../store/canaries.ts';
 import { getAudit, listOpenAudits, recordLook } from '../store/audits.ts';
 import { listSystemDecisions } from '../store/policy.ts';
-import { getOrder, insertOrder, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
+import { getOrder, getOrderById, insertOrder, listOpenOrderIds, listOrders, type NewOrder, type OrderRow } from '../store/orders.ts';
 import {
   findEnclosingProject,
   findProjectByRoot,
@@ -88,8 +89,20 @@ export interface ServiceContext {
   // registry makes for a project's choice, made for a candidate that is not anyone's choice yet. Null for a
   // name the service has no adapter for.
   adapterFor: (executor: string, settings: ChoiceSettings) => ExecutorAdapter | null;
+  notices: NoticeKeeper;
   now: () => string;
 }
+
+// What a change of the machine's settings needs of the notices (src/service/notices.ts).
+export interface NoticeKeeper {
+  // Run a program before it is named. Throws when it does not work, with the reason.
+  tryOut(name: string): Promise<void>;
+  // Call inside the transaction that names a program where none was: the waits that are there already are not told.
+  leaveOut(name: string): void;
+}
+
+// What an order's status is read with.
+export type StatusContext = Pick<ServiceContext, 'db' | 'engine' | 'now'>;
 
 function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): ProjectRecord {
   const choice = choiceView(latestExecutorChoice(db, row.projectId));
@@ -375,19 +388,19 @@ function executorTakenAway(then: string): { waiting: WaitingReason | null; nextA
 }
 
 // Who does what, with the attempt and the start where one is under way; without them between its end and the next state.
-function workerDoes(ctx: ServiceContext, row: OrderRow, purpose: 'intake' | 'execute', doing: string): string {
+function workerDoes(ctx: StatusContext, row: OrderRow, purpose: 'intake' | 'execute', doing: string): string {
   const open = openAttempt(ctx.db, row.orderId, row.revision, purpose);
   const name = open?.executor ?? ctx.engine.executorFor(row.projectId)?.name ?? 'the executor';
   return `${capitalized(executorName(name))} is ${doing}${open ? ` (attempt ${open.number}, ${startedWords(open.startedAt, ctx.now())})` : ''}.`;
 }
-function roleDoes(ctx: ServiceContext, row: OrderRow, purpose: RolePurpose, role: string, doing: string): string {
+function roleDoes(ctx: StatusContext, row: OrderRow, purpose: RolePurpose, role: string, doing: string): string {
   const open = openRoleCall(ctx.db, row.orderId, purpose);
   return open ? `The ${role} (${executorName(open.executor)}) is ${doing} (${startedWords(open.startedAt, ctx.now())}).` : `The ${role} is ${doing}.`;
 }
 
 // What the order waits for and who acts next, from its state and pending decision.
 function describeState(
-  ctx: ServiceContext,
+  ctx: StatusContext,
   row: OrderRow,
 ): { waiting: WaitingReason | null; nextAction: NextAction } {
   const id = row.orderId;
@@ -515,6 +528,28 @@ function describeState(
     case 'closed':
       return { waiting: null, nextAction: { actor: 'person', description: `Read the closure report: vigivela report ${id}` } };
   }
+}
+
+// An order as a wait for its owner: what it waits for, or null where the next step is not theirs.
+export interface OwnerWait {
+  orderId: string;
+  state: OrderState;
+  decision: PendingDecision['kind'] | null;
+  cause: string | null;
+}
+
+export function ownerWaitOf(ctx: StatusContext, row: OrderRow): OwnerWait | null {
+  const { waiting, nextAction } = describeState(ctx, row);
+  if (!waitsForOwner({ state: row.state, nextAction })) return null;
+  return { orderId: row.orderId, state: row.state, decision: row.pendingDecision?.kind ?? null, cause: waiting?.cause ?? null };
+}
+
+// The open orders of every project that wait for their owner now.
+export function ordersWaiting(ctx: StatusContext): OrderRow[] {
+  return listOpenOrderIds(ctx.db).flatMap((id) => {
+    const row = getOrderById(ctx.db, id);
+    return row && ownerWaitOf(ctx, row) !== null ? [row] : [];
+  });
 }
 
 // The pending decision as a person reads it. A block and a question come with
@@ -950,6 +985,7 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
   const latest = latestMachineSettings(ctx.db);
   const executorSet = lastChangeOf(ctx.db, 'default_executor');
   const directoriesSet = lastChangeOf(ctx.db, 'wall_directories');
+  const notifySet = lastChangeOf(ctx.db, 'notify_program');
   return {
     schemaVersion: SCHEMA_VERSION,
     defaultExecutor:
@@ -966,6 +1002,7 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
             tried: triedDefault(ctx, executorSet ?? latest),
           }
         : null,
+    notify: latest?.notify != null ? { program: notifyProgram(latest.notify), setBy: (notifySet ?? latest).changedBy, setAt: (notifySet ?? latest).changedAt, ordersWaiting: ordersWaiting(ctx).length } : null,
     wallDirectories: latest?.wallRead != null ? { directories: latest.wallRead, setBy: (directoriesSet ?? latest).changedBy, setAt: (directoriesSet ?? latest).changedAt } : null,
     changedBy: latest?.changedBy ?? null,
     changedAt: latest?.changedAt ?? null,
@@ -1006,16 +1043,22 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
   if (params.defaultExecutor !== null) {
     chosen = params.defaultExecutor.executor === 'none' ? null : await agreedChoice(ctx, params.defaultExecutor, null, await ctx.executors.connections(null));
   }
-  transaction(ctx.db, () => writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, requester: params.requester, tryoutId: null }));
+  const notify = params.notify === 'none' ? null : (params.notify ?? undefined);
+  // A program that does not work is found out now, and not by waiting in vain.
+  if (notify != null) await ctx.notices.tryOut(notify);
+  transaction(ctx.db, () => {
+    if (notify != null && latestMachineSettings(ctx.db)?.notify == null) ctx.notices.leaveOut(notify);
+    writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, requester: params.requester, tryoutId: null });
+  });
   return machineSettingsView(ctx);
 }
 
 // A new row of the machine's settings: the executor to keep as the default (undefined keeps it, null takes it
-// away) and the wall's directories (null keeps them). A part that is not changed is carried over from the row in
+// away), the wall's directories (null keeps them) and the program that tells the owner (as the executor). A part that is not changed is carried over from the row in
 // force. `tryoutId` names the try-out whose answer saved the default executor, when one did. Call inside a transaction.
 export function writeMachineSettings(
   ctx: ServiceContext,
-  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; requester: string | null; tryoutId: string | null },
+  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; notify?: string | null | undefined; requester: string | null; tryoutId: string | null },
 ): void {
   const was = latestMachineSettings(ctx.db);
   const changed: MachinePart[] = [];
@@ -1032,12 +1075,18 @@ export function writeMachineSettings(
     wallRead = [...new Set(change.wallRead.map((dir) => resolve(dir)))];
     changed.push('wall_directories');
   }
+  let notify = was?.notify ?? null;
+  if (change.notify !== undefined && !(change.notify === null && notify === null)) {
+    notify = change.notify;
+    changed.push('notify_program');
+  }
   if (changed.length === 0) return;
   insertMachineSettings(ctx.db, {
     settingId: newId('mst'),
     executor,
     settings,
     wallRead,
+    notify,
     changed,
     changedBy: `person:${change.requester ?? 'unknown'}`,
     changedAt: ctx.now(),

@@ -16,3 +16,6 @@ export function startedWords(startedAt: string, now: string): string {
 // Whether an order waits for its owner: it is open and the next step is theirs. A closed order names the person too
 // (its report can be read), and nothing waits there.
 export const waitsForOwner = (order: Pick<OrderView, 'state' | 'nextAction'>): boolean => order.state !== 'closed' && order.nextAction.actor === 'person';
+
+// The program of the owner's that is told when an order waits for them, by the name they gave.
+export const notifyProgram = (name: string): string => `vigivela-notify-${name}`;

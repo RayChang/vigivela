@@ -80,6 +80,7 @@ import {
 import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
+import { Notifier, settleNotices } from './notices.ts';
 import { acquireServiceLock } from './lock.ts';
 
 export type Logger = (message: string) => void;
@@ -354,6 +355,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     await engine.stopLeftoverProcesses();
+    await settleNotices(db, now);
   } catch (error) {
     await wall.close();
     control.remove();
@@ -389,7 +391,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
     return null;
   };
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, now };
+  const notices = new Notifier({ db, engine, now }, process.env, log);
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -403,10 +406,13 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // A graceful stop lets in-flight responses (including a shutdown reply)
       // finish. Then remove the socket, the database and finally the lock: the
       // next service can only start once all of this is done. A try-out under way is a request that waits for
-      // an answer: it is stopped first, so that it does not hold the stop up for its time limit.
+      // an answer: it is stopped first, so that it does not hold the stop up for its time limit. So is the trial of
+      // a program that tells the owner, and one that runs.
       engine.abortTryouts();
+      const noticesStopped = notices.stop();
       await server?.stop();
       await engine.stop();
+      await noticesStopped;
       // After the last process behind it ended: what the wall itself keeps running.
       await wall.close().catch((error: unknown) => log(`wall: could not be closed: ${(error as Error).message}`));
       try {
@@ -463,5 +469,6 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
 
   log(`service ${VERSION} listening on ${paths.socketPath} (pid ${process.pid}, state ${paths.stateDir})`);
   engine.recover();
+  notices.start();
   return { health, closed, close };
 }

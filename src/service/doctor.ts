@@ -11,6 +11,8 @@ import { SCHEMA_VERSION, type DoctorFinding, type DoctorView, type ExecutorChoic
 import { VigivelaError } from '../core/errors.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
+import { notifyProgram } from '../core/words.ts';
+import { findProgram } from '../engine/wall.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
 import { checkClaudeLogin } from '../executor/claude-login.ts';
 import { MODEL_API } from '../executor/model-api.ts';
@@ -18,6 +20,8 @@ import { CHECKS_FILE } from '../project/checks-file.ts';
 import { POLICY_FILE } from '../project/policy-file.ts';
 import { activeHold } from '../store/login-holds.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
+import { lastChangeOf, latestMachineSettings } from '../store/machine.ts';
+import { lastNoticeSince } from '../store/notices.ts';
 import type { ProjectRow } from '../store/projects.ts';
 import { checksView, policyView, requireProject, type ServiceContext } from './handlers.ts';
 import { choiceProblems, choiceView, withoutWallOff, type Connections } from './executors.ts';
@@ -122,6 +126,23 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   return { findings, executorOk };
 }
 
+// The program that tells the owner of a waiting order. Never a problem: orders run without it.
+function noticeFinding(ctx: ServiceContext): DoctorFinding {
+  const notify = latestMachineSettings(ctx.db)?.notify ?? null;
+  if (notify === null) return ok('notice', null, 'No program is named that tells you of a waiting order; "vigivela wait" does.');
+  const program = notifyProgram(notify);
+  const again = `vigivela setup --notify ${notify}`;
+  if (findProgram(program, process.env.PATH) === null) {
+    return found('notice', program, 'attention', `"${program}" is not found on the PATH of the service any more, so nothing tells you of a waiting order.`, `Put it back, or name another with vigivela setup --notify <name>. "vigivela wait" tells you without one.`);
+  }
+  const since = lastChangeOf(ctx.db, 'notify_program')?.changedAt ?? '';
+  const last = lastNoticeSince(ctx.db, since);
+  if (last === undefined) return ok('notice', program, `"${program}" tells you of a waiting order; its trial went through on ${since}, and no order has waited since.`);
+  if (last.outcome === 'sent') return ok('notice', program, `"${program}" tells you of a waiting order; it last did on ${last.endedAt}.`);
+  const why = last.outcome === 'timed_out' ? 'it was still running at its time limit' : last.outcome === 'cut_short' ? 'the service stopped while it ran' : 'it ended with an error';
+  return found('notice', program, 'attention', `The last notice did not go through (${last.begunAt}, order ${last.orderId}): ${why}.`, `To try "${program}" again: ${again}. The order is still in vigivela list.`);
+}
+
 const inForce = (ctx: ServiceContext): boolean => ctx.health.containment.mode === 'bwrap' || ctx.health.containment.mode === 'srt';
 const loginPaths = (ctx: ServiceContext): { stateDir: string; runtimeDir: string } => ({ stateDir: ctx.health.stateDir, runtimeDir: dirname(ctx.health.socketPath) });
 
@@ -193,7 +214,7 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
   // Outside a project the model API has no key to name, so Claude Code is the one that must work; in one, project_executor decides.
   const claude = claudeFinding(ctx, connections, project !== null);
   const choice = project === null ? null : choiceView(latestExecutorChoice(ctx.db, project.projectId));
-  findings.push(claude.finding, modelApiFinding(connections, choice?.executor === MODEL_API));
+  findings.push(claude.finding, modelApiFinding(connections, choice?.executor === MODEL_API), noticeFinding(ctx));
   const wallUp = ctx.health.containment.mode !== 'unavailable';
   let ready: boolean;
   if (project === null) ready = wallUp && claude.usable;

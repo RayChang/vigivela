@@ -10,7 +10,9 @@ import { listUsage } from '../../src/store/engine.ts';
 import { activeHold } from '../../src/store/login-holds.ts';
 import { getTryout } from '../../src/store/tryouts.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
+import { insertMachineSettings, lastChangeOf, latestMachineSettings } from '../../src/store/machine.ts';
 import { LATEST_MIGRATION, MIGRATIONS } from '../../src/store/migrations.ts';
+import { endNotice, hasNotice, insertNotice, lastNoticeSince, listOpenNotices } from '../../src/store/notices.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -47,6 +49,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'lg_writes',
       'login_holds',
       'machine_settings',
+      'notices',
       'observations',
       'operation_intents',
       'order_events',
@@ -632,6 +635,47 @@ test('a version 20 database opens with the four observations added to its usage 
   // No CHECK on the new columns: a bad observation must not cost a record its tokens.
   db.run("INSERT OR IGNORE INTO usage_records (order_id, call_id, phase, source, recorded_at, turns, end_kind) VALUES ('ord_1', 'odd', 'intake', 's', 't', -3, 'nonsense')");
   assert.equal(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM usage_records WHERE call_id = 'odd'").get()?.n, 1);
+  assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
+  db.close();
+});
+
+test('a version 21 database opens with its machine settings kept and no program named, and then keeps one notice for a wait', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 21)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 21');
+  const at = '2026-12-19T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 4, 'blocked', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  seed.run(`INSERT INTO machine_settings (setting_id, executor, settings, wall_read, changed, changed_by, changed_at) VALUES ('mst_1', NULL, NULL, '["/opt/tools"]', '["wall_directories"]', 'person:ann', '${at}')`);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.ok(LATEST_MIGRATION >= 22);
+  const kept = { settingId: 'mst_1', executor: null, settings: null, wallRead: ['/opt/tools'], notify: null, changed: ['wall_directories'], changedBy: 'person:ann', changedAt: at, tryoutId: null };
+  assert.deepEqual(latestMachineSettings(db), kept as never);
+  assert.equal(lastChangeOf(db, 'notify_program'), undefined);
+  insertMachineSettings(db, { ...kept, settingId: 'mst_2', notify: 'me', changed: ['notify_program'], changedBy: 'person:bob', wallRead: ['/opt/tools'] });
+  assert.equal(latestMachineSettings(db)?.notify, 'me');
+  assert.equal(lastChangeOf(db, 'notify_program')?.changedBy, 'person:bob');
+
+  // One record for an order at one state version, which is ended once.
+  insertNotice(db, { orderId: 'ord_1', stateVersion: 4, program: 'me', at, outcome: null });
+  assert.throws(() => insertNotice(db, { orderId: 'ord_1', stateVersion: 4, program: 'other', at, outcome: null }), /UNIQUE constraint failed/);
+  assert.equal(hasNotice(db, 'ord_1', 4), true);
+  assert.equal(hasNotice(db, 'ord_1', 5), false);
+  assert.equal(lastNoticeSince(db, at), undefined, 'one that runs has no end to tell of');
+  endNotice(db, 'ord_1', 4, 'timed_out', at);
+  endNotice(db, 'ord_1', 4, 'sent', at);
+  assert.equal(lastNoticeSince(db, at)?.outcome, 'timed_out');
+  insertNotice(db, { orderId: 'ord_1', stateVersion: 5, program: 'me', at, outcome: 'not_told' });
+  assert.equal(lastNoticeSince(db, at)?.stateVersion, 4, 'a wait that is not told says nothing of the program');
+  assert.deepEqual(listOpenNotices(db), []);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
   db.close();
 });

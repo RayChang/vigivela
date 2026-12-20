@@ -1,0 +1,227 @@
+// Telling the owner that an order waits for them, through a program of their own.
+//
+// The machine's owner names it once (`vigivela setup --notify <name>`: `vigivela-notify-<name>` on the service's PATH).
+// While one is named the service looks at every open order every few seconds and runs the program once for each wait: a
+// wait can begin in many places, also without a change of the order, and a list of them would miss the next one.
+//
+// The program may send what it gets off the machine. So it is told only what the service itself says: nothing that an
+// executor or the request wrote. Nothing follows from it for the order either.
+import { tmpdir } from 'node:os';
+import { basename } from 'node:path';
+import type { OrderState, PendingDecision } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { notifyProgram } from '../core/words.ts';
+import { findProgram } from '../engine/wall.ts';
+import { isRunning, startChild, stopGroup, type ProcessRecord } from '../executor/process.ts';
+import { transaction, type Database } from '../store/database.ts';
+import { latestMachineSettings } from '../store/machine.ts';
+import { endNotice, hasNotice, insertNotice, listOpenNotices, setNoticeProcess, type NoticeOutcome } from '../store/notices.ts';
+import { getOrderById, listOpenOrderIds } from '../store/orders.ts';
+import { getProjectById } from '../store/projects.ts';
+import { ordersWaiting, ownerWaitOf, type NoticeKeeper, type OwnerWait, type StatusContext } from './handlers.ts';
+
+const LOOK_EVERY_MS = 5_000;
+const LIMIT_MS = 15_000;
+
+// What the program reads on its standard input: one JSON object. For a trial, everything that names an order is null.
+export interface Notice {
+  schemaVersion: 1;
+  event: 'order_waits' | 'trial';
+  orderId: string | null;
+  // The name of the project's directory, not its path.
+  project: string | null;
+  state: OrderState | null;
+  decision: PendingDecision['kind'] | null;
+  // The command that shows the order. Never one that decides: what is decided has to be read first.
+  command: string | null;
+  text: string;
+}
+
+const TRIAL: Notice = {
+  schemaVersion: 1,
+  event: 'trial',
+  orderId: null,
+  project: null,
+  state: null,
+  decision: null,
+  command: null,
+  text: 'A trial from Vigivela: this is how you will be told when an order waits for you.',
+};
+
+// Why the order waits, for each kind of decision and for the waits that have none.
+function whyItWaits(state: OrderState, decision: PendingDecision['kind'] | null, cause: string | null): string {
+  switch (decision) {
+    case 'answer_question':
+      return 'it has a question for you';
+    case 'approve_revision':
+      return 'its work order is ready for you to read and approve';
+    case 'approve_change':
+      return 'a change to what was agreed is proposed';
+    case 'judge_criteria':
+      return 'its result is ready for you to judge';
+    case 'resolve_block':
+      if (state === 'waiting_for_executor') return 'the AI that works it is not available';
+      if (state === 'waiting_for_retry') return 'a call failed, and the next try is up to you';
+      return 'it is blocked, and only you can take it further';
+    case null:
+      if (cause === 'executor_not_authorized') return 'it was approved for another AI than the one chosen now';
+      return 'no AI is chosen to work on it';
+  }
+}
+
+export function noticeOf(order: OwnerWait, root: string): Notice {
+  // A directory's name may hold anything but "/": what would end the line or move the cursor is taken out.
+  const project = basename(root).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '') || 'a project';
+  const command = `vigivela status ${order.orderId}`;
+  return {
+    schemaVersion: 1,
+    event: 'order_waits',
+    orderId: order.orderId,
+    project,
+    state: order.state,
+    decision: order.decision,
+    command,
+    text: `An order in ${project} waits for you: ${whyItWaits(order.state, order.decision, order.cause)}. See it with: ${command}`,
+  };
+}
+
+// How a run of the program ended; `why` is for a message and the log, and repeats nothing the program printed.
+type Run = { outcome: 'sent' } | { outcome: Exclude<NoticeOutcome, 'sent' | 'not_told'>; why: string };
+
+// Run the program once. It has ended when nothing it started is left, so that a program that hands its work to
+// another process and ends is not taken for done while that goes on.
+async function run(name: string, notice: Notice, env: NodeJS.ProcessEnv, stop: AbortSignal, now: string, started?: (record: ProcessRecord) => void): Promise<Run> {
+  const command = notifyProgram(name);
+  const found = findProgram(command, env.PATH);
+  if (found === null) return { outcome: 'failed', why: `the program "${command}" is not on the PATH of the service` };
+  if (stop.aborted) return { outcome: 'cut_short', why: 'the service stops' };
+  let child;
+  try {
+    // What it prints is read, so that it is not held up, and dropped: it may hold a secret of the owner's.
+    child = startChild([found], { cwd: tmpdir(), env, stdin: `${JSON.stringify(notice)}\n`, onOutput: () => {}, label: command }, now);
+  } catch {
+    return { outcome: 'failed', why: `"${command}" could not be started` };
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onStop: (() => void) | undefined;
+  const cut = new Promise<'timed_out' | 'cut_short'>((resolve) => {
+    timer = setTimeout(() => resolve('timed_out'), LIMIT_MS);
+    onStop = () => resolve('cut_short');
+    stop.addEventListener('abort', onStop, { once: true });
+  });
+  let over = false;
+  const done = (async () => {
+    const exit = await child.ended;
+    while (!over && isRunning(child.record)) await new Promise((resolve) => setTimeout(resolve, 100));
+    return exit;
+  })();
+  try {
+    started?.(child.record);
+    const first = await Promise.race([done, cut]);
+    if (first === 'timed_out') return { outcome: 'timed_out', why: `"${command}", or a process it started, was still running after ${LIMIT_MS / 1000} seconds` };
+    if (first === 'cut_short') return { outcome: 'cut_short', why: 'the service stopped while it ran' };
+    if (first.code === 0) return { outcome: 'sent' };
+    return { outcome: 'failed', why: `"${command}" ended with ${first.code === null ? `the signal ${first.signal ?? 'unknown'}` : `the exit code ${first.code}`}` };
+  } finally {
+    over = true;
+    clearTimeout(timer);
+    if (onStop) stop.removeEventListener('abort', onStop);
+    await stopGroup(child.record);
+    child.release();
+  }
+}
+
+// What a service that died left: its program is stopped, and that wait is not told again.
+export async function settleNotices(db: Database, now: () => string): Promise<void> {
+  for (const open of listOpenNotices(db)) {
+    if (open.process !== null) await stopGroup(open.process);
+    endNotice(db, open.orderId, open.stateVersion, 'cut_short', now());
+  }
+}
+
+export class Notifier implements NoticeKeeper {
+  private readonly ctx: StatusContext;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly log: (message: string) => void;
+  private readonly stopping = new AbortController();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private looking: Promise<void> = Promise.resolve();
+  private readonly trials = new Set<Promise<Run>>();
+  // The last failure of a look itself, so that one that stays is logged once and not every few seconds.
+  private lastFailure: string | null = null;
+
+  constructor(ctx: StatusContext, env: NodeJS.ProcessEnv, log: (message: string) => void) {
+    this.ctx = ctx;
+    this.env = env;
+    this.log = log;
+  }
+
+  start(): void {
+    if (this.stopping.signal.aborted) return;
+    this.looking = this.look().finally(() => {
+      if (!this.stopping.signal.aborted) this.timer = setTimeout(() => this.start(), LOOK_EVERY_MS);
+    });
+  }
+
+  // A program that runs is stopped with what it started; resolves when none is left.
+  async stop(): Promise<void> {
+    this.stopping.abort();
+    clearTimeout(this.timer);
+    await Promise.allSettled([this.looking, ...this.trials]);
+  }
+
+  // Run a program before it is named. Throws when it does not work, with the reason.
+  async tryOut(name: string): Promise<void> {
+    const trial = run(name, TRIAL, this.env, this.stopping.signal, this.ctx.now());
+    this.trials.add(trial);
+    const ended = await trial.finally(() => this.trials.delete(trial));
+    if (ended.outcome === 'sent') return;
+    throw new VigivelaError('notify_failed', `The trial did not go through: ${ended.why}. What was set before is kept.`, { outcome: ended.outcome });
+  }
+
+  // Call inside the transaction that names a program where none was: the waits that are there already are not told.
+  leaveOut(name: string): void {
+    for (const row of ordersWaiting(this.ctx)) {
+      if (!hasNotice(this.ctx.db, row.orderId, row.stateVersion)) insertNotice(this.ctx.db, { orderId: row.orderId, stateVersion: row.stateVersion, program: name, at: this.ctx.now(), outcome: 'not_told' });
+    }
+  }
+
+  // Every wait that has no record yet, one after another. Raises no error: nothing would catch it.
+  private async look(): Promise<void> {
+    try {
+      if (latestMachineSettings(this.ctx.db)?.notify == null) return;
+      for (const orderId of listOpenOrderIds(this.ctx.db)) {
+        await this.tell(orderId);
+        if (this.stopping.signal.aborted) return;
+      }
+      this.lastFailure = null;
+    } catch (error) {
+      const failure = (error as Error).message;
+      if (failure !== this.lastFailure) this.log(`notices: the orders could not be looked at: ${failure}`);
+      this.lastFailure = failure;
+    }
+  }
+
+  private async tell(orderId: string): Promise<void> {
+    const { db, now } = this.ctx;
+    // Read at its turn: the program may have been changed, and the order decided, while another was told.
+    const begun = transaction(db, () => {
+      const name = latestMachineSettings(db)?.notify ?? null;
+      const row = getOrderById(db, orderId);
+      const wait = row ? ownerWaitOf(this.ctx, row) : null;
+      const root = row ? getProjectById(db, row.projectId)?.root : undefined;
+      if (name === null || !row || wait === null || root === undefined || hasNotice(db, orderId, row.stateVersion)) return null;
+      // Recorded before it runs, so that no restart can tell it twice.
+      insertNotice(db, { orderId, stateVersion: row.stateVersion, program: name, at: now(), outcome: null });
+      return { name, stateVersion: row.stateVersion, notice: noticeOf(wait, root) };
+    });
+    if (begun === null) return;
+    let ended: Run = { outcome: 'failed', why: 'an error of the service' };
+    try {
+      ended = await run(begun.name, begun.notice, this.env, this.stopping.signal, now(), (record) => setNoticeProcess(db, orderId, begun.stateVersion, record));
+    } finally {
+      endNotice(db, orderId, begun.stateVersion, ended.outcome, now());
+    }
+    this.log(`notice: order ${orderId} waits for its owner: ${ended.outcome === 'sent' ? `told through ${notifyProgram(begun.name)}` : `not told: ${ended.why}`}`);
+  }
+}

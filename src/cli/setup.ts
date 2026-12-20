@@ -41,6 +41,8 @@ const MODEL_API = 'model-api';
 const DEFAULT_KEY_NAME = 'ANTHROPIC_API_KEY';
 // A try-out may take as long as the service allows it, and the answer comes when it has ended.
 const TRYOUT_WAIT_MS = 150_000;
+// The trial of a program that tells the owner: its own limit, and the stop of what it left running.
+const NOTIFY_WAIT_MS = 40_000;
 const WONT_RUN = ['a coding agent', 'a check', 'a comparison'];
 
 // What the owner chose or what a script passed: the shape the service takes for an executor.
@@ -116,6 +118,8 @@ export function outcomeOf(view: MachineSettingsView, tryout: TryoutResult | null
     wall: view.wall,
     defaultExecutor: def,
     wallDirectories: view.wallDirectories,
+    // A service of an earlier version knows of no such program.
+    notify: view.notify ?? null,
     tryout,
     wontRun: up ? [] : WONT_RUN,
     projectsWithOtherChoice: view.projectsWithOtherChoice,
@@ -143,6 +147,7 @@ export function renderEnd(o: SetupOutcome): string {
     lines.push(`  paid by     ${payer(def.billingSource)}`);
     lines.push(`  each order  ${limitsLine(def)} (vigivela config changes them)`);
   }
+  lines.push(`  notices     ${o.notify === null ? 'none: "vigivela wait" tells you when an order waits for you (--notify <name> names a program that does)' : `${o.notify.program} tells you when an order waits for you`}`);
   if (o.wontRun.length > 0) lines.push(`  Without a wall, ${o.wontRun.slice(0, -1).join(', ')} and ${o.wontRun.at(-1)} will not run.`);
   lines.push(...otherChoiceLines(o.projectsWithOtherChoice));
   lines.push('Next, in a project: vigivela init');
@@ -151,7 +156,7 @@ export function renderEnd(o: SetupOutcome): string {
 
 // --- Scripts ----------------------------------------------------------------------------------------
 
-const FLAGS = 'Flags: --executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] (--try | --no-try) [--wall-dir <path>]... [--json]. A key is never taken in a flag: name where it is kept (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>).';
+const FLAGS = 'Flags: --executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] (--try | --no-try) [--wall-dir <path>]... [--notify <name>|none] [--json]. A key is never taken in a flag: name where it is kept (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>).';
 
 function wholeNumber(value: string | undefined, flag: string): number | null {
   if (value === undefined) return null;
@@ -176,7 +181,8 @@ async function scripted(values: ReturnType<typeof setupValues>['values']): Promi
   const json = values.json ?? false;
   const dirs = values['wall-dir'] ?? [];
   const executor = values.executor;
-  if (executor === undefined && dirs.length === 0) {
+  const notify = values.notify;
+  if (executor === undefined && dirs.length === 0 && notify === undefined) {
     throw new VigivelaError('usage', `Outside a terminal, vigivela setup needs flags, and without them it changes nothing. ${await signInHint()}${FLAGS}`);
   }
   if (values.try && values['no-try']) throw new VigivelaError('usage', 'Use either --try or --no-try, not both.');
@@ -204,6 +210,16 @@ async function scripted(values: ReturnType<typeof setupValues>['values']): Promi
   const requester = currentUser();
 
   let view = await call<MachineSettingsView>('machine.show', {});
+  if (notify !== undefined) {
+    // It runs the program once; where that fails, nothing that was passed is changed.
+    const hadNone = (view.notify ?? null) === null;
+    view = await call<MachineSettingsView>('machine.change', { notify, requester }, NOTIFY_WAIT_MS);
+    const now = view.notify ?? null;
+    if (!json) {
+      if (now === null) out('No program is named: "vigivela wait" tells you when an order waits for you.\n');
+      else out(`The trial of ${now.program} went through; it is run once for each wait from now on.${hadNone && now.ordersWaiting > 0 ? ` ${now.ordersWaiting === 1 ? '1 order waits for you already and is not told' : `${now.ordersWaiting} orders wait for you already and are not told`} (vigivela list, in their projects).` : ''}\n`);
+    }
+  }
   if (dirs.length > 0) {
     const have = view.wallDirectories?.directories ?? [];
     const wanted = [...new Set([...have, ...dirs.map((d) => resolve(process.cwd(), d))])];
@@ -228,6 +244,8 @@ async function scripted(values: ReturnType<typeof setupValues>['values']): Promi
     if (tryout?.failure) out(`The try-out failed (${tryout.failure.kind}): ${tryout.failure.reason}\nThe machine's default is as it was.\n`);
     out(renderEnd(outcome));
   }
+  // Naming the program is done when it is saved, also on a machine that is not ready otherwise.
+  if (executor === undefined && dirs.length === 0) return EXIT.ok;
   return outcome.result === 'not_ready' ? EXIT.failure : EXIT.ok;
 }
 
@@ -606,6 +624,7 @@ function setupValues(args: string[]) {
         try: { type: 'boolean' },
         'no-try': { type: 'boolean' },
         'wall-dir': { type: 'string', multiple: true },
+        notify: { type: 'string' },
       },
     });
   } catch (error) {

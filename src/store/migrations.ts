@@ -877,6 +877,26 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE usage_records ADD COLUMN end_kind TEXT;
     `,
   },
+  {
+    // The program that tells the owner of a waiting order, one more part of the machine's settings, and one row for each
+    // wait it was run for (src/store/notices.ts). Additive; every earlier row of the settings names none.
+    version: 22,
+    sql: `
+      ALTER TABLE machine_settings ADD COLUMN notify TEXT;
+
+      CREATE TABLE notices (
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        state_version INTEGER NOT NULL,
+        program TEXT NOT NULL,
+        begun_at TEXT NOT NULL,
+        ended_at TEXT,
+        outcome TEXT CHECK (outcome IN ('sent', 'failed', 'timed_out', 'cut_short', 'not_told')),
+        process TEXT,
+        PRIMARY KEY (order_id, state_version),
+        CHECK ((ended_at IS NULL) = (outcome IS NULL))
+      );
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

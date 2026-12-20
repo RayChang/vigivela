@@ -21,7 +21,7 @@ import { MAC } from '../helpers/wall.ts';
 afterEach(cleanup);
 
 const GREETING = { match: 'greeting', intake: [], execute: [] };
-const CHECKS = ['service', 'wall', 'executor', 'project', 'project_executor', 'checks', 'policy'];
+const CHECKS = ['service', 'wall', 'executor', 'notice', 'project', 'project_executor', 'checks', 'policy'];
 
 const doctor = (sb: Sandbox, cwd: string, extra: string[] = []): Promise<CliResult> => runCli(sb, cwd, ['doctor', ...extra]);
 

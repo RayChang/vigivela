@@ -846,6 +846,7 @@ export interface MachineSettingsView {
   schemaVersion: typeof SCHEMA_VERSION;
   defaultExecutor: MachineDefaultExecutor | null;
   wallDirectories: MachineWallDirectories | null;
+  notify: MachineNotify | null;
   // Who made the latest change of any part, and when; null when nothing was ever set.
   changedBy: string | null;
   changedAt: string | null;
@@ -866,6 +867,16 @@ export interface ProjectWithOtherChoice {
   credential: string | null;
 }
 
+// The program of the owner's that the service runs when an order waits for them.
+export interface MachineNotify {
+  // Its whole name, `vigivela-notify-<name>`.
+  program: string;
+  setBy: string;
+  setAt: string;
+  // How many orders wait for their owner now, in every project. Those that waited when the program was named are not told.
+  ordersWaiting: number;
+}
+
 // What `vigivela setup` reports when it ends (with --json, and outside a terminal): the machine as it is set now.
 // `result` is "ready" (a wall is in force or was turned off by its owner, and the default executor answered a
 // try-out), "set_not_tried" (a default executor is set and was not tried) or "not_ready" (no wall, or no default).
@@ -875,6 +886,7 @@ export interface SetupOutcome {
   wall: WallStatus;
   defaultExecutor: MachineDefaultExecutor | null;
   wallDirectories: MachineWallDirectories | null;
+  notify: MachineNotify | null;
   // The try-out this run made; null when it made none (declined, or none asked for).
   tryout: TryoutResult | null;
   // What will not run, when the result is "not_ready"; empty otherwise.
@@ -892,8 +904,8 @@ export interface WallLookResult {
 // an order on this machine and, in a registered project, of that project's
 // orders. `remedy` is the one thing to do; it is null exactly when the level is ok.
 export interface DoctorFinding {
-  check: 'service' | 'wall' | 'executor' | 'project' | 'project_executor' | 'checks' | 'policy';
-  // What the finding is about: an executor's name, a project, a file of the project; null for the machine.
+  check: 'service' | 'wall' | 'executor' | 'notice' | 'project' | 'project_executor' | 'checks' | 'policy';
+  // What the finding is about: an executor's name, the program that tells the owner, a project, a file of the project; null for the machine.
   subject: string | null;
   level: 'ok' | 'attention' | 'problem';
   summary: string;

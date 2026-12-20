@@ -20,6 +20,7 @@ export type ErrorCode =
   | 'order_not_found'
   | 'case_not_found'
   | 'nothing_to_wait_for'
+  | 'notify_failed'
   | 'request_id_conflict'
   | 'service_unavailable'
   | 'service_mismatch'
@@ -46,6 +47,7 @@ const EXIT_BY_CODE: Record<ErrorCode, number> = {
   order_not_found: EXIT.notFound,
   case_not_found: EXIT.notFound,
   nothing_to_wait_for: EXIT.notFound,
+  notify_failed: EXIT.failure,
   request_id_conflict: EXIT.conflict,
   service_unavailable: EXIT.serviceUnavailable,
   service_mismatch: EXIT.serviceUnavailable,
@@ -73,6 +75,7 @@ const HTTP_BY_CODE: Record<ErrorCode, number> = {
   order_not_found: 404,
   case_not_found: 404,
   nothing_to_wait_for: 404,
+  notify_failed: 409,
   request_id_conflict: 409,
   service_unavailable: 503,
   service_mismatch: 503,

@@ -167,15 +167,19 @@ export interface ConfigExecutorParams extends ExecutorChoiceParams {
   requester: string | null;
 }
 
-// Change the machine's settings: the executor new projects get by default and
-// the directories the wall shows. A part that is null is kept as it was.
+// Change the machine's settings: the executor new projects get by default, the
+// directories the wall shows and the program that tells the owner of a waiting
+// order. A part that is null is kept as it was.
 // `defaultExecutor` is a choice as `config executor` takes it (its `cwd` is
 // not needed), and is checked the same way; the executor "none" takes the
 // default away. `wallRead` is the whole list of directories, absolute; an
-// empty list means no more than the system's.
+// empty list means no more than the system's. `notify` is the <name> of
+// `vigivela-notify-<name>`, which is run once before it is saved; "none" takes
+// the program away.
 export interface MachineChangeParams {
   defaultExecutor: ExecutorChoiceParams | null;
   wallRead: string[] | null;
+  notify: string | null;
   requester: string | null;
 }
 
@@ -460,10 +464,14 @@ export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
       return entry;
     });
   }
-  if (defaultExecutor === null && wallRead === null) {
-    throw invalid('Nothing to change: give "defaultExecutor" or "wallRead" (a part that is left out is kept as it was).');
+  const notify = optionalStr(obj, 'notify');
+  if (notify !== null && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(notify)) {
+    throw invalid('"notify" is the <name> of your program vigivela-notify-<name>: 1-64 lower-case letters, digits and "-", beginning with a letter or digit. "none" takes it away.');
   }
-  return { defaultExecutor, wallRead, requester };
+  if (defaultExecutor === null && wallRead === null && notify === null) {
+    throw invalid('Nothing to change: give "defaultExecutor", "wallRead" or "notify" (a part that is left out is kept as it was).');
+  }
+  return { defaultExecutor, wallRead, notify, requester };
 }
 
 export function parseTryoutRunParams(raw: unknown): TryoutRunParams {

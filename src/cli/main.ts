@@ -40,7 +40,7 @@ const USAGE = `vigivela ${VERSION}: manage project work orders through a local s
 Usage:
   vigivela setup [--executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>]
           [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]
-          (--try | --no-try)] [--wall-dir <path>]... [--json]
+          (--try | --no-try)] [--wall-dir <path>]... [--notify <name>|none] [--json]
       Set up this machine, once, and change it later: the sandbox (the wall),
       which AI works new projects with who pays (nothing is chosen for you,
       also when only one is found), and a try-out of it. In a terminal it asks;
@@ -49,6 +49,11 @@ Usage:
       is kept (machine:<NAME> and the others of "vigivela config executor"), or
       type it at the prompt of a terminal. Ends "ready", "set, not tried" or
       "not ready" (exit 1). No project is changed.
+      --notify <name> names your own program vigivela-notify-<name>, on the
+      PATH of the service: it is run once each time an order starts to wait
+      for you, with one JSON object on its standard input ("text" is a whole
+      sentence to pass on; nothing an AI wrote is in it). It is tried first,
+      and kept only when that goes through; "none" takes it away.
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
           [--use-default-executor --billing <source>] [--json]
       Register the project root (the current directory, the registered project
