@@ -16,7 +16,7 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - [x] The user's answer to section 9 (2026-12-20: wait, ask nobody)
 - [x] The user's agreement to S1 to S5 (2026-12-21: "同意，寫進 docs/ 並開始寫第一步")
 - [ ] The trial at the real limit (`at-the-limit.sh`), when the limit is next reached
-- [ ] Slice 1: the service waits until the limit ends
+- [x] Slice 1: the service waits until the limit ends (2026-12-21, Results)
 - [ ] Slice 2: the judging roles wait as well
 - [ ] Slice 3: the exact time
 - [ ] Slice 4: `vigivela login`
@@ -57,4 +57,7 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - Found while building, not in the specification: a person's permission to go on past a stop condition holds for one round, and a try the limit refused used that round up. Shown with a test, then fixed.
 - Added beyond the specification: the list of orders says in a second line what an order at the limit waits for.
 - A verifier in a fresh context (it had not seen how the change came about): PASS, with four small findings. Fixed, each with a test that failed first: the text of a used-up attempt limit says how many tries are not counted; a person's early retry starts the count of cut-off work anew; a block that begins in the middle of a row keeps its first step; the hour of a timer has a test. Left as it is: a first wait above one hour in the policy is cut to the hour, as the specification says.
+- The verifier read the fixes (`9939cdb`) again: PASS, nothing more to change.
+- Whole suite again for the final commit `9939cdb`: Linux exit 0, 1315 pass, 25 skip, 0 fail, 1340 tests in 114 files, 2599 s; Mac exit 0, 1290 pass, 50 skip, 0 fail, 1537 s; conformance the same as MemorySaver on both.
+- The outgoing diff against `origin/develop` scanned: `canary hits: 2`, no other hit; the new history is an ancestor; a fast-forward. Not pushed: that is the user's word.
 - Not checked: the real program at its limit.
