@@ -35,6 +35,7 @@ This file is the single source of agent rules for this repository. `CLAUDE.md` o
 - **Evidence.** Work is done when `bun run build`, `bun run typecheck` and `bun run test` pass and the relevant phase gate was observed. Report each check as command → result. Plain `bun test` skips the build, so integration tests refuse to run against a `dist/vigivela` older than `src/`.
 - **No silent skips.** If a check cannot run, write down why and the exact command to run later, in the task file and in the report.
 - **Deterministic tests.** Tests create their own temporary state and runtime directories and use no network, model key, coding agent or real home directory. They wait for a condition with a timeout rather than a fixed sleep. Integration tests drive the built `vigivela` executable from separate processes.
+- **Cost of the suite.** The whole suite runs on Linux and on a Mac before every merge, and its drills, the integration tests that start the built `vigivela`, take nearly all of its time. Show a fault in one module with a unit test, and keep drills for what a person sees end to end, one per behavior. Extend an existing test of the same behavior before adding one. No test sits out a product's delay, interval or time limit: make it settable for tests. Where the time goes: `tasks/2026-12-21-test-stock-taking/inventory.md`.
 
 ## Code rules
 
