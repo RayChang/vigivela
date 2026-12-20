@@ -47,4 +47,14 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 
 ## Results
 
-(to be written)
+### Slice 1: the service waits until the limit ends (2026-12-21)
+
+- Starting commit `9c1959a` (the agreed sentences in `docs/`), built in `6a7e4c1`.
+- Red first: before the change the new drills failed with what the user would have seen (the order at `limit_reached`, a person asked, the attempts used).
+- `bun run typecheck` → no error. `test/unit/limit-wait.test.ts`, `test/integration/drill-limit-wait.test.ts` (14 tests), one drill more in `drill-claude-code.test.ts` (the stand-in for Claude Code behind the wall) and in `drill-notify.test.ts`.
+- Whole suite on Linux, commit `6a7e4c1`: `bun run test` exit 0, 1312 pass, 25 skip, 0 fail, 1337 tests in 114 files, 2599 s; conformance the same as MemorySaver.
+- Whole suite on the Mac, the same commit from a bundle in a worktree of its own (`review-limit-wait`): exit 0, 1287 pass, 50 skip, 0 fail, 1608 s; conformance the same as MemorySaver.
+- Found while building, not in the specification: a person's permission to go on past a stop condition holds for one round, and a try the limit refused used that round up. Shown with a test, then fixed.
+- Added beyond the specification: the list of orders says in a second line what an order at the limit waits for.
+- A verifier in a fresh context (it had not seen how the change came about): PASS, with four small findings. Fixed, each with a test that failed first: the text of a used-up attempt limit says how many tries are not counted; a person's early retry starts the count of cut-off work anew; a block that begins in the middle of a row keeps its first step; the hour of a timer has a test. Left as it is: a first wait above one hour in the policy is cut to the hour, as the specification says.
+- Not checked: the real program at its limit.

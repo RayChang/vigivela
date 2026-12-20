@@ -221,6 +221,29 @@ test('a further occurrence of an open block is a step of the same block; it keep
   assert.deepEqual(getBlock(db, other.blockId)?.steps.map((s) => s.rung), [1, 4, 1]);
 });
 
+test('of a row of tries at a limit a block keeps the first step and the last, whatever number the first one has', () => {
+  const at = (tries: number, passes = true): BlockInput => ({
+    kind: 'unavailable',
+    attempt: tries,
+    step: 'execute',
+    facts: facts('Used up.', { cause: 'quota', ...(passes ? { passes: { until: null } } : {}) }),
+    rung: 1,
+    what: `${tries}`,
+    ...(passes ? { tries } : {}),
+  });
+  // A person tried again in the middle of the row: the block that follows begins with its fourth refusal.
+  openBlock(db, order, at(4), T(1));
+  for (const tries of [5, 6, 7]) openBlock(db, order, at(tries), T(tries));
+  const [block] = listBlocks(db, ORDER);
+  assert.deepEqual(block?.steps.map((s) => s.tries), [4, 7]);
+  assert.deepEqual(block?.facts.passes, { until: null });
+  // Another cause is a step of its own, and the block no longer says that its cause passes by itself.
+  openBlock(db, order, at(8, false), T(8));
+  assert.equal(getBlock(db, block?.blockId ?? '')?.facts.passes, undefined);
+  for (const tries of [1, 2, 3]) openBlock(db, order, at(tries), T(8 + tries));
+  assert.deepEqual(getBlock(db, block?.blockId ?? '')?.steps.map((s) => s.tries), [4, 7, undefined, 1, 3]);
+});
+
 test('a block ends once, with who ended it and how; a person\'s ending is the last rung', () => {
   const block = openBlock(db, order, scope('notes/a.txt'), T(1));
   openBlock(db, order, { kind: 'needs_decision', attempt: 1, step: 'execute', facts: facts('The executor asked.'), rung: 4, what: 'A person answers.' }, T(2));

@@ -6,7 +6,7 @@ import type { UsageEntry } from '../../src/core/contracts.ts';
 import { parseExecutorResponse, type ExecutorResponse } from '../../src/executor/adapter.ts';
 import { parseJudgeResponse } from '../../src/executor/roles.ts';
 import { DEFAULT_LIMITS } from '../../src/engine/ladder.ts';
-import { limitPlan, limitRow, limitWaitOf, passingOf, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
+import { limitPlan, limitRow, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
 import { autonomyDecisions } from '../../src/engine/report.ts';
 import type { AttemptRow, OrderEvent } from '../../src/store/engine.ts';
 
@@ -70,6 +70,22 @@ test('the waits are those the service planned, of this row alone; a person asked
 
 test('a try counts as cut off when it wrote something; the use of a renewal is not the work\'s', () => {
   assert.equal(limitRow(attempts(refused([used(0)]), refused([used(null)]), refused([used(5, 'renewal')]), refused([used(7)])), [])?.cutOffs, 1);
+});
+
+test('a person who tries again before the wait is over starts the count of cut-off work anew; the row itself goes on', () => {
+  const cut = refused([used(7)]);
+  const four = attempts(cut, cut, refused(), cut);
+  assert.equal(limitRow(four, [waited('a1'), resumed('a1', 1000), waited('a2'), resumed('a2', 1000), waited('a3'), resumed('a3', 1000)])?.cutOffs, 3);
+  const row = limitRow(four, [waited('a1'), resumed('a1', 1000), waited('a2'), event('retry', null), waited('a3'), resumed('a3', 1000)]);
+  assert.deepEqual([row?.refusals, row?.cutOffs, row?.waitedMs], [4, 1, 2000]);
+});
+
+test('a timer is never set for more than an hour, so that a machine that slept is at most that late', () => {
+  const now = Date.parse(T(0));
+  assert.equal(timerMs(now + 5 * 60_000, now), 5 * 60_000);
+  assert.equal(timerMs(now + HOUR, now), HOUR);
+  assert.equal(timerMs(now + 8 * DAY, now), HOUR);
+  assert.equal(timerMs(now - DAY, now), 0, 'one that is due is made at once');
 });
 
 test('the wait doubles up to one hour; after eight days, or three tries cut off in their middle, a person is asked', () => {

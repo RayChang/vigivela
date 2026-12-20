@@ -32,7 +32,7 @@ export interface LimitRow {
   // When the first refusal came.
   since: string;
   refusals: number;
-  // How many of them cut off work that was under way.
+  // How many of them cut off work that was under way, since a person last tried again.
   cutOffs: number;
   // The waits of the service that ended with a try, as they were planned.
   waitedMs: number;
@@ -70,11 +70,12 @@ export function limitRow(attempts: readonly AttemptRow[], events: readonly Order
   const first = row.at(-1);
   if (!first) return null;
   const ids = new Set(row.map((a) => a.attemptId));
+  const beforeRetry = new Set(waits.slice(0, Math.max(0, waits.findLastIndex(({ kind }) => kind === 'retry'))).flatMap(({ wait }) => (wait ? [wait.attemptId] : [])));
   return {
     first: first.attemptId,
     since: first.endedAt ?? first.startedAt,
     refusals: row.length,
-    cutOffs: row.filter((a) => a.response !== null && cutOff(a.response)).length,
+    cutOffs: row.filter((a) => a.response !== null && cutOff(a.response) && !beforeRetry.has(a.attemptId)).length,
     waitedMs: waits.reduce((sum, { kind, wait }) => (kind === 'resumed' && wait && ids.has(wait.attemptId) ? sum + (wait.waitMs ?? 0) : sum), 0),
   };
 }
@@ -91,6 +92,13 @@ export function limitPlan(limits: Pick<LadderLimits, 'resumeFirstDelaySeconds'>,
     return { stop: `The limit of the subscription refused every try since ${row.since}: ${row.refusals} in a row, over eight days of waiting. No window of a plan is that long, so something else holds the order, or other work uses the plan up each time.` };
   }
   return { delayMs };
+}
+
+// How long a timer is set for until `due`, both in milliseconds. A longer wait is cut and armed again: a timer stands
+// still while the machine sleeps, so after an hour at most the service looks at the clock again (setTimeout itself takes
+// some 24 days, and fires at once when given more).
+export function timerMs(due: number, now: number): number {
+  return Math.min(HOUR_MS, Math.max(0, due - now));
 }
 
 // What the newest refusal adds to the block: the whole row in one sentence.

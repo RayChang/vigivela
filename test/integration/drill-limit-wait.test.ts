@@ -113,6 +113,8 @@ test('an outage uses an attempt as before: an order with one has none left for a
   const orderId = await approved(d);
   const stopped = await until(d, orderId, 'the limit of the agreement', inState('blocked'));
   assert.equal(stopped.waiting?.cause, 'limit_reached');
+  // The numbers of the attempts ran on, so the text says which of them do not count.
+  assert.match(stopped.waiting?.detail ?? '', /The attempt limit of 1 is used up\. 1 try that a used-up quota refused is not counted\./);
   assert.deepEqual(outcomes(d, orderId), ['unavailable', 'error']);
 });
 
@@ -155,6 +157,7 @@ test('a restart during the wait changes nothing, and a wait recorded before the 
   // The second refusal follows the first in one row: its wait is twice as long.
   const second = await until(d, orderId, 'the second refusal', (s) => (open(s)?.steps.at(-1)?.tries ?? 0) === 2);
   const step = open(second)?.steps.at(-1);
+  assert.match((await runCli(d.sb, d.project, ['status', orderId])).stdout, /the limit refused 2 tries, which use no attempt of the agreement/);
   const wait = Date.parse(open(second)?.resumeAt ?? '') - Date.parse(step?.at ?? '');
   assert.equal(wait, 1_200_000);
   assert.equal(count(d, orderId, 'resumed'), 1);

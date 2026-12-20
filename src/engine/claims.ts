@@ -45,6 +45,12 @@ export function attemptsUsed(db: Database, orderId: string): number {
   return listOrderAttempts(db, orderId, 'execute').filter((a) => !usesNoAttempt(a)).length;
 }
 
+// The numbers of the attempts run on through a used-up quota: where the limit is told, so are the tries that do not count.
+function refusedTries(db: Database, orderId: string): string {
+  const n = listOrderAttempts(db, orderId, 'execute').filter((a) => a.outcome !== 'interrupted' && usesNoAttempt(a)).length;
+  return n === 0 ? '' : n === 1 ? ' 1 try that a used-up quota refused is not counted.' : ` ${n} tries that a used-up quota refused are not counted.`;
+}
+
 export interface Limits {
   attemptsLeft: number;
   tokensLeft: number | null;
@@ -87,7 +93,7 @@ export function remainingLimits(db: Database, orderId: string, grant: Authorizat
   const tokens = grant.limits.maxTokens === null ? null : leftOf(db, orderId, grant.limits.maxTokens);
   const tokensLeft = tokens?.left ?? null;
   let exhausted: string | null = null;
-  if (attemptsLeft === 0) exhausted = `The attempt limit of ${grant.limits.maxAttempts} is used up.`;
+  if (attemptsLeft === 0) exhausted = `The attempt limit of ${grant.limits.maxAttempts} is used up.${refusedTries(db, orderId)}`;
   else if (tokens?.left === 0) exhausted = `The token budget of ${grant.limits.maxTokens} is used up (${tokens.used} tokens recorded).`;
   return { attemptsLeft, tokensLeft, exhausted };
 }

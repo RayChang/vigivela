@@ -156,7 +156,7 @@ import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaselin
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
-import { limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, usesNoAttempt, type LimitWait } from './limit-wait.ts';
+import { limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -5307,8 +5307,8 @@ export class Engine {
         continue;
       }
       this.unarmable.delete(block.blockId);
-      // A longer wait is cut here, and resume() arms again when it is early.
-      const delay = Math.min(MAX_TIMER_MS, Math.max(0, Date.parse(block.resumeAt) - Date.parse(this.now())));
+      // A long wait is cut here, and resume() arms again when it is early.
+      const delay = timerMs(Date.parse(block.resumeAt), Date.parse(this.now()));
       this.resumeTimers.set(
         block.blockId,
         setTimeout(() => {
@@ -5436,10 +5436,6 @@ interface RenewalWho {
   tryoutId: string | null;
   canaryRunId?: string | null;
 }
-
-// The longest a timer is set for; a longer wait is armed again. setTimeout takes some 24 days, but a timer stands still
-// while the machine sleeps: after an hour at most the service looks at the clock again.
-const MAX_TIMER_MS = 3_600_000;
 
 // Why the service ended a call, as a sentence.
 const CALL_ENDED_START = 'The call has ended: no process can start.';

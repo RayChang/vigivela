@@ -57,7 +57,7 @@ export function openBlock(db: Database, order: { orderId: string; revision: numb
   const step: BlockStep = { rung: input.rung, at: now, what: input.what, ...(input.tries === undefined ? {} : { tries: input.tries }) };
   const open = listOpenBlocks(db, order.orderId).find((b) => b.kind === input.kind);
   const blockId = open?.blockId ?? newId('blk');
-  const replaced = input.tries !== undefined && (open?.steps.at(-1)?.tries ?? 0) > 1;
+  const replaced = input.tries !== undefined && open?.steps.at(-1)?.tries !== undefined && open.steps.at(-2)?.tries !== undefined;
   if (open) {
     updateBlock(db, {
       blockId,
