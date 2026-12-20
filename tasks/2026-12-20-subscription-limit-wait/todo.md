@@ -11,14 +11,16 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - [x] The quoted lines of the official pages read again at their source (2026-12-21): the pages on errors, on authentication, and the Agent SDK's TypeScript page. The event with the exact time is documented, against what the first text said; section 3 now takes the time from it
 - [x] A fresh reader checks it against the design and the code (2026-12-21): FAIL, four serious findings; the specification was rewritten
 - [x] The second draft read again (2026-12-21): FAIL, two serious findings; answered in the third draft
-- [ ] Section 4 (the exchange) read once more before slice 3 is built
+- [x] The third draft read by a second fresh reader, and the outside claims checked at their sources (2026-12-21, asked for by the user): FAIL, one serious finding; answered in the fourth draft
+- [ ] Sections 4 to 6 read once more before their slice is built
 - [x] The user's answer to section 9 (2026-12-20: wait, ask nobody)
-- [ ] The user's agreement to S1 to S4
+- [ ] The user's agreement to S1 to S5
 - [ ] The trial at the real limit (`at-the-limit.sh`), when the limit is next reached
 - [ ] Slice 1: the service waits until the limit ends
-- [ ] Slice 2: the exact time
-- [ ] Slice 3: `vigivela login`
-- [ ] Slice 4: `vigivela logout`
+- [ ] Slice 2: the judging roles wait as well
+- [ ] Slice 3: the exact time
+- [ ] Slice 4: `vigivela login`
+- [ ] Slice 5: `vigivela logout`
 - [ ] The knowledge base: `kb/wiki/decisions/claude-code-executor.md` ("What stays open")
 - [ ] A verifier in a fresh context for each slice; the whole suite on Linux and on a Mac
 - [ ] Ask before merging
@@ -31,13 +33,15 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - **The program's own waiting (2026-12-21, read).** `walledEnvironment` (`src/engine/wall.ts`) passes on only variables it names, and `CLAUDE_CODE_RETRY_WATCHDOG` is not among them. Not looked at: a project that chose to work without a wall. Acceptance 9 settles both.
 - **The reading of 2026-12-21 and what became of it.** Four serious findings, each confirmed in the code. (1) A new sign-in cannot be kept beside the login, whose place allows nothing else, and the exchange was not safe against a crash: now a place of its own, two renames and a rule for the start. (2) The queue of the renewals lives in the service, so the command cannot make the exchange: now a method of the service. (3) `resumesMade` adds up every wait, so one wait for a week would have used up the 24 hours for any later outage: these waits are now counted apart. (4) "The orders go on by themselves" had no way to happen where the retry is a person's: each is now recorded as the retry of the person who signed in.
 - **The second reading.** Two serious findings. (1) The exchange of the login waited in the queue of the renewals for running calls, and a running call may ask for a renewal: each would have waited for the other. Now it waits outside the queue and serves what runs. (2) Tries without any end would keep an order alive for ever where the 429 is not the plan's limit, and nobody would hear of it. Now a person is asked after eight days of refusals, one day more than the longest window; a real limit never gets there. Also taken: how a row of refusals is counted, an exact time that a long wait no longer delays, one line for many tries, the restart between an answer and its use.
+- **The third reading and the check of the outside claims (2026-12-21).** Serious: a limit met by a judging role still went to a person, against the user's decision. It was listed as a follow-up and is now slice 2. Also changed: the eight days are added up from the planned waits, so that a sleeping machine does not count; a person's retry at the bound starts anew; the time a start is held does not count against its call; there is no one place today that all starts of the program pass, so slice 4 makes one. Wrong in the former text: a suspended account was the example for the bound, but the program reports it with other errors (status 400 for a disabled organization, "on hold" for an account). New from the official pages: a five-hour limit can let a running answer finish shortly ("Wrap-Up Allowance"). Found on the way: a call that the limit cuts off after an hour loses its work and would have been repeated without a bound of its own; now three in a row go to a person.
+- **Evidence for status 429 at the limit.** Three refusals in this machine's session records (2026-11-19 twice, 2026-12-13), all interactive: `rate_limit`, 429, "You've hit your weekly limit". In print mode only one user's report outside this project. The documentation does not name the status.
 - **Simpler than the first draft.** The time is no longer read from the text of the message ("resets 1am" under a weekly limit does not name the day; zones and weekdays needed rules of their own). Without an exact time the service tries again at most every hour. That also made the first slice do the whole of what the user decided, without a change of the output format.
 - **Who marks the refusal.** The adapter, because it knows that a subscription pays. The engine does not know the payer.
 - **The trial of 2026-12-20, shortly before the weekly limit** (program 2.1.353; output kept outside the repository). Both requests were answered. The stream held `system init`, `assistant`, `rate_limit_event`, `result`. The event had `status` `allowed_warning`, `resetsAt` in seconds, `rateLimitType` `seven_day`, and, not documented, `isUsingOverage`, `overageStatus` and `unifiedWindows` with the use and the reset of both windows. The `json` format held none of it.
 
 ## Follow-ups
 
-- The evaluator and the resolver at the limit (section 6): wait like the work, instead of giving the decision to a person.
+- Work cut off by the limit: keep the half-done work copy and go on from it.
 - Another plan after `vigivela login`: change the payer of all projects concerned with one answer.
 - Tell the owner when paid extra usage took over (`isUsingOverage`, not documented). `doctor` says today that Vigivela cannot tell.
 
