@@ -43,6 +43,22 @@ The program also has an exact time in an event of its streaming output (`rate_li
 
 **Who pays does not change.** Nothing falls back to the model API.
 
+## 3a. Another account
+
+The user said on 2026-12-20 that they wait out five hours, but may change to another subscription account when the week is used up, and asked whether the orders then simply go on. **Today they do not** (read in the code):
+
+- Vigivela keeps a login of its own, so a change of account in the owner's own Claude Code does not reach it.
+- `vigivela setup` starts a sign-in only where that login is missing or has ended (`needs`, `src/cli/setup.ts`). The login of an account at its limit still works, so setup offers no change. What is left is the program's own sign-in with Vigivela's login directory named by hand.
+- Each order then needs its own `retry`, and one that lost its attempts is past help.
+
+Proposed, as slice 3:
+
+- **Setup offers the change.** Where the login works, it says so and asks whether to sign in with another account; the answer by default is no. A sign-in that is broken off leaves the former login in force.
+- **One sign-in is enough.** After it, every order that waits for the limit of the subscription goes on at once, also where the retry is a person's: signing in for this purpose is that person's word. Orders that wait for another reason are not touched.
+- **Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) the project's executor has to be chosen again with the new payer, as today, and setup says so.
+
+Needs a sentence in the specification on `vigivela setup` and on the retry (**S3**), to be written once the user agrees to the proposal.
+
 ## 4. What stays as it is
 
 - The evaluator and the resolver: their call is not retried and a person decides. With the first version on a subscription this makes work for a person, so it is the first follow-up.
@@ -58,7 +74,7 @@ The program also has an exact time in an event of its streaming output (`rate_li
 
 What print mode returns at the limit was never seen, and it cannot be brought about on purpose. The next time the limit is reached, the owner can run `at-the-limit.sh` beside this file. It asks the program for one word, twice, once in each output format, and keeps the answers outside the repository. It tells: whether the status is 429, the exact text, whether the exact time is there, whether the program ends at once or waits, and whether paid extra usage took over.
 
-Open until then: **whether paid extra usage, where the owner has it on, starts by itself in a run like ours.** The official pages do not say. Vigivela would not notice it today. If the trial shows that it does, it is a question of who pays, and gets its own answer before anything is built on it.
+**Paid extra usage.** The specification already says, under "What `doctor` says of Claude Code", that work past the plan's limits is paid for where the account has usage credits turned on, that Vigivela cannot tell when, and that they are turned off or limited at claude.ai. `doctor` tells the owner so. (The first text of this section called that open.) The trial shows whether the output of a run tells it, which would let Vigivela notice.
 
 ## 7. Acceptance
 
@@ -73,10 +89,14 @@ Open until then: **whether paid extra usage, where the owner has it on, starts b
 9. The variable that makes the program wait by itself (`CLAUDE_CODE_RETRY_WATCHDOG`) does not reach it from the service's environment, or its effect is shown to be harmless.
 10. Intake behaves as work does. The contract suite holds for every executor. Typecheck, build and the whole suite pass on Linux and on a Mac.
 
+11. After a sign-in with another account of the same plan, an order that waited for the limit goes on with no further command, in both modes; one that waits for a person's decision does not. A broken-off sign-in changes nothing.
+
 ## 8. Order of work
 
-Two slices, each of use alone: section 2 (small; it ends the loss of orders), then section 3.
+Three slices, each of use alone: section 2 (small; it ends the loss of orders), then section 3, then section 3a.
 
 ## 9. For the user
 
 **Should the service wait by itself for a limit that ends days later?** Recommended: yes, with the time shown, because the wait costs nothing and the order goes on without anyone. The other way is to ask a person where it is more than a day.
+
+**Is one sign-in with another account to set every waiting order going (section 3a)?** Recommended: yes.
