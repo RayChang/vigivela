@@ -1,6 +1,6 @@
 # An order outlasts a used-up subscription limit
 
-Items 26 and 27 of `tasks/open-items.md`. **Status: second draft, 2026-12-21. Nothing is built, and the sentences for `docs/` (section 7) are not yet agreed.** A fresh reader found four serious faults in the first draft; `todo.md` says what became of each.
+Items 26 and 27 of `tasks/open-items.md`. **Status: third draft, 2026-12-21. Nothing is built, and the sentences for `docs/` (section 7) are not yet agreed.** A fresh reader read the first two; `todo.md` says what became of the findings.
 
 **Decided by the user, 2026-12-20.** The service waits by itself until the limit ends, also where that is days away, and asks nobody. A change of account is another way a limit ends: the orders go on at once.
 
@@ -24,9 +24,14 @@ Two causes: `attemptsUsed` (`src/engine/claims.ts`) counts a call that the limit
 
 **It uses no attempt.** `attemptsUsed` leaves out an attempt whose stored answer is `unavailable` with the reason `quota`, whichever executor made it. The same function feeds the limits of a request, the arbiter's facts and the claim. Two effects to know: such attempts of orders already open stop counting as well; and attempts keep their running numbers, so an order with a limit of 3 can show an attempt 5. Where the two stand together the text says how many count. What a refused call used stays on record and counts toward the order's token limit. An order that already stands at `limit_reached` for this cause is not brought back.
 
-**The service goes on trying, without end.** With the `resume` gate at `auto` and `passes` given, the next try comes after a wait that starts at `resumeFirstDelaySeconds` (30 seconds), doubles with each refusal in a row, and never grows past one hour. An answered call starts it anew. A try that the limit refuses costs nothing of the plan (assumed, not verified; acceptance 8 looks at the recorded use). No cap applies: not `resumeAttempts`, not `resumeMaxWaitHours`.
+**The service goes on trying until the limit has passed.** With the `resume` gate at `auto` and `passes` given, the next try comes after a wait that starts at `resumeFirstDelaySeconds` (30 seconds), doubles with each refusal in a row, and never grows past one hour. A try that the limit refuses costs nothing of the plan (assumed, not verified; acceptance 8 looks at the recorded use). Neither `resumeAttempts` nor `resumeMaxWaitHours` applies.
+
+- **Refusals in a row** are the latest attempts of the order, at intake and in work, whose stored answers carry `passes`, back to the last one that does not. A person's retry neither breaks nor restarts the row.
+- **The bound is eight days.** The longest window of a plan is a week. Where an order was refused for eight days in a row, it is not the limit that holds it, or the limit never leaves room for it (a suspended account, a gateway that always answers 429). Then a person decides, with `retry` among the choices, and reads since when every try was refused and the program's last sentence.
 
 **These waits are counted apart.** The event `resumed` says in its payload that it ended such a wait. `resumesMade` (`src/engine/engine.ts`) leaves them out of both its number and its time, so that a week's wait does not use up the allowance for a later outage.
+
+**A long wait stays one thing to read.** Without an exact time a week makes about 170 tries. Each is an attempt with its answer, and is kept. The report and status show a row of refused tries as one line (from when to when, how many, why), the block keeps the first step and the last, and in `shadow` one conclusion is recorded for the row.
 
 **A long wait survives sleep and a changed clock.** The time of the next try is stored as today and armed again at a start. A timer is never set for more than an hour (`MAX_TIMER_MS` allows 23 days now): when it fires early it is armed again, so a machine that slept is at most an hour late.
 
@@ -43,15 +48,16 @@ With slice 1 an order goes on at most an hour after the limit ends. The exact ti
 **The source** is an event of the program's streaming output. It is documented (`SDKRateLimitEvent`, the Agent SDK's TypeScript page, read 2026-12-21): `rate_limit_event`, with `rate_limit_info` holding `status` (`allowed`, `allowed_warning`, `rejected`) and an optional `resetsAt`. The page gives no unit; an ordinary run on 2026-12-20 showed seconds since 1970. The event at a limit that is reached was not seen yet.
 
 - The time is the top-level `resetsAt` of the last event with `status` `rejected` in a run that ended at the limit. It goes into `passes.until`.
-- The engine takes a time that lies ahead and at most eight days ahead, measured with its own clock. Anything else is as if none were given. The next try is then one minute after that time, but never sooner than the wait of slice 1, so a wrong time cannot make the service spin.
+- The engine takes a time that lies ahead and at most eight days ahead, measured with its own clock. Anything else is as if none were given. The next try is then one minute after that time, also where the wait of slice 1 had grown to an hour. Only if a try made at a given time is refused again does the next one keep a least distance: 30 seconds, doubled with each such refusal in a row, up to an hour. So a time that is always wrong cannot make the service spin.
 - An event whose `errorCode` is `credits_required` says that the account has to buy usage credits. Then no `passes` is given, and it goes as every other refusal does today: some retries, then a person, with the program's own words.
 - A missing, odd or cut-off event never fails a call. The text of the message is shown and not read for a time: "resets 1am" under a weekly limit does not say which day.
-- For an order whose retry is a person's, the time is shown with the block (a new optional fact) and never stored as a retry the service owes.
+- For an order whose retry is a person's, the time is shown with the block (a new optional fact, `until`) and never stored as a retry the service owes.
 
 **What the change of format touches.** Calls for intake, work, roles, the correction run and the try-out share one set of arguments and one reader (`argvFor`, `resultOf`); both move to `--output-format stream-json --verbose`. The reader takes the last line of type `result`, which carries what the single answer carries today. Further:
 
 - An error without a result quotes the end of the output, or standard error, and not its beginning: a stream begins with a description of the session.
-- Lines other than the result and the event are dropped as they are read. They hold what the agent read and wrote, and nothing of them is kept, logged or shown.
+- The output is read line by line as it comes (`onOutput`, `src/executor/process.ts`; today the whole of it is held), and only the result and the event are kept. The other lines hold what the agent read and wrote: nothing of them is stored, logged or shown.
+- Four tests expect `--output-format json` for such a call: `test/unit/claude-code.test.ts`, and the drills `claude-code`, `claude-code-roles` and `tryout`.
 - The renewal of the login keeps `json`.
 - The stand-in for the program (`test/helpers/fake-claude.ts`) writes a stream, and can play a refusal with and without the event.
 
@@ -65,12 +71,12 @@ Vigivela keeps a login of its own, so a change of account in the owner's Claude 
 
 1. **The sign-in goes to a place of its own**, not over the former login: a directory beside the one around the login (`vigivela-claude-new` by default), private to its owner, and hidden by every wall as the login's own place is. It cannot be inside the directory around the login: the check of that place allows nothing but the login and its lock (`src/executor/claude-login.ts`).
 2. **The service makes the exchange**, not the command: a new method, `login.replace`, under the control token. It checks the new place and asks the program, with that place named, whether it is signed in and who pays. A sign-in that was broken off or failed changes nothing and is cleared away.
-3. **It takes its turn** in the same queue as the renewals of the login (`renewalQueues`), and waits for the program's own lock on it. It also waits until no call to Claude Code runs, and none starts until it is done. A running call is neither broken off nor given another account. The command says which orders it waits for; breaking it off changes nothing.
-4. **The exchange is two renames on one file system**: the former login moves aside, the new one takes its place, then the former is deleted. If the service ends in between, its next start puts the former back where no login stands, and otherwise deletes it.
+3. **It waits for a quiet moment, and holds nobody up while it waits.** The service counts the Claude Code programs it has started and the renewals under way, at the one place all of them pass (`startIn` and `renewLogin`, `src/engine/engine.ts`): work, intake, roles, try-outs and canary runs. While an exchange is wanted, a new program is not started; a program that runs goes on, and a renewal it asks for is served. When none of either is left, the exchange is made, and the held starts go on with the new login. It never waits inside the queue of the renewals: a running call could then wait for the exchange, and the exchange for the call. The wait is bounded by the time limit of a call. The command says which orders it waits for; breaking it off lifts the hold and changes nothing.
+4. **The exchange is two renames on one file system**: the former login moves into the new place, not beside the login, where the check would refuse it; the new one takes its place; then the former is deleted. Where the two places are on different file systems the command refuses before the sign-in. If the service ends in between, its next start, before it checks the place, puts the former back where no login stands, and otherwise deletes it.
 
-**Which orders go on, in both modes.** Those of every project on this machine that Claude Code works and that wait, at that moment, for the subscription's limit or for a login. Each is recorded as a `retry` by the person who signed in, because that is what it is: so it counts toward none of the service's caps, and the report does not call it a decision by rule. An order that waits for anything else is not touched. A hold on the login (`billing_hold`) is lifted, as a person's retry does today.
+**Which orders go on, in both modes.** Those of every project on this machine whose chosen executor is Claude Code and whose open block has the cause `quota`, `login` or `billing_hold`. The service makes for each the `retry` of the person who signed in, through the same steps as the command: the block ends by that person, an automatic try that was pending falls away, and a hold on the login is lifted as it is today. So it counts toward none of the service's caps, and the report does not call it a decision by rule. One order that cannot be retried does not keep the others back. An order that waits for anything else is not touched.
 
-**Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) the command says before the exchange that each project agreed to the former payer, and asks whether to go on. The orders then wait for `billing`, as today, and the command names `vigivela config executor` for each project concerned. Changing many projects with one answer is a follow-up.
+**Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) the command says before the exchange that each project agreed to the former payer, and asks whether to go on. The orders then wait for `billing`, as today, and the command names `vigivela config executor` for each project concerned. Changing many projects, and the machine's own default, with one answer is a follow-up.
 
 **No secret passes through.** The sign-in is the agent's own. Vigivela moves the directory it wrote, and neither prints nor records what is in it.
 
@@ -90,12 +96,12 @@ Not known: whether the sign-out also ends a subscription's login at the provider
 
 In `docs/vigivela-implementation-spec.md`:
 
-- **S1**, "The retry by the service", after the sentence with `resumeMaxWaitHours`: "The limit of a subscription passes by itself, so there the service goes on until it has passed and asks nobody: it tries again one minute after the time the executor names, or, where it names none, after a wait that doubles up to one hour. These tries count toward neither cap."
-- **S2**, the paragraph on `unavailable`: "It may say that the refusal passes by itself, and when (`passes`). A call that ended `unavailable` for its `quota` uses none of the agreement's attempts."
+- **S1**, "The retry by the service", after the sentence with `resumeMaxWaitHours`: "The limit of a subscription passes by itself, so there neither cap applies and nobody is asked: the service tries again one minute after the time the executor names, or, where it names none, after a wait that doubles up to one hour. Only where every try was refused for eight days does a person decide."
+- **S2**, the paragraph on `unavailable`: "It may say that the refusal passes by itself, and when (`passes`). A call that ended `unavailable` for its `quota` is not an attempt at the work and uses none of the agreement's."
 - **S3**, the table of commands: "`vigivela login`: sign in to a coding agent for Vigivela, or change the account. The new login takes the place of the former once it is complete, and the orders that waited for a limit or a login go on." and "`vigivela logout`: clear Vigivela's login for a coding agent. The owner's own login is not touched." And at the sentence "A missing login and a missing installation always reach a person": "Signing in with `vigivela login` is that person's decision for every order that waited for it."
-- **S4**, with slice 2, the sentence on the form of an answer ("one JSON object as its answer"): "a stream of JSON lines, of which the service reads the result and the state of the plan's limits".
+- **S4**, with slice 2, the sentence on the form of an answer ("one JSON object as its answer"): "a stream of JSON lines, of which the service reads the result and the state of the plan's limits". The renewal of the login keeps one JSON object.
 
-S1 departs from the table in section 8 of the autonomous delivery design (`resumeAttempts` times "and `resumeMaxWaitHours` in all"), which also says that a quota wait resumes when the window ends. Both cannot hold for a week's limit; the user's decision of 2026-12-20 settles it.
+S1 departs from the table in section 8 of the autonomous delivery design (`resumeAttempts` times "and `resumeMaxWaitHours` in all"), which also says that a quota wait resumes when the window ends. Both cannot hold for a week's limit; the user's decision of 2026-12-20 settles it. The PRD's drill D ("Exhaust the agent quota without authorizing a billing change") holds as it is.
 
 ## 8. Acceptance
 
@@ -105,24 +111,24 @@ Slice 1:
 2. The same at intake.
 3. Without a policy every retry of a person is accepted, and the agreement's attempts are whole.
 4. A failed call, and each other reason, uses an attempt and meets the caps as before. After a long wait for the limit, an outage still has its six retries and its 24 hours.
-5. The wait doubles, stops growing at one hour, and starts anew after an answered call.
+5. The wait doubles, stops growing at one hour, and starts anew after an answered call. After eight days of refusals a person is asked, can retry, and reads since when.
 6. A `quota` of the model API goes as today, except that it uses no attempt.
-7. A restart during the wait changes nothing. With a clock set forward, or a timer that fires late, the try comes at most an hour late; with a clock set back it does not come early.
-8. Status, list and next step say what section 2 says. The owner's program is not run. The recorded use of a refused call is shown as the program gave it.
+7. A restart during the wait changes nothing, nor does one between the refused answer and its application. An answer stored by an older version takes the old way. With a clock set forward, or a timer that fires late, the try comes at most an hour late; with a clock set back it does not come early.
+8. Status, list and next step say what section 2 says. The owner's program is not run. After 170 refused tries status and report show one line for them. The use a stand-in reports for a refused call is recorded as given.
 
 Slice 2:
 
-9. `rejected` with a time gives one try, a minute after it. A time in the past, more than eight days ahead, in milliseconds, or no number is as none.
-10. `credits_required` reaches a person with the program's words.
+9. `rejected` with a time gives one try, a minute after it, also after a row of tries an hour apart. A time that is wrong again and again leads to waits that double. A time in the past, more than eight days ahead, in milliseconds, or no number is as none.
+10. `credits_required` reaches a person with the program's words after the retries of today.
 11. No event, a cut-off line, or an unknown event: the call is read as it would be without it.
 12. Answer, use, models, turns and failures read from a stream equal those read from the single answer, for intake, work, each role, the correction run and the try-out. Nothing else of the stream is in a log, a record or an error message (looked for with a planted word).
 
 Slice 3:
 
-13. After `login` with the same plan, orders that waited for the limit or for a login go on in every project and in both modes; one that waits for a person's decision, or is worked by the model API, does not.
+13. After `login` with the same plan, orders that waited for the limit or for a login go on in every project and in both modes; one that waits for a person's decision, or is worked by the model API, does not. One whose automatic try was pending is tried once and not twice. A hold is lifted.
 14. A sign-in that is broken off, fails, or ends signed in to nothing leaves the former login byte for byte.
-15. A service killed between each two steps of the exchange starts with one whole login, the former or the new.
-16. The exchange waits for a renewal and for a running call; no call starts during it.
+15. A service killed between each two steps of the exchange starts with one whole login, the former or the new, and the check of its place passes.
+16. The exchange waits for a running call, a role's call, a try-out, a canary run and a renewal; no program starts during it. A running call that asks for a renewal while the exchange waits gets it, and both end. Breaking the command off lets the held calls start.
 17. With another plan the owner is asked first; a no leaves the former login in force.
 18. No call behind a wall can read the new place. Nothing of a login is printed, logged or recorded (planted word).
 
