@@ -114,12 +114,22 @@ export function shellWords(line: string): string[] {
 
 // The runtime's command with what this wall adds, placed after everything
 // the runtime mounts and before the command it runs.
+//
+// The runtime also puts what it confines into a session of its own, which is
+// taken out here. A process is stopped by its group (src/executor/process.ts),
+// and in another session it is in another group: stopped before bubblewrap had
+// tied its life to its parent's, it ran on while the service took it for gone.
+// The flag keeps a process from typing into the caller's terminal, and there is
+// none: the service starts every process as the leader of a session without one
+// (the bubblewrap wall does without the flag for the same reasons).
 export function hardened(words: readonly string[], bwrap: string, extra: readonly string[]): string[] {
   const end = words.indexOf('--');
   if (words[0] !== bwrap || end < 0) {
     throw new WallRefusal('No process was started: the sandbox runtime built its command in a form this wall does not know.');
   }
-  return [...words.slice(0, end), ...extra, ...words.slice(end)];
+  // The pinned runtime writes it first. A test of a wall built for real fails if a later one writes it elsewhere.
+  const flags = words.slice(words[1] === '--new-session' ? 2 : 1, end);
+  return [bwrap, ...flags, ...extra, ...words.slice(end)];
 }
 
 // The program to start, as a path that exists behind the wall, and the one

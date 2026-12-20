@@ -436,8 +436,6 @@ for (const engine of ENGINES) {
     const pid = (JSON.parse(recorded) as { pid: number }).pid;
     leftovers.push(pid);
     await waitFor('what the process started to run', async () => (anyRunning('sleep 298') ? true : undefined));
-    // A stop within about a second of the start can leave the inner process running under srt (the runtime's `--new-session` gap, recorded apart).
-    await new Promise((resolve) => setTimeout(resolve, 2000));
     await d.service.stop();
     assert.equal(running(pid), false, "the run's process outlived the stopped service");
     assert.equal(anyRunning('sleep 298'), false, 'what it started outlived the stopped service');
@@ -466,9 +464,6 @@ for (const engine of ENGINES) {
     leftovers.push(pid);
     await waitFor('what the process started to run', async () => (anyRunning('sleep 291') ? true : undefined));
     assert.ok(running(pid), "the role's process runs");
-    // A stop within about a second of the start can leave the inner process running under srt (the runtime's
-    // `--new-session` gap, recorded apart): stop it after that.
-    await new Promise((resolve) => setTimeout(resolve, 2000));
     const state = await until(d, orderId, 'the order is under way', (s) => s.state !== 'closed');
     await decideOk(d, 'cancel', orderId, state.stateVersion, 'Not needed.');
     await waitFor("the role's process to end", async () => (running(pid) ? undefined : true), 10_000);

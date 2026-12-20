@@ -4,9 +4,9 @@ summary: Pitfalls found while letting Claude Code play the resolver, the arbiter
 category: lessons
 tags: [lessons, claude-code, containment, testing, delegation]
 status: seedling
-sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md]
+sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-20-stop-call-at-start/todo.md]
 created: 2026-12-16
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 # Claude Code roles lessons
@@ -41,7 +41,8 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The scripted executor waits 1.5 s after starting a role's process before it answers. Under the sandbox runtime on Linux the runtime starts bwrap with `--new-session`, so the recorded process group holds only the outer bwrap; a stop within about a second of the start can leave the inner program running. The drills passed because of the wait, not because the stop is safe.
 - **Signal.** The implementer of task 2 explained the wait in its report; its verifier read the runtime's code and confirmed the gap.
-- **Tripwire.** A wait added to a test helper is reported with its reason and read as a possible mask. The gap is an open item of the task file, with a drill that stops a call at once under the runtime, red first, before it is fixed; the default bwrap wall has no `--new-session`.
+- **Tripwire.** A wait added to a test helper is reported with its reason and read as a possible mask. The gap is an open item of the task file, with a drill that stops a call at once under the runtime, red first, before it is fixed; the bubblewrap wall has no `--new-session`.
+- **Mended** (2026-12-20). The wall takes `--new-session` out of the runtime's command, and the waits are gone. The same had been decided for the bubblewrap wall on 2026-12-12 and was not carried over when the runtime became the default: when one mechanism takes another's place, the decisions recorded for the first are read against the second (`tasks/2026-12-20-stop-call-at-start/todo.md`).
 
 ## A check of the design against itself missed what a fresh reader found
 

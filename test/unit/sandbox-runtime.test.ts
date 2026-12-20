@@ -10,8 +10,9 @@ import { join } from 'node:path';
 import { additions, endLeftoverBridges, hardened, linkNeeded, macAdditions, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, srtFilesystem, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
+import { startChild, stopGroup } from '../../src/executor/process.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
-import { bridgePrefix, MAC } from '../helpers/wall.ts';
+import { bridgePrefix, ENGINE_NAME, engineMissing, ENGINES, MAC } from '../helpers/wall.ts';
 
 const children: number[] = [];
 afterEach(async () => {
@@ -48,6 +49,8 @@ test('a command line in a form the pinned runtime does not write is refused, not
 test('what this wall adds goes after everything the runtime mounts and before the command it runs', () => {
   const words = ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--setenv', 'TMPDIR', '/tmp/claude', '--', '/bin/sh', '-c', 'echo -- x'];
   assert.deepEqual(hardened(words, '/usr/bin/bwrap', ['--tmpfs', '/tmp/claude']), ['/usr/bin/bwrap', '--ro-bind', '/', '/', '--setenv', 'TMPDIR', '/tmp/claude', '--tmpfs', '/tmp/claude', '--', '/bin/sh', '-c', 'echo -- x']);
+  // The runtime's session of its own is taken out, where it is a flag and nowhere else.
+  assert.deepEqual(hardened(['/usr/bin/bwrap', '--new-session', '--die-with-parent', '--setenv', 'A', '--new-session', '--', 'echo', '--new-session'], '/usr/bin/bwrap', []), ['/usr/bin/bwrap', '--die-with-parent', '--setenv', 'A', '--new-session', '--', 'echo', '--new-session']);
   // Not the program this wall told the runtime to use, or no command at all: nothing is started.
   assert.throws(() => hardened(['/elsewhere/bwrap', '--', 'true'], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
   assert.throws(() => hardened(['/usr/bin/bwrap', '--ro-bind', '/', '/'], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
@@ -854,3 +857,62 @@ test.skipIf(MAC)('behind a real wall a process may not write a path that holds t
     await wall.close();
   }
 });
+
+// --- A process stopped just after its start ------------------------------------------------------------
+
+// The processes of the machine whose arguments hold `mark`, with the group each is in.
+function marked(mark: string): { pid: number; pgid: number }[] {
+  const ps = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,pgid=,stat=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(ps.status, 0, ps.stderr);
+  return ps.stdout.split('\n').flatMap((line) => {
+    const [, pid, pgid, stat, command] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line) ?? [];
+    return command?.includes(mark) && !stat?.startsWith('Z') ? [{ pid: Number(pid), pgid: Number(pgid) }] : [];
+  });
+}
+
+for (const engine of ENGINES) {
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a process stopped at any moment after its start is gone when the service takes it for gone`, async () => {
+    const base = await makeTempDir('vgv-stop-');
+    const state = join(base, 'state');
+    const project = join(base, 'project');
+    mkdirSync(project);
+    const lines: string[] = [];
+    const wall = await detectWall({ mode: engine, read: engine === 'srt' ? bridgePrefix().join(':') || undefined : undefined, hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+    assert.equal(wall.containment.mode, engine, lines.join('; '));
+    // A length of sleep no other process has, so that its arguments name it.
+    const start = async (n: number): Promise<{ mark: string; child: ReturnType<typeof startChild> }> => {
+      const mark = `sleep 61.${process.pid}${String(n).padStart(3, '0')}`;
+      const walled = await wall.wrap(mark.split(' '), { root: project, source: project, writable: false }, { PATH: process.env.PATH });
+      const child = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label }, new Date().toISOString());
+      children.push(child.record.pid);
+      void child.exited.then(walled.release, walled.release);
+      return { mark, child };
+    };
+    try {
+      if (!MAC) {
+        // Linux: a stop finds a process by its group, so what runs behind the wall has to be in it.
+        const { mark, child } = await start(0);
+        const inside = await waitFor('the program to run behind the wall', async () => {
+          const all = marked(mark);
+          return all.some((one) => one.pid !== child.record.pid) ? all : undefined;
+        });
+        assert.deepEqual(inside.filter((one) => one.pgid !== child.record.pgid), [], 'a process behind the wall is outside the recorded group');
+        assert.equal(await stopGroup(child.record), true);
+        assert.deepEqual(marked(mark), []);
+      }
+      // The moments at which the wall is being set up around the process.
+      for (const [n, ms] of [0, 2, 5, 10, 15, 20, 30, 60].entries()) {
+        const { mark, child } = await start(n + 1);
+        if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+        assert.equal(await stopGroup(child.record), true, `the process stopped after ${ms} ms did not end`);
+        // On a Mac what outlives the group is ended by the wall's release, which follows the exit.
+        if (MAC) await waitFor(`the process stopped after ${ms} ms to be gone`, async () => (marked(mark).length === 0 ? true : undefined), 5_000);
+        const left = marked(mark);
+        for (const one of left) children.push(one.pid);
+        assert.deepEqual(left, [], `stopped after ${ms} ms, it still runs`);
+      }
+    } finally {
+      await wall.close();
+    }
+  }, 60_000);
+}

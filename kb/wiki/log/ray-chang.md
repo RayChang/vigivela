@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-20] capture | A stopped call that went on running
+- The runtime's own session took the program out of the group the service stops; the flag is gone, and so are the waits in the tests that hid it.
+- Pages updated: [[lessons/claude-code-roles]]
+
 ## [2026-12-20] capture | Leftovers of earlier tasks that no plan had picked up
 - One list for the project now holds them; a call stopped just after its start was seen to go on running under the default wall on Linux.
 - Pages updated: [[lessons/agent-coordination]]
