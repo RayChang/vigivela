@@ -14,8 +14,8 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 - [x] Slice 1: a request is sent once, and a repeat is the service's (`131e2ed`; verifier: PASS)
 - [x] Slice 2: the order's token limit holds for every call
 - [x] The two pages of the knowledge base named in section 5 of the specification, and a lesson
-- [ ] A verifier in a fresh context for each slice
-- [ ] The whole suite on Linux and on a Mac
+- [x] A verifier in a fresh context for each slice (both PASS)
+- [x] The whole suite on Linux and on a Mac
 - [ ] Ask before merging
 
 ## Working notes
@@ -42,4 +42,17 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 
 ## Results
 
-(to be written)
+From `develop` `ac52d8c`. The code is complete at `a07a63a`; the suites ran on `75fbb2f`, which adds a record only.
+
+**What changed for whoever pays by key.** A request is sent once, and only the service asks again: a turn is sent three times at most, and each request that may have been paid for is on record. The token limit of an order now stops the intake, the evaluator's review of the draft and its judgment too, as it did the work. An order whose limit is used up says what its owner can do. On a subscription nothing changes but that last sentence, which every blocked order shows.
+
+| Check | Result |
+|---|---|
+| `bun run typecheck`, `bun run build` | pass |
+| The whole suite, Linux, Bun 1.3.11 (`bun run test`) | 1289 pass, 25 skip, 0 fail; the checkpointer conformance as the reference |
+| The whole suite, Mac, Bun 1.4.5 (`bun run test`, 62 changed files compared by checksum first) | 1264 pass, 50 skip, 0 fail; the same |
+| `test/unit/model-api-requests.test.ts` with Bun 1.3.11 and 1.4.5 | 14 pass each |
+| Verifier of slice 1, seven breakages | PASS, each seen by a test |
+| Verifier of slice 2, fourteen breakages | PASS, twelve seen by a test; the other two are one check made twice |
+
+**Not checked.** The real model service: no request was sent to it, so how it answers, and what it bills for a request whose answer is lost, is taken from its documentation. The two sentences of `a07a63a` were written after the verifier had read the rest: they have tests that were red first, and every place that blocks an order was read for them, but no fresh reader saw them. The skipped tests were not gone through one by one; their number on each system is that of the last whole run.
