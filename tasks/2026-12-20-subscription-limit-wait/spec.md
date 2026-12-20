@@ -33,9 +33,13 @@ An order that already stands at `limit_reached` for this cause is not brought ba
 
 **The answer carries the time.** `unavailable` gains an optional `until`: the time the executor says it can be used again. It is additive; where it is missing everything is as today. The boundary accepts a time that lies ahead and at most eight days ahead (the longest window is a week); anything else is treated as missing, not as a failure.
 
-**Where Claude Code's adapter gets it.** From the text of the result. The official page on errors gives "You've hit your session limit · resets 3:45pm" and "You've hit your weekly limit · resets Mon 12:00am"; a real one read "You've hit your weekly limit · resets 1am (Asia/Taipei)". The adapter takes the next such moment after now, in the zone in brackets, or in the machine's own where none is named. A text it cannot read gives no time.
+**Where Claude Code's adapter gets it.** From an event in the program's streaming output, so the adapter changes from `--output-format json` to `stream-json --verbose`. The last line of the stream is the result it reads today. The event is documented ("SDKRateLimitEvent" on the Agent SDK's TypeScript page, read 2026-12-21): `rate_limit_event`, with `rate_limit_info` holding `status` (`allowed`, `allowed_warning`, `rejected`) and an optional `resetsAt`. The page does not give the unit; the trial in section 6 showed seconds since 1970. The time counts where the call ended at the limit and the last event with `rejected` carries it. A missing or odd event never fails a call.
 
-The program also has an exact time in an event of its streaming output (`rate_limit_event`, `resetsAt`, seconds since 1970). Its fields are not documented and its presence in a run like ours was not seen, so this specification does not rest on it. The trial in section 6 decides whether it replaces the text.
+**The text is the fallback**, where no such event came. The official page on errors (read 2026-12-21) gives "You've hit your session limit · resets 3:45pm" and "You've hit your weekly limit · resets Mon 12:00am", the same two forms for the limit of a model family ("Opus limit", "Sonnet limit"), and for a spend limit "· your session limit resets 3:45pm". A real one read "You've hit your weekly limit · resets 1am (Asia/Taipei)". The adapter takes the next such moment after now, in the zone in brackets, or in the machine's own where none is named. A text it cannot read gives no time.
+
+**A refusal that waiting does not end.** An event whose `errorCode` is `credits_required` says that the account has to buy usage credits before it goes on. It gives no time; the order waits for a person, and the message says what the program said.
+
+**Not every 429 is the plan's limit.** The same page describes a short throttle "not your usage limit" and a gateway's own 429. They carry no time and keep the doubling wait.
 
 **The service waits for it.** With `resume` at `auto` and a time given, the retry is due one minute after that time, in place of the doubling wait. It counts as one of the six retries, so a wrong time cannot make an endless loop. It does not count toward `resumeMaxWaitHours` (24), which bounds waiting without knowing: a week's limit can be days away. Without a time the doubling wait stays; since no attempt is lost, the order then waits for a person, who can retry.
 
@@ -65,7 +69,7 @@ What the commands have to keep to:
 4. **Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) `login` shows both and asks once whether the projects that chose the former payer change to the new one; without a yes the new login is kept and their orders wait for `billing`, as today.
 5. **No secret passes through.** The sign-in is the agent's own; Vigivela moves the file it wrote and neither prints nor records what is in it. Outside a terminal both commands start nothing and say what they would do.
 
-Open: whether the program's sign-out also ends the login at the provider, and whether replacing a login leaves the former one valid there. To be read in its documentation; the commands say which it is.
+Open: whether the program's sign-out also ends a subscription's login at the provider, and whether replacing a login leaves the former one valid there. The authentication page (read 2026-12-21) says that signing out "removes and revokes" only of a Console sign-in without an API key; for a subscription it says nothing. Until it is known the commands promise only what they do on this machine.
 
 Needs a row for each command in the specification's table, and a sentence on the retry (**S3**), to be written once the user agrees to the whole.
 
@@ -86,11 +90,11 @@ What print mode returns at the limit was never seen, and it cannot be brought ab
 
 **Paid extra usage.** The specification already says, under "What `doctor` says of Claude Code", that work past the plan's limits is paid for where the account has usage credits turned on, that Vigivela cannot tell when, and that they are turned off or limited at claude.ai. `doctor` tells the owner so. (The first text of this section called that open.) The trial shows whether the output of a run tells it, which would let Vigivela notice.
 
-**First run, 2026-12-20, program 2.1.353, shortly before the weekly limit: both requests were answered.** The stream format carried the exact event in an ordinary run: `rate_limit_event`, `rate_limit_info` with `status` (`allowed_warning`), `resetsAt` (seconds since 1970), `rateLimitType` (`seven_day`), `utilization`, `isUsingOverage`, `overageStatus`, `overageEnabled`, and `unifiedWindows` with the use, the reset time and the status of `five_hour` and `seven_day` each. The `json` format carried none of it. What follows, and changes section 3 at the next revision:
+**First run, 2026-12-20, program 2.1.353, shortly before the weekly limit: both requests were answered.** The stream format carried the exact event in an ordinary run: `rate_limit_event`, `rate_limit_info` with `status` (`allowed_warning`), `resetsAt` (seconds since 1970), `rateLimitType` (`seven_day`), `utilization`, `isUsingOverage`, `overageStatus`, `overageEnabled`, and `unifiedWindows` with the use, the reset time and the status of `five_hour` and `seven_day` each. The `json` format carried none of it. What followed, now in section 3:
 
-- The adapter should read the stream format and take the time from this event; the text of the message is the fallback. The fields are not documented, so a missing or odd event must never fail a call.
+- The adapter should read the stream format and take the time from this event; the text of the message is the fallback. Of these fields the documentation names `status`, `resetsAt`, `utilization` and `overageEnabled`; the others were only seen.
 - A time is known before the limit is met, from the last run that was answered.
-- `isUsingOverage` can tell that paid extra usage took over, which Vigivela could not notice until now.
+- `isUsingOverage` can tell that paid extra usage took over, which Vigivela could not notice until now. It is not documented, so nothing here rests on it; telling the owner is a follow-up.
 
 Not seen yet: the same at a limit that is reached.
 
@@ -102,10 +106,10 @@ Not seen yet: the same at a limit that is reached.
 4. `auto` with a time given: no call before it, one after it. A restart of the service during the wait changes nothing.
 5. A time more than 24 hours ahead is waited for; one more than eight days ahead, in the past or unreadable is treated as none.
 6. Six retries that each meet the limit again end with a person, who can retry.
-7. The three texts above give the right moment, across midnight, a change of week and a zone other than the machine's; an unknown text gives none.
+7. The event gives the time where it came with `rejected`; without it the texts above do, across midnight, a change of week and a zone other than the machine's. An unknown text, an odd event or `credits_required` gives none, and the call is still read as today.
 8. Status, list and next step name the time, in both modes.
 9. The variable that makes the program wait by itself (`CLAUDE_CODE_RETRY_WATCHDOG`) does not reach it from the service's environment, or its effect is shown to be harmless.
-10. Intake behaves as work does. The contract suite holds for every executor. Typecheck, build and the whole suite pass on Linux and on a Mac.
+10. Intake behaves as work does. The contract suite holds for every executor, and what Claude Code's adapter reads from a run (answer, use, models, failures) is the same from the stream as from the single answer before. Typecheck, build and the whole suite pass on Linux and on a Mac.
 
 11. After `vigivela login` with another account of the same plan, orders that waited for the limit or for a login go on with no further command, in both modes; one that waits for a person's decision does not.
 12. `login` asks for the agent also where a login is there, and replaces it. Broken off, failed, or signed in to nothing: the former login is in force, byte for byte.
