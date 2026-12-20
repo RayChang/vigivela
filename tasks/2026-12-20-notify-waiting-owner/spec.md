@@ -46,7 +46,7 @@ Each line of an order that waits for the owner has `needs you` after its state, 
 
 **Saved only when it works.** Naming it runs it once with a trial notice (`event: "trial"`). When it ends without an error it is saved. When it is not on the `PATH` of the service, ends with an error or runs past its limit, the command says which, exits 1 and the setting stays as it was. A notice that silently does not work would be worse than none.
 
-**How it runs.** As the programs `vigivela-key-<name>` do: by the service, from its `PATH`, in its environment, in the system's temporary directory, outside the wall and every project, without arguments and without a shell, for at most 15 seconds. Two things differ. It gets one JSON object on its standard input, which is then closed. And at its limit, or when the service stops, its whole process group is stopped and not only the program itself, so that a `curl` started by a script does not stay behind. Programs run one after another, beside the work of the orders.
+**How it runs.** As the programs `vigivela-key-<name>` do: by the service, from its `PATH`, in its environment, in the system's temporary directory, outside the wall and every project, without arguments and without a shell, for at most 15 seconds. Two things differ. It gets one JSON object on its standard input, which is then closed. And at its limit, or when the service stops, its whole process group is stopped and not only the program itself, so that a `curl` started by a script does not stay behind. Programs run one after another, a trial among them, beside the work of the orders.
 
 **What it is told.**
 
@@ -75,9 +75,10 @@ Each line of an order that waits for the owner has `needs you` after its state, 
 ## 6. Once for each wait, also over a restart
 
 - While a program is named, the service looks at every open order every 5 seconds and when it starts. It does not act on events: a wait can begin in many places (section 2), and a list of them would miss the next one. The cost is a few indexed reads for each open order, and a notice comes at most about 5 seconds late. With no program named it does not look.
-- For each wait with no record it writes one and then runs the program. The record is a new table, `notices`: the order, the state version, the program, when it began, when it ended and how (`sent`, `failed`, `timed_out`, `cut_short`), and its process while it runs, so that a service that starts after one that died can stop what was left. One row for an order and a state version, so a wait is told once.
+- For each wait with no record it writes one and then runs the program. The record is a new table, `notices`: the order, the state version, the program, when it began, when it ended and how (`sent`, `failed`, `timed_out`, `cut_short`), and its process while it runs, so that a service that starts after one that died can stop what was left. One row for an order and a state version, so a wait is told once. A trial has a row too, without an order, for its process; `doctor` does not count it.
 - **A restart repeats nothing.** Where the service stopped while the program ran, the record becomes `cut_short` and the program is not run again for that wait; `doctor` shows it.
 - A wait that began before the program was named is not told; naming it says how many orders wait now. Those get a record with the outcome `not_told` and no run, which `doctor` does not count. Another program named in place of one leaves no wait out: what its predecessor has not told yet, it tells.
+- While the service stops, no notice is begun: such a wait has no record, and the next start tells it.
 - A wait that has ended before its turn (the owner decided meanwhile) is not told.
 - The records are kept apart from the order's events. The engine counts events to decide, and the report takes its times from them; a notice must not be able to touch either. No request to a role carries one (principle 1 of the plan).
 
