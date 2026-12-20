@@ -7,6 +7,7 @@
 // the environment that the owner did not give to Vigivela.
 import { isRecord } from './brief.ts';
 import { masked } from './model-api.ts';
+import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 
 export const OPENAI_URL = 'https://api.openai.com/v1';
 
@@ -86,22 +87,10 @@ function bodyOf(request: ResponsesRequest): Record<string, unknown> {
   };
 }
 
-const pause = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve) => {
-    const done = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-    if (signal.aborted) done();
-  });
-
 // Make one request and read its answer. A provider that says it is busy is
 // asked again, a few times; nothing else is, because such a request may have
 // been worked on and paid for.
-export async function ask(request: ResponsesRequest, signal: AbortSignal, wait: (ms: number, signal: AbortSignal) => Promise<void> = pause): Promise<Asked> {
+export async function ask(request: ResponsesRequest, signal: AbortSignal, wait: Wait = pause): Promise<Asked> {
   const body = JSON.stringify(bodyOf(request));
   const tell = teller(request);
   let headers: Headers;
@@ -121,6 +110,7 @@ export async function ask(request: ResponsesRequest, signal: AbortSignal, wait: 
         signal,
         // The key is for this address. Where another one is named, nothing is sent there.
         redirect: 'manual',
+        ...OWN_CONNECTION,
       });
     } catch (error) {
       if (signal.aborted) return tell.ended('unknown');
@@ -209,10 +199,8 @@ function teller(request: ResponsesRequest) {
     // No answer at all. Only where no connection was made is it certain that nothing was used; any other
     // failure of the request may have come after it was sent, and is told like an answer that did not arrive.
     unreachable: (error: unknown): Failure => {
-      const code = isRecord(error) || error instanceof Error ? str((error as { code?: unknown }).code) : null;
-      const never = code !== null && ['ConnectionRefused', 'ECONNREFUSED', 'ENOTFOUND', 'FailedToOpenSocket'].includes(code);
       const detail = short(error instanceof Error ? error.message : String(error));
-      if (never) return failed(`The model service could not be reached: ${detail}`, true, 'none');
+      if (neverConnected(error)) return failed(`The model service could not be reached: ${detail}`, true, 'none');
       return failed(`The model service gave no answer, and the request may have reached it: ${detail}`, true, 'unknown', true);
     },
     // An answer with a status that is no success: the request was not worked on.

@@ -33,8 +33,8 @@ export type Turn =
   | { calls: { name: string; input?: unknown; raw?: string }[]; say?: string; usage?: Counts; stop?: string }
   // The model declines; `calls` are what it had begun to ask for in that turn.
   | { refuse: string | null; calls?: { name: string; input?: unknown }[]; usage?: Counts }
-  // An error in place of an answer. `retry` lets the client try again as it would by itself.
-  | { fail: { status: number; type: string; message: string; retry?: boolean } }
+  // An error in place of an answer. Unless `retry` says so, it is marked as one that is not to be asked again.
+  | { fail: { status: number; type: string; message: string; retry?: boolean; headers?: Record<string, string> } }
   // Starts to answer and never finishes.
   | { hang: true }
   // Content blocks and a stop reason as given.
@@ -202,7 +202,7 @@ export function startFakeModel(): FakeModel {
       if ('fail' in turn) {
         return new Response(JSON.stringify({ type: 'error', error: { type: turn.fail.type, message: turn.fail.message } }), {
           status: turn.fail.status,
-          headers: { 'content-type': 'application/json', 'request-id': `req_${seen.n}`, ...(turn.fail.retry === true ? {} : { 'x-should-retry': 'false' }) },
+          headers: { 'content-type': 'application/json', 'request-id': `req_${seen.n}`, ...(turn.fail.retry === true ? {} : { 'x-should-retry': 'false' }), ...turn.fail.headers },
         });
       }
       const headers = { 'content-type': 'text/event-stream', 'request-id': `req_${seen.n}` };

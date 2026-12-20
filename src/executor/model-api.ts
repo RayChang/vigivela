@@ -19,6 +19,7 @@ import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { rejectedAnswer } from './adapter.ts';
+import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
 import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
@@ -103,6 +104,10 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const MAX_OUTPUT_TOKENS = 64_000;
 // A call that has not answered after this many requests is not going to.
 export const MAX_REQUESTS = 50;
+// How often one turn of the conversation is sent at most, whatever went wrong before, and the longest the service
+// waits between two tries: where the provider names a longer one, the call ends and the order waits in its place.
+const TRIES = 3;
+const LONGEST_WAIT_MS = 60_000;
 const COMPARE_PROGRAM = 'diff';
 const COMPARE_TIMEOUT_MS = 60_000;
 const DETAIL_CHARS = 600;
@@ -171,6 +176,8 @@ interface Context {
   late: () => boolean;
   // Whether the service stopped the call (which comes first in `ended`).
   halted: () => boolean;
+  // The time the call may take, in seconds.
+  limitSeconds: number;
 }
 
 // What differs between the calls the one conversation loop carries.
@@ -200,12 +207,15 @@ export class ModelApiExecutor implements ExecutorAdapter {
   private readonly projectRoot: string;
   private readonly readCredential: CredentialReader;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly wait: Wait;
 
-  constructor(settings: ModelApiSettings, projectRoot: string, readCredential: CredentialReader, env: NodeJS.ProcessEnv = process.env) {
+  // `wait` is how the service waits between two tries of a request: a test looks at the waits and does not sleep them.
+  constructor(settings: ModelApiSettings, projectRoot: string, readCredential: CredentialReader, env: NodeJS.ProcessEnv = process.env, wait: Wait = pause) {
     this.settings = settings;
     this.projectRoot = projectRoot;
     this.readCredential = readCredential;
     this.env = env;
+    this.wait = wait;
   }
 
   get model(): string {
@@ -384,6 +394,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
               : null,
         late: () => timedOut,
         halted: () => signal.aborted,
+        limitSeconds,
       });
     } finally {
       clearTimeout(timer);
@@ -395,20 +406,24 @@ export class ModelApiExecutor implements ExecutorAdapter {
   // what differs: the first message, the tools and what they do, how many
   // requests the call may make, and how its final text is read.
   private async converse<R>(c: Context, plan: Plan<R>): Promise<R | Failed> {
-    const { client, own, source, mask, signal, ended, halted } = c;
+    const { client, own, source, mask, signal, ended, halted, limitSeconds } = c;
     const usage: UsageEntry[] = [];
     const failed = (message: string, retryable = false): Failed => ({ kind: 'error', message, retryable, usage });
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: plan.first }];
     const left = plan.tokensLeft;
     let spent = 0;
-    let unread = 0;
-    for (let n = 1; ; n += 1) {
+    // The requests that count against the most the call may make, and how often the turn at hand was sent.
+    let counted = 0;
+    let tries = 0;
+    for (;;) {
       const over = ended();
       if (over !== null) return failed(over);
-      if (n > plan.maxRequests) return failed(`The model did not give its answer within ${plan.maxRequests} request${plan.maxRequests === 1 ? '' : 's'}; the call was ended.`);
+      if (counted >= plan.maxRequests) return failed(`The model did not give its answer within ${plan.maxRequests} request${plan.maxRequests === 1 ? '' : 's'}; the call was ended.`);
       if (left !== null && spent >= left) {
         return failed(`The requests of this call have used ${spent} token(s), and ${left} were left of the order's token budget when it started: the call was ended before another request.`);
       }
+      const n = counted + 1;
+      tries += 1;
       let message: Message;
       let sent: Map<string, string>;
       const began = performance.now();
@@ -416,7 +431,6 @@ export class ModelApiExecutor implements ExecutorAdapter {
         const stream = client.beta.messages.stream({ ...plan.params, messages }, { signal });
         sent = inputsAsSent(stream);
         message = await stream.finalMessage();
-        unread = 0;
       } catch (error) {
         const why = ended();
         if (why !== null) {
@@ -425,20 +439,28 @@ export class ModelApiExecutor implements ExecutorAdapter {
           usage.push(unmeasured(plan.counted, source, n, halted() ? 'stopped' : 'timed_out', since(began)));
           return failed(why);
         }
-        // Not an answer of the model service: a tool input that could not be
-        // read at all, or a connection that dropped in the middle. The turn is
-        // asked for again, a few times.
-        if (!(error instanceof Anthropic.APIError)) {
-          // The request was made and what it used never arrived: a call of unknown size.
-          const lost = unmeasured(plan.counted, source, n, 'no_result', since(began));
-          plan.report(lost);
-          usage.push(lost);
-          unread += 1;
-          if (unread <= 2) continue;
-          return failed(`The model service's answer could not be read three times in a row (${short(mask(error instanceof Error ? error.message : String(error)))}).`, true);
+        const lost = lossOf(error);
+        const told = error instanceof Anthropic.APIError ? failureOf(error, this.settings.credential, mask) : unreadAnswer(tries, short(mask(error instanceof Error ? error.message : String(error))));
+        if (lost.sent) {
+          // The request may have been paid for, and what it used never arrived: an entry of unknown size, before anything is sent again.
+          const entry = unmeasured(plan.counted, source, n, 'no_result', since(began));
+          plan.report(entry);
+          usage.push(entry);
+          counted = n;
+          // Asking for this one turn again costs less than a new call, which begins the conversation anew.
+          if (lost.again && tries < TRIES && counted < plan.maxRequests) continue;
+          return { ...told, usage };
         }
-        return { ...failureOf(error, this.settings.credential, mask), usage };
+        // Refused, or never sent: nothing was used, so it is in no record and does not count.
+        const ms = lost.waitMs ?? (tries === 1 ? 500 : 1000);
+        if (!lost.again || tries >= TRIES || ms > LONGEST_WAIT_MS) return { ...told, usage };
+        await this.wait(ms, signal);
+        if (ended() === null) continue;
+        if (halted()) return failed(ended() ?? '');
+        return failed(`The model did not give its answer within ${limitSeconds} second(s): the time ran out while the service waited to ask again. ${told.kind === 'error' ? told.message : told.detail}`);
       }
+      counted = n;
+      tries = 0;
       const entry = usageOf(message, plan.counted, source, n, since(began));
       plan.report(entry);
       usage.push(entry);
@@ -907,17 +929,52 @@ export function masked(words: string, key: string): string {
 // variables is not read once these are given. It would still take extra
 // request headers from a variable, which can carry another key, so it is
 // made without that variable; its own log and its tracing are off, so that
-// nothing of a request reaches the service's log.
+// nothing of a request reaches the service's log. It sends a request once:
+// left to itself it would send one again up to twice and tell nobody, and
+// whether a turn is asked for again is for the conversation to decide.
 function makeClient(key: string, url: string): Anthropic {
   const headers = process.env.ANTHROPIC_CUSTOM_HEADERS;
   delete process.env.ANTHROPIC_CUSTOM_HEADERS;
   try {
-    return new Anthropic({ apiKey: key, baseURL: url, logLevel: 'off', openTelemetry: false });
+    return new Anthropic({ apiKey: key, baseURL: url, logLevel: 'off', openTelemetry: false, maxRetries: 0, fetchOptions: { ...OWN_CONNECTION } });
   } finally {
     // Put back: the variable is the owner's, for whatever else they start with it.
     if (headers !== undefined) process.env.ANTHROPIC_CUSTOM_HEADERS = headers;
   }
 }
+
+// What became of a request that brought no message. `sent`: the service took it, or may have, so it may have been paid for.
+// `again`: whether the same request may be made again. `waitMs`: how long the provider asks to wait first, or null.
+type Loss = { sent: true; again: boolean } | { sent: false; again: boolean; waitMs: number | null };
+
+// The provider's code for a cap on spending that is reached: asking again fails until the month ends or the cap is raised.
+const SPENT = 'enforced_spend_limit_reached';
+
+function lossOf(error: unknown): Loss {
+  // Not an answer of the model service: a tool input that could not be read at all, or a stream that broke.
+  if (!(error instanceof Anthropic.APIError)) return { sent: true, again: true };
+  if (error instanceof Anthropic.APIConnectionError) return neverConnected(error) ? { sent: false, again: true, waitMs: null } : { sent: true, again: true };
+  // An error inside the stream, after the request was accepted.
+  if (error.status === undefined) return { sent: true, again: error.type === 'overloaded_error' || error.type === 'api_error' || error.type === 'timeout_error' };
+  // An answer with an error status, by the provider's own rule (its page on errors, "Retries").
+  // Whether one of 500 and above is paid for is not documented; it is taken for a refusal, as the provider's client takes it.
+  const said = error.headers?.get('x-should-retry');
+  const passing = said === 'true' || (said !== 'false' && (error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500));
+  return { sent: false, again: passing && error.errorCode !== SPENT, waitMs: namedWait(error.headers) };
+}
+
+// The wait an answer names, read as the provider's client reads it: in milliseconds, in seconds, or as a date. Null where it names none that lies ahead.
+function namedWait(headers: Headers | undefined): number | null {
+  const ahead = (ms: number): number | null => (Number.isFinite(ms) && ms > 0 ? ms : null);
+  const exact = ahead(Number.parseFloat(headers?.get('retry-after-ms') ?? ''));
+  if (exact !== null) return exact;
+  const named = headers?.get('retry-after') ?? '';
+  const seconds = Number.parseFloat(named);
+  return ahead(Number.isNaN(seconds) ? Date.parse(named) - Date.now() : seconds * 1000);
+}
+
+// An answer that came and could not be read, after `tries` requests for the same turn.
+const unreadAnswer = (tries: number, said: string): Failed => failure(`The model service's answer could not be read${tries === 1 ? '' : `, and the turn was asked for ${tries} times`} (${said}).`, [], true);
 
 // A request the model service did not answer with a message, by the class of
 // the client's error: never by its text. The client's words open with the
@@ -931,8 +988,10 @@ export function failureOf(error: InstanceType<typeof Anthropic.APIError>, creden
   const quota = (): Unavailable => unavailable('quota', `The model service takes no more requests for the key at ${credential} now: ${said}`);
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) return login();
   if (error instanceof Anthropic.RateLimitError || error instanceof Anthropic.PaymentRequiredError) return quota();
-  // No answer at all, or the model service's own failure: another try may work.
-  if (error instanceof Anthropic.APIConnectionError) return failed(`The model service could not be reached: ${said}`, true);
+  // No whole answer, or the model service's own failure: another try may work. Only where no connection was made is it certain that nothing was used.
+  if (error instanceof Anthropic.APIConnectionError) {
+    return failed(neverConnected(error) ? `The model service could not be reached: ${said}` : `The model service gave no whole answer, and the request may have reached it: ${said}`, true);
+  }
   if (error instanceof Anthropic.InternalServerError) return failed(`The model service failed: ${said}`, true);
   // An error that arrives inside a stream has no status: its type says what it is.
   if (error.status === undefined) {

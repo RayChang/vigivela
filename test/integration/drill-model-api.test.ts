@@ -611,7 +611,7 @@ test('a request the model service does not answer with a message leaves the orde
       { match: 'spend limit', intake: [{ fail: { status: 402, type: 'billing_error', message: 'the spend limit is reached' } }] },
       { match: 'overloaded', intake: [call, call, { fail: { status: 529, type: 'overloaded_error', message: 'Overloaded' } }] },
       { match: 'bad request', intake: [{ fail: { status: 400, type: 'invalid_request_error', message: 'max_tokens: too large' } }] },
-      // Fails once in a way the provider's client tries again by itself.
+      // Fails once in a way that may pass: the service asks again.
       { match: 'flaky', intake: () => ((flaky += 1) === 1 ? { fail: { status: 503, type: 'api_error', message: 'try again', retry: true } } : proposalFor('out/flaky.txt')) },
       // Tool input the provider's client cannot read at all: the turn is asked for again.
       { match: 'unreadable once', intake: () => ((unreadable += 1) === 1 ? { calls: [{ name: 'read_file', raw: 'not json' }] } : proposalFor('out/unreadable.txt')) },
@@ -639,7 +639,7 @@ test('a request the model service does not answer with a message leaves the orde
   await waits('spend limit', 'waiting_for_executor', 'executor_quota', /takes no more requests for the key at secret-service:test-key now: 402 the spend limit is reached/, 1, []);
   await waits('overloaded', 'waiting_for_retry', 'temporary_failure', /The model service failed: 529 Overloaded/, 3, [75, 75]);
   await waits('bad request', 'blocked', 'executor_error', /The model service rejected the request: 400 max_tokens: too large/, 1, []);
-  await waits('unreadable always', 'waiting_for_retry', 'temporary_failure', /The model service's answer could not be read three times in a row \(Unable to parse tool parameter JSON from model\./, 3, [null, null, null]);
+  await waits('unreadable always', 'waiting_for_retry', 'temporary_failure', /The model service's answer could not be read, and the turn was asked for 3 times \(Unable to parse tool parameter JSON from model\./, 3, [null, null, null]);
 
   // What passes by itself, passes.
   const retried = await submit(d, 'flaky');
@@ -753,6 +753,42 @@ test('a call ends at what is left of the token budget, at its cap on requests, a
   // The request under way was made too: it is on record as stopped.
   assert.deepEqual(usageRows(d, stopped).map((u) => u.total_tokens), [120, 1000, null]);
   assert.deepEqual(endsOf(d, stopped).map((u) => u.end_kind), ['success', 'success', 'stopped']);
+});
+
+test('a wait between two tries of a request ends with the order\'s cancellation and with the service, and nothing is asked after it', async () => {
+  const busy: Turn = { fail: { status: 429, type: 'rate_limit_error', message: 'slow down', retry: true, headers: { 'retry-after': '55' } } };
+  let stopped = false;
+  const d = await setupModel(
+    scripted([
+      { match: 'cancelled while it waits', intake: [busy] },
+      { match: 'stopped while it waits', intake: () => (stopped ? proposalFor('out/stopped.txt') : busy) },
+    ]),
+  );
+  const asked = (match: string): number => d.model.requests.filter((r) => r.brief.includes(match)).length;
+
+  const cancelled = await submit(d, 'cancelled while it waits');
+  await waitFor('the refused request', async () => (asked('cancelled while it waits') === 1 ? true : undefined));
+  const began = performance.now();
+  await decideOk(d, 'cancel', cancelled, (await status(d, cancelled)).stateVersion, 'No longer wanted.');
+  assert.equal((await until(d, cancelled, 'closure', inState('closed'))).outcome, 'cancelled');
+  // The call itself has ended too, and not only the order: its attempt has its end, long before the 55 seconds the provider named.
+  await waitFor('the end of the call', async () => (queryDb<{ ended_at: string | null }>(d.sb, 'SELECT ended_at FROM attempts WHERE order_id = ?', cancelled)[0]?.ended_at ? true : undefined));
+  assert.ok(performance.now() - began < 40_000);
+  assert.deepEqual([asked('cancelled while it waits'), usageRows(d, cancelled)], [1, []]);
+
+  // The service stops: it does not wait the time out, and the order goes on at the next start.
+  const cut = await submit(d, 'stopped while it waits');
+  await waitFor('the refused request', async () => (asked('stopped while it waits') === 1 ? true : undefined));
+  const stopping = performance.now();
+  await d.service.stop();
+  assert.ok(performance.now() - stopping < 40_000);
+  assert.equal(asked('stopped while it waits'), 1);
+  stopped = true;
+  d.service = await startService(d.sb);
+  await until(d, cut, 'the proposal', pendingKind('approve_revision'));
+  assert.equal(asked('stopped while it waits'), 2);
+  // The call the stop cut short has the one entry every cut call has: the service does not know whether a request was under way in it.
+  assert.deepEqual(endsOf(d, cut).map((u) => u.end_kind), ['cut_short', 'success']);
 });
 
 const endsOf = (d: ModelDrill, orderId: string): { call_id: string; total_tokens: number | null; models: string | null; turns: number | null; duration_ms: number | null; end_kind: string | null }[] =>
