@@ -9,13 +9,15 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - [x] The fault shown with a stand-in
 - [x] A first text of the specification
 - [x] The quoted lines of the official pages read again at their source (2026-12-21): the pages on errors, on authentication, and the Agent SDK's TypeScript page. The event with the exact time is documented, against what the first text said; section 3 now takes the time from it
-- [ ] A fresh reader checks it against the design and the code; every finding answered
+- [x] A fresh reader checks it against the design and the code (2026-12-21): FAIL, four serious findings; the specification was rewritten
+- [ ] The second draft read again; every finding answered
 - [x] The user's answer to section 9 (2026-12-20: wait, ask nobody)
-- [ ] The user's agreement to S1, S2 and S3
-- [ ] The trial at the real limit (section 6), when the limit is next reached
-- [ ] Slice 1: a call that met the limit uses no attempt
-- [ ] Slice 2: the wait ends when the limit does
-- [ ] Slice 3: `vigivela login` and `vigivela logout`
+- [ ] The user's agreement to S1 to S4
+- [ ] The trial at the real limit (`at-the-limit.sh`), when the limit is next reached
+- [ ] Slice 1: the service waits until the limit ends
+- [ ] Slice 2: the exact time
+- [ ] Slice 3: `vigivela login`
+- [ ] Slice 4: `vigivela logout`
 - [ ] The knowledge base: `kb/wiki/decisions/claude-code-executor.md` ("What stays open")
 - [ ] A verifier in a fresh context for each slice; the whole suite on Linux and on a Mac
 - [ ] Ask before merging
@@ -26,11 +28,16 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - **Where the code is.** `attemptsUsed` and `remainingLimits` in `src/engine/claims.ts`; `mayResume` and `resumePlan` in `src/engine/ladder.ts`; `waitOnExecutor`, `resumesMade` and the arming of retries in `src/engine/engine.ts`; `failedResult` in `src/executor/claude-code.ts`; the words for the owner in `src/service/handlers.ts`.
 - **Another account (2026-12-20).** The first proposal was a question in `setup`. The user proposed `login` and `logout` instead, with `login` replacing whatever is there; taken as it is, because a change of account is then one command with one place in the code, and setup uses the same step. No earlier decision speaks against it: `tasks/2026-12-14-machine-setup/design.md` has the owner sign in through the agent's own command, and that stays.
 - **The program's own waiting (2026-12-21, read).** `walledEnvironment` (`src/engine/wall.ts`) passes on only variables it names, and `CLAUDE_CODE_RETRY_WATCHDOG` is not among them. Not looked at: a project that chose to work without a wall. Acceptance 9 settles both.
-- **Assumption.** A time without a date means the next such moment. Falsified by a retry that meets the limit again at that time: it costs no tokens and brings a new time.
+- **The reading of 2026-12-21 and what became of it.** Four serious findings, each confirmed in the code. (1) A new sign-in cannot be kept beside the login, whose place allows nothing else, and the exchange was not safe against a crash: now a place of its own, two renames and a rule for the start. (2) The queue of the renewals lives in the service, so the command cannot make the exchange: now a method of the service. (3) `resumesMade` adds up every wait, so one wait for a week would have used up the 24 hours for any later outage: these waits are now counted apart. (4) "The orders go on by themselves" had no way to happen where the retry is a person's: each is now recorded as the retry of the person who signed in.
+- **Simpler than the first draft.** The time is no longer read from the text of the message ("resets 1am" under a weekly limit does not name the day; zones and weekdays needed rules of their own). Without an exact time the service tries again at most every hour. That also made the first slice do the whole of what the user decided, without a change of the output format.
+- **Who marks the refusal.** The adapter, because it knows that a subscription pays. The engine does not know the payer.
+- **The trial of 2026-12-20, shortly before the weekly limit** (program 2.1.353; output kept outside the repository). Both requests were answered. The stream held `system init`, `assistant`, `rate_limit_event`, `result`. The event had `status` `allowed_warning`, `resetsAt` in seconds, `rateLimitType` `seven_day`, and, not documented, `isUsingOverage`, `overageStatus` and `unifiedWindows` with the use and the reset of both windows. The `json` format held none of it.
 
 ## Follow-ups
 
-- The evaluator and the resolver at the limit (section 4): wait like the work, instead of giving the decision to a person.
+- The evaluator and the resolver at the limit (section 6): wait like the work, instead of giving the decision to a person.
+- Another plan after `vigivela login`: change the payer of all projects concerned with one answer.
+- Tell the owner when paid extra usage took over (`isUsingOverage`, not documented). `doctor` says today that Vigivela cannot tell.
 
 ## Results
 

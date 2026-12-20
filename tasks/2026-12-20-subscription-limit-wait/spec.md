@@ -1,6 +1,8 @@
 # An order outlasts a used-up subscription limit
 
-Item 26 of `tasks/open-items.md`. **Status: draft, 2026-12-20. Not yet read by a fresh reader, and not yet agreed.** Nothing is built.
+Items 26 and 27 of `tasks/open-items.md`. **Status: second draft, 2026-12-21. Nothing is built, and the sentences for `docs/` (section 7) are not yet agreed.** A fresh reader found four serious faults in the first draft; `todo.md` says what became of each.
+
+**Decided by the user, 2026-12-20.** The service waits by itself until the limit ends, also where that is days away, and asks nobody. A change of account is another way a limit ends: the orders go on at once.
 
 ## 1. What happens today
 
@@ -12,114 +14,124 @@ Claude Code on a subscription meets one of two limits: a window of five hours, o
 | Work under an agreement | Three retries after 30, 60 and 120 seconds, then `limit_reached` with only `fail` and `cancel` | A person; the third call that meets the limit is the last, the next retry ends in `limit_reached` |
 | The evaluator's review of the draft, its judgment, the resolver | Not retried; a person | The same |
 
-**Tried on 2026-12-20** for intake and work with the scripted executor, three attempts (the default) and shortened waits: the approved order ended `blocked`, "The attempt limit of 3 is used up.", and `retry` was refused when the executor answered again. The last row was read in the code. The real program was never seen at its limit by Vigivela.
+Tried on 2026-12-20 for intake and work with the scripted executor, three attempts (the default) and shortened waits. The last row was read in the code. The real program was never seen at its limit by Vigivela.
 
-Two causes:
+Two causes: `attemptsUsed` (`src/engine/claims.ts`) counts a call that the limit refused as an attempt at the work; and the service's retries (`resumePlan`, `src/engine/ladder.ts`) end after six, or after 24 hours of waiting in all, though a week's limit can be days away.
 
-1. `attemptsUsed` (`src/engine/claims.ts`) leaves out only `interrupted`, so a call that the limit refused uses up an attempt of the agreement.
-2. `resumePlan` (`src/engine/ladder.ts`) knows only a doubling wait. It does not know when the limit ends, though the program says it in its message.
+## 2. Slice 1: the service waits until the limit ends
 
-The design says "a quota wait resumes when the quota window ends" (`tasks/2026-12-12-autonomous-delivery-design/design.md`, the gate `resume`). That was put off because no executor reported the end (`tasks/2026-12-12-ladder-without-model/todo.md`, D10). This task brings the code to the design.
+**A refusal that passes by itself is marked.** `unavailable` gains an optional field `passes: { until: string | null }`: the executor says that the refusal ends without anybody doing anything, and when, if it knows. Claude Code's adapter gives it with `until: null` for a `quota` where the chosen payer is a subscription (`subscription:…`). The model API never gives it: a key's spending limit may need its owner. The field is additive in both parsers of an answer (`src/executor/adapter.ts`, `src/executor/roles.ts`); without it everything is as today.
 
-## 2. A call that met the limit uses no attempt
+**It uses no attempt.** `attemptsUsed` leaves out an attempt whose stored answer is `unavailable` with the reason `quota`, whichever executor made it. The same function feeds the limits of a request, the arbiter's facts and the claim. Two effects to know: such attempts of orders already open stop counting as well; and attempts keep their running numbers, so an order with a limit of 3 can show an attempt 5. Where the two stand together the text says how many count. What a refused call used stays on record and counts toward the order's token limit. An order that already stands at `limit_reached` for this cause is not brought back.
 
-`attemptsUsed` leaves out an attempt that ended `unavailable` with the reason `quota`, whichever executor made it. An attempt is a try at the work; a call that was refused for its limit is not one. What the call used before it was refused stays on record and counts toward the order's token limit.
+**The service goes on trying, without end.** With the `resume` gate at `auto` and `passes` given, the next try comes after a wait that starts at `resumeFirstDelaySeconds` (30 seconds), doubles with each refusal in a row, and never grows past one hour. An answered call starts it anew. A try that the limit refuses costs nothing of the plan (assumed, not verified; acceptance 8 looks at the recorded use). No cap applies: not `resumeAttempts`, not `resumeMaxWaitHours`.
 
-What bounds it: the service's own retries stay capped by `resumeAttempts` (6) for an order, and a person's retry is a person's. Other reasons (`login`, `billing`, `confinement`, `not_installed`, `other`) and failed calls count as they do now.
+**These waits are counted apart.** The event `resumed` says in its payload that it ended such a wait. `resumesMade` (`src/engine/engine.ts`) leaves them out of both its number and its time, so that a week's wait does not use up the allowance for a later outage.
 
-An order that already stands at `limit_reached` for this cause is not brought back: the commands it offers are stored with it.
+**A long wait survives sleep and a changed clock.** The time of the next try is stored as today and armed again at a start. A timer is never set for more than an hour (`MAX_TIMER_MS` allows 23 days now): when it fires early it is armed again, so a machine that slept is at most an hour late.
 
-## 3. The wait ends when the limit does
+**Where the retry is a person's** (no policy, or the gate says so) it stays a person's: the project chose that. Their retries no longer use up the attempts.
 
-**The answer carries the time.** `unavailable` gains an optional `until`: the time the executor says it can be used again. It is additive; where it is missing everything is as today. The boundary accepts a time that lies ahead and at most eight days ahead (the longest window is a week); anything else is treated as missing, not as a failure.
-
-**Where Claude Code's adapter gets it.** From an event in the program's streaming output, so the adapter changes from `--output-format json` to `stream-json --verbose`. The last line of the stream is the result it reads today. The event is documented ("SDKRateLimitEvent" on the Agent SDK's TypeScript page, read 2026-12-21): `rate_limit_event`, with `rate_limit_info` holding `status` (`allowed`, `allowed_warning`, `rejected`) and an optional `resetsAt`. The page does not give the unit; the trial in section 6 showed seconds since 1970. The time counts where the call ended at the limit and the last event with `rejected` carries it. A missing or odd event never fails a call.
-
-**The text is the fallback**, where no such event came. The official page on errors (read 2026-12-21) gives "You've hit your session limit · resets 3:45pm" and "You've hit your weekly limit · resets Mon 12:00am", the same two forms for the limit of a model family ("Opus limit", "Sonnet limit"), and for a spend limit "· your session limit resets 3:45pm". A real one read "You've hit your weekly limit · resets 1am (Asia/Taipei)". The adapter takes the next such moment after now, in the zone in brackets, or in the machine's own where none is named. A text it cannot read gives no time.
-
-**A refusal that waiting does not end.** An event whose `errorCode` is `credits_required` says that the account has to buy usage credits before it goes on. It gives no time; the order waits for a person, and the message says what the program said.
-
-**Not every 429 is the plan's limit.** The same page describes a short throttle "not your usage limit" and a gateway's own 429. They carry no time and keep the doubling wait.
-
-**The service waits for it.** With `resume` at `auto` and a time given, the retry is due one minute after that time, in place of the doubling wait. It counts as one of the six retries, so a wrong time cannot make an endless loop. It does not count toward `resumeMaxWaitHours` (24), which bounds waiting without knowing: a week's limit can be days away. Without a time the doubling wait stays; since no attempt is lost, the order then waits for a person, who can retry.
-
-**What the owner reads.** Status and list say that the subscription's limit is reached and when the service goes on by itself. Where the retry is a person's, the next step names the time, so that nobody retries too early. A person can retry, fail or cancel earlier, as today.
+**What the owner reads.** Status and list say that the subscription's limit is reached, that the service goes on by itself, when it tries next, and the program's own sentence, which names the time of the reset. A person can retry, fail or cancel earlier, as today. The program that tells the owner of a waiting order is not run, because nothing waits for them.
 
 **Who pays does not change.** Nothing falls back to the model API.
 
-## 3a. Another account
+## 3. Slice 2: the exact time
 
-The user said on 2026-12-20 that they wait out five hours, but may change to another subscription account when the week is used up, and asked whether the orders then simply go on. **Today they do not** (read in the code):
+With slice 1 an order goes on at most an hour after the limit ends. The exact time removes that hour and most of the refused calls.
 
-- Vigivela keeps a login of its own, so a change of account in the owner's own Claude Code does not reach it.
-- `vigivela setup` starts a sign-in only where that login is missing or has ended (`needs`, `src/cli/setup.ts`). The login of an account at its limit still works, so setup offers no change. What is left is the program's own sign-in with Vigivela's login directory named by hand.
-- Each order then needs its own `retry`, and one that lost its attempts is past help.
+**The source** is an event of the program's streaming output. It is documented (`SDKRateLimitEvent`, the Agent SDK's TypeScript page, read 2026-12-21): `rate_limit_event`, with `rate_limit_info` holding `status` (`allowed`, `allowed_warning`, `rejected`) and an optional `resetsAt`. The page gives no unit; an ordinary run on 2026-12-20 showed seconds since 1970. The event at a limit that is reached was not seen yet.
 
-**Two commands, proposed by the user on 2026-12-20** in place of a further question in `setup`. Slice 3:
+- The time is the top-level `resetsAt` of the last event with `status` `rejected` in a run that ended at the limit. It goes into `passes.until`.
+- The engine takes a time that lies ahead and at most eight days ahead, measured with its own clock. Anything else is as if none were given. The next try is then one minute after that time, but never sooner than the wait of slice 1, so a wrong time cannot make the service spin.
+- An event whose `errorCode` is `credits_required` says that the account has to buy usage credits. Then no `passes` is given, and it goes as every other refusal does today: some retries, then a person, with the program's own words.
+- A missing, odd or cut-off event never fails a call. The text of the message is shown and not read for a time: "resets 1am" under a weekly limit does not say which day.
+- For an order whose retry is a person's, the time is shown with the block (a new optional fact) and never stored as a retry the service owes.
 
-- **`vigivela login`.** It always asks which coding agent to sign in to, whether or not a login is there (`1 Claude Code`, `2 Codex CLI`, not available in this version), then starts that agent's own sign-in in the owner's terminal, as setup does. The new login takes the place of the one before. No sign-out comes first.
-- **`vigivela logout`.** It asks for the agent in the same way and clears Vigivela's login for it, through the program's own sign-out. The owner's own login of the agent is not touched, and the command says so. Orders that need the agent then wait for a login.
-- **Setup uses the same step.** Where a login works, setup says who pays and names `vigivela login` for a change.
+**What the change of format touches.** Calls for intake, work, roles, the correction run and the try-out share one set of arguments and one reader (`argvFor`, `resultOf`); both move to `--output-format stream-json --verbose`. The reader takes the last line of type `result`, which carries what the single answer carries today. Further:
 
-What the commands have to keep to:
+- An error without a result quotes the end of the output, or standard error, and not its beginning: a stream begins with a description of the session.
+- Lines other than the result and the event are dropped as they are read. They hold what the agent read and wrote, and nothing of them is kept, logged or shown.
+- The renewal of the login keeps `json`.
+- The stand-in for the program (`test/helpers/fake-claude.ts`) writes a stream, and can play a refusal with and without the event.
 
-1. **The former login stays until the new one is complete.** The sign-in writes to a directory of its own, the service looks at it there (signed in, who pays), and only then does it take the former one's place. A sign-in that is broken off, or fails, changes nothing.
-2. **Not under a running call.** The exchange waits for a renewal of the login that is under way. A call that runs goes on to its end or fails by itself; whether it can keep the former login is to be settled by a trial with a stand-in. `logout` names the orders that are being worked and asks before it goes on.
-3. **The waiting orders go on by themselves after `login`.** Those that wait for the subscription's limit and those that wait for a missing login, in both modes of `resume`: signing in is the person's word for it. An order that waits for another reason is not touched.
-4. **Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) `login` shows both and asks once whether the projects that chose the former payer change to the new one; without a yes the new login is kept and their orders wait for `billing`, as today.
-5. **No secret passes through.** The sign-in is the agent's own; Vigivela moves the file it wrote and neither prints nor records what is in it. Outside a terminal both commands start nothing and say what they would do.
+## 4. Slice 3: `vigivela login`
 
-Open: whether the program's sign-out also ends a subscription's login at the provider, and whether replacing a login leaves the former one valid there. The authentication page (read 2026-12-21) says that signing out "removes and revokes" only of a Console sign-in without an API key; for a subscription it says nothing. Until it is known the commands promise only what they do on this machine.
+Vigivela keeps a login of its own, so a change of account in the owner's Claude Code does not reach it; and `vigivela setup` offers a sign-in only where the login is missing or has ended. The user proposed a command on 2026-12-20.
 
-Needs a row for each command in the specification's table, and a sentence on the retry (**S3**), to be written once the user agrees to the whole.
+**What the owner sees.** `vigivela login` always asks which coding agent to sign in to, whether or not a login is there (`1 Claude Code`, `2 Codex CLI`, not available in this version), then starts that agent's own sign-in in the terminal, as setup does. The new login takes the place of the former; no sign-out comes first. The waiting orders go on by themselves. Outside a terminal it starts nothing and says what it would do. Where a login works, `setup` names this command for a change of account.
 
-## 4. What stays as it is
+**How the login is replaced.**
 
-- The evaluator and the resolver: their call is not retried and a person decides. With the first version on a subscription this makes work for a person, so it is the first follow-up.
-- Each order meets the limit by itself, with one refused call, and orders that wait for the same time go on at the same time.
-- The numbers of the basic policy.
+1. **The sign-in goes to a place of its own**, not over the former login: a directory beside the one around the login (`vigivela-claude-new` by default), private to its owner, and hidden by every wall as the login's own place is. It cannot be inside the directory around the login: the check of that place allows nothing but the login and its lock (`src/executor/claude-login.ts`).
+2. **The service makes the exchange**, not the command: a new method, `login.replace`, under the control token. It checks the new place and asks the program, with that place named, whether it is signed in and who pays. A sign-in that was broken off or failed changes nothing and is cleared away.
+3. **It takes its turn** in the same queue as the renewals of the login (`renewalQueues`), and waits for the program's own lock on it. It also waits until no call to Claude Code runs, and none starts until it is done. A running call is neither broken off nor given another account. The command says which orders it waits for; breaking it off changes nothing.
+4. **The exchange is two renames on one file system**: the former login moves aside, the new one takes its place, then the former is deleted. If the service ends in between, its next start puts the former back where no login stands, and otherwise deletes it.
 
-## 5. Sentences for `docs/vigivela-implementation-spec.md` (need the user's agreement)
+**Which orders go on, in both modes.** Those of every project on this machine that Claude Code works and that wait, at that moment, for the subscription's limit or for a login. Each is recorded as a `retry` by the person who signed in, because that is what it is: so it counts toward none of the service's caps, and the report does not call it a decision by rule. An order that waits for anything else is not touched. A hold on the login (`billing_hold`) is lifted, as a person's retry does today.
 
-- **S1**, "The retry by the service", after the sentence with `resumeMaxWaitHours`: "Where the executor says when it can be used again, as Claude Code does at the limit of a subscription, the retry is made one minute after that time instead; it counts toward `resumeAttempts` and not toward `resumeMaxWaitHours`."
-- **S2**, the paragraph on `unavailable`: "It may carry the time from which the executor can be used again (`until`). A call that ended `unavailable` for its `quota` uses none of the agreement's attempts."
+**Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) the command says before the exchange that each project agreed to the former payer, and asks whether to go on. The orders then wait for `billing`, as today, and the command names `vigivela config executor` for each project concerned. Changing many projects with one answer is a follow-up.
 
-## 6. A trial at the real limit, which costs nothing then
+**No secret passes through.** The sign-in is the agent's own. Vigivela moves the directory it wrote, and neither prints nor records what is in it.
 
-What print mode returns at the limit was never seen, and it cannot be brought about on purpose. The next time the limit is reached, the owner can run `at-the-limit.sh` beside this file. It asks the program for one word, twice, once in each output format, and keeps the answers outside the repository. It tells: whether the status is 429, the exact text, whether the exact time is there, whether the program ends at once or waits, and whether paid extra usage took over.
+## 5. Slice 4: `vigivela logout`
 
-**Paid extra usage.** The specification already says, under "What `doctor` says of Claude Code", that work past the plan's limits is paid for where the account has usage credits turned on, that Vigivela cannot tell when, and that they are turned off or limited at claude.ai. `doctor` tells the owner so. (The first text of this section called that open.) The trial shows whether the output of a run tells it, which would let Vigivela notice.
+It asks for the agent in the same way and clears Vigivela's login for it, through the program's own sign-out, in the same turn and with the same waiting as the exchange. It names the orders that will then wait for a login, and asks first. The owner's own login of the agent is not touched, and the command says so; on a Mac, where the program may keep a login in the keychain, that needs a trial on the real machine before it is promised.
 
-**First run, 2026-12-20, program 2.1.353, shortly before the weekly limit: both requests were answered.** The stream format carried the exact event in an ordinary run: `rate_limit_event`, `rate_limit_info` with `status` (`allowed_warning`), `resetsAt` (seconds since 1970), `rateLimitType` (`seven_day`), `utilization`, `isUsingOverage`, `overageStatus`, `overageEnabled`, and `unifiedWindows` with the use, the reset time and the status of `five_hour` and `seven_day` each. The `json` format carried none of it. What followed, now in section 3:
+Not known: whether the sign-out also ends a subscription's login at the provider, and whether a login that was replaced stays valid there. The authentication page (read 2026-12-21) says that signing out "removes and revokes" only of a Console sign-in without an API key. Until it is known, both commands promise only what they do on this machine.
 
-- The adapter should read the stream format and take the time from this event; the text of the message is the fallback. Of these fields the documentation names `status`, `resetsAt`, `utilization` and `overageEnabled`; the others were only seen.
-- A time is known before the limit is met, from the last run that was answered.
-- `isUsingOverage` can tell that paid extra usage took over, which Vigivela could not notice until now. It is not documented, so nothing here rests on it; telling the owner is a follow-up.
+## 6. What stays as it is
 
-Not seen yet: the same at a limit that is reached.
+- **The evaluator and the resolver.** Their call is not retried, and a person decides. With work on a subscription this still asks the owner, against the spirit of their decision, so it is the first follow-up.
+- Each order meets the limit by itself, and orders that wait for the same time go on at the same time.
+- The numbers of the basic policy, and every other cause of waiting.
 
-## 7. Acceptance
+## 7. Sentences for the documents (need the user's agreement)
 
-1. `auto`, three attempts, the limit met four times in work, then an answer: the order succeeds, and one attempt is used.
-2. The same without a policy: every retry of a person is accepted.
-3. A failed call, and each other reason, uses an attempt as before.
-4. `auto` with a time given: no call before it, one after it. A restart of the service during the wait changes nothing.
-5. A time more than 24 hours ahead is waited for; one more than eight days ahead, in the past or unreadable is treated as none.
-6. Six retries that each meet the limit again end with a person, who can retry.
-7. The event gives the time where it came with `rejected`; without it the texts above do, across midnight, a change of week and a zone other than the machine's. An unknown text, an odd event or `credits_required` gives none, and the call is still read as today.
-8. Status, list and next step name the time, in both modes.
-9. The variable that makes the program wait by itself (`CLAUDE_CODE_RETRY_WATCHDOG`) does not reach it from the service's environment, or its effect is shown to be harmless.
-10. Intake behaves as work does. The contract suite holds for every executor, and what Claude Code's adapter reads from a run (answer, use, models, failures) is the same from the stream as from the single answer before. Typecheck, build and the whole suite pass on Linux and on a Mac.
+In `docs/vigivela-implementation-spec.md`:
 
-11. After `vigivela login` with another account of the same plan, orders that waited for the limit or for a login go on with no further command, in both modes; one that waits for a person's decision does not.
-12. `login` asks for the agent also where a login is there, and replaces it. Broken off, failed, or signed in to nothing: the former login is in force, byte for byte.
-13. With another plan, one yes changes the projects that chose the former payer and no other; a no leaves their orders waiting for `billing`.
-14. `logout` clears Vigivela's login and leaves the owner's own; a running order is named first. Neither command prints, logs or records anything of a login.
+- **S1**, "The retry by the service", after the sentence with `resumeMaxWaitHours`: "The limit of a subscription passes by itself, so there the service goes on until it has passed and asks nobody: it tries again one minute after the time the executor names, or, where it names none, after a wait that doubles up to one hour. These tries count toward neither cap."
+- **S2**, the paragraph on `unavailable`: "It may say that the refusal passes by itself, and when (`passes`). A call that ended `unavailable` for its `quota` uses none of the agreement's attempts."
+- **S3**, the table of commands: "`vigivela login`: sign in to a coding agent for Vigivela, or change the account. The new login takes the place of the former once it is complete, and the orders that waited for a limit or a login go on." and "`vigivela logout`: clear Vigivela's login for a coding agent. The owner's own login is not touched." And at the sentence "A missing login and a missing installation always reach a person": "Signing in with `vigivela login` is that person's decision for every order that waited for it."
+- **S4**, with slice 2, the sentence on the form of an answer ("one JSON object as its answer"): "a stream of JSON lines, of which the service reads the result and the state of the plan's limits".
 
-## 8. Order of work
+S1 departs from the table in section 8 of the autonomous delivery design (`resumeAttempts` times "and `resumeMaxWaitHours` in all"), which also says that a quota wait resumes when the window ends. Both cannot hold for a week's limit; the user's decision of 2026-12-20 settles it.
 
-Three slices, each of use alone: section 2 (small; it ends the loss of orders), then section 3, then section 3a.
+## 8. Acceptance
 
-## 9. Decided by the user, 2026-12-20
+Slice 1:
 
-The service waits by itself until the limit ends, also where that is days away, and asks nobody. A change of account is another way a limit ends: the orders go on at once (section 3a).
+1. `auto`, three attempts: the limit is met ten times in work, then an answer. The order succeeds, one attempt is used, and no person was asked.
+2. The same at intake.
+3. Without a policy every retry of a person is accepted, and the agreement's attempts are whole.
+4. A failed call, and each other reason, uses an attempt and meets the caps as before. After a long wait for the limit, an outage still has its six retries and its 24 hours.
+5. The wait doubles, stops growing at one hour, and starts anew after an answered call.
+6. A `quota` of the model API goes as today, except that it uses no attempt.
+7. A restart during the wait changes nothing. With a clock set forward, or a timer that fires late, the try comes at most an hour late; with a clock set back it does not come early.
+8. Status, list and next step say what section 2 says. The owner's program is not run. The recorded use of a refused call is shown as the program gave it.
+
+Slice 2:
+
+9. `rejected` with a time gives one try, a minute after it. A time in the past, more than eight days ahead, in milliseconds, or no number is as none.
+10. `credits_required` reaches a person with the program's words.
+11. No event, a cut-off line, or an unknown event: the call is read as it would be without it.
+12. Answer, use, models, turns and failures read from a stream equal those read from the single answer, for intake, work, each role, the correction run and the try-out. Nothing else of the stream is in a log, a record or an error message (looked for with a planted word).
+
+Slice 3:
+
+13. After `login` with the same plan, orders that waited for the limit or for a login go on in every project and in both modes; one that waits for a person's decision, or is worked by the model API, does not.
+14. A sign-in that is broken off, fails, or ends signed in to nothing leaves the former login byte for byte.
+15. A service killed between each two steps of the exchange starts with one whole login, the former or the new.
+16. The exchange waits for a renewal and for a running call; no call starts during it.
+17. With another plan the owner is asked first; a no leaves the former login in force.
+18. No call behind a wall can read the new place. Nothing of a login is printed, logged or recorded (planted word).
+
+Slice 4:
+
+19. `logout` clears Vigivela's login and leaves the owner's own, on Linux with a stand-in and on the Mac in a trial with the user's consent. Outside a terminal neither command does anything.
+
+All slices: with `CLAUDE_CODE_RETRY_WATCHDOG` set in the service's environment, the program is started without it, with the wall on and off. The contract suite holds for every executor. Typecheck, build and the whole suite pass on Linux and on a Mac.
+
+## 9. Order of work
+
+The slices in their order. The first alone carries out the user's decision; each later one is of use without those after it.
