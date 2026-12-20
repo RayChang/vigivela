@@ -9,10 +9,10 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 - [x] A trial against local stand-ins: what arrives, and what is recorded
 - [x] The specification
 - [x] A fresh reader checks it against the design and the code; every finding answered (two readings, see the notes)
-- [ ] The user's answer to its question, and their agreement to S1 and S2
-- [ ] The sentences in `docs/vigivela-implementation-spec.md`
+- [x] The user's answer to its question, and their agreement to S1 and S2 (2026-12-20, "把兩個問題都修掉": both faults, with the two sentences)
+- [x] The sentences in `docs/vigivela-implementation-spec.md`
 - [ ] Slice 1: a request is sent once, and a repeat is the service's
-- [ ] Slice 2: the order's token limit holds for every call (if agreed)
+- [ ] Slice 2: the order's token limit holds for every call
 - [ ] The two pages of the knowledge base named in section 5 of the specification
 - [ ] A verifier in a fresh context for each slice
 - [ ] The whole suite on Linux and on a Mac
@@ -21,7 +21,7 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 ## Working notes
 
 - **Two statements of the same day were wrong and are corrected here.** The open items said that a turn can arrive up to four times "on Linux", with one usage entry. It depends on the version of Bun and not on the system, and where no answer had begun there is no entry at all. The first trial used the provider's client alone; the product's class and the second version of Bun were measured afterwards.
-- **The user's decision of 2026-12-19** to leave the token limits alone touches section 3. It is put to them as a question and not taken as settled by the agreement to write this.
+- **The user's decision of 2026-12-19** to leave the token limits alone touches section 3. It was put to them as a question, with the recommendation to do it, and they said to fix both.
 
 - **The fresh reader's first answer was FAIL** (2026-12-20). They repeated the measurements on both versions of Bun and got the same counts. Two findings were high, both in section 3: the first text did not say how the limit reaches a call, and the obvious way would have changed the recorded digest of every role's request; and "raise the limit and retry" is true only for an intake that has no draft yet. Six were medium: an error inside the stream was in neither kind; the code is on the innermost `cause`; roles do not wait; the waits need to come from outside in a test; "at 50 requests" is wrong for roles; a wait that is cut off has no request to record. All are in the text now.
 - **One thing they could not know:** they took the spent monthly cap for something that cannot be told from a busy service. The provider documents a code for it, and the client hands it over (`errorCode`), so it is not repeated.

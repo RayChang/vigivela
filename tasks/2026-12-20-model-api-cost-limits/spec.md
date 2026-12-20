@@ -1,6 +1,6 @@
 # What a call of the model API may cost
 
-Specification of items 3 and 4 of `tasks/open-items.md`, the two faults of the model API route that `docs/vigivela-implementation-plan.md` recommends right after the first version. Written on 2026-12-20. **Not agreed yet:** the sentences of section 5 and the question of section 6 wait for the user. No code is written before that.
+Specification of items 3 and 4 of `tasks/open-items.md`, the two faults of the model API route that `docs/vigivela-implementation-plan.md` recommends right after the first version. Written on 2026-12-20. **Agreed on 2026-12-20** ("把兩個問題都修掉"): both sections 2 and 3, and the sentences S1 and S2 of section 5.
 
 It concerns owners who pay by key. Claude Code on a subscription sends its own requests and is not touched.
 
