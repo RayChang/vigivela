@@ -2,21 +2,25 @@
 
 Plan item E1. The user agreed to begin the specification on 2026-12-20 ("Push", in answer to whether to push the plain status and then write it). The specification is [spec.md](spec.md).
 
-Branch `feature/notify-waiting-owner`, from `develop` `888c775`. Documents only until the user answers section 9 of the specification.
+Branch `feature/notify-waiting-owner`, from `develop` `888c775`. The user agreed on 2026-12-20 to the sentences S1 to S6, to all four recommendations of section 9 and to the code ("照這個順序開始，再依之前的三個建議和這次補上的「卡住的工單」把主動通知寫進 docs/ 的正式規格並開始寫程式").
 
 ## Checklist
 
 - [x] The specification
 - [x] A fresh reader checks it against the plan, the design and the code; every finding answered (below)
-- [ ] The user's answers to its four questions, and their agreement to the sentences S1 to S5
-- [ ] The dispatch table
-- [ ] Slice 1: `vigivela wait` and the mark in the list
-- [ ] Slice 2: the owner's program
+- [x] The user's answers to its four questions, and their agreement to the sentences S1 to S6
+- [x] The sentences in `docs/vigivela-implementation-spec.md`
+- [x] Slice 1: `vigivela wait` and the mark in the list
+- [x] Slice 2: an error inside the service (section 13)
+- [ ] Slice 3: the owner's program
+- [ ] A verifier in a fresh context for each slice
 - [ ] The whole suite on Linux and on a Mac
 - [ ] Ask before merging
 
 ## Working notes
 
+- **Route.** The slices are one chain and share the engine and the command line, so the main session writes them and a `dispatch-verifier` checks each on a copy. No table: no worker edits files.
+- **Two findings of the drills of slice 2**, both in the code and neither foreseen by the specification. (1) An error in the work that passed at the second try and then one in the review within the same run were counted as two in a row, and the reason said that the review had stopped twice. Counted for each step now. (2) An order decided before its pause was on record (after an error there, or by a decision in that moment) paused on the decided state and never went on, not even after a restart. `waitNode` now goes on when the order waits no more.
 - A closed order has the actor `person` ("Read the closure report"). Whoever takes a wait from the actor alone announces every finished order.
 - A wait begins in more places than a run of the engine: `kick()` returns early with no executor, `config executor none` calls nothing, and accepting a policy withdraws a retry without a kick. Hence a look every 5 seconds and no list of triggers.
 

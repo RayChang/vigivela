@@ -1,6 +1,6 @@
 # Telling the owner that an order waits for them
 
-Specification of plan item E1 (`tasks/2026-12-18-mechanism-improvements/plan.md`), from finding 1 of the Acme pilot: "execution 569 s, waiting for a person 16 954 s (4 h 43 min)", and the owner learned of a wait only by asking. Written on 2026-12-20. **Nothing of it is built, and no document under `docs/` is changed, before the user agrees** (section 9 has the questions, section 8 the sentences).
+Specification of plan item E1 (`tasks/2026-12-18-mechanism-improvements/plan.md`), from finding 1 of the Acme pilot: "execution 569 s, waiting for a person 16 954 s (4 h 43 min)", and the owner learned of a wait only by asking. Written on 2026-12-20. **Agreed on 2026-12-20** ("照這個順序開始，再依之前的三個建議和這次補上的「卡住的工單」把主動通知寫進 docs/ 的正式規格並開始寫程式"): the recommendations of section 9, its fourth included, and the sentences of section 8, which are in `docs/` since then.
 
 ## 1. What the owner gets
 
@@ -99,7 +99,11 @@ For `docs/vigivela-implementation-spec.md`, with the user's agreement:
 
 The PRD needs no change: R03 already lists "progress checks", and R07 says the state identifies who acts next.
 
+- **S6, an error inside the service** (question 4): in the state table, the row of `blocked`, and a paragraph of its own in Execution and recovery. Section 13 has the particulars.
+
 ## 9. Questions for the user
+
+All four were answered as recommended on 2026-12-20.
 
 1. **Both, the command first?** Recommended: yes. The command serves everybody at once; the program is what reaches an owner who is not at the machine.
 2. **May the notice have the name of the project's directory?** Recommended: yes. The plan listed only the order's ID, state, kind of decision and command. The name leaves the machine only through the owner's own program, which can leave it out.
@@ -151,4 +155,28 @@ All of it:
 
 ## 12. Order of building
 
-Two slices, each usable by itself: first sections 2 to 4 (command and mark; only the command line changes), then sections 5 to 7 (the program; one additive migration). Each is checked by someone who did not write it. The dispatch table follows the user's agreement.
+Three slices, each usable by itself: first sections 2 to 4 (command and mark; only the command line changes), then section 13 (an error inside the service), then sections 5 to 7 (the program; one additive migration). Each is checked by someone who did not write it. The dispatch table follows the user's agreement.
+
+## 13. An order that stands still because of an error inside the service
+
+**Today.** `kick` (`src/engine/engine.ts`) catches what a step raises and writes it to the log. The order keeps its state, so its status goes on saying that it is being worked on, until a restart or another decision starts it again.
+
+**What changes.**
+
+- The first error in a row starts the order again after five seconds. The second one blocks it. A run of the order that ends without an error sets the count back, and an error in another step is that step's first: each step has its own second try. The count is in the memory of the service.
+- Two tries and not more, because a try after a call that left no record asks the executor again, which costs. Five seconds, so that something passing (a full disk being cleared, a locked file) need not reach the owner.
+- The second try goes the way a restart goes: the workflow continues from its checkpoint, and `recoverExecution` uses an answer on record, settles open writes and counts a call cut short.
+- Blocking is one transition by the service: kind and cause `service_error`, commands `retry`, `fail` and `cancel`. The step it resumes at is `intake` for `received` and `draft` (also where the evaluator reviews the draft, as the other blocks there do), `execute` for `queued` and `running`, `review` for `review`. An attempt still open is ended as cut short, with its usage unknown. Where a write is not settled, `reconcileIntents` decides first, and its own block (`ambiguous_effect`) stands instead.
+- The reason is one sentence of the service: the step in plain words, and the first line of the error, masked and cut at 300 characters. The stack stays in the log.
+- An order in a state that waits, or closed, is left alone: it does not stand still. While the service stops, nothing is counted and nothing is blocked.
+- Where blocking fails too (the database cannot be written), it is logged, and the order stands still as before. Nothing the service could write would help there.
+- A retry the service owes (`resume`) whose start fails is armed once more after five seconds. When that fails too it is withdrawn (`withdrawResume`), and the next action is then a person's.
+
+**Acceptance.** Through the built program, with fault points of the scripted executor's service:
+
+15. An error in intake, in work (once with the answer on record and once before the call) and in review: after the second one the order is `blocked`, its status names the step and has the three commands, and the log has both errors. `vigivela wait` ends for it.
+16. An error that comes once does not block: the order goes on and closes, and the executor was not asked again where its answer was on record.
+17. After the cause is gone, `retry` takes the order on to its end; `fail` and `cancel` close it. A report written then is complete.
+18. An error raised when the order already waits changes nothing, and the decision made then is carried out. A service that is stopped within the five seconds stops at once, and the order goes on after the start.
+19. A key and an address in the error's text are masked in the reason, and the text is cut.
+20. A retry the service owes that cannot be started twice is the owner's, with the step on the block's record.
