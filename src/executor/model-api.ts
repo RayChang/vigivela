@@ -222,6 +222,10 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return this.settings.model ?? MODEL_API_DEFAULT_MODEL;
   }
 
+  get chosenBudget(): Budget {
+    return this.settings.budget;
+  }
+
   get usageSource(): string {
     return `${MODEL_API}:${this.settings.billingSource}`;
   }
@@ -241,7 +245,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         params: requestFor(this.model, intake ? 'intake' : 'execute', c.own),
         first: intake ? intakeBrief(request) : workBrief(request),
         maxRequests: MAX_REQUESTS,
-        tokensLeft: request.remainingLimits?.tokens ?? null,
+        tokensLeft: (intake ? tools.tokensLeft : request.remainingLimits?.tokens) ?? null,
         report: (entry) => tools.reportUsage(entry),
         act: (call, sent) => this.act(call, sent, offered, tools, written),
         answer: (said, usage) => {
@@ -262,13 +266,14 @@ export class ModelApiExecutor implements ExecutorAdapter {
 
   // The four judging roles. Each is a call of its own with its own tools, on the
   // route of a work call: the same checks of who pays, the key read at the
-  // moment of use, the same conversation, the same time limit.
+  // moment of use, the same conversation, the same time limit. The evaluator's two
+  // stop at what the service says is left of the order's tokens, and are not told it.
   negotiate(request: NegotiateRequest, tools: RoleTools, signal: AbortSignal): Promise<NegotiateResponse> {
-    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, null) as Promise<NegotiateResponse>;
+    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, tools.tokensLeft ?? null) as Promise<NegotiateResponse>;
   }
 
   judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, null) as Promise<JudgeResponse>;
+    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, tools.tokensLeft ?? null) as Promise<JudgeResponse>;
   }
 
   // The arbiter is asked once and reads and runs nothing.

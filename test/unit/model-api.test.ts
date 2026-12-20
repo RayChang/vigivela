@@ -8,7 +8,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
-import type { ContextDocument, ExecutorRequest } from '../../src/executor/adapter.ts';
+import type { ContextDocument, ExecutorAdapter, ExecutorRequest } from '../../src/executor/adapter.ts';
+import { ClaudeCodeExecutor } from '../../src/executor/claude-code.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, roleBrief, workBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
@@ -813,6 +814,35 @@ test('a refusal, text that is not one JSON object, the request cap, the call\'s 
       assert.equal(answer.kind === 'error' ? answer.message : '', 'The call was stopped by the service.');
     },
   );
+});
+
+test('the evaluator stops at what the service says is left of the order\'s tokens and is not told it: what is sent is the same with a limit and without', async () => {
+  const bodies: string[][] = [];
+  for (const tokensLeft of [undefined, null, 100_000, 250]) {
+    await withRig(
+      () => ask('list_files', { path: '.' }),
+      async ({ model, executor, tools }) => {
+        const given = tokensLeft === undefined ? tools : { ...tools, tokensLeft };
+        const answers = [await executor.negotiate(negotiateRequest(), given, noSignal), await executor.judge(judgeRequest(true), given, noSignal)];
+        // 120 tokens a request: the third passes 250.
+        const each = tokensLeft === 250 ? 3 : MAX_ROLE_REQUESTS;
+        assert.equal(model.requests.length, 2 * each, String(tokensLeft));
+        for (const answer of answers) assert.match(answer.kind === 'error' ? answer.message : '', tokensLeft === 250 ? /have used 360 token\(s\), and 250 were left/ : /within 12 requests/);
+        bodies.push([0, each].map((i) => JSON.stringify(model.requests[i]?.body)));
+      },
+    );
+  }
+  for (const sent of bodies) assert.deepEqual(sent, bodies[0]);
+});
+
+test('of the two executors a project can choose, only the model API names the limits it keeps to before an approval', () => {
+  const budget = { maxTokens: 5000, maxAttempts: 2 };
+  const api: ExecutorAdapter = new ModelApiExecutor({ model: null, credential: CREDENTIAL, billingSource: 'x', budget, callTimeoutSeconds: 1 }, '/p', async () => '', {});
+  const code: ExecutorAdapter = new ClaudeCodeExecutor({ model: null, billingSource: 'x', budget, callTimeoutSeconds: 1 }, async () => {
+    throw new Error('not used');
+  });
+  assert.deepEqual(api.chosenBudget, budget);
+  assert.equal(code.chosenBudget, undefined);
 });
 
 test('the arbiter\'s system text and first message, built from the contract test\'s request, hold no marker of text an executor wrote and no field the request lacks, and the arbiter is sent no tool', () => {

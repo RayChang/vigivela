@@ -284,6 +284,9 @@ export interface SpawnOptions {
 
 // Service-mediated actions available to the executor during a call.
 export interface ExecutorTools {
+  // What an intake call may use of the order's tokens; null or absent where nothing limits it. It stands here and not in the
+  // request, which says what is asked. A work call's is in its request (`remainingLimits`).
+  readonly tokensLeft?: number | null;
   // Write a file inside the workspace. The service records the operation
   // intent first, writes, then records the artifact. Rejected when the claim is
   // no longer active.
@@ -337,6 +340,9 @@ export interface ExecutorAdapter {
   // pays is checked first, and the executor is started (or asked) with no tools and one turn. `limitSeconds` is the
   // most it may take. It never raises: a failure is the response.
   tryout?(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse>;
+  // The limits the owner chose the executor with, where its calls before an approval (intake, the review of a draft) keep to
+  // them: the service then looks at what is left before such a call, and gives it with the tools (`tokensLeft`).
+  readonly chosenBudget?: Budget;
   // The model the adapter's calls go to, where it knows: records name a role
   // by it (`evaluator:<adapter>:<model>`).
   readonly model?: string;

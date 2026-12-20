@@ -9,7 +9,7 @@
 //
 // checkWriteClaim() fences writes: only the active claim with the highest
 // fence, on a running order whose grant still stands, may publish.
-import type { Authorization, ContextVersion, DecisionCommand, OrderState } from '../core/contracts.ts';
+import type { Authorization, Budget, ContextVersion, DecisionCommand, OrderState } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { masked } from '../executor/masking.ts';
@@ -51,14 +51,43 @@ export interface Limits {
   exhausted: string | null;
 }
 
+// What is left of a token limit of an order, by everything recorded for it: the one place that says in which unit an
+// order's limit is counted. Requests of unknown size cannot be counted.
+function leftOf(db: Database, orderId: string, limit: number): { left: number; used: number } {
+  const used = summarizeUsage(listUsage(db, orderId)).knownTokens;
+  return { left: Math.max(0, limit - used), used };
+}
+
+// The token limit of an order that has no approval yet, for the intake and the review of the draft.
+export interface LimitBeforeApproval {
+  limit: number;
+  used: number;
+  left: number;
+  // Whose limit it is: the draft's on record, or the one the executor was chosen with.
+  from: 'draft' | 'executor';
+}
+
+// The limit the proposal will carry (see toResponse): the draft's where it has a budget, otherwise the one the owner chose
+// the executor with. Null where nothing limits the call: no limit was set, or the executor does not keep to one before an
+// approval (it names no `chosenBudget`).
+export function limitBeforeApproval(db: Database, order: Pick<OrderRow, 'orderId' | 'revision'>, chosen: Budget | undefined): LimitBeforeApproval | null {
+  if (chosen === undefined) return null;
+  const draft = getRevision(db, order.orderId, order.revision)?.workOrder?.budget ?? null;
+  const limit = (draft ?? chosen).maxTokens;
+  return limit === null ? null : { limit, ...leftOf(db, order.orderId, limit), from: draft === null ? 'executor' : 'draft' };
+}
+
+// The same words wherever a limit that is used up is told.
+export const limitUsedUp = (tokens: LimitBeforeApproval): string => `The token limit of ${tokens.limit} is used up (${tokens.used} tokens recorded)`;
+
 export function remainingLimits(db: Database, orderId: string, grant: Authorization): Limits {
   const used = attemptsUsed(db, orderId);
   const attemptsLeft = Math.max(0, grant.limits.maxAttempts - used);
-  const usage = summarizeUsage(listUsage(db, orderId));
-  const tokensLeft = grant.limits.maxTokens === null ? null : Math.max(0, grant.limits.maxTokens - usage.knownTokens);
+  const tokens = grant.limits.maxTokens === null ? null : leftOf(db, orderId, grant.limits.maxTokens);
+  const tokensLeft = tokens?.left ?? null;
   let exhausted: string | null = null;
   if (attemptsLeft === 0) exhausted = `The attempt limit of ${grant.limits.maxAttempts} is used up.`;
-  else if (tokensLeft === 0) exhausted = `The token budget of ${grant.limits.maxTokens} is used up (${usage.knownTokens} tokens recorded).`;
+  else if (tokens?.left === 0) exhausted = `The token budget of ${grant.limits.maxTokens} is used up (${tokens.used} tokens recorded).`;
   return { attemptsLeft, tokensLeft, exhausted };
 }
 

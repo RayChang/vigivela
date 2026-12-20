@@ -153,7 +153,7 @@ import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
-import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type Limits } from './claims.ts';
+import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -1291,6 +1291,13 @@ export class Engine {
     // The order may have been decided while the executor was looked at.
     row = loadOrder(this.db, values.orderId);
     if (row.revision !== values.revision || row.state !== 'draft') return {};
+    const tokens = limitBeforeApproval(this.db, row, executor.chosenBudget);
+    if (tokens?.left === 0) {
+      // A call would stop before its first request: the order waits for a person without one.
+      const stopped = row;
+      transaction(this.db, () => this.blockSpentIntake(stopped, executor.name, tokens, null, this.now()));
+      return {};
+    }
     const project = this.requireProject(row.projectId);
     const { documents, versions } = this.contextFor(row.projectId);
     const attemptId = newId('att');
@@ -1326,6 +1333,7 @@ export class Engine {
     };
     const intakeKept = this.kept(row.projectId, project.root);
     const tools: ExecutorTools = {
+      tokensLeft: tokens?.left ?? null,
       publish: async () => {
         throw new VigivelaError('not_authorized', 'Intake cannot write files: writing needs a claimed execution step.');
       },
@@ -1455,12 +1463,26 @@ export class Engine {
         case 'unavailable':
           this.waitForExecutor(row, attempt, response.reason, response.detail, 'intake', now, response.hold === true);
           break;
-        case 'error':
-          this.failedCall(row, attempt, response.message, response.retryable, 'intake', now);
+        case 'error': {
+          // With nothing left a retry would stop at once, whatever the call ended with: the limit is what the person has to settle.
+          const tokens = limitBeforeApproval(this.db, row, this.executorFor(row.projectId)?.chosenBudget);
+          if (tokens?.left === 0) this.blockSpentIntake(row, executor, tokens, response.message, now);
+          else this.failedCall(row, attempt, response.message, response.retryable, 'intake', now);
           break;
+        }
       }
       markAttemptApplied(this.db, attempt.attemptId, now);
     });
+  }
+
+  // An order whose token limit is used up before it has a proposal to approve. The limit the executor was chosen with can be
+  // raised by choosing it again; a draft's cannot, so there a retry is not offered. Call inside transaction().
+  private blockSpentIntake(row: OrderRow, executor: string, tokens: LimitBeforeApproval, ended: string | null, now: string): void {
+    const raised = tokens.from === 'executor';
+    const what = raised
+      ? `${limitUsedUp(tokens)}, and the order has no proposal yet. Choose the executor again with a higher --max-tokens (vigivela config executor ${executor}), then retry.`
+      : `${limitUsedUp(tokens)}, and the draft was not finished. The limit is the draft's: choosing the executor again does not change it.`;
+    blockOrder(this.db, row, { kind: 'limit_reached', reason: `${what}${ended === null ? '' : ` The last call ended so: ${ended}`}`, step: 'intake', commands: raised ? ['retry', 'fail', 'cancel'] : ['fail', 'cancel'] }, now);
   }
 
   // --- The contract before work ---------------------------------------------------
@@ -1475,6 +1497,8 @@ export class Engine {
     if (!rules || rounds < 1 || !this.wallInForce()) return { kind: 'off' };
     const executor = this.executorFor(row.projectId);
     if (!executor?.negotiate) return { kind: 'none', rounds, sentence: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the evaluator.` };
+    const spent = this.reviewSpent(row, executor);
+    if (spent !== null) return { kind: 'none', rounds, sentence: spent };
     const answered = this.answeredNegotiations(row);
     if (answered.length >= rounds) {
       const last = answered.at(-1)?.response;
@@ -1482,6 +1506,12 @@ export class Engine {
       return { kind: 'none', rounds, sentence: `The evaluator still objects after ${answered.length} round(s): ${objectionText(objections)}` };
     }
     return { kind: 'ask', round: answered.length + 1, rounds };
+  }
+
+  // Why the evaluator is not asked to review the draft where nothing is left of the order's tokens, or null.
+  private reviewSpent(row: OrderRow, executor: ExecutorAdapter): string | null {
+    const tokens = limitBeforeApproval(this.db, row, executor.chosenBudget);
+    return tokens?.left === 0 ? `${limitUsedUp(tokens)}, so the evaluator was not asked to review the draft.` : null;
   }
 
   // The rounds of this revision's draft the evaluator answered (agree or object).
@@ -1619,7 +1649,7 @@ export class Engine {
         ? 'No wall is in force, so the evaluator was not asked to review the draft.'
         : rounds < 1
           ? 'The rules in force ask for no review of the draft, so the evaluator was not asked.'
-          : null;
+          : this.reviewSpent(row, executor);
     if (noReview !== null) {
       // Nobody can be asked any more: the gate goes on without an agreement.
       const sentence = noReview;
@@ -1658,6 +1688,7 @@ export class Engine {
         reportUsage: (entry) => {
           recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
         },
+        tokensLeft: limitBeforeApproval(this.db, row, executor.chosenBudget)?.left ?? null,
         read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
         list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
         ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
@@ -3264,7 +3295,7 @@ export class Engine {
           context: documents,
           answers: listWorkAnswers(this.db, row.orderId, row.revision),
         }),
-      tools: (callId, signal) => this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun),
+      tools: (callId, signal) => ({ ...this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun), tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft }),
       invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
       parse: (raw) => parseJudgeResponse(raw, askedIds, true),
     });

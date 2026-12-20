@@ -281,6 +281,10 @@ export interface RoleRun {
 
 // What a role may do during its call. A role writes nothing.
 export interface RoleTools {
+  // What the call may use of the order's tokens; null or absent where nothing limits it (a canary run belongs to no order).
+  // It stands here and not in the request: the digest of a request is evidence of what the role was asked, and what is left
+  // must not bear on a judgment. The resolver's is in its request (`remainingTokens`), because it is told.
+  readonly tokensLeft?: number | null;
   // A usage callback. Repeating a callId adds nothing.
   reportUsage(entry: Omit<UsageEntry, 'phase'>): void;
   // Read a text file of the project, or list one of its directories, as the

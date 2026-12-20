@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type Authorization, type WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { checkWriteClaim, claimStep, type ExecutorIdentity } from '../../src/engine/claims.ts';
+import { checkWriteClaim, claimStep, limitBeforeApproval, limitUsedUp, type ExecutorIdentity } from '../../src/engine/claims.ts';
 import { transition } from '../../src/engine/transitions.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { approveRevision, insertAttempt, saveDraft } from '../../src/store/engine.ts';
+import { approveRevision, insertAttempt, recordUsage, saveDraft } from '../../src/store/engine.ts';
 import { endActiveClaim, insertAuthorization, insertClaim, revokeAuthorization } from '../../src/store/execution.ts';
 import { getOrderById, insertOrder } from '../../src/store/orders.ts';
 import { insertProject } from '../../src/store/projects.ts';
@@ -188,4 +188,38 @@ test('a used-up attempt limit blocks the claim with the limit as the reason', ()
   const outcome = claim(one, seen);
   assert.equal(outcome.kind, 'blocked');
   assert.match(getOrderById(one, ORDER)?.waiting?.detail ?? '', /attempt limit of 1 is used up/);
+});
+
+test('before an approval the limit is the draft\'s where it has a budget, otherwise the one the executor was chosen with; what the order is known to have used is taken off', () => {
+  const order = { orderId: ORDER, revision: 1 };
+  transaction(one, () => {
+    insertProject(one, PROJECT, dir, NOW);
+    insertOrder(one, { orderId: ORDER, projectId: PROJECT, revision: 1, stateVersion: 1, state: 'draft', sourceKind: 'direct', sourceInterface: 'cli', requester: null, originalRequest: 'Do it', createdAt: NOW, updatedAt: NOW });
+  });
+  const use = (callId: string, totalTokens: number | null): void => {
+    transaction(one, () => recordUsage(one, ORDER, null, { callId, phase: 'intake', source: 'x', inputTokens: totalTokens, outputTokens: 0, totalTokens, models: null, turns: null, durationMs: null, end: null }, NOW));
+  };
+  const draft = (budget: WorkOrder['budget']): void => transaction(one, () => saveDraft(one, ORDER, 1, { ...workOrder(2), budget }, NOW));
+  const chosen = { maxTokens: 1000, maxAttempts: 2 };
+
+  // No draft yet: the executor's limit.
+  assert.deepEqual(limitBeforeApproval(one, order, chosen), { limit: 1000, used: 0, left: 1000, from: 'executor' });
+  use('a', 300);
+  // A request of unknown size cannot be counted.
+  use('b', null);
+  assert.deepEqual(limitBeforeApproval(one, order, chosen), { limit: 1000, used: 300, left: 700, from: 'executor' });
+  // A draft without a budget changes nothing; one with a budget has its own limit, also where that is none.
+  draft(null);
+  assert.deepEqual(limitBeforeApproval(one, order, chosen), { limit: 1000, used: 300, left: 700, from: 'executor' });
+  draft({ maxTokens: 250, maxAttempts: 2 });
+  const spent = limitBeforeApproval(one, order, chosen);
+  assert.deepEqual(spent, { limit: 250, used: 300, left: 0, from: 'draft' });
+  assert.equal(spent && limitUsedUp(spent), 'The token limit of 250 is used up (300 tokens recorded)');
+  draft({ maxTokens: null, maxAttempts: 2 });
+  assert.equal(limitBeforeApproval(one, order, chosen), null);
+  // An executor chosen without a limit, and one that does not keep to a limit before an approval.
+  draft(null);
+  assert.equal(limitBeforeApproval(one, order, { maxTokens: null, maxAttempts: 2 }), null);
+  draft({ maxTokens: 250, maxAttempts: 2 });
+  assert.equal(limitBeforeApproval(one, order, undefined), null);
 });

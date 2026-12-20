@@ -11,9 +11,9 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 - [x] A fresh reader checks it against the design and the code; every finding answered (two readings, see the notes)
 - [x] The user's answer to its question, and their agreement to S1 and S2 (2026-12-20, "把兩個問題都修掉": both faults, with the two sentences)
 - [x] The sentences in `docs/vigivela-implementation-spec.md`
-- [ ] Slice 1: a request is sent once, and a repeat is the service's
-- [ ] Slice 2: the order's token limit holds for every call
-- [ ] The two pages of the knowledge base named in section 5 of the specification
+- [x] Slice 1: a request is sent once, and a repeat is the service's (`131e2ed`; verifier: PASS)
+- [x] Slice 2: the order's token limit holds for every call
+- [x] The two pages of the knowledge base named in section 5 of the specification, and a lesson
 - [ ] A verifier in a fresh context for each slice
 - [ ] The whole suite on Linux and on a Mac
 - [ ] Ask before merging
@@ -28,6 +28,9 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 
 - **The second reading was FAIL too, narrowly:** no high finding, three medium ones, all in section 3 (what the order does when the review of a draft has nothing left; which block an intake gets; a draft without a budget), and five low ones. All are in the text. **That last text was not read a third time**; the verifier of slice 2 gets it as the thing to check against.
 - **The two changes of section 2 together** were measured with the provider's client, and not yet inside the product's class. Acceptance lines 1 to 3 are that measurement.
+
+- **Found while building, and put into the specification:** a later revision has no intake, so the draft's limit matters in an objection round only; where the service's own stop cuts a call, the engine records its one entry of unknown size as for every executor, also when the call was only waiting; the check before an approval is for an adapter that names the limits it was chosen with, so that Claude Code is not touched (section 4 said so, section 3 did not say how).
+- **Seen red first.** With a limit of 3500 tokens an intake in an objection round used 52,000 before it ended at its 50 requests.
 
 ## Follow-ups
 
