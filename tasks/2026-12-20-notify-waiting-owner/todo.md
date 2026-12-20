@@ -15,7 +15,7 @@ Branch `feature/notify-waiting-owner`, from `develop` `888c775`. The user agreed
 - [x] Slice 3: the owner's program
 - [x] A verifier in a fresh context for each slice
 - [x] The whole suite on Linux and on a Mac
-- [ ] Ask before merging
+- [x] Ask before merging (the user said yes on 2026-12-20; pushed to `develop` as `ac52d8c`)
 
 ## Working notes
 

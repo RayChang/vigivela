@@ -1,0 +1,38 @@
+# What a call of the model API may cost
+
+Items 3 and 4 of `tasks/open-items.md`. The user agreed on 2026-12-20 to begin this specification ("好", in answer to whether to push the notice of a waiting order and then write it). The specification is [spec.md](spec.md).
+
+Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
+
+## Checklist
+
+- [x] A trial against local stand-ins: what arrives, and what is recorded
+- [x] The specification
+- [x] A fresh reader checks it against the design and the code; every finding answered (two readings, see the notes)
+- [ ] The user's answer to its question, and their agreement to S1 and S2
+- [ ] The sentences in `docs/vigivela-implementation-spec.md`
+- [ ] Slice 1: a request is sent once, and a repeat is the service's
+- [ ] Slice 2: the order's token limit holds for every call (if agreed)
+- [ ] The two pages of the knowledge base named in section 5 of the specification
+- [ ] A verifier in a fresh context for each slice
+- [ ] The whole suite on Linux and on a Mac
+- [ ] Ask before merging
+
+## Working notes
+
+- **Two statements of the same day were wrong and are corrected here.** The open items said that a turn can arrive up to four times "on Linux", with one usage entry. It depends on the version of Bun and not on the system, and where no answer had begun there is no entry at all. The first trial used the provider's client alone; the product's class and the second version of Bun were measured afterwards.
+- **The user's decision of 2026-12-19** to leave the token limits alone touches section 3. It is put to them as a question and not taken as settled by the agreement to write this.
+
+- **The fresh reader's first answer was FAIL** (2026-12-20). They repeated the measurements on both versions of Bun and got the same counts. Two findings were high, both in section 3: the first text did not say how the limit reaches a call, and the obvious way would have changed the recorded digest of every role's request; and "raise the limit and retry" is true only for an intake that has no draft yet. Six were medium: an error inside the stream was in neither kind; the code is on the innermost `cause`; roles do not wait; the waits need to come from outside in a test; "at 50 requests" is wrong for roles; a wait that is cut off has no request to record. All are in the text now.
+- **One thing they could not know:** they took the spent monthly cap for something that cannot be told from a busy service. The provider documents a code for it, and the client hands it over (`errorCode`), so it is not repeated.
+
+- **The second reading was FAIL too, narrowly:** no high finding, three medium ones, all in section 3 (what the order does when the review of a draft has nothing left; which block an intake gets; a draft without a budget), and five low ones. All are in the text. **That last text was not read a third time**; the verifier of slice 2 gets it as the thing to check against.
+- **The two changes of section 2 together** were measured with the provider's client, and not yet inside the product's class. Acceptance lines 1 to 3 are that measurement.
+
+## Follow-ups
+
+- The provider answers 400, not 429, when a spend limit the owner set at the provider is reached (its page on errors). `failureOf` tells that as "rejected the request" and blocks the order, where the spent cap has it wait. Read in the documentation, not seen. It costs nothing, so it is not in this task.
+
+## Results
+
+(to be written)
