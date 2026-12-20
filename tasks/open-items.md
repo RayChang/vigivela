@@ -13,7 +13,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 | 3 | **Fixed and on `develop` since 2026-12-20** (`tasks/2026-12-20-model-api-cost-limits/todo.md`). An order's token limit did not stop every call of the model API: the intake, `negotiate` and `judge` went on | Tried before and after, against local stand-ins | Whoever pays by key and set a token limit | Nothing |
 | 4 | **Fixed and on `develop` since 2026-12-20** (the same task). One request could reach the model API up to four times when a connection dropped, and left no usage entry | Tried before and after, against local stand-ins with Bun 1.3.11 and 1.4.5; not against the real service | Whoever pays by key | Nothing |
 | 26 | **An approved order does not outlast a used-up subscription limit** (5 hours or a week). Each call that meets the limit uses one of the order's attempts (3 by default, `attemptsUsed` in `src/engine/claims.ts`). Under the basic policy the service retries after 30, 60 and 120 seconds, and the order is then left with `fail` and `cancel`, also once the limit is over; where a person retries, the third failure is the last. At intake the service gives up after about half an hour and a person can retry. The design says that such a wait ends when the window ends; that was put off (`tasks/2026-12-12-ladder-without-model/todo.md`, D10 and open item 8) and was missing from this list until 2026-12-20 | Tried on 2026-12-20 with the scripted executor and shortened waits; never met with the real program | Whoever works on a subscription | **Next**, agreed by the user on 2026-12-20, before 16. Draft: `tasks/2026-12-20-subscription-limit-wait/spec.md`. Such a call uses no attempt, and the service goes on by itself when the limit ends; the program tells the exact time in its stream format also in an ordinary run (seen on 2026-12-20). Still to do: put that into section 3, a fresh reader, the user's agreement |
-| 5 | Work that is already running goes on when the day's token ceiling is reached | Read (spec, "Left for later stages") | A project with `auto` gates | Later |
+| 5 | **Set aside, 2026-12-20:** work that is already running goes on when the day's token ceiling is reached. The user wants no token limits for now (29) | Read | Nobody once 29 is done | Nothing |
 | 6 | Checks accepted while a review runs are not seen by that review (`commandChecksOn`) | Read; not settled whether it is a fault | Rare | A drill decides |
 | 7 | `.jj`, `.hg` and `.svn` are not left out of a work copy, so a hidden check committed there can reach a role (`NOT_COPIED`, `src/engine/workcopy.ts`) | Read | Projects not under git | Small; with another change there |
 | 8 | The evaluator's copy of the project stays when the record of its call cannot be settled (`dispose`) | Read | Needs the database to fail | Small |
@@ -30,7 +30,9 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 | 14 | Ordering by conversation in Claude Code | 2026-12-19 | To be designed with the plugin |
 | 15 | A model for each role | 2026-12-19 | After 12; the model of each call is recorded since 2026-12-19 |
 | 27 | `vigivela login` and `vigivela logout`: `login` always asks for the coding agent and puts the new login in the place of the one before, after which the orders that waited for a limit or a login go on by themselves; `logout` clears Vigivela's own login. Today `setup` offers no other account while the login works | 2026-12-20 | The user's own design; drafted with 26 (section 3a, slice 3) |
-| 28 | Whether a limit that ends only days later is waited for by the service itself, or given to a person after a day | 2026-12-20 | **Waits for the user's answer.** Recommended: the service waits and shows the time (the draft of 26, section 9) |
+| 28 | **Decided by the user, 2026-12-20:** the service waits by itself until the limit ends, however far off, and asks nobody; a change of account with `vigivela login` is another way a limit ends | 2026-12-20 | Part of 26 and 27 |
+| 29 | **No token limits for now**, until there is enough data to judge them by (also 2026-12-19). The executor's limit is off unless the owner sets it, and stays as it is. The basic policy does name limits: 400,000 for an order it lets in, 600,000 an order, 3,000,000 a day (`BASIC_POLICY_TEXT`, `src/project/policy-file.ts`) | 2026-12-20 | To be taken out of the basic policy; what they do at each gate today is to be read first. It changes the specification, and a project gets the new basic policy only when its owner accepts it |
+| 24 | **A complete audit trail**, in principle everything that can be recorded, and with it who made a decision in more detail than the account's name | 2026-12-20 | Not designed; gets a specification of its own. First question: what is recorded today and what is not. The content of a key or a login is never recorded. The account's name and address are kept out of every record today, which the specification has to settle anew |
 
 ## 3. The large pieces ahead
 
@@ -40,13 +42,10 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 19. Codex CLI as an executor: listed by setup as not available in this version.
 20. An installer, released programs, and starting the service with the machine (left out of setting up a machine).
 
-## 4. Waiting for the user's word
+## 4. Decided, for the formal release
 
-21. `docs/vigivela-PRD.md`, R05, still says "API keys belong in a credential store", which the specification and `AGENTS.md` replaced on 2026-12-13 (read).
-22. Details in the public history from before 2026-12-12: an account name and a home path (`tasks/2026-12-12-real-agent-wall-spike/todo.md`, item 3). Removing them means rewriting the history.
-23. `main` holds the first commit only, 386 behind `develop` on 2026-12-20.
-24. Whether "the person" of a decision should be more than the account's name (`tasks/2026-12-15-judging-roles-live-findings/todo.md`, item 5).
-25. Whether an owner should be able to raise the token limit of an order that has a draft or an agreement. Today such an order can only be closed and submitted again (`tasks/2026-12-20-model-api-cost-limits/todo.md`, Follow-ups).
+22. **To be cleared** (the user, 2026-12-20): details in the public history from before 2026-12-12 (`tasks/2026-12-12-real-agent-wall-spike/todo.md`, item 3). It means rewriting the history and a forced push, which changes every commit's ID and every copy of the repository; the commit IDs named in the records go stale. Recommended together with 23.
+23. `main` holds the first commit only. It is brought up to date at the formal release (the user, 2026-12-20).
 
 ## 5. Smaller follow-ups, recorded and not checked again
 
@@ -58,7 +57,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 - Handing an order to another executor without a second intake; more kinds of tool check; the effort a model is asked for (`tasks/2026-12-12-real-executors/todo.md`).
 - What the roles were not shown to do with a real model; a resolver's default marked as an assumption; a drill with two revisions (`tasks/2026-12-15-roles-second-live-findings/todo.md`).
 - A held gate in `doctor`; other notes of the judging roles (`tasks/2026-12-14-judging-roles/todo.md`, Follow-ups).
-- Windows, and Linux that forbids user namespaces (`kb/wiki/decisions/autonomous-delivery.md`).
+- Linux that forbids user namespaces (`kb/wiki/decisions/autonomous-delivery.md`). Windows is not supported for now and is not an open item (the user, 2026-12-20).
 - What the specification leaves for later stages (its two sentences that begin "Left for later stages").
 
 ## 6. Records that were behind

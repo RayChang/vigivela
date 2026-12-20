@@ -116,6 +116,6 @@ Not seen yet: the same at a limit that is reached.
 
 Three slices, each of use alone: section 2 (small; it ends the loss of orders), then section 3, then section 3a.
 
-## 9. For the user
+## 9. Decided by the user, 2026-12-20
 
-**Should the service wait by itself for a limit that ends days later?** Recommended: yes, with the time shown, because the wait costs nothing and the order goes on without anyone. The other way is to ask a person where it is more than a day.
+The service waits by itself until the limit ends, also where that is days away, and asks nobody. A change of account is another way a limit ends: the orders go on at once (section 3a).

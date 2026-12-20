@@ -10,7 +10,8 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - [x] A first text of the specification
 - [ ] The quoted lines of the official pages read again at their source (they came through a helper): the page on errors, "Usage limits" and "Automatic retries"; the page on headless use, "Handle API retries"
 - [ ] A fresh reader checks it against the design and the code; every finding answered
-- [ ] The user's answer to section 9, and their agreement to S1, S2 and S3
+- [x] The user's answer to section 9 (2026-12-20: wait, ask nobody)
+- [ ] The user's agreement to S1, S2 and S3
 - [ ] The trial at the real limit (section 6), when the limit is next reached
 - [ ] Slice 1: a call that met the limit uses no attempt
 - [ ] Slice 2: the wait ends when the limit does
