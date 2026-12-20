@@ -55,7 +55,7 @@ Skills describe how to carry out work. The project knowledge base supplies rules
 
 ## 5. Submission interfaces and execution options
 
-**R05 | Two execution options.** Use the CLI to configure the model API connections and installed coding agents available on the machine, then select the executor for each project. API keys belong in a credential store. The background service can call the selected model API or launch a supported coding agent in non-interactive mode, give it the task, and collect its result. This launch works without an open interactive agent session or a separate model API key for Vigivela. An order submitted through either interface uses the project's configured executor. Only one executor can claim a given step at a time.
+**R05 | Two execution options.** Use the CLI to configure the model API connections and installed coding agents available on the machine, then select the executor for each project. An API key stays where its owner keeps it: the project's secrets directory, the machine's key file, an environment variable, a program the owner names, or the operating system's credential store. Vigivela's records hold a reference to it, never its value. The background service can call the selected model API or launch a supported coding agent in non-interactive mode, give it the task, and collect its result. This launch works without an open interactive agent session or a separate model API key for Vigivela. An order submitted through either interface uses the project's configured executor. Only one executor can claim a given step at a time.
 
 | Configuration or condition | Required behavior |
 |---|---|
