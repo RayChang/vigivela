@@ -163,16 +163,25 @@ test('the waits that were there, one decided before its turn and one told alread
   const named = await notify(d, 'me');
   assert.equal(named.code, EXIT.ok, named.stderr);
   assert.match(named.stdout, /1 order waits for you already and is not told/);
-  // The program is held at the first order, so that the second one's turn comes after it was decided.
-  const release = join(d.sb.base, 'release');
-  program(d, 'me', holdsUntil(release));
+  // While `hold` is there the program stays at an order until that order is released. A look takes the open orders it
+  // goes through at its start, so the two orders begin to wait while an earlier one holds the look before theirs: the
+  // next look has both, and the second one is decided while it stays at the first.
+  const hold = join(d.sb.base, 'hold');
+  const release = (orderId: string): void => writeFileSync(`${hold}-${orderId}`, '');
+  const begun = (orderId: string): boolean => notices(d.sb).some((n) => n.order_id === orderId);
+  writeFileSync(hold, '');
+  program(d, 'me', `id=$(sed -n 's/.*"orderId":"\\([^"]*\\)".*/\\1/p' "$f.part")\nwhile [ -e "${hold}" ] && [ ! -e "${hold}-$id" ]; do sleep 0.1; done`);
+  const before = await submit(d, 'wait before');
+  await waitFor('the notice before them to begin', async () => (begun(before) ? true : undefined), 20_000);
   const first = await submit(d, 'wait first');
-  await waitFor('the first notice to begin', async () => (notices(d.sb).some((n) => n.order_id === first) ? true : undefined), 20_000);
   const second = await submit(d, 'wait second');
+  await until(d, first, 'the proposal', pendingKind('approve_revision'));
   const s = await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  release(before);
+  await waitFor('the first notice to begin', async () => (begun(first) ? true : undefined), 20_000);
   await decideOk(d, 'cancel', second, s.stateVersion, 'Not needed.');
-  assert.ok(!notices(d.sb).some((n) => n.order_id === second), 'its turn had not come');
-  writeFileSync(release, '');
+  assert.ok(!begun(second), 'its turn had not come');
+  rmSync(hold);
   await waitFor('the first notice', async () => (toldOf(d, first).length === 1 ? true : undefined), 20_000);
   await anotherLook(d);
   assert.deepEqual([toldOf(d, early).length, toldOf(d, first).length, toldOf(d, second).length], [0, 1, 0]);
@@ -188,7 +197,7 @@ test('the waits that were there, one decided before its turn and one told alread
   await until(d, between, 'the proposal', pendingKind('approve_revision'));
   program(d, 'me');
   const again = await notify(d, 'me');
-  assert.match(again.stdout, /3 orders wait for you already and are not told/);
+  assert.match(again.stdout, /4 orders wait for you already and are not told/);
   const after = await submit(d, 'wait after');
   await until(d, after, 'the proposal', pendingKind('approve_revision'));
   await waitFor('the notice after it', async () => (toldOf(d, after).length === 1 ? true : undefined), 20_000);
