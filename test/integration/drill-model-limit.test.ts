@@ -48,7 +48,8 @@ test('an intake stops at the limit the executor was chosen with; a retry asks no
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
   assert.equal(asked(d, 'looks for ever', 'intake'), 3, '1000 + 1000 is under 2500, the third passes it');
   assert.equal(blocked.waiting?.cause, 'limit_reached');
-  assert.match(blocked.waiting?.detail ?? '', /^The token limit of 2500 is used up \(3000 tokens recorded\), and the order has no proposal yet\. Choose the executor again with a higher --max-tokens \(vigivela config executor model-api\), then retry\./);
+  assert.match(blocked.waiting?.detail ?? '', /^The token limit of 2500 is used up \(3000 tokens recorded\), and the order has no proposal yet\. Choose the executor again with the same options and a higher --max-tokens \(vigivela config shows the choice in force\), then retry\./);
+  assert.match(blocked.nextAction.description, /vigivela retry/);
   assert.deepEqual(blocked.pendingDecision?.kind === 'resolve_block' ? blocked.pendingDecision.commands : null, ['retry', 'fail', 'cancel']);
 
   // A retry alone changes nothing, and costs nothing.
@@ -94,7 +95,10 @@ test('in an objection round the draft\'s limit holds: what the order used before
   // 2000 before the second intake: 1500 are left, which its second request passes.
   assert.deepEqual([asked(d, 'objected to', 'intake'), asked(d, 'objected to', 'negotiate'), used(d, orderId)], [3, 1, 4000]);
   assert.equal(blocked.waiting?.cause, 'limit_reached');
-  assert.match(blocked.waiting?.detail ?? '', /^The token limit of 3500 is used up \(4000 tokens recorded\), and the draft was not finished\. The limit is the draft's: choosing the executor again does not change it\./);
+  assert.match(blocked.waiting?.detail ?? '', /^The token limit of 3500 is used up \(4000 tokens recorded\), and the draft was not finished\. The limit is the draft's, and choosing the executor again does not change it\. To go on, cancel the order and submit the request again after raising --max-tokens\./);
+  // What the person is told to do next is what they can do.
+  assert.doesNotMatch(blocked.nextAction.description, /vigivela retry/);
+  assert.match(blocked.nextAction.description, /vigivela fail .* or vigivela cancel /);
   assert.deepEqual(blocked.pendingDecision?.kind === 'resolve_block' ? blocked.pendingDecision.commands : null, ['fail', 'cancel']);
   await choose(d, 40_000);
   assert.notEqual((await decide(d, 'retry', orderId, blocked.stateVersion)).code, 0);

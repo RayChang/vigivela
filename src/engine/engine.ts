@@ -1295,7 +1295,7 @@ export class Engine {
     if (tokens?.left === 0) {
       // A call would stop before its first request: the order waits for a person without one.
       const stopped = row;
-      transaction(this.db, () => this.blockSpentIntake(stopped, executor.name, tokens, null, this.now()));
+      transaction(this.db, () => this.blockSpentIntake(stopped, tokens, null, this.now()));
       return {};
     }
     const project = this.requireProject(row.projectId);
@@ -1466,7 +1466,7 @@ export class Engine {
         case 'error': {
           // With nothing left a retry would stop at once, whatever the call ended with: the limit is what the person has to settle.
           const tokens = limitBeforeApproval(this.db, row, this.executorFor(row.projectId)?.chosenBudget);
-          if (tokens?.left === 0) this.blockSpentIntake(row, executor, tokens, response.message, now);
+          if (tokens?.left === 0) this.blockSpentIntake(row, tokens, response.message, now);
           else this.failedCall(row, attempt, response.message, response.retryable, 'intake', now);
           break;
         }
@@ -1477,11 +1477,11 @@ export class Engine {
 
   // An order whose token limit is used up before it has a proposal to approve. The limit the executor was chosen with can be
   // raised by choosing it again; a draft's cannot, so there a retry is not offered. Call inside transaction().
-  private blockSpentIntake(row: OrderRow, executor: string, tokens: LimitBeforeApproval, ended: string | null, now: string): void {
+  private blockSpentIntake(row: OrderRow, tokens: LimitBeforeApproval, ended: string | null, now: string): void {
     const raised = tokens.from === 'executor';
     const what = raised
-      ? `${limitUsedUp(tokens)}, and the order has no proposal yet. Choose the executor again with a higher --max-tokens (vigivela config executor ${executor}), then retry.`
-      : `${limitUsedUp(tokens)}, and the draft was not finished. The limit is the draft's: choosing the executor again does not change it.`;
+      ? `${limitUsedUp(tokens)}, and the order has no proposal yet. Choose the executor again with the same options and a higher --max-tokens (vigivela config shows the choice in force), then retry.`
+      : `${limitUsedUp(tokens)}, and the draft was not finished. The limit is the draft's, and choosing the executor again does not change it. To go on, cancel the order and submit the request again after raising --max-tokens.`;
     blockOrder(this.db, row, { kind: 'limit_reached', reason: `${what}${ended === null ? '' : ` The last call ended so: ${ended}`}`, step: 'intake', commands: raised ? ['retry', 'fail', 'cancel'] : ['fail', 'cancel'] }, now);
   }
 

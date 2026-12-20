@@ -520,11 +520,19 @@ function describeState(
         nextAction: { actor: 'person', description: `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.` },
       };
     }
-    case 'blocked':
+    case 'blocked': {
+      // Not every block can be retried: a limit of the agreement that is used up stays used up.
+      const retry = row.pendingDecision?.commands.includes('retry') === true;
       return {
         waiting: row.waiting,
-        nextAction: { actor: 'person', description: `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.` },
+        nextAction: {
+          actor: 'person',
+          description: retry
+            ? `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.`
+            : `The order cannot go on as it is: close it with vigivela fail ${id} "<reason>" ${at}, or ${cancel}.`,
+        },
       };
+    }
     case 'closed':
       return { waiting: null, nextAction: { actor: 'person', description: `Read the closure report: vigivela report ${id}` } };
   }
