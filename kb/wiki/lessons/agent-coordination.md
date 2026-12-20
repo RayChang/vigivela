@@ -4,9 +4,9 @@ summary: Pitfalls found while the main session waited on workers, verifiers and 
 category: lessons
 tags: [lessons, delegation, mac, reporting]
 status: seedling
-sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md]
+sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md]
 created: 2026-12-17
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # Agent coordination lessons
@@ -36,6 +36,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The improvement plan asks for the whole suite on Linux and on a Mac before a merge. The task's own criteria named only `bun run test`, so the usage record and the masking fix were merged after Linux alone. The user was told that no Mac had run them, but not that the plan asks for it.
 - **Signal.** Rereading the plan's last section for the next step, after both merges. The Mac's suite then passed.
 - **Tripwire.** A task of the plan writes "the whole suite on Linux and on a Mac" into its own checklist, and the question to the user whether to merge names both results, or the one that is missing and the rule it breaks.
+
+## What earlier tasks had left open was missing from the plan
+
+- **Failure mode.** The improvement plan was drawn from two studies and the pilot. Nobody read what the implementation plan recommends right after the first version, nor the open items of some thirty earlier task files, so two faults that can cost money and a call that survives its stop were in no order of work. The third had been put off for a reason that was already untrue when it was written (the sandbox runtime "is not the default wall on Linux").
+- **Signal.** The user asked whether the work had drifted, and then why things kept being missed (2026-12-20). A sweep of every leftover section found them; a trial of two minutes showed the third.
+- **Tripwire.** `tasks/open-items.md` is the one list for the project: read before a plan is made or a next step is proposed, and changed when a task ends with something left. `grep -rnE "^#+ .*(Open items|Follow-ups|Pending)" tasks/ && grep -rn "\*\*Open\*\*" kb/wiki` names every place a leftover can hide. Where an item is put off for a reason, the reason is checked against the code on the day it is written.
 
 ## See Also
 

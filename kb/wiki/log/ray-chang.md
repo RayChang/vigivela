@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-20] capture | Leftovers of earlier tasks that no plan had picked up
+- One list for the project now holds them; a call stopped just after its start was seen to go on running under the default wall on Linux.
+- Pages updated: [[lessons/agent-coordination]]
+
 ## [2026-12-20] capture | The status of an order in the owner's words
 - The next action names who works, the attempt and the start; a command it gave could not be typed as shown.
 - Pages updated: [[lessons/acme-pilot]]

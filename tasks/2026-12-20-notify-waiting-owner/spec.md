@@ -104,6 +104,7 @@ The PRD needs no change: R03 already lists "progress checks", and R07 says the s
 1. **Both, the command first?** Recommended: yes. The command serves everybody at once; the program is what reaches an owner who is not at the machine.
 2. **May the notice have the name of the project's directory?** Recommended: yes. The plan listed only the order's ID, state, kind of decision and command. The name leaves the machine only through the owner's own program, which can leave it out.
 3. **Should the program also be told when an order closes without the owner?** Recommended: not now. The plan is about orders that wait; a message for which nothing is to be done makes the others easier to miss. `event` leaves room to add it without changing the record. `vigivela wait <id>` does end when the order closes.
+4. **What of an order that stands still because a step failed inside the service?** Today such an error is only written to the service's log and the order still reads as being worked on (`kick`, `src/engine/engine.ts`), so neither the command nor the program would tell of it. Recommended: an error that repeats makes the order wait for the owner as `blocked`, with `retry`, `fail` and `cancel`, and the notice then follows by itself. How often it is tried first, and the sentence for the maintained specification, are written before it is built. It is a change of how an order works, which the plan's item does not have.
 
 ## 10. Decided here, with the reason
 

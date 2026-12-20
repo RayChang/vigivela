@@ -8,7 +8,7 @@ Branch `feature/notify-waiting-owner`, from `develop` `888c775`. Documents only 
 
 - [x] The specification
 - [x] A fresh reader checks it against the plan, the design and the code; every finding answered (below)
-- [ ] The user's answers to its three questions, and their agreement to the sentences S1 to S5
+- [ ] The user's answers to its four questions, and their agreement to the sentences S1 to S5
 - [ ] The dispatch table
 - [ ] Slice 1: `vigivela wait` and the mark in the list
 - [ ] Slice 2: the owner's program
