@@ -885,14 +885,16 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE machine_settings ADD COLUMN notify TEXT;
 
       CREATE TABLE notices (
-        order_id TEXT NOT NULL REFERENCES orders(order_id),
-        state_version INTEGER NOT NULL,
+        notice_id INTEGER PRIMARY KEY,
+        order_id TEXT REFERENCES orders(order_id),
+        state_version INTEGER,
         program TEXT NOT NULL,
         begun_at TEXT NOT NULL,
         ended_at TEXT,
         outcome TEXT CHECK (outcome IN ('sent', 'failed', 'timed_out', 'cut_short', 'not_told')),
         process TEXT,
-        PRIMARY KEY (order_id, state_version),
+        UNIQUE (order_id, state_version),
+        CHECK ((order_id IS NULL) = (state_version IS NULL)),
         CHECK ((ended_at IS NULL) = (outcome IS NULL))
       );
     `,

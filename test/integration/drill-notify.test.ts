@@ -68,7 +68,9 @@ async function notified(scenarios: unknown[], more: Record<string, unknown> = {}
 const notify = (d: NotifyDrill, name: string, extra: string[] = []): Promise<CliResult> => runCli(d.sb, d.project, ['setup', '--notify', name, ...extra]);
 const waits = (d: NotifyDrill): Told[] => d.told().filter((t) => t.input.event === 'order_waits');
 const toldOf = (d: NotifyDrill, orderId: string): Told[] => waits(d).filter((t) => t.input.orderId === orderId);
-const notices = (sb: Sandbox): { order_id: string; state_version: number; program: string; ended_at: string | null; outcome: string | null }[] => queryDb(sb, 'SELECT order_id, state_version, program, ended_at, outcome FROM notices ORDER BY rowid');
+const notices = (sb: Sandbox): { order_id: string; state_version: number; program: string; ended_at: string | null; outcome: string | null }[] => queryDb(sb, 'SELECT order_id, state_version, program, ended_at, outcome FROM notices WHERE order_id IS NOT NULL ORDER BY notice_id');
+// Shell that holds the program until the file is there (its time limit ends it otherwise).
+const holdsUntil = (file: string): string => `while [ ! -e "${file}" ]; do sleep 0.1; done`;
 const doctorSays = async (d: NotifyDrill): Promise<DoctorFinding> => {
   const view = (await runCli(d.sb, d.project, ['doctor', '--json'])).json<DoctorView>();
   return view.findings.find((f) => f.check === 'notice') ?? assert.fail('doctor says nothing of the notices');
@@ -157,17 +159,20 @@ test('the waits that were there, one decided before its turn and one told alread
   const d = await notified([{ match: 'wait', intake: [DRAFTS, DRAFTS] }]);
   const early = await submit(d, 'wait early');
   await until(d, early, 'the proposal', pendingKind('approve_revision'));
-  // It takes a while, so that a second wait has its turn after it.
-  program(d, 'slow', 'sleep 3');
-  const named = await notify(d, 'slow');
+  program(d, 'me');
+  const named = await notify(d, 'me');
   assert.equal(named.code, EXIT.ok, named.stderr);
   assert.match(named.stdout, /1 order waits for you already and is not told/);
+  // The program is held at the first order, so that the second one's turn comes after it was decided.
+  const release = join(d.sb.base, 'release');
+  program(d, 'me', holdsUntil(release));
   const first = await submit(d, 'wait first');
-  const second = await submit(d, 'wait second');
-  await until(d, first, 'the proposal', pendingKind('approve_revision'));
-  const s = await until(d, second, 'the proposal', pendingKind('approve_revision'));
   await waitFor('the first notice to begin', async () => (notices(d.sb).some((n) => n.order_id === first) ? true : undefined), 20_000);
-  if (!notices(d.sb).some((n) => n.order_id === second)) await decideOk(d, 'cancel', second, s.stateVersion, 'Not needed.');
+  const second = await submit(d, 'wait second');
+  const s = await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'cancel', second, s.stateVersion, 'Not needed.');
+  assert.ok(!notices(d.sb).some((n) => n.order_id === second), 'its turn had not come');
+  writeFileSync(release, '');
   await waitFor('the first notice', async () => (toldOf(d, first).length === 1 ? true : undefined), 20_000);
   await anotherLook(d);
   assert.deepEqual([toldOf(d, early).length, toldOf(d, first).length, toldOf(d, second).length], [0, 1, 0]);
@@ -188,6 +193,34 @@ test('the waits that were there, one decided before its turn and one told alread
   await until(d, after, 'the proposal', pendingKind('approve_revision'));
   await waitFor('the notice after it', async () => (toldOf(d, after).length === 1 ? true : undefined), 20_000);
   assert.equal(toldOf(d, between).length, 0);
+}, 120_000);
+
+test('a trial asked for while a notice runs has its turn after it, and a service that dies in a trial leaves no process', async () => {
+  const d = await notified([{ match: 'wait', intake: [DRAFTS] }]);
+  program(d, 'me');
+  assert.equal((await notify(d, 'me')).code, EXIT.ok);
+  const release = join(d.sb.base, 'release');
+  program(d, 'me', holdsUntil(release));
+  program(d, 'other');
+  const orderId = await submit(d, 'wait');
+  await waitFor('the notice to begin', async () => (notices(d.sb).some((n) => n.order_id === orderId) ? true : undefined), 20_000);
+  const trial = serviceRpc<MachineSettingsView>(d.sb, 'machine.change', { notify: 'other', requester: 'ann' });
+  // Requests made after it are answered meanwhile, so the service has it by then.
+  for (let i = 0; i < 5; i += 1) await status(d, orderId);
+  writeFileSync(release, '');
+  assert.equal((await trial).body.notify?.program, 'vigivela-notify-other');
+  assert.equal(toldOf(d, orderId).length, 1);
+  assert.equal(existsSync(join(d.sb.base, 'told', 'overlap')), false, 'one after another');
+
+  const pids = join(d.sb.base, 'pids');
+  program(d, 'third', `echo $$ >> "${pids}"\nsleep 600`);
+  const cut = notify(d, 'third');
+  const pid = await waitFor('the trial to run', async () => (existsSync(pids) ? Number(readFileSync(pids, 'utf8').trim()) : undefined), 20_000);
+  await d.service.kill();
+  assert.notEqual((await cut).code, EXIT.ok);
+  d.service = await startService(d.sb);
+  assert.equal(isAlive(pid), false);
+  assert.equal((await serviceRpc<MachineSettingsView>(d.sb, 'machine.show', {})).body.notify?.program, 'vigivela-notify-other', 'what was set before is kept');
 }, 120_000);
 
 test('an order nobody can work on is told, also where the wait begins without a change of the order', async () => {
@@ -243,6 +276,7 @@ test('a program that fails, hangs with a child, or is gone changes nothing in th
   assert.equal(doctor.level, 'attention');
   assert.match(doctor.summary, /The last notice did not go through .*: it ended with an error\./);
   assert.match(doctor.remedy ?? '', /vigivela setup --notify me/);
+  assert.ok(!JSON.stringify(doctor).includes('PRINTEDWORD'));
 
   // It hangs, with a child that does not end when asked to. The order can be decided meanwhile.
   const pids = join(d.sb.base, 'pids');
@@ -320,6 +354,8 @@ test('a program that is missing, fails or hangs is not saved, and neither is one
   assert.equal((await runCli(d.sb, d.project, ['setup', '--notify', 'other', '--wall-dir', '/opt'])).code, EXIT.failure);
   assert.equal(rows().length, 1);
   for (const name of ['Me', '-me', 'a/b', '../me', '']) assert.notEqual((await notify(d, name)).code, EXIT.ok, name);
+  // Refused by the service too, and not only where the command line asks it.
+  for (const name of ['Me', 'a/b', '../me', 'me\n', 'me\u0000', 'a'.repeat(65)]) assert.equal((await serviceRpc(d.sb, 'machine.change', { notify: name, requester: 'ann' })).status, 400, JSON.stringify(name));
 
   const untold = await serviceRpc<ErrorRecord>(d.sb, 'machine.change', { notify: 'me', requester: 'ann' }, { token: 'not-the-token' });
   assert.equal(untold.status, 403);

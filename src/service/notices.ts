@@ -135,7 +135,7 @@ async function run(name: string, notice: Notice, env: NodeJS.ProcessEnv, stop: A
 export async function settleNotices(db: Database, now: () => string): Promise<void> {
   for (const open of listOpenNotices(db)) {
     if (open.process !== null) await stopGroup(open.process);
-    endNotice(db, open.orderId, open.stateVersion, 'cut_short', now());
+    endNotice(db, open.noticeId, 'cut_short', now());
   }
 }
 
@@ -146,7 +146,8 @@ export class Notifier implements NoticeKeeper {
   private readonly stopping = new AbortController();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private looking: Promise<void> = Promise.resolve();
-  private readonly trials = new Set<Promise<Run>>();
+  // The last run that was asked for, so that the next one begins when it has ended: a program is never run twice at once.
+  private last: Promise<unknown> = Promise.resolve();
   // The last failure of a look itself, so that one that stays is logged once and not every few seconds.
   private lastFailure: string | null = null;
 
@@ -167,14 +168,15 @@ export class Notifier implements NoticeKeeper {
   async stop(): Promise<void> {
     this.stopping.abort();
     clearTimeout(this.timer);
-    await Promise.allSettled([this.looking, ...this.trials]);
+    await Promise.allSettled([this.looking, this.last]);
   }
 
   // Run a program before it is named. Throws when it does not work, with the reason.
   async tryOut(name: string): Promise<void> {
-    const trial = run(name, TRIAL, this.env, this.stopping.signal, this.ctx.now());
-    this.trials.add(trial);
-    const ended = await trial.finally(() => this.trials.delete(trial));
+    const ended = await this.inTurn(() => {
+      const noticeId = insertNotice(this.ctx.db, { order: null, program: name, at: this.ctx.now(), outcome: null });
+      return this.recorded(noticeId, name, TRIAL);
+    });
     if (ended.outcome === 'sent') return;
     throw new VigivelaError('notify_failed', `The trial did not go through: ${ended.why}. What was set before is kept.`, { outcome: ended.outcome });
   }
@@ -182,8 +184,27 @@ export class Notifier implements NoticeKeeper {
   // Call inside the transaction that names a program where none was: the waits that are there already are not told.
   leaveOut(name: string): void {
     for (const row of ordersWaiting(this.ctx)) {
-      if (!hasNotice(this.ctx.db, row.orderId, row.stateVersion)) insertNotice(this.ctx.db, { orderId: row.orderId, stateVersion: row.stateVersion, program: name, at: this.ctx.now(), outcome: 'not_told' });
+      if (!hasNotice(this.ctx.db, row.orderId, row.stateVersion)) insertNotice(this.ctx.db, { order: row, program: name, at: this.ctx.now(), outcome: 'not_told' });
     }
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = this.last.then(work);
+    // What a run raises is its caller's; the next one begins all the same.
+    this.last = mine.catch(() => {});
+    return mine;
+  }
+
+  // Run the program of a record that has begun, and end the record.
+  private async recorded(noticeId: number, name: string, notice: Notice): Promise<Run> {
+    const { db, now } = this.ctx;
+    let ended: Run = { outcome: 'failed', why: 'an error of the service' };
+    try {
+      ended = await run(name, notice, this.env, this.stopping.signal, now(), (record) => setNoticeProcess(db, noticeId, record));
+    } finally {
+      endNotice(db, noticeId, ended.outcome, now());
+    }
+    return ended;
   }
 
   // Every wait that has no record yet, one after another. Raises no error: nothing would catch it.
@@ -191,7 +212,7 @@ export class Notifier implements NoticeKeeper {
     try {
       if (latestMachineSettings(this.ctx.db)?.notify == null) return;
       for (const orderId of listOpenOrderIds(this.ctx.db)) {
-        await this.tell(orderId);
+        await this.inTurn(() => this.tell(orderId));
         if (this.stopping.signal.aborted) return;
       }
       this.lastFailure = null;
@@ -204,6 +225,8 @@ export class Notifier implements NoticeKeeper {
 
   private async tell(orderId: string): Promise<void> {
     const { db, now } = this.ctx;
+    // Nothing is begun while the service stops: the wait has no record then, and the next start tells it.
+    if (this.stopping.signal.aborted) return;
     // Read at its turn: the program may have been changed, and the order decided, while another was told.
     const begun = transaction(db, () => {
       const name = latestMachineSettings(db)?.notify ?? null;
@@ -212,16 +235,10 @@ export class Notifier implements NoticeKeeper {
       const root = row ? getProjectById(db, row.projectId)?.root : undefined;
       if (name === null || !row || wait === null || root === undefined || hasNotice(db, orderId, row.stateVersion)) return null;
       // Recorded before it runs, so that no restart can tell it twice.
-      insertNotice(db, { orderId, stateVersion: row.stateVersion, program: name, at: now(), outcome: null });
-      return { name, stateVersion: row.stateVersion, notice: noticeOf(wait, root) };
+      return { name, noticeId: insertNotice(db, { order: row, program: name, at: now(), outcome: null }), notice: noticeOf(wait, root) };
     });
     if (begun === null) return;
-    let ended: Run = { outcome: 'failed', why: 'an error of the service' };
-    try {
-      ended = await run(begun.name, begun.notice, this.env, this.stopping.signal, now(), (record) => setNoticeProcess(db, orderId, begun.stateVersion, record));
-    } finally {
-      endNotice(db, orderId, begun.stateVersion, ended.outcome, now());
-    }
+    const ended = await this.recorded(begun.noticeId, begun.name, begun.notice);
     this.log(`notice: order ${orderId} waits for its owner: ${ended.outcome === 'sent' ? `told through ${notifyProgram(begun.name)}` : `not told: ${ended.why}`}`);
   }
 }

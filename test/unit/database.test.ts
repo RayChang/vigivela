@@ -665,15 +665,20 @@ test('a version 21 database opens with its machine settings kept and no program 
   assert.equal(lastChangeOf(db, 'notify_program')?.changedBy, 'person:bob');
 
   // One record for an order at one state version, which is ended once.
-  insertNotice(db, { orderId: 'ord_1', stateVersion: 4, program: 'me', at, outcome: null });
-  assert.throws(() => insertNotice(db, { orderId: 'ord_1', stateVersion: 4, program: 'other', at, outcome: null }), /UNIQUE constraint failed/);
+  const four = { orderId: 'ord_1', stateVersion: 4 };
+  const told = insertNotice(db, { order: four, program: 'me', at, outcome: null });
+  assert.throws(() => insertNotice(db, { order: four, program: 'other', at, outcome: null }), /UNIQUE constraint failed/);
   assert.equal(hasNotice(db, 'ord_1', 4), true);
   assert.equal(hasNotice(db, 'ord_1', 5), false);
   assert.equal(lastNoticeSince(db, at), undefined, 'one that runs has no end to tell of');
-  endNotice(db, 'ord_1', 4, 'timed_out', at);
-  endNotice(db, 'ord_1', 4, 'sent', at);
+  endNotice(db, told, 'timed_out', at);
+  endNotice(db, told, 'sent', at);
   assert.equal(lastNoticeSince(db, at)?.outcome, 'timed_out');
-  insertNotice(db, { orderId: 'ord_1', stateVersion: 5, program: 'me', at, outcome: 'not_told' });
+  insertNotice(db, { order: { orderId: 'ord_1', stateVersion: 5 }, program: 'me', at, outcome: 'not_told' });
+  // Trials have no order, and there may be several; each is open until it ends, and none is the last notice.
+  const trials = [insertNotice(db, { order: null, program: 'me', at, outcome: null }), insertNotice(db, { order: null, program: 'me', at, outcome: null })];
+  assert.deepEqual(listOpenNotices(db).map((n) => [n.noticeId, n.orderId, n.stateVersion]), trials.map((id) => [id, null, null]));
+  for (const id of trials) endNotice(db, id, 'failed', at);
   assert.equal(lastNoticeSince(db, at)?.stateVersion, 4, 'a wait that is not told says nothing of the program');
   assert.deepEqual(listOpenNotices(db), []);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
