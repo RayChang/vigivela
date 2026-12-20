@@ -32,7 +32,11 @@ Branch `bugfix/model-api-cost-limits`, from `develop` `ac52d8c`.
 - **Found while building, and put into the specification:** a later revision has no intake, so the draft's limit matters in an objection round only; where the service's own stop cuts a call, the engine records its one entry of unknown size as for every executor, also when the call was only waiting; the check before an approval is for an adapter that names the limits it was chosen with, so that Claude Code is not touched (section 4 said so, section 3 did not say how).
 - **Seen red first.** With a limit of 3500 tokens an intake in an objection round used 52,000 before it ended at its 50 requests.
 
+- **Verifier of slice 2: PASS** with two medium findings, both about what the owner reads, and three low ones. Fixed: the next step of a blocked order named `retry` also where only `fail` and `cancel` are offered (so too for a used-up agreement, from before this task), and the two sentences of the block now say what can be done and name no incomplete command. Kept: two checks for the review of a draft, of which no test sees either alone, because the second covers the first after a restart.
+
 ## Follow-ups
+
+- **A draft's limit cannot be raised by its owner.** An order whose draft is on record and whose limit is used up can only be closed and submitted again, and what it used is lost. The same holds for an approved agreement where no rule extends its budget. Whether a person should be able to raise the limit of an order is a decision of the product, not of this fix.
 
 - The provider answers 400, not 429, when a spend limit the owner set at the provider is reached (its page on errors). `failureOf` tells that as "rejected the request" and blocks the order, where the spent cap has it wait. Read in the documentation, not seen. It costs nothing, so it is not in this task.
 
