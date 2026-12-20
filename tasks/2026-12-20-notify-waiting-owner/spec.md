@@ -75,9 +75,9 @@ Each line of an order that waits for the owner has `needs you` after its state, 
 ## 6. Once for each wait, also over a restart
 
 - While a program is named, the service looks at every open order every 5 seconds and when it starts. It does not act on events: a wait can begin in many places (section 2), and a list of them would miss the next one. The cost is a few indexed reads for each open order, and a notice comes at most about 5 seconds late. With no program named it does not look.
-- For each wait with no record it writes one and then runs the program. The record is a new table, `notices`: the order, the state version, the program, when it began, when it ended and how (`sent`, `failed`, `timed_out`, `cut_short`). One row for an order and a state version, so a wait is told once.
+- For each wait with no record it writes one and then runs the program. The record is a new table, `notices`: the order, the state version, the program, when it began, when it ended and how (`sent`, `failed`, `timed_out`, `cut_short`), and its process while it runs, so that a service that starts after one that died can stop what was left. One row for an order and a state version, so a wait is told once.
 - **A restart repeats nothing.** Where the service stopped while the program ran, the record becomes `cut_short` and the program is not run again for that wait; `doctor` shows it.
-- A wait that began before the program was named is not told; naming it says how many orders wait now.
+- A wait that began before the program was named is not told; naming it says how many orders wait now. Those get a record with the outcome `not_told` and no run, which `doctor` does not count. Another program named in place of one leaves no wait out: what its predecessor has not told yet, it tells.
 - A wait that has ended before its turn (the owner decided meanwhile) is not told.
 - The records are kept apart from the order's events. The engine counts events to decide, and the report takes its times from them; a notice must not be able to touch either. No request to a role carries one (principle 1 of the plan).
 
@@ -85,7 +85,7 @@ Each line of an order that waits for the owner has `needs you` after its state, 
 
 - `vigivela doctor` says `ok` with the program and when a notice last went through, `attention` when the program is no longer found or the last notice did not go through, and `ok` with "no program is named; `vigivela wait` tells you" otherwise. It is never a `problem`: orders run without it.
 - `vigivela setup` asks no new question. Its closing summary has one line for the notices.
-- Public records change by addition only, with the same `schemaVersion`: `DoctorFinding.check` gets `notice`, `MachineSettingsView` gets the program with who named it and when, and the request `machine.change` takes it. `vigivela list`, `status` and `report` keep their records. One additive migration: the table, and a column of `machine_settings`.
+- Public records change by addition only, with the same `schemaVersion`: `DoctorFinding.check` gets `notice`, `MachineSettingsView` and the outcome of `setup --json` get the program with who named it, when, and how many orders wait now (`ordersWaiting`), and the request `machine.change` takes it. A trial that does not go through has the new error code `notify_failed` (exit 1). `vigivela list`, `status` and `report` keep their records. One additive migration: the table, and a column of `machine_settings`.
 
 ## 8. Sentences of the maintained documents
 
@@ -166,7 +166,7 @@ Three slices, each usable by itself: first sections 2 to 4 (command and mark; on
 - The first error in a row starts the order again after five seconds. The second one blocks it. A run of the order that ends without an error sets the count back, and an error in another step is that step's first: each step has its own second try. The count is in the memory of the service.
 - Two tries and not more, because a try after a call that left no record asks the executor again, which costs. Five seconds, so that something passing (a full disk being cleared, a locked file) need not reach the owner.
 - The second try goes the way a restart goes: the workflow continues from its checkpoint, and `recoverExecution` uses an answer on record, settles open writes and counts a call cut short.
-- Blocking is one transition by the service: kind and cause `service_error`, commands `retry`, `fail` and `cancel`. The step it resumes at is `intake` for `received` and `draft` (also where the evaluator reviews the draft, as the other blocks there do), `execute` for `queued` and `running`, `review` for `review`. An attempt still open is ended as cut short, with its usage unknown. Where a write is not settled, `reconcileIntents` decides first, and its own block (`ambiguous_effect`) stands instead.
+- Blocking is one transition by the service: kind and cause `service_error`, commands `retry`, `fail` and `cancel`. The step it resumes at is `intake` for `received` and `draft` (also where the evaluator reviews the draft, as the other blocks there do), `execute` for `queued` and `running`, `review` for `review`. An attempt still open is ended as cut short, with its usage unknown; so is a role's call, and the attempt's work copy is removed. Where a write is not settled, `reconcileIntents` decides first, and its own block (`ambiguous_effect`) stands instead.
 - The reason is one sentence of the service: the step in plain words, and the first line of the error, masked and cut at 300 characters. The stack stays in the log.
 - An order in a state that waits, or closed, is left alone: it does not stand still. While the service stops, nothing is counted and nothing is blocked.
 - Where blocking fails too (the database cannot be written), it is logged, and the order stands still as before. Nothing the service could write would help there.

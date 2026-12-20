@@ -9,9 +9,9 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 | # | Fault | Basis | Who meets it | Recommended |
 |---|---|---|---|---|
 | 1 | **Fixed on 2026-12-20, not merged yet** (`bugfix/stop-call-at-start`, `tasks/2026-12-20-stop-call-at-start/todo.md`). A call stopped just after its start went on running under the sandbox runtime on Linux, and the service took it for gone | Tried before and after | Anyone on Linux with the default wall who cancelled, or stopped the service, at that moment | Merge |
-| 2 | **An order can stand still with nobody told.** An unforeseen error in a step is only logged (`kick`, `src/engine/engine.ts`); the order still reads as being worked on until something else touches it | Read; not brought about | Anyone, rarely | With the notice of a waiting order, which would not see it either |
+| 2 | **Fixed on 2026-12-20, not merged yet** (`feature/notify-waiting-owner`, `tasks/2026-12-20-notify-waiting-owner/todo.md`). An order could stand still with nobody told: an unforeseen error in a step was only logged, and the order still read as being worked on. It is tried once more after five seconds and then waits for the owner | Brought about in drills before and after | Anyone, rarely | Merge |
 | 3 | **An order's budget does not stop every call** of the model API: intake, `negotiate`, `judge`, `arbitrate` (`src/executor/model-api.ts`) | Read | Whoever pays by key | After the notice. `docs/vigivela-implementation-plan.md` recommends it right after the first version (`tasks/2026-12-14-judging-roles/todo.md`, item 8) |
-| 4 | **A request may be sent twice** by Bun's fetch | Recorded; never tried for the model API | Whoever pays by key | With 3, beginning with a trial against a stand-in (`tasks/2026-12-15-openai-dropped-connection/todo.md`) |
+| 4 | **One request can reach the model API up to four times** when a connection drops, and the usage record has one entry for it. Bun's `fetch` sends it again by itself where the connection was used before, and the provider's client, which the product makes with its default of two retries (`makeClient`, `src/executor/model-api.ts`), tries twice more where no answer had begun. Where the drop comes within the answer, `fetch` also joins the second answer to the part of the first | Tried on 2026-12-20 against a local stand-in without TLS (Linux, Bun 1.3.11, 5 runs of each case, all alike); not tried against the real service or on a Mac | Whoever pays by key | With 3. In the trial no retries in the client together with `connection: close` gave one arrival in every case; what then replaces the client's retry of a refused request (429, overloaded) is to be decided (`tasks/2026-12-15-openai-dropped-connection/todo.md`) |
 | 5 | Work that is already running goes on when the day's token ceiling is reached | Read (spec, "Left for later stages") | A project with `auto` gates | Later |
 | 6 | Checks accepted while a review runs are not seen by that review (`commandChecksOn`) | Read; not settled whether it is a fault | Rare | A drill decides |
 | 7 | `.jj`, `.hg` and `.svn` are not left out of a work copy, so a hidden check committed there can reach a role (`NOT_COPIED`, `src/engine/workcopy.ts`) | Read | Projects not under git | Small; with another change there |
@@ -31,7 +31,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 
 ## 3. The large pieces ahead
 
-16. The improvement plan's remaining steps (`tasks/2026-12-18-mechanism-improvements/plan.md`, Order of work): the notice of a waiting order is specified and waits for the user.
+16. The improvement plan's remaining steps (`tasks/2026-12-18-mechanism-improvements/plan.md`, Order of work): the notice of a waiting order is built (`feature/notify-waiting-owner`) and not merged yet.
 17. The Claude Code plugin (phase 4 of the implementation plan).
 18. Stage 6, learning from closed orders; then stage 7, follow-on work found from reports.
 19. Codex CLI as an executor: listed by setup as not available in this version.

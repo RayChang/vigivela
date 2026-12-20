@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-20] capture | Telling the owner of a waiting order, and an order that an error stopped
+- One meaning of a wait for the list, the command and the owner's program; three faults of an order that an error stops, two found by drills and one by a verifier.
+- Pages created: [[decisions/owner-notices]], [[lessons/owner-notices]]
+
 ## [2026-12-20] capture | A stopped call that went on running
 - The runtime's own session took the program out of the group the service stops; the flag is gone, and so are the waits in the tests that hid it.
 - Pages updated: [[lessons/claude-code-roles]]

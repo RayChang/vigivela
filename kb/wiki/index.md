@@ -1,6 +1,6 @@
 # Vigivela Wiki — Index
 
-> Auto-maintained. Last updated: 2026-12-15
+> Auto-maintained. Last updated: 2026-12-20
 
 ## root
 
@@ -37,6 +37,7 @@
 - [[decisions/key-stores|Where a key is kept]] — A key stays where its owner keeps it and the service holds a reference: no store is required over another, and the directory of the project's key file is kept from every executor.
 - [[decisions/judging-roles|The judging roles (resolver, evaluator, arbiter)]] — Stage 5 gives three gates to roles that judge: each is a separate call, the service checks what it returns, and a person stays the fallback.
 - [[decisions/machine-setup|Setting up a machine (setup, doctor, the try-out)]] — What is true of a machine is settled once and kept as machine settings with their history; the payer is always the owner's word, and a default is saved only after a try-out answered or was declined.
+- [[decisions/owner-notices|Telling the owner that an order waits]] — A command that ends when an order waits serves everybody; a program the owner names is run once for each wait, told only fixed sentences, and can change nothing.
 
 ## lessons
 
@@ -56,6 +57,7 @@
 - [[lessons/machine-setup|Machine setup lessons]] — Pitfalls found while building the machine settings, the try-out and vigivela setup, and while running the suite on a Mac, each with its signal and a tripwire.
 - [[lessons/agent-coordination|Agent coordination lessons]] — Pitfalls found while the main session waited on workers, verifiers and the agent on the Mac, each with its signal and a tripwire.
 - [[lessons/subscription-login|Subscription login lessons]] — Pitfalls found while finding out how Claude Code's subscription login can stay alive behind the wall, each with its signal and a tripwire.
+- [[lessons/owner-notices|Owner notices lessons]] — Pitfalls found while telling the owner of a waiting order and handing them one that an error stopped, each with its signal and a tripwire.
 
 ## Sources (4)
 
