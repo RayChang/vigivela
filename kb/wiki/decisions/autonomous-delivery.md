@@ -7,7 +7,7 @@ aliases: ["autonomous delivery", "strict scope", "scope C", "work copy", "import
 status: developing
 sources: [tasks/2026-12-12-autonomous-delivery-design/design.md, tasks/2026-12-12-autonomous-delivery-design/todo.md, tasks/2026-12-12-isolated-work-and-import/todo.md, tasks/2026-12-12-isolated-work-and-import/spike/results.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-12-ladder-without-model/todo.md, tasks/2026-12-12-blind-judge-spike/spike/results.md, tasks/2026-12-12-policy-and-rules/todo.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-12
-updated: 2026-12-15
+updated: 2026-12-21
 ---
 
 # Autonomous delivery, strict scope and the work copy
@@ -127,7 +127,7 @@ Stage 2 (→ `tasks/2026-12-12-ladder-without-model/todo.md`). What stops an ord
 - **Counters are read from the records** (reviews, events), so no decision can reset them. A person's `retry` grants one further round because the count it is compared with has not changed.
 - **The brief is computed when the order is read** and never stored: its command lines carry the state version, and the stored shape of a pending decision stays as phase 2 fixed it.
 - **A stop condition is free text, so the executor reports it and the service only matches it** against the agreement in force, word for word. The report can add a stop for a person and nothing else. A person's `retry` goes on past it for one round.
-- **What the service retries by itself:** a retryable error, a used-up quota, an outage without a named cause. Never a missing login (a credential is a person's) and never a missing installation.
+- **What the service retries by itself:** a retryable error, a used-up quota, an outage without a named cause. Never a missing login (a credential is a person's) and never a missing installation. The limit of a subscription is waited out without these caps since 2026-12-21 ([[decisions/claude-code-executor]]).
 - **Rungs that are not built send the block to a person**, and its record says so: the resolver and the arbiter come in stages 3 and 5.
 
 ## Tried: a blind judge on known-bad cases

@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-21] capture | The limit of a subscription is waited out
+- Why a refused call is no attempt, the two bounds at which a person decides, and what the knowledge of the program at its limit rests on.
+- Pages updated: [[decisions/claude-code-executor]], [[decisions/autonomous-delivery]]
+
 ## [2026-12-20] capture | What a call of the model API may cost
 - The service alone repeats a request, each that may have been paid for is on record, and an order's token limit holds for the intake and the evaluator.
 - Pages updated: [[decisions/model-api-executor]], [[lessons/real-executors]], [[lessons/judging-roles]]

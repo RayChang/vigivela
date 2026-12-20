@@ -4,9 +4,9 @@ summary: How the installed Claude Code works a project's orders — chosen per p
 category: decisions
 tags: [decisions, executors, billing, containment]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/2026-12-19-check-name-pattern/todo.md]
+sources: [tasks/2026-12-20-subscription-limit-wait/spec.md, tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/2026-12-19-check-name-pattern/todo.md]
 created: 2026-12-13
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Claude Code as a project's executor
@@ -60,9 +60,19 @@ An answer of intake or work that the service cannot read is no longer a failed c
 
 Each run of the program leaves one usage record: for work, for its correction run, for a role's call and for each of the evaluator's two runs. The models, turns, duration and end come from the program's result (`modelUsage`, `num_turns`, `duration_ms`, `subtype`). A subtype that names a limit is read before the mark of an error, so that a run that ended at a limit and is also marked as an error is recorded with its limit. A run that was started and then stopped, or gave no result, leaves a record of unknown size. Seen with the real program on 2026-12-19 (2.1.353, six small runs): the models add up to exactly the call's own count, one model each time; a correction run mended a misnamed check and both runs were on record; `stream-json` with a schema still ends in the checked answer; a `pattern` in the schema is accepted and the model kept to it (`tasks/2026-12-19-live-usage-check/todo.md`). What a record holds and why is on [[decisions/engine-and-acceptance]].
 
+## The limit of a subscription is waited out (2026-12-21)
+
+An order that met the five-hour or the weekly limit used up its attempts within minutes, because every refused call counted, and could not be brought back (`tasks/2026-12-20-subscription-limit-wait/spec.md`). The user decided on 2026-12-20: wait until the limit ends and ask nobody; a change of account is another way a limit ends.
+
+- **The adapter marks the refusal** (`passes`), because it knows that a subscription pays and the engine does not. The spending limit of a key gets no mark: it may need its owner.
+- **A refused call is no attempt.** Every reader of the order's attempts has to agree on that; the one that gives a person's one-round permission past a stop condition did not at first, and the permission was lost to a refused try. The rule is one function now (`usesNoAttempt`).
+- **The caps of an outage do not apply, two bounds of its own do.** A person decides after eight days of planned waits without one answer, or after three tries in a row that the limit cut off in their middle: each such try begins anew and could use up window after window.
+- **Waits are added up as they were planned, rows follow the order of the records.** A machine that slept, or a changed clock, counts for nothing.
+- Rejected: reading the time of the reset from the program's sentence ("resets 1am" names no day under a weekly limit); the program's own waiting, which the wall does not pass on.
+
 ## What stays open
 
-- A used-up quota is mapped from the program's error status and was never observed live.
+- The limit of a subscription is recognised by the program's error status 429. That rests on nine refusals in interactive sessions of one machine (2026-11-18 to 2026-12-13, at the five-hour and the weekly limit) and on one user's report of a run in print mode; Vigivela itself never met it.
 - Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands. Its login read-only was solved by the renewal above; whether the real program renews behind Vigivela's wall day after day is a live check of step 5 of the first version ([[lessons/claude-login-renewal]]).
 - The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
 - On a Mac, a login of Vigivela's own outside the service's home cannot be written beside by the agent, because the Mac wall moves only directories of the home into the process's own home ([[lessons/claude-login-renewal]]). The default place is in the home. The ways and the recommendation are open item 3 of `tasks/2026-12-17-claude-login-renewal/todo.md`: the wall moves such a directory too. That changes a rule of the Mac wall, so it waits for the user.
