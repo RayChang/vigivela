@@ -1,0 +1,176 @@
+// An error inside the service does not leave an order standing still with nobody told: the step is tried once more, and
+// then the order waits for its owner (tasks/2026-12-20-notify-waiting-owner, section 13).
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { EXIT } from '../../src/core/errors.ts';
+import { cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
+
+afterEach(cleanup);
+
+// A call cut short by an error is an attempt, so the next one takes the next step of the script.
+const DRAFTS = { respond: 'proposal', proposal: proposal() };
+const WRITES = { respond: 'artifacts', files: [{ path: 'result.txt', content: 'one\n' }] };
+const WORK = { match: 'do it', intake: [DRAFTS, DRAFTS, DRAFTS], execute: [WRITES, WRITES, WRITES] };
+const faulty = (...faults: string[]): Promise<Drill> => setup(script([WORK]), {}, 'project', { VIGIVELA_TEST_FAULT: faults.join(',') });
+const engineErrors = (d: Drill): number => d.service.log().split('\n').filter((l) => l.includes('engine error:')).length;
+const attempts = (d: Drill, orderId: string): { purpose: string; outcome: string | null; ended_at: string | null }[] =>
+  queryDb(d.sb, 'SELECT purpose, outcome, ended_at FROM attempts WHERE order_id = ? ORDER BY started_at, rowid', orderId);
+
+// The order as far as the approval of its revision, which is given.
+async function approved(d: Drill): Promise<string> {
+  const orderId = await submit(d, 'do it');
+  const s = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, s.stateVersion);
+  return orderId;
+}
+
+async function restart(d: Drill, env: Record<string, string | undefined> = {}): Promise<void> {
+  await d.service.stop();
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) delete d.sb.env[name];
+    else d.sb.env[name] = value;
+  }
+  d.service = await startService(d.sb);
+}
+
+const CASES = [
+  { fault: 'intake_error', start: (d: Drill) => submit(d, 'do it'), step: 'the drafting of the work order', asked: 0 },
+  { fault: 'intake_apply_error', start: (d: Drill) => submit(d, 'do it'), step: 'the drafting of the work order', asked: 1 },
+  { fault: 'work_error', start: approved, step: 'the work', asked: 3 },
+  { fault: 'work_apply_error', start: approved, step: 'the work', asked: 2 },
+  { fault: 'review_error', start: approved, step: 'the review of the result', asked: 2 },
+];
+
+for (const { fault, start, step, asked } of CASES) {
+  test(`${fault}: after the second error in a row the order waits for its owner, and goes on from there once the cause is gone`, async () => {
+    const d = await faulty(fault);
+    const orderId = await start(d);
+    const s = await until(d, orderId, 'the block', inState('blocked'));
+    assert.equal(s.waiting?.cause, 'service_error');
+    assert.equal(s.waiting?.detail, `An error inside Vigivela stopped ${step} twice (test fault: ${fault}). The service's log has the particulars.`);
+    assert.equal(s.nextAction.actor, 'person');
+    assert.deepEqual(s.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
+    assert.equal(engineErrors(d), 2, d.service.log());
+    const made = attempts(d, orderId);
+    assert.equal(made.length, asked, JSON.stringify(made));
+    assert.ok(made.every((a) => a.ended_at !== null), 'no call is left open');
+    assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM claims WHERE order_id = ? AND status = 'active'", orderId)[0]?.n, 0, 'no claim is left');
+    // The owner is told by the command that waits for it.
+    const told = await runCli(d.sb, d.project, ['wait']);
+    assert.equal(told.code, EXIT.ok, told.stderr);
+    assert.ok(told.stdout.includes(orderId));
+
+    // Blocked is blocked: a restart with the cause still there changes nothing.
+    await restart(d);
+    assert.equal((await status(d, orderId)).stateVersion, s.stateVersion);
+    await restart(d, { VIGIVELA_TEST_FAULT: undefined });
+    await decideOk(d, 'retry', orderId, s.stateVersion);
+    if (s.revision === 1 && step === 'the drafting of the work order') {
+      const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+      await decideOk(d, 'approve', orderId, proposed.stateVersion);
+    }
+    const closed = await until(d, orderId, 'closure', inState('closed'));
+    assert.equal(closed.outcome, 'succeeded');
+    assert.equal((await report(d, orderId)).report?.outcome, 'succeeded');
+    assert.equal(engineErrors(d), 0);
+  }, 60_000);
+}
+
+test('the owner can also close the order that an error stopped, as failed or cancelled', async () => {
+  const d = await faulty('work_error');
+  for (const [command, outcome] of [['fail', 'failed'], ['cancel', 'cancelled']] as const) {
+    const orderId = await approved(d);
+    const s = await until(d, orderId, 'the block', inState('blocked'));
+    await decideOk(d, command, orderId, s.stateVersion, 'Not now.');
+    const r = (await report(d, orderId)).report;
+    assert.equal(r?.outcome, outcome);
+    // Three calls of the order were begun and the last two never made: what they used is unknown, and said so.
+    assert.equal(r?.usage.unmeasuredCalls, 2, JSON.stringify(r?.usage));
+  }
+}, 60_000);
+
+test('an error that comes once in each step reaches nobody: the step is tried again, and an answer on record is not asked for again', async () => {
+  const d = await faulty('intake_apply_error', 'work_apply_error', 'review_error', 'errors_once');
+  const orderId = await approved(d);
+  // Two second tries, 5 seconds each, are on the way to the closure.
+  const closed = await waitFor(
+    'closure',
+    async () => {
+      const s = await status(d, orderId);
+      return s.state === 'closed' ? s : undefined;
+    },
+    30_000,
+  );
+  assert.equal(closed.outcome, 'succeeded');
+  assert.equal(engineErrors(d), 3);
+  assert.deepEqual(attempts(d, orderId).map((a) => a.purpose), ['intake', 'execute']);
+  assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM order_events WHERE order_id = ? AND kind = 'service_error'", orderId)[0]?.n, 0);
+}, 60_000);
+
+test('an error where the order already waits changes nothing, and the decision is carried out', async () => {
+  // The same place is reached by a decision that arrives before the wait is on record: the workflow comes to the wait
+  // with an order that waits no more, and must go on.
+  const d = await faulty('wait_error', 'errors_once');
+  const orderId = await submit(d, 'do it');
+  const s = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await waitFor('the error', async () => (engineErrors(d) > 0 ? true : undefined));
+  assert.doesNotMatch(d.service.log(), /tried once more/);
+  assert.equal((await status(d, orderId)).stateVersion, s.stateVersion);
+  await decideOk(d, 'approve', orderId, s.stateVersion);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+});
+
+test('a service stopped before the second try stops at once, and the order goes on after the start', async () => {
+  const d = await faulty('review_error', 'errors_once');
+  const orderId = await approved(d);
+  await waitFor('the first error', async () => (d.service.log().includes('the step is tried once more in 5 s') ? true : undefined));
+  const before = Date.now();
+  await d.service.stop();
+  assert.ok(Date.now() - before < 3_000, 'the second try does not hold the stop up');
+  assert.equal(queryDb<{ state: string }>(d.sb, 'SELECT state FROM orders WHERE order_id = ?', orderId)[0]?.state, 'review');
+  delete d.sb.env.VIGIVELA_TEST_FAULT;
+  d.service = await startService(d.sb);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+});
+
+const FLAKY = { ...WORK, execute: [{ respond: 'error', message: 'busy', retryable: true }, WRITES, WRITES] };
+const RETRIES = { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 1, resumeMaxWaitHours: 1 } };
+
+test('a retry the service owes and cannot start is tried once more, and is then the owner\'s', async () => {
+  const d = await setup(script([FLAKY]), {}, 'project', { VIGIVELA_TEST_FAULT: 'resume_error' });
+  await acceptPolicy(d, RETRIES);
+  const orderId = await approved(d);
+  const s = await until(d, orderId, 'the hand-over', (o) => o.state === 'waiting_for_retry' && o.nextAction.actor === 'person');
+  const block = s.blocks.find((b) => b.endedAt === null);
+  assert.equal(block?.resumeAt, null);
+  assert.match(block?.steps.at(-1)?.what ?? '', /The service could not start the retry because of an error of its own\. A person decides\./);
+  assert.equal(d.service.log().split('the retry could not be started').length - 1, 2);
+  assert.equal((await runCli(d.sb, d.project, ['wait', orderId])).code, EXIT.ok);
+  await decideOk(d, 'retry', orderId, s.stateVersion);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+});
+
+test('a retry whose start fails once is made at the second try', async () => {
+  const d = await setup(script([FLAKY]), {}, 'project', { VIGIVELA_TEST_FAULT: 'resume_error,errors_once' });
+  await acceptPolicy(d, RETRIES);
+  const orderId = await approved(d);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  assert.equal(d.service.log().split('the retry could not be started').length - 1, 1);
+});
+
+test('an order under way whose executor was taken away says so after a restart, and does not claim that somebody works on it', async () => {
+  const d = await setup(script([{ ...WORK, execute: [{ respond: 'wait' }, { respond: 'wait' }] }]));
+  const orderId = await approved(d);
+  await until(d, orderId, 'the work', inState('running'));
+  // The scripted executor works every project: without it, this project has none chosen.
+  const named = d.sb.env.VIGIVELA_TEST_EXECUTOR;
+  await restart(d, { VIGIVELA_TEST_EXECUTOR: undefined });
+  const s = await status(d, orderId);
+  assert.equal(s.state, 'running');
+  assert.equal(s.nextAction.actor, 'person');
+  assert.equal(s.nextAction.description, 'Choose an executor (vigivela config). The work goes on as soon as one is chosen.');
+  assert.equal((await runCli(d.sb, d.project, ['wait', orderId])).code, EXIT.ok);
+  await restart(d, { VIGIVELA_TEST_EXECUTOR: named });
+  assert.equal((await status(d, orderId)).nextAction.actor, 'executor');
+});

@@ -153,7 +153,7 @@ import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
-import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, type ClaimOutcome, type Limits } from './claims.ts';
+import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitsBlock, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type Limits } from './claims.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -209,8 +209,26 @@ interface RunRecorder {
 // crash_after_publish_write stops the service hard after a write and before it is
 // recorded; race_second_worker makes a second worker contend for every execute claim;
 // import_error breaks an import off after its first file; crash_after_failed_import
-// stops the service hard once such an import is recorded.
-export const FAULTS = ['crash_after_publish_write', 'race_second_worker', 'import_error', 'crash_after_failed_import'] as const;
+// stops the service hard once such an import is recorded. The rest raise an error the
+// engine does not foresee, each time its point is reached, or with errors_once the first
+// time only for each order: before the intake's call (intake_error) and once its answer is
+// on record (intake_apply_error), the same for the work (work_error, work_apply_error), in a
+// review (review_error), where an order is set to wait (wait_error), and where the service
+// starts a retry it owes (resume_error).
+export const FAULTS = [
+  'crash_after_publish_write',
+  'race_second_worker',
+  'import_error',
+  'crash_after_failed_import',
+  'intake_error',
+  'intake_apply_error',
+  'work_error',
+  'work_apply_error',
+  'review_error',
+  'wait_error',
+  'resume_error',
+  'errors_once',
+] as const;
 export type Fault = (typeof FAULTS)[number];
 
 const GraphState = Annotation.Root({
@@ -226,7 +244,11 @@ interface PauseMarker {
   stateVersion: number;
 }
 
-type NodeName = 'intake' | 'execute' | 'review' | 'wait';
+type WorkStep = 'intake' | 'execute' | 'review';
+type NodeName = WorkStep | 'wait';
+
+// How long after an error nobody foresaw the same is tried once more: what passes by itself need not reach a person.
+const SECOND_TRY_MS = 5_000;
 
 export function threadId(orderId: string, revision: number): string {
   return `${orderId}:r${revision}`;
@@ -390,6 +412,14 @@ export class Engine {
   private readonly tryouts = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // Blocks whose retry could not be armed at the last try, so that each is reported once.
   private readonly unarmable = new Set<string>();
+  // Errors the service did not foresee: the step an order's last run ended in one at, and the blocks whose owed retry
+  // could not be started once. Kept in this process only, so a restart tries again. The timers are those of the second
+  // tries of the runs.
+  private readonly runErrors = new Map<string, WorkStep>();
+  private readonly resumeErrors = new Set<string>();
+  private readonly secondTries = new Map<string, ReturnType<typeof setTimeout>>();
+  // Where a test fault has raised its error already (errors_once).
+  private readonly raised = new Set<string>();
   private stopping = false;
   private readonly claudeLogin: (() => ClaudeLoginCheck) | undefined;
   // Renewals of a login wait in a queue per login directory (by its real path): one at a time.
@@ -453,8 +483,12 @@ export class Engine {
         this.dirty.delete(orderId);
         try {
           await this.advance(orderId);
+          this.runErrors.delete(orderId);
         } catch (error) {
-          if (!this.stopping) this.log(`order ${orderId}: engine error: ${(error as Error).stack ?? String(error)}`);
+          if (!this.stopping) {
+            this.log(`order ${orderId}: engine error: ${(error as Error).stack ?? String(error)}`);
+            this.afterRunError(orderId, error);
+          }
         }
         // Here, after the workflow run returned, and never inside a step of
         // it: a timer set inside a run carries the run's context, and the
@@ -464,6 +498,71 @@ export class Engine {
       } while (this.dirty.has(orderId) && !this.stopping);
     })().finally(() => this.runners.delete(orderId));
     this.runners.set(orderId, run);
+  }
+
+  // Whether a run of the order's workflow is under way.
+  atWork(orderId: string): boolean {
+    return this.runners.has(orderId);
+  }
+
+  // A run of an order ended in an error nobody foresaw, so nothing would take
+  // the order further and nobody would be told. The first time the order is
+  // tried once more, the way a restart goes on; when the same step ends in an
+  // error again, it is a person's. A step that came through at the second try
+  // does not count against the next one. It raises no error: it is called
+  // where nothing would catch one.
+  private afterRunError(orderId: string, error: unknown): void {
+    try {
+      const row = getOrderById(this.db, orderId);
+      const node = row ? nodeFor(row.state) : END;
+      // An order that waits already, or is closed, does not stand still because of the error.
+      if (!row || node === 'wait' || node === END) {
+        this.runErrors.delete(orderId);
+        return;
+      }
+      if (this.runErrors.get(orderId) !== node) {
+        this.runErrors.set(orderId, node);
+        if (this.secondTries.has(orderId)) return;
+        this.log(`order ${orderId}: the step is tried once more in ${SECOND_TRY_MS / 1000} s`);
+        this.secondTries.set(
+          orderId,
+          setTimeout(() => {
+            this.secondTries.delete(orderId);
+            this.kick(orderId);
+          }, SECOND_TRY_MS),
+        );
+        return;
+      }
+      this.runErrors.delete(orderId);
+      this.blockAfterErrors(row, node, error);
+    } catch (failure) {
+      // The store itself fails: nothing can be written that would tell anybody.
+      this.log(`order ${orderId}: it could not be handed to a person after the error: ${(failure as Error).message}`);
+    }
+  }
+
+  private blockAfterErrors(row: OrderRow, step: WorkStep, error: unknown): void {
+    const now = this.now();
+    const purpose = step === 'intake' ? 'intake' : 'execute';
+    transaction(this.db, () => {
+      // A call that was begun and never answered is over, and what it used is unknown.
+      for (const attempt of listAttempts(this.db, row.orderId, row.revision, purpose)) {
+        if (attempt.endedAt) continue;
+        finishAttempt(this.db, attempt.attemptId, 'interrupted', null, now);
+        this.recordCutShort(row, attempt);
+      }
+      blockOrder(this.db, row, { kind: SERVICE_ERROR, reason: serviceErrorReason(step, error), step, commands: ['retry', 'fail', 'cancel'] }, now);
+    });
+    this.log(`order ${row.orderId}: blocked after two errors in a row in the same step; a person decides`);
+  }
+
+  // Raise the error of a test fault at the point it names.
+  private faultAt(point: Fault, orderId: string): void {
+    if (!this.faults.has(point)) return;
+    const key = `${point}:${orderId}`;
+    if (this.faults.has('errors_once') && this.raised.has(key)) return;
+    this.raised.add(key);
+    throw new Error(`test fault: ${point}`);
   }
 
   // After a start or restart: pick up every open order from its checkpoint.
@@ -1076,6 +1175,9 @@ export class Engine {
     // A pending retry stays recorded on its block and is armed again at the next start.
     for (const timer of this.resumeTimers.values()) clearTimeout(timer);
     this.resumeTimers.clear();
+    // The order keeps its state, and the next start goes on with it.
+    for (const timer of this.secondTries.values()) clearTimeout(timer);
+    this.secondTries.clear();
     for (const controller of this.calls.values()) controller.abort();
     for (const run of this.canaryRuns.values()) run.controller.abort();
     this.abortTryouts();
@@ -1122,6 +1224,9 @@ export class Engine {
 
   private async waitNode(values: GraphValues): Promise<Partial<GraphValues>> {
     const row = loadOrder(this.db, values.orderId);
+    this.faultAt('wait_error', row.orderId);
+    // Decided before the pause was on record: to pause now would be to wait for a decision that was made already.
+    if (nodeFor(row.state) !== 'wait') return {};
     const marker: PauseMarker = { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion };
     interrupt(marker);
     return {};
@@ -1162,6 +1267,7 @@ export class Engine {
         this.recordCutShort(row, last);
       });
     }
+    this.faultAt('intake_error', row.orderId);
     const executor = this.requireExecutor(row.projectId);
     await this.prepared(executor);
     // The order may have been decided while the executor was looked at.
@@ -1265,6 +1371,7 @@ export class Engine {
   }
 
   private applyIntake(attempt: AttemptRow): void {
+    this.faultAt('intake_apply_error', attempt.orderId);
     const now = this.now();
     transaction(this.db, () => {
       const row = loadOrder(this.db, attempt.orderId);
@@ -1690,6 +1797,7 @@ export class Engine {
 
   private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, documents: ContextDocument[]): Promise<AttemptRow> {
     const { row, claim, attempt, grant, limits } = claimed;
+    this.faultAt('work_error', row.orderId);
     const revision = getRevision(this.db, row.orderId, row.revision);
     // The worker's copy of the review: no output of a hidden check.
     const lastReview = listReviews(this.db, row.orderId, row.revision).at(-1);
@@ -2096,6 +2204,7 @@ export class Engine {
 
   // A finished execution call: bring in its candidate, then apply its result.
   private finishExecute(attempt: AttemptRow): void {
+    this.faultAt('work_apply_error', attempt.orderId);
     if (this.importCandidate(attempt)) this.applyExecute(attempt);
   }
 
@@ -2702,6 +2811,7 @@ export class Engine {
   private async reviewNode(values: GraphValues): Promise<Partial<GraphValues>> {
     const row = loadOrder(this.db, values.orderId);
     if (row.revision !== values.revision || row.state !== 'review') return {};
+    this.faultAt('review_error', row.orderId);
     const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute')
       .filter((a) => a.appliedAt && a.response?.kind === 'result')
       .at(-1);
@@ -5177,6 +5287,7 @@ export class Engine {
           this.withdrawResume(block, barred, now);
           return;
         }
+        this.faultAt('resume_error', row.orderId);
         transition(
           this.db,
           {
@@ -5198,12 +5309,35 @@ export class Engine {
       });
     } catch (error) {
       this.log(`block ${blockId}: the retry could not be started: ${(error as Error).message}`);
+      this.afterResumeError(blockId);
       return;
     }
+    this.resumeErrors.delete(blockId);
     if (early) this.armResumes();
     if (resumed !== null) {
       this.log(`order ${resumed}: the service retries the call by itself (block ${blockId})`);
       this.kick(resumed);
+    }
+  }
+
+  // A retry the service owes could not be started: once more after a moment,
+  // and the second time it is a person's. Raises no error: a timer called it.
+  private afterResumeError(blockId: string): void {
+    if (this.stopping) return;
+    if (!this.resumeErrors.has(blockId)) {
+      this.resumeErrors.add(blockId);
+      // Among the timers of the retries, so that it is not armed a second time and ends with the service.
+      this.resumeTimers.set(blockId, setTimeout(() => this.resume(blockId), SECOND_TRY_MS));
+      return;
+    }
+    this.resumeErrors.delete(blockId);
+    try {
+      transaction(this.db, () => {
+        const block = getBlock(this.db, blockId);
+        if (block && block.endedAt === null && block.resumeAt !== null) this.withdrawResume(block, 'The service could not start the retry because of an error of its own.', this.now());
+      });
+    } catch (error) {
+      this.log(`block ${blockId}: its retry could not be withdrawn: ${(error as Error).message}`);
     }
   }
 

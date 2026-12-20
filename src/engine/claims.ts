@@ -12,6 +12,7 @@
 import type { Authorization, ContextVersion, DecisionCommand, OrderState } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
+import { masked } from '../executor/masking.ts';
 import type { Database } from '../store/database.ts';
 import { getAttempt, getRevision, insertAttempt, listAttempts, listOrderAttempts, listUsage, type AttemptRow } from '../store/engine.ts';
 import {
@@ -111,6 +112,19 @@ export function blockOrder(
     },
     now,
   );
+}
+
+// An error inside the service that a second try met again: the cause the order waits on, and its one sentence.
+export const SERVICE_ERROR = 'service_error';
+const STOPPED: Record<'intake' | 'execute' | 'review', string> = { intake: 'the drafting of the work order', execute: 'the work', review: 'the review of the result' };
+const MAX_ERROR_TEXT = 300;
+
+// The error's first line only, with keys and addresses masked: the service's log has the rest.
+export function serviceErrorReason(step: 'intake' | 'execute' | 'review', error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const line = masked(text.trim().split('\n')[0]?.trim() ?? '');
+  const shown = line.length > MAX_ERROR_TEXT ? `${line.slice(0, MAX_ERROR_TEXT)}…` : line;
+  return `An error inside Vigivela stopped ${STOPPED[step]} twice${shown === '' ? '' : ` (${shown})`}. The service's log has the particulars.`;
 }
 
 export type ClaimOutcome =

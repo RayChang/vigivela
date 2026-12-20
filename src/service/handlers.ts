@@ -466,6 +466,8 @@ function describeState(
       return { waiting: null, nextAction: { actor: 'service', description: `Have ${chosenName()} start on the work.` } };
     }
     case 'running':
+      // Taken away while the work was under way: the run goes on to its end, and nothing takes the order further after it.
+      if (!ctx.engine.executorFor(row.projectId) && !ctx.engine.atWork(id)) return executorTakenAway('The work goes on');
       return {
         waiting: null,
         nextAction: {
@@ -479,6 +481,7 @@ function describeState(
         },
       };
     case 'review': {
+      if (!ctx.engine.executorFor(row.projectId) && !ctx.engine.atWork(id)) return executorTakenAway('The review goes on');
       const judging = openRoleCall(ctx.db, id, 'judge') ? ` ${roleDoes(ctx, row, 'judge', 'evaluator', 'judging it')}` : '';
       return { waiting: null, nextAction: { actor: 'service', description: `Check the result against every criterion.${judging}` } };
     }
