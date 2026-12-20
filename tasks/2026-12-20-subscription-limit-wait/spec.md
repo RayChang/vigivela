@@ -1,6 +1,6 @@
 # An order outlasts a used-up subscription limit
 
-Items 26 and 27 of `tasks/open-items.md`. **Status: fourth draft, 2026-12-21. Nothing is built, and the sentences for `docs/` (section 8) are not yet agreed.** Two fresh readers read the first three; `todo.md` says what became of the findings.
+Items 26 and 27 of `tasks/open-items.md`. **Status: fourth draft, 2026-12-21. Agreed by the user on 2026-12-21, with the three cases that still ask a person; the sentences of section 8 are in `docs/`, those of the later slices marked as not yet built.** Two fresh readers read the first three; `todo.md` says what became of the findings.
 
 **Decided by the user, 2026-12-20.** The service waits by itself until the limit ends, also where that is days away, and asks nobody. A change of account is another way a limit ends: the orders go on at once.
 
@@ -17,7 +17,7 @@ Claude Code on a subscription meets one of two limits: a window of five hours, o
 
 Tried on 2026-12-20 for intake and work with the scripted executor, three attempts (the default) and shortened waits. The last two rows were read in the code. A gate is `auto` only with a wall in force.
 
-**What is known of the real program at its limit.** Vigivela never saw it. The documentation says that a run in print mode does not wait for the reset (read 2026-12-21). That it ends with status 429 and the message rests on three refusals in this machine's own interactive sessions and on one user's report of a run in print mode.
+**What is known of the real program at its limit.** Vigivela never saw it. The documentation says that a run in print mode does not wait for the reset (read 2026-12-21). That it ends with status 429 and the message rests on nine refusals in this machine's own interactive sessions (six at the five-hour limit, three at the weekly one) and on one user's report of a run in print mode.
 
 Two causes: `attemptsUsed` (`src/engine/claims.ts`) counts a call that the limit refused as an attempt at the work; and the service's retries (`resumePlan`, `src/engine/ladder.ts`) end after six, or after 24 hours of waiting in all, though a week's limit can be days away.
 
@@ -109,7 +109,7 @@ Not known: whether the sign-out also ends a subscription's login at the provider
 - Each order meets the limit by itself, and orders that wait for the same time go on at the same time.
 - The numbers of the basic policy, and every other cause of waiting.
 
-## 8. Sentences for the documents (need the user's agreement)
+## 8. Sentences for the documents (agreed on 2026-12-21)
 
 In `docs/vigivela-implementation-spec.md`:
 
