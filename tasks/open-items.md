@@ -44,7 +44,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 
 ## 4. Decided, for the formal release
 
-22. **To be cleared** (the user, 2026-12-20): details in the public history from before 2026-12-12 (`tasks/2026-12-12-real-agent-wall-spike/todo.md`, item 3). It means rewriting the history and a forced push, which changes every commit's ID and every copy of the repository; the commit IDs named in the records go stale. Recommended together with 23.
+22. **Done on 2026-12-21** (`tasks/2026-12-21-public-history-cleanup/todo.md`): the details in the public history from before 2026-12-12 are cleared from every commit on `develop` and `main`. Still open there: GitHub shows the old commits to whoever knows their ID until its Support removes them.
 23. `main` holds the first commit only. It is brought up to date at the formal release (the user, 2026-12-20).
 
 ## 5. Smaller follow-ups, recorded and not checked again

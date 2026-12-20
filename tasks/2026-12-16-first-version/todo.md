@@ -35,7 +35,7 @@ Started 2026-12-16 on the project's Linux machine, on branch `docs/first-version
   - [x] A new version of the basic policy: the resolver and the evaluator in shadow, the review of the draft (two rounds) and the arbiter acting; a project that accepted the earlier one keeps it
   - [x] The whole suite at e8f02ad: Linux 1024 pass, 0 fail; Mac 1005 pass, 0 fail
 - [x] Step 5: live runs on the subscription, Linux and Mac (the user's word for each): rounds 2 and 3 in `tasks/2026-12-17-live-subscription-runs/todo.md` (round 3, 2026-12-17 to 2026-12-18: Linux 36 of 36 ok; the Mac 35 ok and 1 not brought about)
-- [x] Step 6: the Acme pilot, 2026-12-19: one order on a Acme copy, closed `succeeded` after a return and one retry; one Vigivela fix on the way (`e238081`). Results and open items in `tasks/2026-12-19-acme-pilot/todo.md`
+- [x] Step 6: the Acme pilot, 2026-12-19: one order on an Acme copy, closed `succeeded` after a return and one retry; one Vigivela fix on the way (`e238081`). Results and open items in `tasks/2026-12-19-acme-pilot/todo.md`
 
 ## Open items
 
