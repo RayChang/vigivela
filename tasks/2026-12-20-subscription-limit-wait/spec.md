@@ -51,13 +51,23 @@ The user said on 2026-12-20 that they wait out five hours, but may change to ano
 - `vigivela setup` starts a sign-in only where that login is missing or has ended (`needs`, `src/cli/setup.ts`). The login of an account at its limit still works, so setup offers no change. What is left is the program's own sign-in with Vigivela's login directory named by hand.
 - Each order then needs its own `retry`, and one that lost its attempts is past help.
 
-Proposed, as slice 3:
+**Two commands, proposed by the user on 2026-12-20** in place of a further question in `setup`. Slice 3:
 
-- **Setup offers the change.** Where the login works, it says so and asks whether to sign in with another account; the answer by default is no. A sign-in that is broken off leaves the former login in force.
-- **One sign-in is enough.** After it, every order that waits for the limit of the subscription goes on at once, also where the retry is a person's: signing in for this purpose is that person's word. Orders that wait for another reason are not touched.
-- **Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) the project's executor has to be chosen again with the new payer, as today, and setup says so.
+- **`vigivela login`.** It always asks which coding agent to sign in to, whether or not a login is there (`1 Claude Code`, `2 Codex CLI`, not available in this version), then starts that agent's own sign-in in the owner's terminal, as setup does. The new login takes the place of the one before. No sign-out comes first.
+- **`vigivela logout`.** It asks for the agent in the same way and clears Vigivela's login for it, through the program's own sign-out. The owner's own login of the agent is not touched, and the command says so. Orders that need the agent then wait for a login.
+- **Setup uses the same step.** Where a login works, setup says who pays and names `vigivela login` for a change.
 
-Needs a sentence in the specification on `vigivela setup` and on the retry (**S3**), to be written once the user agrees to the proposal.
+What the commands have to keep to:
+
+1. **The former login stays until the new one is complete.** The sign-in writes to a directory of its own, the service looks at it there (signed in, who pays), and only then does it take the former one's place. A sign-in that is broken off, or fails, changes nothing.
+2. **Not under a running call.** The exchange waits for a renewal of the login that is under way. A call that runs goes on to its end or fails by itself; whether it can keep the former login is to be settled by a trial with a stand-in. `logout` names the orders that are being worked and asks before it goes on.
+3. **The waiting orders go on by themselves after `login`.** Those that wait for the subscription's limit and those that wait for a missing login, in both modes of `resume`: signing in is the person's word for it. An order that waits for another reason is not touched.
+4. **Who pays.** Vigivela reads the plan and not the account. With the same plan nothing is asked. With another plan (`subscription:max` to `subscription:pro`) `login` shows both and asks once whether the projects that chose the former payer change to the new one; without a yes the new login is kept and their orders wait for `billing`, as today.
+5. **No secret passes through.** The sign-in is the agent's own; Vigivela moves the file it wrote and neither prints nor records what is in it. Outside a terminal both commands start nothing and say what they would do.
+
+Open: whether the program's sign-out also ends the login at the provider, and whether replacing a login leaves the former one valid there. To be read in its documentation; the commands say which it is.
+
+Needs a row for each command in the specification's table, and a sentence on the retry (**S3**), to be written once the user agrees to the whole.
 
 ## 4. What stays as it is
 
@@ -89,7 +99,10 @@ What print mode returns at the limit was never seen, and it cannot be brought ab
 9. The variable that makes the program wait by itself (`CLAUDE_CODE_RETRY_WATCHDOG`) does not reach it from the service's environment, or its effect is shown to be harmless.
 10. Intake behaves as work does. The contract suite holds for every executor. Typecheck, build and the whole suite pass on Linux and on a Mac.
 
-11. After a sign-in with another account of the same plan, an order that waited for the limit goes on with no further command, in both modes; one that waits for a person's decision does not. A broken-off sign-in changes nothing.
+11. After `vigivela login` with another account of the same plan, orders that waited for the limit or for a login go on with no further command, in both modes; one that waits for a person's decision does not.
+12. `login` asks for the agent also where a login is there, and replaces it. Broken off, failed, or signed in to nothing: the former login is in force, byte for byte.
+13. With another plan, one yes changes the projects that chose the former payer and no other; a no leaves their orders waiting for `billing`.
+14. `logout` clears Vigivela's login and leaves the owner's own; a running order is named first. Neither command prints, logs or records anything of a login.
 
 ## 8. Order of work
 
@@ -98,5 +111,3 @@ Three slices, each of use alone: section 2 (small; it ends the loss of orders), 
 ## 9. For the user
 
 **Should the service wait by itself for a limit that ends days later?** Recommended: yes, with the time shown, because the wait costs nothing and the order goes on without anyone. The other way is to ask a person where it is more than a day.
-
-**Is one sign-in with another account to set every waiting order going (section 3a)?** Recommended: yes.
