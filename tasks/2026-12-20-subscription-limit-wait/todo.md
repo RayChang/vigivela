@@ -17,7 +17,7 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - [x] The user's agreement to S1 to S5 (2026-12-21: "同意，寫進 docs/ 並開始寫第一步")
 - [ ] The trial at the real limit (`at-the-limit.sh`), when the limit is next reached
 - [x] Slice 1: the service waits until the limit ends (2026-12-21, Results)
-- [ ] Slice 2: the judging roles wait as well
+- [x] Slice 2: the judging roles wait as well (2026-12-21, Results)
 - [ ] Slice 3: the exact time
 - [ ] Slice 4: `vigivela login`
 - [ ] Slice 5: `vigivela logout`
@@ -64,3 +64,14 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - Whole suite again for the final commit `9939cdb`: Linux exit 0, 1315 pass, 25 skip, 0 fail, 1340 tests in 114 files, 2599 s; Mac exit 0, 1290 pass, 50 skip, 0 fail, 1537 s; conformance the same as MemorySaver on both.
 - The outgoing diff against `origin/develop` scanned: `canary hits: 2`, no other hit; the new history is an ancestor; a fast-forward. Not pushed: that is the user's word.
 - Not checked: the real program at its limit.
+
+### Slice 2: the judging roles wait as well (2026-12-21)
+
+- Starting commit `35af245`'s parent line: slice 1 on `develop` (`1509e55`); built in `ba70766`, documents in `4d692ea`.
+- Red first: `test/integration/drill-limit-roles.test.ts` (7 drills) against the program of slice 1: 6 failed as the user would have seen it (the review of the draft passed over, the judgment, the resolver at a block and at a question, and the arbiter sent to a person; the order at the bound never reached); the seventh, the judgment in `shadow`, passed before and after, as it should. New unit tests for `callsAsMade` and `goingOnFrom` could not load before the change; the one for the mark on a role's answer passed before, because slice 1 had already given it.
+- `bun run typecheck` → no error; unit suite 546 pass, 5 skip, 0 fail; the drills of the roles, the waits and the ladder (15 files) 275 pass, 0 fail.
+- Whole suite on Linux, `4d692ea`: exit 0, 1324 pass, 25 skip, 0 fail, 1349 tests in 115 files, 2579 s; conformance the same as MemorySaver.
+- Whole suite on the Mac, the same commit: exit 0, 1299 pass, 50 skip, 0 fail, 1620 s; conformance the same as MemorySaver.
+- A verifier in a fresh context: PASS, no change asked for. Its two low findings: (1) a role's refusal in `shadow`, which nobody waits for, stands in the row of a later refusal, so the row's first refusal and its count are a little earlier and larger. Left as it is: the row is the refusals with no call between that went through, whoever acted meanwhile, as a person's retry does not break it either; the eight-day bound counts only planned waits and is not changed by it. (2) At a bound a person can only retry, fail or cancel: recorded above as a follow-up. It also noted that at the review step the service's try and a person's retry run the command checks again before the evaluator is asked; that costs time and no quota, and it is what a retry at review did before.
+- Not checked: a role at a bound for the resolver and the arbiter (only the review of a draft is drilled there); a restart in the middle of a role's wait; the real program at its limit.
+
