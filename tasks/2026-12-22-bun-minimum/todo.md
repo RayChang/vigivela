@@ -9,8 +9,8 @@ The Codex branch's Mac compatibility run with the official Bun 1.3.11 timed out 
 - [x] Find the cause of the three timeouts.
 - [x] Measure the official releases from 1.3.11 to 1.5.0 on the Mac.
 - [x] Raise `engines.bun`; make the integration harness refuse an unsupported Bun (red on 1.3.11, green on 1.3.14).
-- [x] Update `kb/wiki/decisions/runtime-and-service.md`.
-- [ ] Whole suite on Linux with Bun 1.3.14 and on the Mac with Bun 1.4.5.
+- [x] Update `kb/wiki/decisions/runtime-and-service.md`, and the specification's runtime sentence ("Bun 1.3 or newer"), which the owner's word on the minimum covers.
+- [x] Whole suite on Linux with Bun 1.3.14 and on the Mac with Bun 1.4.5.
 - [ ] Owner's word on this server's Bun (1.3.11, shared with other services), then push.
 
 ## Acceptance
@@ -62,4 +62,5 @@ The first guess, that the portable Bun's directory under the `/tmp` link was not
 - Linux, Bun 1.3.11 (this server), `bun test test/integration/drill-claude-login-exchange.test.ts` with the change → every test refused with "Bun 1.3.11 is not one this project supports (package.json engines: ">=1.3.14 <1.4.0 || >=1.4.1")…" (red).
 - Linux, Bun 1.3.14, the same file with `--timeout 60000` after a build by 1.3.14 → 10 pass, 0 fail (green). A first run without `--timeout` gave 5 to 6 failures at Bun's default 5000 ms limit; that was the missing flag (the package script passes `--timeout 30000`), not the Bun release.
 - Linux, `bun run typecheck` → passed.
-- Whole suites: pending.
+- Linux, Bun 1.3.14 from the scratch directory first on `PATH`, `bun run test` at `538c8ee` → 1434 pass, 25 skip, 0 fail, 1459 tests, 2530 s; checkpointer conformance: same results as MemorySaver.
+- Mac, Bun 1.4.5, `bun run test` at `538c8ee` in the visible pane → 1408 pass, 50 skip, 1 fail, 1459 tests, 1347 s. The failure: `test/unit/start-look.test.ts`, "a program that ignores the stop signal, and a child of it that keeps its output open, hold the start no longer than the limit" (309 ms), ENOENT reading the child's pid file: the stand-in was stopped at the 300 ms limit before it had started its child. The file alone, five runs in the same pane right after → 2 pass, 0 fail each time. Not this change: a test of `846c399` (audit trail) whose stand-in needs to start within 300 ms on a busy machine. Fixed in `tasks/2026-12-22-release-prep/todo.md`.
