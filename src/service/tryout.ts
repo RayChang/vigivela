@@ -56,7 +56,7 @@ function tokensOf(tokens: TryoutTokens | null): TryoutResult['tokens'] {
 export function handleTryoutRun(ctx: ServiceContext, params: TryoutRunParams, act: Act | null = null): Promise<TryoutResult> {
   const tryoutId = newId('try');
   // The turn is held from the handler's first look until the try-out has ended, however it ends.
-  return ctx.engine.turns.within('try-out', tryoutId, null, () => runTryout(ctx, params, tryoutId, act));
+  return ctx.engine.turnsFor(params.defaultExecutor.executor).within('try-out', tryoutId, null, () => runTryout(ctx, params, tryoutId, act));
 }
 
 async function runTryout(ctx: ServiceContext, params: TryoutRunParams, tryoutId: string, act: Act | null): Promise<TryoutResult> {

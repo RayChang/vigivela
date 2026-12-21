@@ -22,6 +22,7 @@ import {
   parseInitParams,
   parseJournalParams,
   parseLoginPrepareParams,
+  parseLoginShowParams,
   parseLoginReplaceParams,
   parseLoginReservationParams,
   parseListParams,
@@ -45,12 +46,17 @@ import {
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, findProgram, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
+import { Turns } from '../engine/turns.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
 import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/claude-login.ts';
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
+import { CODEX_CLI, CodexExecutor } from '../executor/codex.ts';
+import { checkCodexHome, CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
+import { CodexAccount, fixtureCodexPolicy, recoverCodexControls, type CodexAccountFixture } from './codex-account.ts';
+import { isRecord } from '../executor/brief.ts';
 import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { brokenCalls, nativeCalls, readPeer, type Native, type Peer } from './peer.ts';
 import { handleDecision } from './decisions.ts';
@@ -226,6 +232,18 @@ function wallSeen(wall: Pick<Wall, 'containment'>, readFrom: WallSeen['readFrom'
 
 // `via` is the interface of an admitted person's request; null for a request
 // that only reads, and for project.init, which is admitted here by its mode.
+function loginFor(ctx: ServiceContext, agent?: string): LoginExchanger {
+  if (agent !== CODEX_CLI) return ctx.login;
+  if (!ctx.codex?.account.show().ok) throw new VigivelaError('executor_unavailable', ctx.codex?.account.show().reason ?? CODEX_LOGIN_PENDING);
+  return ctx.codex.login;
+}
+
+function logoutFor(ctx: ServiceContext, agent?: string): LogoutRunner {
+  if (agent !== CODEX_CLI) return ctx.logout;
+  if (!ctx.codex?.account.show().ok) throw new VigivelaError('executor_unavailable', ctx.codex?.account.show().reason ?? CODEX_LOGIN_PENDING);
+  return ctx.codex.logout;
+}
+
 // `act` is the person's act in the journal (src/store/journal.ts), null for a
 // read: the handlers write its entry in the transaction of what it changes.
 function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, body: unknown, admit: () => Interface, via: Interface | null, act: Act | null, keeper: JournalKeeper): unknown {
@@ -272,44 +290,47 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'wall.look':
       parseMachineShowParams(body);
       return handleWallLook(ctx, act);
-    case 'login.show':
-      parseMachineShowParams(body);
+    case 'login.show': {
+      const { agent } = parseLoginShowParams(body);
+      if (agent === CODEX_CLI) return ctx.codex?.account.show() ?? { schemaVersion: SCHEMA_VERSION, ok: false, dir: null, reason: CODEX_LOGIN_PENDING, present: false, program: null, walled: false };
       return handleLoginShow(ctx);
-    // The sign-in and sign-out are written where they are dispatched, once they are answered (src/service/login.ts
-    // records nothing of the journal): their entries hold the reservation and what the answer says, nothing of a login.
-    case 'login.prepare':
-      parseLoginPrepareParams(body);
-      return answered(keeper, act, ctx.login.prepare(), (r) => ({ reservation: r.reservation }));
+    }
+    // Record the selected agent with the reservation, keeping account data out of the journal.
+    case 'login.prepare': {
+      const { agent = CLAUDE_CODE } = parseLoginPrepareParams(body);
+      return answered(keeper, act, loginFor(ctx, agent).prepare(), (r) => ({ agent, reservation: r.reservation }));
+    }
     case 'login.check': {
-      const reservation = parseLoginReservationParams(body).reservation;
-      return answered(keeper, act, ctx.login.check(reservation), (r) => ({ reservation, payer: r.payer, first: r.first, differing: r.differing.length }));
+      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
+      return answered(keeper, act, loginFor(ctx, agent).check(reservation), (r) => ({ agent, reservation, payer: r.payer, first: r.first, differing: r.differing.length }));
     }
     case 'login.replace': {
-      const params = parseLoginReplaceParams(body);
-      return answered(keeper, act, ctx.login.replace(params.reservation, params.payer, params.requester, via), (r) => ({ reservation: params.reservation, payer: params.payer, state: r.state }));
+      const { reservation, payer, requester, agent = CLAUDE_CODE } = parseLoginReplaceParams(body);
+      return answered(keeper, act, loginFor(ctx, agent).replace(reservation, payer, requester, via), (r) => ({ agent, reservation, payer, state: r.state }));
     }
     case 'login.exchange': {
-      const reservation = parseLoginReservationParams(body).reservation;
-      return polled(keeper, act, reservation, ctx.login.exchange(reservation));
+      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
+      return polled(keeper, act, agent, reservation, loginFor(ctx, agent).exchange(reservation));
     }
     case 'login.cancel': {
-      const reservation = parseLoginReservationParams(body).reservation;
-      return answered(keeper, act, ctx.login.cancel(reservation), (r) => ({ reservation, cancelled: r.cancelled }));
+      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
+      return answered(keeper, act, loginFor(ctx, agent).cancel(reservation), (r) => ({ agent, reservation, cancelled: r.cancelled }));
     }
-    case 'logout.prepare':
-      parseLoginPrepareParams(body);
-      return answered(keeper, act, ctx.logout.prepare(), (r) => ({ reservation: r.reservation, orders: r.orders.map((o) => o.orderId) }));
+    case 'logout.prepare': {
+      const { agent = CLAUDE_CODE } = parseLoginPrepareParams(body);
+      return answered(keeper, act, logoutFor(ctx, agent).prepare(), (r) => ({ agent, reservation: r.reservation, orders: r.orders.map((o) => o.orderId) }));
+    }
     case 'logout.run': {
-      const reservation = parseLoginReservationParams(body).reservation;
-      return answered(keeper, act, ctx.logout.run(reservation), (r) => ({ reservation, state: r.state }));
+      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
+      return answered(keeper, act, logoutFor(ctx, agent).run(reservation), (r) => ({ agent, reservation, state: r.state }));
     }
     case 'logout.state': {
-      const reservation = parseLoginReservationParams(body).reservation;
-      return polled(keeper, act, reservation, ctx.logout.state(reservation));
+      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
+      return polled(keeper, act, agent, reservation, logoutFor(ctx, agent).state(reservation));
     }
     case 'logout.cancel': {
-      const reservation = parseLoginReservationParams(body).reservation;
-      return answered(keeper, act, ctx.logout.cancel(reservation), (r) => ({ reservation, cancelled: r.cancelled }));
+      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
+      return answered(keeper, act, logoutFor(ctx, agent).cancel(reservation), (r) => ({ agent, reservation, cancelled: r.cancelled }));
     }
     case 'tryout.run':
       return handleTryoutRun(ctx, parseTryoutRunParams(body), act);
@@ -346,23 +367,23 @@ function answered<T>(keeper: JournalKeeper, act: Act | null, answer: T | Promise
 
 // The state of a sign-in or sign-out last written, for each kind of poll. The CLI asks for the state every few seconds
 // while it waits (src/cli/login.ts): an entry is written when the state answered is not the one last written, so that
-// the journal holds each change and not each question. Only one sign-in or sign-out is reserved at a time, so each
-// kind keeps the state of its latest reservation only, and a reservation that is abandoned is forgotten when the
-// next one is polled. The memory belongs to the service's journal keeper, never to the process.
+// the journal holds each change and not each question. Each agent reserves one sign-in or sign-out at a time; retain
+// the latest reservation independently for each kind and agent. A new reservation replaces the former state. The memory belongs to the service's journal keeper, never to the process.
 const lastPolled = new WeakMap<JournalKeeper, Map<string, { reservation: string; said: string }>>();
 
-function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | null, reservation: string, answer: T): T {
+function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | null, agent: string, reservation: string, answer: T): T {
   if (!act) return answer;
   const said = answer.state === 'waits' ? `waits:${JSON.stringify((answer as { running?: unknown }).running ?? [])}` : answer.state;
   let kinds = lastPolled.get(keeper);
   if (!kinds) lastPolled.set(keeper, (kinds = new Map()));
-  const last = kinds.get(act.kind);
+  const key = `${act.kind}:${agent}`;
+  const last = kinds.get(key);
   if (last?.reservation !== reservation || last.said !== said) {
     const { schemaVersion: _version, ...rest } = answer as T & { schemaVersion?: unknown };
-    keeper.done(act, { reservation, ...rest });
-    kinds.set(act.kind, { reservation, said });
+    keeper.done(act, { agent, reservation, ...rest });
+    kinds.set(key, { reservation, said });
   }
-  if (answer.state === 'done' || answer.state === 'ended') kinds.delete(act.kind);
+  if (answer.state === 'done' || answer.state === 'ended') kinds.delete(key);
   return answer;
 }
 
@@ -372,9 +393,34 @@ function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | n
 function loadExecutor(log: Logger): ExecutorAdapter | null {
   const script = process.env.VIGIVELA_TEST_EXECUTOR;
   if (!script) return null;
+  let config: unknown;
+  try { config = JSON.parse(readFileSync(script, 'utf8')); } catch { /* The scripted loader reports malformed files. */ }
+  if (isRecord(config) && Object.hasOwn(config, 'codexLoginProgram')) return null;
+  if (isRecord(config) && Object.hasOwn(config, 'codexFixture')) {
+    const fixture = config.codexFixture;
+    if (!Array.isArray(fixture) || fixture.length !== 2 || !fixture.every(path => typeof path === 'string' && isAbsolute(path))) {
+      throw new Error('The test Codex fixture must name its runtime and script by absolute paths.');
+    }
+    log('using the offline Codex protocol fixture');
+    return new CodexExecutor({ billingSource: 'subscription:plus', model: 'fixture-model', budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
+      async () => ({ argv: fixture, options: { read: [fixture[0]!, dirname(fixture[1]!)] } }));
+  }
   const executor = ScriptedExecutor.load(script);
   log(`using the scripted test executor from ${script}`);
   return executor;
+}
+
+function codexAccountFixture(): CodexAccountFixture | null {
+  const script = process.env.VIGIVELA_TEST_EXECUTOR;
+  if (!script) return null;
+  let config: unknown;
+  try { config = JSON.parse(readFileSync(script, 'utf8')); } catch { return null; }
+  if (!isRecord(config) || !Object.hasOwn(config, 'codexLoginProgram')) return null;
+  const fixture = config.codexFixture;
+  const program = config.codexLoginProgram;
+  if (!Array.isArray(fixture) || fixture.length !== 2 || !fixture.every(path => typeof path === 'string' && isAbsolute(path)) ||
+      typeof program !== 'string' || !isAbsolute(program)) throw new Error('The Codex account fixture must name its absolute program, runtime and script paths.');
+  return { program, runtime: fixture[0], script: fixture[1] };
 }
 
 // The rules in force for a project: the policy its owner accepted, read from
@@ -574,7 +620,19 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   }
   // The new place for a sign-in is kept from every wall from the start, though it does not exist yet.
   const hiddenNew = login.ok && newPlace !== null ? [join(realPath(dirname(newPlace)), basename(newPlace))] : [];
-  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : [])].map(realPath).concat(hiddenNew);
+  const codexFixture = codexAccountFixture();
+  let codexControlsRecovered = false;
+  try { codexControlsRecovered = await recoverCodexControls(db, () => new Date().toISOString()); }
+  catch { log('codex login: leftover control process records could not be recovered'); }
+  if (!codexControlsRecovered) log('codex login: a leftover control process could not be stopped');
+  const otherLoginPlaces = [...(login.ok ? [login.enclosing] : []), ...(newPlace === null ? [] : [newPlace])];
+  const recheckCodex = () => checkCodexHome(process.env, paths, otherLoginPlaces);
+  const codexHome = checkCodexHome(process.env, paths, otherLoginPlaces, codexFixture !== null);
+  if (codexFixture !== null && codexHome.ok && codexControlsRecovered) {
+    repairLoginExchange(db, codexHome.dir, newPlaceOf(codexHome.dir), () => new Date().toISOString(), CODEX_CLI);
+  }
+  const codexHidden = codexHome.ok ? [codexHome.enclosing, newPlaceOf(codexHome.dir)] : [];
+  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : []), ...codexHidden].map(realPath).concat(hiddenNew);
   const detect = (inputs: WallInputs): Promise<Wall> =>
     detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
   const NOTHING: WallInputs = { source: 'none', directories: [] };
@@ -671,13 +729,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
             return host;
           });
   const readCredential = credentialReader(process.env, paths.stateDir);
-  const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
+  const codexTurns = new Turns();
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: codexFixture ? fixtureCodexPolicy(codexFixture) : null, env: process.env, scratch: join(paths.stateDir, 'work'), wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
   let faults = new Set<Fault>();
   try {
     faults = loadFaults(log);
-    engine = new Engine({ db, executors: executors.source, log, now, faults, errors: keeper, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
+    engine = new Engine({ db, codexTurns, executors: executors.source, log, now, faults, errors: keeper, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     // A test-only view of the turns: each change is written to the named file as one line.
@@ -710,6 +770,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // same probe and the same way to read a key. The model API has no project, so its key is never a project's.
   const adapterFor = (executor: string, settings: ChoiceSettings): ExecutorAdapter | null => {
     if (executor === CLAUDE_CODE) return new ClaudeCodeExecutor(settings, probe);
+    if (executor === CODEX_CLI) return new CodexExecutor(settings, async () => codexAccount.launch());
     if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
     return null;
   };
@@ -769,7 +830,24 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     boundMs: () => longestCallSeconds(db) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, now, journal: keeper };
+  const codexDir = codexHome.ok ? codexHome.dir : null;
+  const codexExchanger: LoginExchanger = new LoginExchanger({
+    agent: CODEX_CLI, db, now, log, loginDir: codexDir,
+    refused: codexHome.ok ? null : codexHome.reason, turns: codexTurns,
+    otherHeld: () => codexLogout.isHeld(),
+    program: async () => codexAccount.program, probe: dir => codexAccount.probe(dir),
+    kick: orderId => engine.kick(orderId), boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
+    lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
+  });
+  const codexLogout: LogoutRunner = new LogoutRunner({
+    agent: CODEX_CLI, db, log, loginDir: codexDir,
+    refused: codexHome.ok ? null : codexHome.reason, turns: codexTurns,
+    otherHeld: () => codexExchanger.isHeld(),
+    program: async () => codexAccount.program, signOut: (program, dir) => codexAccount.signOut(program, dir),
+    boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
+    lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
+  });
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, codex: { account: codexAccount, login: codexExchanger, logout: codexLogout }, now, journal: keeper };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -791,6 +869,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       engine.abortTryouts();
       exchanger.stop();
       logout?.stop();
+      codexExchanger.stop();
+      codexLogout.stop();
+      await codexAccount.stop();
       const noticesStopped = notices.stop();
       server?.stop();
       // Each answer under way is written whole (or its client went away first).
@@ -1030,6 +1111,14 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     }
   } catch (error) {
     log(`claude login: the orders that waited could not be retried at the start: ${(error as Error).message}`);
+  }
+  if (codexAccount.enabled) {
+    try {
+      const closed = finishExchange(db, now, log, { onlyRenamed: true, agent: CODEX_CLI });
+      if (closed) for (const order of closed.went) engine.kick(order.orderId);
+    } catch {
+      log('codex login: the orders that waited could not be retried at the start');
+    }
   }
   notices.start();
   return { health, closed, close };

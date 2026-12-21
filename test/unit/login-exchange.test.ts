@@ -580,3 +580,27 @@ test('one reservation at a time across login and logout: each refuses while the 
   found('/bin/claude');
   assert.equal(slow.cancel((await asking).reservation).cancelled, true);
 });
+
+test('an interrupted Codex exchange repairs and retries only its own agent even with a Claude exchange open', async () => {
+  const p = await place();
+  const codexDir = join(p.base, 'vigivela-codex', 'login');
+  const codexNew = newPlaceOf(codexDir);
+  mkdirSync(codexDir, { recursive: true, mode: 0o700 });
+  mkdirSync(join(codexNew, 'former'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(codexDir, 'auth.json'), 'synthetic new grant', { mode: 0o600 });
+  writeFileSync(join(codexNew, 'former', 'auth.json'), 'synthetic former grant', { mode: 0o600 });
+  const claude = insertWanted(p.db, { who: 'person:owner', payer: 'subscription:max', at: now() });
+  const codex = insertWanted(p.db, { agent: 'codex-cli', who: 'person:owner', payer: 'subscription:plus', at: now() });
+  const claudeProject = seedProject(p.db, '/p/claude', 'claude-code', 'subscription:max');
+  const codexProject = seedProject(p.db, '/p/codex', 'codex-cli', 'subscription:plus');
+  const claudeOrder = seedOrder(p.db, claudeProject, { cause: 'login' });
+  const codexOrder = seedOrder(p.db, codexProject, { cause: 'quota' });
+  assert.equal(repairLoginExchange(p.db, codexDir, codexNew, now, 'codex-cli'), 'finished');
+  const outcome = finishExchange(p.db, now, () => {}, { agent: 'codex-cli', onlyRenamed: true });
+  assert.equal(outcome?.exchangeId, codex);
+  assert.deepEqual(outcome?.went.map(row => row.orderId), [codexOrder]);
+  assert.equal(getOrderById(p.db, claudeOrder)?.state, 'waiting_for_executor');
+  assert.equal(openExchange(p.db)?.exchangeId, claude);
+  assert.equal(openExchange(p.db, 'codex-cli'), undefined);
+  assert.equal(existsSync(codexNew), false);
+});

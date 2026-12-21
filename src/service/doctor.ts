@@ -215,9 +215,15 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
   const claude = claudeFinding(ctx, connections, project !== null);
   const choice = project === null ? null : choiceView(latestExecutorChoice(ctx.db, project.projectId));
   findings.push(claude.finding, modelApiFinding(connections, choice?.executor === MODEL_API), noticeFinding(ctx));
+  if (connections.codex) {
+    const codex = connections.codex;
+    findings.push(codex.status === 'ready'
+      ? ok('executor', 'codex-cli', `Codex CLI ${codex.version} is ready, paid for by ${codex.billingSource}.`)
+      : found('executor', 'codex-cli', 'attention', 'Codex CLI cannot be used.', codex.detail ?? 'Run "vigivela login".'));
+  }
   const wallUp = ctx.health.containment.mode !== 'unavailable';
   let ready: boolean;
-  if (project === null) ready = wallUp && claude.usable;
+  if (project === null) ready = wallUp && (claude.usable || connections.codex?.status === 'ready');
   else {
     const mine = projectFindings(ctx, project, choice, connections);
     findings.push(...mine.findings);

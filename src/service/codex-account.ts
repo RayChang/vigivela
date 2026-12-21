@@ -1,0 +1,236 @@
+// The Codex account control operations use a separate empty wall and are
+// counted by the Codex turn gate. The only enabled launcher before qualification
+// is an explicit local test fixture. A real account must not be probed here
+// until the live-provider gate has been agreed and passed.
+import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { findProgram, type Wall, type WallNeeds } from '../engine/wall.ts';
+import type { Turns } from '../engine/turns.ts';
+import type { ClaudeCodeHost } from '../executor/claude-code.ts';
+import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
+import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, privateCodexAuth, codexLoginEnvironment, type CodexHome } from '../executor/codex-login.ts';
+import { CODEX_VERSION, CodexFailure, CodexProtocol, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
+import type { CodexLaunch } from '../executor/codex.ts';
+import { startChild, stopGroup, type StartedChild } from '../executor/process.ts';
+import type { LoginShowResult } from '../core/protocol.ts';
+import { SCHEMA_VERSION } from '../core/contracts.ts';
+import { isRecord } from '../executor/brief.ts';
+import { endCodexControl, openCodexControls, recordCodexControl } from '../store/login-exchanges.ts';
+import type { Database } from '../store/database.ts';
+
+export async function recoverCodexControls(db: Database, now: () => string): Promise<boolean> {
+  const results = await Promise.all(openCodexControls(db).map(async row => {
+    if (!(await stopGroup(row.process))) return false;
+    endCodexControl(db, row.controlId, now());
+    return true;
+  }));
+  return results.every(Boolean);
+}
+
+export interface CodexAccountFixture {
+  program: string;
+  runtime: string;
+  script: string;
+}
+
+// Each qualified binary has explicit, operation-specific grants. Until the
+// owner reviews the native live qualification, only the offline fixture
+// provides a policy to the service.
+export interface CodexLaunchPolicy {
+  program: string;
+  version: string;
+  read: readonly string[];
+  accountHosts: readonly string[];
+  inferenceHosts: readonly string[];
+  logoutHosts: readonly string[];
+}
+
+export function fixtureCodexPolicy(fixture: CodexAccountFixture): CodexLaunchPolicy {
+  return {
+    program: fixture.program,
+    version: CODEX_VERSION,
+    read: [fixture.program, fixture.runtime, dirname(fixture.script)],
+    accountHosts: [], inferenceHosts: [], logoutHosts: [],
+  };
+}
+
+interface Deps {
+  home: CodexHome;
+  recheck: () => CodexHome;
+  policy: CodexLaunchPolicy | null;
+  env: NodeJS.ProcessEnv;
+  scratch: string;
+  wall: Wall;
+  turns: Turns;
+  db: Database;
+  recovered: boolean;
+}
+
+export class CodexAccount {
+  private readonly deps: Deps;
+  private readonly homesInUse = new Map<string, Promise<void>>();
+  private readonly controls = new Set<Promise<unknown>>();
+  private readonly children = new Set<StartedChild>();
+  private stopping = false;
+  private blocked = false;
+  constructor(deps: Deps) { this.deps = deps; }
+  get program(): string | null { return this.deps.policy?.program ?? findProgram('codex', this.deps.env.PATH); }
+  get enabled(): boolean { return !this.stopping && !this.blocked && this.deps.recovered && this.deps.policy?.version === CODEX_VERSION && this.deps.home.ok && this.walled; }
+  private home(): CodexHome {
+    const current = this.deps.recheck();
+    if (current.ok && this.deps.home.ok && current.dir === this.deps.home.dir) return current;
+    return current.ok ? { ok: false, reason: 'The Codex login place changed.' } : current;
+  }
+
+  // A single managed grant must have one user at a time. Candidate homes are
+  // independent, and a waiting login exchange is governed by the turn gate.
+  private async acquire(dir: string): Promise<() => void> {
+    const before = this.homesInUse.get(dir);
+    let done!: () => void;
+    const next = new Promise<void>(resolve => { done = resolve; });
+    this.homesInUse.set(dir, next);
+    await before;
+    return () => {
+      if (this.homesInUse.get(dir) === next) this.homesInUse.delete(dir);
+      done();
+    };
+  }
+  private get walled(): boolean { return this.deps.wall.containment.mode === 'srt'; }
+
+  show(): LoginShowResult {
+    const home = this.home();
+    const ok = this.enabled && home.ok;
+    return { schemaVersion: SCHEMA_VERSION, ok, dir: ok && home.ok ? home.dir : null,
+      reason: ok ? null : !home.ok ? home.reason : !this.deps.recovered || this.blocked ? 'A previous Codex control process could not be stopped.' : !this.walled ? 'Codex requires the sandbox runtime wall.' : CODEX_LOGIN_PENDING,
+      present: ok && home.ok && privateCodexAuth(home.dir), program: this.program, walled: this.walled };
+  }
+
+  // The private grant is named, never opened. A dedicated fixture does not
+  // receive any network route; the real operation allowlist is a later gate.
+  private needs(dir: string, operation: 'account' | 'inference' | 'logout'): WallNeeds {
+    const policy = this.deps.policy;
+    if (!this.enabled || !policy) throw new CodexFailure('confinement', CODEX_LOGIN_PENDING);
+    const hosts = operation === 'account' ? policy.accountHosts : operation === 'inference' ? policy.inferenceHosts : policy.logoutHosts;
+    return { hosts, read: [...policy.read, dir], write: [dir],
+      inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true };
+  }
+
+  async launch(): Promise<CodexLaunch> {
+    const home = this.home();
+    if (!this.enabled || !home.ok || !this.program) throw new CodexFailure('confinement', this.show().reason ?? CODEX_LOGIN_PENDING);
+    const release = await this.acquire(home.dir);
+    try {
+      if (!privateCodexAuth(home.dir)) throw new CodexFailure('login', 'Vigivela has no usable Codex login. Run "vigivela login".');
+      const account = await this.probeOnce(home.dir);
+      if (account.status !== 'ready') throw new CodexFailure(account.status === 'login_required' ? 'login' : 'other', account.detail ?? 'Codex account preflight failed.');
+      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...this.needs(home.dir, 'inference'), environment: { CODEX_HOME: home.dir } }, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  private control<T>(dir: string, argv: string[], duplex: boolean, read: (child: StartedChild) => Promise<T>): Promise<T> {
+    const operation = this.runControl(dir, argv, duplex, read);
+    this.controls.add(operation);
+    void operation.then(() => this.controls.delete(operation), () => this.controls.delete(operation));
+    return operation;
+  }
+
+  private async runControl<T>(dir: string, argv: string[], duplex: boolean, read: (child: StartedChild) => Promise<T>): Promise<T> {
+    if (!this.enabled) throw new Error('Codex control is unavailable.');
+    mkdirSync(this.deps.scratch, { recursive: true, mode: 0o700 });
+    const empty = mkdtempSync(join(this.deps.scratch, 'codex-control-'));
+    let child: StartedChild | undefined;
+    let controlId: string | undefined;
+    let walled: Awaited<ReturnType<Wall['wrap']>> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      walled = await this.deps.wall.wrap(argv, { root: empty, source: empty, writable: false, hidden: [] }, codexLoginEnvironment(this.deps.env, dir), this.needs(dir, duplex ? 'account' : 'logout'));
+      if (!this.enabled) throw new Error('Codex control is unavailable.');
+      child = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(duplex ? { duplex: true } : {}) }, new Date().toISOString());
+      this.children.add(child);
+      const record = child.record;
+      controlId = recordCodexControl(this.deps.db, duplex ? 'probe' : 'logout', record);
+      timer = setTimeout(() => void stopGroup(record, 0), 15_000);
+      return await read(child);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (child && !(await stopGroup(child.record, 0))) {
+        this.blocked = true;
+        throw new Error('The Codex control process could not be stopped.');
+      }
+      try {
+        if (child) {
+          child.release();
+          this.children.delete(child);
+          if (controlId) endCodexControl(this.deps.db, controlId, new Date().toISOString());
+        }
+      } catch (error) {
+        this.blocked = true;
+        throw error;
+      } finally {
+        walled?.release();
+        rmSync(empty, { recursive: true, force: true });
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true;
+    await Promise.allSettled([...this.children].map(child => stopGroup(child.record, 0)));
+    await Promise.allSettled([...this.controls]);
+  }
+
+  async probe(dir?: string): Promise<ClaudeCodeHost> {
+    const base = { program: this.program, version: this.deps.policy?.version ?? null, billingSource: null };
+    const home = this.home();
+    if (!this.enabled || !home.ok) return { ...base, status: 'unavailable', detail: this.show().reason };
+    const stage = join(dirname(home.enclosing), basename(home.enclosing) + '-new', 'login');
+    const selected = dir ?? home.dir;
+    if (selected !== home.dir && selected !== stage) return { ...base, status: 'unavailable', detail: 'The Codex login place is not held by this service.' };
+    return this.deps.turns.counted('look', async () => {
+      const release = await this.acquire(selected);
+      try { return await this.probeOnce(selected); } finally { release(); }
+    });
+  }
+
+  private async probeOnce(selected: string): Promise<ClaudeCodeHost> {
+    const base = { program: this.program, version: this.deps.policy?.version ?? null, billingSource: null };
+    if (!privateCodexAuth(selected)) return { ...base, status: 'login_required', detail: 'Vigivela has no usable Codex login.' };
+    try {
+      const payer = await this.control(selected, [this.program!, ...CODEX_AUTH_ARGS, 'app-server'], true, async child => {
+        const protocol = new CodexProtocol(child.channel!);
+        await protocol.initialize();
+        const found = payerOf(await protocol.request('account/read', { refreshToken: false }));
+        const limits = await protocol.request('account/rateLimits/read', PASSIVE_LIMITS);
+        const snapshot = isRecord(limits.rateLimitsByLimitId) && isRecord(limits.rateLimitsByLimitId.codex) ? limits.rateLimitsByLimitId.codex : limits.rateLimits;
+        if (!isRecord(snapshot) || 'subscription:' + snapshot.planType !== found ||
+            snapshot.spendControlReached !== false || !isRecord(snapshot.credits) ||
+            snapshot.credits.hasCredits !== false || snapshot.credits.unlimited !== false ||
+            typeof limits.ordinaryUsageAllowed !== 'boolean') throw new Error('Uncorroborated included subscription metadata.');
+        child.channel!.closeInput();
+        if ((await child.exited).code !== 0 || !privateCodexAuth(selected)) throw new Error('Incomplete check.');
+        await protocol.finish();
+        return found;
+      });
+      return { ...base, status: 'ready', billingSource: payer, detail: null };
+    } catch (error) {
+      return { ...base, status: error instanceof CodexFailure && error.reason === 'login' ? 'login_required' : 'unavailable', detail: 'Codex could not confirm its managed subscription login.' };
+    }
+  }
+
+  async signOut(program: string, dir: string): Promise<boolean> {
+    const home = this.home();
+    if (!this.enabled || !home.ok || dir !== home.dir || program !== this.program) return false;
+    const release = await this.acquire(dir);
+    try {
+      if (!privateCodexAuth(dir)) return false;
+      return await this.control(dir, [program, ...CODEX_AUTH_ARGS, 'logout'], false, async child => {
+        if ((await child.exited).code !== 0) return false;
+        try { lstatSync(join(dir, 'auth.json')); return false; }
+        catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+      });
+    } catch { return false; } finally { release(); }
+  }
+}

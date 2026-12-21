@@ -26,10 +26,11 @@ import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { retryBySignIn, type SignInRetries } from '../engine/login-retries.ts';
 import type { Turns } from '../engine/turns.ts';
+import { privateCodexAuth } from '../executor/codex-login.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { getOrderById, listOpenOrderIds } from '../store/orders.ts';
-import { insertWanted, markDone, markFailed, markRenamed, openExchange } from '../store/login-exchanges.ts';
+import { insertWanted, markDone, markFailed, markRenamed, openExchange, type LoginAgent } from '../store/login-exchanges.ts';
 import { latestChoicesOfProjects } from '../store/executors.ts';
 import { latestMachineSettings } from '../store/machine.ts';
 import { DEFAULT_CALL_TIMEOUT_SECONDS } from './executors.ts';
@@ -100,7 +101,7 @@ export type NewLoginCheck = { ok: true } | { ok: false; reason: string };
 // The new place holds the login and the program's lock beside it, and nothing else; the login is a real directory and its
 // `.credentials.json` a real file (on a Mac that file is what shows that the sign-in stayed out of the keychain). Nothing
 // is opened. A reason names no directory.
-export function checkNewLogin(place: string): NewLoginCheck {
+export function checkNewLogin(place: string, agent: LoginAgent = CLAUDE_CODE): NewLoginCheck {
   try {
     const stat = lstatSync(place);
     if (!stat.isDirectory()) return { ok: false, reason: 'The new place is not a directory.' };
@@ -108,7 +109,9 @@ export function checkNewLogin(place: string): NewLoginCheck {
     if ((stat.mode & 0o777) !== 0o700) return { ok: false, reason: 'The new place is not private to its owner (mode 0700).' };
     if (readdirSync(place).some((entry) => entry !== 'login' && entry !== 'login.lock')) return { ok: false, reason: 'The new place holds something other than the login and its lock.' };
     if (!lstatSync(join(place, 'login')).isDirectory()) return { ok: false, reason: 'The new login is not a directory.' };
-    if (!lstatSync(join(place, 'login', '.credentials.json')).isFile()) return { ok: false, reason: 'The sign-in left no login file.' };
+    const auth = lstatSync(join(place, 'login', agent === CLAUDE_CODE ? '.credentials.json' : 'auth.json'));
+    if (agent === 'codex-cli' && !privateCodexAuth(join(place, 'login'))) return { ok: false, reason: 'The Codex login file is not a private, unlinked file.' };
+    if (!auth.isFile()) return { ok: false, reason: 'The sign-in left no login file.' };
   } catch {
     return { ok: false, reason: 'The sign-in left no login in the new place.' };
   }
@@ -118,31 +121,31 @@ export function checkNewLogin(place: string): NewLoginCheck {
 // --- Who pays ------------------------------------------------------------------------------------------
 
 // The projects whose agreed payer is not `payer`, and the machine's default if it is not. A payer is compared whole.
-export function payerDifferences(payer: string, projects: { projectId: string; root: string; executor: string; billingSource: string | null }[], machine: { executor: string; billingSource: string } | null): LoginPayerDifference[] {
+export function payerDifferences(payer: string, projects: { projectId: string; root: string; executor: string; billingSource: string | null }[], machine: { executor: string; billingSource: string } | null, agent: LoginAgent = CLAUDE_CODE): LoginPayerDifference[] {
   const found: LoginPayerDifference[] = [];
   for (const p of projects) {
-    if (p.executor !== CLAUDE_CODE || p.billingSource === null || p.billingSource === payer) continue;
+    if (p.executor !== agent || p.billingSource === null || p.billingSource === payer) continue;
     found.push({ kind: 'project', projectId: p.projectId, root: p.root, agreed: p.billingSource });
   }
-  if (machine !== null && machine.executor === CLAUDE_CODE && machine.billingSource !== payer) found.push({ kind: 'machine', projectId: null, root: null, agreed: machine.billingSource });
+  if (machine !== null && machine.executor === agent && machine.billingSource !== payer) found.push({ kind: 'machine', projectId: null, root: null, agreed: machine.billingSource });
   return found;
 }
 
-function differencesInStore(db: Database, payer: string): LoginPayerDifference[] {
+function differencesInStore(db: Database, payer: string, agent: LoginAgent): LoginPayerDifference[] {
   const projects = latestChoicesOfProjects(db).map((c) => ({ projectId: c.projectId, root: c.root, executor: c.executor, billingSource: c.settings?.billingSource ?? null }));
   const machine = latestMachineSettings(db);
   const own = machine?.executor != null && machine.settings !== null ? { executor: machine.executor, billingSource: machine.settings.billingSource } : null;
-  return payerDifferences(payer, projects, own);
+  return payerDifferences(payer, projects, own, agent);
 }
 
 // The longest time one call of Claude Code may take under any agreement on this machine: the projects' choices and the
 // machine's default (the setting `--call-timeout`). A running call ends by then, so a wanted exchange waits no longer.
-export function longestCallSeconds(db: Database): number {
+export function longestCallSeconds(db: Database, agent: LoginAgent = CLAUDE_CODE): number {
   const seconds = latestChoicesOfProjects(db)
-    .filter((c) => c.executor === CLAUDE_CODE)
+    .filter((c) => c.executor === agent)
     .map((c) => c.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
   const machine = latestMachineSettings(db);
-  if (machine?.executor === CLAUDE_CODE) seconds.push(machine.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
+  if (machine?.executor === agent) seconds.push(machine.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
   return seconds.length === 0 ? DEFAULT_CALL_TIMEOUT_SECONDS : Math.max(...seconds);
 }
 
@@ -160,13 +163,13 @@ export type Repaired = 'nothing' | 'restored' | 'finished' | 'cleared' | 'comple
 //     left open: its orders are retried after the engine has started, and the retries close it (finishExchange).
 // (Also: nothing in the new place and no login at all, with an exchange open: it has failed.) A finished exchange is never
 // changed. Whatever else lies in the new place is cleared: at the start no reservation holds it.
-export function repairLoginExchange(db: Database, loginDir: string, newPlace: string, now: () => string): Repaired {
+export function repairLoginExchange(db: Database, loginDir: string, newPlace: string, now: () => string, agent: LoginAgent = CLAUDE_CODE): Repaired {
   const former = join(newPlace, 'former');
   const fresh = join(newPlace, 'login');
   const hasFormer = kindOf(former) !== 'none';
   const hasFresh = kindOf(fresh) !== 'none';
   const hasLogin = kindOf(loginDir) !== 'none';
-  const open = openExchange(db);
+  const open = openExchange(db, agent);
   const finish = (_done: false, reason: string): void => {
     if (open === undefined) return;
     transaction(db, () => markFailed(db, open.exchangeId, now(), reason));
@@ -214,12 +217,12 @@ export function repairLoginExchange(db: Database, loginDir: string, newPlace: st
 // and retries nothing. Inside the transaction: the hold on the login is lifted, each order's blocks end by the person, its
 // state moves on, and the `shadow` conclusions beside are marked (src/engine/login-retries.ts). Outside it: the engine is
 // asked to go on with the orders (`kick`), which only starts their work, and the log. Null where no exchange is open (at a start: none that the repair left renamed).
-export function finishExchange(db: Database, now: () => string, log: (message: string) => void, options: { onlyRenamed?: boolean; via?: string | null } = {}): ({ exchangeId: string } & SignInRetries) | null {
-  const open = openExchange(db);
+export function finishExchange(db: Database, now: () => string, log: (message: string) => void, options: { onlyRenamed?: boolean; via?: string | null; agent?: LoginAgent } = {}): ({ exchangeId: string } & SignInRetries) | null {
+  const open = openExchange(db, options.agent ?? CLAUDE_CODE);
   if (open === undefined || (options.onlyRenamed === true && open.state !== 'renamed')) return null;
   return transaction(db, () => {
     markRenamed(db, open.exchangeId);
-    const retried = retryBySignIn(db, open.who, now(), log, options.via ?? null);
+    const retried = retryBySignIn(db, open.who, now(), log, options.via ?? null, open.agent);
     markDone(db, open.exchangeId, now());
     return { exchangeId: open.exchangeId, ...retried };
   });
@@ -228,6 +231,7 @@ export function finishExchange(db: Database, now: () => string, log: (message: s
 // --- The exchange ----------------------------------------------------------------------------------------
 
 export interface ExchangerDeps {
+  agent?: LoginAgent;
   db: Database;
   now: () => string;
   log: (message: string) => void;
@@ -287,6 +291,9 @@ export class LoginExchanger {
     this.schedule = deps.schedule ?? realSchedule;
   }
 
+  private get agent(): LoginAgent { return this.deps.agent ?? CLAUDE_CODE; }
+  private get label(): string { return this.agent === CLAUDE_CODE ? 'Claude Code' : 'Codex CLI'; }
+
   // Whether a sign-in holds the new place (reserved, or waiting for the exchange).
   isHeld(): boolean {
     return this.current?.state === 'holds';
@@ -295,7 +302,7 @@ export class LoginExchanger {
   // Makes the new place anew, and reserves it for this command.
   async prepare(): Promise<LoginPrepareResult> {
     const { loginDir } = this.deps;
-    if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? `Vigivela's login for ${this.label} cannot be kept here.`);
     if (this.isHeld()) {
       throw new VigivelaError('claim_conflict', 'Another "vigivela login" holds the new place. Wait for it to end, or break it off.');
     }
@@ -311,16 +318,16 @@ export class LoginExchanger {
   // Checks the new login, and says who pays and which agreements differ.
   async check(id: string): Promise<LoginCheckResult> {
     const held = this.held(id);
-    const files = checkNewLogin(held.place);
+    const files = checkNewLogin(held.place, this.agent);
     if (!files.ok) throw new VigivelaError('executor_unavailable', files.reason);
     const host = await this.deps.probe(held.dir);
     this.held(id);
     if (host.status !== 'ready' || host.billingSource === null) {
-      throw new VigivelaError('executor_unavailable', host.status === 'login_required' ? 'Claude Code says it is not signed in with the new login.' : (host.detail ?? 'Claude Code did not answer as expected with the new login.'));
+      throw new VigivelaError('executor_unavailable', host.status === 'login_required' ? `${this.label} says it is not signed in with the new login.` : (host.detail ?? `${this.label} did not answer as expected with the new login.`));
     }
     held.checked = host.billingSource;
     const first = this.deps.loginDir === null || kindOf(this.deps.loginDir) === 'none';
-    return { schemaVersion: SCHEMA_VERSION, payer: host.billingSource, differing: differencesInStore(this.deps.db, host.billingSource), first };
+    return { schemaVersion: SCHEMA_VERSION, payer: host.billingSource, differing: differencesInStore(this.deps.db, host.billingSource, this.agent), first };
   }
 
   // The exchange is wanted, with the payer the owner saw. Where no Claude Code program runs it is made at once. Otherwise every
@@ -330,10 +337,10 @@ export class LoginExchanger {
   replace(id: string, payer: string, requester: string | null, via: string | null = null): LoginReplaceResult {
     const held = this.held(id);
     const loginDir = this.deps.loginDir;
-    if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? `Vigivela's login for ${this.label} cannot be kept here.`);
     if (held.checked === null) throw new VigivelaError('invalid_request', 'The new login was not checked yet: ask login.check first.');
     if (payer !== held.checked) throw new VigivelaError('invalid_request', 'The payer is not the one the check found. Nothing was changed; check again.');
-    const check = checkNewLogin(held.place);
+    const check = checkNewLogin(held.place, this.agent);
     if (!check.ok) throw new VigivelaError('executor_unavailable', check.reason);
     if (held.waiting !== null) return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
     const { turns } = this.deps;
@@ -345,8 +352,8 @@ export class LoginExchanger {
     held.cancelBound = this.schedule(() => {
       if (held.state !== 'holds' || held.waiting === null) return;
       const seconds = Math.round(this.deps.boundMs() / 1000);
-      this.deps.log('claude login: the exchange waited too long for the programs that run');
-      this.end(held, 'ended', `Claude Code programs were still running after ${seconds} seconds, the longest one call may take, so the login was not exchanged. Nothing was changed: the former login is in force. Sign in again when they have ended.`);
+      this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' login: the exchange waited too long for the programs that run');
+      this.end(held, 'ended', `${this.label} programs were still running after ${seconds} seconds, the longest one call may take, so the login was not exchanged. Nothing was changed: the former login is in force. Sign in again when they have ended.`);
     }, this.deps.boundMs());
     // Called in the step in which the last turn ends: nothing can start between this and the renames below, which do not yield.
     turns.want(() => {
@@ -365,14 +372,14 @@ export class LoginExchanger {
 
   // The exchange itself, made with no step that yields: no turn can begin in between.
   private make(held: Reservation, loginDir: string, payer: string, requester: string | null, via: string | null): void {
-    const check = checkNewLogin(held.place);
+    const check = checkNewLogin(held.place, this.agent);
     if (!check.ok) {
       this.end(held, 'ended', check.reason);
       throw new VigivelaError('executor_unavailable', check.reason);
     }
     const who = `person:${requester ?? 'unknown'}`;
     const at = (point: ExchangePoint): void => this.deps.fault?.(point);
-    const id2 = transaction(this.deps.db, () => insertWanted(this.deps.db, { who, payer, at: this.deps.now() }));
+    const id2 = transaction(this.deps.db, () => insertWanted(this.deps.db, { who, payer, at: this.deps.now(), agent: this.agent }));
     try {
       at('after_record');
       const hadLogin = kindOf(loginDir) !== 'none';
@@ -382,29 +389,29 @@ export class LoginExchanger {
       at('after_second_rename');
       rmSync(join(held.place, 'former'), { recursive: true, force: true });
       at('after_delete');
-      const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log, { via });
+      const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log, { via, agent: this.agent });
       held.went = closed?.went ?? [];
       held.failed = closed?.failed ?? [];
       clearNewPlace(held.place);
     } catch (error) {
       // A step failed: the same repair as at a start puts the files in order. Where both renames were made the new login is in
       // force (and the exchange counts as made); otherwise the former is.
-      this.deps.log(`claude login: the exchange could not be made: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
+      this.deps.log(`${this.agent === CLAUDE_CODE ? 'claude' : 'codex'} login: the exchange could not be made: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
       let repaired: Repaired | null = null;
       try {
-        repaired = repairLoginExchange(this.deps.db, loginDir, held.place, this.deps.now);
+        repaired = repairLoginExchange(this.deps.db, loginDir, held.place, this.deps.now, this.agent);
       } catch {
-        this.deps.log('claude login: the files could not be put in order; the next start repairs them');
+        this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' login: the files could not be put in order; the next start repairs them');
       }
       const newInForce = repaired === 'finished' || repaired === 'completed';
       if (newInForce) {
         // The record was left open by the repair: the orders go on now, if they can, or at the next start.
         try {
-          const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log, { via });
+          const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log, { via, agent: this.agent });
           held.went = closed?.went ?? [];
           held.failed = closed?.failed ?? [];
         } catch {
-          this.deps.log('claude login: the orders that waited could not be retried now; the next start retries them');
+          this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' login: the orders that waited could not be retried now; the next start retries them');
         }
         this.kickAll(held.went);
         this.end(held, 'done', null);
@@ -414,7 +421,7 @@ export class LoginExchanger {
       this.end(held, 'ended', `The exchange could not be made. ${words}`);
       throw new VigivelaError('internal', `The exchange could not be made. ${words} Nothing of it was changed.`);
     }
-    this.deps.log(`claude login: exchanged; ${held.went.length} order(s) went on`);
+    this.deps.log(`${this.agent === CLAUDE_CODE ? 'claude' : 'codex'} login: exchanged; ${held.went.length} order(s) went on`);
     this.kickAll(held.went);
     this.end(held, 'done', null);
   }
@@ -459,7 +466,7 @@ export class LoginExchanger {
     r.cancel();
     r.cancel = this.schedule(() => {
       if (r.state !== 'holds') return;
-      this.deps.log('claude login: the reservation lapsed');
+      this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' login: the reservation lapsed');
       this.end(r, 'ended', `The reservation lapsed: no question came for ${this.deps.lapseMs / 1000} seconds.`);
     }, this.deps.lapseMs);
   }
@@ -479,7 +486,7 @@ export class LoginExchanger {
     try {
       clearNewPlace(r.place);
     } catch {
-      this.deps.log('claude login: the new place could not be cleared; the next start or the next sign-in clears it');
+      this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' login: the new place could not be cleared; the next start or the next sign-in clears it');
     }
   }
 }
@@ -497,8 +504,8 @@ function whatRuns(turns: Turns): string[] {
 // --- `vigivela logout`: the sign-out of Vigivela's own login ---------------------------------------------------
 
 // The open orders of the projects whose chosen executor is Claude Code on a subscription: after a sign-out they wait for a login.
-export function openOrdersOnSubscription(db: Database): LoginRetried[] {
-  const projects = new Map(latestChoicesOfProjects(db).filter((c) => c.executor === CLAUDE_CODE && (c.settings?.billingSource ?? '').startsWith('subscription:')).map((c) => [c.projectId as string, c]));
+export function openOrdersOnSubscription(db: Database, agent: LoginAgent = CLAUDE_CODE): LoginRetried[] {
+  const projects = new Map(latestChoicesOfProjects(db).filter((c) => c.executor === agent && (c.settings?.billingSource ?? '').startsWith('subscription:')).map((c) => [c.projectId as string, c]));
   const found: LoginRetried[] = [];
   for (const orderId of listOpenOrderIds(db)) {
     const row = getOrderById(db, orderId);
@@ -511,6 +518,7 @@ export function openOrdersOnSubscription(db: Database): LoginRetried[] {
 const LOGOUT_HOLDS = 'Another "vigivela logout" holds the sign-out. Wait for it to end, or break it off.';
 
 export interface LogoutDeps {
+  agent?: LoginAgent;
   // Whether a sign-in holds the login: only one of the two may hold it at a time.
   otherHeld?: () => boolean;
   db: Database;
@@ -555,13 +563,16 @@ export class LogoutRunner {
     this.schedule = deps.schedule ?? realSchedule;
   }
 
+  private get agent(): LoginAgent { return this.deps.agent ?? CLAUDE_CODE; }
+  private get label(): string { return this.agent === CLAUDE_CODE ? 'Claude Code' : 'Codex CLI'; }
+
   // Whether a sign-out is reserved or under way.
   isHeld(): boolean {
     return this.current?.state === 'holds';
   }
 
   async prepare(): Promise<LogoutPrepareResult> {
-    if (this.deps.loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (this.deps.loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? `Vigivela's login for ${this.label} cannot be kept here.`);
     if (this.isHeld()) throw new VigivelaError('claim_conflict', LOGOUT_HOLDS);
     if (this.deps.otherHeld?.() === true) throw new VigivelaError('claim_conflict', 'Another "vigivela login" holds the new place. Wait for it to end, or break it off.');
     // Held from this step on, before the program is looked for, so that a login asked for meanwhile is refused.
@@ -570,22 +581,22 @@ export class LogoutRunner {
     this.keepAlive(r);
     const program = await this.deps.program();
     r.program = program;
-    return { schemaVersion: SCHEMA_VERSION, reservation: r.id, program, orders: openOrdersOnSubscription(this.deps.db), lapseSeconds: this.deps.lapseMs / 1000 };
+    return { schemaVersion: SCHEMA_VERSION, reservation: r.id, program, orders: openOrdersOnSubscription(this.deps.db, this.agent), lapseSeconds: this.deps.lapseMs / 1000 };
   }
 
   run(id: string): LogoutRunResult {
     const r = this.held(id);
     const dir = this.deps.loginDir;
-    if (dir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
-    if (r.program === null) throw new VigivelaError('executor_unavailable', 'Claude Code is not installed for the service, so it cannot be signed out.');
+    if (dir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? `Vigivela's login for ${this.label} cannot be kept here.`);
+    if (r.program === null) throw new VigivelaError('executor_unavailable', `${this.label} is not installed for the service, so it cannot be signed out.`);
     if (r.waiting) return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
     const program = r.program;
     r.waiting = true;
     r.cancelBound = this.schedule(() => {
       if (r.state !== 'holds' || r.signing) return;
       const seconds = Math.round(this.deps.boundMs() / 1000);
-      this.deps.log('claude logout: the sign-out waited too long for the programs that run');
-      this.end(r, 'ended', `Claude Code programs were still running after ${seconds} seconds, the longest one call may take, so the login was not cleared. Nothing was changed: the login is in force. Sign out again when they have ended.`);
+      this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' logout: the sign-out waited too long for the programs that run');
+      this.end(r, 'ended', `${this.label} programs were still running after ${seconds} seconds, the longest one call may take, so the login was not cleared. Nothing was changed: the login is in force. Sign out again when they have ended.`);
     }, this.deps.boundMs());
     // Called in the step in which the last turn ends (at once where none runs): nothing can start before `release`.
     this.deps.turns.want(() => {
@@ -605,7 +616,7 @@ export class LogoutRunner {
   }
 
   private settle(r: LogoutReservation, ok: boolean): void {
-    this.deps.log(ok ? 'claude logout: signed out' : 'claude logout: the program\'s sign-out did not finish');
+    this.deps.log(ok ? (this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' logout: signed out' : (this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' logout: the program\'s sign-out did not finish');
     // The holds end with the sign-out, whatever came of it.
     this.end(r, ok ? 'done' : 'ended', ok ? null : 'The sign-out did not finish. "vigivela doctor" shows whether the login still works.');
   }
@@ -643,7 +654,7 @@ export class LogoutRunner {
     r.cancel();
     r.cancel = this.schedule(() => {
       if (r.state !== 'holds' || r.signing) return;
-      this.deps.log('claude logout: the reservation lapsed');
+      this.deps.log((this.agent === CLAUDE_CODE ? 'claude' : 'codex') + ' logout: the reservation lapsed');
       this.end(r, 'ended', `The reservation lapsed: no question came for ${this.deps.lapseMs / 1000} seconds.`);
     }, this.deps.lapseMs);
   }

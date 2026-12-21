@@ -1,0 +1,138 @@
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { chmodSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkCodexHome, privateCodexAuth } from '../../src/executor/codex-login.ts';
+import { recoverCodexControls } from '../../src/service/codex-account.ts';
+import { isRunning, startChild, stopGroup } from '../../src/executor/process.ts';
+import { openDatabase } from '../../src/store/database.ts';
+import { openCodexControls, recordCodexControl } from '../../src/store/login-exchanges.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+afterEach(cleanup);
+import { CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
+import type { AgentTools } from '../../src/executor/agent-tools.ts';
+
+const now = Date.UTC(2026, 11, 21);
+const payer = 'subscription:plus';
+const epoch = now / 1000;
+const limits = { ordinaryUsageAllowed: false, rateLimits: { planType: 'plus', spendControlReached: false, rateLimitReachedType: 'rate_limit_reached', credits: { hasCredits: false, unlimited: false }, primary: { usedPercent: 100, resetsAt: epoch + 3600 }, secondary: { usedPercent: 100, resetsAt: epoch + 7200 } } };
+test('only a confirmed included quota can pass and the later exhausted window governs the wait', () => {
+  assert.equal(payerOf({ account: { type: 'chatgpt', planType: 'plus', email: 'synthetic@example.invalid' } }), payer);
+  assert.throws(() => payerOf({ account: { type: 'apiKey' } }), /managed ChatGPT/);
+  assert.deepEqual(passingLimit(limits, payer, now), { until: new Date(now + 7200_000).toISOString() });
+  assert.equal(passingLimit({ ...limits, ordinaryUsageAllowed: true }, payer, now), null);
+  assert.equal(passingLimit({ ...limits, rateLimits: { ...limits.rateLimits, spendControlReached: true } }, payer, now), null);
+  assert.equal(passingLimit(limits, 'subscription:pro', now), null);
+  assert.deepEqual(passingLimit({ ...limits, rateLimits: { ...limits.rateLimits, secondary: { usedPercent: 100 } } }, payer, now), { until: null });
+  assert.equal(passingLimit({ ...limits, rateLimits: { ...limits.rateLimits, credits: { hasCredits: true, unlimited: false } } }, payer, now), null);
+});
+
+test('only cumulative usage is counted, with cache and reasoning included exactly once', () => {
+  assert.deepEqual(usageOfTotal({ inputTokens: 12, outputTokens: 5, cachedInputTokens: 3, reasoningOutputTokens: 2, totalTokens: 17 }),
+    { inputTokens: 12, outputTokens: 5, totalTokens: 17, cacheReadTokens: 3, cacheWriteTokens: 0 });
+  assert.equal(usageOfTotal({ inputTokens: 12, outputTokens: 5, cachedInputTokens: 3, reasoningOutputTokens: 2, totalTokens: 99 }).totalTokens, null);
+});
+
+const start = { id: 1, result: { isolatedDynamicTools: true, model: 'fixture', modelProvider: 'openai', approvalPolicy: 'never', thread: { id: 'thread', cliVersion: '0.179.0', ephemeral: true, environments: [] } } };
+const turn = { id: 2, result: { turn: { id: 'turn' } } };
+const input = { instructions: 'test only', brief: 'private order', schema: {}, payer, model: 'fixture' };
+function mock(frames: unknown[]) {
+  let calls = 0;
+  const sent: unknown[] = [];
+  const protocol = new CodexProtocol({ send: async value => { sent.push(value); }, receive: async () => { if (!frames.length) throw new Error('closed'); return frames.shift(); }, closeInput: () => {} });
+  const tools: AgentTools = { functions: [], start: async () => { throw new Error('unused'); }, call: async () => { calls++; return { ok: true, value: 'value' }; } };
+  return { protocol, tools, sent, calls: () => calls };
+}
+
+test('no brief reaches an unacknowledged thread, and a foreign callback cannot reach the broker', async () => {
+  const refused = mock([{ ...start, result: { ...start.result, isolatedDynamicTools: false } }]);
+  await assert.rejects(runTurn(refused.protocol, refused.tools, input, emptyObservation()), /isolated thread/);
+  assert.equal(refused.sent.length, 1);
+  assert.ok(!JSON.stringify(refused.sent).includes('private order'));
+
+  const foreign = mock([start, turn, { id: 'call', method: 'item/tool/call', params: { threadId: 'other', turnId: 'turn', callId: 'id', tool: 'replace_file', arguments: {} } }]);
+  await assert.rejects(runTurn(foreign.protocol, foreign.tools, input, emptyObservation()), /unexpected protocol/);
+  assert.equal(foreign.calls(), 0);
+});
+
+test('a correlated callback received before the turn reply works and only a completed structured answer succeeds', async () => {
+  const callback = { id: 'call', method: 'item/tool/call', params: { threadId: 'thread', turnId: 'turn', callId: 'id', tool: 'read_file', arguments: {} } };
+  const event = (method: string, extra: unknown) => ({ method, params: { threadId: 'thread', turnId: 'turn', ...(extra as object) } });
+  const answer = event('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '{"outcome":"done"}' } });
+  const mockTurn = mock([start, callback, turn, answer, event('turn/completed', { turn: { id: 'turn', status: 'completed' } })]);
+  assert.deepEqual(await runTurn(mockTurn.protocol, mockTurn.tools, input, emptyObservation()), { outcome: 'done' });
+  assert.equal(mockTurn.calls(), 1);
+  const interrupted = mock([start, turn, answer, event('turn/completed', { turn: { id: 'turn', status: 'failed' } })]);
+  await assert.rejects(runTurn(interrupted.protocol, interrupted.tools, input, emptyObservation()), /did not complete/);
+  const unexpected = mock([start, turn, { id: 4, method: 'item/commandExecution/requestApproval', params: {} }]);
+  await assert.rejects(runTurn(unexpected.protocol, unexpected.tools, input, emptyObservation()), /unexpected protocol/);
+});
+
+test('the private Codex home is distinct from both owners and agents and rejects unsafe auth metadata', async () => {
+  const base = await makeTempDir('vgv-codex-home-');
+  const paths = { stateDir: join(base, 'state'), runtimeDir: join(base, 'run') };
+  const owner = join(base, 'owner');
+  mkdirSync(owner, { mode: 0o700 });
+  const env = { HOME: owner };
+  const other = join(base, 'vigivela-claude');
+  const allowed = checkCodexHome(env, paths, [other], true);
+  assert.ok(allowed.ok);
+  assert.equal(allowed.present, false);
+  assert.equal(checkCodexHome({ ...env, VIGIVELA_CODEX_LOGIN_DIR: join(owner, '.codex', 'login') }, paths, [other]).ok, false);
+  assert.equal(checkCodexHome({ ...env, VIGIVELA_CODEX_LOGIN_DIR: join(other, 'login') }, paths, [other]).ok, false);
+  mkdirSync(allowed.dir, { mode: 0o700 });
+  const auth = join(allowed.dir, 'auth.json');
+  writeFileSync(auth, 'synthetic grant', { mode: 0o600 });
+  assert.equal(privateCodexAuth(allowed.dir), true);
+  assert.ok(checkCodexHome(env, paths, [other]).ok);
+  chmodSync(auth, 0o644);
+  assert.equal(checkCodexHome(env, paths, [other]).ok, false);
+  chmodSync(auth, 0o600);
+  const alias = join(base, 'alias');
+  linkSync(auth, alias);
+  assert.equal(privateCodexAuth(allowed.dir), false);
+  rmSync(alias);
+  rmSync(auth);
+  symlinkSync(join(owner, 'auth.json'), auth);
+  assert.equal(privateCodexAuth(allowed.dir), false);
+});
+
+test('a typed turn quota failure is corroborated by the passive same-payer account window', async () => {
+  const current = Math.floor(Date.now() / 1000);
+  const atLimit = { ...limits, rateLimits: { ...limits.rateLimits, primary: { usedPercent: 100, resetsAt: current + 3600 }, secondary: null } };
+  const failed = { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded', message: 'synthetic provider error' } } } };
+  const fixture = mock([start, turn, failed, { id: 3, result: atLimit }]);
+  await assert.rejects(runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), error => {
+    const refusal = error as { reason?: string; passes?: { until: string } };
+    return refusal.reason === 'quota' && refusal.passes?.until === new Date((current + 3600) * 1000).toISOString();
+  });
+  assert.deepEqual(fixture.sent.at(-1), { id: 3, method: 'account/rateLimits/read', params: { supportsLunaReserve: false, excludeResetCreditDetails: true } });
+  const spend = mock([start, turn, failed, { id: 3, result: { ...atLimit, rateLimits: { ...atLimit.rateLimits, spendControlReached: true } } }]);
+  await assert.rejects(runTurn(spend.protocol, spend.tools, input, emptyObservation()), /did not complete/);
+});
+
+test('startup stops a recorded account-only Codex process before it can touch a replacement grant', async () => {
+  const base = await makeTempDir('vgv-codex-control-');
+  const db = openDatabase(join(base, 'test.db'));
+  const child = startChild(['/bin/sh', '-c', 'exec sleep 20'], { cwd: base, env: {}, duplex: true }, new Date().toISOString());
+  try {
+    recordCodexControl(db, 'probe', child.record);
+    assert.equal(openCodexControls(db).length, 1);
+    assert.equal(await recoverCodexControls(db, () => new Date().toISOString()), true);
+    assert.equal(isRunning(child.record), false);
+    assert.deepEqual(openCodexControls(db), []);
+  } finally {
+    await stopGroup(child.record, 0);
+    child.release();
+    db.close();
+  }
+});
+
+test('the native startup notification is accepted only for disabled remote control', async () => {
+  const disabled = { method: 'remoteControl/status/changed', params: { status: 'disabled' } };
+  const fixture = mock([disabled, start, turn, { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }]);
+  await assert.rejects(runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), /final structured answer/);
+  const active = mock([{ ...disabled, params: { status: 'connected' } }, start]);
+  await assert.rejects(runTurn(active.protocol, active.tools, input, emptyObservation()), /active remote control/);
+  assert.equal(active.sent.length, 1);
+});

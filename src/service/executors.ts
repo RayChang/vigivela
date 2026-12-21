@@ -11,6 +11,9 @@ import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
 import { CredentialError, KEY_FILE_HINT, storesFound, type CredentialReader } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
+import { CODEX_CLI, CODEX_TOOLS, CodexExecutor } from '../executor/codex.ts';
+import { CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
+import type { CodexAccount } from './codex-account.ts';
 import type { Database } from '../store/database.ts';
 import { latestExecutorChoice, type ExecutorChoiceRow } from '../store/executors.ts';
 import { getProjectById } from '../store/projects.ts';
@@ -21,6 +24,7 @@ export const DEFAULT_CALL_TIMEOUT_SECONDS = 1800;
 export interface Connections {
   claudeCode: ClaudeCodeHost;
   modelApi: MachineConnection;
+  codex?: MachineConnection;
   list: MachineConnection[];
 }
 
@@ -77,6 +81,15 @@ export function choiceProblems(engine: Engine, choice: ExecutorChoice | null, co
       });
     }
   }
+  if (choice?.executor === CODEX_CLI) {
+    const host = connections.codex;
+    if (!host || host.status !== 'ready') {
+      const reason = host?.detail ?? CODEX_LOGIN_PENDING;
+      problems.push({ note: reason, summary: 'Codex CLI cannot be used now.', remedy: reason });
+    } else if (host.billingSource !== choice.billingSource) {
+      problems.push({ note: 'Codex CLI would now be paid for by a different subscription.', summary: 'The Codex payer differs from the agreement.', remedy: 'Restore the agreed payer or choose Codex again with the payer shown.' });
+    }
+  }
   return problems;
 }
 
@@ -85,6 +98,7 @@ export class ExecutorRegistry {
   // The scripted test executor, when the service was started with one.
   readonly fixed: ExecutorAdapter | null;
   private readonly probeClaudeCode: ClaudeCodeProbe;
+  private readonly codex: CodexAccount | undefined;
   // Reads the key a reference names from its store.
   readonly readCredential: CredentialReader;
   // The service's environment: where the model is called, and where the stores' programs are.
@@ -92,10 +106,11 @@ export class ExecutorRegistry {
   // One adapter per choice, so that what it learned of the program is kept between calls.
   private readonly made = new Map<string, { choiceId: string; adapter: ExecutorAdapter }>();
 
-  constructor(db: Database, fixed: ExecutorAdapter | null, probeClaudeCode: ClaudeCodeProbe, readCredential: CredentialReader, env: NodeJS.ProcessEnv) {
+  constructor(db: Database, fixed: ExecutorAdapter | null, probeClaudeCode: ClaudeCodeProbe, readCredential: CredentialReader, env: NodeJS.ProcessEnv, codex?: CodexAccount) {
     this.db = db;
     this.fixed = fixed;
     this.probeClaudeCode = probeClaudeCode;
+    this.codex = codex;
     this.readCredential = readCredential;
     this.env = env;
   }
@@ -108,6 +123,7 @@ export class ExecutorRegistry {
     if (known?.choiceId === choice.choiceId) return known.adapter;
     let adapter: ExecutorAdapter;
     if (choice.executor === CLAUDE_CODE) adapter = new ClaudeCodeExecutor(choice.settings, this.probeClaudeCode);
+    else if (choice.executor === CODEX_CLI && this.codex) adapter = new CodexExecutor(choice.settings, async () => this.codex!.launch());
     else if (choice.executor === MODEL_API && choice.settings.credential !== undefined) {
       // A role call reads the key from the project's own files: the adapter is made for this project and given its root, which never changes.
       const root = getProjectById(this.db, projectId)?.root;
@@ -146,7 +162,8 @@ export class ExecutorRegistry {
   // What is on this machine now, as it stands for the project; null: for no project.
   async connections(projectId: string | null): Promise<Connections> {
     const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(projectId, projectId === null ? undefined : latestExecutorChoice(this.db, projectId))]);
-    return { claudeCode, modelApi, list: [{ executor: CLAUDE_CODE, ...claudeCode }, modelApi] };
+    const codex = this.codex?.enabled ? { executor: CODEX_CLI, ...await this.codex.probe() } : undefined;
+    return { claudeCode, modelApi, ...(codex ? { codex } : {}), list: [{ executor: CLAUDE_CODE, ...claudeCode }, modelApi, ...(codex ? [codex] : [])] };
   }
 }
 
@@ -154,7 +171,7 @@ export class ExecutorRegistry {
 export function choiceView(row: ExecutorChoiceRow | undefined): ExecutorChoice | null {
   if (!row || row.settings === null) return null;
   const mediated = row.executor === MODEL_API;
-  const tools = mediated ? MODEL_API_TOOLS : CLAUDE_CODE_TOOLS;
+  const tools = mediated ? MODEL_API_TOOLS : row.executor === CODEX_CLI ? CODEX_TOOLS : CLAUDE_CODE_TOOLS;
   return {
     executor: row.executor,
     model: row.settings.model,

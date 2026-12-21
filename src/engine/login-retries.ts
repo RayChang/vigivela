@@ -5,6 +5,7 @@
 // the rules in `shadow` marked as answered by a sign-in). Called inside one transaction by the exchange, which closes
 // its record in the same transaction. Nothing of a login is read here.
 import type { LoginRetried, LoginRetryFailed } from '../core/contracts.ts';
+import type { LoginAgent } from '../store/login-exchanges.ts';
 import type { Database } from '../store/database.ts';
 import { listOpenBlocks } from '../store/blocks.ts';
 import { latestChoicesOfProjects } from '../store/executors.ts';
@@ -22,9 +23,9 @@ const BILLING_HOLD = 'billing_hold';
 // The orders that wait for the login or for the limit of a subscription, in every project whose chosen executor is
 // Claude Code. Those at a bound and those whose retry is a person's are included; an order that waits for a person for
 // any other cause, or whose project is worked by the model API, is not.
-export function ordersWaitingForLogin(db: Database): LoginRetried[] {
+export function ordersWaitingForLogin(db: Database, agent: LoginAgent = CLAUDE_CODE): LoginRetried[] {
   const found: LoginRetried[] = [];
-  const projects = new Map(latestChoicesOfProjects(db).filter((c) => c.executor === CLAUDE_CODE).map((c) => [c.projectId as string, c]));
+  const projects = new Map(latestChoicesOfProjects(db).filter((c) => c.executor === agent).map((c) => [c.projectId as string, c]));
   for (const orderId of listOpenOrderIds(db)) {
     const row = getOrderById(db, orderId);
     const project = row === undefined ? undefined : projects.get(row.projectId);
@@ -52,10 +53,10 @@ export interface SignInRetries {
 // each is made under a savepoint, so that what a failed one wrote is taken back. The reason names nothing of a login.
 // `via` is the interface of the `login.replace` request the retries come from; their events are marked with it, as a
 // person's decision is. At a start (the repair) there is no request, so `via` is null and the events stay unmarked.
-export function retryBySignIn(db: Database, person: string, now: string, log: (message: string) => void = () => {}, via: string | null = null): SignInRetries {
+export function retryBySignIn(db: Database, person: string, now: string, log: (message: string) => void = () => {}, via: string | null = null, agent: LoginAgent = CLAUDE_CODE): SignInRetries {
   if (!db.inTransaction) throw new Error('The retries of a sign-in are made inside one transaction.');
-  const waiting = ordersWaitingForLogin(db);
-  if (activeHold(db) !== null) liftHold(db, { person, orderId: null, tryoutId: null }, now);
+  const waiting = ordersWaitingForLogin(db, agent);
+  if (agent === CLAUDE_CODE && activeHold(db) !== null) liftHold(db, { person, orderId: null, tryoutId: null }, now);
   const result: SignInRetries = { went: [], failed: [] };
   for (const order of waiting) {
     db.run('SAVEPOINT sign_in_retry');

@@ -280,6 +280,8 @@ export interface SpawnOptions {
   // Variables of the service's environment it must get behind a wall, besides
   // the few every process gets.
   inherit?: readonly string[];
+  // Values chosen by the trusted adapter for its named inherited variables.
+  environment?: Readonly<Record<string, string>>;
   // Variables by which it looks for a temporary directory, where it does not
   // go by TMPDIR: behind a wall each names the one the process is given.
   temp?: readonly string[];

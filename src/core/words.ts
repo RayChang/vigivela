@@ -2,7 +2,7 @@
 import type { Brief, OrderView } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
-export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor);
+export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
 
 export const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 

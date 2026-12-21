@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { LogoutCancelResult, LogoutPrepareResult, LogoutRunResult, LogoutState } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
-import type { LoginShowResult } from '../core/protocol.ts';
+import type { LoginAgent, LoginShowResult } from '../core/protocol.ts';
 import { askEveryMs, call, chooseAgent, currentUser, out } from './login.ts';
 import { yesNo } from './interactive.ts';
 
@@ -26,22 +26,23 @@ export function logoutInterruptWords(phase: LogoutPhase): string {
 }
 
 // The open orders that will wait for a login, with their projects.
-export function ordersWaitWords(orders: { orderId: string; root: string }[]): string[] {
-  if (orders.length === 0) return ['No open order is worked by Claude Code on a subscription.'];
+export function ordersWaitWords(orders: { orderId: string; root: string }[], agent: LoginAgent = 'claude-code'): string[] {
+  if (orders.length === 0) return [`No open order is worked by ${agent === 'claude-code' ? 'Claude Code' : 'Codex CLI'} on a subscription.`];
   return [`${orders.length} open order(s) will wait for a login until "vigivela login" is run:`, ...orders.map((o) => `  ${o.orderId}  ${o.root}`)];
 }
 
 export type SignOutResult = 'done' | 'cancelled' | 'failed';
 
-async function signOutSteps(): Promise<SignOutResult> {
+async function signOutSteps(agent: LoginAgent): Promise<SignOutResult> {
   const requester = currentUser();
+  const label = agent === 'claude-code' ? 'Claude Code' : 'Codex CLI';
   let reservation: string | null = null;
   let phase: LogoutPhase = 'preparing';
   const cancel = async (): Promise<void> => {
     if (reservation === null) return;
     const id = reservation;
     reservation = null;
-    await call<LogoutCancelResult>('logout.cancel', { reservation: id }).catch(() => undefined);
+    await call<LogoutCancelResult>('logout.cancel', { reservation: id, agent }).catch(() => undefined);
   };
   const onInterrupt = (): void => {
     void (async () => {
@@ -49,7 +50,7 @@ async function signOutSteps(): Promise<SignOutResult> {
       if (phase === 'waiting' && reservation !== null) {
         const id = reservation;
         reservation = null;
-        const result = await call<LogoutCancelResult>('logout.cancel', { reservation: id }).catch(() => undefined);
+        const result = await call<LogoutCancelResult>('logout.cancel', { reservation: id, agent }).catch(() => undefined);
         said = result?.cancelled === true ? 'waiting' : 'signing';
       } else if (phase !== 'signing') await cancel();
       out();
@@ -62,7 +63,7 @@ async function signOutSteps(): Promise<SignOutResult> {
   try {
     let prepared: LogoutPrepareResult;
     try {
-      prepared = await call<LogoutPrepareResult>('logout.prepare', { requester });
+      prepared = await call<LogoutPrepareResult>('logout.prepare', { requester, agent });
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  ${error.message}`);
@@ -71,15 +72,15 @@ async function signOutSteps(): Promise<SignOutResult> {
     reservation = prepared.reservation;
     phase = 'held';
     if (prepared.program === null) {
-      out('  Claude Code is not installed for the service, so it cannot be signed out.');
+      out(`  ${label} is not installed for the service, so it cannot be signed out.`);
       await cancel();
       return 'failed';
     }
     beat = setInterval(() => {
-      if (reservation !== null) void call<LogoutState>('logout.state', { reservation }).catch(() => undefined);
+      if (reservation !== null) void call<LogoutState>('logout.state', { reservation, agent }).catch(() => undefined);
     }, askEveryMs());
-    for (const line of ordersWaitWords(prepared.orders)) out(`  ${line}`);
-    const yes = await yesNo(LOGOUT_ASK, false);
+    for (const line of ordersWaitWords(prepared.orders, agent)) out(`  ${line}`);
+    const yes = await yesNo(agent === 'claude-code' ? LOGOUT_ASK : 'Clear Vigivela’s Codex CLI login? [y/N] ', false);
     if (yes !== true) {
       await cancel();
       out('  Nothing was changed: the login is in force.');
@@ -87,7 +88,7 @@ async function signOutSteps(): Promise<SignOutResult> {
     }
     phase = 'waiting';
     try {
-      await call<LogoutRunResult>('logout.run', { reservation });
+      await call<LogoutRunResult>('logout.run', { reservation, agent });
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  ${error.message}`);
@@ -96,7 +97,7 @@ async function signOutSteps(): Promise<SignOutResult> {
     }
     let told = '';
     for (;;) {
-      const state = await call<LogoutState>('logout.state', { reservation });
+      const state = await call<LogoutState>('logout.state', { reservation, agent });
       if (state.state === 'done') break;
       if (state.state === 'ended') {
         out(`  problem  ${state.reason}`);
@@ -108,13 +109,13 @@ async function signOutSteps(): Promise<SignOutResult> {
         const running = state.running.join(', ');
         if (running !== '' && running !== told) {
           told = running;
-          out(`  Waiting for ${running} to end before the login is cleared. New starts of Claude Code wait too. Ctrl-C breaks it off.`);
+          out(`  Waiting for ${running} to end before the login is cleared. New starts of ${label} wait too. Ctrl-C breaks it off.`);
         }
       }
       await delay(100);
     }
     reservation = null;
-    out(`  ok    ${LOGGED_OUT_WORDS}`);
+    out(`  ok    ${agent === 'claude-code' ? LOGGED_OUT_WORDS : 'Vigivela’s Codex CLI login is cleared.'}`);
     return 'done';
   } finally {
     if (beat !== undefined) clearInterval(beat);
@@ -143,11 +144,12 @@ export async function cmdLogout(args: string[]): Promise<number> {
   }
   const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
   if (values.json === true || !terminal) throw new VigivelaError('usage', await wouldDo());
-  if (!(await chooseAgent("Clears Vigivela's login. Which coding agent do you sign out of?"))) return EXIT.failure;
-  const login = await call<LoginShowResult>('login.show', {});
+  const agent = await chooseAgent("Clears Vigivela's login. Which coding agent do you sign out of?");
+  if (agent === null) return EXIT.failure;
+  const login = await call<LoginShowResult>('login.show', { agent });
   if (!login.ok || login.dir === null) {
     out(login.reason ?? "Vigivela's login for Claude Code cannot be kept here.");
     return EXIT.failure;
   }
-  return (await signOutSteps()) === 'done' ? EXIT.ok : EXIT.failure;
+  return (await signOutSteps(agent)) === 'done' ? EXIT.ok : EXIT.failure;
 }

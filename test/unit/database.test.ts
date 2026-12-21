@@ -46,6 +46,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'check_runs',
       'claims',
       'client_requests',
+      'codex_control_runs',
       'criterion_results',
       'draft_history',
       'gate_holds',
@@ -933,5 +934,21 @@ test('a newer version over an older state directory: its start records the run b
   recordStart(fresh.db, { ...facts, database: { before: 0, after: LATEST_MIGRATION } }, () => at(40));
   assert.deepEqual(listEntries(fresh.db).map((e) => e.kind), ['service.start']);
   fresh.db.close();
+  db.close();
+});
+
+test('the Codex account migration preserves old Claude exchanges and adds an empty control journal', async () => {
+  const path = await dbPath();
+  const old = new Database(path);
+  for (const migration of MIGRATIONS.filter(migration => migration.version <= 27)) old.run(migration.sql);
+  old.run("INSERT INTO login_exchanges (exchange_id, who, payer, started_at, state) VALUES ('old', 'person:owner', 'subscription:max', '2026-12-21T00:00:00.000Z', 'wanted')");
+  old.run('PRAGMA user_version = 27');
+  old.close();
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  assert.deepEqual(db.query('SELECT exchange_id, agent, payer, state FROM login_exchanges').all(), [
+    { exchange_id: 'old', agent: 'claude-code', payer: 'subscription:max', state: 'wanted' },
+  ]);
+  assert.deepEqual(db.query('SELECT * FROM codex_control_runs').all(), []);
   db.close();
 });

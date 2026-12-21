@@ -12,7 +12,8 @@ import { connect, readControlToken, rpc } from '../client/client.ts';
 import type { LoginCancelResult, LoginCheckResult, LoginExchangeState, LoginPrepareResult, LoginReplaceResult } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
-import type { LoginShowResult, RpcMethod } from '../core/protocol.ts';
+import type { LoginAgent, LoginShowResult, RpcMethod } from '../core/protocol.ts';
+import { CODEX_AUTH_ARGS, codexLoginEnvironment } from '../executor/codex-login.ts';
 import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { keychainClosedProfile, signInCommand } from './format.ts';
 import { ask, yesNo } from './interactive.ts';
@@ -44,11 +45,16 @@ export async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: nu
 // The program's own sign-in, started in the owner's terminal with `dir` as its configuration directory. On a Mac under the
 // profile that closes the keychain, so that the login is kept as a file. While it runs the service is asked about the
 // reservation. True when it ended with 0.
-async function runSignIn(program: string, dir: string): Promise<boolean> {
+async function runSignIn(program: string, dir: string, agent: LoginAgent): Promise<boolean> {
   mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
   chmodSync(dirname(dir), 0o700);
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
-  let argv = [program, 'auth', 'login'];
+  const codex = agent === 'codex-cli';
+  if (codex) {
+    mkdirSync(dir, { mode: 0o700 });
+    chmodSync(dir, 0o700);
+  }
+  const env = codex ? codexLoginEnvironment(process.env, dir) : { ...process.env, CLAUDE_CONFIG_DIR: dir };
+  let argv = codex ? [program, ...CODEX_AUTH_ARGS, 'login', '--device-auth'] : [program, 'auth', 'login'];
   if (process.platform === 'darwin') {
     const real = (path: string): string => {
       try {
@@ -81,8 +87,9 @@ export type SignInResult = 'done' | 'cancelled' | 'failed';
 // The steps of a sign-in, for `vigivela login` and for setup. `own`: where the login is kept (for the words only).
 // Returns 'done' when the new login is in place, 'cancelled' when the owner said no or broke it off, 'failed' otherwise;
 // nothing is changed in the last two.
-export async function signInAndExchange(own: string): Promise<SignInResult> {
+export async function signInAndExchange(own: string, agent: LoginAgent = 'claude-code'): Promise<SignInResult> {
   const requester = currentUser();
+  const label = agent === 'codex-cli' ? 'Codex CLI' : 'Claude Code';
   let reservation: string | null = null;
   let broken = false;
   let signingIn = false;
@@ -91,7 +98,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     if (reservation === null) return;
     const id = reservation;
     reservation = null;
-    await call<LoginCancelResult>('login.cancel', { reservation: id }).catch(() => undefined);
+    await call<LoginCancelResult>('login.cancel', { reservation: id, agent }).catch(() => undefined);
   };
   // Ctrl-C: the reservation is given up. The program's own sign-in gets the same signal from the terminal.
   const onInterrupt = (): void => {
@@ -107,7 +114,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
       if (phase === 'waiting' && reservation !== null) {
         const id = reservation;
         reservation = null;
-        const result = await call<LoginCancelResult>('login.cancel', { reservation: id }).catch(() => undefined);
+        const result = await call<LoginCancelResult>('login.cancel', { reservation: id, agent }).catch(() => undefined);
         said = result?.cancelled === true ? 'waiting' : 'exchanging';
       } else if (phase !== 'exchanging') await cancel();
       out();
@@ -120,7 +127,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
   try {
     let prepared: LoginPrepareResult;
     try {
-      prepared = await call<LoginPrepareResult>('login.prepare', { requester });
+      prepared = await call<LoginPrepareResult>('login.prepare', { requester, agent });
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  ${error.message}`);
@@ -129,18 +136,18 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     reservation = prepared.reservation;
     phase = 'held';
     if (prepared.program === null) {
-      out('  Claude Code is not installed for the service, so it cannot be signed in.');
+      out(`  ${label} is not installed for the service, so it cannot be signed in.`);
       await cancel();
       return 'failed';
     }
     // From here the service is asked about the reservation every few seconds, also while the owner signs in and answers.
     beat = setInterval(() => {
-      if (reservation !== null) void call<LoginExchangeState>('login.exchange', { reservation }).catch(() => undefined);
+      if (reservation !== null) void call<LoginExchangeState>('login.exchange', { reservation, agent }).catch(() => undefined);
     }, askEveryMs());
-    out(`  Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`);
+    out(`  ${label}'s own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`);
     if (process.platform === 'darwin') out(`  ${SIGN_IN_PROFILE_WORDS}`);
     signingIn = true;
-    const ended = await runSignIn(prepared.program, prepared.dir).finally(() => {
+    const ended = await runSignIn(prepared.program, prepared.dir, agent).finally(() => {
       signingIn = false;
     });
     if (broken) {
@@ -155,7 +162,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     }
     let checked: LoginCheckResult;
     try {
-      checked = await call<LoginCheckResult>('login.check', { reservation });
+      checked = await call<LoginCheckResult>('login.check', { reservation, agent });
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  The sign-in did not finish, so nothing was changed. ${error.message}`);
@@ -165,7 +172,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     if (checked.differing.length > 0) {
       out(`  The new login is paid for by ${checked.payer}. These agreed to another payer:`);
       for (const d of checked.differing) out(`    ${d.kind === 'machine' ? "this machine's default executor" : d.root}: ${d.agreed}`);
-      out('  Their orders will wait for billing until each is chosen again with "vigivela config executor claude-code --billing <payer>".');
+      out(`  Their orders will wait for billing until each is chosen again with "vigivela config executor ${agent} --billing <payer>".`);
       const yes = await yesNo('  Exchange the login anyway? [y/N] ', false);
       if (yes !== true || broken) {
         await cancel();
@@ -176,7 +183,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     // The exchange is made at once, or when no Claude Code program runs: the service holds new starts meanwhile.
     phase = 'exchanging';
     try {
-      await call<LoginReplaceResult>('login.replace', { reservation, payer: checked.payer, requester });
+      await call<LoginReplaceResult>('login.replace', { reservation, payer: checked.payer, requester, agent });
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  ${error.message}`);
@@ -186,7 +193,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     let finished: Extract<LoginExchangeState, { state: 'done' }> | null = null;
     let told = '';
     for (;;) {
-      const state = await call<LoginExchangeState>('login.exchange', { reservation });
+      const state = await call<LoginExchangeState>('login.exchange', { reservation, agent });
       if (state.state === 'done') {
         finished = state;
         break;
@@ -201,7 +208,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
         const running = state.running.join(', ');
         if (running !== told) {
           told = running;
-          out(`  Waiting for ${running} to end before the login is exchanged. New starts of Claude Code wait too. The sign-in is kept. Ctrl-C breaks it off.`);
+          out(`  Waiting for ${running} to end before the login is exchanged. New starts of ${label} wait too. The sign-in is kept. Ctrl-C breaks it off.`);
         }
       }
       await delay(100);
@@ -247,15 +254,17 @@ async function wouldDo(): Promise<string> {
 }
 
 // Asks which coding agent: Claude Code is the one there is. False where the input ended.
-export async function chooseAgent(heading: string): Promise<boolean> {
+export async function chooseAgent(heading: string): Promise<LoginAgent | null> {
   out(heading);
   out('  1  Claude Code');
-  out('  2  Codex CLI     not available in this version of Vigivela');
+  const codex = await call<LoginShowResult>('login.show', { agent: 'codex-cli' }).catch(() => null);
+  out(codex?.ok ? '  2  Codex CLI' : '  2  Codex CLI     not available in this version of Vigivela');
   let pick = await ask('Choose (no default): ');
   for (;;) {
-    if (pick === null) return false;
+    if (pick === null) return null;
     pick = pick.trim();
-    if (pick === '1') return true;
+    if (pick === '1') return 'claude-code';
+    if (pick === '2' && codex?.ok) return 'codex-cli';
     out(pick === '2' ? 'Codex CLI is not available in this version of Vigivela.' : '');
     pick = await ask('Type 1 or 2: ');
   }
@@ -270,12 +279,13 @@ export async function cmdLogin(args: string[]): Promise<number> {
   }
   const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
   if (values.json === true || !terminal) throw new VigivelaError('usage', await wouldDo());
-  if (!(await chooseAgent('Signs in again for Vigivela. Which coding agent do you sign in to?'))) return EXIT.failure;
-  const login = await call<LoginShowResult>('login.show', {});
+  const agent = await chooseAgent('Signs in again for Vigivela. Which coding agent do you sign in to?');
+  if (agent === null) return EXIT.failure;
+  const login = await call<LoginShowResult>('login.show', { agent });
   if (!login.ok || login.dir === null) {
     out(login.reason ?? "Vigivela's login for Claude Code cannot be kept here.");
     return EXIT.failure;
   }
-  const result = await signInAndExchange(login.dir);
+  const result = await signInAndExchange(login.dir, agent);
   return result === 'done' ? EXIT.ok : EXIT.failure;
 }

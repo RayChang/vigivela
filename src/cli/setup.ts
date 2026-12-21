@@ -36,6 +36,7 @@ import { signInAndExchange } from './login.ts';
 import { promptSecret } from './secret-prompt.ts';
 
 const CLAUDE_CODE = 'claude-code';
+const CODEX_CLI = 'codex-cli';
 const MODEL_API = 'model-api';
 const DEFAULT_KEY_NAME = 'ANTHROPIC_API_KEY';
 // A try-out may take as long as the service allows it, and the answer comes when it has ended.
@@ -155,7 +156,7 @@ export function renderEnd(o: SetupOutcome): string {
 
 // --- Scripts ----------------------------------------------------------------------------------------
 
-const FLAGS = 'Flags: --executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] (--try | --no-try) [--wall-dir <path>]... [--notify <name>|none] [--json]. A key is never taken in a flag: name where it is kept (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>).';
+const FLAGS = 'Flags: --executor <claude-code|model-api|codex-cli|none> --billing <source> [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] (--try | --no-try) [--wall-dir <path>]... [--notify <name>|none] [--json]. A key is never taken in a flag: name where it is kept (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>).';
 
 function wholeNumber(value: string | undefined, flag: string): number | null {
   if (value === undefined) return null;
@@ -192,7 +193,7 @@ async function scripted(values: ReturnType<typeof setupValues>['values']): Promi
   } else if (executor === 'none') {
     if (settings.some((v) => v !== undefined) || values.try || values['no-try']) throw new VigivelaError('usage', '"--executor none" takes no other setting.');
   } else {
-    if (executor !== CLAUDE_CODE && executor !== MODEL_API) throw new VigivelaError('usage', `--executor is claude-code, model-api or none, not "${executor}".`);
+    if (executor !== CLAUDE_CODE && executor !== MODEL_API && executor !== CODEX_CLI) throw new VigivelaError('usage', `--executor is claude-code, model-api, codex-cli or none, not "${executor}".`);
     if (values.billing === undefined) throw new VigivelaError('usage', `Pass --billing <source>: who pays, as you agree to (vigivela config shows it). ${FLAGS}`);
     if (!values.try && !values['no-try']) throw new VigivelaError('usage', `Say whether to try it out: --try (one short message, which uses a little of your plan or key) or --no-try. ${FLAGS}`);
     candidate = {
@@ -410,7 +411,8 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     } else {
       out(`  1  Claude Code   ${claude.status === 'login_required' ? 'not signed in' : claude.status === 'not_installed' ? 'not installed' : 'cannot be used'}`);
     }
-    out('  2  Codex CLI     not available in this version of Vigivela');
+    const codex = await call<LoginShowResult>('login.show', { agent: CODEX_CLI }).catch(() => null);
+    out(codex?.ok ? '  2  Codex CLI' : '  2  Codex CLI     not available in this version of Vigivela');
     out(`  3  Model API     needs an Anthropic key, the one provider the model API speaks to in this version; paid for by use of that key`);
     const kept = machineKeyNames();
     if (kept.length > 0) out(`                   Kept in this machine's key file: ${kept.map((n) => `machine:${n}`).join(', ')}`);
@@ -419,7 +421,7 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     let pick = await answer('  Choose (no default): ');
     for (;;) {
       while (pick !== '1' && pick !== '2' && pick !== '3') pick = await answer('  Type 1, 2 or 3: ');
-      if (pick !== '2') break;
+      if (pick !== '2' || codex?.ok) break;
       out('  Codex CLI is not available in this version of Vigivela.');
       pick = await answer('  Type 1, 2 or 3: ');
     }
@@ -459,6 +461,15 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
         out(`  ${USAGE_CREDITS_REMEDY}`);
       }
       return { ...blank(CLAUDE_CODE), billing: state.payer, keep: false };
+    }
+    if (pick === '2' && codex?.ok && codex.dir !== null) {
+      let state = await probe(blank(CODEX_CLI));
+      if (!codex.present || (!state.ok && state.status === 'login_required')) {
+        if (await signInAndExchange(codex.dir, CODEX_CLI) !== 'done') continue;
+        state = await probe(blank(CODEX_CLI));
+      }
+      if (!state.ok) { out(state.message); continue; }
+      return { ...blank(CODEX_CLI), billing: state.payer, keep: false };
     }
     const chosen = await chooseKey();
     if (chosen === null) {
@@ -533,8 +544,8 @@ async function stepTry(candidate: Candidate & { keep: boolean }, view: MachineSe
     return { view, tryout: null, again: false };
   }
   // The coding agent starts only behind the wall: with none, a try-out cannot run.
-  if (!wallUp(view.wall) && candidate.executor === CLAUDE_CODE) {
-    out('  Without a wall in force Claude Code is not started, so it cannot be tried. It is saved as set, not tried.');
+  if (!wallUp(view.wall) && (candidate.executor === CLAUDE_CODE || candidate.executor === CODEX_CLI)) {
+    out(`  Without a wall in force ${executorName(candidate.executor)} is not started, so it cannot be tried. It is saved as set, not tried.`);
     return { view: await call<MachineSettingsView>('machine.change', { defaultExecutor: candidate, requester: requesterNow }), tryout: null, again: false };
   }
   out(`  One short message to ${executorName(candidate.executor)}${wallUp(view.wall) && view.wall.containment.mode !== 'off' ? ', behind the wall' : ''}. It uses a little of ${billing.startsWith('subscription:') ? 'your subscription' : 'your key'}.`);

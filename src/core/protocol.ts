@@ -450,7 +450,7 @@ function optionalCount(obj: Record<string, unknown>, key: string, min: number, m
   return value;
 }
 
-export const EXECUTOR_NAMES = ['claude-code', 'model-api'] as const;
+export const EXECUTOR_NAMES = ['claude-code', 'model-api', 'codex-cli'] as const;
 
 // What a choice of executor is made of, validated where it enters; the same for a project's choice and the machine's default.
 function parseExecutorChoice(obj: Record<string, unknown>): ExecutorChoiceParams {
@@ -558,10 +558,13 @@ export function parseMachineKeyParams(raw: unknown): MachineKeyParams {
 }
 
 // The five requests of the exchange of Vigivela's own login (src/service/login.ts). The reservation is the ID login.prepare gave.
+export type LoginAgent = 'claude-code' | 'codex-cli';
 export interface LoginRequesterParams {
+  agent?: LoginAgent;
   requester: string | null;
 }
 export interface LoginReservationParams {
+  agent?: LoginAgent;
   reservation: string;
 }
 export interface LoginReplaceParams extends LoginReservationParams, LoginRequesterParams {
@@ -574,14 +577,27 @@ function loginRequester(obj: Record<string, unknown>): string | null {
   return requester;
 }
 
+function loginAgent(obj: Record<string, unknown>): { agent?: LoginAgent } {
+  const agent = obj.agent;
+  if (agent === undefined) return {};
+  if (agent !== 'claude-code' && agent !== 'codex-cli') throw invalid('"agent" must be claude-code or codex-cli.');
+  return { agent };
+}
+
+export function parseLoginShowParams(raw: unknown): { agent?: LoginAgent } {
+  return loginAgent(asObject(raw));
+}
+
 export function parseLoginPrepareParams(raw: unknown): LoginRequesterParams {
-  return { requester: loginRequester(asObject(raw)) };
+  const obj = asObject(raw);
+  return { ...loginAgent(obj), requester: loginRequester(obj) };
 }
 
 export function parseLoginReservationParams(raw: unknown): LoginReservationParams {
-  const reservation = str(asObject(raw), 'reservation');
+  const obj = asObject(raw);
+  const reservation = str(obj, 'reservation');
   if (!/^[A-Za-z0-9_]{1,64}$/.test(reservation)) throw invalid('"reservation" is the ID login.prepare gave.');
-  return { reservation };
+  return { ...loginAgent(obj), reservation };
 }
 
 export function parseLoginReplaceParams(raw: unknown): LoginReplaceParams {

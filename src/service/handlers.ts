@@ -75,6 +75,9 @@ import { getQuestion, getRevision, listOrderAttemptResponses, openAttempt } from
 import { openRoleCall } from '../store/roles.ts';
 import { getReport, insertObservation, latestAuthorization, listObservations, listReviews } from '../store/execution.ts';
 import { CREDENTIAL_STORES, CredentialError, KEY_FILE_HINT, parseCredentialReference } from '../executor/credentials.ts';
+import { CODEX_CLI } from '../executor/codex.ts';
+import { CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
+import type { CodexAccount } from './codex-account.ts';
 import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import { insertExecutorChoice, latestChoicesOfProjects, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
@@ -98,6 +101,7 @@ export interface ServiceContext {
   login: LoginExchanger;
   // The sign-out of that login (`logout.*`).
   logout: LogoutRunner;
+  codex?: { account: CodexAccount; login: LoginExchanger; logout: LogoutRunner };
   now: () => string;
   // Where the service tells its own entries of the journal: a look that found the wall changed.
   journal: ServiceSink;
@@ -953,6 +957,14 @@ export async function agreedChoice(
     }
     // The model is recorded by name, so that a later default does not change what was agreed to.
     return { executor: params.executor, settings: { model: params.model ?? MODEL_API_DEFAULT_MODEL, billingSource: source, credential: params.credential, ...limits } };
+  }
+  if (params.executor === CODEX_CLI) {
+    if (params.credential !== null) throw new VigivelaError('invalid_request', 'Codex CLI brings its own managed login.');
+    const host = connections.codex;
+    if (!host || host.status !== 'ready' || host.billingSource === null) throw new VigivelaError('executor_unavailable', host?.detail ?? CODEX_LOGIN_PENDING, { executor: params.executor, status: host?.status ?? 'unavailable' });
+    if (params.billing === null) throw new VigivelaError('invalid_request', 'Agree to the Codex subscription payer.', { billingSource: host.billingSource });
+    if (params.billing !== host.billingSource) throw new VigivelaError('executor_unavailable', 'The Codex subscription payer differs from the one agreed to.', { agreed: params.billing, found: host.billingSource });
+    return { executor: params.executor, settings: { model: params.model, billingSource: host.billingSource, ...limits } };
   }
   if (params.credential !== null) {
     throw new VigivelaError('invalid_request', 'Claude Code brings its own login: --credential belongs to the model API.');

@@ -9,7 +9,7 @@ import { insertSystemDecision } from '../../src/store/policy.ts';
 
 const AT = '2026-12-21T09:00:00.000Z';
 
-export function seedProject(db: Database, root: string, executor: 'claude-code' | 'model-api', billingSource: string): string {
+export function seedProject(db: Database, root: string, executor: 'claude-code' | 'model-api' | 'codex-cli', billingSource: string): string {
   const projectId = newId('prj');
   db.run('INSERT INTO projects (project_id, root, created_at, updated_at) VALUES (?, ?, ?, ?)', [projectId, root, AT, AT]);
   insertExecutorChoice(db, { choiceId: newId('chc'), projectId, executor, settings: { model: null, billingSource, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 60 }, chosenBy: 'person:ray', chosenAt: AT });

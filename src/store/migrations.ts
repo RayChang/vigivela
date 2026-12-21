@@ -1133,6 +1133,22 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE canary_runs ADD COLUMN account_fingerprint TEXT;
     `,
   },
+  {
+    // Login exchanges are agent-specific; existing exchanges retain Claude Code.
+    version: 28,
+    sql: `
+      ALTER TABLE login_exchanges ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude-code'
+        CHECK (agent IN ('claude-code', 'codex-cli'));
+      CREATE INDEX login_exchanges_agent_state ON login_exchanges (agent, state);
+      CREATE TABLE codex_control_runs (
+        control_id TEXT PRIMARY KEY,
+        operation TEXT NOT NULL CHECK (operation IN ('probe', 'logout')),
+        process TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT
+      );
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

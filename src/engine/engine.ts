@@ -384,6 +384,7 @@ interface ResolutionAsked {
 export type ExecutorSource = (projectId: string) => ExecutorAdapter | null;
 
 export interface EngineOptions {
+  codexTurns?: Turns;
   db: Database;
   executors: ExecutorSource;
   log: Logger;
@@ -470,8 +471,12 @@ export class Engine {
   private readonly renewalProcesses = new Set<ProcessRecord>();
   // Which Claude Code programs run, and on whose behalf: the turns of the calls, and the renewals and looks outside any.
   readonly turns = new Turns();
+  readonly codexTurns: Turns;
+
+  turnsFor(executor: string): Turns { return executor === 'codex-cli' ? this.codexTurns : this.turns; }
 
   constructor(options: EngineOptions) {
+    this.codexTurns = options.codexTurns ?? new Turns();
     this.claudeLogin = options.claudeLogin;
     this.errors = options.errors ?? NO_SERVICE_SINK;
     this.processes = options.processes ?? { isRunning, stopGroup: (record) => stopGroup(record) };
@@ -1222,7 +1227,7 @@ export class Engine {
     };
     live();
     await this.endPrevious(home);
-    const walled = await this.wall.wrap(argv, view, process.env, {
+    const walled = await this.wall.wrap(argv, view, { ...process.env, ...options.environment }, {
       hosts: options.hosts ?? [],
       ...(options.read === undefined ? {} : { read: options.read }),
       ...(options.inherit === undefined ? {} : { inherit: options.inherit }),
@@ -1477,7 +1482,7 @@ export class Engine {
     }
     this.faultAt('intake_error', row.orderId);
     const executor = this.requireExecutor(row.projectId);
-    return this.turns.within('attempt', row.orderId, row.orderId, async () => {
+    return this.turnsFor(executor.name).within('attempt', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
       row = loadOrder(this.db, values.orderId);
@@ -1852,7 +1857,7 @@ export class Engine {
       transaction(this.db, () => this.startGate(row, draft, this.draftNotes(row), this.lastIntakeExecutor(row), { agreed: false, sentence }, Math.max(rounds, 1), null, this.now()));
       return;
     }
-    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+    return this.turnsFor(executor.name).within('role call', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
       const fresh = loadOrder(this.db, row.orderId);
@@ -2013,7 +2018,7 @@ export class Engine {
     // Authorized for another executor than the one chosen now: not started.
     if (this.authorizedElsewhere(row) !== null) return;
     // A claim made on a state that changed meanwhile is refused as stale.
-    return this.turns.within('attempt', row.orderId, row.orderId, async () => {
+    return this.turnsFor(executor.name).within('attempt', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       const project = this.requireProject(row.projectId);
       const { documents, versions } = this.contextFor(row.projectId);
@@ -3496,7 +3501,7 @@ export class Engine {
     if (asked.length === 0) return null;
     const grant = activeAuthorization(this.db, row.orderId, row.revision);
     if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return null;
-    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+    return this.turnsFor(executor.name).within('role call', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
       if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return null;
@@ -4065,7 +4070,7 @@ export class Engine {
       });
       return;
     }
-    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+    return this.turnsFor(executor.name).within('role call', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
       const fresh = loadOrder(this.db, row.orderId);
@@ -4560,7 +4565,7 @@ export class Engine {
       transaction(this.db, () => this.settleArbitration(row, proposal, { verdict: 'escalate', sentence: unasked ?? '' }, null, this.now()));
       return;
     }
-    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+    return this.turnsFor(executor.name).within('role call', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
       const fresh = loadOrder(this.db, row.orderId);
@@ -4930,7 +4935,7 @@ export class Engine {
     let runId: string;
     try {
       // The run's own look is outside any turn; each case holds a turn of its own.
-      await this.turns.counted('look', () => this.prepared(executor));
+      await this.turnsFor(executor.name).counted('look', () => this.prepared(executor));
       runId = newId('cnr');
       const evaluator = roleActor('judge', executor.name, executor.model ?? null);
       const set = latestPolicySet(this.db, projectId);
@@ -4977,7 +4982,7 @@ export class Engine {
       for (const variant of CANARY_VARIANTS) {
         if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
         // A turn for each call of the replay, held until its tree is gone.
-        const turn = await this.turns.begin('canary case', runId);
+        const turn = await this.turnsFor(executor.name).begin('canary case', runId);
         let step;
         try {
           step = await turn.run(() => this.replayVariant({ runId, projectId, rules, executor, evaluator, signal, ledger, save }, c, variant));
