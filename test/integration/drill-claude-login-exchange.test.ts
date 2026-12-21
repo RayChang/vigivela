@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LOGGED_OUT_WORDS } from '../../src/cli/logout.ts';
 import { EXCHANGE_POINTS } from '../../src/service/login.ts';
 import { BILLING, choose, config, doneAnswer, markerId, proposalAnswer, setupClaude, SUBSCRIPTION, standInPaths, type ClaudeDrill, type FakeScript } from '../helpers/claude.ts';
 import { canTalk, cleanup, makeProject, openTerminal, queryDb, runCli, startService, waitFor, type Sandbox, type TerminalSession } from '../helpers/harness.ts';
@@ -53,6 +54,17 @@ async function startLogin(sb: Sandbox): Promise<TerminalSession> {
   t.send('1\n');
   return t;
 }
+
+// `vigivela logout`, the agent chosen.
+async function startLogout(sb: Sandbox): Promise<TerminalSession> {
+  const t = openTerminal(sb, sb.base, ['logout']);
+  await t.waitFor('Which coding agent do you sign out of?');
+  await t.waitFor('Choose (no default): ');
+  t.send('1\n');
+  return t;
+}
+const signOuts = (d: ClaudeDrill): { configDir?: string }[] => d.fake.calls().filter((c) => (c.kind as string) === 'logout');
+const ASK = 'The owner\'s own login is not touched. [y/N] ';
 
 const base = (extra: Partial<FakeScript> = {}): FakeScript => ({ auth: SUBSCRIPTION, scenarios: [], ...extra });
 
@@ -258,6 +270,42 @@ test.skipIf(!canTalk)('(16) the exchange waits for a running call while a start 
   assert.ok(![done.stdout, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)));
 });
 
+test.skipIf(!canTalk)('(16) logout waits for a running call while a start and a look are held, then signs out; what was held goes on and finds no login', async () => {
+  const hold = { match: 'alpha file', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] };
+  const next = { match: 'beta file', intake: [{ answer: proposalAnswer() }], execute: [] };
+  const d: ClaudeDrill = await setupClaude(base({ tokens: TOKENS, scenarios: [hold, next] }), {}, { choose: false });
+  putFormer(d.sb);
+  assert.equal((await choose(d, 'claude-code', ['--billing', BILLING, '--call-timeout', '4'])).code, 0);
+  const orderId = await submit(d, 'Write the alpha file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  await waitFor('the call to run', async () => (d.fake.prints().some((c) => c.purpose === 'execute') ? true : undefined));
+
+  const t = await startLogout(d.sb);
+  await t.waitFor(ASK);
+  t.send('y\n');
+  await t.waitFor(`Waiting for attempt of order ${orderId} to end before the login is cleared.`, 30_000);
+  assert.ok(credentials(loginDirOf(d.sb))?.includes(FORMER_WORD), 'nothing was changed while it waits');
+  assert.equal(signOuts(d).length, 0, 'no sign-out while a call runs');
+
+  // A start and a look meanwhile are held: no program starts, and the look does not answer.
+  const calls = d.fake.calls().length;
+  const second = await submit(d, 'Write the beta file');
+  let looked = false;
+  const looking = config(d).then((view) => ((looked = true), view));
+  await sleep(300);
+  assert.equal(looked, false, 'the look at the login waits');
+  assert.equal(d.fake.calls().length, calls, 'no program started during the wait');
+
+  // The running call ends by its own limit; the sign-out is made; what was held goes on and finds no login.
+  await t.waitFor(`ok    ${LOGGED_OUT_WORDS}`, 30_000);
+  assert.equal((await t.end()).code, 0);
+  assert.equal(credentials(loginDirOf(d.sb)), null, 'the login is cleared');
+  assert.equal((await looking).connections[0]?.status, 'login_required', 'the held look says that there is no login');
+  await until(d, second, 'the wait for a login', inState('waiting_for_executor'));
+  assert.equal(d.fake.prints().filter((c) => c.purpose === 'intake').length, 1, 'the held start ran no program: there was no login');
+});
+
 test.skipIf(!canTalk)('(16) breaking the command off while the exchange waits lets the held call start, on the former login, and changes nothing', async () => {
   const hold = { match: 'alpha file', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] };
   const next = { match: 'beta file', intake: [{ answer: proposalAnswer() }], execute: [] };
@@ -366,6 +414,64 @@ test('outside a terminal vigivela login starts nothing, says what it would do an
   assert.equal(d.fake.logins().length, 0);
   assert.deepEqual(snapshot(loginDirOf(d.sb)), before);
   assert.equal(existsSync(newPlaceOf(d.sb)), false);
+  // The same for vigivela logout: it starts no sign-out, says what it would do, and changes nothing.
+  const out = await runCli(d.sb, d.sb.base, ['logout']);
+  assert.notEqual(out.code, 0);
+  assert.match(out.stderr, /Outside a terminal, vigivela logout starts nothing and changes nothing\./);
+  assert.ok(out.stderr.includes(`CLAUDE_CONFIG_DIR=${loginDirOf(d.sb)} ${d.fake.program} auth logout`), out.stderr);
+  const outJson = await runCli(d.sb, d.sb.base, ['logout', '--json']);
+  assert.notEqual(outJson.code, 0);
+  assert.match(outJson.json<{ error: { message: string } }>().error.message, /starts nothing and changes nothing/);
+  assert.equal(signOuts(d).length, 0, 'no sign-out was started');
+  assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'the login is as it was');
+});
+
+// Acceptance 19: `vigivela logout` asks first, clears Vigivela's login only, leaves the owner's own login byte for byte, and what
+// is ordered afterwards waits for a login.
+test.skipIf(!canTalk)('(19) logout: a no changes nothing; a yes clears Vigivela\'s login through the program\'s own sign-out, leaves a separate own login byte for byte, and the next order waits for a login', async () => {
+  const alpha = { match: 'alpha', intake: [{ answer: proposalAnswer() }], execute: [] };
+  const d: ClaudeDrill = await setupClaude(base({ tokens: TOKENS, scenarios: [alpha] }), {}, { choose: false });
+  putFormer(d.sb);
+  assert.equal((await choose(d, 'claude-code', ['--billing', BILLING])).code, 0);
+  // The owner's own login of the program: another directory, which no step of Vigivela may touch.
+  const own = join(d.sb.base, 'owner-claude');
+  mkdirSync(own, { recursive: true });
+  writeFileSync(join(own, '.credentials.json'), formerText('planted-word-of-the-owners-own-login'));
+  const ownBefore = snapshot(own);
+  const before = snapshot(loginDirOf(d.sb));
+  const open = await submit(d, 'Do the alpha work');
+  await until(d, open, 'the proposal', pendingKind('approve_revision'));
+  const transcripts: string[] = [];
+
+  // A no changes nothing, and names the open order that would wait.
+  const no = await startLogout(d.sb);
+  const asked = await no.waitFor(ASK);
+  assert.ok(asked.includes(open) && asked.includes(d.project), 'the open order and its project are named');
+  no.send('n\n');
+  await no.waitFor('Nothing was changed: the login is in force.');
+  const refused = await no.end();
+  transcripts.push(refused.stdout);
+  assert.notEqual(refused.code, 0);
+  assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'a no leaves the login byte for byte');
+  assert.equal(signOuts(d).length, 0, 'no sign-out was started');
+
+  // A yes clears Vigivela's login only.
+  const yes = await startLogout(d.sb);
+  await yes.waitFor(ASK);
+  yes.send('y\n');
+  await yes.waitFor(`ok    ${LOGGED_OUT_WORDS}`, 30_000);
+  const done = await yes.end();
+  transcripts.push(done.stdout);
+  assert.equal(done.code, 0, done.stdout);
+  assert.equal(credentials(loginDirOf(d.sb)), null, "Vigivela's login is cleared");
+  assert.deepEqual(snapshot(own), ownBefore, "the owner's own login is byte for byte the same");
+  assert.deepEqual(signOuts(d).map((c) => c.configDir), [loginDirOf(d.sb)], "the program's own sign-out ran once, against Vigivela's login directory only");
+
+  // The next order meets no login and waits for one.
+  const next = await submit(d, 'Do the beta work');
+  const waiting = await until(d, next, 'the wait for a login', inState('waiting_for_executor'));
+  assert.match(waiting.waiting?.detail ?? '', /vigivela login/);
+  assert.ok(![...transcripts, d.service.log(), databaseText(d.sb)].some((text) => text.includes(FORMER_WORD) || text.includes('someone@example.invalid')), 'no word of the login and no account is printed, logged or recorded');
 });
 
 // Acceptance 13: after `vigivela login` the orders that waited for the limit of the subscription or for a login go on, in every

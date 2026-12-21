@@ -332,6 +332,32 @@ export const RENEWAL_CLOSE_SERVICES: readonly string[] = [
   'com.apple.windowserver*',
 ];
 
+const quoted = (text: string): string => JSON.stringify(text);
+
+// The filters that close one service to a process: as a global name and as an XPC service name; a name that ends
+// in "*" by its prefix. The same as the wall's own (src/engine/sandbox-runtime.ts).
+function closedServiceFilters(name: string): string {
+  return name.endsWith('*')
+    ? `(global-name-prefix ${quoted(name.slice(0, -1))}) (xpc-service-name-prefix ${quoted(name.slice(0, -1))})`
+    : `(global-name ${quoted(name)}) (xpc-service-name ${quoted(name)})`;
+}
+
+// On a Mac, the profile that the provider's own sign-in runs under: everything is allowed except what would put
+// the login in the keychain. The services of the keychain and of authorization are closed, and the last rule
+// refuses writes under `Library/Keychains` of the real home, so the login is kept as a file. No limit on the
+// network: the owner is there, and this is the provider's own sign-in. `homes`: the home as it is named and as it
+// really is.
+export function keychainClosedProfile(homes: readonly string[], services: readonly string[]): string {
+  const keychains = [...new Set(homes)].map((home) => `(subpath ${quoted(`${home.replace(/\/+$/, '')}/Library/Keychains`)})`);
+  return [
+    '(version 1)',
+    '(allow default)',
+    `(deny mach-lookup ${[...new Set(services)].map(closedServiceFilters).join(' ')})`,
+    `(deny file-write* file-write-create file-write-unlink file-write-data ${keychains.join(' ')})`,
+    '',
+  ].join('\n');
+}
+
 // The command of the renewal, program first. No tools, no session, no servers, and a model no provider ships.
 export function renewalCommand(program: string): string[] {
   return [program, '-p', '--safe-mode', '--strict-mcp-config', '--setting-sources', 'user', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--model', RENEWAL_MODEL, 'Reply with OK'];

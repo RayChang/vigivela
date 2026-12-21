@@ -241,8 +241,17 @@ if (args[0] === 'auth' && args[1] === 'login') {
   process.exit(0);
 }
 
+// The program's own sign-out: it clears the login of its own CLAUDE_CONFIG_DIR and nothing else (it notes which directory it saw),
+// and prints the account as the real program does.
+if (args[0] === 'auth' && args[1] === 'logout') {
+  note({ kind: 'logout', configDir: process.env.CLAUDE_CONFIG_DIR ?? '(unset)' });
+  rmSync(loginPath, { force: true });
+  process.stdout.write('fake claude: signed out of someone@example.invalid\n');
+  process.exit(0);
+}
+
 if (!args.includes('-p')) {
-  process.stderr.write('fake claude: only --version, auth status, auth login and -p are played\n');
+  process.stderr.write('fake claude: only --version, auth status, auth login, auth logout and -p are played\n');
   process.exit(2);
 }
 

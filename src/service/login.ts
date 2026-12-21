@@ -17,6 +17,10 @@ import {
   type LoginPayerDifference,
   type LoginPrepareResult,
   type LoginReplaceResult,
+  type LogoutCancelResult,
+  type LogoutPrepareResult,
+  type LogoutRunResult,
+  type LogoutState,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
@@ -24,6 +28,7 @@ import { retryBySignIn, type SignInRetries } from '../engine/login-retries.ts';
 import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { transaction, type Database } from '../store/database.ts';
+import { getOrderById, listOpenOrderIds } from '../store/orders.ts';
 import { insertWanted, markDone, markFailed, markRenamed, openExchange } from '../store/login-exchanges.ts';
 import { latestChoicesOfProjects } from '../store/executors.ts';
 import { latestMachineSettings } from '../store/machine.ts';
@@ -245,6 +250,8 @@ export interface ExchangerDeps {
   boundMs: () => number;
   // The engine goes on with an order that was retried (its work starts; nothing of the retry is written there).
   kick?: (orderId: string) => void;
+  // Whether a sign-out holds the login: only one of the two may hold it at a time.
+  otherHeld?: () => boolean;
 }
 
 type Reservation = {
@@ -280,13 +287,19 @@ export class LoginExchanger {
     this.schedule = deps.schedule ?? realSchedule;
   }
 
+  // Whether a sign-in holds the new place (reserved, or waiting for the exchange).
+  isHeld(): boolean {
+    return this.current?.state === 'holds';
+  }
+
   // Makes the new place anew, and reserves it for this command.
   async prepare(): Promise<LoginPrepareResult> {
     const { loginDir } = this.deps;
     if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
-    if (this.current?.state === 'holds') {
+    if (this.isHeld()) {
       throw new VigivelaError('claim_conflict', 'Another "vigivela login" holds the new place. Wait for it to end, or break it off.');
     }
+    if (this.deps.otherHeld?.() === true) throw new VigivelaError('claim_conflict', LOGOUT_HOLDS);
     const made = makeNewPlace(loginDir, this.deps.deviceOf === undefined ? {} : { deviceOf: this.deps.deviceOf });
     if (!made.ok) throw new VigivelaError('unsafe_directory', made.reason);
     const reservation: Reservation = { id: newId('lgr'), place: made.place, dir: made.dir, checked: null, state: 'holds', waiting: null, cancelBound: () => {}, reason: null, went: [], failed: [], cancel: () => {} };
@@ -479,4 +492,172 @@ function whatRuns(turns: Turns): string[] {
   if (renewals > 0) words.push(renewals === 1 ? 'a renewal of the login' : `${renewals} renewals of the login`);
   if (snap.outside.look > 0) words.push('a look at the login');
   return words;
+}
+
+// --- `vigivela logout`: the sign-out of Vigivela's own login ---------------------------------------------------
+
+// The open orders of the projects whose chosen executor is Claude Code on a subscription: after a sign-out they wait for a login.
+export function openOrdersOnSubscription(db: Database): LoginRetried[] {
+  const projects = new Map(latestChoicesOfProjects(db).filter((c) => c.executor === CLAUDE_CODE && (c.settings?.billingSource ?? '').startsWith('subscription:')).map((c) => [c.projectId as string, c]));
+  const found: LoginRetried[] = [];
+  for (const orderId of listOpenOrderIds(db)) {
+    const row = getOrderById(db, orderId);
+    const project = row === undefined ? undefined : projects.get(row.projectId);
+    if (row !== undefined && project !== undefined) found.push({ orderId, projectId: row.projectId, root: project.root });
+  }
+  return found;
+}
+
+const LOGOUT_HOLDS = 'Another "vigivela logout" holds the sign-out. Wait for it to end, or break it off.';
+
+export interface LogoutDeps {
+  // Whether a sign-in holds the login: only one of the two may hold it at a time.
+  otherHeld?: () => boolean;
+  db: Database;
+  log: (message: string) => void;
+  // The login's own place, or null where it is refused (its reason is in `refused`).
+  loginDir: string | null;
+  refused: string | null;
+  turns: Turns;
+  // The program to sign out with.
+  program: () => Promise<string | null>;
+  // The program's own sign-out, run with the login's place as its configuration directory and nothing else. True when it ended with 0.
+  signOut: (program: string, dir: string) => Promise<boolean>;
+  lapseMs: number;
+  schedule?: (fn: () => void, ms: number) => () => void;
+  boundMs: () => number;
+}
+
+type LogoutReservation = {
+  id: string;
+  program: string | null;
+  state: 'holds' | 'done' | 'ended';
+  // The sign-out is wanted and waits for the programs that run.
+  waiting: boolean;
+  // The program's sign-out has begun: it can no more be given up.
+  signing: boolean;
+  cancelBound: () => void;
+  cancel: () => void;
+  reason: string | null;
+};
+
+// The sign-out of the login, in the same waiting as the exchange: every new start and look outside a turn is held, and in the
+// step in which the last program ends the program's own sign-out begins (Turns.want). The holds last until it has ended, so
+// nothing starts between the quiet moment and the end of the sign-out. The wait ends at the bound, at a cancel and at a lapse and
+// changes nothing; once the sign-out has begun it cannot be given up.
+export class LogoutRunner {
+  private current: LogoutReservation | undefined;
+  private readonly schedule: (fn: () => void, ms: number) => () => void;
+  private readonly deps: LogoutDeps;
+
+  constructor(deps: LogoutDeps) {
+    this.deps = deps;
+    this.schedule = deps.schedule ?? realSchedule;
+  }
+
+  // Whether a sign-out is reserved or under way.
+  isHeld(): boolean {
+    return this.current?.state === 'holds';
+  }
+
+  async prepare(): Promise<LogoutPrepareResult> {
+    if (this.deps.loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (this.isHeld()) throw new VigivelaError('claim_conflict', LOGOUT_HOLDS);
+    if (this.deps.otherHeld?.() === true) throw new VigivelaError('claim_conflict', 'Another "vigivela login" holds the new place. Wait for it to end, or break it off.');
+    // Held from this step on, before the program is looked for, so that a login asked for meanwhile is refused.
+    const r: LogoutReservation = { id: newId('lgo'), program: null, state: 'holds', waiting: false, signing: false, cancelBound: () => {}, cancel: () => {}, reason: null };
+    this.current = r;
+    this.keepAlive(r);
+    const program = await this.deps.program();
+    r.program = program;
+    return { schemaVersion: SCHEMA_VERSION, reservation: r.id, program, orders: openOrdersOnSubscription(this.deps.db), lapseSeconds: this.deps.lapseMs / 1000 };
+  }
+
+  run(id: string): LogoutRunResult {
+    const r = this.held(id);
+    const dir = this.deps.loginDir;
+    if (dir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (r.program === null) throw new VigivelaError('executor_unavailable', 'Claude Code is not installed for the service, so it cannot be signed out.');
+    if (r.waiting) return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
+    const program = r.program;
+    r.waiting = true;
+    r.cancelBound = this.schedule(() => {
+      if (r.state !== 'holds' || r.signing) return;
+      const seconds = Math.round(this.deps.boundMs() / 1000);
+      this.deps.log('claude logout: the sign-out waited too long for the programs that run');
+      this.end(r, 'ended', `Claude Code programs were still running after ${seconds} seconds, the longest one call may take, so the login was not cleared. Nothing was changed: the login is in force. Sign out again when they have ended.`);
+    }, this.deps.boundMs());
+    // Called in the step in which the last turn ends (at once where none runs): nothing can start before `release`.
+    this.deps.turns.want(() => {
+      if (r.state !== 'holds' || !r.waiting) {
+        this.deps.turns.release();
+        return;
+      }
+      r.signing = true;
+      r.cancelBound();
+      r.cancelBound = () => {};
+      this.deps.signOut(program, dir).then(
+        (ok) => this.settle(r, ok),
+        () => this.settle(r, false),
+      );
+    });
+    return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
+  }
+
+  private settle(r: LogoutReservation, ok: boolean): void {
+    this.deps.log(ok ? 'claude logout: signed out' : 'claude logout: the program\'s sign-out did not finish');
+    // The holds end with the sign-out, whatever came of it.
+    this.end(r, ok ? 'done' : 'ended', ok ? null : 'The sign-out did not finish. "vigivela doctor" shows whether the login still works.');
+  }
+
+  state(id: string): LogoutState {
+    const r = this.current;
+    if (r === undefined || r.id !== id) throw new VigivelaError('claim_obsolete', 'That sign-out is not held any more (it lapsed or was ended). Run "vigivela logout" again.');
+    if (r.state === 'holds') {
+      this.keepAlive(r);
+      if (r.waiting) return { schemaVersion: SCHEMA_VERSION, state: 'waits', running: r.signing ? [] : whatRuns(this.deps.turns) };
+      return { schemaVersion: SCHEMA_VERSION, state: 'holds' };
+    }
+    return r.state === 'done' ? { schemaVersion: SCHEMA_VERSION, state: 'done' } : { schemaVersion: SCHEMA_VERSION, state: 'ended', reason: r.reason ?? 'The sign-out ended.' };
+  }
+
+  cancel(id: string): LogoutCancelResult {
+    const r = this.current;
+    if (r === undefined || r.id !== id || r.state !== 'holds' || r.signing) return { schemaVersion: SCHEMA_VERSION, cancelled: false };
+    this.end(r, 'ended', 'The sign-out was broken off.');
+    return { schemaVersion: SCHEMA_VERSION, cancelled: true };
+  }
+
+  stop(): void {
+    const r = this.current;
+    if (r?.state === 'holds' && !r.signing) this.end(r, 'ended', 'The service stopped.');
+  }
+
+  private held(id: string): LogoutReservation {
+    const r = this.current;
+    if (r === undefined || r.id !== id || r.state !== 'holds') throw new VigivelaError('claim_obsolete', 'That sign-out is not held any more (it lapsed or was ended). Run "vigivela logout" again.');
+    return r;
+  }
+
+  private keepAlive(r: LogoutReservation): void {
+    r.cancel();
+    r.cancel = this.schedule(() => {
+      if (r.state !== 'holds' || r.signing) return;
+      this.deps.log('claude logout: the reservation lapsed');
+      this.end(r, 'ended', `The reservation lapsed: no question came for ${this.deps.lapseMs / 1000} seconds.`);
+    }, this.deps.lapseMs);
+  }
+
+  private end(r: LogoutReservation, state: 'done' | 'ended', reason: string | null): void {
+    r.cancel();
+    r.cancel = () => {};
+    r.cancelBound();
+    r.cancelBound = () => {};
+    if (r.waiting) {
+      r.waiting = false;
+      this.deps.turns.release();
+    }
+    r.state = state;
+    r.reason = reason;
+  }
 }

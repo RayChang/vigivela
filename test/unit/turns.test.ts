@@ -207,3 +207,19 @@ test('a turn that ends by a stop, a look that ends, and a given-up exchange each
   open.end();
   assert.equal(turns.quiet(), true);
 });
+
+test('a second exchange is refused while one is wanted, so that it cannot overwrite the first one\'s function or free its holds', async () => {
+  const turns = new Turns();
+  const turn = await turns.begin('attempt', 'ord_1', 'ord_1');
+  let made = 0;
+  turns.want(() => {
+    made += 1;
+  });
+  assert.throws(() => turns.want(() => {}), /already wanted/);
+  assert.equal(turns.isWanted(), true, 'the first is still wanted');
+  turn.end();
+  assert.equal(made, 1, 'the first one\'s function is the one that ran');
+  turns.release();
+  turns.want(() => {});
+  turns.release();
+});

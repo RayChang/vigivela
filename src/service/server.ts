@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { homedir, tmpdir } from 'node:os';
 import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
@@ -37,7 +39,7 @@ import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode } from '../executor/claude-code.ts';
+import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
 import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/claude-login.ts';
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
@@ -85,7 +87,7 @@ import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { acquireServiceLock } from './lock.ts';
-import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
+import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, LogoutRunner, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
 export type Logger = (message: string) => void;
 
@@ -165,6 +167,15 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return ctx.login.exchange(parseLoginReservationParams(body).reservation);
     case 'login.cancel':
       return ctx.login.cancel(parseLoginReservationParams(body).reservation);
+    case 'logout.prepare':
+      parseLoginPrepareParams(body);
+      return ctx.logout.prepare();
+    case 'logout.run':
+      return ctx.logout.run(parseLoginReservationParams(body).reservation);
+    case 'logout.state':
+      return ctx.logout.state(parseLoginReservationParams(body).reservation);
+    case 'logout.cancel':
+      return ctx.logout.cancel(parseLoginReservationParams(body).reservation);
     case 'tryout.run':
       return handleTryoutRun(ctx, parseTryoutRunParams(body));
     case 'order.submit':
@@ -459,7 +470,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // The exchange of Vigivela's own login: the program is asked in the new place, in the same environment it is asked in for the login's own.
   const exchangeFaults = loadExchangeFaults(log);
   const reservationSeconds = Number(process.env.VIGIVELA_LOGIN_RESERVATION_SECONDS);
+  let logout: LogoutRunner | undefined;
   const exchanger = new LoginExchanger({
+    otherHeld: () => logout?.isHeld() === true,
     db,
     now,
     log,
@@ -480,7 +493,36 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       endNow();
     },
   });
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, now };
+  // The sign-out of that login: the program's own `auth logout`, with the login's place as its configuration directory and in the
+  // same environment the looks at it have. On a Mac under the profile that keeps the keychain closed, as the sign-in runs.
+  logout = new LogoutRunner({
+    otherHeld: () => exchanger.isHeld(),
+    db,
+    log,
+    loginDir: login.ok ? login.dir : null,
+    refused: login.ok ? null : login.reason,
+    turns: engine.turns,
+    program: async () => (await executors.connections(null)).claudeCode.program,
+    signOut: (program, dir) =>
+      new Promise<boolean>((done) => {
+        const env = { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir };
+        let argv = [program, 'auth', 'logout'];
+        if (process.platform === 'darwin') {
+          const homes = [homedir(), realPath(homedir())];
+          argv = ['/usr/bin/sandbox-exec', '-p', keychainClosedProfile(homes, RENEWAL_CLOSE_SERVICES), ...argv];
+        }
+        try {
+          const child = spawn(argv[0] ?? program, argv.slice(1), { env, cwd: tmpdir(), stdio: 'ignore', timeout: 60_000 });
+          child.once('error', () => done(false));
+          child.once('close', (code) => done(code === 0));
+        } catch {
+          done(false);
+        }
+      }),
+    boundMs: () => longestCallSeconds(db) * 1000,
+    lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
+  });
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -498,6 +540,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // a program that tells the owner, and one that runs.
       engine.abortTryouts();
       exchanger.stop();
+      logout?.stop();
       const noticesStopped = notices.stop();
       await server?.stop();
       await engine.stop();

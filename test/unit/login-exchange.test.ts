@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { interruptWords, wentOnWords } from '../../src/cli/login.ts';
+import { LOGGED_OUT_WORDS, LOGOUT_ASK, logoutInterruptWords, ordersWaitWords } from '../../src/cli/logout.ts';
 import { Turns } from '../../src/engine/turns.ts';
 import type { ClaudeCodeHost } from '../../src/executor/claude-code.ts';
-import { LoginExchanger, checkNewLogin, finishExchange, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
+import { LoginExchanger, LogoutRunner, checkNewLogin, finishExchange, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
 import { insertWanted, listExchanges, markRenamed, openExchange } from '../../src/store/login-exchanges.ts';
 import { getOrderById } from '../../src/store/orders.ts';
@@ -407,4 +408,175 @@ test('the ending of the command lists the orders that went on with their project
   assert.deepEqual(wentOnWords({ orders: [], failed: [] }), ['No order waited for the login.']);
   const lines = wentOnWords({ orders: [{ orderId: 'ord_1', root: '/p/one' }], failed: [{ orderId: 'ord_2', root: '/p/two', reason: 'The order does not wait for a retry.' }] });
   assert.deepEqual(lines, ['1 order(s) that waited for the login went on:', '  ord_1  /p/one', '1 order(s) could not go on:', '  ord_2  /p/two  The order does not wait for a retry.']);
+});
+
+// --- `vigivela logout` (slice 5) -------------------------------------------------------------------------------
+
+test('the words of logout: what a Ctrl-C prints is true of where it was, the orders that will wait are named, and the end names only what is cleared and what is not', () => {
+  assert.equal(logoutInterruptWords('held'), 'Broken off. Nothing was changed.');
+  assert.equal(logoutInterruptWords('waiting'), 'Broken off. Nothing was changed.');
+  assert.doesNotMatch(logoutInterruptWords('signing'), /Nothing was changed/);
+  assert.match(logoutInterruptWords('signing'), /goes on in the service/);
+  assert.deepEqual(ordersWaitWords([]), ['No open order is worked by Claude Code on a subscription.']);
+  assert.deepEqual(ordersWaitWords([{ orderId: 'ord_1', root: '/p/one' }]), ['1 open order(s) will wait for a login until "vigivela login" is run:', '  ord_1  /p/one']);
+  assert.equal(LOGGED_OUT_WORDS, "Vigivela's login for Claude Code is cleared. The owner's own login is untouched.");
+  assert.match(LOGOUT_ASK, /The owner's own login is not touched\. \[y\/N\] $/);
+});
+
+interface LogoutRig {
+  p: Place;
+  runner: LogoutRunner;
+  turns: Turns;
+  fire: () => void;
+  fireBound: () => void;
+  signed: { program: string; dir: string }[];
+  // Ends the sign-out that is under way, with this result.
+  finish: (ok: boolean) => Promise<void>;
+}
+
+async function logoutRig(): Promise<LogoutRig> {
+  const p = await place();
+  const turns = new Turns();
+  const timers: { fn: () => void; ms: number }[] = [];
+  const signed: { program: string; dir: string }[] = [];
+  let finish: (ok: boolean) => void = () => {};
+  const runner = new LogoutRunner({
+    db: p.db,
+    log: () => {},
+    loginDir: p.loginDir,
+    refused: null,
+    turns,
+    program: async () => '/bin/claude',
+    signOut: (program, dir) => {
+      signed.push({ program, dir });
+      return new Promise<boolean>((done) => {
+        finish = done;
+      });
+    },
+    lapseMs: 60_000,
+    boundMs: () => BOUND_MS,
+    schedule: (fn, ms) => {
+      const timer = { fn, ms };
+      timers.push(timer);
+      return () => {
+        const at = timers.indexOf(timer);
+        if (at >= 0) timers.splice(at, 1);
+      };
+    },
+  });
+  return { p, runner, turns, fire: () => timers.find((t) => t.ms === 60_000)?.fn(), fireBound: () => timers.find((t) => t.ms === BOUND_MS)?.fn(), signed, finish: async (ok) => {
+      finish(ok);
+      await Promise.resolve();
+      await Promise.resolve();
+    } };
+}
+
+test('logout names the open orders of the projects on a subscription, and only those', async () => {
+  const r = await logoutRig();
+  const sub = seedProject(r.p.db, '/p/sub', 'claude-code', 'subscription:max');
+  const key = seedProject(r.p.db, '/p/key', 'claude-code', 'api_key:env');
+  const api = seedProject(r.p.db, '/p/api', 'model-api', 'api_key:x');
+  const waiting = seedOrder(r.p.db, sub, { cause: 'login' });
+  const working = seedOrder(r.p.db, sub, { cause: 'question' });
+  seedOrder(r.p.db, key, { cause: 'login' });
+  seedOrder(r.p.db, api, { cause: 'login' });
+  const held = await r.runner.prepare();
+  assert.deepEqual(held.orders.map((o) => o.orderId).sort(), [waiting, working].sort());
+  assert.ok(held.orders.every((o) => o.root === '/p/sub'));
+  assert.equal(held.program, '/bin/claude');
+});
+
+test('logout signs out in the step in which the last program ends, holds the starts until the sign-out has ended, and signs out against the login directory only', async () => {
+  const r = await logoutRig();
+  const held = await r.runner.prepare();
+  await assert.rejects(r.runner.prepare(), (e: { code?: string }) => e.code === 'claim_conflict');
+  const turn = await r.turns.begin('attempt', 'ord_1', 'ord_1');
+  assert.deepEqual(r.runner.run(held.reservation), { schemaVersion: 1, state: 'wanted' });
+  assert.deepEqual(r.runner.state(held.reservation), { schemaVersion: 1, state: 'waits', running: ['attempt of order ord_1'] });
+  assert.deepEqual(r.signed, [], 'nothing is signed out while a program runs');
+  let started = false;
+  const next = r.turns.begin('attempt', 'ord_2', 'ord_2').then((t) => ((started = true), t));
+  turn.end();
+  assert.deepEqual(r.signed, [{ program: '/bin/claude', dir: r.p.loginDir }], 'made in the step in which the last one ended, against the login directory');
+  assert.deepEqual(r.runner.state(held.reservation), { schemaVersion: 1, state: 'waits', running: [] });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started, false, 'no start begins while the sign-out runs');
+  assert.equal(r.runner.cancel(held.reservation).cancelled, false, 'a sign-out under way cannot be given up');
+  r.fire();
+  r.fireBound();
+  assert.equal(r.runner.state(held.reservation).state, 'waits', 'neither the lapse nor the bound ends it');
+  await r.finish(true);
+  assert.deepEqual(r.runner.state(held.reservation), { schemaVersion: 1, state: 'done' });
+  (await next).end();
+  assert.equal(started, true, 'the held start goes on after it');
+  assert.equal(r.turns.isWanted(), false);
+});
+
+test('logout at once where nothing runs, and a sign-out that did not finish ends with a reason and lets the held go on', async () => {
+  const r = await logoutRig();
+  const held = await r.runner.prepare();
+  r.runner.run(held.reservation);
+  assert.equal(r.signed.length, 1);
+  await r.finish(false);
+  const state = r.runner.state(held.reservation);
+  assert.equal(state.state, 'ended');
+  assert.match(state.state === 'ended' ? state.reason : '', /did not finish/);
+  assert.equal(r.turns.isWanted(), false);
+  await r.turns.within('attempt', 'ord_1', 'ord_1', async () => undefined);
+});
+
+test('a wanted logout ends at the bound, at a cancel and at a lapse with nothing signed out, and the held starts go on', async () => {
+  for (const how of ['bound', 'cancel', 'lapse'] as const) {
+    const r = await logoutRig();
+    const held = await r.runner.prepare();
+    const turn = await r.turns.begin('role call', 'ord_1', 'ord_1');
+    r.runner.run(held.reservation);
+    const next = r.turns.begin('attempt', 'ord_2', 'ord_2');
+    const look = r.turns.counted('look', async () => 'looked');
+    if (how === 'bound') r.fireBound();
+    else if (how === 'cancel') assert.equal(r.runner.cancel(held.reservation).cancelled, true);
+    else r.fire();
+    const state = r.runner.state(held.reservation);
+    assert.equal(state.state, 'ended', how);
+    if (how === 'bound') assert.match(state.state === 'ended' ? state.reason : '', /still running after 7 seconds/);
+    (await next).end();
+    assert.equal(await look, 'looked', how);
+    turn.end();
+    assert.deepEqual(r.signed, [], `${how}: nothing was signed out`);
+    assert.equal(r.turns.isWanted(), false, how);
+    assert.equal(r.fireBound(), undefined, 'no timer of the bound is left running');
+  }
+});
+
+test('one reservation at a time across login and logout: each refuses while the other holds, with claim_conflict, and the first one\'s holds are not freed', async () => {
+  const p = await place();
+  const turns = new Turns();
+  const common = { db: p.db, log: () => {}, loginDir: p.loginDir, refused: null, turns, program: async () => '/bin/claude', lapseMs: 60_000, boundMs: () => BOUND_MS, schedule: () => () => {} };
+  let exchanger: LoginExchanger | undefined;
+  let runner: LogoutRunner | undefined;
+  exchanger = new LoginExchanger({ ...common, now, probe: async () => ({ status: 'ready', program: '/bin/claude', version: '9.9.9', billingSource: 'subscription:max', detail: null }), otherHeld: () => runner?.isHeld() === true });
+  runner = new LogoutRunner({ ...common, signOut: () => new Promise<boolean>(() => {}), otherHeld: () => exchanger?.isHeld() === true });
+  // A login holds: a logout is refused in the words of a second login.
+  const login = await exchanger.prepare();
+  await assert.rejects(runner.prepare(), (e: { code?: string; message?: string }) => e.code === 'claim_conflict' && /Another "vigivela login" holds the new place\. Wait for it to end, or break it off\./.test(e.message ?? ''));
+  assert.equal(exchanger.cancel(login.reservation).cancelled, true);
+  // A logout holds, also while it waits for a program: a login is refused, and the logout's holds stay.
+  const turn = await turns.begin('attempt', 'ord_1', 'ord_1');
+  const out = await runner.prepare();
+  runner.run(out.reservation);
+  await assert.rejects(exchanger.prepare(), (e: { code?: string; message?: string }) => e.code === 'claim_conflict' && /Another "vigivela logout" holds the sign-out\. Wait for it to end, or break it off\./.test(e.message ?? ''));
+  assert.equal(turns.isWanted(), true, 'the logout still holds the starts');
+  assert.equal(runner.cancel(out.reservation).cancelled, true);
+  turn.end();
+  // Once it has ended the other may be reserved.
+  const again = await exchanger.prepare();
+  assert.equal(exchanger.cancel(again.reservation).cancelled, true);
+  // A logout holds from its first step: while it still asks where the program is, a login is refused.
+  let found: (program: string) => void = () => {};
+  const slow = new LogoutRunner({ ...common, program: () => new Promise<string>((resolve) => (found = resolve)), signOut: () => new Promise<boolean>(() => {}), otherHeld: () => exchanger?.isHeld() === true });
+  runner = slow;
+  const asking = slow.prepare();
+  await assert.rejects(exchanger.prepare(), (e: { code?: string }) => e.code === 'claim_conflict', 'a login is refused while the logout looks for the program');
+  found('/bin/claude');
+  assert.equal(slow.cancel((await asking).reservation).cancelled, true);
 });

@@ -30,6 +30,7 @@ import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
+import { cmdLogout } from './logout.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import { cmdWait } from './wait.ts';
@@ -62,6 +63,13 @@ Usage:
       and puts it in the place of the former one. It is refused while a Claude
       Code program runs; the sign-in is kept and you may try again. Outside a
       terminal it starts nothing, says what it would do, and exits non-zero.
+  vigivela logout [--json]
+      Clear Vigivela's login for a coding agent (Claude Code), through the
+      agent's own sign-out. It asks which agent, names the open orders that will
+      then wait for a login, and asks first. It is made when no Claude Code
+      program runs; new starts wait meanwhile. The owner's own login is not
+      touched. Outside a terminal it starts nothing, says what it would do,
+      and exits non-zero.
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
           [--use-default-executor --billing <source>] [--json]
       Register the project root (the current directory, the registered project
@@ -732,6 +740,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdSetup(rest);
     case 'login':
       return cmdLogin(rest);
+    case 'logout':
+      return cmdLogout(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':

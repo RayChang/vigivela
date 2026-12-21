@@ -1481,3 +1481,37 @@ export interface LoginCancelResult {
   schemaVersion: typeof SCHEMA_VERSION;
   cancelled: boolean;
 }
+
+// --- `vigivela logout`: clearing Vigivela's own login of Claude Code ----------------------------------------
+// The requests of the sign-out (`logout.*` in RPC_METHODS), answered by src/service/login.ts. Nothing of a login is in any
+// request or answer.
+
+// logout.prepare { requester }: the sign-out is reserved for this command. `orders` are the open orders of the projects whose
+// chosen executor is Claude Code on a subscription: they will wait for a login. `program` is null where Claude Code is not found.
+export interface LogoutPrepareResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  reservation: string;
+  program: string | null;
+  orders: LoginRetried[];
+  lapseSeconds: number;
+}
+
+// logout.run { reservation }: the sign-out is wanted. It is made when no Claude Code program runs. logout.state { reservation }
+// says how it goes; asking keeps the reservation alive.
+export interface LogoutRunResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  state: 'wanted';
+}
+
+export type LogoutState =
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'holds' }
+  // The sign-out waits for these programs to end (what runs, in words that name no login); an empty list: it is being made.
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'waits'; running: string[] }
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'done' }
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'ended'; reason: string };
+
+// logout.cancel { reservation }: nothing changes. `cancelled` is false where the sign-out is made already or under way.
+export interface LogoutCancelResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  cancelled: boolean;
+}

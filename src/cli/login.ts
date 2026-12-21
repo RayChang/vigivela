@@ -20,14 +20,14 @@ import { ask, yesNo } from './interactive.ts';
 const SIGN_IN_PROFILE_WORDS = 'On a Mac it runs under a profile that closes the keychain, so that the login is kept as a file.';
 
 // How often the command asks the service about its reservation (the service lets it lapse after 60 seconds without a question).
-const askEveryMs = (): number => {
+export const askEveryMs = (): number => {
   const named = Number(process.env.VIGIVELA_LOGIN_ASK_MS);
   return Number.isFinite(named) && named > 0 ? named : 5000;
 };
 
-const out = (text = ''): void => void process.stdout.write(`${text}\n`);
+export const out = (text = ''): void => void process.stdout.write(`${text}\n`);
 
-function currentUser(): string | null {
+export function currentUser(): string | null {
   try {
     return userInfo().username;
   } catch {
@@ -35,7 +35,7 @@ function currentUser(): string | null {
   }
 }
 
-async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: number): Promise<T> {
+export async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: number): Promise<T> {
   const paths = resolvePaths();
   await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
   return rpc<T>(paths.socketPath, method, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
@@ -246,6 +246,21 @@ async function wouldDo(): Promise<string> {
   return `Outside a terminal, vigivela login starts nothing and changes nothing. In a terminal it asks which coding agent to sign in to, starts that agent's own sign-in,${command ? '' : ' '}checks the login and who pays, and puts it in the place of the former login.${command}`;
 }
 
+// Asks which coding agent: Claude Code is the one there is. False where the input ended.
+export async function chooseAgent(heading: string): Promise<boolean> {
+  out(heading);
+  out('  1  Claude Code');
+  out('  2  Codex CLI     not available in this version of Vigivela');
+  let pick = await ask('Choose (no default): ');
+  for (;;) {
+    if (pick === null) return false;
+    pick = pick.trim();
+    if (pick === '1') return true;
+    out(pick === '2' ? 'Codex CLI is not available in this version of Vigivela.' : '');
+    pick = await ask('Type 1 or 2: ');
+  }
+}
+
 export async function cmdLogin(args: string[]): Promise<number> {
   let values;
   try {
@@ -255,17 +270,7 @@ export async function cmdLogin(args: string[]): Promise<number> {
   }
   const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
   if (values.json === true || !terminal) throw new VigivelaError('usage', await wouldDo());
-  out('Signs in again for Vigivela. Which coding agent do you sign in to?');
-  out('  1  Claude Code');
-  out('  2  Codex CLI     not available in this version of Vigivela');
-  let pick = await ask('Choose (no default): ');
-  for (;;) {
-    if (pick === null) return EXIT.failure;
-    pick = pick.trim();
-    if (pick === '1') break;
-    out(pick === '2' ? 'Codex CLI is not available in this version of Vigivela.' : '');
-    pick = await ask('Type 1 or 2: ');
-  }
+  if (!(await chooseAgent('Signs in again for Vigivela. Which coding agent do you sign in to?'))) return EXIT.failure;
   const login = await call<LoginShowResult>('login.show', {});
   if (!login.ok || login.dir === null) {
     out(login.reason ?? "Vigivela's login for Claude Code cannot be kept here.");

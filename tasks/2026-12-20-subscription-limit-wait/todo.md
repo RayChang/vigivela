@@ -111,3 +111,22 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
     - The verifier: PASS. Typecheck passed; the unit suite gave 598 pass, 5 skip, 0 fail; the login-exchange and roles drills gave 30 pass, 0 fail. Removing the re-check in a copy turned the drill red on the role-calls assertion, not on a timeout.
   - **The bound and long turns.** A turn may last longer than one call: two runs of a judgment, or a correction run. The bound could then break off an exchange that was still waiting rightly. It agrees with the spec; noted, not changed.
   - **Unit tests only.** The bound, a renewal during the wait, a try-out, a canary run and the gap between the two runs of a judgment have no drill. The cheapest drill that would add the most is a long scripted call, a second order started during the wait and a short `--call-timeout`, showing the bound's message through the real command and the held start going on afterwards.
+
+### Slice 5: `vigivela logout` (2026-12-21)
+
+- Starting from `develop` `ec31612` (slice 4 on `develop`, pushed on the user's "push"). Built by a worker (`dispatch-4.md`, row 9) and checked by a verifier in a fresh context.
+- Red first: the new unit tests failed on the missing `LogoutRunner`, and the (19) drill, the (16) logout-wait drill and the outside-a-terminal drill failed on `Unknown command "logout"`.
+- The verifier: PASS.
+  - No renewal can begin during the sign-out, since a renewal starts only within a turn and turns are held until the sign-out ends.
+  - The owner's own login is untouched: the (19) drill plants one and finds it byte for byte the same.
+  - Mutations in a copy: a sign-out made without the hold turns the (16) wait drill red; a sign-out given another directory turns both drills red.
+- Its two should-fix findings, fixed red first:
+  - A login and a logout at once used the one hold of the turns, so each could free the other's. Now there is one reservation at a time across both, and each refuses with `claim_conflict` while the other holds. `Turns.want` throws if an exchange is already wanted. A mutation that drops the check turns the new unit test red.
+  - The service imported the keychain profile from `src/cli`. The profile now lives in `src/executor/claude-code.ts`, moved unchanged, and `src/cli/format.ts` re-exports it.
+- Its residual, fixed red first: the logout reservation was set only after the program was looked for, so a login asked for in that moment was not refused. The reservation is now held from the first step. The verifier passed the change.
+- Checks: typecheck passed; the unit suite gave 608 pass, 5 skip, 0 fail; the login-exchange drills gave 10 pass, 0 fail.
+- Documents: S3 moved from the paragraph "Agreed on 2026-12-21 and not yet built" into the table of commands of `docs/vigivela-implementation-spec.md`, word for word, as the user agreed on 2026-12-21 ("同意，寫進 docs/ 並開始寫第一步").
+- Open:
+  - **Minor.** If looking for the program throws, a login's or a logout's reservation stays held until it lapses (60 s), and both commands are refused meanwhile. The fix is to end it on the throw.
+  - **No drill** for a failed sign-out end to end, or for Ctrl-C during the wait or during the sign-out. Unit tests cover the bound, a cancel and a lapse.
+  - **The Mac.** The real `claude auth logout` under the keychain-closed profile, and the owner's own login on a Mac left untouched, are seen only in a trial on the Mac with the user's consent. Whether a sign-out also ends the login at the provider is not known (spec section 6).

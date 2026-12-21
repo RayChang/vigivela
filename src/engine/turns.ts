@@ -50,6 +50,8 @@ export class Turns {
   // An exchange is wanted. `atQuiet` is called once, synchronously, at the moment nothing runs (at once where nothing does); the
   // holds stay until `release`, which `atQuiet` or whoever gives the exchange up must call.
   want(atQuiet: () => void): void {
+    // One at a time: a second would overwrite the function of the first, and one `release` would free the holds of both.
+    if (this.wanting) throw new Error('An exchange is already wanted.');
     this.wanting = true;
     this.whenQuiet = atQuiet;
     this.checkQuiet();

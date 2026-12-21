@@ -1,7 +1,7 @@
 // RPC handlers. Each one runs synchronously from start to finish, so two
 // requests never interleave inside a handler; writes also run in a transaction
 // so a crash leaves either the whole change or none of it.
-import type { LoginExchanger } from './login.ts';
+import type { LoginExchanger, LogoutRunner } from './login.ts';
 import { createHash } from 'node:crypto';
 import { delimiter, resolve } from 'node:path';
 import {
@@ -93,6 +93,8 @@ export interface ServiceContext {
   notices: NoticeKeeper;
   // The exchange of Vigivela's own login of Claude Code (`login.*`).
   login: LoginExchanger;
+  // The sign-out of that login (`logout.*`).
+  logout: LogoutRunner;
   now: () => string;
 }
 
