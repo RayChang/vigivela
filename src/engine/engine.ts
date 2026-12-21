@@ -223,8 +223,9 @@ interface RunRecorder {
 // engine does not foresee, each time its point is reached, or with errors_once the first
 // time only for each order: before the intake's call (intake_error) and once its answer is
 // on record (intake_apply_error), the same for the work (work_error, work_apply_error), in a
-// review (review_error), before the answer of a role is on record (role_error), where an order
-// is set to wait (wait_error), and where the service starts a retry it owes (resume_error).
+// review (review_error), before the answer of a role is on record (role_error), where the end
+// of a role call's process is recorded (role_process_end_error), where an order is set to wait
+// (wait_error), and where the service starts a retry it owes (resume_error).
 export const FAULTS = [
   'crash_after_publish_write',
   'race_second_worker',
@@ -236,6 +237,7 @@ export const FAULTS = [
   'work_apply_error',
   'review_error',
   'role_error',
+  'role_process_end_error',
   'wait_error',
   'resume_error',
   // An error nobody foresaw in a person's request (order.submit), raised by the service and not by the engine.
@@ -888,7 +890,10 @@ export class Engine {
         return recorded?.process != null && recorded.processEndedAt === null;
       },
       record: (record) => transaction(this.db, () => recordRoleCallProcess(this.db, callId, record)),
-      ended: (now) => transaction(this.db, () => markRoleCallProcessEnded(this.db, callId, now)),
+      ended: (now) => {
+        this.faultAt('role_process_end_error', orderId);
+        transaction(this.db, () => markRoleCallProcessEnded(this.db, callId, now));
+      },
     };
   }
 
@@ -961,7 +966,9 @@ export class Engine {
     } finally {
       transaction(this.db, () => recordTryoutAccount(this.db, tryoutId, accountOf(adapter)));
       // Nothing the try-out started may keep running, and its directory goes only once that is so.
-      if ((await spawned.settle()) && empty.made !== null) this.dropWorkCopy(empty.made);
+      await spawned.end(() => {
+        if (empty.made !== null) this.dropWorkCopy(empty.made);
+      });
       this.tryouts.delete(tryoutId);
       finished();
     }
@@ -3575,13 +3582,16 @@ export class Engine {
   }
 
   // The `spawn` of a role's tools, recorded on its call, and the end of what it
-  // started. `view` is asked at the first process. `settle` stops the process
-  // and what it left running and records its end; it says whether they are gone.
+  // started. `view` is asked at the first process. `end` stops the process and
+  // what it left running and records its end, then calls `drop` to give back
+  // what the process ran in, once nothing of the call runs there. That is so
+  // when the record of the end fails (the store): the place goes, and the error
+  // is passed on after it. A group that could not be stopped keeps its place.
   //
   // The tools are bound to their call (`signal` is its own, not the order's
-  // current): once the call has ended, `settle` having run, or has been stopped,
+  // current): once the call has ended, `end` having run, or has been stopped,
   // `spawn` refuses, and what it would have made (the view) is not made.
-  private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; settle: () => Promise<boolean> } {
+  private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; end: (drop: () => void) => Promise<void> } {
     return this.homeSpawn((call) => this.roleHome(orderId, callId, call), signal, view);
   }
 
@@ -3590,7 +3600,7 @@ export class Engine {
     homeOf: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome,
     signal: AbortSignal,
     view: () => WallView,
-  ): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; settle: () => Promise<boolean> } {
+  ): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; end: (drop: () => void) => Promise<void> } {
     let ended = false;
     const home = homeOf({ signal, ended: () => ended });
     // A canary run's calls belong to no order: like a try-out's, their renewal has no order to write on, and the cause names the run.
@@ -3609,9 +3619,14 @@ export class Engine {
         if (ended || signal.aborted) throw new Error(CALL_ENDED_START);
         return this.startIn(home, view(), argv, options ?? {});
       },
-      settle: () => {
+      end: async (drop) => {
         ended = true;
-        return this.settleChild(home);
+        try {
+          await this.settleChild(home);
+        } finally {
+          // Gone from `children` once its group is gone (settleChild), before the record of its end is written.
+          if (!this.children.has(home.id)) drop();
+        }
       },
     };
   }
@@ -3625,9 +3640,7 @@ export class Engine {
     return {
       spawn: roles.spawn,
       renew: roles.renew,
-      dispose: async () => {
-        if (await roles.settle()) holder.drop();
-      },
+      dispose: () => roles.end(holder.drop),
     };
   }
 
@@ -3652,11 +3665,11 @@ export class Engine {
     return {
       spawn: roles.spawn,
       renew: roles.renew,
-      dispose: async () => {
-        if (!(await roles.settle())) return;
-        if (held !== null) this.dropWorkCopy(held);
-        held = null;
-      },
+      dispose: () =>
+        roles.end(() => {
+          if (held !== null) this.dropWorkCopy(held);
+          held = null;
+        }),
     };
   }
 
@@ -3761,8 +3774,7 @@ export class Engine {
         over = true;
         ending.abort();
         await Promise.allSettled([...running]);
-        if (!(await roles.settle())) return;
-        holder.drop();
+        await roles.end(holder.drop);
       },
       reportUsage: input.reportUsage,
       read: async (path) => readProjectFile(tree, path, dirs, holdout),

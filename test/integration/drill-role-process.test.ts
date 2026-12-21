@@ -100,8 +100,8 @@ async function traced(scenarios: unknown[], more: Record<string, unknown> = {}):
   };
 }
 
-async function setup(engine: Engine, executorScript: Record<string, unknown>, rules: Record<string, unknown>, files: Record<string, string> = FILES): Promise<Drill> {
-  const d = await baseSetup(executorScript, files, 'project', wallEnv(engine));
+async function setup(engine: Engine, executorScript: Record<string, unknown>, rules: Record<string, unknown>, files: Record<string, string> = FILES, env: Record<string, string> = {}): Promise<Drill> {
+  const d = await baseSetup(executorScript, files, 'project', { ...wallEnv(engine), ...env });
   symlinkSync('test/holdout/expect.txt', join(d.project, 'peek'));
   symlinkSync('test', join(d.project, 'alias'));
   await acceptChecks(d);
@@ -526,6 +526,39 @@ for (const engine of ENGINES) {
     assert.deepEqual(runs.map((r) => [r.outcome, r.ended_at !== null, r.result]), [['stopped', true, null]]);
     const refusal = trace('detached-judge').flatMap((t) => t.seen).join(' | ');
     assert.match(refusal, /refused: The run was stopped: the call ended while it ran\./);
+  });
+
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a judge call whose process ended but whose end cannot be recorded leaves no copy behind, and its step is tried again`, async () => {
+    const rules = {
+      gates: { start: 'auto', accept: 'shadow' },
+      acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
+      admission: ADMISSION,
+      limits: { negotiationRounds: 1 },
+    };
+    const pass = { respond: 'verdicts', verdicts: [{ criterionId: 'J', verdict: 'pass', note: 'Looks right.' }] };
+    const { executorScript, trace } = await traced([
+      {
+        match: 'unrecorded end',
+        intake: [{ respond: 'proposal', proposal: proposal({ criteria: [says, human], budget: budget(3) }) }],
+        negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Judge it.' }] }],
+        execute: [CORRECT],
+        // The evaluator's process runs in the call's copy and ends; the record of its end fails (the test fault, once).
+        judge: [{ ...pass, spawn: ['sh', '-c', 'echo judged-here'] }, pass],
+      },
+    ]);
+    const d = await setup(engine, executorScript, rules, FILES, { VIGIVELA_TEST_FAULT: 'role_process_end_error,errors_once', VIGIVELA_TEST_TIMES: 'second_try_ms=200' });
+    const orderId = await submit(d, 'unrecorded end');
+    await until(d, orderId, 'the judgment of a criterion', pendingKind('judge_criteria'));
+    assert.match(d.service.log(), /order \w+: engine error: Error: test fault: role_process_end_error/);
+    // The first call's process ran in its copy; the step was tried again and judged without one.
+    const judged = trace('judge');
+    assert.equal(judged.length, 2, 'the judgment was asked again after the error');
+    assert.match(spawned(judged[0]), /^spawned sh -c echo judged-here: exit 0: judged-here$/, spawned(judged[0]));
+    const [first] = callOutcomes(d, orderId, 'judge');
+    assert.ok(first?.process !== null, 'the first call\'s process is on record');
+    assert.equal(first?.process_ended_at, null, 'its end is not on record: the fault stood in for a store that failed');
+    // The process is gone, so the copy it ran in went with the call all the same.
+    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
   });
 
   test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: the tools of a role call refuse spawn and run once the call has ended, start nothing and make no copy, while another call is live`, async () => {
