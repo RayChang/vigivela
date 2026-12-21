@@ -146,8 +146,11 @@
 //
 // At a wait the script acts for the person by a fixed table. An order that waits
 // for a retry (a call failed for a moment) is retried once; the second time it
-// is cancelled. An order that waits for the executor (no login, no quota, another
-// billing source, a wall the executor cannot work behind) is cancelled, and the
+// is cancelled. An order that waits for the executor with the service as the next
+// to act (the end of a subscription's limit) is waited out with the service, within
+// `--order-minutes`, and each such wait is recorded under `serviceWaits`. An order
+// that waits for the executor otherwise (no login, another billing source, a wall
+// the executor cannot work behind) is cancelled, and the
 // scenarios after it are not submitted, since each would wait the same way: the
 // record lists them as skipped with the cause the service gave, and the status is 1.
 // An order that does not end in its time is cancelled, which makes the status 1;
@@ -596,6 +599,9 @@ interface OrderResult {
   resolverDidNotAnswer: boolean;
   // What the service said when the order waited for the executor, else null.
   executorWait: string | null;
+  // Each wait for the executor that the service ends by itself, such as the end of a subscription's limit, once per state:
+  // the script waits it out with the service and acts on none of them.
+  serviceWaits: Json[];
   // The table sent the work back (`return`) because the file did not hold what the request asked.
   returned: boolean;
   // `stuck` under the basic policy with Claude Code: the table cancelled the order after the resolver was asked, as foreseen.
@@ -620,9 +626,10 @@ function resolverCallOpen(orderId: string): boolean {
 async function drive(scenario: Scenario, round: number): Promise<OrderResult> {
   const orderId = String(must(['submit', scenario.request]).orderId);
   say(`[${scenario.name}] submitted ${orderId}${roundsCount > 1 ? ` (round ${round})` : ''}`);
-  const result: OrderResult = { scenario: scenario.name, round, orderId, state: 'received', outcome: null, actions: [], stopped: null, resolverDidNotAnswer: false, executorWait: null, returned: false, cancelledByDesign: false };
+  const result: OrderResult = { scenario: scenario.name, round, orderId, state: 'received', outcome: null, actions: [], stopped: null, resolverDidNotAnswer: false, executorWait: null, serviceWaits: [], returned: false, cancelledByDesign: false };
   const deadline = Date.now() + orderMinutes * 60_000;
   let lastActed = -1;
+  let lastWaitSeen = -1;
   let retries = 0;
   const act = (command: 'approve' | 'cancel' | 'reply' | 'retry' | 'return', status: Json, why: string, text?: string): void => {
     const at = Number(status.stateVersion);
@@ -639,7 +646,15 @@ async function drive(scenario: Scenario, round: number): Promise<OrderResult> {
     const version = Number(status.stateVersion);
     const pending = status.pendingDecision as Json | null;
     const kind = pending === null || pending === undefined ? null : String(pending.kind);
-    const stuck = ['blocked', 'waiting_for_executor', 'waiting_for_retry', 'waiting_for_person'].includes(String(status.state));
+    // At the end of a subscription's limit the service goes on by itself (tasks/2026-12-20-subscription-limit-wait): such an order
+    // waits for the executor with the service, not a person, as the next to act. The script waits with it, within --order-minutes.
+    const serviceWaits = status.state === 'waiting_for_executor' && (status.nextAction as Json | undefined)?.actor !== 'person';
+    if (serviceWaits && version !== lastWaitSeen) {
+      lastWaitSeen = version;
+      result.serviceWaits.push({ at: version, seen: new Date().toISOString(), waiting: status.waiting ?? null, nextAction: status.nextAction ?? null });
+      say(`[${scenario.name}] waits with the service: ${shown(JSON.stringify(status.waiting ?? null))}`);
+    }
+    const stuck = !serviceWaits && ['blocked', 'waiting_for_executor', 'waiting_for_retry', 'waiting_for_person'].includes(String(status.state));
     // Under the basic policy the resolver is asked beside the person, at `clarify` and at `unblock`: its conclusion is recorded first.
     const resolverFirst = basicPolicy && (kind === 'answer_question' || kind === 'resolve_block') && resolverCallOpen(orderId);
     if ((kind !== null || stuck) && version !== lastActed && !resolverFirst) {
