@@ -413,3 +413,23 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - `accountFingerprint` is read by duck typing (`accountOf` in `src/engine/engine.ts`), outside the `ExecutorAdapter` type, which is off limits for this slice.
   - **D13** went into `docs/vigivela-implementation-spec.md` word for word, as approved.
   - **Left over.** A grant's `policy_digest` stays as it was. `test/unit/database.test.ts` lists the new columns of `check_runs` (outside the brief's file list; needed by its exact list).
+- **Whole suite at `bc83511` (2026-12-22).**
+  - Linux: 1429 pass, 25 skip, 0 fail, 1454 tests, 2531 s. The owner's state directory was unchanged afterwards.
+  - Mac (Bun 1.4.5, `/tmp/vigivela-audit-mac3.log` on the Mac): 1403 pass, 50 skip, 1 fail, 1330 s. The fail was drill-walls, the sandbox runtime test: the worker's CLI behind the wall no longer reported EPERM. It reported an ENOENT while opening `service.log`.
+- **The cause: slice 2 changed the client from fetch to Bun.connect.**
+  - Bun reports a connect that the kernel refused as ENOENT, the code of a missing socket. Measured on Linux, Bun 1.3.11:
+    - Bun.connect and node:net both give ENOENT for a directory without permission, and for a socket left by a service that ended (Python saw errno 111 there);
+    - fetch gives FailedToOpenSocket.
+  - So the client took a socket it may not reach for no service, and started one of its own. On the Mac behind the wall, that start stopped at the state directory.
+  - **Fix (`31354e7`, then the link case).** Before such a code means "no service", the client looks at the path:
+    - a path it may not look at, or a socket it may not write to, is named as a service it may not reach;
+    - a missing path, or a link to nothing, is no service;
+    - a socket it may write to is taken for one left behind, as before.
+  - **Not caught by the fix.** The Mac wall's refusal still looks like a left-behind socket, so the walled CLI tries to start a service, and the wall stops it at `service.log`. drill-walls now expects that on the Mac, the same as the walled CLI on Linux, which also tries to start one. On the Mac, `client-reach` and drill-walls gave 13 pass, 5 skip, 0 fail (`/tmp/vigivela-audit-mac5.log`).
+  - **The verifier: PASS.**
+    - Unit: 654 pass. Four drills: 43 pass.
+    - Mutation a (always no service): red in the two permission tests. Mutation b (no access check): red in the left-behind test.
+    - Its should-fix, a dangling link taken for a refusal, was fixed red first: 4 pass and 1 fail, then 5 pass.
+  - **Left, minor.**
+    - The fetch path in `olderRequest` has no test of a refusal. It is reached only after the same socket answered in HTTP, so a refusal there needs the permission to change between two connects.
+    - No test calls `connect()` itself after a dead socket. `probe()` returning undefined is what leads to the start, and that is tested.

@@ -51,7 +51,10 @@ function unreachable(socketPath: string, code: string): Error {
   }
   try {
     accessSync(socketPath, fsConstants.W_OK);
-  } catch {
+  } catch (error) {
+    // A link to nothing: no socket after all.
+    const looked = (error as NodeJS.ErrnoException).code;
+    if (looked === 'ENOENT' || looked === 'ENOTDIR') return new ServiceUnreachable(socketPath, code);
     return new VigivelaError('service_unavailable', `There is a socket at ${socketPath}, but this process may not connect to it.`);
   }
   return new ServiceUnreachable(socketPath, code);

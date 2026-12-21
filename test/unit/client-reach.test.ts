@@ -4,7 +4,7 @@
 // service and start one of its own beside it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
 import { probe } from '../../src/client/client.ts';
@@ -43,6 +43,13 @@ test('a socket left by a service that ended is no service, and the client may st
   listener.kill('SIGKILL');
   await listener.exited;
   assert.equal(existsSync(socketPath), true, 'the socket is left behind');
+  assert.equal(await probe(pathsAt(socketPath, dir)), undefined);
+});
+
+test('a link at the place of the socket to nothing is no service, and the client may start one', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  const socketPath = join(dir, 'vigivela.sock');
+  symlinkSync(join(dir, 'gone.sock'), socketPath);
   assert.equal(await probe(pathsAt(socketPath, dir)), undefined);
 });
 
