@@ -14,7 +14,10 @@ afterEach(cleanup);
 const DRAFTS = { respond: 'proposal', proposal: proposal() };
 const WRITES = { respond: 'artifacts', files: [{ path: 'result.txt', content: 'one\n' }] };
 const WORK = { match: 'do it', intake: [DRAFTS, DRAFTS, DRAFTS], execute: [WRITES, WRITES, WRITES] };
-const faulty = (...faults: string[]): Promise<Drill> => setup(script([WORK]), {}, 'project', { VIGIVELA_TEST_FAULT: faults.join(',') });
+// The second try comes 0.2 s after the error instead of the product's 5 s (src/core/test-times.ts): the drills wait for
+// what follows it, not for the time. The drill of a service stopped before the second try keeps the 5 s.
+const SOON = { VIGIVELA_TEST_TIMES: 'second_try_ms=200' };
+const faulty = (...faults: string[]): Promise<Drill> => setup(script([WORK]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: faults.join(',') });
 const engineErrors = (d: Drill): number => d.service.log().split('\n').filter((l) => l.includes('engine error:')).length;
 const attempts = (d: Drill, orderId: string): { purpose: string; outcome: string | null; ended_at: string | null }[] =>
   queryDb(d.sb, 'SELECT purpose, outcome, ended_at FROM attempts WHERE order_id = ? ORDER BY started_at, rowid', orderId);
@@ -85,7 +88,7 @@ test('an error around the call of a role leaves no call open, and the retry asks
     script([{ match: 'do it', intake: [{ respond: 'proposal', proposal: draft }, { respond: 'proposal', proposal: draft }], negotiate: [{ respond: 'agree' }, { respond: 'agree' }, { respond: 'agree' }], execute: [WRITES] }]),
     {},
     'project',
-    { VIGIVELA_TEST_FAULT: 'role_error' },
+    { ...SOON, VIGIVELA_TEST_FAULT: 'role_error' },
   );
   await acceptPolicy(d, { gates: { start: 'auto' }, admission: [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 10_000, maxAttempts: 6 }], limits: { negotiationRounds: 1 } });
   const orderId = await submit(d, 'do it');
@@ -103,7 +106,7 @@ test('an error around the call of a role leaves no call open, and the retry asks
 
 test('the work copy of an attempt that an error stopped is gone when the order waits', async () => {
   const edits = { respond: 'artifacts', files: [], edits: [{ path: 'result.txt', content: 'one\n' }] };
-  const d = await setup({ ...script([{ ...WORK, execute: [edits, edits, edits] }]), writes: 'work_copy' }, {}, 'project', { VIGIVELA_TEST_FAULT: 'work_apply_error' });
+  const d = await setup({ ...script([{ ...WORK, execute: [edits, edits, edits] }]), writes: 'work_copy' }, {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: 'work_apply_error' });
   const orderId = await approved(d);
   const s = await until(d, orderId, 'the block', inState('blocked'));
   assert.deepEqual(readdirSync(join(d.sb.stateDir, 'work')), []);
@@ -129,7 +132,7 @@ test('the owner can also close the order that an error stopped, as failed or can
 test('an error that comes once in each step reaches nobody: the step is tried again, and an answer on record is not asked for again', async () => {
   const d = await faulty('intake_apply_error', 'work_apply_error', 'review_error', 'errors_once');
   const orderId = await approved(d);
-  // Two second tries, 5 seconds each, are on the way to the closure.
+  // Two second tries are on the way to the closure.
   const closed = await waitFor(
     'closure',
     async () => {
@@ -158,7 +161,8 @@ test('an error where the order already waits changes nothing, and the decision i
 });
 
 test('a service stopped before the second try stops at once, and the order goes on after the start', async () => {
-  const d = await faulty('review_error', 'errors_once');
+  // The product's 5 s: the second try is still to come when the service is stopped.
+  const d = await setup(script([WORK]), {}, 'project', { VIGIVELA_TEST_FAULT: 'review_error,errors_once' });
   const orderId = await approved(d);
   await waitFor('the first error', async () => (d.service.log().includes('the step is tried once more in 5 s') ? true : undefined));
   const before = Date.now();
@@ -174,7 +178,7 @@ const FLAKY = { ...WORK, execute: [{ respond: 'error', message: 'busy', retryabl
 const RETRIES = { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 1, resumeMaxWaitHours: 1 } };
 
 test('a retry the service owes and cannot start is tried once more, and is then the owner\'s', async () => {
-  const d = await setup(script([FLAKY]), {}, 'project', { VIGIVELA_TEST_FAULT: 'resume_error' });
+  const d = await setup(script([FLAKY]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: 'resume_error' });
   await acceptPolicy(d, RETRIES);
   const orderId = await approved(d);
   const s = await until(d, orderId, 'the hand-over', (o) => o.state === 'waiting_for_retry' && o.nextAction.actor === 'person');
@@ -188,7 +192,7 @@ test('a retry the service owes and cannot start is tried once more, and is then 
 });
 
 test('a retry whose start fails once is made at the second try', async () => {
-  const d = await setup(script([FLAKY]), {}, 'project', { VIGIVELA_TEST_FAULT: 'resume_error,errors_once' });
+  const d = await setup(script([FLAKY]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: 'resume_error,errors_once' });
   await acceptPolicy(d, RETRIES);
   const orderId = await approved(d);
   assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');

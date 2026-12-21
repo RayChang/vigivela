@@ -12,6 +12,8 @@ export const TEST_TIMES = [
   'wait_look_ms',
   // How long `vigivela wait` goes on without an answer of the service.
   'wait_gone_ms',
+  // How long after an error nobody foresaw the service tries the step once more (src/engine/engine.ts).
+  'second_try_ms',
 ] as const;
 export type TestTime = (typeof TEST_TIMES)[number];
 

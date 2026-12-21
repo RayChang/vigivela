@@ -44,6 +44,7 @@ import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
+import { testTimes } from '../core/test-times.ts';
 import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
   parseExecutorResponse,
@@ -254,6 +255,11 @@ type NodeName = WorkStep | 'wait';
 
 // How long after an error nobody foresaw the same is tried once more: what passes by itself need not reach a person.
 const SECOND_TRY_MS = 5_000;
+// The product's, or the one a drill set (src/core/test-times.ts). It is read where a second try is armed; a setting
+// that is not understood was refused when the service started (src/service/notices.ts).
+export function secondTryMs(env: NodeJS.ProcessEnv): number {
+  return testTimes(env).second_try_ms ?? SECOND_TRY_MS;
+}
 
 export function threadId(orderId: string, revision: number): string {
   return `${orderId}:r${revision}`;
@@ -533,13 +539,14 @@ export class Engine {
       if (this.runErrors.get(orderId) !== node) {
         this.runErrors.set(orderId, node);
         if (this.secondTries.has(orderId)) return;
-        this.log(`order ${orderId}: the step is tried once more in ${SECOND_TRY_MS / 1000} s`);
+        const after = secondTryMs(process.env);
+        this.log(`order ${orderId}: the step is tried once more in ${after / 1000} s`);
         this.secondTries.set(
           orderId,
           setTimeout(() => {
             this.secondTries.delete(orderId);
             this.kick(orderId);
-          }, SECOND_TRY_MS),
+          }, after),
         );
         return;
       }
@@ -5451,7 +5458,7 @@ export class Engine {
     if (!this.resumeErrors.has(blockId)) {
       this.resumeErrors.add(blockId);
       // Among the timers of the retries, so that it is not armed a second time and ends with the service.
-      this.resumeTimers.set(blockId, setTimeout(() => this.resume(blockId), SECOND_TRY_MS));
+      this.resumeTimers.set(blockId, setTimeout(() => this.resume(blockId), secondTryMs(process.env)));
       return;
     }
     this.resumeErrors.delete(blockId);
