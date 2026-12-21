@@ -647,7 +647,9 @@ async function drive(scenario: Scenario, round: number): Promise<OrderResult> {
     const pending = status.pendingDecision as Json | null;
     const kind = pending === null || pending === undefined ? null : String(pending.kind);
     // At the end of a subscription's limit the service goes on by itself (tasks/2026-12-20-subscription-limit-wait): such an order
-    // waits for the executor with the service, not a person, as the next to act. The script waits with it, within --order-minutes.
+    // waits for the executor with the service, not a person, as the next to act, and its pending decision (`resolve_block`)
+    // is the person's way out, not a question to them. The script neither acts on it nor counts it as stuck, and waits with
+    // the service within --order-minutes. Any other wait the service ends by itself at a time it set is waited out the same way.
     const serviceWaits = status.state === 'waiting_for_executor' && (status.nextAction as Json | undefined)?.actor !== 'person';
     if (serviceWaits && version !== lastWaitSeen) {
       lastWaitSeen = version;
@@ -657,7 +659,7 @@ async function drive(scenario: Scenario, round: number): Promise<OrderResult> {
     const stuck = !serviceWaits && ['blocked', 'waiting_for_executor', 'waiting_for_retry', 'waiting_for_person'].includes(String(status.state));
     // Under the basic policy the resolver is asked beside the person, at `clarify` and at `unblock`: its conclusion is recorded first.
     const resolverFirst = basicPolicy && (kind === 'answer_question' || kind === 'resolve_block') && resolverCallOpen(orderId);
-    if ((kind !== null || stuck) && version !== lastActed && !resolverFirst) {
+    if ((kind !== null || stuck) && !serviceWaits && version !== lastActed && !resolverFirst) {
       if (result.actions.length >= MAX_ACTIONS - 1) {
         result.stopped = `the order still needed a person after ${MAX_ACTIONS - 1} actions`;
         act('cancel', status, result.stopped);
