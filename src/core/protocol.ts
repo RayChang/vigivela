@@ -1,13 +1,16 @@
-// The RPC protocol between clients (CLI, later the plugin) and the service:
-// JSON over HTTP on the Unix socket, one POST /rpc/<method> per call.
+// The RPC protocol between clients (CLI, later the plugin) and the service, on the Unix socket. Protocol 2: a connection
+// carries one request, a line of JSON (RequestLine), and the service answers one line of JSON (Answer) and closes it,
+// so that the service can ask the kernel which process opened each connection (src/service/peer.ts). Protocol 1 was
+// JSON over HTTP, one POST /rpc/<method> per call: a request that begins as HTTP gets the health, once, in HTTP.
 // Parameters are validated here, at the service boundary.
 import { VigivelaError } from './errors.ts';
 import { isClientIdShape } from './ids.ts';
 import { canonicalDigest } from './workspace.ts';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const SERVICE_NAME = 'vigivela';
 export const MAX_REQUEST_CHARS = 100_000;
+// The bound of a request's parameters, as JSON (as it was of the body of an HTTP request).
 export const MAX_BODY_BYTES = 1024 * 1024;
 
 // order.revoke has no CLI command yet (the spec's command table has none); it
@@ -66,14 +69,60 @@ export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'pol
 export const INTERFACES = ['cli', 'plugin'] as const;
 export type Interface = (typeof INTERFACES)[number];
 
-// How a client presents the token and names itself.
+// How a client of protocol 1 presented the token and named itself, in HTTP headers: what a client of protocol 2 sends a
+// service of protocol 1 to stop it (src/client/client.ts).
 export const CONTROL_HEADER = 'authorization';
 export const CONTROL_SCHEME = 'Bearer ';
 export const INTERFACE_HEADER = 'x-vigivela-interface';
-// What the client says of itself, sent with every request it makes for a person (src/store/journal.ts records it):
-// JSON of at most MAX_CALLER_BYTES, in a header because the body of a refused request is never read.
 export const CALLER_HEADER = 'x-vigivela-caller';
+// What the client says of itself, sent with every request it makes for a person (src/store/journal.ts records it): JSON
+// of at most MAX_CALLER_BYTES, in the request's line beside the parameters, which a refused request never has looked at.
 export const MAX_CALLER_BYTES = 4096;
+
+// One request of protocol 2, as a client writes it, followed by a newline: the protocol, the method, the interface and
+// the control token it presents for a person's act (null for a read), what it says of itself (`caller`, null when it
+// says nothing), and the parameters. The service reads no further than the first newline.
+export interface RequestLine {
+  protocol: number;
+  method: string;
+  interface: string | null;
+  token: string | null;
+  caller: unknown;
+  params: unknown;
+}
+
+// The most a request's line may hold: the parameters' bound, and the rest of the line beside them.
+export const MAX_LINE_BYTES = MAX_BODY_BYTES + MAX_CALLER_BYTES + 4096;
+
+// The service's answer, one line of JSON: the method's result, or the error (as an ErrorRecord holds it).
+export type Answer = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string; details?: Record<string, unknown> } };
+
+export const tooLarge = (): VigivelaError => new VigivelaError('invalid_request', `The request is larger than the service accepts (${MAX_BODY_BYTES} bytes).`);
+
+// A request's line, validated where it enters. A line that is not a JSON object, or names no method, is refused. A
+// token or interface that is not a string counts as none, as a header the service could not read did. The parameters
+// are bounded here and looked at nowhere before the request is admitted.
+export function parseRequestLine(text: string): RequestLine {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw invalid('The request is not a line of JSON.');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid('The request must be a JSON object.');
+  const obj = parsed as Record<string, unknown>;
+  if (typeof obj.method !== 'string' || obj.method === '' || obj.method.length > 128) throw invalid('The request must name its method.');
+  const params = obj.params === undefined || obj.params === null ? {} : obj.params;
+  if (Buffer.byteLength(JSON.stringify(params), 'utf8') > MAX_BODY_BYTES) throw tooLarge();
+  return {
+    protocol: typeof obj.protocol === 'number' ? obj.protocol : 0,
+    method: obj.method,
+    interface: typeof obj.interface === 'string' ? obj.interface : null,
+    token: typeof obj.token === 'string' ? obj.token : null,
+    caller: obj.caller ?? null,
+    params,
+  };
+}
 
 export function isRpcMethod(value: string): value is RpcMethod {
   return (RPC_METHODS as readonly string[]).includes(value);
@@ -575,10 +624,10 @@ export function parseObserveParams(raw: unknown): ObserveParams {
   };
 }
 
-// What the client says of itself (CALLER_HEADER): the OS user name and ID it runs as, its program and version, its
+// What the client says of itself (the line's `caller`): the OS user name and ID it runs as, its program and version, its
 // process, whether its standard input is a terminal, and whether it runs in an SSH session (whether SSH_CONNECTION is
 // set, never the address). The plugin adds its session and conversation. Every field is as the client reported it:
-// nothing here is proven. `interface` is the label the request came with (INTERFACE_HEADER), put beside the rest.
+// nothing here is proven. `interface` is the label the request came with (the line's `interface`), put beside the rest.
 export interface ReportedCaller {
   interface: string | null;
   user: string | null;
@@ -597,7 +646,7 @@ const CALLER_WORD = /^[A-Za-z0-9_.:@+-]{1,128}$/;
 function callerField<T>(obj: Record<string, unknown>, key: string, check: (v: unknown) => v is T, what: string): T | null {
   const value = obj[key];
   if (value === undefined || value === null) return null;
-  if (!check(value)) throw invalid(`The caller header's "${key}" must be ${what}.`);
+  if (!check(value)) throw invalid(`The caller record's "${key}" must be ${what}.`);
   return value;
 }
 
@@ -606,18 +655,19 @@ const isFlag = (v: unknown): v is boolean => typeof v === 'boolean';
 const isWord = (v: unknown): v is string => typeof v === 'string' && CALLER_WORD.test(v);
 const isName = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 256 && !/[\u0000-\u001f\u007f]/.test(v);
 
-// The caller header, validated where it enters. Null where the request sent none. A header that is not JSON, is longer
-// than MAX_CALLER_BYTES or holds a field of the wrong kind is refused; a field it does not know is left out.
+// The caller record of a request's line, as its JSON text (in protocol 1 it was a header), validated where it enters.
+// Null where the request sent none. A record that is not JSON, is longer than MAX_CALLER_BYTES or holds a field of the
+// wrong kind is refused; a field it does not know is left out.
 export function parseCallerHeader(raw: string | null, label: string | null): ReportedCaller | null {
   if (raw === null) return null;
-  if (Buffer.byteLength(raw, 'utf8') > MAX_CALLER_BYTES) throw invalid(`The caller header is longer than ${MAX_CALLER_BYTES} bytes.`);
+  if (Buffer.byteLength(raw, 'utf8') > MAX_CALLER_BYTES) throw invalid(`The caller record is longer than ${MAX_CALLER_BYTES} bytes.`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw invalid('The caller header is not valid JSON.');
+    throw invalid('The caller record is not valid JSON.');
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid('The caller header must be a JSON object.');
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid('The caller record must be a JSON object.');
   const obj = parsed as Record<string, unknown>;
   const program = callerField(obj, 'program', isWord, 'the name of a program');
   const session = callerField(obj, 'session', isWord, 'an ID');

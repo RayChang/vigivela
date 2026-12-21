@@ -16,6 +16,9 @@ export const TEST_TIMES = [
   'second_try_ms',
   // The size, in bytes and not milliseconds, at which the service cuts its own service.log (src/service/log-file.ts).
   'log_cut_bytes',
+  // How long a connection to the service may go without progress, before its line comes or while its answer is
+  // written, before the service closes it (src/service/server.ts).
+  'idle_close_ms',
 ] as const;
 export type TestTime = (typeof TEST_TIMES)[number];
 

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Socket, SocketListener } from 'bun';
 import type { ErrorRecord, OrderList, OrderStatus } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, CLI, cleanup, makeProject, runCli, shortTempDir, startService, waitFor, type CliResult, type Sandbox } from '../helpers/harness.ts';
@@ -58,22 +59,54 @@ async function watched(d: Pick<Drill, 'sb' | 'project'>, args: string[] = [], op
   const socket = join(dir, 'vigivela.sock');
   const service = join(d.sb.runtimeDir, 'vigivela.sock');
   const asked: string[] = [];
-  let server: ReturnType<typeof Bun.serve> | undefined;
+  // Each connection of the wait is passed on to the service as it comes, and the service's answer back: the bytes as
+  // they come, in both directions. The method of each request is read from its line, once the line has come.
+  interface Pass {
+    line: string;
+    told: boolean;
+    pending: Uint8Array[];
+    service: Socket<undefined> | null;
+  }
+  let server: SocketListener<Pass> | undefined;
   const back = (): void => {
     rmSync(socket, { force: true });
-    server = Bun.serve({
+    server = Bun.listen<Pass>({
       unix: socket,
-      async fetch(req) {
-        const { pathname } = new URL(req.url);
-        asked.push(pathname.replace(/^\/rpc\//, ''));
-        const answer = await fetch(`http://localhost${pathname}`, { unix: service, method: req.method, headers: req.headers, body: await req.arrayBuffer() });
-        return new Response(await answer.arrayBuffer(), { status: answer.status, headers: answer.headers });
+      socket: {
+        open(client) {
+          client.data = { line: '', told: false, pending: [], service: null };
+          void Bun.connect({
+            unix: service,
+            socket: {
+              open(upstream) {
+                client.data.service = upstream;
+                for (const chunk of client.data.pending.splice(0)) upstream.write(chunk);
+              },
+              data: (_upstream, chunk) => void client.write(chunk),
+              close: () => void client.end(),
+              error: () => void client.end(),
+            },
+          }).catch(() => client.end());
+        },
+        data(client, chunk) {
+          if (!client.data.told) {
+            client.data.line += chunk.toString('utf8');
+            const end = client.data.line.indexOf('\n');
+            if (end >= 0) {
+              client.data.told = true;
+              asked.push((JSON.parse(client.data.line.slice(0, end)) as { method: string }).method);
+            }
+          }
+          if (client.data.service) client.data.service.write(chunk);
+          else client.data.pending.push(new Uint8Array(chunk));
+        },
+        close: (client) => void client.data?.service?.end(),
       },
     });
   };
   const away = async (): Promise<void> => {
-    // As the service stops: what is asked already is answered, and nothing more is taken.
-    await server?.stop();
+    // As the service stops: nothing more is taken, and what is asked already is answered.
+    server?.stop();
     server = undefined;
     rmSync(socket, { force: true });
   };

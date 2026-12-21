@@ -1,9 +1,11 @@
-// The service client shared by every interface: one RPC call per request over
-// the Unix socket, plus discovery and autostart of the per-user service.
+// The service client shared by every interface: one request per connection over the Unix socket (protocol 2, a line of
+// JSON each way), plus discovery and autostart of the per-user service. A service of protocol 1 speaks HTTP: this client
+// names it older, and stops it the way a client of protocol 1 did.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { userInfo } from 'node:os';
 import { closeSync, openSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { Socket } from 'bun';
 import { EXIT, isErrorCode, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
@@ -11,11 +13,12 @@ import {
   CONTROL_HEADER,
   CONTROL_SCHEME,
   INTERFACE_HEADER,
-  MAX_BODY_BYTES,
   PROTOCOL_VERSION,
   SERVICE_NAME,
+  type Answer,
   type HealthResult,
   type Interface,
+  type RequestLine,
   type RpcMethod,
 } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
@@ -50,17 +53,18 @@ export function readControlToken(paths: VigivelaPaths): string | null {
   }
 }
 
-// What this client says of itself with each act (the x-vigivela-caller header): the account it runs as, the program and
-// its version, its process, whether it reads from a terminal and whether it runs in an SSH session (not from where).
-// The service records it as reported (src/store/journal.ts), with the interface the request named.
-export function callerHeader(): string {
+// What this client says of itself with each act (the request's `caller`): the account it runs as, the program and its
+// version, its process, whether it reads from a terminal and whether it runs in an SSH session (not from where). The
+// service records it as reported (src/store/journal.ts), with the interface the request named, beside the process the
+// kernel names.
+export function callerRecord(): Record<string, unknown> {
   let user: string | null = null;
   try {
     user = userInfo().username;
   } catch {
     // An account without a name: the user ID says who.
   }
-  return JSON.stringify({
+  return {
     user,
     uid: process.getuid?.() ?? null,
     program: 'vigivela',
@@ -68,36 +72,91 @@ export function callerHeader(): string {
     pid: process.pid,
     terminal: process.stdin.isTTY === true,
     ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_TTY),
+  };
+}
+
+// The service at the socket is of an older version, which speaks HTTP (protocol 1).
+const olderService = (health?: Pick<HealthResult, 'version' | 'protocolVersion'>): VigivelaError =>
+  new VigivelaError(
+    'service_mismatch',
+    `The running service${health ? ` (version ${health.version}, protocol ${health.protocolVersion})` : ''} is of an older version than this client, which needs protocol ${PROTOCOL_VERSION}. Stop it with "vigivela service stop"; the next command starts this version.`,
+  );
+
+// One connection: write the line, read what comes back until the service closes it. The whole of it, as text.
+function exchange(socketPath: string, line: string, timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const out = Buffer.from(line, 'utf8');
+    const chunks: Buffer[] = [];
+    let sent = 0;
+    let socket: Socket<undefined> | undefined;
+    let settled = false;
+    const settle = (end: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(limit);
+      end();
+    };
+    const limit = setTimeout(() => {
+      socket?.terminate();
+      settle(() => reject(new VigivelaError('service_unavailable', `The service did not answer within ${timeoutMs} ms.`)));
+    }, timeoutMs);
+    const send = (s: Socket<undefined>): void => {
+      while (sent < out.length) {
+        const n = s.write(out.subarray(sent));
+        if (n <= 0) return;
+        sent += n;
+      }
+    };
+    const unreachable = (error: unknown): void => {
+      const { code } = error as { code?: string };
+      settle(() => reject(code !== undefined && UNREACHABLE_CODES.has(code) ? new ServiceUnreachable(socketPath, code) : error));
+    };
+    Bun.connect({
+      unix: socketPath,
+      socket: {
+        open(s) {
+          socket = s;
+          // Connected only after the time limit had passed: nothing is sent.
+          if (settled) s.terminate();
+          else send(s);
+        },
+        drain: send,
+        data(_s, chunk) {
+          chunks.push(Buffer.from(chunk));
+        },
+        close() {
+          settle(() => resolve(Buffer.concat(chunks).toString('utf8')));
+        },
+        error(_s, error) {
+          // An answer that came whole stands, whatever the connection did after it.
+          const text = Buffer.concat(chunks).toString('utf8');
+          settle(() => (text.includes('\n') ? resolve(text) : reject(error)));
+        },
+        connectError(_s, error) {
+          unreachable(error);
+        },
+      },
+    }).catch(unreachable);
   });
 }
 
-export async function rpc<T>(socketPath: string, method: RpcMethod, params: unknown, timeoutMs = 30_000, sender?: Sender): Promise<T> {
+// A request of protocol 1, as a client of that version sent it: POST /rpc/<method> over HTTP, with the token and the
+// interface in headers. Only what stops an older service is sent so: its health and its shutdown.
+async function olderRequest<T>(socketPath: string, method: 'health' | 'shutdown', timeoutMs: number, sender?: Sender): Promise<T> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (sender) {
     headers[INTERFACE_HEADER] = sender.via;
     if (sender.token !== null) headers[CONTROL_HEADER] = `${CONTROL_SCHEME}${sender.token}`;
-    headers[CALLER_HEADER] = callerHeader();
+    headers[CALLER_HEADER] = JSON.stringify(callerRecord());
   }
   let res: Response;
   try {
-    res = await fetch(`http://localhost/rpc/${method}`, {
-      unix: socketPath,
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params ?? {}),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    res = await fetch(`http://localhost/rpc/${method}`, { unix: socketPath, method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     const { code, name } = error as { code?: string; name?: string };
     if (code !== undefined && UNREACHABLE_CODES.has(code)) throw new ServiceUnreachable(socketPath, code);
-    if (name === 'TimeoutError') {
-      throw new VigivelaError('service_unavailable', `The service did not answer within ${timeoutMs} ms.`);
-    }
+    if (name === 'TimeoutError') throw new VigivelaError('service_unavailable', `The service did not answer within ${timeoutMs} ms.`);
     throw error;
-  }
-
-  if (res.status === 413) {
-    throw new VigivelaError('invalid_request', `The request is larger than the service accepts (${MAX_BODY_BYTES} bytes).`);
   }
   let parsed: unknown;
   try {
@@ -106,27 +165,48 @@ export async function rpc<T>(socketPath: string, method: RpcMethod, params: unkn
     throw new VigivelaError('service_mismatch', `The process at ${socketPath} did not answer with JSON.`);
   }
   if (res.ok) return parsed as T;
-  const error = (parsed as { error?: { code?: unknown; message?: unknown; details?: unknown } }).error;
+  const error = (parsed as { error?: { code?: unknown; message?: unknown } }).error;
+  throw new VigivelaError(isErrorCode(error?.code) ? error.code : 'internal', typeof error?.message === 'string' ? error.message : `The service answered HTTP ${res.status}.`);
+}
+
+export async function rpc<T>(socketPath: string, method: RpcMethod, params: unknown, timeoutMs = 30_000, sender?: Sender): Promise<T> {
+  const request: RequestLine = {
+    protocol: PROTOCOL_VERSION,
+    method,
+    interface: sender?.via ?? null,
+    token: sender?.token ?? null,
+    caller: sender ? callerRecord() : null,
+    params: params ?? {},
+  };
+  const text = await exchange(socketPath, `${JSON.stringify(request)}\n`, timeoutMs);
+  if (text.startsWith('HTTP/')) {
+    // A service of protocol 1: it can say what it is, and be stopped, as a client of that version asked it.
+    if (method === 'health' || method === 'shutdown') return olderRequest<T>(socketPath, method, timeoutMs, sender);
+    throw olderService();
+  }
+  if (text === '') throw new VigivelaError('service_unavailable', 'The service closed the connection without an answer.');
+  const end = text.indexOf('\n');
+  let answer: Answer;
+  try {
+    answer = JSON.parse(end < 0 ? text : text.slice(0, end)) as Answer;
+  } catch {
+    throw new VigivelaError('service_mismatch', `The process at ${socketPath} did not answer with a line of JSON.`);
+  }
+  if (answer?.ok === true) return answer.result as T;
+  const error = (answer as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
+  if (error === undefined) throw new VigivelaError('service_mismatch', `The process at ${socketPath} did not answer as a vigivela service does.`);
   throw new VigivelaError(
-    isErrorCode(error?.code) ? error.code : 'internal',
-    typeof error?.message === 'string' ? error.message : `The service answered HTTP ${res.status}.`,
-    typeof error?.details === 'object' && error.details !== null
-      ? (error.details as Record<string, unknown>)
-      : undefined,
+    isErrorCode(error.code) ? error.code : 'internal',
+    typeof error.message === 'string' ? error.message : `The service refused the request (${String(error.code)}).`,
+    typeof error.details === 'object' && error.details !== null ? (error.details as Record<string, unknown>) : undefined,
   );
 }
 
-// Accept only a vigivela service that speaks this protocol and uses the state
-// directory this client expects; anything else would read or write the wrong data.
-export function verifyHealth(health: HealthResult, paths: VigivelaPaths): HealthResult {
+// Accept only a vigivela service that uses the state directory this client expects; anything else would read or write
+// the wrong data.
+function verifyIdentity(health: HealthResult, paths: VigivelaPaths): HealthResult {
   if (health?.service !== SERVICE_NAME) {
     throw new VigivelaError('service_mismatch', `The process at ${paths.socketPath} is not a vigivela service.`);
-  }
-  if (health.protocolVersion !== PROTOCOL_VERSION) {
-    throw new VigivelaError(
-      'service_mismatch',
-      `The running service (version ${health.version}) speaks protocol ${health.protocolVersion}; this client needs ${PROTOCOL_VERSION}. Restart it with "vigivela service stop".`,
-    );
   }
   if (health.stateDir !== paths.stateDir) {
     throw new VigivelaError(
@@ -137,19 +217,37 @@ export function verifyHealth(health: HealthResult, paths: VigivelaPaths): Health
   return health;
 }
 
-export interface ConnectOptions {
-  paths: VigivelaPaths;
-  autostart: boolean;
-  startTimeoutMs?: number;
+// Accept only a vigivela service that speaks this protocol and uses the state
+// directory this client expects; anything else would read or write the wrong data.
+export function verifyHealth(health: HealthResult, paths: VigivelaPaths): HealthResult {
+  verifyIdentity(health, paths);
+  if (health.protocolVersion < PROTOCOL_VERSION) throw olderService(health);
+  if (health.protocolVersion !== PROTOCOL_VERSION) {
+    throw new VigivelaError(
+      'service_mismatch',
+      `The running service (version ${health.version}) speaks protocol ${health.protocolVersion}; this client needs ${PROTOCOL_VERSION}. Restart it with "vigivela service stop".`,
+    );
+  }
+  return health;
 }
 
+// The service that answers at the socket, or undefined where none does. A service of an older protocol is returned as
+// it is, so that `vigivela service status` shows it and `vigivela service stop` can stop it; connect() refuses it. One of
+// a newer protocol is refused here, as before.
 export async function probe(paths: VigivelaPaths): Promise<HealthResult | undefined> {
   try {
-    return verifyHealth(await rpc<HealthResult>(paths.socketPath, 'health', {}, 2000), paths);
+    const health = await rpc<HealthResult>(paths.socketPath, 'health', {}, 2000);
+    return health?.protocolVersion < PROTOCOL_VERSION ? verifyIdentity(health, paths) : verifyHealth(health, paths);
   } catch (error) {
     if (error instanceof ServiceUnreachable) return undefined;
     throw error;
   }
+}
+
+export interface ConnectOptions {
+  paths: VigivelaPaths;
+  autostart: boolean;
+  startTimeoutMs?: number;
 }
 
 function spawnService(paths: VigivelaPaths): ChildProcess {
@@ -175,7 +273,8 @@ function spawnService(paths: VigivelaPaths): ChildProcess {
 export async function connect(options: ConnectOptions): Promise<HealthResult> {
   const { paths } = options;
   const running = await probe(paths);
-  if (running) return running;
+  // An older service answers, and is named so, with what to do.
+  if (running) return verifyHealth(running, paths);
   if (!options.autostart) {
     throw new VigivelaError(
       'service_unavailable',
@@ -193,7 +292,7 @@ export async function connect(options: ConnectOptions): Promise<HealthResult> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const health = await probe(paths);
-    if (health) return health;
+    if (health) return verifyHealth(health, paths);
     if (exitCode !== null && exitCode !== EXIT.alreadyRunning) {
       throw new VigivelaError(
         'service_unavailable',

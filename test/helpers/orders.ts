@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ChecksView, DecisionResult, OrderStatus, PolicyView, ReportView, SubmissionResult } from '../../src/core/contracts.ts';
+import { SCHEMA_VERSION, type ChecksView, type DecisionResult, type ErrorRecord, type OrderStatus, type PolicyView, type ReportView, type SubmissionResult } from '../../src/core/contracts.ts';
+import { httpStatusFor, isErrorCode } from '../../src/core/errors.ts';
+import { PROTOCOL_VERSION } from '../../src/core/protocol.ts';
 import { makeProject, makeSandbox, runCli, startService, useScript, waitFor, type CliResult, type Sandbox, type ServiceHandle } from './harness.ts';
 
 export interface Drill {
@@ -172,7 +174,9 @@ export function controlToken(sb: Sandbox): string | null {
 // Call a service method directly, as an interface does: with the control token
 // of the running service and the interface name. Used for methods that have no
 // CLI command (order.revoke, order.observe). `sender` replaces either value;
-// null leaves the header out, which is what a process without the token sends.
+// null leaves it out, which is what a process without the token sends. The answer
+// comes with the HTTP status that protocol 1 gave the same answer (200, or the
+// status of the error's code), so that a drill can tell a refusal at a glance.
 export async function serviceRpc<T>(
   sb: Sandbox,
   method: string,
@@ -181,16 +185,47 @@ export async function serviceRpc<T>(
 ): Promise<{ status: number; body: T }> {
   const token = sender.token === undefined ? controlToken(sb) : sender.token;
   const via = sender.via === undefined ? 'cli' : sender.via;
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (token !== null) headers.authorization = `Bearer ${token}`;
-  if (via !== null) headers['x-vigivela-interface'] = via;
-  // What the client says of itself (x-vigivela-caller): left out unless given, as a test that calls the socket directly sends none.
-  if (sender.caller !== undefined) headers['x-vigivela-caller'] = typeof sender.caller === 'string' ? sender.caller : JSON.stringify(sender.caller);
-  const res = await fetch(`http://localhost/rpc/${method}`, {
-    unix: join(sb.env.VIGIVELA_RUNTIME_DIR ?? '', 'vigivela.sock'),
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
+  // What the client says of itself: left out unless given, as a test that calls the socket directly sends none. A
+  // string is sent as a string, which the service refuses as a record.
+  const caller = sender.caller ?? null;
+  const answer = await serviceLine<T>(sb, `${JSON.stringify({ protocol: PROTOCOL_VERSION, method, interface: via, token, caller, params })}\n`);
+  if (answer.ok) return { status: 200, body: answer.result };
+  return { status: isErrorCode(answer.error.code) ? httpStatusFor(answer.error.code) : 500, body: { schemaVersion: SCHEMA_VERSION, error: answer.error } as T };
+}
+
+// What the service answers on a connection (protocol 2): a result, or an error as the error record holds it.
+export type LineAnswer<T> = { ok: true; result: T } | { ok: false; error: ErrorRecord['error'] };
+
+// Send one line to the service's socket as it is, and read the one answer it gives before it closes the connection.
+// The line is written as the socket takes it, however long it is.
+export function serviceLine<T>(sb: Sandbox, line: string): Promise<LineAnswer<T>> {
+  return new Promise((resolve, reject) => {
+    const out = Buffer.from(line, 'utf8');
+    let sent = 0;
+    const chunks: Buffer[] = [];
+    const send = (socket: { write(data: Uint8Array): number }): void => {
+      while (sent < out.length) {
+        const n = socket.write(out.subarray(sent));
+        if (n <= 0) return;
+        sent += n;
+      }
+    };
+    Bun.connect({
+      unix: join(sb.env.VIGIVELA_RUNTIME_DIR ?? '', 'vigivela.sock'),
+      socket: {
+        open: send,
+        drain: send,
+        data: (_socket, chunk) => void chunks.push(Buffer.from(chunk)),
+        close: () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          try {
+            resolve(JSON.parse(text.slice(0, text.indexOf('\n') < 0 ? undefined : text.indexOf('\n'))) as LineAnswer<T>);
+          } catch {
+            reject(new Error(`The service did not answer with a line of JSON: ${JSON.stringify(text.slice(0, 200))}`));
+          }
+        },
+        error: (_socket, error) => reject(error),
+      },
+    }).catch(reject);
   });
-  return { status: res.status, body: (await res.json()) as T };
 }

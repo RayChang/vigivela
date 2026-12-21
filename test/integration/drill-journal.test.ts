@@ -4,16 +4,17 @@
 // entry once they start, while they still run. `vigivela journal` shows the entries; its `--json` record is fixed here
 // (AGENTS.md, "Public contracts"): a field may be added, never removed or renamed, without a new schema version.
 // A decision's entry keeps the brief of the pending decision as `status` printed it at the state version decided on,
-// and its digest (slice 8).
+// and its digest (slice 8). Beside what the client said of itself, the caller holds the process the socket proved:
+// its uid, gid, pid, program, terminal, start time and parents, and whether the service started it (slice 2).
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCHEMA_VERSION, type ErrorRecord, type JournalEntry, type JournalView, type SubmissionResult, type TryoutResult } from '../../src/core/contracts.ts';
+import { SCHEMA_VERSION, type ErrorRecord, type JournalEntry, type JournalView, type ProvenCaller, type SubmissionResult, type TryoutResult } from '../../src/core/contracts.ts';
 import { BILLING, SUBSCRIPTION, useFakeClaude } from '../helpers/claude.ts';
 import { keepSeedCase, SEED_FILE, SEED_CRITERION, withSeed } from '../helpers/canaries.ts';
-import { cleanup, makeSandbox, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { CLI, cleanup, makeSandbox, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, acceptPolicy, checks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -33,6 +34,30 @@ const SCRIPT = script([
 // The fields of an entry, in the order of the agreed record (docs, `JournalEntry`).
 const ENTRY_KEYS = ['actor', 'at', 'caller', 'code', 'entryId', 'kind', 'message', 'orderId', 'outcome', 'payload', 'projectId', 'schemaVersion', 'version'];
 const REPORTED_KEYS = ['interface', 'pid', 'program', 'ssh', 'terminal', 'uid', 'user', 'version'];
+const CALLER_KEYS = ['proven', 'reported'];
+const PROVEN_KEYS = ['differs', 'fromService', 'gid', 'parents', 'pid', 'program', 'startedAt', 'terminal', 'uid'];
+const PARENT_KEYS = ['name', 'pid', 'startedAt'];
+
+// The process the socket proved: the shape of the record (or, where it could not be read, why).
+function provenOf(entry: Pick<JournalEntry, 'kind' | 'caller'>): Extract<ProvenCaller, { uid: number }> {
+  const proven = entry.caller?.proven;
+  assert.ok(proven, `${entry.kind} names the process that sent it`);
+  assert.ok(!('unproven' in proven), `${entry.kind}: ${JSON.stringify(proven)}`);
+  assert.deepEqual(Object.keys(proven).sort(), PROVEN_KEYS, entry.kind);
+  for (const parent of proven.parents) assert.deepEqual(Object.keys(parent).sort(), PARENT_KEYS, entry.kind);
+  assert.equal(proven.uid, process.getuid?.());
+  assert.equal(proven.gid, process.getgid?.());
+  assert.match(proven.startedAt ?? '', /^\d{4}-\d\d-\d\dT/);
+  assert.ok(proven.terminal === null || typeof proven.terminal === 'string');
+  return proven;
+}
+
+// A request this test sent itself, over the socket: the process proved is this test's, whatever the client said.
+function fromThisTest(entry: Pick<JournalEntry, 'kind' | 'caller'>): Extract<ProvenCaller, { uid: number }> {
+  const proven = provenOf(entry);
+  assert.deepEqual([proven.pid, proven.program, proven.fromService], [process.pid, realpathSync(process.execPath), false], entry.kind);
+  return proven;
+}
 
 async function journal(d: Pick<Drill, 'sb' | 'project'>, ...args: string[]): Promise<JournalEntry[]> {
   const result = await runCli(d.sb, d.project, ['journal', '--json', ...args]);
@@ -64,6 +89,10 @@ function byTheCli(entry: JournalEntry): void {
   assert.equal(Number.isInteger(reported.pid), true);
   assert.notEqual(reported.pid, process.pid);
   assert.match(reported.version ?? '', /^\d+\.\d+\.\d+/);
+  // The kernel's word: the CLI's own process, which this test started, running the built program, not under the service.
+  assert.deepEqual(Object.keys(entry.caller ?? {}).sort(), CALLER_KEYS);
+  const proven = provenOf(entry);
+  assert.deepEqual([proven.pid, proven.program, proven.parents[0]?.pid, proven.fromService, proven.differs], [reported.pid, realpathSync(CLI), process.pid, false, []], entry.kind);
 }
 
 test('each act a person sends leaves one entry with the caller, its project and order, and done; a refused one leaves one with the code; the events and the report name the act, and the journal shows them all', async () => {
@@ -74,7 +103,7 @@ test('each act a person sends leaves one entry with the caller, its project and 
   let entries = await journal(d);
   const init = only(entries, 'project.init');
   byTheCli(init);
-  const ME = init.caller?.reported.user ?? '';
+  const ME = init.caller?.reported?.user ?? '';
   assert.deepEqual([init.actor, init.projectId, init.orderId, init.code, init.message], [`person:${ME}`, projectId, null, null, null]);
   assert.equal((init.payload as { mode?: string }).mode, 'accept');
   const preview = await runCli(d.sb, d.project, ['init', '--preview', '--json']);
@@ -124,6 +153,10 @@ test('each act a person sends leaves one entry with the caller, its project and 
   entries = await journal(d);
   for (const e of entries) {
     assert.deepEqual(Object.keys(e).sort(), ENTRY_KEYS, e.kind);
+    if (e.caller !== null) {
+      assert.deepEqual(Object.keys(e.caller).sort(), CALLER_KEYS, e.kind);
+      provenOf(e);
+    }
     assert.equal(e.schemaVersion, SCHEMA_VERSION);
     assert.match(e.entryId, /^jnl_/);
     assert.match(e.at, /^\d{4}-\d\d-\d\dT/);
@@ -158,15 +191,22 @@ test('each act a person sends leaves one entry with the caller, its project and 
   const refusedChecks = only(entries, 'checks.accept', 'refused');
   assert.deepEqual([refusedChecks.code, refusedChecks.projectId], ['checks_changed', projectId]);
   const refusedToken = only(entries, 'order.cancel', 'refused');
-  assert.deepEqual([refusedToken.code, refusedToken.actor, refusedToken.caller?.reported.user, refusedToken.caller?.reported.program], ['not_authorized', 'unknown', 'mallory', 'curl']);
+  assert.deepEqual([refusedToken.code, refusedToken.actor, refusedToken.caller?.reported?.user, refusedToken.caller?.reported?.program], ['not_authorized', 'unknown', 'mallory', 'curl']);
   assert.equal(JSON.stringify(entries).includes(wrong), false, 'the token presented is in no entry');
+  // The refused token's entry names the process that presented it: this test, which said it was pid 7.
+  assert.deepEqual(fromThisTest(refusedToken).differs, ['pid']);
 
   // The plugin's submission and its caller as it reported itself; the observation without a caller.
   const pluginEntry = ofKind(entries, 'order.submit').find((e) => e.orderId === viaPlugin.body.orderId);
-  assert.deepEqual(pluginEntry?.caller, { reported: { interface: 'plugin', ...plugin } });
-  assert.deepEqual([pluginEntry?.actor, pluginEntry?.outcome], ['person:ann', 'done']);
+  assert.ok(pluginEntry);
+  assert.deepEqual(pluginEntry.caller?.reported, { interface: 'plugin', ...plugin });
+  assert.deepEqual([pluginEntry.actor, pluginEntry.outcome], ['person:ann', 'done']);
+  // What it reported of its uid and pid is not what the socket proved: the entry says so.
+  assert.deepEqual(fromThisTest(pluginEntry).differs, process.getuid?.() === plugin.uid ? ['pid'] : ['uid', 'pid']);
+  // A request that says nothing of itself is still named by its process.
   const observe = only(entries, 'order.observe');
-  assert.deepEqual([observe.caller, observe.orderId, observe.actor], [null, orderId, 'person:ann']);
+  assert.deepEqual([observe.caller?.reported, observe.orderId, observe.actor], [null, orderId, 'person:ann']);
+  assert.deepEqual(fromThisTest(observe).differs, []);
 
   // The events of the decision name its entry; no other event names one.
   const events = queryDb<{ actor: string; act_id: string | null; interface: string | null }>(d.sb, 'SELECT actor, act_id, interface FROM order_events WHERE order_id = ? ORDER BY event_id', orderId);
@@ -197,7 +237,26 @@ test('each act a person sends leaves one entry with the caller, its project and 
   assert.equal(stopped.code, 0, stopped.stderr);
   const stop = queryDb<{ outcome: string; caller: string; actor: string }>(d.sb, "SELECT outcome, caller, actor FROM journal WHERE kind = 'shutdown'");
   assert.deepEqual(stop.map((s) => [s.outcome, s.actor]), [['done', `person:${ME}`]]);
-  assert.equal((JSON.parse(stop[0]?.caller ?? '{}') as JournalEntry['caller'])?.reported.program, 'vigivela');
+  assert.equal((JSON.parse(stop[0]?.caller ?? '{}') as JournalEntry['caller'])?.reported?.program, 'vigivela');
+});
+
+// Where the operating system cannot be asked of the process at the other end (forced here by a test fault, which only a
+// service with the scripted test executor honours), the request is admitted by its token as before, and its entry says
+// that the process is unproven and why.
+test('where the native calls fail, a request is admitted by its token and its entry says that the process is unproven, and why', async () => {
+  const d = await setup(SCRIPT, {}, 'project', { VIGIVELA_TEST_FAULT: 'peer_unreadable' });
+  const orderId = await submit(d, 'Write the result');
+  const entries = await journal(d);
+  const acts = [only(entries, 'project.init'), only(entries, 'order.submit')];
+  assert.equal(acts[1]?.orderId, orderId);
+  for (const e of acts) {
+    assert.deepEqual([e.outcome, e.caller?.reported?.program], ['done', 'vigivela'], e.kind);
+    assert.match(e.actor, /^person:/, e.kind);
+    const proven = e.caller?.proven;
+    assert.ok(proven !== undefined && 'unproven' in proven, `${e.kind}: ${JSON.stringify(proven)}`);
+    assert.match(proven.unproven, /test fault: peer_unreadable/);
+  }
+  assert.match(d.service.log(), /test fault enabled: peer_unreadable/);
 });
 
 // --- The runs that end later: their entry is written when they start ----------------------------------------

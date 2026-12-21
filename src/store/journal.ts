@@ -4,7 +4,7 @@
 // writes its entry when it starts, naming the run. A refused act is an entry too, written after its transaction was
 // rolled back, in one of its own, and a burst of refusals is bounded (RefusalBound). What an act was refused with is
 // masked, and a refused token's value is never in it: the token is never copied out of the request.
-import { SCHEMA_VERSION, type JournalCaller, type JournalEntry, type JournalOutcome } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type JournalCaller, type JournalEntry, type JournalOutcome, type ProvenCaller } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { Interface, ReportedCaller, RpcMethod } from '../core/protocol.ts';
@@ -187,7 +187,7 @@ export class Act {
   // Named as events name actors. An act whose parameters name nobody is named by the caller's name.
   actor(): string {
     if (!this.admitted) return 'unknown';
-    return `person:${this.requester ?? this.caller?.reported.user ?? 'unknown'}`;
+    return `person:${this.requester ?? this.caller?.reported?.user ?? 'unknown'}`;
   }
 
   // Write the act's entry as done, with what it changed. Call inside the transaction of what it changed, so that both
@@ -211,9 +211,16 @@ export class Act {
   }
 }
 
-// The caller of an entry, from what the client reported; null where it reported nothing.
-export function journalCaller(reported: ReportedCaller | null): JournalCaller | null {
-  return reported === null ? null : { reported };
+// The caller of an entry: what the client reported (null where it reported nothing), and the process the socket proved
+// (src/service/peer.ts), or why it is unproven. Where the client reported another uid or pid than the one proved, the
+// entry says so (`differs`), and the proven one counts. Null only where neither is known (a test of something else).
+export function journalCaller(reported: ReportedCaller | null, peer?: Omit<Extract<ProvenCaller, { uid: number }>, 'differs'> | { unproven: string }): JournalCaller | null {
+  if (peer === undefined) return reported === null ? null : { reported };
+  if ('unproven' in peer) return { reported, proven: { unproven: peer.unproven } };
+  const differs: ('uid' | 'pid')[] = [];
+  if (reported?.uid != null && reported.uid !== peer.uid) differs.push('uid');
+  if (reported?.pid != null && reported.pid !== peer.pid) differs.push('pid');
+  return { reported, proven: { ...peer, differs } };
 }
 
 // --- Refusals ----------------------------------------------------------------------------------

@@ -326,3 +326,39 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - This branch now has 25 (slice 1) and 26 (slice 7).
     - Neither is on `develop`, so the branch that lands second takes the next free number. Codex is to be told.
   - **Order from here.** Slice 2 now; slice 5 after it; slice 3 after the Codex branch is on `develop`. The login part of slice 4 waits for the same branch.
+- **Slice 2: the socket says which process asked (acceptance 6 to 9). Linux done; the Mac run is next.**
+  - Built by an agent of the main session's tier (brief `brief-2.md`).
+  - **What it does.**
+    - The service listens with `Bun.listen`: one line of JSON per connection, one line back, `PROTOCOL_VERSION` 2.
+    - An HTTP request gets the health with protocol 2. A new client calls an HTTP service older and stops it with its Bearer token.
+    - `src/service/peer.ts` asks the kernel for the other end: `SO_PEERCRED` and `/proc` on Linux (x64 and arm64); `getpeereid`, `LOCAL_PEERPID`, `proc_pidinfo` and `proc_pidpath` on a Mac. The caller gains `proven` (uid, gid, pid, program, terminal, start time, up to 16 parents, `fromService`, `differs`).
+    - A person's request with `fromService` true is refused with `not_authorized` and recorded.
+    - Reads and `health` are not refused (spec sections 4 and 12).
+    - Any failure of the native calls gives `unproven` with its reason; the test fault `peer_unreadable` forces it.
+    - D1 is in `docs/vigivela-implementation-spec.md`, word for word.
+  - **Bugs found and fixed on the way.**
+    - Bun's `socket.write(buf, offset)` threw on a second partial write, so an answer past about 780 KB was cut off: it now writes `subarray`.
+    - A stop closed the connection before the shutdown answer was written.
+  - **Departures (verifier: acceptable).**
+    - `JournalCaller.reported` may be null, so that a refused token's entry names its process. It is not additive, but the journal has not reached `develop`, and slices 1 and 2 land together. Readers handle null.
+    - `parseCallerHeader` keeps its name.
+    - The actor is still the reported caller (spec section 12); `differs` lists what the proven caller contradicts.
+  - **The builder's red run.**
+    - peer unit: 7 fail against a stub.
+    - Drills: the caller came back with `["reported"]` only; `Unknown test fault "peer_unreadable"`; a decision from a service-started process exited 0; the health said protocol 1; the older-service message lacked "older".
+  - **Verifier: PASS on Linux.**
+    - Checks: unit 648 pass, 5 skip; four drills 43 pass; service, orders, setup and contract 43 pass, 1 skip.
+    - The Mac's struct offsets match by reading: `proc_bsdinfo` is 136 bytes, with ppid at 16, comm at 48, name at 64, `e_tdev` at 108, and start at 120 and 128.
+    - Timings against HEAD: drill-journal 11.8 s to 13.2 s; drill-control-token 7.7 s to 13.1 s, from 3 new tests; orders 6.4 s to 6.6 s.
+    - Mutations, each red: `fromService` always false; a constant pid; no bound of 16; the old partial write.
+    - Should fix: after the line, no timer watched a client that stopped reading its answer, so a stop could hang.
+  - **Fix of that defect, by the same builder.**
+    - The service's own timer, 10 s by default and settable as `idle_close_ms`, replaces `socket.timeout`. Bun's fires on a 4 s tick: I measured `timeout(1)` and `timeout(2)` at about 4000 ms, and `timeout(0.3)` never within 2.5 s.
+    - The timer is armed at open, at each chunk and at each flush, and cleared once the line is whole and at close.
+    - A new test in drill-control-token covers a client with no newline, one that sends two lines, and one that never reads a large answer.
+    - The builder's red: "not within 5000 ms"; "the service ends after vigivela service stop: not within 10000 ms". The two-lines case passed before the fix too.
+    - My mutation, no arm at flush: that test red ("not within 10000 ms"); restored: 1 pass.
+    - After the fix: typecheck passed; unit 648 pass; five drills 50 pass.
+  - **Not supported.** A client that half-closes gets no answer on Bun 1.3.11, with or without `allowHalfOpen`. Our client never half-closes, and a comment in `server.ts` says so.
+  - **Leftover processes.** Two orphaned test services from this session's runs were still running: one from a drill at about 21:50 on 2026-12-21, and one from the verifier's copy. Both were stopped by pid. Which test leaves a service behind is a follow-up.
+  - **Pending.** The Mac run of `test/unit/peer.test.ts` and the four drills. The `dlopen` and the four calls have never run.

@@ -1523,8 +1523,37 @@ export interface LogoutCancelResult {
 
 // --- The journal -------------------------------------------------------------------------------
 
+// One parent of the process that asked, as the operating system shows it: its pid, the name of its program (never its
+// arguments) and when it started. `name` and `startedAt` are null where they could not be read.
+export interface ProvenParent {
+  pid: number;
+  name: string | null;
+  startedAt: string | null;
+}
+
+// The process at the other end of the socket, as the operating system reported it when the connection opened
+// (src/service/peer.ts): its user and group IDs and pid, the path of its program, its controlling terminal (null for
+// none), when it started, its parents up to 16 levels (nearest first), and whether the service itself is among them.
+// `differs` names what the client reported otherwise (`uid`, `pid`): the proven value counts. Where the operating system
+// could not be asked, or not on this system, it is `{ unproven }` with the reason, and the request was admitted by its
+// token alone. A process's arguments and environment are never read.
+export type ProvenCaller =
+  | {
+      uid: number;
+      gid: number;
+      pid: number;
+      program: string | null;
+      terminal: string | null;
+      startedAt: string | null;
+      parents: ProvenParent[];
+      fromService: boolean;
+      differs: ('uid' | 'pid')[];
+    }
+  | { unproven: string };
+
 // Who sent a person's act, as far as the service knows: what the client reported of itself (src/core/protocol.ts,
-// ReportedCaller). Every field of `reported` is the client's word.
+// ReportedCaller), and the process the socket proved. Every field of `reported` is the client's word; it is null where
+// the client said nothing of itself. `proven` is absent in an entry written before the socket was asked (protocol 1).
 export interface JournalCaller {
   reported: {
     interface: string | null;
@@ -1537,7 +1566,8 @@ export interface JournalCaller {
     ssh: boolean | null;
     session?: string;
     conversation?: string;
-  };
+  } | null;
+  proven?: ProvenCaller;
 }
 
 export type JournalOutcome = 'done' | 'refused' | 'failed';

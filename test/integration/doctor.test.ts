@@ -280,20 +280,27 @@ test('what is accepted and unchanged is ok, and what changed since says so', asy
   assert.equal(changed.code, EXIT.ok, 'the accepted copy is still in force');
 });
 
-// A stand-in for the service of another version, on the socket the client looks at.
+// A stand-in for the service of another version, on the socket the client looks at: it speaks this protocol, a line of
+// JSON each way, one request a connection.
 function otherService(sb: Sandbox, answers: (method: string) => { status: number; body: unknown }): void {
   const { socketPath } = resolvePaths(sb.env);
   const health = { service: 'vigivela', protocolVersion: PROTOCOL_VERSION, version: '0.0.9', pid: process.pid, stateDir: sb.stateDir, socketPath, startedAt: new Date().toISOString(), containment: { mode: 'off', detail: null } };
   mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
-  const server = Bun.serve({
+  const server = Bun.listen<{ text: string }>({
     unix: socketPath,
-    fetch: (request) => {
-      const method = new URL(request.url).pathname.replace('/rpc/', '');
-      const { status, body } = method === 'health' ? { status: 200, body: health } : answers(method);
-      return Response.json(body, { status });
+    socket: {
+      open: (socket) => void (socket.data = { text: '' }),
+      data(socket, chunk) {
+        socket.data.text += chunk.toString('utf8');
+        const end = socket.data.text.indexOf('\n');
+        if (end < 0) return;
+        const method = (JSON.parse(socket.data.text.slice(0, end)) as { method: string }).method;
+        const { status, body } = method === 'health' ? { status: 200, body: health } : answers(method);
+        socket.end(`${JSON.stringify(status === 200 ? { ok: true, result: body } : { ok: false, error: (body as { error: unknown }).error })}\n`);
+      },
     },
   });
-  addCleanup(async () => void (await server.stop(true)));
+  addCleanup(async () => void server.stop(true));
 }
 
 test('a service of another version is named with what to do, whether it knows the checks or not', async () => {

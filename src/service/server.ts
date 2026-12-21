@@ -3,13 +3,14 @@ import { homedir, hostname, tmpdir } from 'node:os';
 import { accessSync, appendFileSync, chmodSync, constants, existsSync, lstatSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
-import { httpStatusFor, VigivelaError } from '../core/errors.ts';
+import type { Socket, SocketListener } from 'bun';
+import { SCHEMA_VERSION } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
   DECISION_METHODS,
   isRpcMethod,
-  MAX_BODY_BYTES,
+  MAX_LINE_BYTES,
   parseAuditsDoneParams,
   parseCanariesParams,
   parseCanariesRemoveParams,
@@ -30,9 +31,12 @@ import {
   parseStatusParams,
   parseSubmitParams,
   parseTryoutRunParams,
+  parseRequestLine,
   PROTOCOL_VERSION,
   READ_METHODS,
   SERVICE_NAME,
+  tooLarge,
+  type Answer,
   type DecisionMethod,
   type HealthResult,
   type Interface,
@@ -47,9 +51,11 @@ import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/clau
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
-import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
+import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
+import { brokenCalls, nativeCalls, readPeer, type Native, type Peer } from './peer.ts';
 import { handleDecision } from './decisions.ts';
 import { credentialVariablesNamed, isActKind, JournalKeeper, journalCaller, recordStart, startVariables, type Act, type ErrorSink, type ProgramSeen, type ServiceNote, type StartFacts, type WallSeen } from '../store/journal.ts';
+import { testTimes } from '../core/test-times.ts';
 import { VERSION } from '../core/version.ts';
 import { openMigrated, type Database } from '../store/database.ts';
 import { listOpenProcessRuns } from '../store/canaries.ts';
@@ -386,7 +392,7 @@ function loadFaults(log: Logger): Set<Fault> {
   const faults = new Set<Fault>();
   if (!process.env.VIGIVELA_TEST_EXECUTOR) return faults;
   for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter(Boolean)) {
-    if (name.startsWith(EXCHANGE_FAULT_PREFIX)) continue;
+    if (name.startsWith(EXCHANGE_FAULT_PREFIX) || name.startsWith(PEER_FAULT_PREFIX)) continue;
     const fault = FAULTS.find((f) => f === name);
     if (!fault) throw new Error(`Unknown test fault "${name}".`);
     faults.add(fault);
@@ -415,6 +421,21 @@ function loadExchangeFaults(log: Logger): Set<ExchangePoint> {
   return faults;
 }
 
+// A test-only switch, named in VIGIVELA_TEST_FAULT like the engine's faults and honored only with the scripted test
+// executor: `peer_unreadable` makes every native call of src/service/peer.ts fail, so that a drill sees what a request
+// whose process cannot be read becomes (admitted by its token, recorded as unproven).
+const PEER_FAULT_PREFIX = 'peer_';
+function loadPeerFault(log: Logger): Native | null {
+  if (!process.env.VIGIVELA_TEST_EXECUTOR) return null;
+  let native: Native | null = null;
+  for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter((n) => n.startsWith(PEER_FAULT_PREFIX))) {
+    if (name !== 'peer_unreadable') throw new Error(`Unknown test fault "${name}".`);
+    native = brokenCalls(`test fault: ${name}`);
+    log(`test fault enabled: ${name}`);
+  }
+  return native;
+}
+
 // Ends the service at once, as a kill would. A signal to oneself may arrive a moment late: wait for it.
 function endNow(): never {
   process.kill(process.pid, 'SIGKILL');
@@ -428,7 +449,12 @@ function admitPerson(caller: Caller, method: RpcMethod, log: Logger): Interface 
   try {
     return requirePerson(caller, method);
   } catch (error) {
-    log(`refused ${method}: ${caller.authorized ? 'no known interface was named' : 'the control token was missing or wrong'}`);
+    const why = !caller.authorized
+      ? 'the control token was missing or wrong'
+      : fromService(caller)
+        ? `the request came from a process the service started (pid ${'unproven' in caller.peer ? '?' : caller.peer.pid})`
+        : 'no known interface was named';
+    log(`refused ${method}: ${why}`);
     throw error;
   }
 }
@@ -448,25 +474,41 @@ function workRunning(db: Database): string | null {
   return null;
 }
 
-async function readJson(req: Request): Promise<unknown> {
-  const text = await req.text();
-  if (text === '') return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new VigivelaError('invalid_request', 'The request body is not valid JSON.');
-  }
-}
-
-function errorResponse(error: unknown, log: Logger): Response {
+function errorAnswer(error: unknown, log: Logger): Answer {
   const known =
     error instanceof VigivelaError ? error : new VigivelaError('internal', 'Internal service error; see the service log.');
   if (!(error instanceof VigivelaError)) log(`internal error: ${(error as Error).stack ?? String(error)}`);
-  const record: ErrorRecord = {
-    schemaVersion: SCHEMA_VERSION,
-    error: { code: known.code, message: known.message, ...(known.details ? { details: known.details } : {}) },
-  };
-  return Response.json(record, { status: httpStatusFor(known.code) });
+  return { ok: false, error: { code: known.code, message: known.message, ...(known.details ? { details: known.details } : {}) } };
+}
+
+// How long a connection may go without progress before the service closes it: while its line comes, while its answer
+// is written to a client that does not read it, and after the answer, until its client closes it. A drill shortens it
+// with the test time `idle_close_ms`. The service keeps its own timer: Bun's socket.timeout() fires on a coarse tick of
+// seconds, and not at all without a handler.
+const IDLE_CLOSE_MS = 10_000;
+
+// One connection: the process that opened it, what has come of its line, and how far its answer went. `settled` is
+// resolved once the answer is written whole, or the connection closed before it was.
+interface Connection {
+  peer: Peer;
+  chunks: Buffer[];
+  size: number;
+  // `line` while the request's line comes, `http` while an HTTP request comes, then `answering` until the answer is
+  // made, and `answered` once it is written (or the connection had no more to say).
+  phase: 'line' | 'http' | 'answering' | 'answered';
+  out: Buffer | null;
+  written: number;
+  settled: PromiseWithResolvers<void>;
+  // The idle timer, while one runs.
+  idle: ReturnType<typeof setTimeout> | null;
+}
+
+// Where an HTTP request's head ends and how long its body is, once the head has come; null before.
+function httpExtent(buffered: Buffer): number | null {
+  const end = buffered.indexOf('\r\n\r\n');
+  if (end < 0) return null;
+  const length = /^content-length:\s*(\d+)\s*$/im.exec(buffered.subarray(0, end).toString('latin1'))?.[1];
+  return end + 4 + Math.min(Number(length ?? 0), MAX_LINE_BYTES);
 }
 
 // A socket file left by a service that died. Only the lock holder calls this,
@@ -735,12 +777,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     resolveClosed = resolve;
   });
   let closing: Promise<void> | undefined;
-  let server: ReturnType<typeof Bun.serve> | undefined;
+  let server: SocketListener<Connection> | undefined;
+  // The connections open now, and the answers under way: a stop lets each answer reach its client.
+  const connections = new Set<Socket<Connection>>();
+  const answering = new Set<Promise<void>>();
 
   const close = (reason: StopReason = { by: 'program' }): Promise<void> => {
     closing ??= (async () => {
-      // A graceful stop lets in-flight responses (including a shutdown reply)
-      // finish. Then remove the socket, the database and finally the lock: the
+      // A graceful stop lets in-flight answers (including a shutdown reply)
+      // reach their clients. Then remove the socket, the database and finally the lock: the
       // next service can only start once all of this is done. A try-out under way is a request that waits for
       // an answer: it is stopped first, so that it does not hold the stop up for its time limit. So is the trial of
       // a program that tells the owner, and one that runs.
@@ -748,7 +793,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       exchanger.stop();
       logout?.stop();
       const noticesStopped = notices.stop();
-      await server?.stop();
+      server?.stop();
+      // Each answer under way is written whole (or its client went away first).
+      await Promise.allSettled([...answering]);
+      // What is left had not sent its request, or came while the service stopped.
+      for (const socket of connections) if (socket.data?.phase === 'line' || socket.data?.phase === 'http') socket.end();
+      server?.stop(true);
       await engine.stop();
       await noticesStopped;
       // After the last process behind it ended: what the wall itself keeps running.
@@ -770,75 +820,197 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     return closing;
   };
 
-  try {
-    server = Bun.serve({
-      unix: paths.socketPath,
-      maxRequestBodySize: MAX_BODY_BYTES,
-      async fetch(req) {
-        let act: Act | null = null;
-        let counts = false;
-        // The method asked for, as far as it was read: the entry of an error names it.
-        let asked: string | null = null;
-        try {
-          const { pathname } = new URL(req.url);
-          if (req.method !== 'POST' || !pathname.startsWith('/rpc/')) {
-            throw new VigivelaError('invalid_request', 'Use POST /rpc/<method>.');
-          }
-          const method = pathname.slice('/rpc/'.length);
-          asked = method;
-          if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
-          const caller = callerOf(req, control);
-          // A person's act: an entry of the journal however it ends. project.init is one only once it accepts.
-          act = isActKind(method) ? keeper.open(method, journalCaller(caller.reported)) : null;
-          counts = method !== 'project.init';
-          const admit = (): Interface => {
-            counts = true;
-            const admitted = admitPerson(caller, method, log);
-            if (act) {
-              act.admitted = true;
-              act.via = admitted;
-            }
-            // What the client said of itself is refused once the request is admitted, so that a refusal names it.
-            if (caller.reportedError) throw caller.reportedError;
-            return admitted;
-          };
-          // Whatever is not reading acts in a person's name and is admitted
-          // before its body is looked at. project.init decides by its mode.
-          const via = READ_METHODS.includes(method) || method === 'project.init' ? null : admit();
-          const body = await readJson(req);
-          const requester = (body as { requester?: unknown } | null)?.requester;
-          if (act && typeof requester === 'string' && requester !== '' && requester.length <= 256) act.requester = requester;
-          if (method === 'shutdown') {
-            // Written before it takes effect.
-            if (act) keeper.done(act, {});
-            void close({ by: 'person', act: act?.entryId ?? null });
-            return Response.json({ schemaVersion: SCHEMA_VERSION, stopping: true });
-          }
-          // A test fault: an error nobody foresaw in a person's submission, once it was admitted and read.
-          if (method === 'order.submit' && faults.has('request_error')) throw new Error('test fault: request_error');
-          return Response.json(await dispatch(ctx, method, body, admit, via, act, keeper));
-        } catch (error) {
-          if (act && counts) keeper.refused(act, error);
-          const response = errorResponse(error, log);
-          // An error the service did not foresee is its own, beside the person's act it broke off (which the entry names).
-          if (!(error instanceof VigivelaError)) {
-            const written = act !== null && counts ? act : null;
-            keeper.failed({
-              kind: 'error.request',
-              place: `request: ${asked ?? 'unknown'}`,
-              error,
-              projectId: written?.projectId ?? null,
-              orderId: written?.orderId ?? null,
-              payload: { method: asked, act: written?.entryId ?? null },
-            });
-          }
-          return response;
+  // One request: its line, and the process that opened its connection. Never throws: an error is the answer.
+  const answer = async (text: string, peer: Peer): Promise<Answer> => {
+    let act: Act | null = null;
+    let counts = false;
+    // The method asked for, as far as it was read: the entry of an error names it.
+    let asked: string | null = null;
+    try {
+      const request = parseRequestLine(text);
+      const method = request.method;
+      asked = method;
+      if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
+      // The health is answered whatever protocol the client speaks, so that it can say that the versions differ.
+      if (method !== 'health' && request.protocol !== PROTOCOL_VERSION) {
+        throw new VigivelaError('service_mismatch', `This service (version ${VERSION}) speaks protocol ${PROTOCOL_VERSION}, and the request is of protocol ${request.protocol}.`);
+      }
+      // A request that reached a stopping service is not taken; the health still answers while it stops.
+      if (closing !== undefined && method !== 'health') throw new VigivelaError('service_unavailable', 'The service is stopping.');
+      const caller = callerOf(request, control, peer);
+      // A person's act: an entry of the journal however it ends, with what the client said of itself and the process
+      // the kernel named. project.init is one only once it accepts.
+      act = isActKind(method) ? keeper.open(method, journalCaller(caller.reported, peer)) : null;
+      counts = method !== 'project.init';
+      const admit = (): Interface => {
+        counts = true;
+        const admitted = admitPerson(caller, method, log);
+        if (act) {
+          act.admitted = true;
+          act.via = admitted;
         }
+        // What the client said of itself is refused once the request is admitted, so that a refusal names it.
+        if (caller.reportedError) throw caller.reportedError;
+        return admitted;
+      };
+      // Whatever is not reading acts in a person's name and is admitted
+      // before its parameters are looked at. project.init decides by its mode.
+      const via = READ_METHODS.includes(method) || method === 'project.init' ? null : admit();
+      const body = request.params;
+      const requester = (body as { requester?: unknown } | null)?.requester;
+      if (act && typeof requester === 'string' && requester !== '' && requester.length <= 256) act.requester = requester;
+      if (method === 'shutdown') {
+        // Written before it takes effect.
+        if (act) keeper.done(act, {});
+        void close({ by: 'person', act: act?.entryId ?? null });
+        return { ok: true, result: { schemaVersion: SCHEMA_VERSION, stopping: true } };
+      }
+      // A test fault: an error nobody foresaw in a person's submission, once it was admitted and read.
+      if (method === 'order.submit' && faults.has('request_error')) throw new Error('test fault: request_error');
+      return { ok: true, result: await dispatch(ctx, method, body, admit, via, act, keeper) };
+    } catch (error) {
+      if (act && counts) keeper.refused(act, error);
+      const refused = errorAnswer(error, log);
+      // An error the service did not foresee is its own, beside the person's act it broke off (which the entry names).
+      if (!(error instanceof VigivelaError)) {
+        const written = act !== null && counts ? act : null;
+        keeper.failed({
+          kind: 'error.request',
+          place: `request: ${asked ?? 'unknown'}`,
+          error,
+          projectId: written?.projectId ?? null,
+          orderId: written?.orderId ?? null,
+          payload: { method: asked, act: written?.entryId ?? null },
+        });
+      }
+      return refused;
+    }
+  };
+
+  // The idle timer of a connection: started again at each sign of progress, stopped while the service makes the answer.
+  const idleCloseMs = testTimes(process.env).idle_close_ms ?? IDLE_CLOSE_MS;
+  const arm = (socket: Socket<Connection>): void => {
+    const c = socket.data;
+    if (c.idle !== null) clearTimeout(c.idle);
+    c.idle = setTimeout(() => socket.terminate(), idleCloseMs);
+  };
+  const disarm = (socket: Socket<Connection>): void => {
+    const c = socket.data;
+    if (c?.idle != null) clearTimeout(c.idle);
+    if (c) c.idle = null;
+  };
+  // Write what is left of the answer, as far as the socket takes it now; the rest when it drains. A client that stops
+  // reading is closed after the idle time, so that it holds no stop. Once all of it is written, the service closes its
+  // side, and the connection ends when the client closes its own (or after the idle time).
+  const flush = (socket: Socket<Connection>): void => {
+    const c = socket.data;
+    if (c.out === null) return;
+    arm(socket);
+    while (c.written < c.out.length) {
+      const n = socket.write(c.out.subarray(c.written));
+      if (n <= 0) return;
+      c.written += n;
+    }
+    c.out = null;
+    c.phase = 'answered';
+    socket.end();
+    c.settled.resolve();
+  };
+  const send = (socket: Socket<Connection>, text: string): void => {
+    socket.data.out = Buffer.from(text, 'utf8');
+    socket.data.written = 0;
+    flush(socket);
+  };
+  // A request that begins as HTTP, as a client of protocol 1 sends it, gets the health once, in HTTP, whatever it asked:
+  // that client then says that the versions differ.
+  const httpHealth = (): string => {
+    const body = JSON.stringify(health);
+    return `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body, 'utf8')}\r\nConnection: close\r\n\r\n${body}`;
+  };
+  // The native calls of this system, or the test fault's in their place.
+  const native = loadPeerFault(log) ?? nativeCalls();
+  if ('unavailable' in native) log(`peer: the process that sends a request is not proven here: ${native.unavailable}`);
+
+  try {
+    server = Bun.listen<Connection>({
+      unix: paths.socketPath,
+      // A client that shuts its side of the connection after its line gets no answer: Bun closes the connection at
+      // the client's FIN, with allowHalfOpen too (Bun 1.3.11, seen with a client in Python). This client never does.
+      socket: {
+        open(socket) {
+          // The kernel's word on the other end, before anything is read. Bun gives the descriptor of an accepted
+          // socket as `fd`, which its types do not declare (tasks/2026-12-21-audit-trail-inventory/spec.md, 1.1).
+          const fd = (socket as unknown as { fd?: unknown }).fd;
+          socket.data = { peer: readPeer(typeof fd === 'number' ? fd : undefined, { native }), chunks: [], size: 0, phase: 'line', out: null, written: 0, settled: Promise.withResolvers<void>(), idle: null };
+          connections.add(socket);
+          arm(socket);
+        },
+        data(socket, chunk) {
+          const c = socket.data;
+          if (c.phase !== 'line' && c.phase !== 'http') return;
+          arm(socket);
+          if (c.size === 0 && c.phase === 'line' && /^\s*[A-Z]/.test(chunk.subarray(0, 16).toString('latin1'))) c.phase = 'http';
+          c.chunks.push(Buffer.from(chunk));
+          c.size += chunk.length;
+          const buffered = c.chunks.length === 1 ? (c.chunks[0] as Buffer) : Buffer.concat(c.chunks);
+          c.chunks = [buffered];
+          if (c.phase === 'http') {
+            const extent = httpExtent(buffered);
+            if ((extent !== null && c.size >= extent) || c.size > MAX_LINE_BYTES) {
+              c.phase = 'answered';
+              c.chunks = [];
+              send(socket, httpHealth());
+            }
+            return;
+          }
+          const newline = buffered.indexOf(10);
+          if (newline < 0) {
+            // Past the bound with no end in sight: refused as a body over the bound was. The rest is read and dropped.
+            if (c.size > MAX_LINE_BYTES) {
+              c.phase = 'answering';
+              c.chunks = [];
+              send(socket, `${JSON.stringify(errorAnswer(tooLarge(), log))}\n`);
+            }
+            return;
+          }
+          c.phase = 'answering';
+          c.chunks = [];
+          // A request under way may take as long as its method does; the client keeps its own time limit.
+          disarm(socket);
+          // Under way until its answer is written whole: counted before the request is looked at, so that a stop it
+          // sets off itself (shutdown) waits for its answer too.
+          const underWay = c.settled.promise;
+          answering.add(underWay);
+          void underWay.then(() => answering.delete(underWay));
+          const text = buffered.subarray(0, newline).toString('utf8');
+          void (async () => {
+            let line: string;
+            try {
+              line = JSON.stringify(await answer(text, c.peer));
+            } catch (error) {
+              line = JSON.stringify(errorAnswer(error, log));
+            }
+            send(socket, `${line}\n`);
+          })();
+        },
+        drain(socket) {
+          flush(socket);
+        },
+        close(socket) {
+          disarm(socket);
+          connections.delete(socket);
+          socket.data?.settled.resolve();
+        },
+        error(socket) {
+          disarm(socket);
+          connections.delete(socket);
+          socket.data?.settled.resolve();
+        },
       },
     });
     chmodSync(paths.socketPath, 0o600);
   } catch (error) {
-    void server?.stop(true);
+    server?.stop(true);
     startFailed(error);
     await wall.close();
     control.remove();

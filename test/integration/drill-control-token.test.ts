@@ -3,13 +3,20 @@
 // token of the running service. Anything else that reaches the socket can
 // read, and nothing more; what is refused takes no effect, and is an entry of
 // the journal that names nobody and never the token presented.
+// A connection carries one request, a line of JSON, and the kernel says which
+// process sent it: a process the service started never acts for a person, even
+// with the token. A client that speaks HTTP, as an older one does, gets the
+// health of protocol 2, and a new client stops a service that speaks HTTP.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import type { DecisionResult, ErrorRecord, OrderStatus } from '../../src/core/contracts.ts';
-import { cleanup, queryDb, runCli, startService } from '../helpers/harness.ts';
-import { checksFile, controlToken, decide, inState, pendingKind, proposal, script, serviceRpc, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { DecisionResult, ErrorRecord, JournalEntry, OrderStatus } from '../../src/core/contracts.ts';
+import { EXIT } from '../../src/core/errors.ts';
+import { resolvePaths } from '../../src/core/paths.ts';
+import { MAX_BODY_BYTES, PROTOCOL_VERSION, type HealthResult } from '../../src/core/protocol.ts';
+import { addCleanup, CLI, cleanup, makeSandbox, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { checksFile, controlToken, decide, decideOk, inState, pendingKind, proposal, script, serviceLine, serviceRpc, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -189,4 +196,200 @@ test('the CLI of a process that cannot read the token decides nothing', async ()
   // With the token readable again, the same decision goes through.
   const approved = await decide(d, 'approve', orderId, at);
   assert.equal(approved.code, 0, approved.stdout + approved.stderr);
+});
+
+// --- Which process asked ---------------------------------------------------------------------------------------
+
+// The second order's work runs a process through the service, with the wall off, that runs the CLI to approve the
+// first order: as an agent that could read the token might approve its own work. What it runs is written once the first
+// order waits, into act.sh beside the script.
+const UNDER_SERVICE = script([
+  {
+    match: 'result',
+    intake: [{ respond: 'proposal', proposal: proposal() }],
+    execute: [{ respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] }],
+  },
+  {
+    match: 'approve the other',
+    intake: [{ respond: 'proposal', proposal: proposal() }],
+    execute: [{ respond: 'artifacts', spawn: ['sh', '-c', 'exec sh "$(dirname "$VIGIVELA_TEST_EXECUTOR")/act.sh"'], spawnWaits: true, files: [{ path: 'result.txt', content: 'done\n' }] }],
+  },
+]);
+
+test('a decision sent by a process the service started is refused, even with the token, and recorded with fromService', async () => {
+  const d = await setup(UNDER_SERVICE, {}, 'project', { VIGIVELA_WALL: 'off' });
+  const { orderId, at } = await waitingForApproval(d);
+  const out = join(d.sb.base, 'act.out');
+  writeFileSync(join(d.sb.base, 'act.sh'), `cd '${d.project}' && VIGIVELA_NO_AUTOSTART=1 '${CLI}' approve ${orderId} --at ${at} --json > '${out}' 2>&1; echo "exit $?" >> '${out}'\n`);
+  const other = await submit(d, 'approve the other order');
+  const proposed = await until(d, other, 'the second approval', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', other, proposed.stateVersion);
+  const told = await waitFor('the act of the process under the service', async () => {
+    const text = existsSync(out) ? readFileSync(out, 'utf8') : '';
+    return /exit \d+/.test(text) ? text : undefined;
+  });
+  assert.match(told, /exit 1/, told);
+  assert.match(told, /"code": "not_authorized"/, told);
+  assert.match(told, /a process the service started/, told);
+
+  const refused = queryDb<{ caller: string; actor: string; code: string; order_id: string | null }>(d.sb, "SELECT caller, actor, code, order_id FROM journal WHERE kind = 'order.approve' AND outcome = 'refused'");
+  assert.equal(refused.length, 1, JSON.stringify(refused));
+  assert.deepEqual([refused[0]?.code, refused[0]?.actor], ['not_authorized', 'unknown']);
+  const caller = JSON.parse(refused[0]?.caller ?? 'null') as JournalEntry['caller'];
+  assert.equal(caller?.reported?.program, 'vigivela');
+  const proven = caller?.proven;
+  assert.ok(proven && !('unproven' in proven), JSON.stringify(proven));
+  assert.equal(proven.fromService, true);
+  assert.equal(proven.pid, caller?.reported?.pid);
+  assert.ok(proven.parents.some((p) => p.pid === d.service.pid), `the service (${d.service.pid}) is among ${JSON.stringify(proven.parents)}`);
+  assert.match(d.service.log(), /refused order\.approve: the request came from a process the service started/);
+  // The first order still waits for its person, who approves it as before.
+  const still = await status(d, orderId);
+  assert.deepEqual([still.stateVersion, still.pendingDecision?.kind], [at, 'approve_revision']);
+  await decideOk(d, 'approve', orderId, at);
+});
+
+test('a client that speaks HTTP gets the health of protocol 2 whatever it asks; a request over the bound is refused as before; neither changes anything; an answer past what a socket takes at once arrives whole', async () => {
+  const d = await setup(SCRIPT);
+  const socket = join(d.sb.runtimeDir, 'vigivela.sock');
+  const before = recorded(d);
+  const entries = (): number => queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM journal')[0]?.n ?? -1;
+  const written = entries();
+  // What an older client sends: POST /rpc/<method>, with its token in a header for an act.
+  const token = controlToken(d.sb) ?? '';
+  for (const [method, headers] of [['health', {}], ['shutdown', { authorization: `Bearer ${token}`, 'x-vigivela-interface': 'cli' }]] as const) {
+    const res = await fetch(`http://localhost/rpc/${method}`, { unix: socket, method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
+    assert.equal(res.status, 200, method);
+    const health = (await res.json()) as HealthResult;
+    assert.deepEqual([health.service, health.protocolVersion, health.pid, health.stateDir], ['vigivela', 2, d.service.pid, d.sb.stateDir], method);
+    // An older client needs protocol 1 and refuses any other: it says that the versions differ.
+    assert.notEqual(health.protocolVersion, 1);
+  }
+  // Parameters over the bound are refused, as the service refused a body over it.
+  const big = await serviceRpc<ErrorRecord>(d.sb, 'order.observe', { cwd: d.project, orderId: 'ord_none', kind: 'missed_defect', note: 'x'.repeat(MAX_BODY_BYTES), requestId: 'req-big' });
+  assert.equal(big.status, 400);
+  assert.equal(big.body.error.code, 'invalid_request');
+  assert.match(big.body.error.message, new RegExp(`larger than the service accepts \\(${MAX_BODY_BYTES} bytes\\)`));
+  // And a line far past it, which the service stops reading.
+  const far = await serviceLine(d.sb, `${'x'.repeat(3 * MAX_BODY_BYTES)}\n`);
+  assert.deepEqual([far.ok, far.ok ? null : far.error.code], [false, 'invalid_request'], JSON.stringify(far).slice(0, 300));
+  assert.deepEqual(recorded(d), before);
+  assert.equal(entries(), written, 'nothing of it is an entry');
+  // The service goes on: it did not stop for the older client's shutdown.
+  assert.equal((await runCli(d.sb, d.project, ['list', '--json'])).code, 0);
+  // An answer of about 2 MB, more than one write of a socket takes: the service writes the rest as the client reads.
+  const run = ['echo', ...Array.from({ length: 8 }, (_, i) => `${i}`.repeat(4000))];
+  writeFileSync(join(d.project, '.vigivela', 'checks.json'), checksFile(Array.from({ length: 64 }, (_, i) => ({ name: `long-${i}`, expected: 'It prints.', run }))));
+  const shown = await runCli(d.sb, d.project, ['checks', '--json']);
+  assert.equal(shown.code, 0, shown.stderr.slice(0, 300));
+  assert.ok(shown.stdout.length > 2_000_000, String(shown.stdout.length));
+  assert.deepEqual(shown.json<{ file: { checks: { run: string[] }[] } | null }>().file?.checks?.at(-1)?.run, run);
+});
+
+// A connection of the test's own to the service's socket: what came back, and when it closed. `pauseAtFirst` stops
+// reading once the first part of the answer came, as a client that never reads the rest would.
+async function connection(socketPath: string, o: { pauseAtFirst?: boolean } = {}) {
+  let text = '';
+  const first = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  const socket = await Bun.connect({
+    unix: socketPath,
+    socket: {
+      data(s, chunk) {
+        text += chunk.toString('utf8');
+        if (o.pauseAtFirst) s.pause();
+        first.resolve();
+      },
+      close: () => closed.resolve(),
+      error: () => closed.resolve(),
+    },
+  });
+  return { socket, text: () => text, first: first.promise, closed: closed.promise };
+}
+
+// What `promise` gives, or a failure naming `what` once `ms` passed without it.
+async function within<T>(what: string, promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${what}: not within ${ms} ms`)), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test('a connection that sends no end of its line, or stops reading its answer, is closed after the idle time and holds no stop; a second line gets no answer', async () => {
+  const d = await setup(SCRIPT, {}, 'project', { VIGIVELA_TEST_TIMES: 'idle_close_ms=300' });
+  const socketPath = join(d.sb.runtimeDir, 'vigivela.sock');
+  const line = (method: string, params: unknown = {}): string => `${JSON.stringify({ protocol: PROTOCOL_VERSION, method, interface: null, token: null, caller: null, params })}\n`;
+  const answers = (text: string): { ok: boolean; result?: HealthResult }[] => text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+  // A line that never ends: closed after the idle time, without an answer.
+  const unended = await connection(socketPath);
+  unended.socket.write(line('health').trimEnd());
+  await within('the connection without an end of line is closed', unended.closed, 5000);
+  assert.equal(unended.text(), '');
+
+  // Two lines at once: the first is answered, the second is not read, and the connection closes.
+  const two = await connection(socketPath);
+  two.socket.write(line('health') + line('health'));
+  await within('the connection with two lines is closed', two.closed, 5000);
+  assert.deepEqual(answers(two.text()).map((a) => [a.ok, a.result?.pid]), [[true, d.service.pid]]);
+
+  // An answer of about 4 MB to a client that stops reading after its first part: it does not hold the stop.
+  const run = ['echo', ...Array.from({ length: 16 }, (_, i) => `${i % 10}`.repeat(4000))];
+  writeFileSync(join(d.project, '.vigivela', 'checks.json'), checksFile(Array.from({ length: 64 }, (_, i) => ({ name: `long-${i}`, expected: 'It prints.', run }))));
+  const unread = await connection(socketPath, { pauseAtFirst: true });
+  unread.socket.write(line('checks.show', { cwd: d.project }));
+  await within('the first part of the large answer', unread.first, 5000);
+  const stopped = await runCli(d.sb, d.project, ['service', 'stop', '--json']);
+  assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
+  const code = await within('the service ends after "vigivela service stop"', d.service.exited, 10_000).catch(async (error: unknown) => {
+    await d.service.kill();
+    throw error;
+  });
+  assert.equal(code, 0);
+  await within('the unread connection is closed', unread.closed, 5000);
+  assert.ok(unread.text().length < 4_000_000, 'the client read only part of the answer');
+});
+
+// A stand-in for a service of the version before, on the socket the client looks at: it speaks HTTP, says it speaks
+// the protocol before this one, and stops when it is asked to with its token, as that service does.
+test('a new client says that a service which speaks HTTP is older, and stops it as the older client did', async () => {
+  const sb = await makeSandbox();
+  const { socketPath } = resolvePaths(sb.env);
+  mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
+  mkdirSync(sb.stateDir, { recursive: true, mode: 0o700 });
+  const token = 'o'.repeat(43);
+  writeFileSync(join(sb.stateDir, 'control-token'), `${token}\n`, { mode: 0o600 });
+  const health = { service: 'vigivela', protocolVersion: PROTOCOL_VERSION - 1, version: '0.0.9', pid: process.pid, stateDir: sb.stateDir, socketPath, startedAt: new Date().toISOString(), containment: { mode: 'off', detail: null } };
+  const asked: { method: string; authorization: string | null; via: string | null }[] = [];
+  const older = Bun.serve({
+    unix: socketPath,
+    fetch(request) {
+      const method = new URL(request.url).pathname.replace('/rpc/', '');
+      asked.push({ method, authorization: request.headers.get('authorization'), via: request.headers.get('x-vigivela-interface') });
+      if (method === 'health') return Response.json(health);
+      if (method === 'shutdown' && request.headers.get('authorization') === `Bearer ${token}`) {
+        void older.stop();
+        return Response.json({ schemaVersion: 1, stopping: true });
+      }
+      return Response.json({ schemaVersion: 1, error: { code: 'invalid_request', message: `Unknown method "${method}".` } }, { status: 400 });
+    },
+  });
+  addCleanup(async () => void (await older.stop(true)));
+
+  // Any other command names it older, with what to do.
+  const listed = await runCli(sb, sb.base, ['list', '--json']);
+  assert.equal(listed.code, EXIT.serviceUnavailable, listed.stdout + listed.stderr);
+  const error = listed.json<ErrorRecord>().error;
+  assert.equal(error.code, 'service_mismatch');
+  assert.match(error.message, /older/);
+  assert.match(error.message, /0\.0\.9/);
+  assert.match(error.message, /vigivela service stop/);
+  // The stop: asked over HTTP with the token and the interface, as the older client asked it.
+  const stopped = await runCli(sb, sb.base, ['service', 'stop', '--json']);
+  assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
+  assert.deepEqual(stopped.json<{ stopped: boolean; pid: number }>(), { schemaVersion: 1, stopped: true, pid: process.pid });
+  assert.deepEqual(asked.filter((a) => a.method === 'shutdown'), [{ method: 'shutdown', authorization: `Bearer ${token}`, via: 'cli' }]);
+  assert.equal((await runCli(sb, sb.base, ['service', 'status', '--json'])).code, EXIT.serviceUnavailable, 'nothing answers any more');
 });
