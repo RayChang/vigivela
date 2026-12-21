@@ -1,4 +1,4 @@
-# Audit trail inventory (open item 24, first question)
+# Audit trail (open item 24): the inventory, then the specification
 
 Started 2026-12-21 from `origin/develop` at `1109872`, on branch `docs/audit-trail-inventory`.
 
@@ -44,3 +44,36 @@ The user's decision of 2026-12-20 that frames it: in principle everything that c
 - Two read-only scouts listed the engine's writes and the service's and CLI's writes. Their references were spot-checked against the code (`engine/engine.ts:1741,1824,3666-3669,5549-5553`, `service/handlers.ts:359-361,1061-1066`, `service/tryout.ts:86-90`, `engine/engine.ts:431-433`); all matched.
 - Found while reading, beyond the inventory itself: a submission records its interface as `cli` whatever interface it came through (`service/handlers.ts:360`). It is listed under gap 1 and not changed here.
 - Open: the gaps of section 5 wait for the specification of the audit trail. Nothing here changes `docs/`.
+
+# Part 2: the specification of a complete audit trail
+
+Started 2026-12-21 from `origin/develop` at `f6fb96d` (the inventory merged), on branch `docs/audit-trail-spec`, in `.worktrees/docs-audit-trail-spec`. The brief: the rest of open item 24, to its end, stopping where only the user can decide.
+
+## Goal
+
+`spec.md` in this folder, in the shape of `tasks/2026-12-20-subscription-limit-wait/spec.md`: what happens today, slices each of use alone, acceptance a command can prove, what stays as it is, the sentences proposed for `docs/`, and a section of questions for the user with a recommended default each. It covers every gap of the inventory's section 5 in their rank.
+
+## Checklist
+
+- [x] Read the waiting spec as the model of shape, and its section 5 on `vigivela login`.
+- [x] Probe what Bun's Unix socket gives of the other end, with a small script (`peer-probe.ts`), as a script and as a compiled executable.
+- [x] Probe whether the service can cut its own log when its standard error is that file.
+- [x] Check the code facts the slices rest on, at `f6fb96d`.
+- [x] Write `spec.md`.
+- [ ] A fresh reader reads it against the code; fix what it finds.
+- [ ] Checks below; commit.
+
+## Acceptance
+
+- `tasks/2026-12-21-audit-trail-inventory/spec.md` exists.
+- The reader's verdict is PASS, or every finding is fixed or answered here.
+- `grep -rnE "/home/|/Users/" tasks/2026-12-21-audit-trail-inventory/spec.md tasks/2026-12-21-audit-trail-inventory/peer-probe.ts` finds nothing.
+
+## Working notes
+
+- Only this folder changes. `docs/` is not touched: section 14 of the spec proposes sentences, which wait for the user's agreement.
+- No build and no tests of the project, as the brief says. The probes ran from the scratch directory and from this folder with `bun run` and `bun build --compile` of the probe alone, which writes its executable outside the repository.
+- The probe needs no network, key or coding agent, and spends nothing.
+- Decision: the journal is one new table for every act outside `order_events`, rather than a column for the caller on each of the fourteen tables that name a person. Reason: one place to read, one insert-only rule, and it also holds refusals, which have no row anywhere else.
+- Decision: the caller travels in a header, not the body, because the body of a refused request is never read.
+- Assumption: Linux gives the peer with `SO_PEERCRED`, as the probe's Linux branch expects. It is not tried; running `peer-probe.ts` on the home server falsifies or confirms it.
