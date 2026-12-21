@@ -197,12 +197,12 @@ export function repairLoginExchange(db: Database, loginDir: string, newPlace: st
 // and retries nothing. Inside the transaction: the hold on the login is lifted, each order's blocks end by the person, its
 // state moves on, and the `shadow` conclusions beside are marked (src/engine/login-retries.ts). Outside it: the engine is
 // asked to go on with the orders (`kick`), which only starts their work, and the log. Null where no exchange is open (at a start: none that the repair left renamed).
-export function finishExchange(db: Database, now: () => string, log: (message: string) => void, options: { onlyRenamed?: boolean } = {}): ({ exchangeId: string } & SignInRetries) | null {
+export function finishExchange(db: Database, now: () => string, log: (message: string) => void, options: { onlyRenamed?: boolean; via?: string | null } = {}): ({ exchangeId: string } & SignInRetries) | null {
   const open = openExchange(db);
   if (open === undefined || (options.onlyRenamed === true && open.state !== 'renamed')) return null;
   return transaction(db, () => {
     markRenamed(db, open.exchangeId);
-    const retried = retryBySignIn(db, open.who, now(), log);
+    const retried = retryBySignIn(db, open.who, now(), log, options.via ?? null);
     markDone(db, open.exchangeId, now());
     return { exchangeId: open.exchangeId, ...retried };
   });
@@ -294,7 +294,7 @@ export class LoginExchanger {
 
   // The exchange is wanted, with the payer the owner saw. Refused with claim_conflict while any Claude Code program runs: the
   // reservation and the new login stay, and the owner may ask again.
-  replace(id: string, payer: string, requester: string | null): LoginReplaceResult {
+  replace(id: string, payer: string, requester: string | null, via: string | null = null): LoginReplaceResult {
     const held = this.held(id);
     const loginDir = this.deps.loginDir;
     if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
@@ -320,7 +320,7 @@ export class LoginExchanger {
       at('after_second_rename');
       rmSync(join(held.place, 'former'), { recursive: true, force: true });
       at('after_delete');
-      const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log);
+      const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log, { via });
       held.went = closed?.went ?? [];
       held.failed = closed?.failed ?? [];
       clearNewPlace(held.place);
@@ -338,7 +338,7 @@ export class LoginExchanger {
       if (newInForce) {
         // The record was left open by the repair: the orders go on now, if they can, or at the next start.
         try {
-          const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log);
+          const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log, { via });
           held.went = closed?.went ?? [];
           held.failed = closed?.failed ?? [];
         } catch {

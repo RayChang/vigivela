@@ -133,3 +133,34 @@ test('where the record cannot be closed, the retries are taken back with it: the
   assert.equal(finishExchange(db, now, () => {}, { onlyRenamed: true })?.went.length, 4);
   db.close();
 });
+
+test('the retries and the closing of the record are one transaction: a commit that fails after both takes both back', async () => {
+  const db = await fresh();
+  const { ids } = seed(db);
+  const id = insertWanted(db, { who: WHO, payer: 'subscription:max', at: NOW });
+  markRenamed(db, id);
+  // A foreign key checked only at the commit, broken by every retry event: no savepoint of an order can absorb it.
+  db.run('CREATE TABLE par (id INTEGER PRIMARY KEY)');
+  db.run('CREATE TABLE chd (pid INTEGER REFERENCES par(id) DEFERRABLE INITIALLY DEFERRED)');
+  db.run("CREATE TRIGGER t_late AFTER INSERT ON order_events WHEN NEW.kind = 'retry' BEGIN INSERT INTO chd (pid) VALUES (999); END");
+  assert.throws(() => finishExchange(db, now, () => {}, { onlyRenamed: true }), /FOREIGN KEY/);
+  assert.deepEqual(listExchanges(db).map((e) => e.state), ['renamed'], 'the record is not closed apart from the retries');
+  for (const order of [ids.quotaPending, ids.quotaAtBound, ids.login, ids.hold] as string[]) assert.notEqual(getOrderById(db, order)?.state, 'queued', order);
+  db.close();
+});
+
+test('the retry events of a request carry its interface; those of a start carry none', async () => {
+  const db = await fresh();
+  const { ids } = seed(db);
+  const id = insertWanted(db, { who: WHO, payer: 'subscription:max', at: NOW });
+  markRenamed(db, id);
+  finishExchange(db, now, () => {}, { via: 'cli' });
+  assert.equal(listEvents(db, ids.login as string).find((e) => e.kind === 'retry')?.interface, 'cli');
+  const db2 = await fresh();
+  const seeded = seed(db2);
+  markRenamed(db2, insertWanted(db2, { who: WHO, payer: 'subscription:max', at: NOW }));
+  finishExchange(db2, now, () => {}, { onlyRenamed: true });
+  assert.equal(listEvents(db2, seeded.ids.login as string).find((e) => e.kind === 'retry')?.interface, null);
+  db.close();
+  db2.close();
+});

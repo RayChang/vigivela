@@ -159,7 +159,7 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return ctx.login.check(parseLoginReservationParams(body).reservation);
     case 'login.replace': {
       const params = parseLoginReplaceParams(body);
-      return ctx.login.replace(params.reservation, params.payer, params.requester);
+      return ctx.login.replace(params.reservation, params.payer, params.requester, via);
     }
     case 'login.exchange':
       return ctx.login.exchange(parseLoginReservationParams(body).reservation);
