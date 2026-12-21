@@ -4656,6 +4656,8 @@ export class Engine {
       }
       const runs: CommandRun[] = [];
       let problem: string | null = null;
+      // Refused before any run: the refusal is this criterion's own, and a later one that names the check asks again.
+      let refused = false;
       for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
         if (input.signal.aborted || this.stopping) return null;
         // The owner's accepted checks decide what may run, as they stand when
@@ -4665,6 +4667,7 @@ export class Engine {
         if (!stillAccepted(check, latestCheckSet(this.db, input.projectId))) {
           problem = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
           this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
+          refused = runs.length === 0;
           break;
         }
         const runId = newId('run');
@@ -4723,7 +4726,7 @@ export class Engine {
         runs.push(run);
       }
       const verdict = commandVerdict(check, runs, problem, this.now());
-      ran.set(check.name, verdict);
+      if (!refused) ran.set(check.name, verdict);
       verdicts.set(criterion.id, verdict);
     }
     return verdicts;
