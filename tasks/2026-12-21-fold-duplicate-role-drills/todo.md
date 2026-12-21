@@ -73,7 +73,7 @@ Run on this Mac, each file alone (`bun test --timeout 60000 <file>`). Before mea
 | `drill-arbiter` | 33 | 32 |
 | Both | 71 | 65 |
 
-Services started: 9 fewer (F1 4, F2 2, F3 2, F4 1). The time saved is **pending**. The trial in wP:p4 runs on this Mac, so no timing now is fair. The times printed by those runs are not a measurement and are not reported as one. To take it later, with nothing else heavy running: `bun run build`, then `time bun test --timeout 60000 test/integration/drill-clarify.test.ts test/integration/drill-arbiter.test.ts`, at `58369ba` and at this branch.
+Services started: 9 fewer (F1 4, F2 2, F3 2, F4 1). The time saved by tasks 2 and 3 together was measured after the trial in wP:p4 ended: see "Time saved" under task 3.
 
 ## Checklist (task 2)
 
@@ -85,14 +85,14 @@ Services started: 9 fewer (F1 4, F2 2, F3 2, F4 1). The time saved is **pending*
 - [x] `bun test test/unit` → 603 pass, 10 skip, 0 fail (no source changed; run for the record).
 - [x] A fresh verifier: every assertion of a removed test is in the test that remains.
 - [x] Commit (`bb7ff81`); report to wM:pD.
-- [ ] Pending: the timing (above).
+- [x] The timing: see "Time saved" under task 3.
 
 ## Results (task 2)
 
 - Commits: `0bcfd21` (this file, with the usage limit), `bb7ff81` (the folds), then this section.
 - `bun run typecheck` → exit 0. `bun test test/unit` → 603 pass, 10 skip, 0 fail. `bun run build` → exit 0. `drill-clarify` → 33 tests, 0 fail; `drill-arbiter` → 32 tests, 0 fail (at `origin/develop`: 38 and 33, 0 fail).
 - `dispatch-verifier`, fresh context → `VERDICT: PASS`. It matched every assertion of the removed tests against the tests that remain, fold by fold: none missing or weakened. Some are now asserted in both modes or for all five categories. It judged all four folds clear: each removed test started a service only to run the same scenario, and counted nothing across the service, restarted nothing and changed no environment. Its one note: it judged the old wait (`running` with one call) against `callIsOpen` by reading. Both pass.
-- Pending: the timing (Counts).
+- The timing: done, see "Time saved" under task 3.
 
 ## Task 3 (B2): the failure kinds that start one service each
 
@@ -130,7 +130,30 @@ Run on this Mac, each file alone. Before: `origin/develop`.
 | `drill-resolver` | 35 | 35 | 27 |
 | All three | 106 | 100 | 79 |
 
-Services started: 9 fewer in task 2, 21 fewer in task 3 (arbiter 8, resolver 8, clarify 5), 30 in all. The time saved is **pending** as for task 2. To take it later: `time bun test --timeout 60000 test/integration/drill-clarify.test.ts test/integration/drill-arbiter.test.ts test/integration/drill-resolver.test.ts`, at `58369ba` and at this branch.
+Services started: 9 fewer in task 2, 21 fewer in task 3 (arbiter 8, resolver 8, clarify 5), 30 in all.
+
+### Time saved (measured 2026-12-21, 18:51–19:07 UTC, after the trial in wP:p4 had ended)
+
+The command was `bun test --timeout 60000 test/integration/drill-clarify.test.ts test/integration/drill-arbiter.test.ts test/integration/drill-resolver.test.ts`, run in two worktrees:
+
+- Before: a detached worktree at `58369ba`, with its own build.
+- After: this branch at `a99c18c`, built.
+
+Two rounds, before and after taken in turn, one run at a time, with the renewal drill's timing between them and nothing else of this session running. The figure is the run time bun prints. For the last run, `/usr/bin/time -p` gave the same figure (real 114.44 s).
+
+| Run | Tests | Before | After |
+|---|---:|---:|---:|
+| Round 1 | 106 → 79 | 135.81 s | 115.54 s |
+| Round 2 | 106 → 79 | 135.38 s | 114.44 s |
+| Mean | | 135.6 s | 115.0 s |
+
+All runs: 0 fail. **Saved: about 20.6 s on the Mac (15% of the three files).** The inventory estimated about 11 s for B2, from a guessed setup cost of 0.4 s. The 30 services and 27 tests fewer gave about 0.7 s each.
+
+Conditions:
+- Load average 3.2–5.0 on 10 cores.
+- Spotlight (`spotlightknowledged`) was indexing at about 90% of a core.
+- A process this session did not start ran all the time: pid 81325, `bun .worktrees/review-usage-record/scripts/live-claude-code.ts --misnamed-check`, orphaned since 2026-12-19, at about 100% of one core. It was left running and reported to the owner.
+- Before and after ran under the same conditions in turn, so the difference holds. The absolute figures may be higher than on an idle Mac.
 
 ### Checklist (task 3)
 
@@ -155,5 +178,5 @@ Services started: 9 fewer in task 2, 21 fewer in task 3 (arbiter 8, resolver 8, 
   - `case-1` to `case-6` do not collide.
   - Mutations of the last kind's expectation failed the arbiter shadow loop, the clarify loop and the resolver loop at the unblock gate, so those loops run every kind. It did not mutate the other two loops, which are built the same way.
   - Only the three drills changed.
-- Pending: the timing (Counts above).
+- The timing: done (Time saved, above).
 - Not done: `drill-canaries`' four (off limits). Nothing run on Linux; no whole suite.
