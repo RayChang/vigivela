@@ -233,9 +233,10 @@ test.skipIf(engineMissing(engine))(`behind the wall (${ENGINE_NAME[engine]}) an 
   const cli = read(d, 'probe/cli.txt');
   // darwin: the wall refuses the connection to the service itself. Bun reports that refusal as a missing socket and the
   // path looks reachable, so the CLI takes the socket for one left behind and tries to start a service of its own, which
-  // the wall stops at the state directory, where it may not write (client.ts, unreachable). On Linux the socket is not
-  // there to be found.
-  if (MAC) assert.match(cli, /"code": "internal"[^}]*(EPERM|ENOENT)[^}]*service\.log/, cli);
+  // the wall stops at the state directory (client.ts, unreachable). Bun 1.4.5 fails to open the service's log there
+  // ("internal"); Bun 1.3.11 starts the service, which ends at once ("service_unavailable", "see …/service.log"). On
+  // Linux the socket is not there to be found.
+  if (MAC) assert.match(cli, /"code": "(internal|service_unavailable)"[^}]*service\.log/, cli);
   else assert.match(cli, /"code": "(project_not_registered|service_unavailable)"/);
   assert.match(cli, /^exit [1-9]/m);
   assert.equal(cli.includes('"stateVersion"'), false, cli);
