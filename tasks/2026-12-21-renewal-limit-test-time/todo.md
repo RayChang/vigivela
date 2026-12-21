@@ -33,7 +33,7 @@ Not done, as a way around the rule: copying the stand-in check into `src/engine/
 - [x] Green: the unit test file 4 pass; the drill 1 pass.
 - [x] `bun run typecheck`, `bun test test/unit`, `bun run build`, `drill-claude-login-renewal` and `drill-claude-login-exchange` (whose exchange faults go through the moved gate).
 - [x] A fresh verifier.
-- [ ] **Pending:** the timing of `drill-claude-login-renewal` before and after on this Mac, with nothing else heavy running; left while the limit trial in wP:p4 runs, as the hand-over says. To run then: `bun run build && time bun test --timeout 60000 test/integration/drill-claude-login-renewal.test.ts`, once at `58369ba` and once at this branch.
+- [x] The timing of `drill-claude-login-renewal` before and after on this Mac, once the limit trial in wP:p4 had ended (Results, "Timing").
 
 ## Acceptance
 
@@ -53,9 +53,31 @@ Starting commit: `58369ba` (`origin/develop`). Worktree `.worktrees/test-renewal
 - `dispatch-verifier`, fresh context → `VERDICT: PASS`: typecheck and build exit 0; `test/unit/test-times.test.ts` 4 pass; `test/unit` 604 pass, 10 skip, 0 fail; the drill "a renewal that outlasts its limit ..." 1 pass in 4.65 s; `drill-claude-login-exchange` 10 pass, 0 fail; the unit test fails with the gate back to the scripted executor alone (3 pass, 1 fail) and with the gate always open (2 pass, 2 fail), and passes again after `git checkout -- src` and a build; `src` differs from `58369ba` only in `src/core/test-times.ts`, `src/engine/engine.ts` and `src/service/server.ts`, as allowed, with `src/executor/claude-code.ts` unchanged. It did not make the engine's timer wrong to see the drill fail; the red above is that case (the drill without the engine's change timed out waiting for the proposal).
 - Commits: `de16703` (the first stop), `7c019b6` (the change and its tests), then this file and `tasks/open-items.md`.
 
+### Timing (measured 2026-12-21, 18:51–19:07 UTC, after the trial in wP:p4 had ended)
+
+The command was `bun test --timeout 60000 test/integration/drill-claude-login-renewal.test.ts`, run in two worktrees:
+
+- Before: a detached worktree at `58369ba`, with its own build.
+- After: this branch at `522683d`, built.
+
+Two rounds, before and after taken in turn, one run at a time, with nothing else of this session running. The figure is the run time bun prints. On the one run where `/usr/bin/time -p` was read, the two agreed.
+
+| Run | Tests | Before | After |
+|---|---:|---:|---:|
+| Round 1 | 25 | 132.63 s | 74.74 s |
+| Round 2 | 25 | 131.81 s | 73.97 s |
+| Mean | | 132.2 s | 74.4 s |
+
+All runs: 0 fail. **Saved: about 57.9 s of the file's 132 s on the Mac (44%).** The task estimated about 58 s. The earlier baseline of 140.09 s (`tasks/2026-12-21-shorter-drill-waits-2/todo.md`) came from another run.
+
+Conditions:
+- Load average 3.2–4.0 on 10 cores.
+- Spotlight was indexing at about 90% of a core.
+- A process this session did not start ran all the time: pid 81325, an orphaned `scripts/live-claude-code.ts --misnamed-check` of `.worktrees/review-usage-record`, at about 100% of one core since 2026-12-19. It was left running and reported to the owner.
+- Before and after ran under the same conditions in turn.
+
 ## Not done
 
-- The timing (Checklist, pending).
 - No whole suite (as asked); nothing run on Linux.
 
 ## Usage limit
