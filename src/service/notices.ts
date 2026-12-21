@@ -17,6 +17,7 @@ import { isRunning, startChild, stopGroup, type ProcessRecord } from '../executo
 import { transaction, type Database } from '../store/database.ts';
 import { latestMachineSettings } from '../store/machine.ts';
 import { endNotice, hasNotice, insertNotice, listOpenNotices, setNoticeProcess, type NoticeOutcome } from '../store/notices.ts';
+import { NO_ERROR_SINK, type ErrorSink } from '../store/journal.ts';
 import { getOrderById, listOpenOrderIds } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
 import { ordersWaiting, ownerWaitOf, type NoticeKeeper, type OwnerWait, type StatusContext } from './handlers.ts';
@@ -164,12 +165,15 @@ export class Notifier implements NoticeKeeper {
   private last: Promise<unknown> = Promise.resolve();
   // The last failure of a look itself, so that one that stays is logged once and not every few seconds.
   private lastFailure: string | null = null;
+  // Where a notice that failed is told besides the log: the journal's keeper.
+  private readonly errors: ErrorSink;
 
-  constructor(ctx: StatusContext, env: NodeJS.ProcessEnv, log: (message: string) => void) {
+  constructor(ctx: StatusContext, env: NodeJS.ProcessEnv, log: (message: string) => void, errors: ErrorSink = NO_ERROR_SINK) {
     this.ctx = ctx;
     this.env = env;
     this.log = log;
     this.times = noticeTimes(env);
+    this.errors = errors;
   }
 
   start(): void {
@@ -235,6 +239,8 @@ export class Notifier implements NoticeKeeper {
       const failure = (error as Error).message;
       if (failure !== this.lastFailure) this.log(`notices: the orders could not be looked at: ${failure}`);
       this.lastFailure = failure;
+      // Every time: the journal counts the same failure and writes it once an hour.
+      this.errors.failed({ kind: 'error.notice', place: 'notices: look', error });
     }
   }
 
@@ -255,5 +261,16 @@ export class Notifier implements NoticeKeeper {
     if (begun === null) return;
     const ended = await this.recorded(begun.noticeId, begun.name, begun.notice);
     this.log(`notice: order ${orderId} waits for its owner: ${ended.outcome === 'sent' ? `told through ${notifyProgram(begun.name)}` : `not told: ${ended.why}`}`);
+    // A notice cut short by the service's stop is told at the next start: it did not fail.
+    if (ended.outcome === 'failed' || ended.outcome === 'timed_out') {
+      this.errors.failed({
+        kind: 'error.notice',
+        place: `notice: order ${orderId}`,
+        error: `The owner was not told that the order waits: ${ended.why}.`,
+        code: ended.outcome,
+        orderId,
+        payload: { noticeId: begun.noticeId, program: notifyProgram(begun.name), outcome: ended.outcome, reason: ended.why },
+      });
+    }
   }
 }

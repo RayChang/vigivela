@@ -19,6 +19,8 @@ const WORK = { match: 'do it', intake: [DRAFTS, DRAFTS, DRAFTS], execute: [WRITE
 const SOON = { VIGIVELA_TEST_TIMES: 'second_try_ms=200' };
 const faulty = (...faults: string[]): Promise<Drill> => setup(script([WORK]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: faults.join(',') });
 const engineErrors = (d: Drill): number => d.service.log().split('\n').filter((l) => l.includes('engine error:')).length;
+const stepErrors = (d: Drill, orderId: string): { actor: string; outcome: string; code: string | null; message: string | null; payload: string | null }[] =>
+  queryDb(d.sb, "SELECT actor, outcome, code, message, payload FROM journal WHERE order_id = ? AND kind = 'error.step' ORDER BY at, entry_id", orderId);
 const attempts = (d: Drill, orderId: string): { purpose: string; outcome: string | null; ended_at: string | null }[] =>
   queryDb(d.sb, 'SELECT purpose, outcome, ended_at FROM attempts WHERE order_id = ? ORDER BY started_at, rowid', orderId);
 
@@ -57,6 +59,15 @@ for (const { fault, start, step, asked } of CASES) {
     assert.equal(s.nextAction.actor, 'person');
     assert.deepEqual(s.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
     assert.equal(engineErrors(d), 2, d.service.log());
+    // The first error is an entry of the service with its stack and its second try; the second, the same error within
+    // the hour, is counted with it and not written.
+    const [entry, ...more] = stepErrors(d, orderId);
+    assert.equal(more.length, 0, JSON.stringify(more));
+    assert.deepEqual([entry?.actor, entry?.outcome, entry?.code, entry?.message], ['service', 'failed', 'internal', `test fault: ${fault}`]);
+    const followed = JSON.parse(entry?.payload ?? 'null') as { then: string; secondTryAt?: string; stack: string[] };
+    assert.equal(followed.then, 'second_try');
+    assert.match(followed.secondTryAt ?? '', /^2\d{3}-/);
+    assert.ok(followed.stack.length > 0 && followed.stack.every((f) => f.startsWith('at ')), JSON.stringify(followed.stack));
     const made = attempts(d, orderId);
     assert.equal(made.length, asked, JSON.stringify(made));
     assert.ok(made.every((a) => a.ended_at !== null), 'no call is left open');
@@ -213,4 +224,24 @@ test('an order under way whose executor was taken away says so after a restart, 
   assert.equal((await runCli(d.sb, d.project, ['wait', orderId])).code, EXIT.ok);
   await restart(d, { VIGIVELA_TEST_EXECUTOR: named });
   assert.equal((await status(d, orderId)).nextAction.actor, 'executor');
+});
+
+test('an error nobody foresaw in a request is an entry of the service with its stack, beside the person\'s act that it broke off', async () => {
+  const d = await setup(script([WORK]), {}, 'project', { VIGIVELA_TEST_FAULT: 'request_error' });
+  const sent = await runCli(d.sb, d.project, ['submit', 'do it', '--json']);
+  assert.notEqual(sent.code, EXIT.ok, sent.stdout);
+  assert.match(sent.stdout + sent.stderr, /Internal service error/);
+  assert.match(d.service.log(), /internal error: Error: test fault: request_error/);
+  const entries = queryDb<{ entry_id: string; kind: string; actor: string; outcome: string; code: string | null; message: string | null; payload: string | null }>(
+    d.sb,
+    "SELECT entry_id, kind, actor, outcome, code, message, payload FROM journal WHERE kind IN ('order.submit', 'error.request') ORDER BY at, entry_id",
+  );
+  const act = entries.find((e) => e.kind === 'order.submit');
+  const own = entries.find((e) => e.kind === 'error.request');
+  assert.deepEqual([act?.actor.startsWith('person:'), act?.outcome, act?.code], [true, 'failed', 'internal']);
+  assert.deepEqual([own?.actor, own?.outcome, own?.code, own?.message], ['service', 'failed', 'internal', 'test fault: request_error']);
+  const payload = JSON.parse(own?.payload ?? 'null') as { method: string; act: string; stack: string[] };
+  assert.equal(payload.method, 'order.submit');
+  assert.equal(payload.act, act?.entry_id, 'it names the act');
+  assert.ok(payload.stack.length > 0, 'the first frames of the stack are kept');
 });

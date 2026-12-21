@@ -47,7 +47,7 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
-import { isActKind, JournalKeeper, journalCaller, type Act } from '../store/journal.ts';
+import { isActKind, JournalKeeper, journalCaller, type Act, type ErrorSink } from '../store/journal.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
 import { listOpenProcessRuns } from '../store/canaries.ts';
@@ -95,12 +95,42 @@ import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, LogoutRunne
 export type Logger = (message: string) => void;
 
 // The wall in force, in a line of the service's log.
-function describeWall(wall: Wall): string {
+function describeWall(wall: Pick<Wall, 'containment'>): string {
   return wall.containment.mode === 'bwrap'
     ? 'wall: in force (bubblewrap)'
     : wall.containment.mode === 'srt'
       ? 'wall: in force (sandbox runtime)'
       : `wall: ${wall.containment.mode}: ${wall.containment.detail}`;
+}
+
+// Look for the wall again with the inputs of now, only while nothing runs behind it. A refusal changed nothing and goes
+// on as it is. Anything else leaves the wall in force one that starts nothing: it is told in the log and the journal,
+// and the person who asked gets an error that says so.
+export async function lookForWallAgain<T>(
+  wall: Pick<SwitchableWall<T>, 'replace' | 'containment'>,
+  o: { detect: () => Promise<Wall>; running: () => string | null; inputs: T; nothing: T; log: Logger; errors: ErrorSink },
+): Promise<void> {
+  try {
+    await wall.replace(o.detect, o.running, o.inputs, o.nothing);
+  } catch (error) {
+    // A refusal changed nothing. Anything else means the wall in force is now one that starts nothing.
+    if (error instanceof VigivelaError && error.code === 'claim_conflict') throw error;
+    const cause = (error as Error).message;
+    o.log(`wall: could not be looked for again: ${cause}; ${describeWall(wall)}`);
+    o.errors.failed({ kind: 'error.wall_not_looked', place: 'wall: look', error, payload: { containment: wall.containment.mode } });
+    throw new VigivelaError('internal', `The wall could not be set up again: ${cause} The wall in force is now one that starts nothing. Mend that, then ask the service to look for the wall again.`, { cause });
+  }
+}
+
+// Close the wall when the service stops, after the last process behind it ended: what the wall itself keeps running.
+// A failure is told in the log and the journal, and the stop goes on.
+export async function closeWall(wall: Pick<Wall, 'close'>, log: Logger, errors: ErrorSink): Promise<void> {
+  try {
+    await wall.close();
+  } catch (error) {
+    log(`wall: could not be closed: ${(error as Error).message}`);
+    errors.failed({ kind: 'error.wall_not_closed', place: 'wall: close', error });
+  }
 }
 
 export interface RunningService {
@@ -463,6 +493,10 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     wallReadFrom: { enumerable: true, get: () => wall.madeFrom.source },
   });
   const now = (): string => new Date().toISOString();
+  // Every act of a person is an entry of the journal; the keeper writes the refusals, bounded, and the acts written
+  // where they are dispatched. It is also the one keeper of the service's own errors, which the engine, the notices
+  // and the requests tell it of.
+  const keeper = new JournalKeeper({ db, now, log });
   // What is installed is looked for in the service's own environment, and
   // asked who pays in the one its process is started with: the service's own
   // where no wall is in force, the few variables a wall lets through otherwise.
@@ -475,8 +509,11 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const readCredential = credentialReader(process.env, paths.stateDir);
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
   let engine: Engine;
+  // The test faults, the engine's and one of the requests' (request_error).
+  let faults = new Set<Fault>();
   try {
-    engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
+    faults = loadFaults(log);
+    engine = new Engine({ db, executors: executors.source, log, now, faults, errors: keeper, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     // A test-only view of the turns: each change is written to the named file as one line.
@@ -500,15 +537,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     inputsNow: () => wallInputsNow(db, process.env),
     look: async () => {
       const inputs = wallKeeper.inputsNow();
-      try {
-        await wall.replace(() => detect(inputs), () => workRunning(db), inputs, NOTHING);
-      } catch (error) {
-        // A refusal changed nothing. Anything else means the wall in force is now one that starts nothing.
-        if (error instanceof VigivelaError && error.code === 'claim_conflict') throw error;
-        const cause = (error as Error).message;
-        log(`wall: could not be looked for again: ${cause}; ${describeWall(wall)}`);
-        throw new VigivelaError('internal', `The wall could not be set up again: ${cause} The wall in force is now one that starts nothing. Mend that, then ask the service to look for the wall again.`, { cause });
-      }
+      await lookForWallAgain(wall, { detect: () => detect(inputs), running: () => workRunning(db), inputs, nothing: NOTHING, log, errors: keeper });
       log(`wall: looked for again (directories from ${inputs.source === 'none' ? 'nowhere' : inputs.source === 'machine' ? "the machine's settings" : 'VIGIVELA_WALL_READ'}): ${describeWall(wall)}`);
     },
   };
@@ -519,7 +548,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
     return null;
   };
-  const notices = new Notifier({ db, engine, now }, process.env, log);
+  const notices = new Notifier({ db, engine, now }, process.env, log, keeper);
   // The exchange of Vigivela's own login: the program is asked in the new place, in the same environment it is asked in for the login's own.
   const exchangeFaults = loadExchangeFaults(log);
   const reservationSeconds = Number(process.env.VIGIVELA_LOGIN_RESERVATION_SECONDS);
@@ -576,9 +605,6 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
   const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, now };
-  // Every act of a person is an entry of the journal; the keeper writes the refusals, bounded, and the acts written
-  // where they are dispatched.
-  const keeper = new JournalKeeper({ db, now, log });
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -602,7 +628,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       await engine.stop();
       await noticesStopped;
       // After the last process behind it ended: what the wall itself keeps running.
-      await wall.close().catch((error: unknown) => log(`wall: could not be closed: ${(error as Error).message}`));
+      await closeWall(wall, log, keeper);
       try {
         unlinkSync(paths.socketPath);
       } catch {
@@ -625,12 +651,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       async fetch(req) {
         let act: Act | null = null;
         let counts = false;
+        // The method asked for, as far as it was read: the entry of an error names it.
+        let asked: string | null = null;
         try {
           const { pathname } = new URL(req.url);
           if (req.method !== 'POST' || !pathname.startsWith('/rpc/')) {
             throw new VigivelaError('invalid_request', 'Use POST /rpc/<method>.');
           }
           const method = pathname.slice('/rpc/'.length);
+          asked = method;
           if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
           const caller = callerOf(req, control);
           // A person's act: an entry of the journal however it ends. project.init is one only once it accepts.
@@ -659,10 +688,25 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
             void close();
             return Response.json({ schemaVersion: SCHEMA_VERSION, stopping: true });
           }
+          // A test fault: an error nobody foresaw in a person's submission, once it was admitted and read.
+          if (method === 'order.submit' && faults.has('request_error')) throw new Error('test fault: request_error');
           return Response.json(await dispatch(ctx, method, body, admit, via, act, keeper));
         } catch (error) {
           if (act && counts) keeper.refused(act, error);
-          return errorResponse(error, log);
+          const response = errorResponse(error, log);
+          // An error the service did not foresee is its own, beside the person's act it broke off (which the entry names).
+          if (!(error instanceof VigivelaError)) {
+            const written = act !== null && counts ? act : null;
+            keeper.failed({
+              kind: 'error.request',
+              place: `request: ${asked ?? 'unknown'}`,
+              error,
+              projectId: written?.projectId ?? null,
+              orderId: written?.orderId ?? null,
+              payload: { method: asked, act: written?.entryId ?? null },
+            });
+          }
+          return response;
         }
       },
     });

@@ -119,6 +119,7 @@ import {
   recordAttemptProcess,
   recordAttemptRefusals,
   recordUsage,
+  storedUsage,
   listUsage,
   saveDraft,
   type AttemptRefusals,
@@ -153,6 +154,7 @@ import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutProcess, tryoutProcessOpen } from '../store/tryouts.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
+import { NO_ERROR_SINK, type ErrorSink, type ServiceError } from '../store/journal.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
@@ -233,6 +235,8 @@ export const FAULTS = [
   'role_error',
   'wait_error',
   'resume_error',
+  // An error nobody foresaw in a person's request (order.submit), raised by the service and not by the engine.
+  'request_error',
   'errors_once',
 ] as const;
 export type Fault = (typeof FAULTS)[number];
@@ -390,6 +394,16 @@ export interface EngineOptions {
   // Checks the place of Vigivela's own login of Claude Code again (the service's check at its start): asked before each
   // renewal. Left out, no renewal is made.
   claudeLogin?: () => ClaudeLoginCheck;
+  // Where the service's own errors are told, beside the lines of the log: the journal's keeper. Left out, nowhere.
+  errors?: ErrorSink;
+  // How the processes a service that is gone left on record are looked at and stopped. Left out, those of
+  // src/executor/process.ts; a test gives its own, to stand for a process that cannot be stopped.
+  processes?: ProcessControl;
+}
+
+export interface ProcessControl {
+  isRunning(record: ProcessRecord): boolean;
+  stopGroup(record: ProcessRecord): Promise<boolean>;
 }
 
 export class Engine {
@@ -433,6 +447,8 @@ export class Engine {
   private readonly raised = new Set<string>();
   private stopping = false;
   private readonly claudeLogin: (() => ClaudeLoginCheck) | undefined;
+  private readonly errors: ErrorSink;
+  private readonly processes: ProcessControl;
   // Renewals of a login wait in a queue per login directory (by its real path): one at a time.
   private readonly renewalQueues = new Map<string, Promise<void>>();
   // How many renewals in a row just before failed with an authentication error, per login directory, and the login
@@ -445,6 +461,8 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     this.claudeLogin = options.claudeLogin;
+    this.errors = options.errors ?? NO_ERROR_SINK;
+    this.processes = options.processes ?? { isRunning, stopGroup: (record) => stopGroup(record) };
     this.db = options.db;
     this.executors = options.executors;
     this.log = options.log;
@@ -527,20 +545,30 @@ export class Engine {
   // error again, it is a person's. A step that came through at the second try
   // does not count against the next one. It raises no error: it is called
   // where nothing would catch one.
+  // Each such error is an entry of the journal, which says what followed it: a second try (and when), a person, or
+  // nothing (the order waits already, or is closed). The same error of the same step is written once an hour at most,
+  // so the second error of a step is counted with the first.
   private afterRunError(orderId: string, error: unknown): void {
+    let row: OrderRow | undefined;
+    let followed: Record<string, unknown> = { then: 'nothing' };
     try {
-      const row = getOrderById(this.db, orderId);
+      row = getOrderById(this.db, orderId);
       const node = row ? nodeFor(row.state) : END;
       // An order that waits already, or is closed, does not stand still because of the error.
       if (!row || node === 'wait' || node === END) {
         this.runErrors.delete(orderId);
+        if (row) followed = { state: row.state, then: 'nothing' };
         return;
       }
       if (this.runErrors.get(orderId) !== node) {
         this.runErrors.set(orderId, node);
-        if (this.secondTries.has(orderId)) return;
+        if (this.secondTries.has(orderId)) {
+          followed = { step: node, then: 'second_try' };
+          return;
+        }
         const after = secondTryMs(process.env);
         this.log(`order ${orderId}: the step is tried once more in ${after / 1000} s`);
+        followed = { step: node, then: 'second_try', secondTryAt: new Date(Date.parse(this.now()) + after).toISOString() };
         this.secondTries.set(
           orderId,
           setTimeout(() => {
@@ -551,11 +579,43 @@ export class Engine {
         return;
       }
       this.runErrors.delete(orderId);
+      followed = { step: node, then: 'person' };
       this.blockAfterErrors(row, node, error);
     } catch (failure) {
       // The store itself fails: nothing can be written that would tell anybody.
       this.log(`order ${orderId}: it could not be handed to a person after the error: ${(failure as Error).message}`);
+      followed = { ...followed, then: 'nothing', notHandedOver: (failure as Error)?.message ?? String(failure) };
+    } finally {
+      const step = typeof followed.step === 'string' ? followed.step : (row?.state ?? 'gone');
+      this.failed({ kind: 'error.step', place: `order ${orderId}: step ${step}`, error, projectId: row?.projectId ?? null, orderId, payload: followed });
     }
+  }
+
+  // Tell the journal of an error of the service, beside the line of the log that the place wrote. Never throws.
+  private failed(error: ServiceError): void {
+    try {
+      this.errors.failed(error);
+    } catch {
+      // The keeper never throws; the line of the log stands.
+    }
+  }
+
+  // Record what a call used. A call ID on record already is ignored by the store, so that the entries an executor
+  // reports during a call and lists again in its answer count once. Where the counts it was reported with again differ
+  // from those on record, what the store ignored is an error of the service, and an entry of the journal.
+  private recordUsage(orderId: string, attemptId: string | null, entry: UsageEntry, now: string, roleCallId: string | null = null): void {
+    if (recordUsage(this.db, orderId, attemptId, entry, now, roleCallId)) return;
+    const kept = storedUsage(this.db, orderId, entry.callId);
+    const ignored = { inputTokens: entry.inputTokens, outputTokens: entry.outputTokens, totalTokens: entry.totalTokens };
+    if (kept === null || (kept.inputTokens === ignored.inputTokens && kept.outputTokens === ignored.outputTokens && kept.totalTokens === ignored.totalTokens)) return;
+    this.failed({
+      kind: 'error.usage_repeated',
+      place: `usage: order ${orderId}: call ${entry.callId}`,
+      error: `The usage of call ${entry.callId} was reported again with other counts; the store kept the first and ignored the second.`,
+      code: 'usage_repeated',
+      orderId,
+      payload: { callId: entry.callId, attemptId, roleCallId, phase: entry.phase, kept, ignored },
+    });
   }
 
   private blockAfterErrors(row: OrderRow, step: WorkStep, error: unknown): void {
@@ -625,8 +685,39 @@ export class Engine {
     for (const name of readdirSync(this.workBase)) {
       const attempt = getAttempt(this.db, name);
       if (attempt && !attempt.appliedAt && open.has(attempt.orderId)) continue;
-      if (this.dropWorkCopy(workCopyAt(this.workBase, name))) this.log(`removed the leftover work copy ${name}`);
+      if (this.dropWorkCopy(workCopyAt(this.workBase, name))) {
+        this.log(`removed the leftover work copy ${name}`);
+        this.failed({ kind: 'error.leftover', place: `start: work copy ${name}`, error: `removed the leftover work copy ${name}`, code: 'leftover', orderId: attempt?.orderId ?? null, payload: { attemptId: attempt ? name : null, found: 'work_copy_removed' } });
+      }
     }
+  }
+
+  // A process on record that a service which is gone left: whether it has ended, by itself or stopped now. Each is told
+  // in the log and is an entry of the journal (`error.leftover`); one that could not be stopped is `error.process_not_stopped`,
+  // and is left recorded as open, so the next start tries again. `orderId` is null for a process of no order.
+  private async settleLeftover(record: ProcessRecord, label: string, orderId: string | null, subject: Record<string, unknown>): Promise<boolean> {
+    const prefix = orderId === null ? '' : `order ${orderId}: `;
+    let found: 'ended' | 'stopped' | 'not_stopped';
+    if (!this.processes.isRunning(record)) {
+      this.log(`${prefix}${label} already ended`);
+      found = 'ended';
+    } else if (await this.processes.stopGroup(record)) {
+      this.log(`${prefix}stopped leftover ${label}`);
+      found = 'stopped';
+    } else {
+      this.log(`${prefix}could not stop leftover ${label}`);
+      found = 'not_stopped';
+    }
+    const what = found === 'not_stopped' ? `could not stop leftover ${label}` : found === 'stopped' ? `stopped leftover ${label}` : `leftover ${label} already ended`;
+    this.failed({
+      kind: found === 'not_stopped' ? 'error.process_not_stopped' : 'error.leftover',
+      place: `start: ${label}`,
+      error: what,
+      code: found === 'not_stopped' ? 'not_stopped' : 'leftover',
+      orderId,
+      payload: { ...subject, pid: record.pid, executable: record.executable, found, leftover: true },
+    });
+    return found !== 'not_stopped';
   }
 
   // Call once at start, before the socket accepts requests. No call is in
@@ -638,15 +729,7 @@ export class Engine {
         const record = attempt.process;
         if (!record) return;
         const label = `executor process ${record.pid} of attempt ${attempt.number}`;
-        if (!isRunning(record)) {
-          this.log(`order ${attempt.orderId}: ${label} already ended`);
-        } else if (await stopGroup(record)) {
-          this.log(`order ${attempt.orderId}: stopped leftover ${label}`);
-        } else {
-          // Left recorded as open, so the next start tries again.
-          this.log(`order ${attempt.orderId}: could not stop leftover ${label}`);
-          return;
-        }
+        if (!(await this.settleLeftover(record, label, attempt.orderId, { attemptId: attempt.attemptId }))) return;
         const now = this.now();
         transaction(this.db, () => markAttemptProcessEnded(this.db, attempt.attemptId, now));
       }),
@@ -659,15 +742,7 @@ export class Engine {
         const record = call.process;
         if (!record) return;
         const label = `executor process ${record.pid} of role call ${call.callId} (${call.purpose})`;
-        if (!isRunning(record)) {
-          this.log(`order ${call.orderId}: ${label} already ended`);
-        } else if (await stopGroup(record)) {
-          this.log(`order ${call.orderId}: stopped leftover ${label}`);
-        } else {
-          // Left recorded as open, so the next start tries again.
-          this.log(`order ${call.orderId}: could not stop leftover ${label}`);
-          return;
-        }
+        if (!(await this.settleLeftover(record, label, call.orderId, { callId: call.callId }))) return;
         const now = this.now();
         transaction(this.db, () => markRoleCallProcessEnded(this.db, call.callId, now));
       }),
@@ -677,15 +752,7 @@ export class Engine {
       listOpenProcessRuns(this.db).map(async (found) => {
         const record = found.process;
         const label = `executor process ${record.pid} of canary run ${found.runId}`;
-        if (!isRunning(record)) {
-          this.log(`${label} already ended`);
-        } else if (await stopGroup(record)) {
-          this.log(`stopped leftover ${label}`);
-        } else {
-          // Left recorded as open, so the next start tries again.
-          this.log(`could not stop leftover ${label}`);
-          return;
-        }
+        if (!(await this.settleLeftover(record, label, null, { runId: found.runId }))) return;
         const now = this.now();
         transaction(this.db, () => markRunProcessEnded(this.db, found.runId, now));
       }),
@@ -697,15 +764,7 @@ export class Engine {
       listOpenProcessTryouts(this.db).map(async (found) => {
         const record = found.process;
         const label = `executor process ${record.pid} of try-out ${found.tryoutId}`;
-        if (!isRunning(record)) {
-          this.log(`${label} already ended`);
-        } else if (await stopGroup(record)) {
-          this.log(`stopped leftover ${label}`);
-        } else {
-          // Left recorded as open, so the next start tries again.
-          this.log(`could not stop leftover ${label}`);
-          return;
-        }
+        if (!(await this.settleLeftover(record, label, null, { tryoutId: found.tryoutId }))) return;
         const now = this.now();
         transaction(this.db, () => markTryoutProcessEnded(this.db, found.tryoutId, now));
       }),
@@ -731,20 +790,14 @@ export class Engine {
         ),
       );
       this.log(`try-out ${open.tryoutId}: ended as failed (the service stopped while it was under way)`);
+      this.failed({ kind: 'error.leftover', place: `start: try-out ${open.tryoutId}`, error: 'The service stopped while the try-out was under way; it was ended as failed.', code: 'leftover', payload: { tryoutId: open.tryoutId, found: 'tryout_ended' } });
     }
     // The same for check commands: a review that was cut short runs again from
     // the start, so its command must not still be running beside the new run.
     await Promise.all(
       listOpenCheckRuns(this.db).map(async (run) => {
         const label = `check process ${run.process.pid} (${run.checkName}, criterion ${run.criterionId})`;
-        if (!isRunning(run.process)) {
-          this.log(`order ${run.orderId}: ${label} already ended`);
-        } else if (await stopGroup(run.process)) {
-          this.log(`order ${run.orderId}: stopped leftover ${label}`);
-        } else {
-          this.log(`order ${run.orderId}: could not stop leftover ${label}`);
-          return;
-        }
+        if (!(await this.settleLeftover(run.process, label, run.orderId, { checkRunId: run.runId }))) return;
         const now = this.now();
         transaction(this.db, () => endCheckRun(this.db, run.runId, 'interrupted', null, now));
       }),
@@ -1048,7 +1101,17 @@ export class Engine {
     }
     // Nothing the renewal started may keep running.
     if (await stopGroup(started.record)) this.renewalProcesses.delete(started.record);
-    else this.log(`${name}: a process the renewal left running could not be stopped`);
+    else {
+      this.log(`${name}: a process the renewal left running could not be stopped`);
+      this.failed({
+        kind: 'error.process_not_stopped',
+        place: `renewal: ${name}`,
+        error: 'a process the renewal of the login left running could not be stopped',
+        code: 'not_stopped',
+        orderId: who.orderId,
+        payload: { of: 'renewal', attemptId: who.attemptId, tryoutId: who.tryoutId, pid: started.record.pid, executable: started.record.executable },
+      });
+    }
     finish();
     const after = stamp();
     const answer: RenewalAnswer = {
@@ -1196,6 +1259,15 @@ export class Engine {
     const outlived = isRunning(child.record);
     if (!(await stopGroup(child.record))) {
       this.log(`${whose(home)}: could not stop ${label} after its call`);
+      this.failed({
+        kind: 'error.process_not_stopped',
+        place: `call: ${home.what} ${home.id}`,
+        error: `could not stop ${label} after its call`,
+        code: 'not_stopped',
+        // The home of a canary run or a try-out names the run where an order would be.
+        orderId: home.what === 'attempt' || home.what === 'role call' ? home.orderId : null,
+        payload: { of: home.what, id: home.id, pid: child.record.pid, executable: child.record.executable },
+      });
       return false;
     }
     this.children.delete(home.id);
@@ -1357,7 +1429,7 @@ export class Engine {
           throw new VigivelaError('not_authorized', 'Intake cannot write files: writing needs a claimed execution step.');
         },
         reportUsage: (entry) => {
-          recordUsage(this.db, row.orderId, attemptId, entry, this.now());
+          this.recordUsage(row.orderId, attemptId, entry, this.now());
         },
         spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false, this.holdoutAt(row.projectId, [project.root])), argv, options),
         renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
@@ -1707,7 +1779,7 @@ export class Engine {
         }),
         tools: (callId, signal): RoleTools & { dispose: () => Promise<void> } => ({
           reportUsage: (entry) => {
-            recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
+            this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
           },
           tokensLeft: limitBeforeApproval(this.db, row, executor.chosenBudget)?.left ?? null,
           read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
@@ -1856,12 +1928,22 @@ export class Engine {
             // Another worker claimed the step first: this one runs nothing.
             if (error instanceof VigivelaError && (error.code === 'stale_state' || error.code === 'claim_conflict')) {
               this.log(`order ${row.orderId}: worker ${worker} lost the claim (${error.code})`);
+              this.failed({ kind: 'error.claim_lost', place: `claim: order ${row.orderId}`, error, projectId: row.projectId, orderId: row.orderId, payload: { worker, stateVersion: row.stateVersion } });
               return;
             }
             throw error;
           }
           if (outcome.kind === 'blocked') {
             this.log(`order ${row.orderId}: not started: ${outcome.row.waiting?.detail ?? 'blocked'}`);
+            this.failed({
+              kind: 'error.step_not_started',
+              place: `claim: order ${row.orderId}`,
+              error: outcome.row.waiting?.detail ?? 'blocked',
+              code: outcome.row.waiting?.cause ?? 'blocked',
+              projectId: row.projectId,
+              orderId: row.orderId,
+              payload: { worker, step: 'execute', state: outcome.row.state, stateVersion: outcome.row.stateVersion },
+            });
             return;
           }
           this.finishExecute(await this.runExecute(outcome, project.root, documents));
@@ -1923,7 +2005,7 @@ export class Engine {
         return this.mediatedPublish(row, claim, attempt, path, content);
       },
       reportUsage: (entry) => {
-        recordUsage(this.db, row.orderId, attempt.attemptId, entry, this.now());
+        this.recordUsage(row.orderId, attempt.attemptId, entry, this.now());
       },
       spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null, this.holdoutAt(row.projectId, [root])), argv, options),
       renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId: attempt.attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
@@ -1982,8 +2064,7 @@ export class Engine {
   private recordCutShort(row: Pick<OrderRow, 'orderId' | 'projectId'>, attempt: AttemptRow): void {
     const executor = this.executorFor(row.projectId);
     const rework = attempt.purpose === 'execute' && listReviews(this.db, row.orderId, attempt.revision).length > 0;
-    recordUsage(
-      this.db,
+    this.recordUsage(
       row.orderId,
       attempt.attemptId,
       {
@@ -2879,6 +2960,7 @@ export class Engine {
       }
     } catch (error) {
       this.log(`the retries the service owes could not be looked at again after a policy was accepted: ${(error as Error).message}`);
+      this.failed({ kind: 'error.retry_not_withdrawn', place: `retries: project ${projectId}: after a policy`, error, projectId });
     }
   }
 
@@ -3423,7 +3505,7 @@ export class Engine {
       mayRun,
       recorder: this.orderRecorder(row, attempt),
       reportUsage: (entry) => {
-        recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
+        this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
       },
       label: `order ${row.orderId}`,
       home: (call) => this.roleHome(row.orderId, callId, call),
@@ -3644,6 +3726,7 @@ export class Engine {
       if (!result.groupGone) {
         // Left recorded as open, so the next start tries again.
         this.log(`${input.label}: could not stop a process the evaluator's command left running`);
+        this.failed({ kind: 'error.process_not_stopped', place: `command: ${input.label}: evaluator`, error: "could not stop a process the evaluator's command left running", code: 'not_stopped', projectId: input.projectId, payload: { of: 'evaluator command', label: input.label, callId: input.callId, runId } });
       } else {
         recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
       }
@@ -3903,7 +3986,7 @@ export class Engine {
         }),
         tools: (callId, signal): RoleTools & { dispose: () => Promise<void> } => ({
           reportUsage: (entry) => {
-            recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
+            this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
           },
           read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout),
           list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
@@ -3983,7 +4066,7 @@ export class Engine {
     const recorded = response;
     transaction(this.db, () => {
       finishRoleCall(this.db, callId, outcome, recorded, now);
-      for (const entry of recorded.usage) recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF[purpose] }, now, callId);
+      for (const entry of recorded.usage) this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF[purpose] }, now, callId);
     });
     const stored = getRoleCall(this.db, callId);
     if (!stored) throw new Error(`Role call ${callId} vanished.`);
@@ -3994,8 +4077,7 @@ export class Engine {
   // reported: one record of unknown size, so that the order's total says "unknown".
   private recordRoleCutShort(row: Pick<OrderRow, 'orderId' | 'projectId'>, call: RoleCallRow, now: string): void {
     const executor = this.executorFor(row.projectId);
-    recordUsage(
-      this.db,
+    this.recordUsage(
       row.orderId,
       null,
       {
@@ -4381,7 +4463,7 @@ export class Engine {
           }),
         tools: (callId, signal): ArbiterTools & { dispose: () => Promise<void> } => ({
           reportUsage: (entry) => {
-            recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.arbitrate }, this.now(), callId);
+            this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.arbitrate }, this.now(), callId);
           },
           ...this.emptySpawn(row.orderId, callId, signal),
         }),
@@ -4585,6 +4667,7 @@ export class Engine {
         if (!result.groupGone) {
           // Left recorded as open, so the next start tries again.
           this.log(`${label}: criterion ${criterion.id}: could not stop a process ${check.name} left running`);
+          this.failed({ kind: 'error.process_not_stopped', place: `command: ${label}: ${check.name}`, error: `could not stop a process ${check.name} left running`, code: 'not_stopped', projectId: input.projectId, payload: { of: 'check command', label, criterionId: criterion.id, check: check.name, runId } });
         } else {
           recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
         }
@@ -5074,7 +5157,11 @@ export class Engine {
         } catch {
           said = '';
         }
-        response = { ...response, usage: lenientUsage(returned), rejectedAnswers: [rejectedAnswer(masked(message), masked(said))] };
+        const usage = lenientUsage(returned);
+        response = { ...response, usage: usage.entries, rejectedAnswers: [rejectedAnswer(masked(message), masked(said))] };
+        if (usage.dropped > 0) {
+          this.failed({ kind: 'error.usage_dropped', place: `usage: attempt ${attemptId}`, error: usage.reason, orderId, payload: { attemptId, dropped: usage.dropped, kept: usage.entries.length } });
+        }
       }
     } finally {
       this.calls.delete(orderId);
@@ -5090,7 +5177,7 @@ export class Engine {
     transaction(this.db, () => {
       finishAttempt(this.db, attemptId, recorded.kind, recorded, now);
       if (refused) recordAttemptRefusals(this.db, attemptId, { writes: refused.writes, ended: refused.ended });
-      for (const entry of recorded.usage) recordUsage(this.db, orderId, attemptId, entry, now);
+      for (const entry of recorded.usage) this.recordUsage(orderId, attemptId, entry, now);
     });
     const attempt = getAttempt(this.db, attemptId);
     if (!attempt) throw new Error(`Attempt ${attemptId} vanished.`);
@@ -5276,6 +5363,10 @@ export class Engine {
         concluded = { verdict: 'escalate', reason: plan.stop, ruleId: null };
       } else if (barred === null) {
         delayMs = plan.delayMs;
+        // In `auto` the retry is the service's own decision, and is recorded as a conclusion in `shadow` is: of a row of
+        // refusals the first and its end (above), not every try between. The report counts the retry from its event and
+        // leaves these rows out (autonomyDecisions, src/engine/report.ts), so that no retry is counted twice.
+        concluded = limit !== null && limit.refusals > 1 ? null : { verdict: 'allow', reason: taken ? `The service tries again by itself at ${new Date(Date.parse(now) + plan.delayMs).toISOString()}, after the end of the limit.` : `The service retries the call by itself after ${Math.round(plan.delayMs / 1000)} second(s).`, ruleId: null };
       } else {
         why = barred;
         // Of a row of refusals the first is concluded on, and its end (above), not every try between.
@@ -5322,7 +5413,8 @@ export class Engine {
       now,
     );
     setBlockResume(this.db, block.blockId, resumeAt, resumeAt === null ? null : written.stateVersion);
-    if (rules && shadow && concluded) this.conclude(row, row.revision, 'resume', 'shadow', concluded, rules, written.stateVersion, now);
+    // In `shadow` what the system would have done, in `auto` what it did (where the gate is the service's: `barred` is null).
+    if (rules && concluded && (shadow || barred === null)) this.conclude(row, row.revision, 'resume', shadow ? 'shadow' : 'auto', concluded, rules, written.stateVersion, now);
   }
 
   // Why the service may not retry a call by itself for the project as things
@@ -5355,6 +5447,7 @@ export class Engine {
       pending = listPendingResumes(this.db);
     } catch (error) {
       this.log(`the retries the service owes could not be read: ${(error as Error).message}`);
+      this.failed({ kind: 'error.retry_not_armed', place: 'retries: read', error });
       return;
     }
     // A block that is no longer pending needs no memory of a failed try.
@@ -5376,6 +5469,7 @@ export class Engine {
         // armed, nor stop the service. It is tried again at the next run (an
         // error that passes) and said once (a damaged record never passes).
         if (!this.unarmable.has(block.blockId)) this.log(`block ${block.blockId}: its retry cannot be armed: ${(error as Error).message}`);
+        this.failed({ kind: 'error.retry_not_armed', place: `retry: block ${block.blockId}`, error, orderId: block.orderId, payload: { blockId: block.blockId, resumeAt: block.resumeAt } });
         this.unarmable.add(block.blockId);
         continue;
       }
@@ -5390,6 +5484,7 @@ export class Engine {
             this.resume(block.blockId);
           } catch (error) {
             this.log(`block ${block.blockId}: engine error in its retry: ${(error as Error).stack ?? String(error)}`);
+            this.failed({ kind: 'error.retry_failed', place: `retry: block ${block.blockId}`, error, orderId: block.orderId, payload: { blockId: block.blockId } });
           }
         }, delay),
       );
@@ -5405,9 +5500,12 @@ export class Engine {
     const now = this.now();
     let resumed: string | null = null;
     let early = false;
+    // The order of the block, once it is read: the entry of an error names it.
+    let orderId: string | null = null;
     try {
       transaction(this.db, () => {
         const block = getBlock(this.db, blockId);
+        orderId = block?.orderId ?? null;
         if (!block || block.endedAt !== null || block.resumeAt === null) return;
         if (Date.parse(block.resumeAt) > Date.parse(now)) {
           early = true;
@@ -5448,6 +5546,7 @@ export class Engine {
       });
     } catch (error) {
       this.log(`block ${blockId}: the retry could not be started: ${(error as Error).message}`);
+      this.failed({ kind: 'error.retry_not_started', place: `retry: block ${blockId}`, error, orderId, payload: { blockId, then: this.resumeErrors.has(blockId) ? 'person' : 'second_try' } });
       this.afterResumeError(blockId);
       return;
     }
@@ -5470,13 +5569,16 @@ export class Engine {
       return;
     }
     this.resumeErrors.delete(blockId);
+    let orderId: string | null = null;
     try {
       transaction(this.db, () => {
         const block = getBlock(this.db, blockId);
+        orderId = block?.orderId ?? null;
         if (block && block.endedAt === null && block.resumeAt !== null) this.withdrawResume(block, 'The service could not start the retry because of an error of its own.', this.now());
       });
     } catch (error) {
       this.log(`block ${blockId}: its retry could not be withdrawn: ${(error as Error).message}`);
+      this.failed({ kind: 'error.retry_not_withdrawn', place: `retry: block ${blockId}`, error, orderId, payload: { blockId } });
     }
   }
 
@@ -5585,18 +5687,23 @@ function changedFields(current: WorkOrder, proposed: WorkOrder): WorkOrderField[
   return WORK_ORDER_FIELDS.filter((f) => JSON.stringify(agreed(current, f)) !== JSON.stringify(agreed(proposed, f)));
 }
 
-// The usage of an executor's return value that the service's parser refused: the entries that are valid, else none.
-function lenientUsage(returned: unknown): UsageEntry[] {
-  if (typeof returned !== 'object' || returned === null) return [];
+// The usage of an executor's return value that the service's parser refused: the entries that are valid, else none;
+// and how many were dropped because they did not parse, with the first reason.
+export function lenientUsage(returned: unknown): { entries: UsageEntry[]; dropped: number; reason: unknown } {
+  if (typeof returned !== 'object' || returned === null) return { entries: [], dropped: 0, reason: null };
   const list = (returned as { usage?: unknown }).usage;
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) return { entries: [], dropped: 0, reason: null };
   const entries: UsageEntry[] = [];
+  let dropped = 0;
+  let reason: unknown = null;
   for (const item of list) {
     try {
       entries.push(parseUsageEntry(item));
-    } catch {
+    } catch (error) {
       // An entry that is not valid is not recorded.
+      dropped += 1;
+      reason ??= error;
     }
   }
-  return entries;
+  return { entries, dropped, reason };
 }

@@ -276,21 +276,198 @@ export class RefusalBound {
   }
 }
 
+// --- The service's own errors ------------------------------------------------------------------
+
+// The kinds of the errors of the service that are entries of the journal (spec section 8, "Its errors"): each is
+// written with the actor `service` and the outcome `failed`, beside the line of the log that tells it.
+export const ERROR_KINDS = [
+  // An error of a request that the service did not foresee (the request's answer is `internal`).
+  'error.request',
+  // An error nobody foresaw in a step of an order's workflow; the first one sets a second try.
+  'error.step',
+  // Another worker claimed the step first, or the step was not started (its claim found the order blocked).
+  'error.claim_lost',
+  'error.step_not_started',
+  // A retry the service owes: its timer could not be armed, the retry failed in its timer, it could not be started,
+  // or it could not be withdrawn after that.
+  'error.retry_not_armed',
+  'error.retry_failed',
+  'error.retry_not_started',
+  'error.retry_not_withdrawn',
+  // A process the service could not stop, and what a service that is gone left, found at a start.
+  'error.process_not_stopped',
+  'error.leftover',
+  // A notice to the owner that did not go through, or a look at the orders that failed.
+  'error.notice',
+  // The wall could not be looked for again, or could not be closed.
+  'error.wall_not_looked',
+  'error.wall_not_closed',
+  // An entry of an executor's usage that did not parse and was dropped, and a call ID repeated with other counts than
+  // those on record, which the store ignored.
+  'error.usage_dropped',
+  'error.usage_repeated',
+] as const;
+export type ErrorKind = (typeof ERROR_KINDS)[number];
+
+// An error of the service, as the place that met it tells the keeper. `place` says where in the service, with the
+// order, attempt, call or block where there is one: with the kind and the first line of the message, it makes two
+// errors the same one.
+export interface ServiceError {
+  kind: ErrorKind;
+  place: string;
+  // What was thrown, or a sentence.
+  error: unknown;
+  // The code where what was thrown has none of its own.
+  code?: string;
+  projectId?: string | null;
+  orderId?: string | null;
+  // What the entry says besides: the attempt, call, block, run, notice or act it names, and the like.
+  payload?: Record<string, unknown>;
+}
+
+// Where the places of the service tell their errors. It never throws.
+export interface ErrorSink {
+  failed(error: ServiceError): void;
+}
+
+// What tells nobody: an engine or a notifier made without a keeper (a test of something else).
+export const NO_ERROR_SINK: ErrorSink = { failed: () => {} };
+
+// The frames of a stack an entry keeps, and the longest of them.
+const STACK_FRAMES = 6;
+const FRAME_CHARS = 300;
+
+// The code, message and first frames of the stack of what was thrown. The code is the error's own (a VigivelaError's,
+// or a system error's such as ENOSPC), else the one given, else `internal`. Frames are masked here; the code and the
+// message are masked where the entry is written.
+export function errorParts(error: unknown, fallback = 'internal'): { code: string; message: string; stack: string[] } {
+  const own = (error as { code?: unknown } | null)?.code;
+  const code = error instanceof VigivelaError ? error.code : typeof own === 'string' && own !== '' ? own : fallback;
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
+  const raw = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
+  const stack = raw
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('at '))
+    .slice(0, STACK_FRAMES)
+    .map((line) => masked(line).slice(0, FRAME_CHARS));
+  return { code, message, stack };
+}
+
+// The first line of a message, by which two errors are the same.
+function firstLine(message: string): string {
+  return (message.split('\n')[0] ?? '').trim();
+}
+
+// The same error counted since its last entry.
+export interface Repeated {
+  count: number;
+  from: string;
+  to: string;
+}
+
+interface RepeatState {
+  writtenAt: number;
+  counted: Repeated | null;
+  error: ServiceError;
+}
+
+// The same error (kind, place and first line) is written at its first occurrence, then at most once in a window of
+// `windowMs` (an hour) with the count since: those in between are counted, and written as one entry once the window
+// has ended. The times are given, so that a test needs no clock; the window is settable, so that none waits an hour.
+export class RepeatBound {
+  private readonly seen = new Map<string, RepeatState>();
+  readonly windowMs: number;
+
+  constructor(windowMs = 3_600_000) {
+    this.windowMs = windowMs;
+  }
+
+  static keyOf(error: ServiceError): string {
+    return `${error.kind}\n${error.place}\n${firstLine(errorParts(error.error).message)}`;
+  }
+
+  // Whether the error at `nowMs` is written ('write', with what was counted of it since its last entry), or counted.
+  take(nowMs: number, error: ServiceError): { write: true; since: Repeated | null } | { write: false } {
+    const key = RepeatBound.keyOf(error);
+    const state = this.seen.get(key);
+    if (state === undefined || nowMs >= state.writtenAt + this.windowMs) {
+      this.seen.set(key, { writtenAt: nowMs, counted: null, error });
+      return { write: true, since: state?.counted ?? null };
+    }
+    const at = new Date(nowMs).toISOString();
+    state.counted = state.counted === null ? { count: 1, from: at, to: at } : { ...state.counted, count: state.counted.count + 1, to: at };
+    return { write: false };
+  }
+
+  // The errors counted in a window that has ended by `nowMs` (any window, with `all`), each once with its count. A window
+  // begins again with that entry. Errors whose window ended with nothing counted are forgotten.
+  due(nowMs: number, all = false): { error: ServiceError; since: Repeated }[] {
+    const out: { error: ServiceError; since: Repeated }[] = [];
+    for (const [key, state] of this.seen) {
+      const ended = nowMs >= state.writtenAt + this.windowMs;
+      if (state.counted === null) {
+        if (ended) this.seen.delete(key);
+        continue;
+      }
+      if (!all && !ended) continue;
+      out.push({ error: state.error, since: state.counted });
+      this.seen.set(key, { writtenAt: nowMs, counted: null, error: state.error });
+    }
+    return out;
+  }
+
+  // When the first window that holds counted errors ends; null when none are counted.
+  endsAt(): number | null {
+    let first: number | null = null;
+    for (const state of this.seen.values()) {
+      if (state.counted === null) continue;
+      const ends = state.writtenAt + this.windowMs;
+      if (first === null || ends < first) first = ends;
+    }
+    return first;
+  }
+}
+
+// Write an entry beside whatever the connection does now: in a transaction of its own, or, inside one that is open (the
+// place that met the error is in the middle of one), as a savepoint of it, so that a failure of the entry leaves that
+// transaction as it was. An entry written inside a transaction that is rolled back goes with it, as what it tells of does.
+function writeBeside(db: Database, write: () => void): void {
+  if (!db.inTransaction) {
+    transaction(db, write);
+    return;
+  }
+  db.run('SAVEPOINT journal_beside');
+  try {
+    write();
+    db.run('RELEASE journal_beside');
+  } catch (error) {
+    db.run('ROLLBACK TO journal_beside');
+    db.run('RELEASE journal_beside');
+    throw error;
+  }
+}
+
 export interface KeeperDeps {
   db: Database;
   now: () => string;
   log: (message: string) => void;
   bound?: RefusalBound;
-  // The clock of the bound, in milliseconds.
+  // The clock of the bounds, in milliseconds.
   clock?: () => number;
+  // The window in which the same error of the service is written once (an hour); settable for tests.
+  repeatWindowMs?: number;
 }
 
 // Writes the entries a request's admission and its end call for: the refusals, bounded, and the acts that the
-// handler cannot record in a transaction of its own (the login and logout, written where they are dispatched).
-export class JournalKeeper {
+// handler cannot record in a transaction of its own (the login and logout, written where they are dispatched). It is
+// also the one keeper of the service's own errors (`failed`), each written once an hour at most.
+export class JournalKeeper implements ErrorSink {
   private readonly bound: RefusalBound;
+  private readonly repeats: RepeatBound;
   private readonly clock: () => number;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private repeatTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
 
   private readonly deps: KeeperDeps;
@@ -298,7 +475,80 @@ export class JournalKeeper {
   constructor(deps: KeeperDeps) {
     this.deps = deps;
     this.bound = deps.bound ?? new RefusalBound();
+    this.repeats = new RepeatBound(deps.repeatWindowMs);
     this.clock = deps.clock ?? Date.now;
+  }
+
+  // An error of the service: an entry with the actor `service` and the outcome `failed`, unless the same error was
+  // written within the hour, when it is counted. Never throws into the path that met the error: where the entry cannot
+  // be written, the line of the log that the place wrote stands as before, and a line says that the entry is missing.
+  failed(error: ServiceError): void {
+    if (this.stopped) return;
+    try {
+      const nowMs = this.clock();
+      // This error first: where its hour has ended it is written itself, with the count since. Then what other errors
+      // counted in an hour that has ended.
+      const taken = this.repeats.take(nowMs, error);
+      if (taken.write) this.writeError(error, taken.since);
+      this.flushRepeats(nowMs, false);
+      if (!taken.write) this.armRepeats();
+    } catch (failure) {
+      this.quietLog(`journal: an error of the service (${error.kind}) could not be written: ${(failure as Error)?.message ?? String(failure)}`);
+    }
+  }
+
+  private writeError(error: ServiceError, since: Repeated | null): void {
+    const parts = errorParts(error.error, error.code);
+    const db = this.deps.db;
+    writeBeside(db, () =>
+      insertEntry(db, {
+        entryId: newId('jnl'),
+        at: this.deps.now(),
+        kind: error.kind,
+        actor: 'service',
+        caller: null,
+        projectId: error.projectId ?? null,
+        orderId: error.orderId ?? null,
+        outcome: 'failed',
+        code: parts.code,
+        message: parts.message,
+        payload: { place: error.place, ...(error.payload ?? {}), stack: parts.stack, ...(since === null ? {} : { repeats: since }) },
+      }),
+    );
+  }
+
+  // Write the errors counted in a window that has ended (all of them, with `all`), each as one entry with its count.
+  flushRepeats(nowMs: number = this.clock(), all = false): void {
+    for (const { error, since } of this.repeats.due(nowMs, all)) {
+      try {
+        this.writeError(error, since);
+      } catch (failure) {
+        this.quietLog(`journal: ${since.count} repeat(s) of an error of the service (${error.kind}) could not be written: ${(failure as Error)?.message ?? String(failure)}`);
+      }
+    }
+  }
+
+  // The counted errors are written when their window ends, even if the error does not come again.
+  private armRepeats(): void {
+    if (this.repeatTimer !== undefined) return;
+    const ends = this.repeats.endsAt();
+    if (ends === null) return;
+    this.repeatTimer = setTimeout(() => {
+      this.repeatTimer = undefined;
+      if (this.stopped) return;
+      this.flushRepeats();
+      this.armRepeats();
+    }, Math.max(0, ends - this.clock()));
+    this.repeatTimer.unref?.();
+  }
+
+  // A line of the log that cannot itself become a failure of the path.
+  private quietLog(message: string): void {
+    try {
+      this.deps.log(message);
+    } catch {
+      // Nothing is left to tell it with.
+    }
   }
 
   open(kind: ActKind, caller: JournalCaller | null): Act {
@@ -388,7 +638,10 @@ export class JournalKeeper {
   stop(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.repeatTimer !== undefined) clearTimeout(this.repeatTimer);
+    this.repeatTimer = undefined;
     this.flush(this.clock(), true);
+    this.flushRepeats(this.clock(), true);
     this.stopped = true;
   }
 }

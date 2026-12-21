@@ -31,4 +31,9 @@ test('an auto allow and an auto deny are decisions with their verdict; an auto e
   const { decisions, referred } = autonomyDecisions([], concluded);
   assert.deepEqual(decisions.map((d) => [d.mode, d.verdict, d.reason]), [['auto', 'allow', 'auto allow'], ['auto', 'deny', 'auto deny']]);
   assert.deepEqual(referred.map((r) => [r.mode, r.verdict]), [['auto', 'escalate'], ['shadow', 'allow'], ['shadow', 'deny'], ['shadow', 'escalate']]);
+  // A retry is counted from its event: the `resume` gate's own rows in `auto` are left out of both lists, those in `shadow` stay referred.
+  const resume = (n: number, mode: 'shadow' | 'auto', verdict: 'allow' | 'escalate'): SystemDecisionRow => ({ ...row(n, mode, verdict), gate: 'resume' });
+  const withResume = autonomyDecisions([], [...concluded, resume(7, 'auto', 'allow'), resume(8, 'auto', 'escalate'), resume(9, 'shadow', 'allow')]);
+  assert.deepEqual(withResume.decisions.map((d) => [d.gate, d.mode, d.verdict]), decisions.map((d) => [d.gate, d.mode, d.verdict]));
+  assert.deepEqual(withResume.referred.map((r) => [r.gate, r.mode, r.verdict]), [...referred.map((r) => [r.gate, r.mode, r.verdict]), ['resume', 'shadow', 'allow']]);
 });

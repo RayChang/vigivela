@@ -604,6 +604,16 @@ export function recordUsage(db: Database, orderId: string, attemptId: string | n
   return result.changes === 1;
 }
 
+// The counts on record for a call of an order; null when none is.
+export function storedUsage(db: Database, orderId: string, callId: string): { inputTokens: number | null; outputTokens: number | null; totalTokens: number | null } | null {
+  const row = db
+    .query<{ input_tokens: number | null; output_tokens: number | null; total_tokens: number | null }, [string, string]>(
+      'SELECT input_tokens, output_tokens, total_tokens FROM usage_records WHERE order_id = ? AND call_id = ?',
+    )
+    .get(orderId, callId);
+  return row ? { inputTokens: row.input_tokens, outputTokens: row.output_tokens, totalTokens: row.total_tokens } : null;
+}
+
 // The models of a stored row: JSON that cannot be read gives null, never an exception.
 function storedModels(json: string | null): ModelUsage[] | null {
   if (json === null) return null;

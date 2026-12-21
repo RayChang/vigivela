@@ -234,3 +234,39 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - Five drill files: 62 pass, 1 skip, Mac-only (verifier).
     - The decision drills: 154 pass (builder).
   - **Follow-up.** No test makes `doctor` throw during `machine.change`. It needs a small injection point. Recorded here, not built.
+- **Slice 6a: what the service did by itself, and its errors (acceptance 21, 22).**
+  - Built by an agent of the main session's tier (brief `brief-6a.md`).
+  - **What it does.**
+    - `JournalKeeper.failed` writes each listed error as an entry with actor `service` and outcome `failed`. The entry names the order, block or call, and keeps the code, the message and six stack frames (each cut at 300 characters), all masked.
+    - Repeats are keyed by kind, place and first line. The first occurrence is written; later ones in the hour are counted. The count is written at the next occurrence after the hour, by an unref'd timer, or at the keeper's stop, which comes before the database closes.
+    - A write uses a savepoint inside an open transaction. A failed write leaves only the log line.
+    - The `resume` gate in `auto` gets a `system_decisions` row at the first try of a row and at the bound. `autonomyDecisions` leaves those rows out of both lists, so each retry counts once, from its event.
+  - **Departures (verifier: acceptable).**
+    - The escalate row at the bound in `auto` is written as in `shadow`.
+    - A repeated usage call ID is an entry only when its counts differ: the same counts come with every normal answer (callback, then answer).
+    - Each kind is forced at one place. Not forced: `rulesChanged`, the leftover try-out, the look of notices, and a process not stopped in `settleChild`, renewal and the two commands.
+    - A notice cut short by the service's stop is not an error.
+  - **Test seams.**
+    - `processes` in `EngineOptions`, which the server never passes.
+    - The fault `request_error`, which `loadFaults` gives only under `VIGIVELA_TEST_EXECUTOR`.
+    - The wall code moved into `lookForWallAgain` and `closeWall`, with the same log lines.
+  - **The builder's red run.**
+    - `keeper.failed is not a function` (5 tests).
+    - The notice's entry timed out.
+    - The service-error unit tests timed out waiting for their entries (5), and the leftovers check got `[]`.
+    - The step error's fields came back `undefined`.
+    - `Unknown test fault "request_error"`.
+    - The limit-wait rows came back `[]`.
+  - **Verifier PASS.**
+    - Mutations caught:
+      - no repeat window: 3 unit tests red;
+      - a write that throws: 1 unit test red;
+      - auto resume rows counted: red only in drill-limit-wait.
+    - Mutation missed: no masking of the stack frames turned nothing red.
+  - **Added by me at the verifier's notes.**
+    - A frame naming a key, in `test/unit/journal.test.ts`. Red without `masked` on frames, green with it.
+    - Auto and shadow `resume` rows in `test/unit/autonomy-decisions.test.ts`. Red without the filter, green with it.
+  - **Checks.**
+    - typecheck passed.
+    - Unit: 636 pass, 5 skip, 0 fail (after my two tests).
+    - Drills: 49 pass in the verifier's six files. The builder's drills of the paths it touched: 155 pass.

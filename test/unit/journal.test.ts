@@ -4,10 +4,11 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import type { JournalEntry } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { MAX_CALLER_BYTES, parseCallerHeader, READ_METHODS, RPC_METHODS } from '../../src/core/protocol.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { ACT_KINDS, COUNTED_KIND, getEntry, JournalKeeper, listEntries, RefusalBound } from '../../src/store/journal.ts';
+import { ACT_KINDS, COUNTED_KIND, getEntry, JournalKeeper, listEntries, RefusalBound, type ServiceError } from '../../src/store/journal.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -172,4 +173,128 @@ test('at most 60 refusals a minute are written one by one; the 61st is counted, 
   keeper.stop();
   assert.equal(counted().length, 2);
   db.close();
+});
+
+// --- The service's own errors (slice 6a) ------------------------------------------------------
+
+test('an error of the service is an entry of the service, failed, with its code, its message and the first frames of its stack, masked', async () => {
+  const db = await freshDb();
+  const keeper = new JournalKeeper({ db, now: () => AT, log: () => {} });
+  const key = `sk-${'a1b2c3d4'.repeat(3)}`;
+  const error = Object.assign(new Error(`no space left for someone@example.com with ${key}`), { code: 'ENOSPC' });
+  keeper.failed({ kind: 'error.notice', place: 'notice: order ord_1', error, orderId: 'ord_1', payload: { noticeId: 3 } });
+  const [entry] = listEntries(db);
+  assert.deepEqual(entry && { ...entry, entryId: 'x', version: 'x', payload: 'x' }, {
+    schemaVersion: 1,
+    entryId: 'x',
+    at: AT,
+    version: 'x',
+    kind: 'error.notice',
+    actor: 'service',
+    caller: null,
+    projectId: null,
+    orderId: 'ord_1',
+    outcome: 'failed',
+    code: 'ENOSPC',
+    message: 'no space left for <address> with <key>',
+    payload: 'x',
+  });
+  const payload = entry?.payload as { place: string; noticeId: number; stack: string[] };
+  assert.equal(payload.place, 'notice: order ord_1');
+  assert.equal(payload.noticeId, 3);
+  assert.ok(payload.stack.length > 0 && payload.stack.length <= 6, JSON.stringify(payload.stack));
+  assert.ok(payload.stack.every((frame) => frame.startsWith('at ')), JSON.stringify(payload.stack));
+  // A sentence has no stack and takes the code it is given; a VigivelaError keeps its own.
+  keeper.failed({ kind: 'error.notice', place: 'p2', error: 'The owner was not told.', code: 'timed_out' });
+  keeper.failed({ kind: 'error.request', place: 'p3', error: new VigivelaError('stale_state', 'moved on') });
+  const byCode = new Map(listEntries(db).map((e) => [e.code, (e.payload as { stack: unknown[] }).stack.length]));
+  assert.equal(byCode.get('timed_out'), 0);
+  assert.ok((byCode.get('stale_state') ?? 0) > 0);
+  // A frame can name a path that holds a secret: each frame is masked as the message is.
+  const framed = Object.assign(new Error('a frame names the key'), { code: 'EFRAME' });
+  framed.stack = `Error: a frame names the key\n    at read (/tmp/${key}/file.ts:1:1)\n    at run (/tmp/plain.ts:2:2)`;
+  keeper.failed({ kind: 'error.notice', place: 'p4', error: framed });
+  const frames = (listEntries(db).find((e) => e.code === 'EFRAME')?.payload as { stack: string[] }).stack;
+  assert.equal(frames.length, 2, JSON.stringify(frames));
+  assert.deepEqual(frames.map((frame) => frame.includes(key)), [false, false], JSON.stringify(frames));
+  keeper.stop();
+  db.close();
+});
+
+test('the same error a hundred times in an hour leaves two entries: the first, and one with the count once the hour has ended', async () => {
+  const db = await freshDb();
+  let clock = Date.parse(AT);
+  const keeper = new JournalKeeper({ db, now: () => new Date(clock).toISOString(), log: () => {}, clock: () => clock });
+  const same: ServiceError = { kind: 'error.retry_not_armed', place: 'retry: block blk_1', error: new Error('disk I/O error\n  more'), orderId: 'ord_1' };
+  for (let i = 0; i < 100; i++) {
+    keeper.failed({ ...same, error: new Error(`disk I/O error\nat try ${i}`) });
+    clock += 30_000;
+  }
+  const of = (place: string): JournalEntry[] => listEntries(db).filter((e) => (e.payload as { place?: string }).place === place);
+  assert.equal(of(same.place).length, 1, 'the first is written; the 99 after it in the hour are counted');
+  // Another place, or another first line, is an error of its own.
+  keeper.failed({ ...same, place: 'retry: block blk_2' });
+  keeper.failed({ ...same, error: new Error('database is locked') });
+  assert.equal(of('retry: block blk_2').length, 1);
+  assert.equal(of(same.place).length, 2);
+  // Within the hour of the first, nothing more; once it has ended, the count is written, even without another error.
+  clock = Date.parse(AT) + 3_599_999;
+  keeper.flushRepeats(clock);
+  assert.equal(of(same.place).length, 2);
+  clock = Date.parse(AT) + 3_600_000;
+  keeper.flushRepeats(clock);
+  const written = of(same.place).filter((e) => (e.payload as { repeats?: unknown }).repeats !== undefined);
+  assert.equal(written.length, 1);
+  assert.deepEqual({ ...((written[0]?.payload as { repeats: object }).repeats), from: 'x', to: 'x' }, { count: 99, from: 'x', to: 'x' });
+  assert.equal(of(same.place).filter((e) => e.message?.startsWith('disk I/O error')).length, 2, 'a hundred in an hour leave two entries');
+  keeper.stop();
+  db.close();
+});
+
+test('the hour is settable; an error that comes again after it is written with the count since; what is counted is written when the service stops', async () => {
+  const db = await freshDb();
+  let clock = Date.parse(AT);
+  const keeper = new JournalKeeper({ db, now: () => new Date(clock).toISOString(), log: () => {}, clock: () => clock, repeatWindowMs: 1000 });
+  const error: ServiceError = { kind: 'error.notice', place: 'notices: look', error: new Error('database is locked') };
+  const repeats = (): unknown[] => listEntries(db).reverse().map((e) => (e.payload as { repeats?: { count: number } }).repeats?.count ?? null);
+  keeper.failed(error);
+  clock += 10;
+  keeper.failed(error);
+  keeper.failed(error);
+  clock += 1000;
+  // The window has ended: this one is written, with the two counted before it.
+  keeper.failed(error);
+  assert.deepEqual(repeats(), [null, 2]);
+  clock += 10;
+  keeper.failed(error);
+  keeper.stop();
+  assert.deepEqual(repeats(), [null, 2, 1]);
+  // Nothing after the stop.
+  keeper.failed(error);
+  assert.equal(listEntries(db).length, 3);
+  db.close();
+});
+
+test('writing an error never throws into the path that met it: inside an open transaction it leaves that transaction as it was, and where the journal cannot be written the log says so', async () => {
+  const db = await freshDb();
+  const lines: string[] = [];
+  const keeper = new JournalKeeper({ db, now: () => AT, log: (m) => lines.push(m) });
+  db.run('CREATE TABLE beside (n INTEGER)');
+  transaction(db, () => {
+    db.run('INSERT INTO beside VALUES (1)');
+    keeper.failed({ kind: 'error.usage_repeated', place: 'usage: a', error: 'counts differ', code: 'usage_repeated' });
+    // An entry that cannot be written (its payload is not JSON) is undone alone.
+    keeper.failed({ kind: 'error.usage_repeated', place: 'usage: b', error: 'counts differ', code: 'usage_repeated', payload: { n: 10n } });
+    db.run('INSERT INTO beside VALUES (2)');
+  });
+  assert.deepEqual(db.query<{ n: number }, []>('SELECT n FROM beside ORDER BY n').all().map((r) => r.n), [1, 2]);
+  assert.deepEqual(listEntries(db).map((e) => (e.payload as { place: string }).place), ['usage: a']);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] ?? '', /^journal: an error of the service \(error\.usage_repeated\) could not be written: /);
+  db.close();
+  assert.doesNotThrow(() => keeper.failed({ kind: 'error.notice', place: 'after close', error: new Error('x') }));
+  assert.equal(lines.length, 2);
+  // Not even a log that throws makes it throw.
+  const deaf = new JournalKeeper({ db, now: () => AT, log: () => { throw new Error('stderr is gone'); } });
+  assert.doesNotThrow(() => deaf.failed({ kind: 'error.notice', place: 'deaf', error: new Error('x') }));
 });

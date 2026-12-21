@@ -58,6 +58,9 @@ function write(d: Drill, sql: string, ...values: (string | number)[]): void {
   db.query(sql).run(...values);
   db.close();
 }
+// What the rules of the `resume` gate concluded for the order, in order: in `auto` the service's own decisions.
+const concluded = (d: Drill, orderId: string): string[][] =>
+  queryDb<{ mode: string; verdict: string }>(d.sb, "SELECT mode, verdict FROM system_decisions WHERE order_id = ? AND gate = 'resume' ORDER BY decided_at, rowid", orderId).map((r) => [r.mode, r.verdict]);
 const makeDue = (d: Drill, orderId: string): void => write(d, "UPDATE blocks SET resume_at = '2026-01-01T00:00:00.000Z' WHERE order_id = ? AND resume_at IS NOT NULL", orderId);
 
 test('the limit met ten times in work uses no attempt of an order that has one, and asks nobody', async () => {
@@ -72,6 +75,9 @@ test('the limit met ten times in work uses no attempt of an order that has one, 
   assert.deepEqual(r?.interventions.events.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind), ['approval']);
   // What a person reads is one line for the whole wait.
   assert.deepEqual(r?.autonomy?.decisions.map((x) => [x.gate, x.verdict, x.tries?.count]), [['resume', 'allow', 10]]);
+  // The service's own decision is on record once for the row, at its first try, and the report counts it once.
+  assert.deepEqual(concluded(d, orderId), [['auto', 'allow']]);
+  assert.deepEqual(r?.autonomy?.referred?.filter((x) => x.gate === 'resume') ?? [], []);
   const [block] = r?.autonomy?.blocks ?? [];
   assert.deepEqual([r?.autonomy?.blocks.length, block?.kind, block?.ending, block?.facts.passes], [1, 'unavailable', 'recovered', { until: null }]);
   assert.deepEqual(block?.steps.map((s) => s.tries ?? null), [1, 10, null], 'the first refusal, the last, and the answer');
@@ -246,8 +252,14 @@ test('work that the limit cuts off three times in a row goes to a person with it
   const asked = await until(d, orderId, 'the bound', persons);
   assert.match(tried(asked), /cut off the work 3 times in a row.*A person decides\./);
   assert.deepEqual(outcomes(d, orderId), times(5, 'unavailable'));
+  // In `auto` the rules concluded at the first try of the row and at its bound, not at each of the four tries between.
+  assert.deepEqual(concluded(d, orderId), [['auto', 'allow'], ['auto', 'escalate']]);
   await decideOk(d, 'retry', orderId, asked.stateVersion);
   assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  // Each retry is counted once, from its event: the row is one decision of four tries, and the rows above are not counted again.
+  const autonomy = (await report(d, orderId)).report?.autonomy;
+  assert.deepEqual(autonomy?.decisions.map((x) => [x.gate, x.verdict, x.tries?.count ?? null]), [['resume', 'allow', 4]]);
+  assert.deepEqual(autonomy?.referred?.filter((x) => x.gate === 'resume') ?? [], []);
   // What the calls that were cut off used stays on record.
   assert.equal((await report(d, orderId)).report?.usage.knownTokens, 450);
 

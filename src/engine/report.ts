@@ -111,8 +111,11 @@ function latestArtifacts(db: Database, orderId: string, revision: number): Artif
 // call it retried (from the event log), and every conclusion of mode `auto`
 // whose verdict is `allow` or `deny` (a conclusion the system acted on is a
 // decision it took, whatever the verdict). `referred` holds the rest: `escalate`
-// in `auto`, and everything in `shadow`.
-export function autonomyDecisions(events: readonly OrderEvent[], concluded: readonly SystemDecisionRow[]): { decisions: SystemDecision[]; referred: ReferredDecision[] } {
+// in `auto`, and everything in `shadow`. A retry is counted once, from its
+// event: the rows the `resume` gate writes in `auto` (at the first try of a row
+// and at its bound, src/engine/engine.ts waitOnExecutor) are left out of both.
+export function autonomyDecisions(events: readonly OrderEvent[], allConcluded: readonly SystemDecisionRow[]): { decisions: SystemDecision[]; referred: ReferredDecision[] } {
+  const concluded = allConcluded.filter((d) => !(d.gate === 'resume' && d.mode === 'auto'));
   const tookByItself = (d: SystemDecisionRow): boolean => d.mode === 'auto' && (d.verdict === 'allow' || d.verdict === 'deny');
   // Tries at the limit of a subscription follow each other for days: a row of them is one decision.
   const rows = new Map<string, { count: number; lastAt: string }>();
