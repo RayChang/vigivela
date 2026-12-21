@@ -843,10 +843,14 @@ test('an answer a crash left unapplied is applied only to the change it answers'
   );
 });
 
-test('an order cancelled while the arbiter works is closed at once, and what the arbiter then returns changes nothing', async () => {
+test('a person cannot decide the change while the arbiter works; an order cancelled meanwhile is closed at once, and what the arbiter then returns changes nothing', async () => {
   const d = await setup(script([scenario('cancel', [{ respond: 'wait' }])]), rules());
   const orderId = await submit(d, 'Please cancel me');
   const running = await until(d, orderId, 'the arbiter call', callIsOpen(d, orderId));
+  // The change is not a person's to decide while the arbiter is being asked.
+  const result = await decide(d, 'approve', orderId, running.stateVersion);
+  assert.notEqual(result.code, 0);
+  assert.equal((await status(d, orderId)).state, 'running');
   await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'cancelled');
@@ -858,16 +862,6 @@ test('an order cancelled while the arbiter works is closed at once, and what the
   assert.deepEqual(concluded(d, orderId).filter((c) => c.gate === 'change'), []);
   assert.equal(kindsOf(d, orderId).includes('change_admitted'), false);
   assert.equal(kindsOf(d, orderId).includes('change_denied'), false);
-});
-
-test('a person cannot decide the change while the arbiter is being asked', async () => {
-  const d = await setup(script([scenario('busy', [{ respond: 'wait' }])]), rules());
-  const orderId = await submit(d, 'Please wait for the arbiter: busy');
-  const running = await until(d, orderId, 'the arbiter call', callIsOpen(d, orderId));
-  const result = await decide(d, 'approve', orderId, running.stateVersion);
-  assert.notEqual(result.code, 0);
-  assert.equal((await status(d, orderId)).state, 'running');
-  await decideOk(d, 'cancel', orderId, running.stateVersion, 'Enough.');
 });
 
 // --- 9. The rules are read again when the answer is applied -------------------------------------------------------

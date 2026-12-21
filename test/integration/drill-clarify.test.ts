@@ -215,6 +215,9 @@ test('auto: a question about the project is answered by the resolver from a proj
   assert.ok(plain.includes(`    resolver answered ${given[0]?.questionId}: data/totals.csv`), plain.join('\n'));
   assert.ok(plain.includes('  of which roles: resolution 25 tokens over 1 call(s)'), plain.join('\n'));
   assert.ok(plain.includes('  interventions:  0 correction(s), 0 rework(s), 0 clarification(s), 1 approval(s)'), plain.join('\n'));
+  // An answer of the resolver is no intervention of a person (in shadow the person's reply is one: see below).
+  assert.equal(rep?.interventions.clarifications, 0);
+  assert.deepEqual((rep?.interventions.events ?? []).filter((e) => e.kind === 'clarification'), []);
 });
 
 test('auto: a default the project does not settle is reported as an assumption', async () => {
@@ -285,7 +288,34 @@ test('auto: a change the resolver proposes in place of an answer closes the ques
 
 // --- 2. Other categories, and where no resolver is asked --------------------------------
 
-test('a question of any other category, an unknown one and none reach a person, and no resolver is asked', async () => {
+// A question that is a person's is recorded as it was before the clarify gate: the event, the pending decision and the
+// waiting cause, exactly, and no call.
+function assertRecordedAsBefore(d: Drill, orderId: string, waiting: OrderStatus, name: string): void {
+  const [asked] = queryDb<{ question_id: string }>(d.sb, 'SELECT question_id FROM questions WHERE order_id = ?', orderId);
+  const questionId = asked?.question_id ?? '';
+  assert.match(questionId, /^qst_/, name);
+  const event = queryDb<{ kind: string; actor: string; reason: string | null; from_state: string; to_state: string; state_version: number; payload: string | null }>(
+    d.sb,
+    "SELECT kind, actor, reason, from_state, to_state, state_version, payload FROM order_events WHERE order_id = ? AND kind = 'question_asked'",
+    orderId,
+  );
+  assert.deepEqual(
+    event.map((e) => [e.kind, e.actor, e.reason, e.from_state, e.to_state, e.state_version, JSON.parse(e.payload ?? 'null') as unknown]),
+    [['question_asked', 'scripted', null, 'running', 'waiting_for_person', waiting.stateVersion, { questionId }]],
+    name,
+  );
+  assert.equal(eventKinds(d, orderId).includes('clarification_requested'), false, name);
+  // The brief the status adds to a pending decision comes from the block; the decision itself is the record.
+  const { brief, ...decision } = (waiting.pendingDecision ?? {}) as { brief?: { options: { command: string }[] } } & Record<string, unknown>;
+  assert.deepEqual(decision, { kind: 'answer_question', questionId, question: QUESTION, expectedDecision: 'A file path.', commands: ['reply', 'cancel'] }, name);
+  assert.deepEqual(brief?.options.map((o) => o.command), ['reply', 'cancel'], name);
+  assert.deepEqual(waiting.waiting, { cause: 'question_pending', detail: QUESTION }, name);
+  assert.equal(waiting.state, 'waiting_for_person', name);
+  assert.equal(stepOf(d, orderId), 'execute', name);
+  assert.deepEqual(roleCalls(d, orderId), [], name);
+}
+
+test('a question of any other category, an unknown one and none reach a person, recorded as before, and no resolver is asked', async () => {
   const cases: [string, string | undefined][] = [
     ['change_to_agreement', 'change_to_agreement'],
     ['permission_or_cost', 'permission_or_cost'],
@@ -298,6 +328,7 @@ test('a question of any other category, an unknown one and none reach a person, 
   for (const [name] of cases) {
     const orderId = await approved(d, `case-${name}`);
     const waiting = await until(d, orderId, `the question (${name})`, pendingKind('answer_question'));
+    assertRecordedAsBefore(d, orderId, waiting, name);
     assert.equal(waiting.nextAction.actor, 'person', name);
     assert.deepEqual(
       openBlocks(waiting).map((b) => [b.kind, b.rung, b.steps.map((s) => s.what)]),
@@ -528,6 +559,10 @@ test('shadow: the person answers as before; status holds nothing of the resolver
   const plain = (await runCli(d.sb, d.project, ['report', orderId])).stdout.split('\n');
   assert.ok(plain.includes(`    shadow clarify ${rep?.autonomy?.resolverAnswers[0]?.questionId}: the resolver would have answered: data/resolver-totals.csv; a person answered: the person says totals.csv`), plain.join('\n'));
   assert.ok(plain.includes('  interventions:  0 correction(s), 0 rework(s), 1 clarification(s), 1 approval(s)'), plain.join('\n'));
+  // The person's reply is an intervention of a person, where in auto the resolver's answer is none (see the first test).
+  assert.equal(rep?.interventions.clarifications, 1);
+  const replies = (rep?.interventions.events ?? []).filter((e) => e.kind === 'clarification');
+  assert.ok(replies.length === 1 && replies[0]?.actor.startsWith('person:'), JSON.stringify(replies));
 });
 
 test('shadow: where the resolver fails the conclusion is escalate, and the question waits for the person all the same', async () => {
@@ -595,7 +630,7 @@ test('an answer longer than 300 characters is kept whole in the report while the
   }
 });
 
-// --- 7. A restart, and a cancel, during the call ------------------------------------------
+// --- 7. A restart during the call (a cancel during it: section 14) -------------------------
 
 test('a resolver call cut short by a restart is counted as a call of unknown size and made again', async () => {
   const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }, answers('data/totals.csv', false, { usage: [tokens('resolve-2', 30)] })])]);
@@ -623,29 +658,6 @@ test('a resolver call cut short by a restart is counted as a call of unknown siz
   assert.deepEqual(
     rep?.autonomy?.blocks[0]?.steps.map((s) => s.what),
     ['A resolver is asked to answer it (run 1 of 2).', 'The resolver answered from the project.'],
-  );
-});
-
-test('an order cancelled while the resolver works is closed at once, and what the resolver then returns changes nothing', async () => {
-  const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }])]);
-  const d = await setup(r.executorScript, CLARIFY);
-  const orderId = await approved(d, 'Add up the totals');
-  const running = await until(d, orderId, 'the resolver call', (s) => s.state === 'running' && roleCalls(d, orderId).length === 1);
-  assert.match(running.nextAction.description, /^The resolver \(scripted\) is working out how the order can go on \(started \d\d:\d\d UTC, (just now|\d+ min ago)\)\.$/);
-  await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
-  const closed = await until(d, orderId, 'closure', inState('closed'));
-  assert.equal(closed.outcome, 'cancelled');
-  await until(d, orderId, 'the end of the call', () => roleCalls(d, orderId)[0]?.applied_at !== null);
-  assert.deepEqual(
-    roleCalls(d, orderId).map((c) => [c.outcome, c.applied_at !== null]),
-    [['error', true]],
-  );
-  assert.deepEqual(concluded(d, orderId), []);
-  const rep = (await report(d, orderId)).report;
-  assert.deepEqual(rep?.autonomy?.assumptions, []);
-  assert.deepEqual(
-    rep?.autonomy?.blocks.map((b) => [b.kind, b.ending, b.command]),
-    [['needs_decision', 'person', 'cancel']],
   );
 });
 
@@ -952,92 +964,17 @@ test('auto: a change that alters nothing of the agreement reaches a person with 
   assert.deepEqual((await report(d, orderId)).report?.autonomy?.resolverAnswers, []);
 });
 
-// --- 12. The order's step while the resolver is asked ------------------------------------
-
-for (const [mode, rules] of [
-  ['auto', CLARIFY],
-  ['shadow', SHADOW],
-] as [string, Policy][]) {
-  test(`${mode}: while the resolver is asked the order is running at step resolve, as the clarification_requested transition left it`, async () => {
-    const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }])]);
-    const d = await setup(r.executorScript, rules);
-    const orderId = await approved(d, 'Add up the totals');
-    // The step is read as soon as the transition is on record: it is the transition that sets it.
-    const asked = await until(d, orderId, 'the request to the resolver', () => eventKinds(d, orderId).includes('clarification_requested'));
-    assert.equal(stepOf(d, orderId), 'resolve');
-    assert.equal(asked.state, 'running');
-    const running = await until(d, orderId, 'the resolver call', callIsOpen(d, orderId));
-    assert.equal(stepOf(d, orderId), 'resolve');
-    assert.equal(running.pendingDecision, null);
-    const last = eventRows(d, orderId).at(-1);
-    assert.deepEqual([last?.kind, last?.from_state, last?.to_state, last?.state_version], ['clarification_requested', 'running', 'running', running.stateVersion]);
-    // The step leaves `resolve` only when the call is applied: nothing else moved the order meanwhile.
-    assert.equal(openBlocks(running).length, 1);
-    await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
-    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'cancelled');
-  });
-}
-
 // --- 13. A question that is a person's is recorded as it was before this slice ----------------
 
-test('a question that is a person\'s is recorded as before: the event, the pending decision and the waiting cause, exactly', async () => {
-  const cases: [string, string | undefined, Policy | null][] = [
-    ['category other', 'other', CLARIFY],
-    ['no category', undefined, CLARIFY],
-    ['a fact about the project, the clarify gate at person', 'fact_about_project', null],
-  ];
-  for (const [name, category, rules] of cases) {
-    const d = await setup(script([asking('totals', category, [answers('data/totals.csv')])]), rules);
-    const orderId = await approved(d, 'Add up the totals');
-    const waiting = await until(d, orderId, `the question (${name})`, pendingKind('answer_question'));
-    const [asked] = queryDb<{ question_id: string }>(d.sb, 'SELECT question_id FROM questions WHERE order_id = ?', orderId);
-    const questionId = asked?.question_id ?? '';
-    assert.match(questionId, /^qst_/, name);
-    const event = queryDb<{ kind: string; actor: string; reason: string | null; from_state: string; to_state: string; state_version: number; payload: string | null }>(
-      d.sb,
-      "SELECT kind, actor, reason, from_state, to_state, state_version, payload FROM order_events WHERE order_id = ? AND kind = 'question_asked'",
-      orderId,
-    );
-    assert.deepEqual(
-      event.map((e) => [e.kind, e.actor, e.reason, e.from_state, e.to_state, e.state_version, JSON.parse(e.payload ?? 'null') as unknown]),
-      [['question_asked', 'scripted', null, 'running', 'waiting_for_person', waiting.stateVersion, { questionId }]],
-      name,
-    );
-    assert.equal(eventKinds(d, orderId).includes('clarification_requested'), false, name);
-    // The brief the status adds to a pending decision comes from the block; the decision itself is the record.
-    const { brief, ...decision } = (waiting.pendingDecision ?? {}) as { brief?: { options: { command: string }[] } } & Record<string, unknown>;
-    assert.deepEqual(decision, { kind: 'answer_question', questionId, question: QUESTION, expectedDecision: 'A file path.', commands: ['reply', 'cancel'] }, name);
-    assert.deepEqual(brief?.options.map((o) => o.command), ['reply', 'cancel'], name);
-    assert.deepEqual(waiting.waiting, { cause: 'question_pending', detail: QUESTION }, name);
-    assert.equal(waiting.state, 'waiting_for_person', name);
-    assert.equal(stepOf(d, orderId), 'execute', name);
-    assert.deepEqual(roleCalls(d, orderId), [], name);
-    await cleanup();
-  }
+// Categories `other` and none, under the clarify gate in auto, are recorded the same way in the second test.
+test('with no policy accepted a question about the project is a person\'s and is recorded as before: the event, the pending decision and the waiting cause, exactly', async () => {
+  const d = await setup(script([asking('totals', 'fact_about_project', [answers('data/totals.csv')])]), null);
+  const orderId = await approved(d, 'Add up the totals');
+  const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
+  assertRecordedAsBefore(d, orderId, waiting, 'no policy');
 });
 
 // --- 14. An answer that arrives late changes nothing ------------------------------------------
-
-test('shadow: a person cannot reply while the resolver\'s call is under way, and the refused reply changes nothing', async () => {
-  const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }])]);
-  const d = await setup(r.executorScript, SHADOW);
-  const orderId = await approved(d, 'Add up the totals');
-  const running = await until(d, orderId, 'the resolver call', callIsOpen(d, orderId));
-  // No question is put to the person until the resolver's call is applied: there is nothing to reply to.
-  assert.equal(running.pendingDecision, null);
-  const refused = await decide(d, 'reply', orderId, running.stateVersion, 'totals.csv');
-  assert.notEqual(refused.code, 0);
-  assert.match(refused.stdout + refused.stderr, /decision_not_pending/);
-  const after = await status(d, orderId);
-  assert.deepEqual([after.state, after.stateVersion, after.pendingDecision], ['running', running.stateVersion, null]);
-  assert.deepEqual(
-    questionRows(d, orderId).map((q) => [q.answer, q.answered_by]),
-    [[null, null]],
-  );
-  assert.equal(personActs(eventRows(d, orderId)).includes('clarification'), false);
-  await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
-  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'cancelled');
-});
 
 for (const [mode, rules] of [
   ['auto', CLARIFY],
@@ -1155,11 +1092,34 @@ for (const [mode, rules] of [
   ['auto', CLARIFY],
   ['shadow', SHADOW],
 ] as [string, Policy][]) {
-  test(`${mode}: what the resolver returns after the order was cancelled changes nothing: the question stays open, the order stays closed, no conclusion and no answer in the report`, async () => {
+  test(`${mode}: while the resolver is asked the order runs at step resolve and a reply is refused; a cancel closes it at once, and what the resolver then returns changes nothing: the question stays open, the order stays closed, no conclusion and no answer in the report`, async () => {
     const r = await recording([asking('totals', 'fact_about_project', [{ respond: 'wait' }])]);
     const d = await setup(r.executorScript, rules);
     const orderId = await approved(d, 'Add up the totals');
+    // The step is read as soon as the transition is on record: it is the transition that sets it.
+    const asked = await until(d, orderId, 'the request to the resolver', () => eventKinds(d, orderId).includes('clarification_requested'));
+    assert.equal(stepOf(d, orderId), 'resolve');
+    assert.equal(asked.state, 'running');
     const running = await until(d, orderId, 'the resolver call', callIsOpen(d, orderId));
+    assert.equal(stepOf(d, orderId), 'resolve');
+    assert.equal(running.pendingDecision, null);
+    assert.match(running.nextAction.description, /^The resolver \(scripted\) is working out how the order can go on \(started \d\d:\d\d UTC, (just now|\d+ min ago)\)\.$/);
+    const last = eventRows(d, orderId).at(-1);
+    assert.deepEqual([last?.kind, last?.from_state, last?.to_state, last?.state_version], ['clarification_requested', 'running', 'running', running.stateVersion]);
+    // The step leaves `resolve` only when the call is applied: nothing else moved the order meanwhile.
+    assert.equal(openBlocks(running).length, 1);
+    // No question is put to the person until the resolver's call is applied: there is nothing to reply to, and the
+    // refused reply changes nothing.
+    const refused = await decide(d, 'reply', orderId, running.stateVersion, 'totals.csv');
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.stdout + refused.stderr, /decision_not_pending/);
+    const unmoved = await status(d, orderId);
+    assert.deepEqual([unmoved.state, unmoved.stateVersion, unmoved.pendingDecision], ['running', running.stateVersion, null]);
+    assert.deepEqual(
+      questionRows(d, orderId).map((q) => [q.answer, q.answered_by]),
+      [[null, null]],
+    );
+    assert.equal(personActs(eventRows(d, orderId)).includes('clarification'), false);
     await decideOk(d, 'cancel', orderId, running.stateVersion, 'No longer wanted.');
     const closed = await until(d, orderId, 'closure', inState('closed'));
     await until(d, orderId, 'the end of the call', () => roleCalls(d, orderId)[0]?.applied_at !== null);
@@ -1200,24 +1160,3 @@ for (const [mode, rules] of [
     assert.deepEqual([rep?.autonomy?.resolverAnswers, rep?.autonomy?.assumptions, rep?.autonomy?.decisions, rep?.autonomy?.referred], [[], [], [], []]);
   });
 }
-
-// --- 10a. The report counts what people did ---------------------------------------------
-
-test('auto: an answer of the resolver is no intervention of a person; in shadow the person\'s reply is one', async () => {
-  const run = async (mode: 'auto' | 'shadow'): Promise<{ clarifications: number; kinds: string[] }> => {
-    const r = await recording([asking('totals', 'fact_about_project', [answers('data/totals.csv')])]);
-    const d = await setup(r.executorScript, mode === 'auto' ? CLARIFY : SHADOW);
-    const orderId = await approved(d, 'Add up the totals');
-    if (mode === 'shadow') {
-      const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
-      await decideOk(d, 'reply', orderId, waiting.stateVersion, 'the person says totals.csv');
-    }
-    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
-    const i = (await report(d, orderId)).report?.interventions;
-    return { clarifications: i?.clarifications ?? -1, kinds: (i?.events ?? []).filter((e) => e.kind === 'clarification').map((e) => e.actor) };
-  };
-  assert.deepEqual(await run('auto'), { clarifications: 0, kinds: [] });
-  const shadow = await run('shadow');
-  assert.equal(shadow.clarifications, 1);
-  assert.ok(shadow.kinds.length === 1 && shadow.kinds[0]?.startsWith('person:'));
-});
