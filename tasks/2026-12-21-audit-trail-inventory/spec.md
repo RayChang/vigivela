@@ -1,6 +1,6 @@
 # A complete audit trail
 
-Open item 24 of `tasks/open-items.md`, the rest after its first question. **Status: first draft, 2026-12-21. Not agreed, and nothing of it is built.** It rests on the inventory beside it (`inventory.md`, "the inventory" below), whose section 5 ranks ten gaps; each slice here names the gaps it closes. Section 13 holds the questions only the user can answer, each with a recommended default; every slice says which answers it waits for. Code is cited at `f6fb96d`; `src/engine/engine.ts`, `src/service/server.ts` and `src/executor/claude-code.ts` are being changed by the work on `vigivela login`, so their line numbers will move.
+Open item 24 of `tasks/open-items.md`, the rest after its first question. **Status: second draft, 2026-12-21. Not agreed, and nothing of it is built.** A reader who had not written it read the first draft against the code; `todo.md` says what became of the findings. It rests on the inventory beside it (`inventory.md`, "the inventory" below), whose section 5 ranks ten gaps; each slice here names the gaps it closes. Section 13 holds the questions only the user can answer, each with a recommended default; every slice says which answers it waits for. Code is cited at `f6fb96d`; `src/engine/engine.ts`, `src/service/server.ts` and `src/executor/claude-code.ts` are being changed by the work on `vigivela login`, so their line numbers will move.
 
 **Decided by the user, 2026-12-20.** In principle everything that can be recorded is recorded, including who made a decision in more detail than an account's name. The content of a key or a login is never recorded.
 
@@ -57,7 +57,7 @@ What must never be recorded, for all of them, is section 11.
 
 **Every request that acts in a person's name is an entry.** That is every method outside `READ_METHODS` (`src/core/protocol.ts:51`): today the 13 requests (`shutdown`, `project.init` when it accepts, `checks.accept`, `policy.accept`, `canaries.run`, `canaries.remove`, `audits.done`, `config.executor`, `machine.change`, `wall.look`, `tryout.run`, `order.submit`, `order.observe`) and the 7 decisions, and every method added later, `login` and `logout` among them, unless it is put among the reads.
 
-- An act that changes a record writes its entry in the same transaction: both stand, or neither. An act that changes nothing in the database (`shutdown`, `wall.look`) writes its entry before it takes effect.
+- An act that changes a record writes its entry in the same transaction: both stand, or neither. An act that changes nothing in the database (`shutdown`, `wall.look`) writes its entry before it takes effect. `canaries.run` and `tryout.run` start work that ends later, in transactions of its own: their entry is written when the run starts, with the run's ID, and how it ended is in the run's own row (`canary_runs`, `tryouts`).
 - The payload is the validated parameters, without the text of a request (it stays in `orders`), and what the act found or changed where the parameters do not say it: the sources accepted with their digests and the set they replaced; for a removed canary case, what the case held (its order, review, criteria, and the path, digest and size of each file); the wall before and after a look.
 - The events a submission or decision writes name the entry (`order_events.act_id`), set as the interface is set today (`markEventsInterface`, `src/store/engine.ts:100-101`). The report's interventions gain the act and its caller (additive to `DeliveryReport`, with its contract test).
 - `orders.source_interface` is the interface the submission was admitted through. Today it is always `cli` (`src/service/handlers.ts:360`).
@@ -76,6 +76,8 @@ Waits for no answer. Size: medium (a table, a header, a command, an additive fie
 
 - A request that begins as HTTP gets one fixed HTTP answer: the health, with protocol 2. A client of an older version then says that the versions differ, as it does today (`verifyHealth`, `src/client/client.ts:97-106`).
 - A new client that gets an HTTP answer says that the running service is of an older version, and `vigivela service stop` stops it the way the older client would.
+- The caller record of slice 1 moves from its header into this line; nothing else of it changes.
+- Three tests speak HTTP to the socket and change with it: the helper `test/helpers/orders.ts`, `test/integration/doctor.test.ts`, and the forwarder in `test/integration/drill-wait.test.ts`, which then passes the bytes on as they come. The plugin does not exist yet; it is written against protocol 2.
 
 **The kernel's word.** When a connection opens, before anything is read, the service asks the kernel for the other end's uid, gid and pid through `bun:ffi` (on a Mac `getpeereid` and `LOCAL_PEERPID`, on Linux `SO_PEERCRED`). From the pid it reads the program's path, the controlling terminal, the start time, and the chain of parents up to 16 levels, each as pid, program name and start time: on Linux from `/proc/<pid>/exe` and `/proc/<pid>/stat`, on a Mac from `proc_pidpath` and `proc_pidinfo`. `proc_pidinfo` was not tried; the probe read the parent with `ps`. A process's arguments and environment are never read: they can carry a request's text or a key (as `src/executor/process.ts` keeps only the executable).
 
@@ -90,7 +92,7 @@ Waits for questions 1 to 3. Size: medium (the client and the service's listening
 
 ## 5. Slice 3: what the executor was told and what it did
 
-**The text a call sent.** For every call (intake, work, each judging role, the correction run, a try-out, a canary replay) the service keeps the text the adapter sent, as it sent it: for Claude Code its standard input, for the model API the instructions and the first message, never a key or a header. It includes the context documents, whose content the request carries (`contextSection`, `src/executor/brief.ts:351-355`). The text is masked as an answer the service could not read is masked, compressed, and kept once per digest in a store of its own. `attempts`, `role_calls` and `tryouts` gain the digest. A canary run's judge calls have no role call (their processes are kept on the run, `src/engine/engine.ts:665`), so the run keeps the digests of its calls in order. The digest a role call keeps today is of the request object, not the text (`src/engine/engine.ts:3923`). What a call answered is kept today (`attempts.response`, `role_calls.response`) and stays as it is.
+**The text a call sent.** For every call (intake, work, each judging role, the correction run, a try-out, a canary replay) the service keeps the text the adapter sent: for Claude Code its standard input, for the model API the instructions and the first message, never a key or a header. By question 5's default, Vigivela's own text is kept as it was sent (the request as the person wrote it, the answers, the agreement, earlier objections, the resolver's notes, the limits), and each context document, whose content the request carries (`contextSection`, `src/executor/brief.ts:351-355`), is kept as its path and digest only: its content is the project's, and the attempt already records both (`attempts.context_versions`). The text is masked as an answer the service could not read is masked, compressed, and kept once per digest in a store of its own. `attempts`, `role_calls` and `tryouts` gain the digest. A canary run's judge calls have no role call (their processes are kept on the run, `src/engine/engine.ts:665`), so the run keeps the digests of its calls in order. The digest a role call keeps today is of the request object, not the text (`src/engine/engine.ts:3923`). What a call answered is kept today (`attempts.response`, `role_calls.response`) and stays as it is.
 
 **What the agent did on the way.** Claude Code's lines already reach the adapter one by one (`onLine`, `src/executor/claude-code.ts:566-580`), and today all but the result and the refusing limit event are dropped. By question 5's default the adapter keeps, in order:
 
@@ -168,6 +170,7 @@ Waits for question 6 (only the numbers). Size: medium.
 - A pending criterion that a person judges: their event keeps the pending result it replaced.
 - Drafts: each draft written is also kept in an insert-only history (order, revision, sequence, work order, time). A draft is computed by the service from an intake proposal, an evaluator's agreement, a change or a budget extension (`saveDraft`, `src/engine/engine.ts:1431,1767,2575,3030`), so the answers alone do not give it back.
 - A block's later occurrence of the same kind keeps the facts it replaced in its step.
+- `audits`: a look that found nothing is the act of `audits done` (slice 1), and a finding is an observation, whose rows are never changed (`observations`). So the `nothing` that a later finding replaces in `audits` (`src/store/audits.ts:66`) stays on record in the journal, and `audits` needs no change.
 
 Waits for no answer. Size: small to medium.
 
@@ -186,12 +189,13 @@ The rules of today stay as they are (the inventory, section 4). This specificati
 | The control token | The caller, a refused token's entry | It is never copied out of the request. |
 | A process's arguments and environment | `proven` | Never read; the program's path only. |
 | What an agent's tools returned | The store (question 5's default) | Its size and whether it failed only. |
+| The content of the project's documents given as context | The store (question 5's default) | Their path and digest only. |
 | The provider's account: name, address, organization | Everywhere (question 4) | At most a keyed fingerprint. |
 | What a notify program or a key program prints | As today | — |
 
 **Masking is not proof.** It finds the shapes it knows: keys of the form `sk-…`, bearer tokens and addresses. A key of another shape that an agent repeats in its own message would be kept by slice 3. Masking by the values of the project's own keys would mean reading every key for each call, against the rule that the service reads a value only to use it. Question 5 is where the user weighs this.
 
-**One test watches all of it.** A drill plants distinct words: in a key in the project's secrets, in the machine's key file, in a variable named by a credential reference, in the login file, and in a project file the agent reads. It runs an order through intake, work and review, a `setup` with a key, and a login exchange. Then no planted word may be found in the database or its write-ahead log, in `service.log` and its older files, or in the store of texts and ways, read through its own reader (it is compressed).
+**One test watches all of it.** A drill plants distinct words: in a key in the project's secrets, in the machine's key file, in a variable named by a credential reference, in the login file, in a project document given as context, and in a project file the agent reads. It runs an order through intake, work and review, a `setup` with a key, and a login exchange. Then no planted word may be found in the database or its write-ahead log, in `service.log` and its older files, or in the store of texts and ways, read through its own reader (it is compressed).
 
 ## 12. What stays as it is
 
@@ -199,7 +203,7 @@ The rules of today stay as they are (the inventory, section 4). This specificati
 - The control token, its file and its rules; reading needs no token.
 - Every existing record keeps its shape; everything here is additive, or a new table. `client_requests` stays as it is.
 - The order's history stays in `order_events`; the journal does not repeat a change of state.
-- A row of tries at a limit stays one line in `status` and the report (the waiting spec, section 2), and its tries stay attempts.
+- A row of tries at a limit stays one line in `status` and the report (the waiting spec, section 2), and its tries stay attempts. So the middle tries that gap 7 names, which the block drops, are not lost.
 - The count of failed renewals stays in memory, and the renewal keeps its one JSON object.
 - Where a credential is kept, and the masking of what the service repeats.
 
@@ -207,11 +211,11 @@ The rules of today stay as they are (the inventory, section 4). This specificati
 
 Each question is one decision; the default is what this draft assumes.
 
-1. **What identifies a person?** *Default:* the OS account and the process that asked, as the socket proves them (slice 2), with what the client says of itself (its program, version, terminal, and whether it came over SSH, not from which address), beside the name the command reports. Nothing more is asked of the person. *Why:* Vigivela runs as one OS user, and the token already proves that account. What is unknown today is which process and which session decided, and that the socket can tell. A confirmation of each decision by the person (a password, or a fingerprint on a Mac) would prove presence, but it adds a step to every decision and differs on each system. Two people who share one OS account stay one account.
+1. **What identifies a person?** *Default:* the OS account and the process that asked, as the socket proves them (slice 2), with what the client says of itself (its program, version, terminal, and whether it came over SSH, not from which address), beside the name the command reports. Nothing more is asked of the person. *Why:* Vigivela runs as one OS user, and the token already proves that account. What is unknown today is which process and which session decided, and that the socket can tell. A confirmation of each decision by the person (a password, or a fingerprint on a Mac) would prove presence, but it adds a step to every decision and differs on each system. Two people who share one OS account stay one account. The machine's host name, recorded at each start (slice 4), often carries a person's name; it is kept because it tells machines apart where records of two machines are compared.
 2. **May a process the service started act for a person?** *Default:* no. Such a request is refused and recorded. *Why:* nothing the service starts works for a person, and with the wall off an agent can read the token. *Cost:* an owner's notify program that decides an order (rather than only telling) would stop working; one that runs `vigivela status` goes on.
 3. **May the service use `bun:ffi`, which Bun calls experimental, for the peer's credentials?** *Default:* yes, for the native calls of slice 2 in one module, with a test on Linux and on a Mac, and with the request admitted by its token where the calls fail. *Why:* Bun has no other way (section 1.1). The alternatives are a native module, which needs a build for each system, or no proof at all.
 4. **May the provider's account be recorded?** *Default:* not its name, address or organization. A keyed fingerprint of the account (an HMAC with a key kept in the state directory) is kept with the plan, so that a reader sees whether two calls, or the two sides of an exchange, used the same account. *Why:* it answers the audit's question, whose account paid, without the address. The fingerprint stays on this machine; with its key, a guess at an address can be tested.
-5. **What of the agent's stream is kept?** *Default:* its own messages and its tool calls with their inputs; of each tool's result, only its size and whether it failed. *Why:* this tells what the agent did and what it said of why, without a second copy of the project's files and of whatever key lies in them. Keeping everything would follow "everything that can be recorded", but it would keep, masked only by shape, all the agent read. This changes the decision of the implementation specification's line 139.
+5. **What of a call is kept: the text it sent, and the agent's stream?** *Default:* of the text, Vigivela's own words in full and each project document by its path and digest; of the stream, the agent's own messages and its tool calls with their inputs, and of each tool's result only its size and whether it failed. *Why:* one rule for both: what Vigivela and the agent wrote is kept, and what came from the project's files is named, not copied. That tells what the agent was told, what it did and what it said of why, without a second copy of the project's files and of whatever key lies in them. Keeping everything would follow "everything that can be recorded", but it would keep, masked only by shape, all the agent was given and read. This changes the decision of the implementation specification's line 139.
 6. **How long are records kept?** *Default:* the database's records as long as the state directory exists, as today. The texts and ways of calls are kept up to 2 GiB on a machine, the oldest closed orders' first to go, and their removal is itself recorded. `service.log` is cut at 10 MiB, with four older files kept (50 MiB in all). *Why:* the records are small, and the texts and the log are what grow.
 7. **Is reading recorded?** *Default:* no. *Why:* it changes nothing, it would make most entries, and the views are built from records that are kept. Gap 10 stays open by choice.
 
@@ -223,7 +227,7 @@ In `docs/vigivela-implementation-spec.md`:
 - **A2**, a paragraph after the control token: "**The journal.** Every act of a person, and every act and error of the service that is not a change of an order's state, is an entry of the journal, which is never changed or deleted: who acted, what, on which project or order, when, and how it ended, also when it was refused. `vigivela journal` shows it."
 - **A3**, at line 17: "One connection carries one request, as a line of JSON, and its answer."
 - **A4**, at line 139, replacing "nothing else of them is kept, stored, logged or shown": "of the rest, the agent's own messages and its tools' calls are kept with the call, masked and bounded; of what a tool returned only the size is kept. Nothing of them is logged or shown by `status`." (By question 5.)
-- **A5**, with the records of a call: "Each call records the text it sent, the wall it ran behind and the version of Vigivela that made it."
+- **A5**, with the records of a call: "Each call records the text it sent, with the project's documents by path and digest, the wall it ran behind and the version of Vigivela that made it."
 - **A6**, the table of commands: "`vigivela journal`: the acts of people and of the service on this machine, newest first." And at `vigivela report`: "`--calls` prints what each call was sent and did."
 - **A7**, where the service's log is named: "`service.log` is cut at 10 MiB; four older files are kept."
 
@@ -233,49 +237,52 @@ In `docs/vigivela-implementation-spec.md`:
 
 Slice 1:
 
-1. Each method outside `READ_METHODS`, sent by the CLI, leaves one entry with the reported caller, the project and order where there are any, and `done`. A unit test compares `RPC_METHODS` minus `READ_METHODS` with the kinds the journal knows, so that a new method without an entry fails.
+1. Each method outside `READ_METHODS` (`project.init` only when it accepts), sent by the CLI, leaves one entry with the reported caller, the project and order where there are any, and `done`. A unit test compares `RPC_METHODS` minus `READ_METHODS` with the kinds the journal knows, `project.init` named as the one that reads in its preview, so that a new method without an entry fails. A preview leaves no entry.
 2. A stale decision, a changed digest at `checks accept`, and a wrong token each leave one entry with `refused` and the code. The wrong token's value is in no entry (planted word). The 61st refusal in a minute is counted, not written.
 3. A submission through `plugin` records `plugin` in `orders.source_interface`; the events of a decision carry its act; the report's interventions carry the act and caller.
-4. `vigivela journal` and `--json` show the entries; the contract test holds. An update or delete of `journal` fails.
+4. `canaries run` and a try-out leave their entry when they start, naming the run, while the run is still going.
+5. `vigivela journal` and `--json` show the entries; the contract test holds. An update or delete of `journal` fails.
 
 Slice 2:
 
-5. On Linux and on a Mac, the entry of a decision names the uid of the test, the pid of the CLI process, its program, and `fromService: false`. A unit test reads the peer of a connected pair of sockets.
-6. A decision sent by a process the service started (a scripted step in a drill, with the wall off) is refused and recorded with `fromService: true`.
-7. A client speaking HTTP gets the health with protocol 2 and says that the versions differ; a new client stops an older service. A request over the bound is refused as today.
-8. Where the native calls fail (forced in a test), the request is admitted and the entry says that the process is unproven.
+6. On Linux and on a Mac, the entry of a decision names the uid of the test, the pid of the CLI process, its program, and `fromService: false`. A unit test reads the peer of a connected pair of sockets.
+7. A decision sent by a process the service started (a scripted step in a drill, with the wall off) is refused and recorded with `fromService: true`.
+8. A client speaking HTTP gets the health with protocol 2 and says that the versions differ; a new client stops an older service. A request over the bound is refused as today.
+9. Where the native calls fail (forced in a test), the request is admitted and the entry says that the process is unproven.
 
 Slice 3:
 
-9. For each kind of call, the stored text equals what the stand-in received on its standard input, after masking.
-10. The way lists the stand-in's tool calls in order. A planted word in a project file the agent reads is in no record, store or log. A key of a known shape that the agent writes is masked.
-11. A way past 4 MiB keeps 4 MiB and the count of the rest. Past the store's bound, the oldest closed order's texts go, and an entry names them.
+10. For each kind of call, the stored text equals what the stand-in received on its standard input, after masking, with each context document in place of its path and digest.
+11. The way lists the stand-in's tool calls in order. A planted word in a project file that is given as context, and one in a file the agent reads, are in no record, store or log. A key of a known shape that the agent writes is masked.
+12. A way past 4 MiB keeps 4 MiB and the count of the rest. Past the store's bound, the oldest closed order's texts go, and an entry names them.
 
 Slice 4:
 
-12. A start, a person's stop, a stop by a signal, and a kill (recorded at the next start).
-13. A newer version over an older state directory gives an upgrade entry with the migrations.
-14. With `VIGIVELA_WALL=off` the start entry says that the wall is off and why. A value planted in a variable that a credential reference names is in no record.
-15. After the login work: an exchange, a broken-off sign-in and a declined plan each leave their entries. The orders let go on carry the act, and nothing of the login file (planted word) is in the state directory.
-16. A key typed into `setup` leaves an entry with its reference, and the planted key is in no record.
+13. A start, a person's stop, a stop by a signal, and a kill (recorded at the next start).
+14. A newer version over an older state directory gives an upgrade entry with the migrations. A stand-in program that reports another version at the next start, and a look that finds the wall changed, each leave an entry with before and after.
+15. With `VIGIVELA_WALL=off` the start entry says that the wall is off and why. A value planted in a variable that a credential reference names is in no record.
+16. After the login work: an exchange, a broken-off sign-in and a declined plan each leave their entries. The orders let go on carry the act, and nothing of the login file (planted word) is in the state directory.
+17. A renewal for a try-out leaves an entry with its outcome and the program's version.
+18. A key typed into `setup` leaves an entry with its reference, and the planted key is in no record. An accepting `init` that makes the project's key file and `.gitignore` line says so in its entry; a second one says that they were there.
 
 Slice 5:
 
-17. A call made with the wall on and one with it off record their walls. Every call records the version, and an attempt its model.
+19. A call made with the wall on and one with it off record their walls. Every call records the version, and an attempt its model.
+20. The entry of a person's approval holds the digest of the policy in force; the grant's `policy_digest` stays null.
 
 Slice 6:
 
-18. A retry in `auto` leaves a `system_decisions` row at the first try of a row and at the bound, not at each try.
-19. An internal error of a request, and a forced first error of a step, each leave an entry with the order. The same error a hundred times in an hour leaves two entries.
-20. A service started by the CLI with a small bound (settable for tests) cuts its log and keeps four older files. A service whose standard error is not `service.log` cuts nothing.
+21. A retry in `auto` leaves a `system_decisions` row at the first try of a row and at the bound, not at each try.
+22. Each kind of error in the list of section 8 is forced once, in a unit test of the place that writes it (in a drill where only a running service can show it: an internal error of a request, and a first error of a step), and leaves its entry with its order or call. The same error a hundred times in an hour leaves two entries.
+23. A service started by the CLI with a small bound (settable for tests) cuts its log and keeps four older files. A service whose standard error is not `service.log` cuts nothing.
 
 Slice 7:
 
-21. Two accepting `init`s leave two sets; a removed canary is marked and kept; a person's judgment keeps the pending result; three drafts of one revision leave three rows of history; an update of an event's `reason` fails.
+24. Two accepting `init`s leave two sets; a removed canary is marked and kept; a person's judgment keeps the pending result; three drafts of one revision leave three rows of history; an update of an event's `reason` fails. An observation after `audits done` leaves both the look's entry and the observation.
 
 Slice 8:
 
-22. A decision's entry holds the brief that `status` printed at that state version.
+25. A decision's entry holds the brief that `status` printed at that state version. The entry of `setup`'s change holds the findings `doctor` gave at that moment.
 
 All slices: the drill of section 11 passes. The contract suite holds. Typecheck, build and the whole suite pass on Linux and on a Mac.
 

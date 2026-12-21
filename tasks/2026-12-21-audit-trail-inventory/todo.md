@@ -60,8 +60,8 @@ Started 2026-12-21 from `origin/develop` at `f6fb96d` (the inventory merged), on
 - [x] Probe whether the service can cut its own log when its standard error is that file.
 - [x] Check the code facts the slices rest on, at `f6fb96d`.
 - [x] Write `spec.md`.
-- [ ] A fresh reader reads it against the code; fix what it finds.
-- [ ] Checks below; commit.
+- [x] A fresh reader reads it against the code; fix what it finds.
+- [x] Checks below; commit.
 
 ## Acceptance
 
@@ -77,3 +77,26 @@ Started 2026-12-21 from `origin/develop` at `f6fb96d` (the inventory merged), on
 - Decision: the journal is one new table for every act outside `order_events`, rather than a column for the caller on each of the fourteen tables that name a person. Reason: one place to read, one insert-only rule, and it also holds refusals, which have no row anywhere else.
 - Decision: the caller travels in a header, not the body, because the body of a refused request is never read.
 - Assumption: Linux gives the peer with `SO_PEERCRED`, as the probe's Linux branch expects. It is not tried; running `peer-probe.ts` on the home server falsifies or confirms it.
+
+## Results (part 2)
+
+- Starting commit: `origin/develop` at `f6fb96d`. Branch `docs/audit-trail-spec`, in `.worktrees/docs-audit-trail-spec`.
+- Artifacts: `spec.md` (the specification, second draft) and `peer-probe.ts` (the probe of the socket) in this folder.
+- The probes, run on a Mac with Bun 1.4.5:
+  - `bun run tasks/2026-12-21-audit-trail-inventory/peer-probe.ts`, and the same compiled with `bun build --compile` to an executable outside the repository → `Bun.serve`: `requestIP` null, no descriptor; `Bun.listen` + `bun:ffi`: uid 501, gid 20, the client's pid, its program (`nc`), its parent (the server). Both ways alike.
+  - A child whose standard error is a file opened for appending copies, cuts and writes on → the next line at the start of the file, no hole; `fstatSync(2)` matches the file. (Scratch script, not kept.)
+  - Bun's documentation (through Context7): `requestIP` is null for a Unix socket; `bun:ffi` is experimental.
+- The reading, by a reader who had not written the spec (`dispatch-verifier`):
+  - First reading: FAIL, four medium and five low findings, nothing false about the code. Medium: (1) slice 7 left out an audit's `nothing` that a finding replaces; (2) several promised behaviours had no acceptance (a new program version, the wall's diff, renewals outside an order, the key file of `init`, the policy digest of a person's decision, `setup`'s doctor findings, six of the eight kinds of error); (3) the full text a call sent, with the project's documents, was kept by default without a question, unlike the stream; (4) acceptance 1 demanded an entry for `project.init`'s preview. Low: the transaction of `canaries.run` and `tryout.run`; the caller's header under protocol 2; the tests and the plugin that speak HTTP; the middle tries of a block; the host name.
+  - All nine taken: an `audits` bullet in slice 7; acceptance written again (now 25 items); question 5 covers the text sent, whose project documents are kept by path and digest; `project.init` only when it accepts; the two runs write their entry when they start; the caller moves into the line of protocol 2; three tests named, the plugin written against protocol 2; section 12 says the middle tries stay attempts; question 1 names the host name.
+  - Second reading: PASS. Its one low finding, that this file did not yet say what became of the findings, is answered here.
+- Checks, command → result:
+  - `test -f tasks/2026-12-21-audit-trail-inventory/spec.md` → the file exists.
+  - `grep -nE "/home/|/Users/" tasks/2026-12-21-audit-trail-inventory/spec.md tasks/2026-12-21-audit-trail-inventory/peer-probe.ts` → no line (exit 1).
+  - The reader's verdict → PASS on the second reading.
+- Not run, as the brief asked: `bun run build`, `bun run typecheck`, `bun test test/unit` and the whole suite. Nothing outside this folder changed, and `tasks/` is outside the typecheck's `include`.
+- Open:
+  - `peer-probe.ts` has not been run on Linux. Slice 2 rests on `SO_PEERCRED` there; the home server can run it with the command at its top.
+  - The seven questions of the spec's section 13 are the user's. Slice 1 waits for none of them.
+  - The sentences of the spec's section 14 wait for the user's agreement; `docs/` is unchanged.
+  - The login part of slice 4 waits for `vigivela login` and `logout` on `develop`.
