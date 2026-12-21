@@ -7,12 +7,24 @@ import type { OrderList, OrderStatus } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths, type VigivelaPaths } from '../core/paths.ts';
 import type { RpcMethod } from '../core/protocol.ts';
+import { testTimes } from '../core/test-times.ts';
 import { waitsForOwner } from '../core/words.ts';
 import * as format from './format.ts';
 
 const LOOK_EVERY_MS = 2_000;
 // A service that is restarted is back well within this; one that was stopped stays so.
 const GONE_AFTER_MS = 30_000;
+
+export interface WaitTimes {
+  lookEveryMs: number;
+  goneAfterMs: number;
+}
+
+// The product's times, or those a drill set (src/core/test-times.ts).
+export function waitTimes(env: NodeJS.ProcessEnv): WaitTimes {
+  const set = testTimes(env);
+  return { lookEveryMs: set.wait_look_ms ?? LOOK_EVERY_MS, goneAfterMs: set.wait_gone_ms ?? GONE_AFTER_MS };
+}
 
 // One request, or undefined while no service answers. A service that went away is never started again from here: the
 // owner may have stopped it.
@@ -51,6 +63,7 @@ export async function cmdWait(args: string[]): Promise<number> {
   }
   if (parsed.positionals.length > 1) throw new VigivelaError('usage', 'Usage: vigivela wait [<orderId>].');
   const orderId = parsed.positionals[0];
+  const times = waitTimes(process.env);
   const paths = resolvePaths();
   const cwd = process.cwd();
   await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
@@ -71,12 +84,12 @@ export async function cmdWait(args: string[]): Promise<number> {
         throw new VigivelaError('nothing_to_wait_for', first ? 'No order of this project is open: there is nothing to wait for.' : 'Every order of this project is closed now, and none needed you: there is nothing left to wait for.');
       }
       first = false;
-      await delay(LOOK_EVERY_MS);
+      await delay(times.lookEveryMs);
       continue;
     }
     do {
-      if (Date.now() - answeredAt >= GONE_AFTER_MS) {
-        throw new VigivelaError('service_unavailable', `The service has not answered for ${GONE_AFTER_MS / 1000} seconds, so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
+      if (Date.now() - answeredAt >= times.goneAfterMs) {
+        throw new VigivelaError('service_unavailable', `The service has not answered for ${times.goneAfterMs / 1000} seconds, so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
       }
       await delay(500);
     } while (!(await isBack(paths)));

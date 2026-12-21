@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { basename } from 'node:path';
 import type { OrderState, PendingDecision } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
+import { testTimes } from '../core/test-times.ts';
 import { notifyProgram } from '../core/words.ts';
 import { findProgram } from '../engine/wall.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord } from '../executor/process.ts';
@@ -22,6 +23,18 @@ import { ordersWaiting, ownerWaitOf, type NoticeKeeper, type OwnerWait, type Sta
 
 const LOOK_EVERY_MS = 5_000;
 const LIMIT_MS = 15_000;
+
+export interface NoticeTimes {
+  lookEveryMs: number;
+  // How long the owner's program may run, in a trial too.
+  limitMs: number;
+}
+
+// The product's times, or those a drill set (src/core/test-times.ts).
+export function noticeTimes(env: NodeJS.ProcessEnv): NoticeTimes {
+  const set = testTimes(env);
+  return { lookEveryMs: set.notice_look_ms ?? LOOK_EVERY_MS, limitMs: set.notice_limit_ms ?? LIMIT_MS };
+}
 
 // What the program reads on its standard input: one JSON object. For a trial, everything that names an order is null.
 export interface Notice {
@@ -90,7 +103,7 @@ type Run = { outcome: 'sent' } | { outcome: Exclude<NoticeOutcome, 'sent' | 'not
 
 // Run the program once. It has ended when nothing it started is left, so that a program that hands its work to
 // another process and ends is not taken for done while that goes on.
-async function run(name: string, notice: Notice, env: NodeJS.ProcessEnv, stop: AbortSignal, now: string, started?: (record: ProcessRecord) => void): Promise<Run> {
+async function run(name: string, notice: Notice, env: NodeJS.ProcessEnv, limitMs: number, stop: AbortSignal, now: string, started?: (record: ProcessRecord) => void): Promise<Run> {
   const command = notifyProgram(name);
   const found = findProgram(command, env.PATH);
   if (found === null) return { outcome: 'failed', why: `the program "${command}" is not on the PATH of the service` };
@@ -105,7 +118,7 @@ async function run(name: string, notice: Notice, env: NodeJS.ProcessEnv, stop: A
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onStop: (() => void) | undefined;
   const cut = new Promise<'timed_out' | 'cut_short'>((resolve) => {
-    timer = setTimeout(() => resolve('timed_out'), LIMIT_MS);
+    timer = setTimeout(() => resolve('timed_out'), limitMs);
     onStop = () => resolve('cut_short');
     stop.addEventListener('abort', onStop, { once: true });
   });
@@ -118,7 +131,7 @@ async function run(name: string, notice: Notice, env: NodeJS.ProcessEnv, stop: A
   try {
     started?.(child.record);
     const first = await Promise.race([done, cut]);
-    if (first === 'timed_out') return { outcome: 'timed_out', why: `"${command}", or a process it started, was still running after ${LIMIT_MS / 1000} seconds` };
+    if (first === 'timed_out') return { outcome: 'timed_out', why: `"${command}", or a process it started, was still running after ${limitMs / 1000} seconds` };
     if (first === 'cut_short') return { outcome: 'cut_short', why: 'the service stopped while it ran' };
     if (first.code === 0) return { outcome: 'sent' };
     return { outcome: 'failed', why: `"${command}" ended with ${first.code === null ? `the signal ${first.signal ?? 'unknown'}` : `the exit code ${first.code}`}` };
@@ -143,6 +156,7 @@ export class Notifier implements NoticeKeeper {
   private readonly ctx: StatusContext;
   private readonly env: NodeJS.ProcessEnv;
   private readonly log: (message: string) => void;
+  private readonly times: NoticeTimes;
   private readonly stopping = new AbortController();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private looking: Promise<void> = Promise.resolve();
@@ -155,12 +169,13 @@ export class Notifier implements NoticeKeeper {
     this.ctx = ctx;
     this.env = env;
     this.log = log;
+    this.times = noticeTimes(env);
   }
 
   start(): void {
     if (this.stopping.signal.aborted) return;
     this.looking = this.look().finally(() => {
-      if (!this.stopping.signal.aborted) this.timer = setTimeout(() => this.start(), LOOK_EVERY_MS);
+      if (!this.stopping.signal.aborted) this.timer = setTimeout(() => this.start(), this.times.lookEveryMs);
     });
   }
 
@@ -200,7 +215,7 @@ export class Notifier implements NoticeKeeper {
     const { db, now } = this.ctx;
     let ended: Run = { outcome: 'failed', why: 'an error of the service' };
     try {
-      ended = await run(name, notice, this.env, this.stopping.signal, now(), (record) => setNoticeProcess(db, noticeId, record));
+      ended = await run(name, notice, this.env, this.times.limitMs, this.stopping.signal, now(), (record) => setNoticeProcess(db, noticeId, record));
     } finally {
       endNotice(db, noticeId, ended.outcome, now());
     }

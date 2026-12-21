@@ -1,0 +1,33 @@
+// Times a drill may shorten, so that it waits for what it checks and not for an interval or a limit of the product.
+//
+// `VIGIVELA_TEST_TIMES` is a comma list of `<name>=<milliseconds>`, such as "notice_look_ms=100,wait_gone_ms=2000". As the
+// test faults are, it is honored only together with the scripted test executor (VIGIVELA_TEST_EXECUTOR): a service or a
+// command of an owner keeps the product's times, whatever else its environment holds.
+export const TEST_TIMES = [
+  // How often the service looks for orders that wait for their owner (src/service/notices.ts).
+  'notice_look_ms',
+  // How long the owner's program may run, in a trial too.
+  'notice_limit_ms',
+  // How often `vigivela wait` asks (src/cli/wait.ts).
+  'wait_look_ms',
+  // How long `vigivela wait` goes on without an answer of the service.
+  'wait_gone_ms',
+] as const;
+export type TestTime = (typeof TEST_TIMES)[number];
+
+// The times a drill set; one it did not set is absent. Throws on an unknown name, and on a value that is not a whole
+// number of milliseconds above 0.
+export function testTimes(env: NodeJS.ProcessEnv): Partial<Record<TestTime, number>> {
+  const times: Partial<Record<TestTime, number>> = {};
+  if (!env.VIGIVELA_TEST_EXECUTOR) return times;
+  for (const item of (env.VIGIVELA_TEST_TIMES ?? '').split(',').filter(Boolean)) {
+    const at = item.indexOf('=');
+    const name = at < 0 ? item : item.slice(0, at);
+    const value = at < 0 ? '' : item.slice(at + 1);
+    const time = TEST_TIMES.find((t) => t === name);
+    if (time === undefined) throw new Error(`Unknown test time "${name}".`);
+    if (!/^[1-9][0-9]{0,8}$/.test(value)) throw new Error(`The test time ${time} must be a whole number of milliseconds above 0, not "${value}".`);
+    times[time] = Number(value);
+  }
+  return times;
+}
