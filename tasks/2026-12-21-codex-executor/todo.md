@@ -54,8 +54,32 @@ The Linux setup drill filtered to the existing unavailable-Codex menu case passe
 
 ## Remaining gates
 
-- Migration 25 belongs to the parallel audit-trail task. This branch must be integrated only after migration 25 is on develop, and neither it nor its compiled binary is suitable for upgrading a real service database before that rebase. The database upgrade tests here used disposable databases only. Reconcile the additive protocol and server changes with the audit journal.
-- The production launch policy is deliberately unqualified. Before enabling it, prove the exact provider-specific network and filesystem rights, independent real grant behavior, managed refresh after naturally stale access, and genuine Codex turn/error handling on Linux and Mac with the owner's separate permission. Review descriptor-safe concurrent project reads as specified in the shared-tool task. An API-key payer, additional credits and other plans remain unavailable.
+- The parallel audit-trail branch now has migrations 25 and 26. The second branch to land must take the next free migration number on the integrated base. The current Codex migration is numbered 26 for disposable database tests only; reconcile numbering and the additive protocol/server changes with the audit journal before upgrading a real service database.
+- The production launch policy is deliberately unqualified. Before enabling it, prove the exact provider-specific network and filesystem rights, independent real grant behavior, managed refresh after naturally stale access, and genuine Codex turn/error handling on Linux and Mac with the owner's separate permission. An API-key payer, additional credits and other plans remain unavailable.
 - The full Linux and Mac suites and conformance have not been run on this branch. A merge requires the owner's word and the integrated full-suite gate.
 
 The development worktree remains separate. No merge, push or installation has been made.
+
+## Continued work (2026-12-22)
+
+The owner asked to continue after the usage reset. Starting worktree was clean at `7f65d35`. Audit coordination: the other branch now reserves migrations 25 and 26. Neither is on develop. The branch that lands second takes the next free number when rebasing; do not collide or independently deploy a gapped migration. The audit callback record and the broker action record will be integrated in audit slice 3 after this branch lands.
+
+- [x] Harden mediated view reads/listings against symlink replacement between canonical authorization and opening. Keep path policy and legitimate within-view symlink semantics. Refuse multiply linked files for brokered readers because a second name can point outside the permitted view. Use the same native descriptor path on Linux and macOS.
+- [x] Demonstrate the red hard-link regression, descriptor-component replacement denial, focused view/broker and existing executor tests on both hosts, and record results. No model calls or real login changes.
+
+
+The hard-link regression failed against the old mediated reader and work copy. The integration case also failed with the old import comparison: a guessed replacement matching the hidden inode's bytes could be accepted. The guarded path now refuses multiply linked reads, omits such files from brokered copies, and rejects the comparison during import. A separate deterministic case replaces a previously inspected directory with a symlink and verifies descriptor-relative opening refuses it. The implementation uses descriptor-relative POSIX traversal, enumeration and link inspection. Ordinary project-internal symlinks retain their read semantics. The existing legacy Claude work-copy path retains its behavior. Atomic publication still uses the existing workspace import machinery; this change addresses descriptor-safe reads and copies and the hard-link comparison, not arbitrary simultaneous host-side edits during publication.
+
+Final targeted verification after the descriptor ABI and lexical-path exclusions were updated: `bun run typecheck`, `bun run build`, and the following five-file test selection passed on Linux (34 pass, 2 case-insensitive filesystem skips) and native arm64 macOS (36 pass, 0 skip). There were no failures on either host. The Darwin Intel ABI symbol selection follows the SDK headers but was not exercised on an Intel Mac.
+
+```sh
+bun test --timeout 30000 test/unit/projectview.test.ts test/unit/workcopy.test.ts test/unit/codex.test.ts test/integration/drill-agent-tools.test.ts test/integration/drill-codex.test.ts
+```
+
+Four existing Model API integration scenarios (ordinary work, mediated action recording, service directory exclusion and evaluator) also passed on each reference host. These used synthetic executors, with no provider call. The broader integration and conformance gate is still outstanding.
+
+### Account-only qualification preparation
+
+`account-qualification.ts` is a standalone operator harness for the next live gate. It creates a separate private qualification login, uses the pinned native CLI, and runs login or passive account/rate-limit requests only when explicitly invoked. The login candidate wall permits `auth.openai.com`; the account candidate wall permits `auth.openai.com` and `chatgpt.com`. Neither candidate has yet been validated with a real account. The account operation starts no thread or model turn, never redeems reset credits, emits selected account/limit fields without identifiers, and compares the owner's original auth-file metadata. The harness does not enable the production launch policy.
+
+The help and synthetic-home dry guard (prepare, then refuse an account read with no grant) passed on Linux and arm64 macOS. A live independent login and passive account check require owner authorization and device verification. No real login, logout, credential-file read, account request or model turn was performed in this continuation.
