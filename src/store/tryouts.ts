@@ -5,6 +5,7 @@
 import type { TryoutFailureKind, UsageEntry } from '../core/contracts.ts';
 import { withFacts } from '../executor/usage-facts.ts';
 import type { ProcessRecord } from '../executor/process.ts';
+import { VERSION } from '../core/version.ts';
 import type { Database } from './database.ts';
 
 export interface TryoutOpen {
@@ -53,7 +54,24 @@ interface Raw {
 }
 
 export function insertTryout(db: Database, row: TryoutOpen): void {
-  db.query('INSERT INTO tryouts (tryout_id, candidate, requested_by, save_as_default, started_at) VALUES (?, ?, ?, ?, ?)').run(row.tryoutId, row.candidate, row.requestedBy, row.saveAsDefault ? 1 : 0, row.startedAt);
+  db.query('INSERT INTO tryouts (tryout_id, candidate, requested_by, save_as_default, started_at, vigivela_version) VALUES (?, ?, ?, ?, ?, ?)').run(
+    row.tryoutId,
+    row.candidate,
+    row.requestedBy,
+    row.saveAsDefault ? 1 : 0,
+    row.startedAt,
+    VERSION,
+  );
+}
+
+// The walls the try-out's call runs behind (engine/wall.ts recordedWalls), as the call starts (the audit trail, slice 5).
+export function recordTryoutWalls(db: Database, tryoutId: string, walls: string): void {
+  db.query('UPDATE tryouts SET walls = ? WHERE tryout_id = ?').run(walls, tryoutId);
+}
+
+// The keyed fingerprint of the account the program was logged in to, as the call found it.
+export function recordTryoutAccount(db: Database, tryoutId: string, accountFingerprint: string | null): void {
+  db.query('UPDATE tryouts SET account_fingerprint = ? WHERE tryout_id = ?').run(accountFingerprint, tryoutId);
 }
 
 // A try-out is ended once; a second end changes nothing.

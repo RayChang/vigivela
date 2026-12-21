@@ -5,6 +5,7 @@
 // was cut short.
 import type { ProcessRecord } from '../executor/process.ts';
 import type { RolePurpose, RoleResponse } from '../executor/roles.ts';
+import { VERSION } from '../core/version.ts';
 import type { Database } from './database.ts';
 
 export interface RoleCallRow {
@@ -77,11 +78,17 @@ function toRoleCall(r: RawRoleCall): RoleCallRow {
   };
 }
 
-export function insertRoleCall(db: Database, c: Omit<RoleCallRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt'>): void {
+// `circumstances` (the audit trail, slice 5): the walls the call ran behind (engine/wall.ts recordedWalls) and the keyed
+// fingerprint of the account the program was logged in to. The version of Vigivela is recorded with every call.
+export function insertRoleCall(
+  db: Database,
+  c: Omit<RoleCallRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt'>,
+  circumstances: { walls: string | null; accountFingerprint: string | null } | null = null,
+): void {
   db.query(
-    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(c.callId, c.orderId, c.revision, c.purpose, c.number, c.subject, c.executor, c.executorVersion, c.model, c.inputDigest, c.startedAt);
+    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at, walls, vigivela_version, account_fingerprint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(c.callId, c.orderId, c.revision, c.purpose, c.number, c.subject, c.executor, c.executorVersion, c.model, c.inputDigest, c.startedAt, circumstances?.walls ?? null, VERSION, circumstances?.accountFingerprint ?? null);
 }
 
 export function finishRoleCall(db: Database, callId: string, outcome: string, response: RoleResponse | null, now: string): void {

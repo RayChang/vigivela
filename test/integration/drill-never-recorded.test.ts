@@ -4,13 +4,16 @@
 // and the key in no file of the state directory (the database, its write-ahead log, the log) and not in the service's
 // log; the request's text in no entry of the journal (it stays in the order). Each later slice of the audit trail
 // extends this drill with the words of what it records. Slice 4: a value in a variable of the service's environment
-// that a credential reference names, which a start records as set and never by its value.
+// that a credential reference names, which a start records as set and never by its value. Slice 5: the account Claude
+// Code's status names, which the service reads only to make a keyed fingerprint of it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ErrorRecord, JournalView } from '../../src/core/contracts.ts';
+import { VERSION } from '../../src/core/version.ts';
+import { SUBSCRIPTION, useFakeClaude } from '../helpers/claude.ts';
 import { queryDb, runCli, cleanup, startService } from '../helpers/harness.ts';
 import { proposal, script, serviceRpc, setup, submit } from '../helpers/orders.ts';
 
@@ -20,6 +23,7 @@ const TOKEN_WORD = 'plantedtokenword';
 const KEY_WORD = 'plantedkeyword';
 const REQUEST_WORD = 'plantedrequestword';
 const VARIABLE_WORD = 'plantedvariableword';
+const ACCOUNT_WORD = 'plantedaccountword';
 
 // Every regular file under a directory, as text.
 function filesUnder(dir: string): { path: string; text: string }[] {
@@ -59,6 +63,13 @@ test('a token presented, a key named by its reference and a request\'s text are 
   const rows = JSON.stringify(queryDb(d.sb, 'SELECT * FROM journal'));
   assert.equal(rows.includes(REQUEST_WORD), false, 'the text of a request stays in the order, out of the journal');
   assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM orders WHERE original_request LIKE ?', `%${REQUEST_WORD}%`)[0]?.n, 1);
+  // The intake call records the wall it ran behind (the service's own choice here), the version of Vigivela that made it,
+  // and no account: this executor names none (the audit trail, slice 5).
+  const intake = queryDb<Record<string, unknown>>(d.sb, 'SELECT * FROM attempts WHERE order_id = ?', orderId);
+  assert.deepEqual(
+    intake.map((r) => [typeof r.walls === 'string' ? JSON.parse(r.walls) : r.walls, r.vigivela_version, r.account_fingerprint]),
+    [[[{ purpose: 'call', mode: 'srt', from: 'default' }], VERSION, null]],
+  );
 
   // The project's executor is chosen again with a key in a variable of the service's environment. The next start
   // records that variable as set, and as named by a credential reference; its value is nowhere.
@@ -68,7 +79,14 @@ test('a token presented, a key named by its reference and a request\'s text are 
   const variableChosen = await runCli(d.sb, d.project, ['config', 'executor', 'model-api', '--credential', 'env:VIGIVELA_PLANTED_KEY', '--billing', String(variableBilling), '--json']);
   assert.equal(variableChosen.code, 0, variableChosen.stdout + variableChosen.stderr);
   assert.equal(await d.service.stop(), 0);
+  // Claude Code is on the machine too, logged in to an account with a planted word: the next start and the look of
+  // `config` ask it who pays, and read its account only to make a fingerprint of it.
+  await useFakeClaude(d.sb, { auth: { ...SUBSCRIPTION, email: `${ACCOUNT_WORD}@example.invalid`, orgName: `${ACCOUNT_WORD} Org` }, scenarios: [] });
   d.service = await startService(d.sb);
+  const looked = await runCli(d.sb, d.project, ['config', '--json']);
+  assert.equal(looked.code, 0, looked.stdout + looked.stderr);
+  assert.equal(looked.stdout.includes(ACCOUNT_WORD), false, 'what config shows of Claude Code names no account');
+  assert.ok(existsSync(join(d.sb.stateDir, 'account-key')), 'the account was read: the key of its fingerprint was made');
   const starts = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM journal WHERE kind = 'service.start' ORDER BY at, entry_id").map((r) => JSON.parse(r.payload) as { variables: Record<string, unknown>; credentialVariables: Record<string, boolean> });
   assert.equal(starts.length, 2);
   assert.deepEqual(starts[0]?.variables.VIGIVELA_PLANTED_KEY, { kind: 'other', set: true }, 'a variable the start does not know is kept as set');
@@ -81,7 +99,7 @@ test('a token presented, a key named by its reference and a request\'s text are 
   const files = filesUnder(d.sb.stateDir);
   assert.ok(files.some((f) => f.path.endsWith('vigivela.db')));
   assert.equal(JSON.stringify(queryDb(d.sb, 'SELECT * FROM journal')).includes(VARIABLE_WORD), false, 'the variable\'s value is in no entry');
-  for (const word of [TOKEN_WORD, KEY_WORD, VARIABLE_WORD]) {
+  for (const word of [TOKEN_WORD, KEY_WORD, VARIABLE_WORD, ACCOUNT_WORD]) {
     assert.deepEqual(files.filter((f) => f.text.includes(word)).map((f) => f.path), [], `${word} is in no file of the state directory`);
     assert.equal(d.service.log().includes(word), false, `${word} is not in the service's log`);
   }

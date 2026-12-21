@@ -35,6 +35,30 @@ export interface Containment {
   detail: string | null;
 }
 
+// Where the wall's mode came from: a setting of the machine, the variable VIGIVELA_WALL, or the service's own choice.
+// No machine setting names the wall yet, so a record says "variable" or "default" today.
+export type WallModeFrom = 'setting' | 'variable' | 'default';
+
+// The wall a call or a command ran behind, as its record keeps it (the audit trail, slice 5): one entry of the record's
+// list of walls. The purpose "call" is the wall around the process the service started; a wall around an agent's
+// actions is added beside it later with a purpose of its own, without changing this shape.
+export interface RecordedWall {
+  purpose: 'call';
+  mode: ContainmentMode;
+  from: WallModeFrom;
+}
+
+// Where the wall's mode came from, for an environment the wall was made from.
+export function wallModeFrom(env: NodeJS.ProcessEnv): WallModeFrom {
+  return env.VIGIVELA_WALL !== undefined && env.VIGIVELA_WALL !== '' ? 'variable' : 'default';
+}
+
+// The walls a call or a command runs behind now, as its record keeps them (a JSON list).
+export function recordedWalls(containment: Containment, env: NodeJS.ProcessEnv): string {
+  const walls: RecordedWall[] = [{ purpose: 'call', mode: containment.mode, from: wallModeFrom(env) }];
+  return JSON.stringify(walls);
+}
+
 // What is at the project's path behind the wall.
 export interface WallView {
   // The project's path, as the process sees it.

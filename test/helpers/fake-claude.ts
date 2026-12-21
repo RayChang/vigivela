@@ -55,6 +55,8 @@
 // It is read again on every call, so a test can change it while the service runs.
 // With "authWithKey" in the script, the status is that one when ANTHROPIC_API_KEY
 // is among the variables, as the real program's is.
+// The status names the account as the real program does, by "email" (and the organization by "orgName"):
+// someone@example.invalid and Example Org, unless the status in use gives its own.
 //
 // The login that runs out and is renewed (all opt-in; without "tokens" and "renewal" none of it is played):
 //   "tokens": { "lifetimeMs": n }   the state of the login is kept in the stand-in's own login file,
@@ -193,8 +195,9 @@ if (args[0] === 'auth' && args[1] === 'status') {
     broken() || (script.tokens !== undefined && loggedOut(seen))
       ? { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }
       : (seen?.auth ?? (process.env.ANTHROPIC_API_KEY !== undefined ? script.authWithKey : undefined) ?? script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' });
-  // The real program prints the account too; the service must not carry it anywhere.
-  process.stdout.write(`${JSON.stringify({ ...auth, email: 'someone@example.invalid', orgName: 'Example Org' })}\n`);
+  // The real program prints the account too; the service must not carry it anywhere. A script's "auth" may name its own
+  // account ("email"; null for a status that names none), so that a drill can change it or plant a word in it.
+  process.stdout.write(`${JSON.stringify({ email: 'someone@example.invalid', orgName: 'Example Org', ...auth })}\n`);
   process.exit(auth.loggedIn === true ? 0 : 1);
 }
 

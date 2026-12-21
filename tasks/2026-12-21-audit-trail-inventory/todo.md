@@ -373,3 +373,43 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
   - **Fix.** The test's client reads again before it waits for the close (`a2f2fef`).
     - On Linux that test passes alone.
     - On the Mac, drill-control-token passes in full: 8 pass, 0 fail (`/tmp/vigivela-audit-mac2.log`).
+- **Slice 2 missed a drill (found 2026-12-22 while building slice 5).**
+  - drill-walls' test of the wall turned off still expected the unwalled worker to approve another order with exit 0. Slice 2 refuses that act (`src/service/server.ts`, `requirePerson`).
+  - None of the drills run for slice 2 was drill-walls. So "slice 2 passes" was true of the drills run, not of the whole suite.
+  - The test now expects the refusal (`a166dce`). Alone, drill-walls gives 14 pass, 0 fail. Its other checks of the wall turned off (the host, the network, the token) are unchanged.
+  - **Tripwire.** The whole suite runs on Linux and the Mac before any push. That is the check that would have caught this.
+- **A key file in the owner's own state directory (2026-12-22, 02:5x).**
+  - The slice 5 builder's first unit run made `account-key` in `~/.local/state/vigivela` of this server, the directory of the owner's own running Vigivela. The cause was a probe test that named no state directory.
+  - The builder removed the file at 02:56. I looked afterwards: there is no `account-key`, and every other file there is dated 2026-12-19.
+  - **Tripwire.** `test/helpers/isolate-home.ts`, preloaded by `bunfig.toml` (`1672fb0`), gives each test run a temporary home with its own XDG directories, and unsets `VIGIVELA_STATE_DIR` and `VIGIVELA_RUNTIME_DIR`. A test in `test/unit/paths.test.ts` fails without the preload (3 pass, 1 fail). With it, the unit suite gives 650 pass, 5 skip, 0 fail, and the owner's directory is untouched.
+- **Slice 5: the circumstances of each call (2026-12-22).**
+  - Built by a worker (`brief-5.md`) and checked by a verifier in a fresh context.
+  - **Migration 27, additive.**
+    - `walls` (a JSON list of `{purpose, mode, from}`) and `vigivela_version` on `attempts`, `role_calls`, `check_runs`, `tryouts` and `canary_runs`.
+    - `account_fingerprint` on the four tables of calls.
+    - `model` on `attempts`.
+    - Old rows stay NULL.
+  - **The account's fingerprint.**
+    - The HMAC-SHA256 of the `email` field of `claude auth status --json`. The key is 32 bytes in `<stateDir>/account-key`, mode 0600, written whole and then linked into place.
+    - The fingerprint is null without the field or the key.
+    - The address is never kept, logged or put in an error.
+  - **The policy digest.** A person's approval's journal entry holds the digest of the policy in force. The grant's `policy_digest` stays null.
+  - **The builder's red.** Unit: the fingerprint test. Drills: drill-claude-code (walls, version, model, key), drill-policy (the digest), drill-walls (the intake and the work call), drill-never-recorded.
+  - **The verifier: PASS.**
+    - Typecheck passed. Unit: 650 pass, 5 skip. Seven drills (walls, policy, claude-code, never-recorded, journal, tryout, canaries): 94 pass, 0 fail. Contract: 11 pass.
+    - An upgrade from version 26 with a row in each table reaches 27. Old columns read the same, and the new ones read NULL.
+    - Mutations:
+      - a plain sha256 with no key: red in unit claude-code;
+      - the address kept: red in drill-claude-code, by its planted-word scan;
+      - no wall on an execute attempt: red in drill-claude-code and drill-walls;
+      - no digest on the approval: red in drill-policy.
+  - **Decided by me against the verifier's should-fix.** The key is made at the first look that finds an account, a look for `config`, `status` or `doctor` included. The verifier would make it only at a recorded call. I kept it as built:
+    - The service makes the key in its own state directory, never the CLI.
+    - Since slice 1, every request, a look included, writes a journal row to the database in that same directory.
+    - Would show this wrong: a reader of the state directory who must find no file after only looks.
+  - **Minor, left as they are.**
+    - `walls()` in `src/engine/engine.ts` takes `from` from `VIGIVELA_WALL` at record time. That agrees with how the wall was built, because the wall is fixed while the service runs.
+    - drill-never-recorded checks the planted account word only against `config`'s output. drill-claude-code checks the call records.
+    - `accountFingerprint` is read by duck typing (`accountOf` in `src/engine/engine.ts`), outside the `ExecutorAdapter` type, which is off limits for this slice.
+  - **D13** went into `docs/vigivela-implementation-spec.md` word for word, as approved.
+  - **Left over.** A grant's `policy_digest` stays as it was. `test/unit/database.test.ts` lists the new columns of `check_runs` (outside the brief's file list; needed by its exact list).

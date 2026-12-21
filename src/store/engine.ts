@@ -16,6 +16,7 @@ import type {
   WorkOrder,
 } from '../core/contracts.ts';
 import type { ExecutorPurpose, ExecutorResponse } from '../executor/adapter.ts';
+import { VERSION } from '../core/version.ts';
 import type { Database } from './database.ts';
 
 // --- Events ---------------------------------------------------------------------
@@ -457,11 +458,26 @@ function toAttempt(r: RawAttempt): AttemptRow {
   };
 }
 
-export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import' | 'refusals'>): void {
+// What an attempt ran under, beside the version of Vigivela that made it, which every insert records (the audit trail,
+// slice 5; migration 27). An attempt a claim inserts gets these right after, in the claim's transaction.
+export interface AttemptCircumstances {
+  // The walls it ran behind, as the JSON list engine/wall.ts gives (recordedWalls).
+  walls: string | null;
+  // The model the executor's settings named, until the program reports the ones that ran (recordAttemptModel).
+  model: string | null;
+  // The keyed fingerprint of the account the program was logged in to; null where it names none.
+  accountFingerprint: string | null;
+}
+
+export function insertAttempt(
+  db: Database,
+  a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import' | 'refusals'>,
+  circumstances: AttemptCircumstances | null = null,
+): void {
   db.query(
     `INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, claim_id, executor, executor_version,
-       context_versions, started_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       context_versions, started_at, walls, vigivela_version, model, account_fingerprint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     a.attemptId,
     a.orderId,
@@ -473,7 +489,20 @@ export function insertAttempt(db: Database, a: Omit<AttemptRow, 'endedAt' | 'out
     a.executorVersion,
     JSON.stringify(a.contextVersions),
     a.startedAt,
+    circumstances?.walls ?? null,
+    VERSION,
+    circumstances?.model ?? null,
+    circumstances?.accountFingerprint ?? null,
   );
+}
+
+export function recordAttemptCircumstances(db: Database, attemptId: string, circumstances: AttemptCircumstances): void {
+  db.query('UPDATE attempts SET walls = ?, model = ?, account_fingerprint = ? WHERE attempt_id = ?').run(circumstances.walls, circumstances.model, circumstances.accountFingerprint, attemptId);
+}
+
+// The models the program reported for the call, in its order, in place of the one the settings named.
+export function recordAttemptModel(db: Database, attemptId: string, model: string): void {
+  db.query('UPDATE attempts SET model = ? WHERE attempt_id = ?').run(model, attemptId);
 }
 
 // Every attempt of the order, all revisions, oldest first.

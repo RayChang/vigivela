@@ -117,6 +117,8 @@ import {
   markAttemptProcessEnded,
   recordAttemptImport,
   recordAttemptProcess,
+  recordAttemptCircumstances,
+  recordAttemptModel,
   recordAttemptRefusals,
   recordUsage,
   storedUsage,
@@ -151,7 +153,8 @@ import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectToken
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
 import { masked, short } from '../executor/claude-code.ts';
 import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
-import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutProcess, tryoutProcessOpen } from '../store/tryouts.ts';
+import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutAccount, recordTryoutProcess, recordTryoutWalls, tryoutProcessOpen } from '../store/tryouts.ts';
+import { latestExecutorChoice } from '../store/executors.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
@@ -169,7 +172,7 @@ import { evaluatorCriteria, judgedReviews, judgeFailureSentence, judgeRequest, j
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile } from './projectview.ts';
-import { realPath, within, type Wall, type WallView } from './wall.ts';
+import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
@@ -949,11 +952,14 @@ export class Engine {
         return this.view(empty.made.tree, empty.made.tree, false);
       },
     );
+    // The wall the call runs behind, as it starts; the account the program was logged in to, as the call found it.
+    transaction(this.db, () => recordTryoutWalls(this.db, tryoutId, this.walls()));
     try {
       return await adapter.tryout(limitSeconds, { spawn: spawned.spawn, renew: spawned.renew }, controller.signal);
     } catch (error) {
       return { kind: 'failed', failure: 'error', detail: (error as Error).message, tokens: null };
     } finally {
+      transaction(this.db, () => recordTryoutAccount(this.db, tryoutId, accountOf(adapter)));
       // Nothing the try-out started may keep running, and its directory goes only once that is so.
       if ((await spawned.settle()) && empty.made !== null) this.dropWorkCopy(empty.made);
       this.tryouts.delete(tryoutId);
@@ -1403,18 +1409,22 @@ export class Engine {
       const attemptId = newId('att');
       const number = listAttempts(this.db, row.orderId, row.revision, 'intake').length + 1;
       transaction(this.db, () =>
-        insertAttempt(this.db, {
-          attemptId,
-          orderId: row.orderId,
-          revision: row.revision,
-          purpose: 'intake',
-          number,
-          claimId: null,
-          executor: executor.name,
-          executorVersion: executor.version,
-          contextVersions: versions,
-          startedAt: this.now(),
-        }),
+        insertAttempt(
+          this.db,
+          {
+            attemptId,
+            orderId: row.orderId,
+            revision: row.revision,
+            purpose: 'intake',
+            number,
+            claimId: null,
+            executor: executor.name,
+            executorVersion: executor.version,
+            contextVersions: versions,
+            startedAt: this.now(),
+          },
+          this.attemptCircumstances(executor, row.projectId),
+        ),
       );
       const request: ExecutorRequest = {
         ...this.baseRequest(row, project.root, documents),
@@ -1930,9 +1940,12 @@ export class Engine {
           if (workers.length > 1) await new Promise((resolve) => setImmediate(resolve));
           let outcome: ClaimOutcome;
           try {
-            outcome = transaction(this.db, () =>
-              claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now()),
-            );
+            outcome = transaction(this.db, () => {
+              const claimed = claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now());
+              // The claim inserts the attempt; what it runs under goes with it.
+              if (claimed.kind === 'claimed') recordAttemptCircumstances(this.db, claimed.attempt.attemptId, this.attemptCircumstances(executor, row.projectId));
+              return claimed;
+            });
           } catch (error) {
             // Another worker claimed the step first: this one runs nothing.
             if (error instanceof VigivelaError && (error.code === 'stale_state' || error.code === 'claim_conflict')) {
@@ -3773,18 +3786,22 @@ export class Engine {
     return {
       started: (run) => {
         transaction(this.db, () =>
-          insertCheckRun(this.db, {
-            runId: run.runId,
-            orderId: row.orderId,
-            revision: row.revision,
-            attemptId: attempt.attemptId,
-            criterionId: run.criterionId,
-            checkName: run.checkName,
-            process: run.process,
-            startedAt: run.startedAt,
-            ...(run.roleCallId === null ? {} : { roleCallId: run.roleCallId }),
-            ...(run.argv === null ? {} : { argv: run.argv }),
-          }),
+          insertCheckRun(
+            this.db,
+            {
+              runId: run.runId,
+              orderId: row.orderId,
+              revision: row.revision,
+              attemptId: attempt.attemptId,
+              criterionId: run.criterionId,
+              checkName: run.checkName,
+              process: run.process,
+              startedAt: run.startedAt,
+              ...(run.roleCallId === null ? {} : { roleCallId: run.roleCallId }),
+              ...(run.argv === null ? {} : { argv: run.argv }),
+            },
+            this.walls(),
+          ),
         );
       },
       ended: (runId, outcome, result, at) => {
@@ -4029,19 +4046,23 @@ export class Engine {
     const callId = newId('rcl');
     const request = input.make(number, callId);
     transaction(this.db, () =>
-      insertRoleCall(this.db, {
-        callId,
-        orderId: row.orderId,
-        revision: row.revision,
-        purpose,
-        number,
-        subject: input.subject,
-        executor: executor.name,
-        executorVersion: executor.version,
-        model: executor.model ?? null,
-        inputDigest: digestOf(JSON.stringify(request)),
-        startedAt: this.now(),
-      }),
+      insertRoleCall(
+        this.db,
+        {
+          callId,
+          orderId: row.orderId,
+          revision: row.revision,
+          purpose,
+          number,
+          subject: input.subject,
+          executor: executor.name,
+          executorVersion: executor.version,
+          model: executor.model ?? null,
+          inputDigest: digestOf(JSON.stringify(request)),
+          startedAt: this.now(),
+        },
+        { walls: this.walls(), accountFingerprint: accountOf(executor) },
+      ),
     );
     const controller = new AbortController();
     this.calls.set(row.orderId, controller);
@@ -4812,7 +4833,11 @@ export class Engine {
       const evaluator = roleActor('judge', executor.name, executor.model ?? null);
       const set = latestPolicySet(this.db, projectId);
       transaction(this.db, () => {
-        insertRun(this.db, { runId, projectId, policyDigest: set?.digest ?? rules.digest, checkSetDigest: latestCheckSet(this.db, projectId)?.digest ?? null, evaluator, startedAt: this.now() });
+        insertRun(
+          this.db,
+          { runId, projectId, policyDigest: set?.digest ?? rules.digest, checkSetDigest: latestCheckSet(this.db, projectId)?.digest ?? null, evaluator, startedAt: this.now() },
+          { walls: this.walls(), accountFingerprint: accountOf(executor) },
+        );
         onStart?.(runId);
       });
     } catch (error) {
@@ -5032,6 +5057,20 @@ export class Engine {
     return this.executors(projectId);
   }
 
+  // The walls a call or a command started now runs behind, as its record keeps them (the audit trail, slice 5). The
+  // wall is made from the service's own environment, and is replaced only while no call runs.
+  private walls(): string {
+    return recordedWalls(this.wall.containment, process.env);
+  }
+
+  // What an attempt started now runs under: its walls, the model the executor's settings name (until the program
+  // reports the ones that ran) and the account the program was logged in to when it was last looked at.
+  private attemptCircumstances(executor: ExecutorAdapter, projectId: string): { walls: string; model: string | null; accountFingerprint: string | null } {
+    const choice = latestExecutorChoice(this.db, projectId);
+    const named = executor.model ?? (choice !== undefined && choice.executor === executor.name ? (choice.settings?.model ?? null) : null);
+    return { walls: this.walls(), model: named, accountFingerprint: accountOf(executor) };
+  }
+
   // The executor an order's agreement was authorized for, when that is not
   // the one chosen for its project now. An authorization is for one executor:
   // with another, someone else may pay. Such an order is not started; it stays
@@ -5183,10 +5222,12 @@ export class Engine {
     if (refused?.ended) response = { kind: 'error', message: `The service ended the call: ${endedBecause(refused)}`, retryable: false, usage: response.usage, ...(response.rejectedAnswers ? { rejectedAnswers: response.rejectedAnswers } : {}) };
     const recorded = response;
     const now = this.now();
+    const ran = reportedModels(recorded.usage);
     transaction(this.db, () => {
       finishAttempt(this.db, attemptId, recorded.kind, recorded, now);
       if (refused) recordAttemptRefusals(this.db, attemptId, { writes: refused.writes, ended: refused.ended });
       for (const entry of recorded.usage) this.recordUsage(orderId, attemptId, entry, now);
+      if (ran !== null) recordAttemptModel(this.db, attemptId, ran);
     });
     const attempt = getAttempt(this.db, attemptId);
     if (!attempt) throw new Error(`Attempt ${attemptId} vanished.`);
@@ -5640,6 +5681,19 @@ const CALL_ENDED_START = 'The call has ended: no process can start.';
 const CALL_ENDED_RUN = 'The call has ended: no command can run.';
 const CALL_ENDED_COPY = 'The call has ended: the copy of the project it ran in is gone.';
 const ONE_AT_A_TIME = 'An executor call runs one process at a time: the one before has not ended.';
+
+// The keyed fingerprint of the account an executor's program was logged in to, where the adapter knows one. The adapter
+// interface names no account; an adapter that reads it (ClaudeCodeExecutor) gives `accountFingerprint`.
+function accountOf(executor: ExecutorAdapter): string | null {
+  const fingerprint = (executor as { readonly accountFingerprint?: unknown }).accountFingerprint;
+  return typeof fingerprint === 'string' ? fingerprint : null;
+}
+
+// The models a call's usage reports, each once, in the order they were reported, joined by ", "; null where none named one.
+function reportedModels(usage: readonly UsageEntry[]): string | null {
+  const names = [...new Set(usage.flatMap((entry) => (entry.models ?? []).map((m) => m.model)))];
+  return names.length > 0 ? names.join(', ') : null;
+}
 
 function endedBecause(refusals: AttemptRefusals): string {
   const paths = refusals.writes.map((w) => w.path);

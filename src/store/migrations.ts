@@ -1098,6 +1098,41 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // What each call and decision ran under (the audit trail, slice 5). Rows written before this migration read NULL in
+    // every new column: nothing is filled in after the fact.
+    //
+    // walls: the walls the call or command ran behind, as JSON, a list of records with their purpose. Today there is one,
+    // { "purpose": "call", "mode": "bwrap" | "srt" | "off" | "unavailable", "from": "setting" | "variable" | "default" };
+    // a wall around an agent's actions is added beside it later, with another purpose, without changing this shape.
+    // vigivela_version: the version of Vigivela that made the call.
+    // model (attempts): the models the program reported for the call, in its order, joined by ", "; else the model the
+    // executor's settings named; NULL when neither named one.
+    // account_fingerprint: for a call of a program that names the account it is logged in to, an HMAC-SHA256 (hex) of that
+    // name, with a key the state directory keeps. Never the account itself.
+    version: 27,
+    sql: `
+      ALTER TABLE attempts ADD COLUMN walls TEXT;
+      ALTER TABLE attempts ADD COLUMN vigivela_version TEXT;
+      ALTER TABLE attempts ADD COLUMN model TEXT;
+      ALTER TABLE attempts ADD COLUMN account_fingerprint TEXT;
+
+      ALTER TABLE role_calls ADD COLUMN walls TEXT;
+      ALTER TABLE role_calls ADD COLUMN vigivela_version TEXT;
+      ALTER TABLE role_calls ADD COLUMN account_fingerprint TEXT;
+
+      ALTER TABLE check_runs ADD COLUMN walls TEXT;
+      ALTER TABLE check_runs ADD COLUMN vigivela_version TEXT;
+
+      ALTER TABLE tryouts ADD COLUMN walls TEXT;
+      ALTER TABLE tryouts ADD COLUMN vigivela_version TEXT;
+      ALTER TABLE tryouts ADD COLUMN account_fingerprint TEXT;
+
+      ALTER TABLE canary_runs ADD COLUMN walls TEXT;
+      ALTER TABLE canary_runs ADD COLUMN vigivela_version TEXT;
+      ALTER TABLE canary_runs ADD COLUMN account_fingerprint TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

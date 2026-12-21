@@ -9,6 +9,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ErrorRecord, OrderStatus } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
+import { VERSION } from '../../src/core/version.ts';
 import { cleanup, queryDb, runCli, startService } from '../helpers/harness.ts';
 import {
   acceptChecks,
@@ -705,6 +706,22 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
     [
       ['start', 'shadow', 'allow', 'inside-the-project', 'approve', 1],
       ['change', 'auto', 'allow', 'inside-the-project', null, null],
+    ],
+  );
+  // The person's approval names the policy in force when they decided (the audit trail, slice 5); the grant it made stays
+  // without one, since a person granted it, not a policy.
+  const approvals = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM journal WHERE kind = 'order.approve' AND order_id = ? AND outcome = 'done'", orderId);
+  assert.deepEqual(approvals.map((a) => (JSON.parse(a.payload) as { policyDigest?: unknown }).policyDigest), [shown.basic.digest], 'the approval holds the digest of the policy in force');
+  assert.equal(grants(d, orderId)[0]?.policy_digest, null);
+  // The roles' calls record the wall they ran behind, here the wall of the service's own choice, and the version of
+  // Vigivela that made them; this executor names no account.
+  const SRT_BY_DEFAULT = [{ purpose: 'call', mode: 'srt', from: 'default' }];
+  const roleCalls = queryDb<Record<string, unknown>>(d.sb, 'SELECT * FROM role_calls WHERE order_id = ? ORDER BY rowid', orderId);
+  assert.deepEqual(
+    roleCalls.map((r) => [r.purpose, typeof r.walls === 'string' ? JSON.parse(r.walls) : r.walls, r.vigivela_version, r.account_fingerprint]),
+    [
+      ['negotiate', SRT_BY_DEFAULT, VERSION, null],
+      ['arbitrate', SRT_BY_DEFAULT, VERSION, null],
     ],
   );
 

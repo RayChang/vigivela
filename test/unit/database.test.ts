@@ -463,11 +463,13 @@ test('a version 11 database with check runs opens with every row as it was, and 
   after.forEach((row, i) => {
     const before = expected[i] ?? {};
     for (const [column, value] of Object.entries(before)) assert.deepEqual(row[column], value, `check_runs.${column}`);
-    // The two columns the migration added hold nothing for a row that existed before it.
+    // The columns the migrations added (12, and 27's wall and version) hold nothing for a row that existed before them.
     assert.equal(row.role_call_id, null);
     assert.equal(row.argv, null);
+    assert.equal(row.walls, null);
+    assert.equal(row.vigivela_version, null);
   });
-  assert.deepEqual(Object.keys(after[0] ?? {}).filter((c) => !(c in (expected[0] ?? {}))), ['role_call_id', 'argv']);
+  assert.deepEqual(Object.keys(after[0] ?? {}).filter((c) => !(c in (expected[0] ?? {}))), ['role_call_id', 'argv', 'walls', 'vigivela_version']);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
 
   // The reason for the migration: a run the evaluator made in a judge call.

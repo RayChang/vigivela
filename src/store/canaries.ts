@@ -18,6 +18,7 @@ import {
 } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { ProcessRecord } from '../executor/process.ts';
+import { VERSION } from '../core/version.ts';
 import type { Database } from './database.ts';
 
 // --- Cases --------------------------------------------------------------------------
@@ -132,14 +133,24 @@ function toRun(r: RawRun): CanaryRun {
   };
 }
 
-export function insertRun(db: Database, run: Pick<CanaryRun, 'runId' | 'projectId' | 'policyDigest' | 'checkSetDigest' | 'evaluator' | 'startedAt'>): void {
-  db.query('INSERT INTO canary_runs (run_id, project_id, policy_digest, check_set_digest, evaluator, started_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+// `circumstances` (the audit trail, slice 5): the walls the run's calls run behind (engine/wall.ts recordedWalls) and the
+// keyed fingerprint of the account the evaluator's program was logged in to when the run began. The version of Vigivela
+// is recorded with every run. None of them is in the run as the service shows it.
+export function insertRun(
+  db: Database,
+  run: Pick<CanaryRun, 'runId' | 'projectId' | 'policyDigest' | 'checkSetDigest' | 'evaluator' | 'startedAt'>,
+  circumstances: { walls: string | null; accountFingerprint: string | null } | null = null,
+): void {
+  db.query('INSERT INTO canary_runs (run_id, project_id, policy_digest, check_set_digest, evaluator, started_at, walls, vigivela_version, account_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
     run.runId,
     run.projectId,
     run.policyDigest,
     run.checkSetDigest,
     run.evaluator,
     run.startedAt,
+    circumstances?.walls ?? null,
+    VERSION,
+    circumstances?.accountFingerprint ?? null,
   );
 }
 

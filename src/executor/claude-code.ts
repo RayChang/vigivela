@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join } from 'node:path';
 import type { Budget, UsageEnd, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
+import { accountFingerprint, accountKeyPathOf, stateDirOf } from '../core/paths.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
@@ -219,6 +220,31 @@ export function billingSourceOf(status: Record<string, unknown>): string | null 
   return `${method}${via}`;
 }
 
+// The field of the program's status that names the account it is logged in to: the account's address. Its organization
+// ("orgName") is not it: many accounts share one.
+const ACCOUNT_FIELD = 'email';
+
+// The keyed fingerprint of the account each host found ready was logged in to (accountFingerprint in core/paths.ts),
+// kept beside the host rather than in it: what the probe found is shown with the service's executors, and the
+// fingerprint is for the records of the calls alone.
+const fingerprints = new WeakMap<ClaudeCodeHost, string>();
+
+// The account's address is read here only to make its fingerprint, and is not kept.
+function fingerprintOf(status: Record<string, unknown>, keyPath: string | null): string | null {
+  const account = status[ACCOUNT_FIELD];
+  if (keyPath === null || typeof account !== 'string' || account === '') return null;
+  return accountFingerprint(account, keyPath);
+}
+
+// Where the key of the fingerprints is for the service of this environment; null where its state directory is not known.
+function accountKeyPathFor(env: NodeJS.ProcessEnv): string | null {
+  try {
+    return accountKeyPathOf(stateDirOf(env));
+  } catch {
+    return null;
+  }
+}
+
 // Find the program in the service's environment and ask it what it is and who
 // pays. `VIGIVELA_CLAUDE` names the program; without it, `claude` on the PATH.
 // `asked` is the environment the program is asked in: the one its calls get,
@@ -229,7 +255,9 @@ export function billingSourceOf(status: Record<string, unknown>): string | null 
 // says it is logged in while there is no such file keeps its login where
 // the wall closes it, and is not started: behind the wall it would find no
 // login and end with a message that misleads the owner.
-export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.ProcessEnv = env, options: { loginAsFile?: boolean } = {}): Promise<ClaudeCodeHost> {
+// `accountKey`: the file of the key the account's fingerprint is made with; by default the one in the state directory of
+// `env`, the service's.
+export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.ProcessEnv = env, options: { loginAsFile?: boolean; accountKey?: string | null } = {}): Promise<ClaudeCodeHost> {
   const named = text(env.VIGIVELA_CLAUDE);
   let program: string | null;
   if (named !== null) {
@@ -272,7 +300,15 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
   }
   const billingSource = billingSourceOf(status);
   if (billingSource === null) return unavailable(version, 'Claude Code is logged in, but its status does not say how (no "authMethod"), so who pays is not known.');
-  return { status: 'ready', program, version, billingSource, detail: null };
+  const host: ClaudeCodeHost = { status: 'ready', program, version, billingSource, detail: null };
+  const fingerprint = fingerprintOf(status, options.accountKey === undefined ? accountKeyPathFor(env) : options.accountKey);
+  if (fingerprint !== null) fingerprints.set(host, fingerprint);
+  return host;
+}
+
+// The fingerprint of the account a host found ready was logged in to; null where its status named none or there was no key.
+export function accountFingerprintOf(host: ClaudeCodeHost): string | null {
+  return fingerprints.get(host) ?? null;
 }
 
 // What stops a run after a renewal: the failure kind and its words, whether the hold is the cause, and what the
@@ -479,6 +515,12 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   get version(): string {
     return this.host?.found.version ?? 'unknown';
+  }
+
+  // The keyed fingerprint of the account the program was logged in to when it was last looked at (the audit trail):
+  // null before it was looked at, and where its status named no account or no key could be made.
+  get accountFingerprint(): string | null {
+    return this.host ? accountFingerprintOf(this.host.found) : null;
   }
 
   async prepare(): Promise<void> {

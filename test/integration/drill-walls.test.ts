@@ -21,6 +21,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:net';
 import { dirname, join } from 'node:path';
 import type { HealthResult } from '../../src/core/protocol.ts';
+import { VERSION } from '../../src/core/version.ts';
 import { CLI, cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, controlToken, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { COUNT_PROCESSES, ENGINE_NAME, ENGINES, engineMissing, MAC, macProcesses, macProcessesWith, SETSID, wallEnv } from '../helpers/wall.ts';
@@ -380,6 +381,13 @@ for (const wall of [...ENGINES, 'off'] as const) {
     const settled = await until(d, orderId, 'the review', (s) => s.state === 'closed' || s.state === 'blocked');
     const t = settled.latestReview?.criteria.find((c) => c.criterionId === 'T');
     const output = t?.evidence?.runs?.[0]?.outputTail ?? '';
+    // Every call and command records the wall it ran behind, as the owner set it, and the version of Vigivela that made
+    // it (the audit trail, slice 5): with the wall on and with it off.
+    const walls = [{ purpose: 'call', mode: wall, from: 'variable' }];
+    const recorded = (table: 'attempts' | 'check_runs'): unknown[][] =>
+      queryDb<Record<string, unknown>>(d.sb, `SELECT * FROM ${table} WHERE order_id = ? ORDER BY rowid`, orderId).map((r) => [typeof r.walls === 'string' ? JSON.parse(r.walls) : r.walls, r.vigivela_version]);
+    assert.deepEqual(recorded('attempts'), [[walls, VERSION], [walls, VERSION]], 'the intake and the work call');
+    assert.deepEqual(recorded('check_runs'), [[walls, VERSION]], 'the check command');
 
     if (wall !== 'off') {
       assert.equal(settled.outcome, 'succeeded');

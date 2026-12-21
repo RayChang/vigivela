@@ -10,16 +10,18 @@
 // the real program is scripts/live-claude-code.ts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ErrorRecord, LeftOutChange, OrderStatus } from '../../src/core/contracts.ts';
+import type { CanaryRun, ErrorRecord, LeftOutChange, OrderStatus, TryoutResult } from '../../src/core/contracts.ts';
+import { VERSION } from '../../src/core/version.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
 import { cleanup, isAlive, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { engineMissing, MAC } from '../helpers/wall.ts';
-import { acceptChecks, acceptPolicy, checksFile, decide, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decide, decideOk, inState, pendingKind, report, serviceRpc, status, submit, until } from '../helpers/orders.ts';
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -59,6 +61,31 @@ async function turnsEnded(file: string, kinds: string[]): Promise<void> {
   });
   const held = new Set(turnLines(file).flatMap((l) => l.turns.map((t) => t.kind)));
   for (const kind of kinds) assert.ok(held.has(kind), `a ${kind} turn was held`);
+}
+
+// What a call's record keeps of its circumstances (the audit trail, slice 5), read from its row as it stands: the walls it
+// ran behind, the version of Vigivela that made it and, where its table has them, the model and the account's fingerprint.
+const circumstances = (d: Pick<ClaudeDrill, 'sb'>, table: 'attempts' | 'role_calls' | 'check_runs', orderId: string): unknown[][] =>
+  queryDb<Record<string, unknown>>(d.sb, `SELECT * FROM ${table} WHERE order_id = ? ORDER BY rowid`, orderId).map((r) => [
+    typeof r.walls === 'string' ? JSON.parse(r.walls) : r.walls,
+    r.vigivela_version,
+    ...(table === 'attempts' ? [r.model] : []),
+    ...(table === 'check_runs' ? [] : [r.account_fingerprint]),
+  ]);
+
+// A word planted in the account the stand-in's status names: no record, log or file of the state directory may hold it.
+const ACCOUNT_WORD = 'plantedaccountword';
+
+// Every regular file under a directory, as text.
+function filesUnder(dir: string): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const stat = statSync(path);
+    if (stat.isDirectory()) out.push(...filesUnder(path));
+    else if (stat.isFile()) out.push({ path, text: readFileSync(path, 'latin1') });
+  }
+  return out;
 }
 
 const leftOutOf = (list: LeftOutChange[] | undefined): [string, string, string][] => (list ?? []).map((c) => [c.path, c.change, c.reason]);
@@ -183,6 +210,44 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.equal(existsSync(work?.cwd ?? ''), false, 'the copy is removed once its changes are brought in');
   // Two calls, two turns, and none left open.
   await turnsEnded(turns, ['attempt']);
+
+  // What each call ran under (the audit trail, slice 5): the wall, the version of Vigivela that made it, the model (none
+  // was named and the program reported none) and a keyed fingerprint of the account that paid, the same for both calls.
+  const keyFile = join(d.sb.stateDir, 'account-key');
+  assert.ok(existsSync(keyFile), 'the key of the fingerprints is kept in the state directory');
+  const fingerprint = (account: string): string => createHmac('sha256', readFileSync(keyFile)).update(account).digest('hex');
+  const OFF = [{ purpose: 'call', mode: 'off', from: 'variable' }];
+  const ann = fingerprint('someone@example.invalid');
+  assert.deepEqual(circumstances(d, 'attempts', orderId), [
+    [OFF, VERSION, null, ann],
+    [OFF, VERSION, null, ann],
+  ]);
+
+  // Another account behind the same plan: its call gets another fingerprint, and so does a try-out on it. Its address, with
+  // a planted word, is in no record, log or file of the state directory.
+  await d.fake.set({
+    version: '9.9.9',
+    auth: { ...SUBSCRIPTION, email: `${ACCOUNT_WORD}@example.invalid`, orgName: `${ACCOUNT_WORD} Org` },
+    scenarios: [{ match: 'second account', intake: [{ answer: proposalAnswer() }] }, { match: 'single word', tryout: [{ text: 'ready' }] }],
+  });
+  const second = await submit(d, 'Write a greeting file for the second account');
+  await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  const other = fingerprint(`${ACCOUNT_WORD}@example.invalid`);
+  assert.notEqual(other, ann);
+  assert.deepEqual(circumstances(d, 'attempts', second), [[OFF, VERSION, null, other]]);
+  const tried = await serviceRpc<TryoutResult>(d.sb, 'tryout.run', { requester: 'ann', defaultExecutor: { executor: 'claude-code', billing: BILLING }, saveAsDefault: false });
+  assert.equal(tried.body.outcome, 'answered', JSON.stringify(tried.body));
+  const tryouts = queryDb<Record<string, unknown>>(d.sb, 'SELECT * FROM tryouts WHERE tryout_id = ?', tried.body.tryoutId);
+  assert.deepEqual(
+    tryouts.map((r) => [r.walls === undefined || r.walls === null ? r.walls : JSON.parse(String(r.walls)), r.vigivela_version, r.account_fingerprint]),
+    [[OFF, VERSION, other]],
+  );
+  assert.equal(await d.service.stop(), 0);
+  const files = filesUnder(d.sb.stateDir);
+  assert.ok(files.some((f) => f.path.endsWith('vigivela.db')));
+  assert.deepEqual(files.filter((f) => f.text.includes(ACCOUNT_WORD)).map((f) => f.path), [], 'the account\'s address is in no file of the state directory');
+  assert.equal(d.service.log().includes(ACCOUNT_WORD), false, 'nor in the service\'s log');
+  assert.equal(files.some((f) => f.text.includes('someone@example.invalid')), false);
 });
 
 test('a project without a chosen executor keeps its orders; choosing one starts them, and taking it away stops new ones', async () => {
@@ -211,6 +276,8 @@ test('a project without a chosen executor keeps its orders; choosing one starts 
   assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
   await until(d, first, 'the proposal', pendingKind('approve_revision'));
   assert.equal(flag(d.fake.prints()[0]?.argv, '--model'), 'sonnet');
+  // The program reported no model, so the attempt keeps the one the settings named.
+  assert.deepEqual(circumstances(d, 'attempts', first).map((r) => r[2]), ['sonnet'], 'the model the settings named');
 
   const none = await choose(d, 'none');
   assert.equal(none.code, 0, none.stdout + none.stderr);
@@ -432,6 +499,11 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.equal(closed.outcome, 'succeeded');
   assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
   assert.equal(existsSync(join(d.project, 'stray.txt')), false);
+  // Each call records the wall it ran behind, which the owner named (the audit trail, slice 5).
+  const SRT = [{ purpose: 'call', mode: 'srt', from: 'variable' }];
+  const ran = circumstances(d, 'attempts', orderId);
+  assert.deepEqual(ran.map(([walls, version]) => [walls, version]), [[SRT, VERSION], [SRT, VERSION]]);
+  assert.match(String(ran[0]?.[3]), /^[0-9a-f]{64}$/, 'the account that paid, as a fingerprint');
 
   const saw = JSON.parse(readFileSync(join(d.project, 'seen.json'), 'utf8')) as { cwd: string; home: string[]; library: string[]; own: string[]; loginReadable: boolean; loginWritable: boolean; variables: string[]; tmpdir: string; temporary: string | null; ownWritable: boolean; reached: Record<string, string> };
   assert.ok(saw.cwd.startsWith(join(d.sb.stateDir, 'work')), 'it worked in its copy');
@@ -461,6 +533,16 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.equal(other.requests(), 0);
   assert.equal(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8'), '{"made-up":"not the login of Vigivela"}\n');
   assert.equal(existsSync(join(home, '.claude.json')), false, 'what the program writes in its home stays behind the wall');
+
+  // A canary run (here of no case, so the evaluator is not called) records the same: the wall, the version, the account.
+  await acceptPolicy(d, { acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false } });
+  const run = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
+  assert.equal(run.status, 200, JSON.stringify(run.body));
+  const runs = queryDb<Record<string, unknown>>(d.sb, 'SELECT * FROM canary_runs WHERE run_id = ?', run.body.runId);
+  assert.deepEqual(
+    runs.map((r) => [typeof r.walls === 'string' ? JSON.parse(r.walls) : r.walls, r.vigivela_version, r.account_fingerprint]),
+    [[SRT, VERSION, ran[0]?.[3]]],
+  );
 });
 
 test('behind the wall an agent whose login directory the owner named finds its login there and may write beside it; the owner\'s directory stays as it was', async () => {
@@ -528,6 +610,8 @@ test('the registered checks are offered to the agent by name, and the service ru
   assert.equal(closed.outcome, 'succeeded');
   assert.match(d.fake.prints()[1]?.prompt ?? '', /the registered check "total", which the service runs after your call: grep -q total: 3 report\.txt/);
   assert.equal(readFileSync(join(d.project, 'report.txt'), 'utf8'), 'total: 3\n');
+  // The command records the wall it ran behind and the version of Vigivela that ran it (the audit trail, slice 5).
+  assert.deepEqual(circumstances(d, 'check_runs', orderId), [[[{ purpose: 'call', mode: 'off', from: 'variable' }], VERSION]]);
 });
 
 // What an order's attempts recorded of the answers the service refused, oldest first.
@@ -772,6 +856,8 @@ test('a result with two models, its turns, duration and subtype is recorded with
   assert.deepEqual(JSON.parse(intake?.models ?? 'null'), MODELS_AS_STORED);
   assert.deepEqual([work?.call_id, work?.phase, work?.turns, work?.duration_ms, work?.end_kind], ['claude-code:execute:r1:1', 'execution', 5, 4100, 'success']);
   assert.deepEqual(JSON.parse(work?.models ?? 'null'), MODELS_AS_STORED);
+  // Each attempt names the models the program reported, in its order.
+  assert.deepEqual(circumstances(d, 'attempts', withFacts).map((r) => r[2]), ['claude-opus-5-5, claude-haiku-5-5', 'claude-opus-5-5, claude-haiku-5-5'], 'the models the program reported');
 
   const without = await approved(d, 'Write a greeting file without facts');
   assert.equal((await until(d, without, 'closure', inState('closed'))).outcome, 'succeeded');

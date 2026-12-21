@@ -4,7 +4,8 @@
 // adapter behaves around the process the service starts for it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
@@ -143,7 +144,9 @@ async function program(dir: string, body: string): Promise<string> {
 
 test('the program is found, asked its version and who pays; each way it can be missing has its own status', async () => {
   const dir = await makeTempDir('vgv-cc-');
-  const env = (extra: Record<string, string>): NodeJS.ProcessEnv => ({ PATH: '/usr/bin:/bin', HOME: dir, ...extra });
+  // A state directory of the test's own: a program logged in to an account has the key of its fingerprint made there.
+  const state = join(dir, 'state');
+  const env = (extra: Record<string, string>): NodeJS.ProcessEnv => ({ PATH: '/usr/bin:/bin', HOME: dir, VIGIVELA_STATE_DIR: state, ...extra });
   const status = `{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max","email":"someone@example.invalid"}`;
   const good = await program(dir, `case "$1" in --version) echo "2.1.346 (Claude Code)";; auth) echo '${status}';; esac`);
 
@@ -157,13 +160,13 @@ test('the program is found, asked its version and who pays; each way it can be m
   assert.equal((await probeClaudeCode(withKey, env({}))).billingSource, 'subscription:max');
   assert.equal((await probeClaudeCode(env({ VIGIVELA_CLAUDE: keyed }), withKey)).billingSource, 'api_key:ANTHROPIC_API_KEY');
   // Without the variable it is looked for on the PATH of the service.
-  assert.equal((await probeClaudeCode({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir })).program, good);
+  assert.equal((await probeClaudeCode({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir, VIGIVELA_STATE_DIR: state })).program, good);
 
   const missing = await probeClaudeCode(env({ VIGIVELA_CLAUDE: join(dir, 'nowhere') }));
   assert.equal(missing.status, 'not_installed');
   assert.match(missing.detail ?? '', /not a program the service can start/);
   assert.equal((await probeClaudeCode(env({ VIGIVELA_CLAUDE: 'claude' }))).status, 'not_installed', 'a name is not a path');
-  const absent = await probeClaudeCode({ PATH: join(dir, 'empty'), HOME: dir });
+  const absent = await probeClaudeCode({ PATH: join(dir, 'empty'), HOME: dir, VIGIVELA_STATE_DIR: state });
   assert.equal(absent.status, 'not_installed');
   assert.match(absent.detail ?? '', /not on the PATH of the service/);
 
@@ -202,6 +205,57 @@ test('the program is found, asked its version and who pays; each way it can be m
   for (const found of [missing, absent, noLogin, unreadable, versionless, failed, unknownPayer, unrunnable]) {
     assert.doesNotMatch(found.detail ?? '', /vgv-cc-|\/tmp\/|nowhere/, found.detail ?? '');
   }
+});
+
+// --- Whose account paid -------------------------------------------------------------------
+
+// The audit trail, slice 5 (decision 4): of the account the program is logged in to, only a keyed fingerprint is kept. It is
+// made from the status's "email", the field that names the account, with a key of 32 random bytes that the state directory
+// keeps (made at its first need, mode 0600). The address itself is in no field of what the probe found.
+test('the account is known only by a keyed fingerprint of the status\'s "email", made with a key the state directory keeps', async () => {
+  const dir = await makeTempDir('vgv-cc-account-');
+  const state = join(dir, 'state');
+  await mkdir(state, { mode: 0o700 });
+  const keyFile = join(state, 'account-key');
+  const statusWith = (fields: Record<string, unknown>): string =>
+    JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max', orgName: 'Example Org', ...fields });
+  const answering = async (status: string): Promise<string> => program(await makeTempDir('vgv-cc-'), `case "$1" in --version) echo "2.1.346 (Claude Code)";; auth) echo '${status}';; esac`);
+  const envOf = (path: string, stateDir = state): NodeJS.ProcessEnv => ({ PATH: '/usr/bin:/bin', HOME: dir, VIGIVELA_STATE_DIR: stateDir, VIGIVELA_CLAUDE: path });
+  // What the adapter says of the account after it looked at the program, as the service reads it before it records a call.
+  const fingerprintOf = async (status: string, stateDir = state): Promise<unknown> => {
+    const path = await answering(status);
+    const executor = new ClaudeCodeExecutor(SETTINGS, () => probeClaudeCode(envOf(path, stateDir)));
+    await executor.prepare();
+    return (executor as unknown as { accountFingerprint?: unknown }).accountFingerprint;
+  };
+
+  // A status that names no account gives no fingerprint, and no key is made for it.
+  assert.equal(await fingerprintOf(statusWith({})), null, 'a status without "email" gives no fingerprint');
+  assert.equal(existsSync(keyFile), false, 'no key is made where none is needed');
+
+  const ann = await fingerprintOf(statusWith({ email: 'ann@example.invalid' }));
+  assert.ok(existsSync(keyFile), 'the key is made at its first need, in the state directory');
+  const key = readFileSync(keyFile);
+  assert.equal(key.length, 32, 'the key is 32 random bytes');
+  assert.equal(statSync(keyFile).mode & 0o777, 0o600, 'only the user may read the key');
+  assert.equal(ann, createHmac('sha256', key).update('ann@example.invalid').digest('hex'), 'the fingerprint is the HMAC-SHA256 of the account under the key');
+  assert.equal(await fingerprintOf(statusWith({ email: 'ann@example.invalid', orgName: 'Another Org' })), ann, 'one account, one fingerprint, whatever its organization');
+  const bob = await fingerprintOf(statusWith({ email: 'bob@example.invalid' }));
+  assert.equal(bob, createHmac('sha256', key).update('bob@example.invalid').digest('hex'), 'another account, another fingerprint');
+  assert.notEqual(bob, ann);
+  assert.deepEqual(readFileSync(keyFile), key, 'the key is kept, not made again');
+  assert.equal(await fingerprintOf(statusWith({ email: '' })), null, 'an empty field names no account');
+  assert.equal(await fingerprintOf(statusWith({ email: 7 })), null, 'a field that is not text names no account');
+
+  // Where the key cannot be made there is no fingerprint, and no error.
+  assert.equal(await fingerprintOf(statusWith({ email: 'ann@example.invalid' }), join(dir, 'nowhere')), null, 'without a key, no fingerprint');
+  assert.equal(existsSync(join(dir, 'nowhere')), false, 'the state directory is not made for the key');
+
+  // What the probe found holds the billing source, and nothing of the account: not its address, not its fingerprint.
+  const host = await probeClaudeCode(envOf(await answering(statusWith({ email: 'ann@example.invalid' }))));
+  assert.deepEqual([host.status, host.billingSource], ['ready', 'subscription:max']);
+  assert.doesNotMatch(JSON.stringify(host), /example\.invalid|Example Org/);
+  assert.equal(JSON.stringify(host).includes(ann as string), false, 'the fingerprint is not shown with the host');
 });
 
 // --- What a call used ---------------------------------------------------------------------

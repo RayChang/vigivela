@@ -34,7 +34,7 @@ import {
   revokeAuthorization,
 } from '../store/execution.ts';
 import { getOrder, type OrderRow } from '../store/orders.ts';
-import { recordPersonDecision } from '../store/policy.ts';
+import { latestPolicySet, recordPersonDecision } from '../store/policy.ts';
 import { getProjectById } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { digest, requireProject, statusOf, type ServiceContext } from './handlers.ts';
@@ -441,7 +441,9 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
     if (row.state === 'closed') throw notPending(row, COMMAND[method]);
     const now = ctx.now();
     const actor = `person:${params.requester ?? 'unknown'}`;
-    if (act) act.record(db, { ...payload, brief: briefShown(ctx, row) });
+    // The policy in force when the person decided (the audit trail, slice 5): its digest, or null where none was accepted.
+    // A grant a person makes still names no policy (grantRevision).
+    if (act) act.record(db, { ...payload, brief: briefShown(ctx, row), policyDigest: latestPolicySet(db, project.projectId)?.digest ?? null });
     // Every event the decision writes names its act and the interface it came through.
     const writes = <T>(write: () => T): T => writingFor(db, { actId: act?.entryId ?? null, via }, write);
     // The blocks the order waited on end with this decision: a person is the

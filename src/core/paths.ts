@@ -1,4 +1,5 @@
-import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
+import { createHmac, randomBytes } from 'node:crypto';
+import { chmodSync, closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { VigivelaError } from './errors.ts';
@@ -12,6 +13,8 @@ export interface VigivelaPaths {
   logPath: string;
   // The control token of the running service (service/control.ts).
   tokenPath: string;
+  // The key of the accounts' fingerprints (accountFingerprint below).
+  accountKeyPath: string;
 }
 
 // The longest path a Unix socket may have: `sun_path` holds 108 bytes on Linux
@@ -44,8 +47,7 @@ function currentUid(): number {
 // runtime directory. VIGIVELA_STATE_DIR and VIGIVELA_RUNTIME_DIR override both,
 // which is how tests run a service with temporary storage.
 export function resolvePaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): VigivelaPaths {
-  const stateHome = absoluteOrUndefined(env.XDG_STATE_HOME) ?? join(homedir(), '.local', 'state');
-  const stateDir = override(env, 'VIGIVELA_STATE_DIR') ?? join(stateHome, 'vigivela');
+  const stateDir = stateDirOf(env);
 
   const xdgRuntime = absoluteOrUndefined(env.XDG_RUNTIME_DIR);
   const runtimeDir =
@@ -69,7 +71,85 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env, platform: Nod
     socketPath,
     logPath: join(stateDir, 'service.log'),
     tokenPath: join(stateDir, 'control-token'),
+    accountKeyPath: accountKeyPathOf(stateDir),
   };
+}
+
+// The service's state directory, for an environment.
+export function stateDirOf(env: NodeJS.ProcessEnv): string {
+  const stateHome = absoluteOrUndefined(env.XDG_STATE_HOME) ?? join(homedir(), '.local', 'state');
+  return override(env, 'VIGIVELA_STATE_DIR') ?? join(stateHome, 'vigivela');
+}
+
+// The key of the accounts' fingerprints: 32 random bytes in a file of the state directory, readable by the user alone.
+export function accountKeyPathOf(stateDir: string): string {
+  return join(stateDir, 'account-key');
+}
+
+const ACCOUNT_KEY_BYTES = 32;
+
+// A keyed fingerprint of the name of an account a program is logged in to (the audit trail, decision 4): the HMAC-SHA256
+// (hex) of the name, with the key in keyPath, made at its first need. The same account gives the same fingerprint on this
+// machine, another account another, and nobody without the key can tell from it which account it was. The name is used
+// for this and nothing else: it is never kept, logged or put in an error. Where the key cannot be read or made (no state
+// directory, a file that is not the key) there is no fingerprint, and no error: a call is not stopped for its record.
+export function accountFingerprint(account: string, keyPath: string): string | null {
+  const key = accountKey(keyPath);
+  return key === null ? null : createHmac('sha256', key).update(account, 'utf8').digest('hex');
+}
+
+function accountKey(keyPath: string): Buffer | null {
+  try {
+    return readKey(keyPath) ?? makeKey(keyPath);
+  } catch {
+    return null;
+  }
+}
+
+// The key as it is kept, or null where there is no file. A file that is not the key (a link, another size) is not used.
+function readKey(keyPath: string): Buffer | null {
+  let stat;
+  try {
+    stat = lstatSync(keyPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!stat.isFile() || stat.uid !== currentUid() || stat.size !== ACCOUNT_KEY_BYTES) throw new Error('not the key');
+  if ((stat.mode & 0o077) !== 0) chmodSync(keyPath, 0o600);
+  const key = readFileSync(keyPath);
+  if (key.length !== ACCOUNT_KEY_BYTES) throw new Error('not the key');
+  return key;
+}
+
+// Made whole beside its place and linked there, so that a reader finds the whole key or none; where another process made
+// it first, its key is the one.
+function makeKey(keyPath: string): Buffer | null {
+  const temporary = `${keyPath}.${process.pid}.${randomBytes(6).toString('hex')}`;
+  const key = randomBytes(ACCOUNT_KEY_BYTES);
+  let fd: number | null = null;
+  try {
+    fd = openSync(temporary, 'wx', 0o600);
+    chmodSync(temporary, 0o600);
+    writeSync(fd, key);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = null;
+    try {
+      linkSync(temporary, keyPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return readKey(keyPath);
+      throw error;
+    }
+    return key;
+  } finally {
+    if (fd !== null) closeSync(fd);
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Never made, or gone.
+    }
+  }
 }
 
 // Create a directory only the current user can enter, or verify an existing one.

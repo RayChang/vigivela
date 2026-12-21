@@ -2,6 +2,7 @@
 import type { CheckSet, CommandRun, RegisteredCheck } from '../core/contracts.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { ProcessRecord } from '../executor/process.ts';
+import { VERSION } from '../core/version.ts';
 import type { Database } from './database.ts';
 
 // --- Accepted check sets ----------------------------------------------------------
@@ -92,12 +93,15 @@ function toCheckRun(r: RawCheckRun): CheckRunRow {
 }
 
 // Record a command the service just started, before anything else happens.
+// `walls` (the audit trail, slice 5): the walls the command ran behind (engine/wall.ts recordedWalls). The version of
+// Vigivela that ran it is recorded with every run.
 export function insertCheckRun(
   db: Database,
   run: Pick<CheckRunRow, 'runId' | 'orderId' | 'revision' | 'attemptId' | 'criterionId' | 'checkName' | 'process' | 'startedAt'> & Partial<Pick<CheckRunRow, 'roleCallId' | 'argv'>>,
+  walls: string | null = null,
 ): void {
   db.query(
-    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id, argv) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id, argv, walls, vigivela_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     run.runId,
     run.orderId,
@@ -109,6 +113,8 @@ export function insertCheckRun(
     run.startedAt,
     run.roleCallId ?? null,
     run.argv ? JSON.stringify(run.argv) : null,
+    walls,
+    VERSION,
   );
 }
 
