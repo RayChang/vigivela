@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-21] capture | A drill run without the suite's time limit
+- A drill run on its own with Bun's default of 5 seconds failed as if the product had; the suite gives each test 30.
+- Pages updated: [[lessons/agent-coordination]]
+
 ## [2026-12-21] capture | The limit of a subscription is waited out
 - Why a refused call is no attempt, the two bounds at which a person decides, and what the knowledge of the program at its limit rests on.
 - Pages updated: [[decisions/claude-code-executor]], [[decisions/autonomous-delivery]]

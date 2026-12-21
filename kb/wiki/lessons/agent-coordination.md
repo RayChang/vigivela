@@ -4,9 +4,9 @@ summary: Pitfalls found while the main session waited on workers, verifiers and 
 category: lessons
 tags: [lessons, delegation, mac, reporting]
 status: seedling
-sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md]
+sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md]
 created: 2026-12-17
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # Agent coordination lessons
@@ -42,6 +42,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The improvement plan was drawn from two studies and the pilot. Nobody read what the implementation plan recommends right after the first version, nor the open items of some thirty earlier task files, so two faults that can cost money and a call that survives its stop were in no order of work. The third had been put off for a reason that was already untrue when it was written (the sandbox runtime "is not the default wall on Linux").
 - **Signal.** The user asked whether the work had drifted, and then why things kept being missed (2026-12-20). A sweep of every leftover section found them; a trial of two minutes showed the third.
 - **Tripwire.** `tasks/open-items.md` is the one list for the project: read before a plan is made or a next step is proposed, and changed when a task ends with something left. `grep -rnE "^#+ .*(Open items|Follow-ups|Pending)" tasks/ && grep -rn "\*\*Open\*\*" kb/wiki` names every place a leftover can hide. Where an item is put off for a reason, the reason is checked against the code on the day it is written.
+
+## A drill run without the suite's time limit failed as if the product had
+
+- **Failure mode.** Asked to run only the drills a task names, the session ran `bun test <files>` and not the suite's own command, which gives each test 30 seconds (`bun test --timeout 30000`, `package.json`). A drill of the stand-in of Claude Code took 5.09 seconds, was cut off at Bun's default of 5, and went on after its service was stopped: it failed with "No vigivela service answers", an error that reads like a fault of the product.
+- **Signal.** The time beside the failure was just over 5000 ms, and the error came as an "Unhandled error between tests" after the test had ended. With `--timeout 30000` the same files passed, 60 of 60 (`tasks/2026-12-21-basic-policy-token-limits/todo.md`).
+- **Tripwire.** A test file run on its own is run with the suite's limit: `bun test --timeout 30000 <files>`. A failure near 5000 ms, or one reported between tests, is first checked against the time limit, before any hypothesis about the product.
 
 ## See Also
 
