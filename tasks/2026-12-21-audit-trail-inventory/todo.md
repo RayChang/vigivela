@@ -76,7 +76,7 @@ Started 2026-12-21 from `origin/develop` at `f6fb96d` (the inventory merged), on
 - The probe needs no network, key or coding agent, and spends nothing.
 - Decision: the journal is one new table for every act outside `order_events`, rather than a column for the caller on each of the fourteen tables that name a person. Reason: one place to read, one insert-only rule, and it also holds refusals, which have no row anywhere else.
 - Decision: the caller travels in a header, not the body, because the body of a refused request is never read.
-- Assumption: Linux gives the peer with `SO_PEERCRED`, as the probe's Linux branch expects. It is not tried; running `peer-probe.ts` on the home server falsifies or confirms it.
+- Assumption: Linux gives the peer with `SO_PEERCRED`, as the probe's Linux branch expects. Confirmed on 2026-12-21: the home server ran `peer-probe.ts` (Ubuntu 22.04, Bun 1.3.11) and reported it (see Results).
 
 ## Results (part 2)
 
@@ -96,7 +96,10 @@ Started 2026-12-21 from `origin/develop` at `f6fb96d` (the inventory merged), on
   - The reader's verdict → PASS on the second reading.
 - Not run, as the brief asked: `bun run build`, `bun run typecheck`, `bun test test/unit` and the whole suite. Nothing outside this folder changed, and `tasks/` is outside the typecheck's `include`.
 - Open:
-  - `peer-probe.ts` has not been run on Linux. Slice 2 rests on `SO_PEERCRED` there; the home server can run it with the command at its top.
   - The seven questions of the spec's section 13 are the user's. Slice 1 waits for none of them.
   - The sentences of the spec's section 14 wait for the user's agreement; `docs/` is unchanged.
   - The login part of slice 4 waits for `vigivela login` and `logout` on `develop`.
+- The Linux half of the probe, run by the home server's session from this branch (Ubuntu 22.04, Bun 1.3.11, `TMPDIR` set to a scratch directory), as a script; output as reported, pids left out:
+  - `Bun.serve` → `requestIP` null, no descriptor.
+  - `Bun.listen` → descriptor 13; `SO_PEERCRED` through `bun:ffi` → rc 0, uid 1000, gid 1000, the client's pid; `/proc` → program `nc.openbsd`, parent the server.
+  - Recorded in the spec's section 1.1, with what it says of Bun's version: 1.3.11 is the lowest that `package.json` allows, and it behaved as 1.4.5 did on the Mac. A compiled executable was tried on the Mac only.

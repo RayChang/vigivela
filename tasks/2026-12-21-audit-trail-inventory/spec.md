@@ -20,7 +20,7 @@ An order is well recorded: every change of its state is an event with an actor, 
 
 The service listens with `Bun.serve({ unix })` and admits a person's request by the control token and an interface label, both sent by the client (`src/service/server.ts:433-460`, `src/service/control.ts:70-91`). The socket is the owner's only (mode 0600), so only the owner's OS user, or root, can reach it at all. The user ID of the other end therefore says little; its process says which program asked, from which terminal, and whether the service started that program itself.
 
-The probe `peer-probe.ts` beside this file was run on a Mac with Bun 1.4.5, both as a script and as an executable made with `bun build --compile`, as Vigivela ships:
+The probe `peer-probe.ts` beside this file was run on a Mac with Bun 1.4.5, both as a script and as an executable made with `bun build --compile`, as Vigivela ships, and on the home server (Ubuntu 22.04, Bun 1.3.11) as a script:
 
 | How the server listens | What it learns of the other end |
 |---|---|
@@ -28,9 +28,11 @@ The probe `peer-probe.ts` beside this file was run on a Mac with Bun 1.4.5, both
 | `node:http` on a Unix socket | No descriptor (`req.socket._handle.fd` is undefined). |
 | `node:net` on a Unix socket | The descriptor, in an internal field (`socket._handle.fd`). |
 | `Bun.listen({ unix })` | The descriptor, as `socket.fd`; not found in Bun's documentation. |
-| That descriptor, with `bun:ffi` | `getpeereid` gave the uid and gid, and `getsockopt(SOL_LOCAL, LOCAL_PEERPID)` the pid; both matched the client process. With the pid, `proc_pidpath` gave the program (`nc`), and `ps` its parent, which was the server itself, since the server had started the client. |
+| That descriptor, with `bun:ffi` | On the Mac, `getpeereid` gave the uid and gid, and `getsockopt(SOL_LOCAL, LOCAL_PEERPID)` the pid; both matched the client process. With the pid, `proc_pidpath` gave the program (`nc`), and `ps` its parent, which was the server itself, since the server had started the client. On Linux, `getsockopt(SOL_SOCKET, SO_PEERCRED)` gave pid, uid and gid in one call, the pid equal to the client's; `/proc/<pid>` gave the program (`nc.openbsd`) and the parent, again the server. |
 
-On Linux the same is `getsockopt(SOL_SOCKET, SO_PEERCRED)`, which gives pid, uid and gid in one call, and `/proc/<pid>` for the program and the parent. **The probe has that branch, and it has not been run on Linux yet.** Bun's documentation calls `bun:ffi` experimental, "with known bugs and limitations. Do not rely on it in production." No other way was found: Bun has no API for a Unix socket's peer.
+Both systems answered alike, `Bun.serve` with nothing and `Bun.listen` with the right process. On Linux the probe ran as a script only; a compiled executable was tried on the Mac alone, and so were the rows for `node:http` and `node:net`, which come from an earlier probe that was not kept. Bun's documentation calls `bun:ffi` experimental, "with known bugs and limitations. Do not rely on it in production." No other way was found: Bun has no API for a Unix socket's peer.
+
+**Bun's version.** Vigivela asks for Bun 1.3.11 or later (`engines` in `package.json`). The two machines ran the lowest version allowed and 1.4.5, and both behaved alike, so nothing here depends on a version within that range. Two of the three things slice 2 rests on are not promised by Bun, though: `socket.fd` of `Bun.listen` is in none of its documentation that was read, and `bun:ffi` is experimental. A later Bun could change either. Slice 2 therefore has a unit test that reads the peer of a connected pair of sockets (acceptance 6), which fails on a Bun without them, and at run time a request whose process cannot be read is admitted by its token and recorded as unproven. That `Bun.serve` gives nothing is documented.
 
 Two more things were tried for slice 6. A child whose standard error is a file opened for appending (as `src/client/client.ts:133` opens `service.log`) copied the file, cut it to nothing and wrote on: the next line landed at the start of the file, with no hole. And `fstatSync(2)` told the child that its standard error was that file.
 
