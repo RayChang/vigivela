@@ -57,6 +57,7 @@ import { handleDecision } from './decisions.ts';
 import { credentialVariablesNamed, isActKind, JournalKeeper, journalCaller, recordStart, startVariables, type Act, type ErrorSink, type ProgramSeen, type ServiceNote, type StartFacts, type WallSeen } from '../store/journal.ts';
 import { testTimes } from '../core/test-times.ts';
 import { VERSION } from '../core/version.ts';
+import { isStandIn } from '../core/test-times.ts';
 import { openMigrated, type Database } from '../store/database.ts';
 import { listOpenProcessRuns } from '../store/canaries.ts';
 import { listOpenCheckRuns } from '../store/checks.ts';
@@ -409,9 +410,7 @@ function loadFaults(log: Logger): Set<Fault> {
 const EXCHANGE_FAULT_PREFIX = 'exchange_';
 function loadExchangeFaults(log: Logger): Set<ExchangePoint> {
   const faults = new Set<ExchangePoint>();
-  const program = process.env.VIGIVELA_CLAUDE;
-  const standIn = program !== undefined && program !== '' && isAbsolute(program) && existsSync(join(dirname(program), 'script.json'));
-  if (!process.env.VIGIVELA_TEST_EXECUTOR && !standIn) return faults;
+  if (!process.env.VIGIVELA_TEST_EXECUTOR && !isStandIn(process.env)) return faults;
   for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter((n) => n.startsWith(EXCHANGE_FAULT_PREFIX))) {
     const point = EXCHANGE_POINTS.find((p) => `${EXCHANGE_FAULT_PREFIX}${p}` === name);
     if (!point) throw new Error(`Unknown test fault "${name}".`);

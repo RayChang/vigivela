@@ -270,6 +270,12 @@ export function secondTryMs(env: NodeJS.ProcessEnv): number {
   return testTimes(env).second_try_ms ?? SECOND_TRY_MS;
 }
 
+// How long a renewal of Claude Code's login may run before the service stops it: the limit its request names, or a
+// drill's shorter one (src/core/test-times.ts).
+export function renewalLimitMs(limitSeconds: number, env: NodeJS.ProcessEnv): number {
+  return Math.min(limitSeconds * 1000, testTimes(env).renewal_limit_ms ?? Number.POSITIVE_INFINITY);
+}
+
 export function threadId(orderId: string, revision: number): string {
   return `${orderId}:r${revision}`;
 }
@@ -1113,7 +1119,7 @@ export class Engine {
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
-    }, request.limitSeconds * 1000);
+    }, renewalLimitMs(request.limitSeconds, process.env));
     let exit;
     try {
       exit = await started.exited;

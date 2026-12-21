@@ -49,9 +49,9 @@ interface Renewing extends ClaudeDrill {
 
 // A drill whose program keeps a login that has run out, behind the sandbox runtime wall, with Vigivela's login where the
 // service keeps it. `options.login` is the login file to start with; `choose: false` leaves the executor unchosen.
-async function renewing(script: FakeScript, options: { files?: Record<string, string>; login?: string; wall?: 'off' | Engine; auth?: Record<string, unknown>; billing?: string; policy?: boolean; settings?: string[] } = {}): Promise<Renewing> {
+async function renewing(script: FakeScript, options: { files?: Record<string, string>; login?: string; wall?: 'off' | Engine; auth?: Record<string, unknown>; billing?: string; policy?: boolean; settings?: string[]; env?: Record<string, string> } = {}): Promise<Renewing> {
   const full: FakeScript = { auth: options.auth ?? SUBSCRIPTION, tokens: TOKENS, renewal: [], ...script };
-  const d = await setupClaude(full, options.files ?? {}, { choose: false, wall: options.wall ?? 'srt', ...(options.settings === undefined ? {} : { settings: options.settings }) });
+  const d = await setupClaude(full, options.files ?? {}, { choose: false, wall: options.wall ?? 'srt', ...(options.settings === undefined ? {} : { settings: options.settings }), ...(options.env === undefined ? {} : { env: options.env }) });
   const login = join(d.sb.base, 'vigivela-claude', 'login');
   await mkdir(login, { recursive: true });
   await chmod(join(login, '..'), 0o700);
@@ -403,18 +403,23 @@ test('another error, or a first authentication failure while the status says log
   assert.match(String(events[1]?.stderrExcerpt), /OAuth token has expired/);
 });
 
-test('a renewal that outlasts 60 seconds is stopped, recorded as failed, and the run is still made', async () => {
-  const d = await renewing({ renewal: [{ delayMs: 120_000 }], scenarios: [GREETING] }, { login: fresh() });
+// The product's limit of a renewal is 60 s (RENEWAL_LIMIT_SECONDS, src/executor/claude-code.ts); the drill shortens it to
+// 2 s with a test time, which the service honors because the program it runs is the stand-in.
+const RENEWAL_LIMIT_MS = 2_000;
+
+test('a renewal that outlasts its limit is stopped, recorded as failed, and the run is still made', async () => {
+  const d = await renewing({ renewal: [{ delayMs: 120_000 }], scenarios: [GREETING] }, { login: fresh(), env: { VIGIVELA_TEST_TIMES: `renewal_limit_ms=${RENEWAL_LIMIT_MS}` } });
   const orderId = await submit(d, 'Write a greeting file');
-  // The first renewal is stopped at its limit (60 s), then the run is made; a drill waits longer than its usual 15 s.
-  const proposed = await waitFor('the proposal', async () => (pendingKind('approve_revision')(await status(d, orderId)) ? await status(d, orderId) : undefined), 100_000);
+  // The first renewal is stopped at its limit, then the run is made.
+  const proposed = await waitFor('the proposal', async () => (pendingKind('approve_revision')(await status(d, orderId)) ? await status(d, orderId) : undefined));
   // A renewal that was stopped writes no line, so the count of renewals did not move: the next one is as the script says.
   await d.fake.set({ auth: SUBSCRIPTION, tokens: TOKENS, renewal: [], scenarios: [GREETING] });
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
   assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
   assert.equal(outcomes(d, orderId)[0], 'failed');
-  assert.ok(Number(renewalEvents(d, orderId)[0]?.durationMs) >= 59_000);
-}, 180_000);
+  const stoppedAfter = Number(renewalEvents(d, orderId)[0]?.durationMs);
+  assert.ok(stoppedAfter >= RENEWAL_LIMIT_MS - 100 && stoppedAfter < 60_000, `the renewal was stopped after ${stoppedAfter} ms`);
+});
 
 test('a run that fails as login is renewed again: if that renewal renewed, the block is temporary_failure and, with resume in auto, the order is retried, renewed again and worked to its close', async () => {
   // The first renewal leaves the stale login alone, so the run fails with 401; the second renews it.

@@ -1,8 +1,12 @@
 // Times a drill may shorten, so that it waits for what it checks and not for an interval or a limit of the product.
 //
 // `VIGIVELA_TEST_TIMES` is a comma list of `<name>=<number>` (milliseconds, but for `log_cut_bytes`, bytes), such as "notice_look_ms=100,wait_gone_ms=2000". As the
-// test faults are, it is honored only together with the scripted test executor (VIGIVELA_TEST_EXECUTOR): a service or a
-// command of an owner keeps the product's times, whatever else its environment holds.
+// test faults are, it is honored only together with the scripted test executor (VIGIVELA_TEST_EXECUTOR) or the test
+// stand-in of Claude Code (`isStandIn`): a service or a command of an owner keeps the product's times, whatever else its
+// environment holds.
+import { existsSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+
 export const TEST_TIMES = [
   // How often the service looks for orders that wait for their owner (src/service/notices.ts).
   'notice_look_ms',
@@ -19,14 +23,23 @@ export const TEST_TIMES = [
   // How long a connection to the service may go without progress, before its line comes or while its answer is
   // written, before the service closes it (src/service/server.ts).
   'idle_close_ms',
+  // How long a renewal of Claude Code's login may run before the service stops it, if shorter than the adapter asks.
+  'renewal_limit_ms',
 ] as const;
 export type TestTime = (typeof TEST_TIMES)[number];
+
+// Whether the program of Claude Code that VIGIVELA_CLAUDE names is the test stand-in: an absolute path with a
+// `script.json` beside it, which no installed program has (test/helpers/fake-claude.ts).
+export function isStandIn(env: NodeJS.ProcessEnv): boolean {
+  const program = env.VIGIVELA_CLAUDE;
+  return program !== undefined && program !== '' && isAbsolute(program) && existsSync(join(dirname(program), 'script.json'));
+}
 
 // The times a drill set; one it did not set is absent. Throws on an unknown name, and on a value that is not a whole
 // number of milliseconds above 0.
 export function testTimes(env: NodeJS.ProcessEnv): Partial<Record<TestTime, number>> {
   const times: Partial<Record<TestTime, number>> = {};
-  if (!env.VIGIVELA_TEST_EXECUTOR) return times;
+  if (!env.VIGIVELA_TEST_EXECUTOR && !isStandIn(env)) return times;
   for (const item of (env.VIGIVELA_TEST_TIMES ?? '').split(',').filter(Boolean)) {
     const at = item.indexOf('=');
     const name = at < 0 ? item : item.slice(0, at);
