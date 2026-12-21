@@ -63,11 +63,21 @@ function uncovered(rule: AdmissionRule, draft: WorkOrder): string | null {
   const ungranted = draft.requiredCapabilities.filter((c) => !rule.capabilities.includes(c));
   if (ungranted.length > 0) return `it does not grant ${list(ungranted)}`;
   const budget = draft.budget;
-  if (!budget || budget.maxTokens === null) return 'the order has no token limit';
-  if (budget.maxTokens > rule.maxTokens) return `the token limit of ${budget.maxTokens} is above its ${rule.maxTokens}`;
+  // A rule that names a token limit covers only an order with one within it; a rule that names none asks for none.
+  if (rule.maxTokens !== null) {
+    if (!budget || budget.maxTokens === null) return 'the order has no token limit';
+    if (budget.maxTokens > rule.maxTokens) return `the token limit of ${budget.maxTokens} is above its ${rule.maxTokens}`;
+  }
+  if (!budget) return 'the order has no budget';
   if (budget.maxAttempts > rule.maxAttempts) return `the attempt limit of ${budget.maxAttempts} is above its ${rule.maxAttempts}`;
   return null;
 }
+
+// Where the policy names a token ceiling, the system decides only for an order with a token limit.
+const tokenCeiling = (rules: Rules): string | null =>
+  rules.ceilings?.orderTokens != null ? 'ceilings.orderTokens' : rules.ceilings?.dailyTokens != null ? 'ceilings.dailyTokens' : null;
+const unbounded = (named: string): string => `The order has no token limit, and the policy bounds tokens (${named}).`;
+const tokensText = (limit: number | null): string => (limit === null ? 'no token limit' : `${limit} tokens`);
 
 // The admission rule that covers a draft, or why none does.
 function covering(rules: Rules, draft: WorkOrder): { rule: AdmissionRule } | { why: string } {
@@ -100,24 +110,29 @@ export function admissionVerdict(rules: Rules, draft: WorkOrder, facts: DraftFac
   const covered = covering(rules, draft);
   if ('why' in covered) return escalate(covered.why);
   const limit = draft.budget?.maxTokens ?? null;
-  if (limit === null) return escalate('The order has no token limit.');
+  const named = tokenCeiling(rules);
+  if (limit === null && named !== null) return escalate(unbounded(named));
   const ceilings = rules.ceilings;
   if (ceilings) {
-    if (limit > ceilings.orderTokens) return escalate(`The token limit of ${limit} is above the ceiling for one order (${ceilings.orderTokens}).`);
+    if (limit !== null && ceilings.orderTokens !== null && limit > ceilings.orderTokens) {
+      return escalate(`The token limit of ${limit} is above the ceiling for one order (${ceilings.orderTokens}).`);
+    }
     if (spend.startedToday >= ceilings.ordersPerDay) {
       return escalate(`The system started ${spend.startedToday} order(s) in the last 24 hours; the ceiling is ${ceilings.ordersPerDay}.`);
     }
-    const ahead = spend.usedToday + spend.committed + Math.max(0, limit - spend.spent);
-    if (ahead > ceilings.dailyTokens) {
-      return escalate(
-        `With this order the project could reach ${ahead} tokens in 24 hours (${spend.usedToday} used, ${spend.committed} left to other orders the system started); the ceiling is ${ceilings.dailyTokens}.`,
-      );
+    if (limit !== null && ceilings.dailyTokens !== null) {
+      const ahead = spend.usedToday + spend.committed + Math.max(0, limit - spend.spent);
+      if (ahead > ceilings.dailyTokens) {
+        return escalate(
+          `With this order the project could reach ${ahead} tokens in 24 hours (${spend.usedToday} used, ${spend.committed} left to other orders the system started); the ceiling is ${ceilings.dailyTokens}.`,
+        );
+      }
     }
   }
   return {
     verdict: 'allow',
     ruleId: covered.rule.id,
-    reason: `Admission rule ${covered.rule.id} covers the order (${draft.deliverables.length} deliverable(s), ${limit} tokens, ${draft.budget?.maxAttempts} attempt(s))${ceilings ? ', inside the ceilings' : ''}.`,
+    reason: `Admission rule ${covered.rule.id} covers the order (${draft.deliverables.length} deliverable(s), ${tokensText(limit)}, ${draft.budget?.maxAttempts} attempt(s))${ceilings ? ', inside the ceilings' : ''}.`,
   };
 }
 
@@ -197,8 +212,10 @@ export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOr
   const covered = covering(rules, proposed);
   if ('why' in covered) return escalate(covered.why);
   const limit = proposed.budget?.maxTokens ?? null;
-  if (limit === null) return escalate('The order has no token limit.');
-  if (rules.ceilings && limit > rules.ceilings.orderTokens) return escalate(`The token limit of ${limit} is above the ceiling for one order (${rules.ceilings.orderTokens}).`);
+  const named = tokenCeiling(rules);
+  if (limit === null && named !== null) return escalate(unbounded(named));
+  const orderCeiling = rules.ceilings?.orderTokens ?? null;
+  if (limit !== null && orderCeiling !== null && limit > orderCeiling) return escalate(`The token limit of ${limit} is above the ceiling for one order (${orderCeiling}).`);
   const more = proposed.criteria.length - current.criteria.length;
   return {
     verdict: 'allow',

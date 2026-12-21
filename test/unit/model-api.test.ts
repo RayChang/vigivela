@@ -856,6 +856,13 @@ test('the arbiter\'s system text and first message, built from the contract test
   for (const leaf of leaves({ ...request, purpose: undefined, roleCallId: undefined })) assert.ok(brief.includes(String(leaf)), `the message holds ${String(leaf)}`);
   assert.match(brief, /Paths added:\n- docs\/notes\.md/);
   assert.match(brief, /criterion-4: kind human, check \(none\)/, 'an identifier that is not a plain token reaches it as its position');
+  // The ceilings: those the policy names, and in place of a token ceiling it does not name, what bounds the tokens; never "null" or "no".
+  assert.ok(brief.split('\n').includes('Ceilings: 100000 token(s) for an order, 500000 a day, 10 order(s) a day'));
+  const untokened = roleBrief({ ...request, rules: { ...request.rules, ceilings: { orderTokens: null, dailyTokens: null, ordersPerDay: 10 } } });
+  assert.ok(untokened.split('\n').includes("Ceilings: 10 order(s) a day; an order's tokens are bounded by its own budget"), untokened);
+  const dayOnly = roleBrief({ ...request, rules: { ...request.rules, ceilings: { orderTokens: null, dailyTokens: 500_000, ordersPerDay: 10 } } });
+  assert.ok(dayOnly.split('\n').includes("Ceilings: 500000 token(s) a day, 10 order(s) a day; an order's tokens are bounded by its own budget"), dayOnly);
+  assert.equal(/^Ceilings:.*\b(null|no)\b/m.test(`${untokened}\n${dayOnly}`), false);
   assert.deepEqual(roleRequestFor('m', request, false).tools, undefined);
   assert.equal('tools' in roleRequestFor('m', request, false), false);
   // A marker anywhere in what an executor wrote would show up: the message of the judge, which is given the agreement, does not hold the worker's summary.

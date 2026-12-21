@@ -628,6 +628,22 @@ function addedDeliverableLine(within: readonly string[], beside: boolean): strin
   return `An added deliverable may lie under: ${within.join(', ')}${beside ? '; or in the directory of a deliverable the order already has' : ''}.`;
 }
 
+// The ceilings the policy names, each as a bound. A token ceiling the policy
+// does not name is said as what bounds the tokens instead, never as "no" (a
+// line that said "no" was once read as a ban, kb/wiki/lessons/judging-roles.md).
+function ceilingsLine(ceilings: ArbitrateRequest['rules']['ceilings']): string {
+  if (ceilings === null) return 'Ceilings: (none)';
+  const { orderTokens, dailyTokens, ordersPerDay } = ceilings;
+  const bounds = [
+    ...(orderTokens === null ? [] : [`${orderTokens} token(s) for an order`]),
+    ...(dailyTokens === null ? [] : [orderTokens === null ? `${dailyTokens} token(s) a day` : `${dailyTokens} a day`]),
+    `${ordersPerDay} order(s) a day`,
+  ];
+  // Without a ceiling for one order, its own budget is what bounds its tokens.
+  const rest = orderTokens === null ? "; an order's tokens are bounded by its own budget" : '';
+  return `Ceilings: ${bounds.join(', ')}${rest}`;
+}
+
 // Exactly the fields of the request, and nothing else: no field of it is left
 // out, and nothing is added from anywhere.
 export function arbitrateBrief(request: ArbitrateRequest): string {
@@ -646,7 +662,7 @@ export function arbitrateBrief(request: ArbitrateRequest): string {
         `Widenings for one order: at most ${change.maxWidenings}`,
         `Change requests for one order: at most ${change.maxRequests}`,
         `Arbiter asked before a change the rules allow: ${change.arbiter ? 'yes' : 'no'}`,
-        ceilings === null ? 'Ceilings: (none)' : `Ceilings: ${ceilings.orderTokens} token(s) for an order, ${ceilings.dailyTokens} a day, ${ceilings.ordersPerDay} order(s) a day`,
+        ceilingsLine(ceilings),
       ].join('\n'),
     ),
     section('The agreement in force', `Deliverables:\n${bullets(request.agreement.deliverables)}\n\nCriteria:\n${criteria(request.agreement.criteria)}\n\nBudget: ${budgetText(request.agreement.budget)}`),

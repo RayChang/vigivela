@@ -66,6 +66,11 @@ test('a policy file is read field by field: paths are normalized, a cap left out
   assert.deepEqual(parsePolicyValue({ schemaVersion: 1, admission: [{ id: 'r', writes: ['a'], maxTokens: 1, maxAttempts: 1 }] }).admission[0]?.capabilities, []);
   // Shadow needs no ceiling: the system decides nothing.
   assert.equal(parsePolicyValue({ schemaVersion: 1, gates: { start: 'shadow', change: 'shadow', resume: 'shadow' } }).ceilings, null);
+  // A token limit is the policy's to name: left out, or null, it names none. A gate in auto needs the ceiling of orders a day.
+  const untokened = parsePolicyValue({ schemaVersion: 1, gates: { change: 'auto' }, admission: [{ id: 'r', writes: ['a'], maxAttempts: 1 }, { id: 's', writes: ['b'], maxTokens: null, maxAttempts: 1 }], ceilings: { ordersPerDay: 3 } });
+  assert.deepEqual(untokened.admission.map((r) => r.maxTokens), [null, null]);
+  assert.deepEqual(untokened.ceilings, { orderTokens: null, dailyTokens: null, ordersPerDay: 3 });
+  assert.deepEqual(parsePolicyValue({ schemaVersion: 1, ceilings: { dailyTokens: 7, ordersPerDay: 3 } }).ceilings, { orderTokens: null, dailyTokens: 7, ordersPerDay: 3 });
 
   for (const [value, message] of [
     [[], /it must be a JSON object/],
@@ -81,7 +86,9 @@ test('a policy file is read field by field: paths are normalized, a cap left out
     [{ schemaVersion: 1, gates: { start: 'always' } }, /gates\.start must be one of person, shadow, auto/],
     [{ schemaVersion: 1, admission: [{ id: 'a', writes: ['x'], maxTokens: 1, maxAttempts: 1 }, { id: 'a', writes: ['y'], maxTokens: 1, maxAttempts: 1 }] }, /the admission rule ID "a" is used twice/],
     [{ schemaVersion: 1, ceilings: { orderTokens: 0, dailyTokens: 1, ordersPerDay: 1 } }, /ceilings\.orderTokens must be a whole number of at least 1/],
-    [{ schemaVersion: 1, ceilings: { orderTokens: 1, dailyTokens: 1.5, ordersPerDay: 1 } }, /ceilings\.dailyTokens must be a whole number of at least 1/],
+    [{ schemaVersion: 1, ceilings: { orderTokens: 1, dailyTokens: 1.5, ordersPerDay: 1 } }, /ceilings\.dailyTokens must be a whole number of at least 1, or left out for no token limit/],
+    [{ schemaVersion: 1, gates: { change: 'auto' }, ceilings: { orderTokens: 1, dailyTokens: 1 } }, /ceilings\.ordersPerDay must be a whole number of at least 1/],
+    [{ schemaVersion: 1, ceilings: { orderTokens: '1', ordersPerDay: 1 } }, /ceilings\.orderTokens must be a whole number of at least 1/],
     [{ schemaVersion: 1, ceilings: { orderTokens: 1, dailyTokens: 1, ordersPerDay: 1, perHour: 1 } }, /ceilings has unknown field "perHour"/],
     [{ schemaVersion: 1, admission: {} }, /"admission" must be a list/],
     [{ schemaVersion: 1, admission: [{ id: 'Docs', writes: ['a'], maxTokens: 1, maxAttempts: 1 }] }, /admission\[0\]\.id must be 1-64 characters/],
@@ -139,9 +146,11 @@ test('the basic policy is a valid policy of this version, read from the text its
   assert.equal(rules.limits.budgetExtension, null);
   assert.equal(rules.acceptance.auditSample, 0);
   for (const left of ['resolutionShare', 'auditSample', 'budgetExtension']) assert.equal(BASIC_POLICY.text.includes(left), false, `${left} is left at its default and so not written`);
-  // The admission and the ceilings are those of the earlier text.
-  assert.deepEqual(rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 400_000, maxAttempts: 4 }]);
-  assert.deepEqual(rules.ceilings, { orderTokens: 600_000, dailyTokens: 3_000_000, ordersPerDay: 20 });
+  // No token limit, until there is enough data to judge one by (the user, 2026-12-19 and 2026-12-20): its admission
+  // rule and its ceilings name none, and the ceiling of orders a day stays.
+  assert.deepEqual(rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 4 }]);
+  assert.deepEqual(rules.ceilings, { orderTokens: null, dailyTokens: null, ordersPerDay: 20 });
+  assert.doesNotMatch(BASIC_POLICY.text, /Tokens/, 'no token limit is written in its text');
 });
 
 // --- The start gate ----------------------------------------------------------------
@@ -275,6 +284,33 @@ test('admission: at a ceiling the order is a person\'s; exactly at it, the syste
   const shadow = admissionVerdict(policyOf({ ceilings: null }), order, CLEAR, { usedToday: 9e9, committed: 9e9, spent: 0, startedToday: 999 });
   assert.equal(shadow.verdict, 'allow');
   assert.doesNotMatch(shadow.reason, /ceilings/);
+
+  // A policy that names no token limit (the basic policy since 2026-12-21): a rule without one covers an order without
+  // one, the day's tokens are not counted, and the ceiling of orders a day still holds.
+  const ANYWHERE = { id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 3 };
+  const untokened = policyOf({ admission: [ANYWHERE], ceilings: { orderTokens: null, dailyTokens: null, ordersPerDay: 3 } });
+  const unlimited = draft(['docs/a.md'], { budget: { maxTokens: null, maxAttempts: 2 } });
+  assert.deepEqual(admissionVerdict(untokened, unlimited, CLEAR, { usedToday: 9e9, committed: 9e9, spent: 0, startedToday: 2 }), {
+    verdict: 'allow',
+    ruleId: 'anywhere',
+    reason: 'Admission rule anywhere covers the order (1 deliverable(s), no token limit, 2 attempt(s)), inside the ceilings.',
+  });
+  assert.equal(admissionVerdict(untokened, draft(['docs/a.md'], { budget: { maxTokens: 9e9, maxAttempts: 2 } }), CLEAR, { ...IDLE, usedToday: 9e9 }).verdict, 'allow', 'an order with a limit of its own');
+  assert.match(admissionVerdict(untokened, unlimited, CLEAR, { ...IDLE, startedToday: 3 }).reason, /^The system started 3 order\(s\) in the last 24 hours; the ceiling is 3\.$/);
+  assert.match(admissionVerdict(untokened, draft(['docs/a.md'], { budget: { maxTokens: null, maxAttempts: 4 } }), CLEAR, IDLE).reason, /anywhere: the attempt limit of 4 is above its 3/);
+  assert.match(admissionVerdict(policyOf({ admission: [ANYWHERE] }), draft(['docs/a.md'], { budget: null }), CLEAR, IDLE).reason, /anywhere: the order has no budget/);
+  // Where the policy still names a token ceiling, the system decides only for an order with a token limit.
+  for (const [ceilings, named] of [
+    [{ orderTokens: 20_000, dailyTokens: null, ordersPerDay: 3 }, 'ceilings.orderTokens'],
+    [{ orderTokens: null, dailyTokens: 100_000, ordersPerDay: 3 }, 'ceilings.dailyTokens'],
+  ] as const) {
+    const verdict = admissionVerdict(policyOf({ admission: [ANYWHERE], ceilings }), unlimited, CLEAR, IDLE);
+    assert.deepEqual(verdict, { verdict: 'escalate', ruleId: null, reason: `The order has no token limit, and the policy bounds tokens (${named}).` });
+  }
+  // A token ceiling that is named still counts when the other is not.
+  const daily = policyOf({ admission: [ANYWHERE], ceilings: { orderTokens: null, dailyTokens: 100_000, ordersPerDay: 3 } });
+  assert.match(admissionVerdict(daily, order, CLEAR, { ...IDLE, usedToday: 80_001 }).reason, /the ceiling is 100000\.$/);
+  assert.equal(admissionVerdict(daily, draft(['docs/a.md'], { budget: { maxTokens: 9e9, maxAttempts: 2 } }), CLEAR, IDLE).verdict, 'escalate', 'the day bounds an order of any size');
 });
 
 // --- The change gate ---------------------------------------------------------------
@@ -364,6 +400,14 @@ test('a change inside the structure is still a person\'s at the floor, beyond th
   const narrow = policyOf({ admission: [{ id: 'one', writes: ['docs/a.md'], capabilities: ['workspace.write'], maxTokens: 50_000, maxAttempts: 3 }] });
   escalates(changeVerdict(narrow, current, next, BOTH, NO_HISTORY), /^No admission rule covers the order \(one: docs\/b\.md is outside its paths\)\.$/);
   escalates(changeVerdict({ ...rules, ceilings: { orderTokens: 10_000, dailyTokens: 1, ordersPerDay: 1 } }, current, next, BOTH, NO_HISTORY), /^The token limit of 20000 is above the ceiling for one order \(10000\)\.$/);
+  // An order without a token limit widens by itself only under a policy that names no token limit (the basic policy
+  // since 2026-12-21); a rule or a ceiling that names one leaves the change to a person, as before.
+  const unlimited = draft(['docs/a.md'], { budget: { maxTokens: null, maxAttempts: 2 } });
+  const unlimitedNext = widened(unlimited, 'docs/b.md');
+  const anywhere = { id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 3 };
+  assert.equal(changeVerdict(policyOf({ admission: [anywhere], ceilings: { orderTokens: null, dailyTokens: null, ordersPerDay: 1 } }), unlimited, unlimitedNext, BOTH, NO_HISTORY).verdict, 'allow');
+  escalates(changeVerdict(rules, unlimited, unlimitedNext, BOTH, NO_HISTORY), /^No admission rule covers the order \(all: the order has no token limit\)\.$/);
+  escalates(changeVerdict(policyOf({ admission: [anywhere] }), unlimited, unlimitedNext, BOTH, NO_HISTORY), /^The order has no token limit, and the policy bounds tokens \(ceilings\.orderTokens\)\.$/);
 });
 
 test('widening beside what an order delivers: the same directory or inside a delivered directory, and never the project root', () => {

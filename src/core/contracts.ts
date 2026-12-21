@@ -619,7 +619,9 @@ export interface AdmissionRule {
   // Project paths; "." is the whole project. Every deliverable must lie under one.
   writes: string[];
   capabilities: string[];
-  maxTokens: number;
+  // Null where the rule names no token limit: then it covers an order with
+  // none. Where it names one, only an order with a token limit within it.
+  maxTokens: number | null;
   maxAttempts: number;
 }
 
@@ -640,9 +642,10 @@ export interface ChangeRules {
 }
 
 // What the system may commit without a person. A day is the 24 hours before the decision.
+// A token ceiling is null where the policy names none.
 export interface Ceilings {
-  orderTokens: number;
-  dailyTokens: number;
+  orderTokens: number | null;
+  dailyTokens: number | null;
   ordersPerDay: number;
 }
 
@@ -664,7 +667,8 @@ export interface PolicyRules {
   acceptance: AcceptanceRules;
   admission: AdmissionRule[];
   change: ChangeRules;
-  // Null when the policy gives none; a policy with a gate in `auto` must give them.
+  // Null when the policy gives none; a policy with a gate in `auto` must give them,
+  // with `ordersPerDay` at least.
   ceilings: Ceilings | null;
   limits: PolicyLimits;
 }

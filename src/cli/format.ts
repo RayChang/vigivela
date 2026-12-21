@@ -275,6 +275,14 @@ function grantLine(a: Authorization): string {
   return `${a.executor}, ${a.limits.maxAttempts} attempt(s)${by}${a.revokedAt ? ', revoked' : ''}`;
 }
 
+// The ceilings as the owner reads them. A token ceiling the policy does not
+// name is said once at the end; a policy that names them reads as before.
+function ceilingsLine(c: PolicyRules['ceilings']): string {
+  if (!c) return '  ceilings:  none';
+  const tokens = c.orderTokens === null && c.dailyTokens === null ? '; no token ceiling' : c.orderTokens === null ? '; no token ceiling for one order' : c.dailyTokens === null ? '; no token ceiling for the day' : '';
+  return `  ceilings:  ${c.orderTokens === null ? '' : `${c.orderTokens} tokens an order; `}${c.dailyTokens === null ? '' : `${c.dailyTokens} tokens and `}${c.ordersPerDay} order(s) started in 24 hours${tokens}`;
+}
+
 // The rules of a policy, one line per part. "." in a path list is the whole project.
 function policyLines(rules: PolicyRules): string[] {
   const where = (paths: readonly string[]): string => paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ');
@@ -292,7 +300,7 @@ function policyLines(rules: PolicyRules): string[] {
   if (rules.admission.length === 0) lines.push('  admission: no rule (no order starts without a person)');
   for (const rule of rules.admission) {
     lines.push(
-      `  admission: ${rule.id}: writes in ${where(rule.writes)}; capabilities ${rule.capabilities.join(', ') || 'none'}; up to ${rule.maxTokens} tokens and ${rule.maxAttempts} attempt(s)`,
+      `  admission: ${rule.id}: writes in ${where(rule.writes)}; capabilities ${rule.capabilities.join(', ') || 'none'}; ${rule.maxTokens === null ? 'no token limit and up to' : `up to ${rule.maxTokens} tokens and`} ${rule.maxAttempts} attempt(s)`,
     );
   }
   lines.push(
@@ -308,11 +316,7 @@ function policyLines(rules: PolicyRules): string[] {
       : '  change:    none (every change to an agreement is a person\'s)',
   );
   if (c.arbiter) lines.push('  arbiter:   a change the rules allow is put to the arbiter first; it can allow, deny or leave it to a person, and never allows what the rules do not');
-  lines.push(
-    rules.ceilings
-      ? `  ceilings:  ${rules.ceilings.orderTokens} tokens an order; ${rules.ceilings.dailyTokens} tokens and ${rules.ceilings.ordersPerDay} order(s) started in 24 hours`
-      : '  ceilings:  none',
-  );
+  lines.push(ceilingsLine(rules.ceilings));
   const l = rules.limits;
   lines.push(
     `  limits:    refused writes ${l.refusalsInARow} in a row or ${l.refusalsPerAttempt} a call; ${l.reviewRounds} review(s) an order; ${l.resumeAttempts} retry(ies) within ${l.resumeMaxWaitHours} h, the first after ${l.resumeFirstDelaySeconds} s`,

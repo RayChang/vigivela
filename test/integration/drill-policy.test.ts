@@ -167,7 +167,7 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   assert.deepEqual(none.file, { status: 'missing' });
 
   for (const [value, reason] of [
-    [{ gates: { start: 'auto' }, ceilings: undefined }, /gates\.start is "auto", so "ceilings" must give orderTokens, dailyTokens and ordersPerDay: the system decides nothing by itself without a ceiling/],
+    [{ gates: { start: 'auto' }, ceilings: undefined }, /gates\.start is "auto", so "ceilings" must give ordersPerDay \(and orderTokens and dailyTokens where tokens are to be bounded\): the system decides nothing by itself without a ceiling/],
     [{ gates: { resume: 'auto' }, ceilings: { orderTokens: 1, dailyTokens: 1 } }, /ceilings\.ordersPerDay must be a whole number of at least 1/],
     [{ acceptance: { tiers: {} } }, /acceptance has unknown field "tiers"/],
     [{ gates: { accept: 'auto' } }, /gates\.accept is "auto", so acceptance\.evaluatorMayJudge must be true/],
@@ -645,19 +645,24 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
   // this executor plays both roles, agreeing and allowing.
   const agree = { respond: 'agree', procedures: [], needsPerson: [] };
   const arbiter = { respond: 'decision', verdict: 'allow', rules: ['change.widenBeside'], reason: 'It adds one file beside the first.' };
-  const d = await setup(script([{ ...changing('source file', order(['src/x.txt']), order(['src/x.txt', 'src/y.txt']), files('src/x.txt', 'src/y.txt'), 'A second file belongs beside it.'), negotiate: [agree], arbitrate: [arbiter] }]));
+  // The order has no token limit, as an executor has none unless its owner sets one: the basic policy names none either.
+  const unlimited = { budget: { maxTokens: null, maxAttempts: 2 } };
+  const d = await setup(
+    script([{ ...changing('source file', order(['src/x.txt'], unlimited), order(['src/x.txt', 'src/y.txt'], unlimited), files('src/x.txt', 'src/y.txt'), 'A second file belongs beside it.'), negotiate: [agree], arbitrate: [arbiter] }]),
+  );
   const shown = await policy(d);
   assert.equal(shown.accepted, null, 'registering a project accepts nothing');
   assert.deepEqual(shown.file, { status: 'missing' });
   assert.equal(shown.basic.path, 'vigivela:basic-policy');
   assert.match(shown.basic.digest, /^sha256:[0-9a-f]{64}$/);
   assert.deepEqual(shown.basic.rules.gates, { clarify: 'shadow', start: 'shadow', change: 'auto', accept: 'shadow', unblock: 'shadow', resume: 'auto' });
-  assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 400_000, maxAttempts: 4 }]);
+  // No token limit, until there is enough data to judge one by (the user, 2026-12-19 and 2026-12-20).
+  assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 4 }]);
   assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: true });
   assert.deepEqual(shown.basic.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
   assert.equal(shown.basic.rules.limits.negotiationRounds, 2);
   assert.equal(shown.basic.rules.limits.resolutionRuns, 2);
-  assert.deepEqual(shown.basic.rules.ceilings, { orderTokens: 600_000, dailyTokens: 3_000_000, ordersPerDay: 20 });
+  assert.deepEqual(shown.basic.rules.ceilings, { orderTokens: null, dailyTokens: null, ordersPerDay: 20 });
   const text = (await runCli(d.sb, d.project, ['policy'])).stdout;
   assert.match(text, /No policy is accepted: every gate is a person's\./);
   assert.match(text, new RegExp(`To accept it: vigivela policy accept --basic --digest ${shown.basic.digest}`));

@@ -32,11 +32,14 @@
 // With Claude Code the payer is the subscription: what a run uses is counted
 // against the plan's limits, and Vigivela counts the program's cached input as
 // tokens, summed over every turn of a run. `--max-tokens` is then 400000 when
-// left out (the grant of the basic policy). An order with every role is
+// left out (what the basic policy granted an order until it named no token
+// limit; since 2026-12-21 it names none, and the order's own budget is the
+// bound). An order with every role is
 // expected at 100000 to 150000 tokens as Vigivela counts them, a run of the
 // five scenarios and the canary run at 0.6 to 1 million: an estimate from one
-// small order of the Mac, not a ceiling. The day's ceiling of the policy
-// (3000000 tokens in the basic one) counts the canary run too. Usage credits
+// small order of the Mac, not a ceiling. The day's ceiling of a policy that
+// names one (the script's own policy does; the basic one does not since
+// 2026-12-21) counts the canary run too. Usage credits
 // were off on the account this was prepared for, so work past the plan's limit
 // stops there and costs no money; the script does not check that, and a run
 // past the day's ceiling or the plan's limit is a finding, not something it

@@ -74,6 +74,13 @@ function whole(value: unknown, where: string, min: number): number {
   return value;
 }
 
+// A token limit is the policy's to name: left out, or null, it names none.
+function tokenLimit(value: unknown, where: string): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) bad(`${where} must be a whole number of at least 1, or left out for no token limit`);
+  return value;
+}
+
 // Project paths the system may act in: a file, a directory with everything
 // under it, or "." for the whole project. Never the project's `.vigivela`.
 function paths(value: unknown, where: string): string[] {
@@ -138,7 +145,7 @@ function parseAdmission(value: unknown): AdmissionRule[] {
       id,
       writes,
       capabilities: [...new Set(capabilities)],
-      maxTokens: whole(item.maxTokens, `${where}.maxTokens`, 1),
+      maxTokens: tokenLimit(item.maxTokens, `${where}.maxTokens`),
       maxAttempts: whole(item.maxAttempts, `${where}.maxAttempts`, 1),
     });
   }
@@ -173,8 +180,8 @@ function parseCeilings(value: unknown): Ceilings | null {
   if (!isRecord(value)) bad('"ceilings" must be an object');
   onlyKeys(value, CEILING_KEYS, 'ceilings');
   return {
-    orderTokens: whole(value.orderTokens, 'ceilings.orderTokens', 1),
-    dailyTokens: whole(value.dailyTokens, 'ceilings.dailyTokens', 1),
+    orderTokens: tokenLimit(value.orderTokens, 'ceilings.orderTokens'),
+    dailyTokens: tokenLimit(value.dailyTokens, 'ceilings.dailyTokens'),
     ordersPerDay: whole(value.ordersPerDay, 'ceilings.ordersPerDay', 1),
   };
 }
@@ -273,10 +280,11 @@ export function parsePolicyValue(parsed: unknown): PolicyRules {
   if (rules.gates.accept !== 'person' && !rules.acceptance.evaluatorMayJudge) {
     bad(`gates.accept is "${rules.gates.accept}", so acceptance.evaluatorMayJudge must be true: with it off the evaluator never judges, and "${rules.gates.accept}" would be a rule it does not apply`);
   }
-  // What the system may commit without a person is bounded before it may decide anything.
+  // What the system may commit without a person is bounded before it may decide anything:
+  // at least the orders it starts in a day. A token ceiling is the policy's to name.
   const auto = GATES.filter((g) => rules.gates[g] === 'auto');
   if (auto.length > 0 && rules.ceilings === null) {
-    bad(`gates.${auto[0]} is "auto", so "ceilings" must give orderTokens, dailyTokens and ordersPerDay: the system decides nothing by itself without a ceiling`);
+    bad(`gates.${auto[0]} is "auto", so "ceilings" must give ordersPerDay (and orderTokens and dailyTokens where tokens are to be bounded): the system decides nothing by itself without a ceiling`);
   }
   return rules;
 }
@@ -342,16 +350,23 @@ export function touchesConfig(path: string): boolean {
 // no order closes without a person while `accept` is in shadow) and
 // `limits.budgetExtension` (none). A role is asked only where it can be: with a
 // wall in force, an executor that plays it and tokens left in the order.
+//
+// It names no token limit, neither for an order it admits nor as a ceiling,
+// until there is enough data to judge one by (the user, 2026-12-19 and
+// 2026-12-20). An order is then bounded by its own budget, which the owner sets
+// for the executor (none unless they do), and the system by the orders it may
+// start in a day. The text before this one named 400000 tokens for an order it
+// admitted, 600000 an order and 3000000 a day; a project that accepted it keeps it.
 const BASIC_POLICY_TEXT = `{
   "schemaVersion": 1,
   "gates": { "start": "shadow", "change": "auto", "resume": "auto", "unblock": "shadow", "clarify": "shadow", "accept": "shadow" },
   "admission": [
-    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxTokens": 400000, "maxAttempts": 4 }
+    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 4 }
   ],
   "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
   "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
   "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
-  "ceilings": { "orderTokens": 600000, "dailyTokens": 3000000, "ordersPerDay": 20 }
+  "ceilings": { "ordersPerDay": 20 }
 }
 `;
 

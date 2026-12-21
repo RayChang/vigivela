@@ -4823,12 +4823,13 @@ export class Engine {
       if (asked.length === 0 || checks.criteria.some((x) => x.result === 'fail' || x.result === 'unverified')) {
         return { result: variantResult(c, variant, checks.criteria, [], null) };
       }
-      // The day's ceiling: what the run and the orders used in the last 24 hours.
-      if (run.rules.ceilings) {
+      // The day's ceiling, where the policy names one: what the run and the orders used in the last 24 hours.
+      const daily = run.rules.ceilings?.dailyTokens ?? null;
+      if (daily !== null) {
         const since = new Date(Date.parse(now) - 24 * 60 * 60 * 1000).toISOString();
         const used = projectTokensSince(this.db, projectId, since);
-        if (used >= run.rules.ceilings.dailyTokens) {
-          return { stop: `The day's ceiling is reached: ${used} token(s) used in the last 24 hours, and ceilings.dailyTokens is ${run.rules.ceilings.dailyTokens}. The run ends here.` };
+        if (used >= daily) {
+          return { stop: `The day's ceiling is reached: ${used} token(s) used in the last 24 hours, and ceilings.dailyTokens is ${daily}. The run ends here.` };
         }
       }
       const askedIds = new Set(asked.map((x) => x.criterionId));
