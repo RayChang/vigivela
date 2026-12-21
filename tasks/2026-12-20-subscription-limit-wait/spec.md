@@ -127,7 +127,7 @@ A sign-in that was broken off, failed, or ended signed in to nothing changes not
 - Nothing in the new place, a login in its own, and an exchange recorded and not finished: the exchange was made (a first sign-in leaves out the first rename, and the former may have been deleted before the retries). The exchange counts as made, and the orders are retried.
 - Where the former is put back, the new login is cleared too.
 
-The files are repaired first, before the check of the login's place. The retries are made after the engine has started. The repair of the files is one function, with a unit test for each state.
+The files are repaired first, before the check of the login's place. The retries are made after the engine has started. The record of the exchange is closed in the same transaction as its retries, so that a later start does not retry twice. The repair of the files is one function, with a unit test for each state.
 
 **Which orders go on, in both modes.** Signing in with `vigivela login` is the decision of the person who signed in, for every order that waited for it (S3).
 - They are the orders of every project on this machine whose chosen executor is Claude Code and whose open block has one of these causes: `quota` where a subscription pays, `login`, or `billing_hold`. Those at a bound and those whose retry is a person's are included.
