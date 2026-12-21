@@ -82,10 +82,17 @@ Services started: 9 fewer (F1 4, F2 2, F3 2, F4 1). The time saved is **pending*
 - [x] Fold the clear cases (F1–F4), keeping every assertion.
 - [x] `bun run typecheck` → exit 0.
 - [x] `bun run build`, both drills → 65 pass, 0 fail.
-- [ ] `bun test test/unit` (no source changed; run for the record).
-- [ ] A fresh verifier: every assertion of a removed test is in the test that remains.
-- [ ] Commit; report to wM:pD.
+- [x] `bun test test/unit` → 603 pass, 10 skip, 0 fail (no source changed; run for the record).
+- [x] A fresh verifier: every assertion of a removed test is in the test that remains.
+- [x] Commit (`bb7ff81`); report to wM:pD.
 - [ ] Pending: the timing (above).
+
+## Results (task 2)
+
+- Commits: `0bcfd21` (this file, with the usage limit), `bb7ff81` (the folds), then this section.
+- `bun run typecheck` → exit 0. `bun test test/unit` → 603 pass, 10 skip, 0 fail. `bun run build` → exit 0. `drill-clarify` → 33 tests, 0 fail; `drill-arbiter` → 32 tests, 0 fail (at `origin/develop`: 38 and 33, 0 fail).
+- `dispatch-verifier`, fresh context → `VERDICT: PASS`. It matched every assertion of the removed tests against the tests that remain, fold by fold: none missing or weakened. Some are now asserted in both modes or for all five categories. It judged all four folds clear: each removed test started a service only to run the same scenario, and counted nothing across the service, restarted nothing and changed no environment. Its one note: it judged the old wait (`running` with one call) against `callIsOpen` by reading. Both pass.
+- Pending: the timing (Counts).
 
 ## Task 3 (B2)
 
