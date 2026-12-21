@@ -439,3 +439,12 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
   - **Built on this branch so far, not yet on `develop`.** Slices 6b, 1, 7, 8, 6a, 4 (without login), 2 and 5, with D1, D2, D3, D4, D5, D6, D7, D9, D10, D12 and D13 in `docs/`.
   - **Waiting for the Codex branch on `develop`.** Slice 3 with D8, D11 and D14, and slice 4's login part (acceptance 16).
   - **Migrations.** This branch holds 25, 26 and 27. The Codex branch (`feature/codex-executor-login`) has its own 26. Whichever lands second renumbers.
+- **drill-walls on a Mac with Bun 1.3.11 (2026-12-22).**
+  - Codex's Mac run, in a disposable environment with portable Bun 1.3.11, failed drill-walls' sandbox runtime test on develop `b7ccd9c`. The Mac assertion pinned the error of Bun 1.4.5 only.
+  - **Fix: `24fc97c`.** The Mac assertion accepts either `internal` or `service_unavailable`, naming the service's log. Every other check of the test is unchanged: the CLI fails, the other order still waits with no authorization, the journal records nothing, and the only service is ours.
+  - **Checked on the Mac with Bun 1.3.11.** The binary is the official release `bun-darwin-aarch64.zip`; its sha256 matched the release's `SHASUMS256.txt` (`6f5a3467…`). It sits in `/tmp/bun-1.3.11.QDaZdS` on the Mac.
+    - Log: `/tmp/vigivela-walls-bun1311.log` on the Mac.
+    - At `24fc97c`: 9 pass, 5 skip, 0 fail. The checks after the error line therefore pass under 1.3.11 as well.
+    - At `b7ccd9c`: 1 fail, with "service_unavailable: The service exited with code 1 while starting. See …/service.log". Under 1.3.11, the walled CLI did start a service, which ended at once.
+  - On Linux, drill-walls gives 14 pass. On the Mac with Bun 1.4.5, it gives 9 pass, 5 skip.
+  - **Not looked into.** Codex's other three Mac failures: delays of the Claude login exchange drills in its disposable environment with Bun 1.3.11, reproduced there on unmodified develop. In the normal Mac environment, with Bun 1.4.5, the whole suite passed them.
