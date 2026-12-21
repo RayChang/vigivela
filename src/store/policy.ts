@@ -228,6 +228,21 @@ export function projectTokensSince(db: Database, projectId: string, since: strin
 // What the open orders the service admitted may still spend: for each order of
 // the project that is not closed and runs on a grant by rule, the tokens left
 // of its limit. `except` leaves one order out.
+//
+// An order without a token limit counts 0: it has no limit to count what is
+// left of. Only a policy that names `ceilings.dailyTokens` reads this sum, and
+// under such a policy the rules grant no order without a token limit
+// (`admissionVerdict` and `changeVerdict` in src/engine/policy.ts escalate it,
+// and `extensionVerdict` never raises its budget). So the 0 is read only for an
+// order granted under an earlier policy that named no token ceiling, such as
+// the basic policy since 2026-12-21 (open item 29), and still open when the
+// owner accepts one that names `dailyTokens`: the day's ceiling then leaves
+// out what that order may still spend. Look at this again when token limits
+// come back to the basic policy (open item 29: once there is enough data to
+// judge them by), since projects then move to a day's ceiling while such
+// orders may be open; or when the rules may grant an order without a token
+// limit under a policy that names a token ceiling. What such an order commits
+// is then a decision for the user, not a number this function can know.
 export function standingCommitment(db: Database, projectId: string, except: string): number {
   const rows = db
     .query<{ order_id: string; limits: string; known: number | null }, [string, string]>(
