@@ -39,10 +39,14 @@ Item 30 of `tasks/open-items.md`, the rest after `tasks/2026-12-21-shorter-drill
 - **B2, where a shared service fits.** The seven try-out failures share nothing but the machine's settings, which each leaves as it was, so one service tries them all (the folded drill took 1.5 s; the seven took 0.5 to 0.7 s each). The four canary refusals each need a service started otherwise (no policy, another policy, no wall, another executor script). The arbiter's and the resolver's ten failure kinds each and the clarification's six run an order through a project whose files and counters the next order would meet (a delivered file can pass a criterion before any work; the shadow counters add up); folding them needs a project of their own for each kind in the shared service. With the setup measured at about 0.45 s a drill (from the try-out fold), the 21 setups saved would be about 9 s on the Mac, against a failing kind hiding the kinds after it. The inventory advises this only if the time matters more than that.
 - **B3, the poll.** The script looked at the order every 2 s, fixed. `live-roles.ts` already takes `--poll <ms>` (2000 by default) and its dry runs pass 100; `live-claude-code.ts` now does the same. A real run is unchanged.
 
-## Questions for the user
+## Questions settled
 
-1. **A2: may the test times stand on their own variable?** The renewal drill sits out the real 60 s renewal limit (about 59 s of every run, on each machine) because it cannot name the scripted test executor (Notes). The way to shorten it is to honor `VIGIVELA_TEST_TIMES` without `VIGIVELA_TEST_EXECUTOR`, for this time or for all of them: the variable's name says it is a test's, an owner meets it only by setting it, and what it can do is make a timer shorter. The test faults keep their gate, since they make a service fail on purpose. Recommended: yes, for all the test times, with `renewal_limit_ms` added and read where `renewalRequest` sets `limitSeconds` (`src/executor/claude-code.ts`), the drill then waiting 1 s for the limit. Without an answer nothing changes.
-2. **B2: fold the order drills of the failure kinds?** 26 drills of `drill-arbiter`, `drill-resolver` and `drill-clarify` could run in five services, a project for each kind: about 9 s a run on the Mac, against a failing kind hiding the kinds after it. Recommended: leave them, as the inventory advises, unless the time matters more.
+Both were settled on 2026-12-21 by the session that handed the task over; neither needed the user.
+
+1. **A2: the test times do not stand on their own variable.** `VIGIVELA_TEST_TIMES` stays closed to an ordinary run. The branch `bugfix/subscription-limit-wait` (not on `develop` yet) lets the test faults through where the program `VIGIVELA_CLAUDE` names is the test stand-in, that is, where a `script.json` lies beside it (`standIn`, `src/service/server.ts`). The test times will take the same gate: they stay test-only, and the renewal drill, which runs the stand-in, can then shorten the renewal limit (`renewal_limit_ms`, read where `renewalRequest` sets `limitSeconds` in `src/executor/claude-code.ts`). **Next step of item 30**, built once that branch is on `develop`, not before: the gate is not there yet.
+2. **B2: the 26 order drills of `drill-arbiter`, `drill-resolver` and `drill-clarify` stay as they are**, as the inventory advises.
+
+Follow-up: the A6 check may no longer show a fault on Linux (Notes, "A6"); that is an inference from the ratio, not a measurement, and the handing-over session times a round there when its machine is free.
 
 ## Results
 
@@ -91,6 +95,6 @@ Where each check went:
 Verifier (`dispatch-verifier`, fresh context, no files changed): `VERDICT: PASS`, no defects. It ran the acceptance commands again (typecheck, the unit suite 556 pass, 10 skip, 0 fail, the build, the six drill files: 26.4, 98.7, 38.2, 44.0, 15.8 and 10.4 s, all pass), found a counterpart for every assertion of the folded and removed drills, the scope as stated and no personal detail in the diff. It did not compare line by line the links drill's check that admission by rule ends as `escalate` for the three spellings it no longer drills at the draft; checked here: "a draft that reaches a hidden path is not admitted by rule ..." and "a draft whose deliverables lead at a hidden path through links is not admitted by rule ..." in `drill-holdout` assert the verdict `escalate` and the sentence, and the unit test asserts that `draftProblems` gives the same sentence at approval and at admission.
 
 Not done:
-- A2 and the order drills of B2: questions above. The canary refusals of B2, the 3 s call limits of A5, and A6: left, with the reasons in Notes.
+- A2: waits for the stand-in gate (Questions settled). The order drills of B2: kept, as settled. The canary refusals of B2, the 3 s call limits of A5, and A6: left, with the reasons in Notes.
 - The whole suite (`bun run test`) was not run here, as asked; the merging session runs it on Linux and on the Mac.
 - No drill was run on Linux.
