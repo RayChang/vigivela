@@ -62,19 +62,32 @@ With slice 1 an order goes on at most an hour after the limit ends. The exact ti
 
 **The source** is an event of the program's streaming output. It is documented (`SDKRateLimitEvent`, the Agent SDK's TypeScript page, read 2026-12-21): `rate_limit_event`, with `rate_limit_info` holding `status` (`allowed`, `allowed_warning`, `rejected`) and an optional `resetsAt`. The page gives no unit; an ordinary run on 2026-12-20 showed seconds since 1970. The event at a limit that is reached was not seen yet.
 
-- The time is the top-level `resetsAt` of the last event with `status` `rejected` in a run that ended at the limit. It goes into `passes.until`.
-- The engine takes a time that lies ahead and at most eight days ahead, measured with its own clock. Anything else is as if none were given. The next try is then one minute after that time, also where the wait of slice 1 had grown to an hour. Only if a try made at a given time is refused again does the next one keep a least distance: 30 seconds, doubled with each such refusal in a row, up to an hour. So a time that is always wrong cannot make the service spin.
+**What the adapter gives.**
+
+- The time is `rate_limit_info.resetsAt` (not one of the windows listed beside it) of the last event with `status` `rejected` in a run that ended at the limit, as an ISO time like `resumeAt`, in `passes.until`. A number that is not finite or gives no date is null; turning it into a date never fails a call.
 - An event whose `errorCode` is `credits_required` says that the account has to buy usage credits. Then no `passes` is given, and it goes as every other refusal does today: some retries, then a person, with the program's own words.
 - A missing, odd or cut-off event never fails a call. The text of the message is shown and not read for a time: "resets 1am" under a weekly limit does not say which day.
-- For an order whose retry is a person's, the time is shown with the block (a new optional fact, `until`) and never stored as a retry the service owes.
 
-**What the change of format touches.** Calls for intake, work, roles, the correction run and the try-out share one set of arguments and one reader (`argvFor`, `resultOf`); both move to `--output-format stream-json --verbose`. The reader takes the last line of type `result`, which carries what the single answer carries today. Further:
+**What the engine does with the time** (the engine's clock, its option `now`):
 
-- An error without a result quotes the end of the output, or standard error, and not its beginning: a stream begins with a description of the session.
-- The output is read line by line as it comes (`onOutput`, `src/executor/process.ts`; today the whole of it is held), and only the result and the event are kept. The other lines hold what the agent read and wrote: nothing of them is stored, logged or shown.
-- Five tests expect `--output-format json` for such a call: `test/unit/claude-code.test.ts`, `test/unit/fake-claude.test.ts`, and the drills `claude-code`, `claude-code-roles` and `tryout`.
+- It takes a time that lies ahead and at most eight days ahead. Anything else is as if none were given, and slice 1's wait applies.
+- Only the time it took is written: into the event's `limit.until` and the block's `facts.passes.until`; null otherwise. So a wrong time is never shown nor counted as given.
+- A try is *made at a given time* when the wait that ended before it had a time (`limit.until` of the `resumed` event that ended the wait after the call before it; the `executor_unavailable` event that began that wait holds the same time). `k` counts the newest refusals of the row, in a row, whose tries were made at a given time.
+- With a time taken, the next try is at the later of (that time + one minute) and (now + `resumeFirstDelaySeconds` × 2^(k−1), at most an hour); with k = 0 the second does not apply. So a time that is always wrong cannot make the service spin, and in tests the distance is as short as the policy's first wait.
+- The wait to a given time is a planned wait and counts toward the eight days. Where it would pass them, a person decides at once and reads the time.
+- For an order whose retry is a person's (no policy, or the gate in `shadow`), the time is shown with the block (`facts.passes.until`) and never stored as a retry the service owes. The status says "The limit ends at <time>; retry after it." The conclusion recorded in `shadow` names the time ("at <time>"), not a number of seconds.
+
+**What the change of format touches.** Calls for intake, work, roles, the correction run and the try-out share one set of arguments and one reader (`argvFor`, `resultOf`); both move to `--output-format stream-json --verbose`. The reader takes the last line of type `result`, which carries what the single answer carries today (one result line is a stream of one line). Further:
+
+- **Lines as they come.** `SpawnOptions` (`src/executor/adapter.ts`) gains a handler of standard output's lines, and the engine's spawn passes it to `startChild` (`src/executor/process.ts`), which then keeps standard output and standard error apart: lines go to the handler and are not kept, standard error is kept as today. One line may hold at most 4 MiB; a longer line is dropped whole, and a dropped result line is no result. The adapter keeps only the last result line and the last refusing event. The other lines hold what the agent read and wrote: nothing of them is stored, logged or shown.
+- **An error without a result** quotes the end of standard error, masked and cut from its end. Where standard error is empty, it says how the program ended and that no result came. No line of standard output is quoted.
+- Five tests expect `--output-format json` for such a call: `test/unit/claude-code.test.ts`, `test/unit/fake-claude.test.ts`, and the drills `claude-code`, `claude-code-roles` and `tryout`. The test of the error that quotes standard output (`test/unit/claude-code.test.ts`) and the fake `spawn` of that file change with it.
 - The renewal of the login keeps `json`.
-- The stand-in for the program (`test/helpers/fake-claude.ts`) writes a stream, and can play a refusal with and without the event.
+- The stand-in for the program (`test/helpers/fake-claude.ts`) writes a stream: the description of the session, the agent's messages and the results of its tools, carrying the scenario's planted word, then the result. It can play a refusal with and without the event, with `credits_required`, an odd event and a cut-off line.
+
+**How it is tested.** No test waits out the minute or a policy's wait. Unit tests show the plan of the next try (`limitPlan`) and the reading of the stream; drills read the stored `resumeAt` and `until`, and move on with the policy's short first wait where they must go on.
+
+Changed after the reading of 2026-12-21 (a reader who had not written the section): the time that is written is the one taken; when a try counts as made at a given time; the least distance is the policy's first wait; the wait to a time counts toward the eight days; the error quotes standard error only; the seam of the lines and the bound of one line; the words for a person and for `shadow`; how it is tested.
 
 ## 5. Slice 4: `vigivela login`
 
@@ -143,10 +156,10 @@ Slice 2:
 
 Slice 3:
 
-9. `rejected` with a time gives one try, a minute after it, also after a row of tries an hour apart. A time that is wrong again and again leads to waits that double. A time in the past, more than eight days ahead, in milliseconds, or no number is as none.
+9. `rejected` with a time gives one try, a minute after it, also after a row of tries an hour apart. A time that is wrong again and again leads to waits that double from the policy's first wait. A time in the past, more than eight days ahead, in milliseconds, or no number is as none: slice 1's wait, and nothing of it in the records. A time whose wait would pass the eight days reaches a person at once, who reads it. Without a policy, or in `shadow`, the person reads the time and no retry is owed.
 10. `credits_required` reaches a person with the program's words after the retries of today.
-11. No event, a cut-off line, or an unknown event: the call is read as it would be without it.
-12. Answer, use, models, turns and failures read from a stream equal those read from the single answer, for intake, work, each role, the correction run and the try-out. Nothing else of the stream is in a log, a record or an error message (looked for with a planted word).
+11. No event, a cut-off line, a line over the bound, or an unknown event: the call is read as it would be without it.
+12. Answer, use, models, turns and failures read from a stream equal those read from the single answer, for intake, work, each role, the correction run and the try-out. Nothing else of the stream is in a log, a record or an error message (looked for with a planted word), also when the call ends without a result.
 
 Slice 4:
 
