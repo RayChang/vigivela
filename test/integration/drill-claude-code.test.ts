@@ -10,9 +10,10 @@
 // the real program is scripts/live-claude-code.ts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ErrorRecord, LeftOutChange, OrderStatus } from '../../src/core/contracts.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
@@ -42,6 +43,24 @@ function host(): Promise<{ port: number; requests: () => number }> {
   });
 }
 
+// The turns the service held, as it wrote them down at each change (VIGIVELA_TEST_TURNS_FILE, a test-only view): one
+// snapshot per line. Every call is to have ended its turn: the last line has none open and nothing counted outside.
+const turnsFile = (name: string): string => {
+  const file = join(tmpdir(), `vigivela-turns-${process.pid}-${name}`);
+  rmSync(file, { force: true });
+  return file;
+};
+const turnLines = (file: string): { turns: { kind: string; id: string; orderId: string | null }[]; outside: { renewal: number; look: number } }[] =>
+  existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+async function turnsEnded(file: string, kinds: string[]): Promise<void> {
+  await waitFor('every turn to end', async () => {
+    const last = turnLines(file).at(-1);
+    return last !== undefined && last.turns.length === 0 && last.outside.renewal === 0 && last.outside.look === 0 ? true : undefined;
+  });
+  const held = new Set(turnLines(file).flatMap((l) => l.turns.map((t) => t.kind)));
+  for (const kind of kinds) assert.ok(held.has(kind), `a ${kind} turn was held`);
+}
+
 const leftOutOf = (list: LeftOutChange[] | undefined): [string, string, string][] => (list ?? []).map((c) => [c.path, c.change, c.reason]);
 const flag = (argv: string[] | undefined, name: string): string | undefined => argv?.[(argv?.indexOf(name) ?? -1) + 1];
 
@@ -67,7 +86,8 @@ const GREETING = {
 };
 
 test('an order is worked by the chosen agent from submit to a closed order; what it wrote outside the deliverables is left out', async () => {
-  const d = await setupClaude({ version: '9.9.9', auth: SUBSCRIPTION, scenarios: [GREETING] }, { 'README.md': 'A project.\n' }, { settings: ['--max-attempts', '2', '--max-tokens', '900000'] });
+  const turns = turnsFile('answer');
+  const d = await setupClaude({ version: '9.9.9', auth: SUBSCRIPTION, scenarios: [GREETING] }, { 'README.md': 'A project.\n' }, { settings: ['--max-attempts', '2', '--max-tokens', '900000'], env: { VIGIVELA_TEST_TURNS_FILE: turns } });
   assert.equal(d.sb.env.VIGIVELA_TEST_EXECUTOR, undefined, 'no scripted executor is involved');
 
   // What the owner sees before and after the choice.
@@ -161,6 +181,8 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.match(work?.prompt ?? '', /greeting\.txt: The greeting\./);
   assert.match(work?.prompt ?? '', /\[A\] greeting\.txt says hello \(the service checks that greeting\.txt contains "hello"\)/);
   assert.equal(existsSync(work?.cwd ?? ''), false, 'the copy is removed once its changes are brought in');
+  // Two calls, two turns, and none left open.
+  await turnsEnded(turns, ['attempt']);
 });
 
 test('a project without a chosen executor keeps its orders; choosing one starts them, and taking it away stops new ones', async () => {
@@ -629,7 +651,8 @@ test('a change that names a check wrongly is corrected in the same call: the ord
 });
 
 test('a call the service stops ends the agent, and nothing it wrote is brought in', async () => {
-  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] }] });
+  const turns = turnsFile('cancel');
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'greeting', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] }] }, {}, { env: { VIGIVELA_TEST_TURNS_FILE: turns } });
   const orderId = await approved(d, 'Write a greeting file');
   const pid = await waitFor('the agent at work', async () => (existsSync(join(d.fake.dir, 'waiting')) ? Number(readFileSync(join(d.fake.dir, 'waiting'), 'utf8')) : undefined));
   assert.ok(isAlive(pid));
@@ -640,6 +663,8 @@ test('a call the service stops ends the agent, and nothing it wrote is brought i
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'cancelled');
   assert.equal(existsSync(join(d.project, 'greeting.txt')), false);
+  // The turn of the stopped call ended with it.
+  await turnsEnded(turns, ['attempt']);
 });
 
 test('the agent asks a question, proposes a change and reports a stop condition through the same decisions as any executor', async () => {

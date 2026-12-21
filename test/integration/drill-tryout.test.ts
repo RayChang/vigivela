@@ -6,7 +6,8 @@
 // is made up; nothing here uses the network, a login or a real model.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ErrorRecord, MachineSettingsView, TryoutResult, WallLookResult } from '../../src/core/contracts.ts';
 import { BILLING, SUBSCRIPTION, useFakeClaude, standInPaths, type FakeClaude, type FakeScript, type Seen } from '../helpers/claude.ts';
@@ -79,10 +80,27 @@ const settings = (sb: Sandbox): { setting_id: string; executor: string | null; c
   queryDb(sb, 'SELECT setting_id, executor, changed, tryout_id FROM machine_settings ORDER BY rowid');
 const flag = (argv: string[], name: string): string | undefined => argv[argv.indexOf(name) + 1];
 
+// The turns the service held, as it wrote them down at each change (VIGIVELA_TEST_TURNS_FILE, a test-only view): one
+// snapshot per line. A try-out is to have ended its turn however it ended: the last line has none open.
+const turnsFile = (name: string): string => {
+  const file = join(tmpdir(), `vigivela-turns-${process.pid}-${name}`);
+  rmSync(file, { force: true });
+  return file;
+};
+async function turnsEnded(file: string): Promise<void> {
+  const lines = (): { turns: { kind: string }[]; outside: { renewal: number; look: number } }[] => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  await waitFor('every turn to end', async () => {
+    const last = lines().at(-1);
+    return last !== undefined && last.turns.length === 0 && last.outside.renewal === 0 && last.outside.look === 0 ? true : undefined;
+  });
+  assert.ok(lines().some((l) => l.turns.some((t) => t.kind === 'try-out')), 'a try-out turn was held');
+}
+
 // --- 1. An executor that answers ------------------------------------------------------------------------
 
 test('Claude Code answers: the outcome has the time and the tokens, and the program got no tools, one turn, the prompt on its standard input and an empty read-only directory behind the wall', async () => {
-  const m = await machine({ auth: SUBSCRIPTION, scenarios: SEEN }, { wall: 'srt' });
+  const turns = turnsFile('answer');
+  const m = await machine({ auth: SUBSCRIPTION, scenarios: SEEN }, { wall: 'srt', env: { VIGIVELA_TEST_TURNS_FILE: turns } });
   const answered = await tryout(m.sb, { ...CLAUDE, callTimeoutSeconds: 60 }, true);
   assert.equal(answered.status, 200, JSON.stringify(answered.body));
   const r = answered.body;
@@ -138,6 +156,7 @@ test('Claude Code answers: the outcome has the time and the tokens, and the prog
   assert.equal(now.defaultExecutor?.tried?.tryoutId, r.tryoutId);
   assert.equal(now.defaultExecutor?.tried?.outcome, 'answered');
   assert.equal(now.defaultExecutor?.tried?.at, row?.ended_at);
+  await turnsEnded(turns);
 });
 
 test('a try-out that answers and was not asked to save leaves the machine as it was; saving writes a new row that carries the try-out', async () => {
@@ -447,7 +466,8 @@ test('while a try-out\'s process runs wall.look is refused; a service killed the
 });
 
 test('a service that is stopped while a try-out runs ends it as failed and stops its process, without waiting for the time limit', async () => {
-  const m = await machine({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ wait: true }] }] });
+  const turns = turnsFile('stopped');
+  const m = await machine({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ wait: true }] }] }, { env: { VIGIVELA_TEST_TURNS_FILE: turns } });
   const pending = tryout(m.sb, { ...CLAUDE, callTimeoutSeconds: 100 }, true).catch(() => null);
   await waitFor('the program to wait', async () => (existsSync(join(m.fake.dir, 'waiting')) ? true : undefined));
   const pid = Number(readFileSync(join(m.fake.dir, 'waiting'), 'utf8'));
@@ -460,4 +480,5 @@ test('a service that is stopped while a try-out runs ends it as failed and stops
   const [row] = tryouts(m.sb);
   assert.equal(row?.outcome, 'failed');
   assert.notEqual(row?.process_ended_at, null);
+  await turnsEnded(turns);
 });

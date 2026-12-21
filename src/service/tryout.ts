@@ -51,9 +51,14 @@ function tokensOf(tokens: TryoutTokens | null): TryoutResult['tokens'] {
 }
 
 // A person asks for an executor to be tried out. The control token was checked by the caller.
-export async function handleTryoutRun(ctx: ServiceContext, params: TryoutRunParams): Promise<TryoutResult> {
-  const candidate = params.defaultExecutor;
+export function handleTryoutRun(ctx: ServiceContext, params: TryoutRunParams): Promise<TryoutResult> {
   const tryoutId = newId('try');
+  // The turn is held from the handler's first look until the try-out has ended, however it ends.
+  return ctx.engine.turns.within('try-out', tryoutId, null, () => runTryout(ctx, params, tryoutId));
+}
+
+async function runTryout(ctx: ServiceContext, params: TryoutRunParams, tryoutId: string): Promise<TryoutResult> {
+  const candidate = params.defaultExecutor;
   const startedAt = ctx.now();
   const began = Date.now();
   const limitSeconds = limitOf(candidate);

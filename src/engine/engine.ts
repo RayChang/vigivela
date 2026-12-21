@@ -155,6 +155,7 @@ import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
+import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
@@ -433,6 +434,8 @@ export class Engine {
   private readonly renewalFailures = new Map<string, { count: number; signature: string | null }>();
   // The processes of renewals under way: recorded apart from any attempt's, stopped with the call or when the service stops.
   private readonly renewalProcesses = new Set<ProcessRecord>();
+  // Which Claude Code programs run, and on whose behalf: the turns of the calls, and the renewals and looks outside any.
+  readonly turns = new Turns();
 
   constructor(options: EngineOptions) {
     this.claudeLogin = options.claudeLogin;
@@ -929,8 +932,11 @@ export class Engine {
     const dir = realPath(login.dir);
     const enclosing = realPath(login.enclosing);
     const queue = this.renewalQueues.get(dir) ?? Promise.resolve();
+    // Counted from the moment it joins the queue until it ends, unless a turn covers it.
+    const counted = this.turns.outside('renewal');
     // The turn comes when the renewals before it have ended: the hold is looked at then, not when it joined.
     const turn = queue.then(() => this.renewTurn(who, signal(), request, dir, enclosing));
+    void turn.then(counted.end, counted.end);
     this.renewalQueues.set(
       dir,
       turn.then(
@@ -1069,8 +1075,10 @@ export class Engine {
     const [program, ...args] = request.statusArgv;
     if (program === undefined) return Promise.resolve(null);
     const env = { ...this.wall.environment(process.env, { hosts: [], inherit: ['CLAUDE_CONFIG_DIR'] }), CLAUDE_CONFIG_DIR: dir };
+    const counted = this.turns.outside('look');
     return new Promise((resolve) => {
       execFile(program, args, { cwd: tmpdir(), env, timeout: 15_000, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (_error, stdout) => {
+        counted.end();
         try {
           const parsed: unknown = JSON.parse(stdout);
           const loggedIn = typeof parsed === 'object' && parsed !== null ? (parsed as { loggedIn?: unknown }).loggedIn : undefined;
@@ -1290,67 +1298,69 @@ export class Engine {
     }
     this.faultAt('intake_error', row.orderId);
     const executor = this.requireExecutor(row.projectId);
-    await this.prepared(executor);
-    // The order may have been decided while the executor was looked at.
-    row = loadOrder(this.db, values.orderId);
-    if (row.revision !== values.revision || row.state !== 'draft') return {};
-    const tokens = limitBeforeApproval(this.db, row, executor.chosenBudget);
-    if (tokens?.left === 0) {
-      // A call would stop before its first request: the order waits for a person without one.
-      const stopped = row;
-      transaction(this.db, () => this.blockSpentIntake(stopped, tokens, null, this.now()));
-      return {};
-    }
-    const project = this.requireProject(row.projectId);
-    const { documents, versions } = this.contextFor(row.projectId);
-    const attemptId = newId('att');
-    const number = listAttempts(this.db, row.orderId, row.revision, 'intake').length + 1;
-    transaction(this.db, () =>
-      insertAttempt(this.db, {
-        attemptId,
-        orderId: row.orderId,
-        revision: row.revision,
+    return this.turns.within('attempt', row.orderId, row.orderId, async () => {
+      await this.prepared(executor);
+      // The order may have been decided while the executor was looked at.
+      row = loadOrder(this.db, values.orderId);
+      if (row.revision !== values.revision || row.state !== 'draft') return {};
+      const tokens = limitBeforeApproval(this.db, row, executor.chosenBudget);
+      if (tokens?.left === 0) {
+        // A call would stop before its first request: the order waits for a person without one.
+        const stopped = row;
+        transaction(this.db, () => this.blockSpentIntake(stopped, tokens, null, this.now()));
+        return {};
+      }
+      const project = this.requireProject(row.projectId);
+      const { documents, versions } = this.contextFor(row.projectId);
+      const attemptId = newId('att');
+      const number = listAttempts(this.db, row.orderId, row.revision, 'intake').length + 1;
+      transaction(this.db, () =>
+        insertAttempt(this.db, {
+          attemptId,
+          orderId: row.orderId,
+          revision: row.revision,
+          purpose: 'intake',
+          number,
+          claimId: null,
+          executor: executor.name,
+          executorVersion: executor.version,
+          contextVersions: versions,
+          startedAt: this.now(),
+        }),
+      );
+      const request: ExecutorRequest = {
+        ...this.baseRequest(row, project.root, documents),
         purpose: 'intake',
-        number,
-        claimId: null,
-        executor: executor.name,
-        executorVersion: executor.version,
-        contextVersions: versions,
-        startedAt: this.now(),
-      }),
-    );
-    const request: ExecutorRequest = {
-      ...this.baseRequest(row, project.root, documents),
-      purpose: 'intake',
-      workDir: null,
-      attempt: number,
-      workOrder: getRevision(this.db, row.orderId, row.revision)?.workOrder ?? null,
-      claim: null,
-      permittedTools: [],
-      remainingLimits: null,
-      priorReview: null,
-      returnReason: null,
-      priorResolution: null,
-      objections: this.objectionsOf(row),
-      overriddenStopConditions: [],
-    };
-    const intakeKept = this.kept(row.projectId, project.root);
-    const tools: ExecutorTools = {
-      tokensLeft: tokens?.left ?? null,
-      publish: async () => {
-        throw new VigivelaError('not_authorized', 'Intake cannot write files: writing needs a claimed execution step.');
-      },
-      reportUsage: (entry) => {
-        recordUsage(this.db, row.orderId, attemptId, entry, this.now());
-      },
-      spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false, this.holdoutAt(row.projectId, [project.root])), argv, options),
-      renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
-      read: async (path) => readProjectFile(project.root, path, intakeKept.dirs, intakeKept.holdout),
-      list: async (path) => listProjectDir(project.root, path, intakeKept.dirs, intakeKept.holdout),
-    };
-    const attempt = await this.invoke(row.orderId, attemptId, request, tools);
-    this.applyIntake(attempt);
-    return {};
+        workDir: null,
+        attempt: number,
+        workOrder: getRevision(this.db, row.orderId, row.revision)?.workOrder ?? null,
+        claim: null,
+        permittedTools: [],
+        remainingLimits: null,
+        priorReview: null,
+        returnReason: null,
+        priorResolution: null,
+        objections: this.objectionsOf(row),
+        overriddenStopConditions: [],
+      };
+      const intakeKept = this.kept(row.projectId, project.root);
+      const tools: ExecutorTools = {
+        tokensLeft: tokens?.left ?? null,
+        publish: async () => {
+          throw new VigivelaError('not_authorized', 'Intake cannot write files: writing needs a claimed execution step.');
+        },
+        reportUsage: (entry) => {
+          recordUsage(this.db, row.orderId, attemptId, entry, this.now());
+        },
+        spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false, this.holdoutAt(row.projectId, [project.root])), argv, options),
+        renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
+        read: async (path) => readProjectFile(project.root, path, intakeKept.dirs, intakeKept.holdout),
+        list: async (path) => listProjectDir(project.root, path, intakeKept.dirs, intakeKept.holdout),
+      };
+      const attempt = await this.invoke(row.orderId, attemptId, request, tools);
+      this.applyIntake(attempt);
+      return {};
+    });
   }
 
   // `criteria` are the proposal's criteria as resolveCriteria() returned them:
@@ -1659,47 +1669,49 @@ export class Engine {
       transaction(this.db, () => this.startGate(row, draft, this.draftNotes(row), this.lastIntakeExecutor(row), { agreed: false, sentence }, Math.max(rounds, 1), null, this.now()));
       return;
     }
-    await this.prepared(executor);
-    // The order may have been decided while the executor was looked at.
-    const fresh = loadOrder(this.db, row.orderId);
-    if (fresh.stateVersion !== row.stateVersion) return;
-    const project = this.requireProject(row.projectId);
-    const { documents } = this.contextFor(row.projectId);
-    const base = this.baseRequest(row, project.root, documents);
-    const negotiationKept = this.kept(row.projectId, project.root);
-    const round = this.answeredNegotiations(row).length + 1;
-    const call = await this.callRole({
-      row,
-      executor,
-      purpose: 'negotiate',
-      subject: String(row.revision),
-      make: (number, roleCallId): NegotiateRequest => ({
+    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+      await this.prepared(executor);
+      // The order may have been decided while the executor was looked at.
+      const fresh = loadOrder(this.db, row.orderId);
+      if (fresh.stateVersion !== row.stateVersion) return;
+      const project = this.requireProject(row.projectId);
+      const { documents } = this.contextFor(row.projectId);
+      const base = this.baseRequest(row, project.root, documents);
+      const negotiationKept = this.kept(row.projectId, project.root);
+      const round = this.answeredNegotiations(row).length + 1;
+      const call = await this.callRole({
+        row,
+        executor,
         purpose: 'negotiate',
-        projectId: row.projectId,
-        orderId: row.orderId,
-        revision: row.revision,
-        call: number,
-        roleCallId,
-        originalRequest: row.originalRequest,
-        draft,
-        context: base.context,
-        checks: base.checks,
-        round,
-        rounds,
-      }),
-      tools: (callId, signal): RoleTools & { dispose: () => Promise<void> } => ({
-        reportUsage: (entry) => {
-          recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
-        },
-        tokensLeft: limitBeforeApproval(this.db, row, executor.chosenBudget)?.left ?? null,
-        read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
-        list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
-        ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
-      }),
-      invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools as RoleTools, signal),
-      parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
+        subject: String(row.revision),
+        make: (number, roleCallId): NegotiateRequest => ({
+          purpose: 'negotiate',
+          projectId: row.projectId,
+          orderId: row.orderId,
+          revision: row.revision,
+          call: number,
+          roleCallId,
+          originalRequest: row.originalRequest,
+          draft,
+          context: base.context,
+          checks: base.checks,
+          round,
+          rounds,
+        }),
+        tools: (callId, signal): RoleTools & { dispose: () => Promise<void> } => ({
+          reportUsage: (entry) => {
+            recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
+          },
+          tokensLeft: limitBeforeApproval(this.db, row, executor.chosenBudget)?.left ?? null,
+          read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
+          list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
+          ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
+        }),
+        invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools as RoleTools, signal),
+        parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
+      });
+      this.applyNegotiation(call, row.stateVersion);
     });
-    this.applyNegotiation(call, row.stateVersion);
   }
 
   private lastIntakeExecutor(row: OrderRow): string {
@@ -1818,35 +1830,37 @@ export class Engine {
     // Authorized for another executor than the one chosen now: not started.
     if (this.authorizedElsewhere(row) !== null) return;
     // A claim made on a state that changed meanwhile is refused as stale.
-    await this.prepared(executor);
-    const project = this.requireProject(row.projectId);
-    const { documents, versions } = this.contextFor(row.projectId);
-    const workers = [`${executor.name}@${process.pid}`];
-    if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
-    await Promise.all(
-      workers.map(async (worker) => {
-        // Let every contender see the same queued state before any of them claims.
-        if (workers.length > 1) await new Promise((resolve) => setImmediate(resolve));
-        let outcome: ClaimOutcome;
-        try {
-          outcome = transaction(this.db, () =>
-            claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now()),
-          );
-        } catch (error) {
-          // Another worker claimed the step first: this one runs nothing.
-          if (error instanceof VigivelaError && (error.code === 'stale_state' || error.code === 'claim_conflict')) {
-            this.log(`order ${row.orderId}: worker ${worker} lost the claim (${error.code})`);
+    return this.turns.within('attempt', row.orderId, row.orderId, async () => {
+      await this.prepared(executor);
+      const project = this.requireProject(row.projectId);
+      const { documents, versions } = this.contextFor(row.projectId);
+      const workers = [`${executor.name}@${process.pid}`];
+      if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
+      await Promise.all(
+        workers.map(async (worker) => {
+          // Let every contender see the same queued state before any of them claims.
+          if (workers.length > 1) await new Promise((resolve) => setImmediate(resolve));
+          let outcome: ClaimOutcome;
+          try {
+            outcome = transaction(this.db, () =>
+              claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now()),
+            );
+          } catch (error) {
+            // Another worker claimed the step first: this one runs nothing.
+            if (error instanceof VigivelaError && (error.code === 'stale_state' || error.code === 'claim_conflict')) {
+              this.log(`order ${row.orderId}: worker ${worker} lost the claim (${error.code})`);
+              return;
+            }
+            throw error;
+          }
+          if (outcome.kind === 'blocked') {
+            this.log(`order ${row.orderId}: not started: ${outcome.row.waiting?.detail ?? 'blocked'}`);
             return;
           }
-          throw error;
-        }
-        if (outcome.kind === 'blocked') {
-          this.log(`order ${row.orderId}: not started: ${outcome.row.waiting?.detail ?? 'blocked'}`);
-          return;
-        }
-        this.finishExecute(await this.runExecute(outcome, project.root, documents));
-      }),
-    );
+          this.finishExecute(await this.runExecute(outcome, project.root, documents));
+        }),
+      );
+    });
   }
 
   private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, documents: ContextDocument[]): Promise<AttemptRow> {
@@ -3286,34 +3300,36 @@ export class Engine {
     if (asked.length === 0) return null;
     const grant = activeAuthorization(this.db, row.orderId, row.revision);
     if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return null;
-    await this.prepared(executor);
-    const project = this.requireProject(row.projectId);
-    const { documents } = this.contextFor(row.projectId);
-    const askedIds = new Set(asked.map((c) => c.criterionId));
-    const mayRun = rules.acceptance.evaluatorMayRun;
-    const call = await this.callRole({
-      row,
-      executor,
-      purpose: 'judge',
-      subject: attempt.attemptId,
-      make: (number, roleCallId) =>
-        judgeRequest({
-          order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
-          call: number,
-          roleCallId,
-          workOrder: { ...workOrder, authorization: grant },
-          criteria: asked,
-          artifacts,
-          evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
-          mayRun,
-          context: documents,
-          answers: listWorkAnswers(this.db, row.orderId, row.revision),
-        }),
-      tools: (callId, signal) => ({ ...this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun), tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft }),
-      invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
-      parse: (raw) => parseJudgeResponse(raw, askedIds, true),
+    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+      await this.prepared(executor);
+      const project = this.requireProject(row.projectId);
+      const { documents } = this.contextFor(row.projectId);
+      const askedIds = new Set(asked.map((c) => c.criterionId));
+      const mayRun = rules.acceptance.evaluatorMayRun;
+      const call = await this.callRole({
+        row,
+        executor,
+        purpose: 'judge',
+        subject: attempt.attemptId,
+        make: (number, roleCallId) =>
+          judgeRequest({
+            order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
+            call: number,
+            roleCallId,
+            workOrder: { ...workOrder, authorization: grant },
+            criteria: asked,
+            artifacts,
+            evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
+            mayRun,
+            context: documents,
+            answers: listWorkAnswers(this.db, row.orderId, row.revision),
+          }),
+        tools: (callId, signal) => ({ ...this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun), tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft }),
+        invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
+        parse: (raw) => parseJudgeResponse(raw, askedIds, true),
+      });
+      return { mode, call, rules };
     });
-    return { mode, call, rules };
   }
 
   // What the evaluator's answer does to a review, and what the service
@@ -3841,52 +3857,54 @@ export class Engine {
       });
       return;
     }
-    await this.prepared(executor);
-    // The order may have been decided while the executor was looked at.
-    const fresh = loadOrder(this.db, row.orderId);
-    if (fresh.stateVersion !== row.stateVersion) return;
-    const project = this.requireProject(row.projectId);
-    const { documents } = this.contextFor(row.projectId);
-    const base = this.baseRequest(row, project.root, documents);
-    const resolverKept = this.kept(row.projectId, project.root);
-    const limits = remainingLimits(this.db, row.orderId, grant);
-    const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
-    const shareLeft = gate && grant.limits.maxTokens !== null ? Math.max(0, Math.floor(grant.limits.maxTokens * gate.rules.limits.resolutionShare) - used) : null;
-    const remainingTokens = limits.tokensLeft === null ? null : shareLeft === null ? limits.tokensLeft : Math.min(limits.tokensLeft, shareLeft);
-    const call = await this.callRole({
-      row,
-      executor,
-      purpose: 'resolve',
-      subject: block.blockId,
-      make: (number, roleCallId): ResolveRequest => ({
+    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+      await this.prepared(executor);
+      // The order may have been decided while the executor was looked at.
+      const fresh = loadOrder(this.db, row.orderId);
+      if (fresh.stateVersion !== row.stateVersion) return;
+      const project = this.requireProject(row.projectId);
+      const { documents } = this.contextFor(row.projectId);
+      const base = this.baseRequest(row, project.root, documents);
+      const resolverKept = this.kept(row.projectId, project.root);
+      const limits = remainingLimits(this.db, row.orderId, grant);
+      const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
+      const shareLeft = gate && grant.limits.maxTokens !== null ? Math.max(0, Math.floor(grant.limits.maxTokens * gate.rules.limits.resolutionShare) - used) : null;
+      const remainingTokens = limits.tokensLeft === null ? null : shareLeft === null ? limits.tokensLeft : Math.min(limits.tokensLeft, shareLeft);
+      const call = await this.callRole({
+        row,
+        executor,
         purpose: 'resolve',
-        projectId: row.projectId,
-        orderId: row.orderId,
-        revision: row.revision,
-        call: number,
-        roleCallId,
-        originalRequest: row.originalRequest,
-        workOrder: { ...revision.workOrder, authorization: grant },
-        block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
-        question: question && (category === 'fact_about_project' || category === 'choice_within_agreement') ? { question: question.text, evidence: question.evidence, category } : null,
-        reviews: listReviews(this.db, row.orderId).map((r) => workerReview(r, getRevision(this.db, row.orderId, r.revision)?.workOrder.criteria ?? [])),
-        answers: base.answers,
-        context: base.context,
-        checks: base.checks,
-        remainingTokens,
-      }),
-      tools: (callId, signal): RoleTools & { dispose: () => Promise<void> } => ({
-        reportUsage: (entry) => {
-          recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
-        },
-        read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout),
-        list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
-        ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
-      }),
-      invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
-      parse: (raw) => parseResolveResponse(raw, clarifying !== null),
+        subject: block.blockId,
+        make: (number, roleCallId): ResolveRequest => ({
+          purpose: 'resolve',
+          projectId: row.projectId,
+          orderId: row.orderId,
+          revision: row.revision,
+          call: number,
+          roleCallId,
+          originalRequest: row.originalRequest,
+          workOrder: { ...revision.workOrder, authorization: grant },
+          block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
+          question: question && (category === 'fact_about_project' || category === 'choice_within_agreement') ? { question: question.text, evidence: question.evidence, category } : null,
+          reviews: listReviews(this.db, row.orderId).map((r) => workerReview(r, getRevision(this.db, row.orderId, r.revision)?.workOrder.criteria ?? [])),
+          answers: base.answers,
+          context: base.context,
+          checks: base.checks,
+          remainingTokens,
+        }),
+        tools: (callId, signal): RoleTools & { dispose: () => Promise<void> } => ({
+          reportUsage: (entry) => {
+            recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
+          },
+          read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout),
+          list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
+          ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
+        }),
+        invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
+        parse: (raw) => parseResolveResponse(raw, clarifying !== null),
+      });
+      this.applyResolution(call, row.stateVersion);
     });
-    this.applyResolution(call, row.stateVersion);
   }
 
   // One call of a role, recorded as it goes: its row and request digest first,
@@ -4321,46 +4339,48 @@ export class Engine {
       transaction(this.db, () => this.settleArbitration(row, proposal, { verdict: 'escalate', sentence: unasked ?? '' }, null, this.now()));
       return;
     }
-    await this.prepared(executor);
-    // The order may have been decided while the executor was looked at.
-    const fresh = loadOrder(this.db, row.orderId);
-    if (fresh.stateVersion !== row.stateVersion) return;
-    const events = listEvents(this.db, row.orderId);
-    const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
-    const failed = listReviews(this.db, row.orderId, row.revision).at(-1)?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId) ?? [];
-    const call = await this.callRole({
-      row,
-      executor,
-      purpose: 'arbitrate',
-      subject: String(proposal.next),
-      make: (number, roleCallId): ArbitrateRequest =>
-        arbiterRequest({
-          order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
-          call: number,
-          roleCallId,
-          gate: 'change',
-          rules: gate.rules,
-          current,
-          proposed: proposal.draft,
-          facts: {
-            leftOut: (attempt?.import?.leftOut ?? []).map((c) => ({ path: c.path, reason: c.reason })),
-            failedCriteria: failed,
-            knownTokens: summarizeUsage(listUsage(this.db, row.orderId)).knownTokens,
-            attempts: attemptsUsed(this.db, row.orderId),
-            widenings: events.filter((e) => e.kind === 'change_admitted').length,
-            requests: events.filter((e) => CHANGE_REQUESTS.includes(e.kind)).length,
+    return this.turns.within('role call', row.orderId, row.orderId, async () => {
+      await this.prepared(executor);
+      // The order may have been decided while the executor was looked at.
+      const fresh = loadOrder(this.db, row.orderId);
+      if (fresh.stateVersion !== row.stateVersion) return;
+      const events = listEvents(this.db, row.orderId);
+      const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
+      const failed = listReviews(this.db, row.orderId, row.revision).at(-1)?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId) ?? [];
+      const call = await this.callRole({
+        row,
+        executor,
+        purpose: 'arbitrate',
+        subject: String(proposal.next),
+        make: (number, roleCallId): ArbitrateRequest =>
+          arbiterRequest({
+            order: { projectId: row.projectId, orderId: row.orderId, revision: row.revision, originalRequest: row.originalRequest },
+            call: number,
+            roleCallId,
+            gate: 'change',
+            rules: gate.rules,
+            current,
+            proposed: proposal.draft,
+            facts: {
+              leftOut: (attempt?.import?.leftOut ?? []).map((c) => ({ path: c.path, reason: c.reason })),
+              failedCriteria: failed,
+              knownTokens: summarizeUsage(listUsage(this.db, row.orderId)).knownTokens,
+              attempts: attemptsUsed(this.db, row.orderId),
+              widenings: events.filter((e) => e.kind === 'change_admitted').length,
+              requests: events.filter((e) => CHANGE_REQUESTS.includes(e.kind)).length,
+            },
+          }),
+        tools: (callId, signal): ArbiterTools & { dispose: () => Promise<void> } => ({
+          reportUsage: (entry) => {
+            recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.arbitrate }, this.now(), callId);
           },
+          ...this.emptySpawn(row.orderId, callId, signal),
         }),
-      tools: (callId, signal): ArbiterTools & { dispose: () => Promise<void> } => ({
-        reportUsage: (entry) => {
-          recordUsage(this.db, row.orderId, null, { ...entry, phase: PHASE_OF.arbitrate }, this.now(), callId);
-        },
-        ...this.emptySpawn(row.orderId, callId, signal),
-      }),
-      invoke: (request, tools, signal) => (executor.arbitrate as NonNullable<ExecutorAdapter['arbitrate']>)(request as ArbitrateRequest, tools, signal),
-      parse: (raw) => parseArbitrateResponse(raw),
+        invoke: (request, tools, signal) => (executor.arbitrate as NonNullable<ExecutorAdapter['arbitrate']>)(request as ArbitrateRequest, tools, signal),
+        parse: (raw) => parseArbitrateResponse(raw),
+      });
+      this.applyArbitration(call, row.stateVersion);
     });
-    this.applyArbitration(call, row.stateVersion);
   }
 
   // What the change the arbiter was asked about is not on record: a person decides.
@@ -4678,7 +4698,8 @@ export class Engine {
     };
     let runId: string;
     try {
-      await this.prepared(executor);
+      // The run's own look is outside any turn; each case holds a turn of its own.
+      await this.turns.counted('look', () => this.prepared(executor));
       runId = newId('cnr');
       const evaluator = roleActor('judge', executor.name, executor.model ?? null);
       const set = latestPolicySet(this.db, projectId);
@@ -4719,7 +4740,14 @@ export class Engine {
     each: for (const c of cases) {
       for (const variant of CANARY_VARIANTS) {
         if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
-        const step = await this.replayVariant({ runId, projectId, rules, executor, evaluator, signal, ledger, save }, c, variant);
+        // A turn for each call of the replay, held until its tree is gone.
+        const turn = await this.turns.begin('canary case', runId);
+        let step;
+        try {
+          step = await turn.run(() => this.replayVariant({ runId, projectId, rules, executor, evaluator, signal, ledger, save }, c, variant));
+        } finally {
+          turn.end();
+        }
         if ('stop' in step) {
           ended = step.stop;
           break each;

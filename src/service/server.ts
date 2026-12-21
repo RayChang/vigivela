@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
+import { appendFileSync, chmodSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
@@ -343,10 +343,11 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // asked who pays in the one its process is started with: the service's own
   // where no wall is in force, the few variables a wall lets through otherwise.
   // The Mac wall closes the keychain, where Claude Code keeps its login on a Mac: behind it the login must be a file.
+  // Every look is counted as one outside any turn, unless the call that makes it holds one.
   const probe = (): ReturnType<typeof probeClaudeCode> =>
     !login.ok
       ? Promise.resolve({ status: 'login_required', program: null, version: null, billingSource: null, detail: NO_OWN_LOGIN })
-      : probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' });
+      : engine.turns.counted('look', () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }));
   const readCredential = credentialReader(process.env, paths.stateDir);
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
   let engine: Engine;
@@ -354,6 +355,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     engine = new Engine({ db, executors: executors.source, log, now, faults: loadFaults(log), workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
+    // A test-only view of the turns: each change is written to the named file as one line.
+    const turnsFile = process.env.VIGIVELA_TEST_TURNS_FILE;
+    if (turnsFile) engine.turns.onChange = (snapshot) => appendFileSync(turnsFile, `${JSON.stringify(snapshot)}\n`);
     await engine.stopLeftoverProcesses();
     await settleNotices(db, now);
   } catch (error) {
