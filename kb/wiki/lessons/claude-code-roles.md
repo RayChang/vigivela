@@ -4,9 +4,9 @@ summary: Pitfalls found while letting Claude Code play the resolver, the arbiter
 category: lessons
 tags: [lessons, claude-code, containment, testing, delegation]
 status: seedling
-sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-20-stop-call-at-start/todo.md]
+sources: [tasks/2026-12-16-claude-code-roles/todo.md, tasks/2026-12-16-claude-code-roles/design.md, tasks/2026-12-16-claude-code-roles/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-20-stop-call-at-start/todo.md, tasks/2026-12-21-work-copy-leftovers/todo.md]
 created: 2026-12-16
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # Claude Code roles lessons
@@ -17,7 +17,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The evaluator's commands ran in the project itself, read-only, with the hidden paths of the checks kept out of the view. The project's `.git` was in the view, so a command such as `git show HEAD:<hidden file>` printed a hidden file that had been committed, and everything the evaluator writes reaches the worker.
 - **Signal.** The fresh reader's check of the design against the code, then a drill on the model API route that went red with "git printed the committed hidden file".
-- **Tripwire.** The evaluator's commands run in a copy made as a work copy is made, without `.git`, and the drill stays in `test/integration/drill-model-roles.test.ts`. Other stores of history (`.jj`, `.hg`, `.svn`) are an open item of the task file.
+- **Tripwire.** The evaluator's commands run in a copy made as a work copy is made, without `.git`, and the drill stays in `test/integration/drill-model-roles.test.ts`. The other stores of committed files (`.hg`, `.jj`, `.svn`) are left out with it since 2026-12-21 (`NOT_COPIED`, `src/engine/workcopy.ts`); the unit tests of the work copy and of the view went red for each before the change.
 
 ## A canary run counted the usage of one judge call only
 
@@ -35,7 +35,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** Ending a judge call removed its copy but did not stop an evaluator's command still in flight; the command ran on in a deleted directory until its own time limit.
 - **Signal.** The verifier of task 2b, from the code, as a question about what happens to a `run` that the answer does not wait for.
-- **Tripwire.** `dispose` stops commands in flight and waits for them before it removes the copy, and records them as stopped; a drill on both walls ends a call while a command runs and checks that no process and no copy remain.
+- **Tripwire.** `dispose` stops commands in flight and waits for them before it removes the copy, and records them as stopped; a drill on both walls ends a call while a command runs and checks that no process and no copy remain. Since 2026-12-21 the copy also goes when the process is gone and the record of its end fails (`end` of `homeSpawn` decides by `children`, not by where a throw came from); the drill with the test fault `role_process_end_error` went red before the change.
 
 ## A wait in a test helper hid a gap of the wall
 
