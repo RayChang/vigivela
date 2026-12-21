@@ -5,7 +5,6 @@ import type {
   AutonomyReport,
   Baseline,
   BlockRecord,
-  Brief,
   AuditsView,
   CanariesView,
   CanaryRun,
@@ -31,7 +30,7 @@ import type {
   SubmissionResult,
 } from '../core/contracts.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { waitsForOwner } from '../core/words.ts';
+import { briefRows, statusRow, waitsForOwner } from '../core/words.ts';
 
 // The display order of sources; interactive init numbers them in this order.
 export function numberedSources(set: SourceSet): ProjectSource[] {
@@ -150,9 +149,7 @@ export function orderStatus(s: OrderStatus): string {
     ['created', s.createdAt],
     ['updated', s.updatedAt],
   ];
-  return [`Order ${s.orderId} (project ${s.projectId})`, ...rows.map(([k, v]) => `  ${`${k}:`.padEnd(15)}${v}`), ...rejectedAnswerLines(s)].join(
-    '\n',
-  );
+  return [`Order ${s.orderId} (project ${s.projectId})`, ...rows.map(statusRow), ...rejectedAnswerLines(s)].join('\n');
 }
 
 const REJECTED_ANSWER_SHOWN = 1_500;
@@ -179,16 +176,6 @@ function blockLine(b: BlockRecord): string {
   const refused = tries === undefined ? '' : `; the limit refused ${triesWord(tries)}, which ${tries === 1 ? 'uses' : 'use'} no attempt of the agreement`;
   const ended = b.ending ? `, ended ${b.ending}${b.command ? ` (${b.command})` : ''}` : b.resumeAt ? `, the service retries at ${b.resumeAt}` : ', open';
   return `${b.kind}${b.attempt === null ? '' : ` (attempt ${b.attempt})`}: reached rung ${b.rung} (${RUNGS[b.rung] ?? '?'})${ended}${refused}. ${b.facts.detail}`;
-}
-
-// The brief of a pending decision: what was tried, each command, and the one the rules recommend.
-function briefRows(brief: Brief | undefined): [string, string][] {
-  if (!brief) return [];
-  return [
-    ...brief.tried.map((t): [string, string] => ['tried', `rung ${t.rung}: ${t.what}`]),
-    ...brief.options.map((o): [string, string] => ['option', `${o.run}  (${o.does})`]),
-    ['recommended', `${brief.recommended ?? 'none'}: ${brief.why}`],
-  ];
 }
 
 // The autonomy part of a report: blocks, the service's own decisions, what

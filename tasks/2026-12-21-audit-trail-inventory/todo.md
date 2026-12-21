@@ -218,3 +218,19 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
   - **Checks.** `bun run typecheck` passed; unit 623 pass, 5 skip, 0 fail; eight drill files 82 pass, 0 fail (264 s, run after the unit suite, not beside it).
   - **Minor, left.** The check before `rewriteEvents`' transaction runs outside it, which does not matter in tests.
   - **Open.** A block step keeps only the replaced facts, not the replaced attempt or revision, as the spec says.
+- **Slice 8, what the person was shown (acceptance 25).**
+  - Built by an agent of the main session's tier (brief `brief-8.md`).
+  - **What it does.** `briefRows` and the row of `status` (`statusRow`) moved to `src/core/words.ts`, which the service and the CLI share, so nothing under `src/service` imports `src/cli`; the move was allowed for this. A decision's entry keeps `brief: { text, digest }`: the pending decision's brief as `status` prints it at the state version decided on, and `sha256` of that text. A decision with no brief, and a refused stale one, keep none. `machine.change` keeps the findings of `doctor` (outside a project) from before the change.
+  - **Changed by me.** The findings are a record, never a condition: when `doctor` throws, the entry keeps `{ unavailable: <code> }` and the change goes on (`findingsForRecord`, `src/service/handlers.ts`). That path has no test (follow-up below). `doctor`'s look at Claude Code is `claude auth status --json`, with no model call, so the change spends no usage. I also added the unit test of `statusRow`'s width at the verifier's note: it is red at a width of 14 and green at 15.
+  - **The builder's red run.**
+    - drill-journal: `actual undefined`, where the brief with its digest was expected.
+    - setup: `actual undefined`, where the 7 findings were expected.
+  - **Verifier PASS.**
+    - Byte check: `status` with a brief is the same 468 bytes at HEAD and after the move (`cmp`).
+    - Mutations, each red in drill-journal: no brief, a wrong digest, and a width of 14 (the last only by chance, hence the new unit test).
+  - **Checks.**
+    - typecheck passed.
+    - Unit: 623 pass, 5 skip, 0 fail (verifier), plus `words.test.ts` 3 pass.
+    - Five drill files: 62 pass, 1 skip, Mac-only (verifier).
+    - The decision drills: 154 pass (builder).
+  - **Follow-up.** No test makes `doctor` throw during `machine.change`. It needs a small injection point. Recorded here, not built.

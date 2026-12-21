@@ -3,8 +3,11 @@
 // The events a decision writes and the interventions of the report name the act. A canary run and a try-out have their
 // entry once they start, while they still run. `vigivela journal` shows the entries; its `--json` record is fixed here
 // (AGENTS.md, "Public contracts"): a field may be added, never removed or renamed, without a new schema version.
+// A decision's entry keeps the brief of the pending decision as `status` printed it at the state version decided on,
+// and its digest (slice 8).
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type ErrorRecord, type JournalEntry, type JournalView, type SubmissionResult, type TryoutResult } from '../../src/core/contracts.ts';
@@ -20,6 +23,10 @@ const SCRIPT = script([
     match: 'result',
     intake: [{ respond: 'proposal', proposal: proposal() }],
     execute: [{ respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] }],
+  },
+  {
+    match: 'question',
+    intake: [{ respond: 'question', question: 'Which file should hold it?', expectedDecision: 'A file path.' }, { respond: 'proposal', proposal: proposal() }],
   },
 ]);
 
@@ -83,6 +90,13 @@ test('each act a person sends leaves one entry with the caller, its project and 
   assert.equal(stale.json<ErrorRecord>().error.code, 'stale_state');
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
   await until(d, orderId, 'the closure', inState('closed'));
+  // A question waits with a brief: what `status` prints of it at that state version is what the reply's entry keeps.
+  const asked = await submit(d, 'Answer the question first');
+  const question = await until(d, asked, 'the question', pendingKind('answer_question'));
+  const shown = await runCli(d.sb, d.project, ['status', asked]);
+  assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+  assert.match(shown.stdout, new RegExp(`^ {2}state version: ${question.stateVersion}$`, 'm'));
+  await decideOk(d, 'reply', asked, question.stateVersion, 'notes.txt');
   // A digest of the checks file that is not the file's now is refused.
   const before = (await checks(d)).file;
   await writeFiles(d.project, { '.vigivela/checks.json': checksFile([{ name: 'lint', expected: 'It runs.', run: ['true'] }]) });
@@ -126,10 +140,20 @@ test('each act a person sends leaves one entry with the caller, its project and 
   for (const kind of ['order.approve', 'audits.done']) assert.equal(only(entries, kind).orderId, orderId, kind);
   const approve = only(entries, 'order.approve');
   assert.deepEqual([approve.orderId, (approve.payload as { at?: number }).at], [orderId, proposed.stateVersion]);
+  // What the person was shown: the brief as `status` printed it, and its digest. An approval of a revision waits with
+  // no brief, and keeps none.
+  const briefLines = shown.stdout.split('\n').filter((line) => /^ {2}(tried|option|recommended):/.test(line));
+  assert.ok(briefLines.some((line) => line.startsWith('  recommended:')), shown.stdout);
+  const briefText = briefLines.join('\n');
+  const reply = only(entries, 'order.reply');
+  assert.deepEqual([reply.orderId, (reply.payload as { at?: number }).at], [asked, question.stateVersion]);
+  assert.deepEqual((reply.payload as { brief?: unknown }).brief, { text: briefText, digest: `sha256:${createHash('sha256').update(briefText).digest('hex')}` });
+  assert.equal((approve.payload as { brief?: unknown }).brief, null);
 
   // The refusals, each with its code.
   const refusedStale = only(entries, 'order.approve', 'refused');
   assert.deepEqual([refusedStale.code, refusedStale.orderId, refusedStale.projectId, refusedStale.actor], ['stale_state', orderId, projectId, `person:${ME}`]);
+  assert.equal(refusedStale.payload, null, 'a decision on a stale state version keeps no brief');
   byTheCli(refusedStale);
   const refusedChecks = only(entries, 'checks.accept', 'refused');
   assert.deepEqual([refusedChecks.code, refusedChecks.projectId], ['checks_changed', projectId]);

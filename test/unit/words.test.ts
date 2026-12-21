@@ -1,7 +1,7 @@
 // The words the status has for who works on an order and since when.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { executorName, startedWords } from '../../src/core/words.ts';
+import { executorName, startedWords, statusRow } from '../../src/core/words.ts';
 
 test('an executor has the name a person knows it by, and any other goes by its own', () => {
   assert.equal(executorName('claude-code'), 'Claude Code');
@@ -21,4 +21,9 @@ test('a start is the time of day in UTC and how long ago it was', () => {
     // A clock that was set back.
     ['2026-12-20T02:50:00.000Z', 'just now'],
   ] as const) assert.equal(startedWords(at, now), `started 02:56 UTC, ${ago}`, now);
+});
+
+test('a row of status puts its value in the column after a name padded to 15, two spaces in', () => {
+  assert.equal(statusRow(['state', 'running']), '  state:         running');
+  assert.equal(statusRow(['recommended', 'reply: Only an answer lets the work go on.']), '  recommended:   reply: Only an answer lets the work go on.');
 });

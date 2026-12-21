@@ -9,7 +9,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { join } from 'node:path';
 import { createServer, connect as connectSocket } from 'node:net';
 import { spawnSync } from 'node:child_process';
-import type { ConfigView, ErrorRecord, InitPreview, MachineSettingsView, OrderList, SetupOutcome } from '../../src/core/contracts.ts';
+import type { ConfigView, DoctorView, ErrorRecord, InitPreview, MachineSettingsView, OrderList, SetupOutcome } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, SUBSCRIPTION, standInPaths, useFakeClaude, type FakeClaude, type FakeScript } from '../helpers/claude.ts';
 import { canTalk, cleanup, makeProject, makeSandbox, queryDb, runCli, startService, type Sandbox, type ServiceHandle } from '../helpers/harness.ts';
@@ -533,9 +533,16 @@ test('(7) outside a terminal setup without its flags changes nothing, names them
   assert.equal(outcome.tryout?.outcome, 'answered');
   assert.equal(outcome.defaultExecutor?.budget.maxAttempts, 2);
   assert.notEqual(outcome.defaultExecutor?.tried, null);
-  // Not tried: set, not tried; and exit 0.
+  // Not tried: set, not tried; and exit 0. The entry of the change keeps the findings `doctor` gave at that moment, which
+  // are those it gives just before when nothing changed in between.
+  const doctor = (await serviceRpc<DoctorView>(m.sb, 'doctor.show', { cwd: '/' })).body;
+  assert.ok(doctor.findings.length > 0, JSON.stringify(doctor));
   const set = await runCli(m.sb, m.sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--no-try', '--json']);
   assert.equal(set.code, 0);
+  const changes = queryDb<{ payload: string; outcome: string }>(m.sb, "SELECT payload, outcome FROM journal WHERE kind = 'machine.change' ORDER BY at DESC, entry_id DESC");
+  assert.equal(changes.length, 1, 'one change: the try-outs saved the default by themselves');
+  assert.equal(changes[0]?.outcome, 'done');
+  assert.deepEqual((JSON.parse(changes[0]?.payload ?? '{}') as { doctorFindings?: unknown }).doctorFindings, doctor.findings);
   assert.equal(set.json<SetupOutcome>().result, 'set_not_tried');
   assert.equal(set.json<SetupOutcome>().tryout, null);
   // A try-out that fails (the payer is not the one agreed to): non-zero, and the default stays.

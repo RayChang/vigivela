@@ -1090,11 +1090,25 @@ export function handleMachineShow(ctx: ServiceContext): MachineSettingsView {
   return machineSettingsView(ctx);
 }
 
+async function findingsForRecord(ctx: ServiceContext): Promise<unknown> {
+  try {
+    return (await (await import('./doctor.ts')).handleDoctorShow(ctx, { cwd: '/' })).findings;
+  } catch (error) {
+    return { unavailable: error instanceof VigivelaError ? error.code : 'internal_error' };
+  }
+}
+
 // A person changes the machine's settings. The default executor is checked the
 // way `config executor` checks a project's choice; a part that is not given is
 // kept as it was, and the new row carries it. Nothing here changes the wall in
-// force or any project's choice.
+// force or any project's choice. The act's entry keeps the findings `doctor`
+// gives for the machine (outside a project, as `setup` asks for them) before
+// anything changes: what `setup` showed before the choice, where nothing
+// changed in between.
 export async function handleMachineChange(ctx: ServiceContext, params: MachineChangeParams, act: Act | null = null): Promise<MachineSettingsView> {
+  // Loaded here, not at the top: doctor.ts imports this module. The findings are a record of what was shown, never a
+  // condition of the change: when doctor cannot give them, the entry says so and the change goes on.
+  const doctorFindings = act ? await findingsForRecord(ctx) : null;
   let chosen: { executor: string; settings: ChoiceSettings } | null | undefined;
   if (params.defaultExecutor !== null) {
     chosen = params.defaultExecutor.executor === 'none' ? null : await agreedChoice(ctx, params.defaultExecutor, null, await ctx.executors.connections(null));
@@ -1107,7 +1121,7 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
     const was = latestMachineSettings(ctx.db)?.settingId ?? null;
     writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, requester: params.requester, tryoutId: null });
     const written = latestMachineSettings(ctx.db);
-    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, changed: written && written.settingId !== was ? written.changed : [] });
+    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, changed: written && written.settingId !== was ? written.changed : [], doctorFindings });
   });
   return machineSettingsView(ctx);
 }

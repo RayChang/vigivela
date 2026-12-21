@@ -12,7 +12,8 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams, Interface } from '../core/protocol.ts';
-import { reachOf } from '../core/workspace.ts';
+import { briefRows, statusRow } from '../core/words.ts';
+import { digestOf, reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
 import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
@@ -390,9 +391,22 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   },
 };
 
+// What the person was shown: the brief of the pending decision as `status` prints it at the order's state version
+// now, and the digest of that text; null where the pending decision has no brief (an approval of a revision or a
+// change, a judgment) or there is none. The brief is computed when it is read and never stored, so this is its only
+// copy. The rest of the view is not kept.
+function briefShown(ctx: ServiceContext, row: OrderRow): { text: string; digest: string } | null {
+  const pending = statusOf(ctx, row).pendingDecision;
+  const brief = pending && 'brief' in pending ? pending.brief : undefined;
+  if (!brief) return null;
+  const text = briefRows(brief).map(statusRow).join('\n');
+  return { text, digest: digestOf(text) };
+}
+
 // `act` is the person's act in the journal (src/store/journal.ts): its entry is written in the decision's transaction,
 // before the decision's events, which name it. Its payload is the decision's parameters without its text, which stays
-// where the decision keeps it (the answer, the event's reason).
+// where the decision keeps it (the answer, the event's reason), and the brief the person was shown at the state
+// version they decided on. A decision on a stale state version is refused before it, and keeps no brief.
 export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null = null): DecisionResult {
   const { db } = ctx;
   if (act) act.orderId = params.orderId;
@@ -427,7 +441,7 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
     if (row.state === 'closed') throw notPending(row, COMMAND[method]);
     const now = ctx.now();
     const actor = `person:${params.requester ?? 'unknown'}`;
-    act?.record(db, payload);
+    if (act) act.record(db, { ...payload, brief: briefShown(ctx, row) });
     // Every event the decision writes names its act and the interface it came through.
     const writes = <T>(write: () => T): T => writingFor(db, { actId: act?.entryId ?? null, via }, write);
     // The blocks the order waited on end with this decision: a person is the

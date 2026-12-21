@@ -1,5 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
-import type { OrderView } from './contracts.ts';
+import type { Brief, OrderView } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor);
@@ -16,6 +16,20 @@ export function startedWords(startedAt: string, now: string): string {
 // Whether an order waits for its owner: it is open and the next step is theirs. A closed order names the person too
 // (its report can be read), and nothing waits there.
 export const waitsForOwner = (order: Pick<OrderView, 'state' | 'nextAction'>): boolean => order.state !== 'closed' && order.nextAction.actor === 'person';
+
+// A row of `status`: its name, padded, then its value.
+export const statusRow = ([name, value]: [string, string]): string => `  ${`${name}:`.padEnd(15)}${value}`;
+
+// The brief of a pending decision as rows of `status`: what was tried, each command, and the one the rules recommend.
+// The journal keeps them as `status` prints them when a person decides (src/service/decisions.ts).
+export function briefRows(brief: Brief | undefined): [string, string][] {
+  if (!brief) return [];
+  return [
+    ...brief.tried.map((t): [string, string] => ['tried', `rung ${t.rung}: ${t.what}`]),
+    ...brief.options.map((o): [string, string] => ['option', `${o.run}  (${o.does})`]),
+    ['recommended', `${brief.recommended ?? 'none'}: ${brief.why}`],
+  ];
+}
 
 // The program of the owner's that is told when an order waits for them, by the name they gave.
 export const notifyProgram = (name: string): string => `vigivela-notify-${name}`;
