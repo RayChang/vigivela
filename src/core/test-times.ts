@@ -1,6 +1,6 @@
 // Times a drill may shorten, so that it waits for what it checks and not for an interval or a limit of the product.
 //
-// `VIGIVELA_TEST_TIMES` is a comma list of `<name>=<milliseconds>`, such as "notice_look_ms=100,wait_gone_ms=2000". As the
+// `VIGIVELA_TEST_TIMES` is a comma list of `<name>=<number>` (milliseconds, but for `log_cut_bytes`, bytes), such as "notice_look_ms=100,wait_gone_ms=2000". As the
 // test faults are, it is honored only together with the scripted test executor (VIGIVELA_TEST_EXECUTOR): a service or a
 // command of an owner keeps the product's times, whatever else its environment holds.
 export const TEST_TIMES = [
@@ -14,6 +14,8 @@ export const TEST_TIMES = [
   'wait_gone_ms',
   // How long after an error nobody foresaw the service tries the step once more (src/engine/engine.ts).
   'second_try_ms',
+  // The size, in bytes and not milliseconds, at which the service cuts its own service.log (src/service/log-file.ts).
+  'log_cut_bytes',
 ] as const;
 export type TestTime = (typeof TEST_TIMES)[number];
 

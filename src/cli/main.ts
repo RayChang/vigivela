@@ -647,9 +647,13 @@ async function runForeground(): Promise<number> {
   const paths = resolvePaths();
   // Loaded only here, so ordinary client commands never open SQLite.
   const { startService } = await import('../service/server.ts');
-  const log = (message: string): void => {
-    process.stderr.write(`${new Date().toISOString()} ${message}\n`);
-  };
+  const { logCutBytes, serviceLog } = await import('../service/log-file.ts');
+  const log = serviceLog({
+    logPath: paths.logPath,
+    fd: 2,
+    bound: logCutBytes(process.env),
+    write: (line) => void process.stderr.write(line),
+  });
   const service = await startService(paths, log);
   const stop = (): void => void service.close();
   process.once('SIGTERM', stop);

@@ -132,3 +132,23 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
   - The same over `dispatch.md` → two lines, both the acceptance of earlier rows quoting this pattern itself; no path.
 - Not run: build, typecheck and tests, since nothing outside this folder changed. `docs/` is unchanged.
 - Waits for the user: approval of the table of `dispatch.md` (part 3, with the expert proposals) and of the sentences D1 to D14.
+
+## Results (part 4): building
+
+- 2026-12-21: the user approved the table of `dispatch.md` with no `dispatch-expert`, and the sentences D1 to D14 ("四件事的前兩件照建議"). Branch `feature/audit-trail`, from `dd0a33d` on top of `develop` `58369ba`.
+- **Slice 6b, the log's size (acceptance 23; closes open item 9).**
+  - Built by a `dispatch-implementer` (brief `brief-6b.md` in the job's tmp): `src/service/log-file.ts`, `test/unit/log-file.test.ts`, the `log` of `runForeground` in `src/cli/main.ts`, the test time `log_cut_bytes` (bytes; honoured only under `VIGIVELA_TEST_EXECUTOR`), and one drill in `test/integration/service.test.ts`. D2 is in `docs/vigivela-implementation-spec.md` line 17, word for word.
+  - **How it works.** fd 2 is taken for `service.log` when its device and inode match the file's, checked once at start. Before each line, a size at or above the bound shifts `.1`–`.3` up and drops `.4`, copies to `.1` and truncates fd 2. A failed cut writes one line, keeps the line under way, and tries again only after another bound of growth.
+  - **The red run** showed only the missing test time, not the missing cut. The verifier's mutations stand in for it:
+    - a `cutLog` that does nothing turned three unit tests and the drill red;
+    - no limit of four copies turned three unit tests red.
+  - **One gap.** With `isLogFile` always true, the test of another stderr stayed green, because its file was empty. The test now gives that file more than the bound, and the same mutation turns it red ("(fail) a standard error that is not the log cuts nothing").
+  - **Verifier PASS.**
+    - stdout and stderr share one open file with O_APPEND (`src/client/client.ts:133-137`), so the cut leaves no hole.
+    - No child inherits fd 2.
+    - No path of `log-file.ts` can throw.
+  - **Checks:** typecheck passed; the unit suite gave 614 pass, 5 skip, 0 fail; `test/integration/service.test.ts` gave 6 pass, 0 fail.
+  - **Minor, left as it is.**
+    - The drill makes at most four cuts; the unit test covers dropping the oldest.
+    - The cut runs at `size >= bound`.
+    - The `ready` line on stdout carries no time.
