@@ -433,3 +433,9 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
   - **Left, minor.**
     - The fetch path in `olderRequest` has no test of a refusal. It is reached only after the same socket answered in HTTP, so a refusal there needs the permission to change between two connects.
     - No test calls `connect()` itself after a dead socket. `probe()` returning undefined is what leads to the start, and that is tested.
+- **Whole suite at `52fa9d0` (2026-12-22).**
+  - Linux: 1434 pass, 25 skip, 0 fail, 1459 tests, 2543 s. The owner's state directory was unchanged afterwards.
+  - Mac (Bun 1.4.5, `/tmp/vigivela-audit-mac6.log` on the Mac): 1409 pass, 50 skip, 0 fail, 1459 tests, 1318 s.
+  - **Built on this branch so far, not yet on `develop`.** Slices 6b, 1, 7, 8, 6a, 4 (without login), 2 and 5, with D1, D2, D3, D4, D5, D6, D7, D9, D10, D12 and D13 in `docs/`.
+  - **Waiting for the Codex branch on `develop`.** Slice 3 with D8, D11 and D14, and slice 4's login part (acceptance 16).
+  - **Migrations.** This branch holds 25, 26 and 27. The Codex branch (`feature/codex-executor-login`) has its own 26. Whichever lands second renumbers.
