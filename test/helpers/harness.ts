@@ -8,6 +8,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import pkg from '../../package.json' with { type: 'json' };
 import { ancestors } from '../../src/project/resolve.ts';
 import { bridgePrefix } from './wall.ts';
 
@@ -74,9 +75,16 @@ function newestMtime(path: string): number {
 }
 
 // Integration tests run the compiled executable; a stale one would test old code.
+// The Bun that runs them, and that `bun run test` builds with, must be one the
+// project supports: on a Mac, Bun 1.3.11 starts with an empty environment
+// behind the wall, and 1.3.12, 1.3.13 and 1.4.0 build executables macOS kills.
 let buildChecked = false;
 function assertFreshBuild(): void {
   if (buildChecked) return;
+  assert.ok(
+    Bun.semver.satisfies(Bun.version, pkg.engines.bun),
+    `Bun ${Bun.version} is not one this project supports (package.json engines: "${pkg.engines.bun}"); see kb/wiki/decisions/runtime-and-service.md.`,
+  );
   assert.ok(existsSync(CLI), `${CLI} is missing; run "bun run build" ("bun run test" builds first).`);
   const sources = Math.max(newestMtime(join(ROOT, 'src')), newestMtime(join(ROOT, 'package.json')));
   assert.ok(
