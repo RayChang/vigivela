@@ -94,6 +94,66 @@ Services started: 9 fewer (F1 4, F2 2, F3 2, F4 1). The time saved is **pending*
 - `dispatch-verifier`, fresh context → `VERDICT: PASS`. It matched every assertion of the removed tests against the tests that remain, fold by fold: none missing or weakened. Some are now asserted in both modes or for all five categories. It judged all four folds clear: each removed test started a service only to run the same scenario, and counted nothing across the service, restarted nothing and changed no environment. Its one note: it judged the old wait (`running` with one call) against `callIsOpen` by reading. Both pass.
 - Pending: the timing (Counts).
 
-## Task 3 (B2)
+## Task 3 (B2): the failure kinds that start one service each
 
-Not started yet. See its own section once done.
+What B2 names, as it stands on `develop` (the inventory was of `9939cdb`):
+
+- `drill-tryout`, the seven failures of a try-out: already one service and a loop on `develop` ("each way a try-out fails ..."). Nothing to do.
+- `drill-canaries`, the four "canaries run is refused when ...": off limits now. Left.
+- `drill-arbiter`, `drill-resolver`, `drill-clarify`: done here, as below.
+
+Whether a group depends on a fresh service: every check of these groups reads the order's own records (its status, events, role calls, conclusions, report, blocks), except two things.
+
+- **The project's files.** An order that closes delivers its files into the project. The next order of the same service would find its criteria passing already. In `drill-arbiter`, where the rules start the order, they then do not start it (found by running: the second order waited for approval of revision 1, "Every tool criterion already passes now (A)"). So after each order the shared loops remove what it delivered: `docs/` in drill-arbiter, `result.txt` in the other two. The next order then starts from the project as `setup` made it. In drill-clarify and drill-resolver the checks passed without that removal, because a person approves the draft and the worker asks first or writes a wrong result first. It is done there too, so that every order starts as its own test did.
+- **The arbiter's shadow counts.** `policy().shadow` counts the project's conclusions. In one service the i-th order finds the i escalates decided before it. `assertNothingShown` takes that number (`escalated`, 0 by default, so its other callers are unchanged). The loop asserts `escalated: i, waiting: 1` before the person decides and `escalated: i + 1, waiting: 0` after. These are exact values, and they have the meaning of the old `0, 1` and `1, 0`.
+
+The groups, each now one test with one service and the orders one after the other. Every check is kept and carries the kind's name in its message, so that a failure says which kind failed:
+
+| Test (now) | Was | Services |
+|---|---|---|
+| drill-arbiter: "each of escalate, an arbiter that is unavailable, an error, a call that raises and an answer out of shape reaches a person ..." | 5 tests | 5 → 1 |
+| drill-arbiter: "in shadow, each of escalate, unavailable, an error, a raise and an answer out of shape is concluded as an escalate ..." | 5 tests | 5 → 1 |
+| drill-resolver: "each way the resolver gives no answer (...) reaches a person, and the order is none the worse" | 5 tests | 5 → 1 |
+| drill-resolver: "in shadow, each answer that is not an approach (...) leaves the order waiting for a person ..." | 5 tests | 5 → 1 |
+| drill-clarify: "a person answers, and the conclusion is escalate, where the resolver finds it cannot be told, ... or raises" | 6 tests | 6 → 1 |
+
+What it costs: one failing kind stops the loop, so the kinds after it are not run in that run. The inventory weighed this ("it costs diagnosis"); the kind's name in every message is the mitigation.
+
+### Counts (task 2 and task 3 together)
+
+Run on this Mac, each file alone. Before: `origin/develop`.
+
+| File | Tests before | After task 2 | After task 3 |
+|---|---:|---:|---:|
+| `drill-clarify` | 38 | 33 | 28 |
+| `drill-arbiter` | 33 | 32 | 24 |
+| `drill-resolver` | 35 | 35 | 27 |
+| All three | 106 | 100 | 79 |
+
+Services started: 9 fewer in task 2, 21 fewer in task 3 (arbiter 8, resolver 8, clarify 5), 30 in all. The time saved is **pending** as for task 2. To take it later: `time bun test --timeout 60000 test/integration/drill-clarify.test.ts test/integration/drill-arbiter.test.ts test/integration/drill-resolver.test.ts`, at `58369ba` and at this branch.
+
+### Checklist (task 3)
+
+- [x] Find which B2 groups remain and which are off limits.
+- [x] Share one service per group where no check depends on a fresh one; keep every check.
+- [x] A first run failed (drill-arbiter, both loops: the second order waited for approval, its criteria passing already). Diagnosed from the order's status and fixed by removing what each order delivered.
+- [x] `bun run typecheck` → exit 0; the three drills → 28, 27, 24 tests, 0 fail.
+- [x] `bun test test/unit` → 603 pass, 10 skip, 0 fail.
+- [x] A fresh verifier.
+- [x] Records committed; report to wM:pD.
+
+### Results (task 3)
+
+- Commit `c7443b3` (the shared services), then this section.
+- `bun run typecheck` → exit 0. `bun test test/unit` → 603 pass, 10 skip, 0 fail. `drill-arbiter` → 24 tests, `drill-resolver` → 27, `drill-clarify` → 28, each 0 fail (at `origin/develop`: 33, 35, 38).
+- `dispatch-verifier`, fresh context → `VERDICT: PASS`:
+  - Every check of each old per-kind test is in its loop, run for every kind, not weakened.
+  - Adjustment (a) holds: setup creates neither `docs/` nor `result.txt`; drill-clarify's `docs/totals.txt` is left alone.
+  - Adjustment (b) holds: the other callers of `assertNothingShown` pass no count.
+  - drill-clarify's `workerAnswers` reads the current order's request.
+  - No other project-wide read was found in the diffs or the helpers they call.
+  - `case-1` to `case-6` do not collide.
+  - Mutations of the last kind's expectation failed the arbiter shadow loop, the clarify loop and the resolver loop at the unblock gate, so those loops run every kind. It did not mutate the other two loops, which are built the same way.
+  - Only the three drills changed.
+- Pending: the timing (Counts above).
+- Not done: `drill-canaries`' four (off limits). Nothing run on Linux; no whole suite.
