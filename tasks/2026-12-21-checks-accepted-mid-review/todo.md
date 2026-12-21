@@ -33,7 +33,7 @@ Off limits (other work changes them): `src/service/log-file.ts`, `src/cli/main.t
 
 ## Follow-ups
 
-- No drill refuses the second run of an unstable check after a change between its two runs; the same line of code decides it as the first run. Left: a drill would need a command that holds between two runs of one check.
+- ~~No drill refuses the second run of an unstable check after a change between its two runs.~~ Done on 2026-12-21, on request of the session in wM:pD (see "The second run of an unstable check" below).
 
 ## Results
 
@@ -58,10 +58,19 @@ Starting commit: `58369ba` (`origin/develop`). Worktree `.worktrees/test-checks-
 - `bun test --timeout 60000` on `drill-canaries`, `drill-walls`, `drill-standing-check`, `drill-holdout` → 67 pass, 8 skip, 0 fail (110 s; before D4, which changes only whether a refusal before any run is shared).
 - `dispatch-verifier`, fresh context → `VERDICT: PASS` (typecheck, unit 603/0, build, `drill-command-check` with `drill-canaries` 44 pass 0 fail; scope clean; D1 holds). Its one behavioural note became D4; its other is the follow-up above.
 
+### The second run of an unstable check (added 2026-12-21)
+
+Asked by the session in wM:pD, at the owner's request: the cheapest test that shows the accepted checks are read again before the second run of an unstable check changed between its two runs, extending the drill of this task, as a new commit on this branch.
+
+- What: the drill "a check the owner changes while a review runs ..." now holds the review in the first run of an unstable check `twice` (it waits for the file `go`) instead of in `first`; `first` runs before it and passes. While `twice` holds, the owner accepts checks where `twice` and `second` have other commands. Every check the drill had stays (`first` passes, neither command of `second` runs, blocked as `unverifiable_criteria` naming S, S unverified); added: `.runs` is `first`, `twice-v1` (no second run of `twice` by either command), its one run is recorded, the detail names U, U is unverified. No second service: the same drill, one more check.
+- Red: with the engine made to look at the accepted checks only before a check's first run (`if (n === 0 && !stillAccepted(...))`), the extended drill fails: `.runs` held `twice-v1` twice. The drill as it was at `c89a627` passes under the same fault, so the extension covers what was left.
+- Checks: `bun run typecheck` → exit 0; `bun test test/unit` → 603 pass, 10 skip, 0 fail (no source changed); `bun run build` → exit 0; `bun test --timeout 60000 test/integration/drill-command-check.test.ts` → 15 pass, 0 fail.
+- `dispatch-verifier`, fresh context → `VERDICT: PASS`: the same fault fails the drill at its first assertion (`['first', 'twice-v1', 'twice-v1']`), the old drill passes under it, only the drill changed, nothing of it dropped or weakened.
+- Commit `669ac5b`, then this file.
+
 ### Not done
 
 - No whole suite (as asked); nothing run on Linux.
-- No drill for the second run of an unstable check (Follow-ups).
 
 ### Usage limit
 
