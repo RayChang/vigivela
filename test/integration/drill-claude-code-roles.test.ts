@@ -10,7 +10,7 @@
 // gate stays a person's and does not wait for a clean canary run.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UsageEntry } from '../../src/core/contracts.ts';
 import { summarizeUsage } from '../../src/engine/usage.ts';
@@ -271,14 +271,16 @@ test('the usage of every run is recorded with the phase of its call, under an ID
 const API_KEY = { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' };
 
 // The program says another source pays from the moment `calls` probes were made in all (each call of the program is
-// asked who pays first). A step with `delayMs` keeps its work call running, so the billing source changes while it does.
+// asked who pays first). A step held `until` the release keeps its work call running, so the billing source changes
+// while it does; the call ends once it has changed.
+const RELEASE = 'billing-changed';
 async function changeBillingAt(d: ClaudeDrill, script: FakeScript, probes: number): Promise<void> {
   await waitFor(`${probes} probe(s) of who pays`, async () => (d.fake.calls().filter((c) => c.kind === 'auth').length >= probes ? true : undefined));
   await d.fake.set({ ...script, auth: API_KEY });
+  writeFileSync(join(d.fake.dir, RELEASE), '');
 }
 
-const DELAY = 4000;
-const plainDraft = (w: Words = PLAIN): { answer: Record<string, unknown>; delayMs: number } => ({ answer: draft(w), delayMs: DELAY });
+const plainDraft = (w: Words = PLAIN): { answer: Record<string, unknown>; until: string } => ({ answer: draft(w), until: RELEASE });
 
 for (const [role, label] of [
   ['negotiate', 'the evaluator at negotiation'],
@@ -290,8 +292,8 @@ for (const [role, label] of [
     // The work call just before the role call is the one the change falls in: it is kept running while the source changes.
     const scenario = {
       negotiate: { ...base, intake: [plainDraft()] },
-      arbitrate: { ...base, execute: [{ answer: widening(PLAIN), delayMs: DELAY }] },
-      resolve: { ...base, execute: [{ when: { promptHas: ['Why the previous result was sent back'] }, answer: doneAnswer(), edits: writing('two\n'), delayMs: DELAY }, { answer: doneAnswer(), edits: writing('one\n') }] },
+      arbitrate: { ...base, execute: [{ answer: widening(PLAIN), until: RELEASE }] },
+      resolve: { ...base, execute: [{ when: { promptHas: ['Why the previous result was sent back'] }, answer: doneAnswer(), edits: writing('two\n'), until: RELEASE }, { answer: doneAnswer(), edits: writing('one\n') }] },
     }[role];
     const script: FakeScript = { auth: SUBSCRIPTION, scenarios: [scenario] };
     const policy = role === 'negotiate' ? rules() : rules({ limits: { negotiationRounds: 0, resolutionRuns: 2 } });

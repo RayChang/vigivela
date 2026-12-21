@@ -36,6 +36,8 @@
 // one. Behind a wall nothing can be written down (the counters too), so a drill that runs a role behind one
 // tells its steps apart by what the prompt holds.
 // A step may hold "delayMs": it waits that long before it answers (and is stopped by the service if the call's time runs out).
+// A step may hold "until": it waits, for a minute at most, until a file of that name is in the stand-in's directory, which a
+// drill writes once what must happen while the call runs has happened.
 // In an answer, a text that is exactly "{{run:N}}" is the ID of the N-th run the service's commands made, as the
 // prompt of the second run of a judgment gives them ("Run <id>"); where there is none, "run_none".
 // In the text of an answer, {{seen}} is replaced by the JSON of what this run saw, as text: the arguments,
@@ -535,6 +537,10 @@ function result(fields: Record<string, unknown>): never {
 
 if (!step) result({ is_error: true, result: `fake claude: no ${purpose} step ${n} for this prompt`, terminal_reason: 'api_error' });
 if (typeof step.delayMs === 'number') await new Promise((resolve) => setTimeout(resolve, step.delayMs as number));
+if (typeof step.until === 'string') {
+  const released = join(dir, step.until);
+  for (const end = Date.now() + 60_000; !existsSync(released) && Date.now() < end; ) await sleep(20);
+}
 
 // Ask for a URL through the way out a wall gave (the proxy its variables
 // name), or directly where there is none. By hand: a program's own client
