@@ -102,7 +102,8 @@ export interface SubmissionResult {
 
 export interface OrderSource {
   kind: 'direct';
-  interface: 'cli';
+  // The interface the submission was admitted through.
+  interface: 'cli' | 'plugin';
   requester: string | null;
 }
 
@@ -1307,6 +1308,10 @@ export interface Intervention {
   stateVersion: number;
   reason: string | null;
   at: string;
+  // The entry of the journal whose act wrote the event, and the caller it names; null for an event no person's act
+  // wrote (or one written before the journal), and in a report stored before the journal.
+  act: string | null;
+  caller: JournalCaller | null;
 }
 
 export interface InterventionSummary {
@@ -1514,4 +1519,52 @@ export type LogoutState =
 export interface LogoutCancelResult {
   schemaVersion: typeof SCHEMA_VERSION;
   cancelled: boolean;
+}
+
+// --- The journal -------------------------------------------------------------------------------
+
+// Who sent a person's act, as far as the service knows: what the client reported of itself (src/core/protocol.ts,
+// ReportedCaller). Every field of `reported` is the client's word.
+export interface JournalCaller {
+  reported: {
+    interface: string | null;
+    user: string | null;
+    uid: number | null;
+    program: string;
+    version: string | null;
+    pid: number | null;
+    terminal: boolean | null;
+    ssh: boolean | null;
+    session?: string;
+    conversation?: string;
+  };
+}
+
+export type JournalOutcome = 'done' | 'refused' | 'failed';
+
+// One entry of the journal: an act of a person (and, later, of the service), done or refused. Never changed or
+// deleted. `kind` is the request's method for a person's act (`order.approve`, `checks.accept`, ...), or `refusals`
+// for the refusals of a minute that were counted and not written one by one. `actor` names actors as events do
+// (`person:<name>`, `service`), or `unknown` for a request that did not present the token. `code` and `message` are
+// those of a refusal or failure, masked; null when it was done. `payload` says what the act changed.
+export interface JournalEntry {
+  schemaVersion: typeof SCHEMA_VERSION;
+  entryId: string;
+  at: string;
+  version: string;
+  kind: string;
+  actor: string;
+  caller: JournalCaller | null;
+  projectId: string | null;
+  orderId: string | null;
+  outcome: JournalOutcome;
+  code: string | null;
+  message: string | null;
+  payload: unknown;
+}
+
+// What `vigivela journal` shows: the entries, newest first.
+export interface JournalView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  entries: JournalEntry[];
 }

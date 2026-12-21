@@ -18,6 +18,7 @@ import {
   type OrderState,
   type ProjectWithOtherChoice,
   type InitResult,
+  type JournalView,
   type NextAction,
   type Observation,
   type ReportView,
@@ -38,7 +39,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
-import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { capitalized, executorName, notifyProgram, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
@@ -78,6 +79,8 @@ import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint }
 import { insertExecutorChoice, latestChoicesOfProjects, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
 import { getTryout } from '../store/tryouts.ts';
+import { listEntries, type Act } from '../store/journal.ts';
+import type { Interface } from '../core/protocol.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
 
 export interface ServiceContext {
@@ -160,9 +163,10 @@ export function handlePolicyShow(ctx: ServiceContext, params: ListParams): Polic
 // gates the policy gives it, from its own copy: a later change to the file, or
 // a later version of the basic policy, has no effect until it is accepted too.
 // Nothing else puts a policy in force: not `vigivela init`, and not an upgrade.
-export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptParams): PolicyView {
+export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptParams, act: Act | null = null): PolicyView {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
+  if (act) act.projectId = project.projectId;
   const file = readPolicyFile(project.root);
   let set: Omit<PolicySet, 'acceptedBy' | 'acceptedAt'>;
   if (params.basic) {
@@ -201,7 +205,9 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
     // accepting a policy again, the same file too, lifts the hold.
     const inForce = latestPolicySet(db, project.projectId);
     const held = inForce !== undefined && listHolds(db, project.projectId, 'accept').some((h) => h.heldAt >= inForce.acceptedAt);
-    if (inForce?.source === set.source && inForce.digest === set.digest && !held) return;
+    const same = inForce?.source === set.source && inForce.digest === set.digest && !held;
+    act?.record(db, { source: set.source, path: set.path, digest: set.digest, replaced: inForce ? { source: inForce.source, digest: inForce.digest } : null, added: !same });
+    if (same) return;
     insertPolicySet(db, newId('pol'), project.projectId, { ...set, acceptedBy: `person:${params.requester ?? 'unknown'}`, acceptedAt: ctx.now() });
   });
   // A policy can move a gate: a retry the service had scheduled may now be a
@@ -210,7 +216,7 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
   return policyView(ctx, project);
 }
 
-export function handleInit(ctx: ServiceContext, params: InitParams): InitResult | InitPreview {
+export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | null = null): InitResult | InitPreview {
   const { db } = ctx;
   const cwd = canonicalDir(params.cwd);
 
@@ -254,9 +260,12 @@ export function handleInit(ctx: ServiceContext, params: InitParams): InitResult 
   const registered = transaction(db, () => {
     const current = findProjectByRoot(db, root);
     const projectId = current?.projectId ?? newProjectId();
+    const replaced = current ? getSources(db, projectId) : null;
     if (current) touchProject(db, projectId, now);
     else insertProject(db, projectId, root, now);
     replaceSources(db, projectId, toSave, now);
+    // The sources accepted, with their digests, and the set they replaced.
+    act?.record(db, { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced }, { projectId });
     const row = findProjectByRoot(db, root);
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
     return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined };
@@ -307,9 +316,10 @@ export function handleChecksShow(ctx: ServiceContext, params: ListParams): Check
 // copy: a later change to the file has no effect until it is accepted too.
 // `vigivela init` never does this: registering a project grants no permission
 // to run project content.
-export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptParams): ChecksView {
+export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptParams, act: Act | null = null): ChecksView {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
+  if (act) act.projectId = project.projectId;
   const file = readChecksFile(project.root);
   if (file.status === 'missing') {
     throw new VigivelaError('path_not_found', `${CHECKS_FILE} does not exist in ${project.root}.`, { path: CHECKS_FILE });
@@ -324,7 +334,9 @@ export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptPara
   }
   transaction(db, () => {
     // Accepting what is already in force adds nothing.
-    if (latestCheckSet(db, project.projectId)?.digest === file.digest) return;
+    const inForce = latestCheckSet(db, project.projectId)?.digest ?? null;
+    act?.record(db, { path: CHECKS_FILE, digest: file.digest, replaced: inForce, added: inForce !== file.digest });
+    if (inForce === file.digest) return;
     insertCheckSet(db, newId('cks'), project.projectId, {
       path: CHECKS_FILE,
       digest: file.digest,
@@ -336,9 +348,12 @@ export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptPara
   return checksView(db, project);
 }
 
-export function handleSubmit(ctx: ServiceContext, params: SubmitParams): SubmissionResult {
+// `via` is the interface the submission was admitted through. The act's payload holds the request ID, not the request:
+// its text stays in the order.
+export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Interface | null = null, act: Act | null = null): SubmissionResult {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
+  if (act) act.projectId = project.projectId;
   const paramsDigest = digest(['order.submit', params.request]);
 
   const result = transaction(db, () => {
@@ -351,7 +366,9 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams): Submiss
           { requestId: params.requestId },
         );
       }
-      return JSON.parse(prior.response) as SubmissionResult;
+      const replayed = JSON.parse(prior.response) as SubmissionResult;
+      act?.record(db, { requestId: params.requestId, replayed: true }, { orderId: replayed.orderId });
+      return replayed;
     }
 
     const now = ctx.now();
@@ -362,13 +379,14 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams): Submiss
       stateVersion: 1,
       state: 'received',
       sourceKind: 'direct',
-      sourceInterface: 'cli',
+      sourceInterface: via ?? 'cli',
       requester: params.requester,
       originalRequest: params.request,
       createdAt: now,
       updatedAt: now,
     };
     insertOrder(db, order);
+    act?.record(db, { requestId: params.requestId }, { orderId: order.orderId });
     const response: SubmissionResult = {
       schemaVersion: SCHEMA_VERSION,
       projectId: order.projectId,
@@ -697,7 +715,9 @@ function remainingFor(ctx: ServiceContext, row: OrderRow): string[] {
 
 export function handleReport(ctx: ServiceContext, params: StatusParams): ReportView {
   const row = requireOrder(ctx, params.cwd, params.orderId);
-  const report = getReport(ctx.db, row.orderId) ?? null;
+  const stored = getReport(ctx.db, row.orderId) ?? null;
+  // A report stored before the journal names no act on its interventions.
+  const report = stored && { ...stored, interventions: { ...stored.interventions, events: stored.interventions.events.map((i) => ({ ...i, act: i.act ?? null, caller: i.caller ?? null })) } };
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: row.projectId,
@@ -719,9 +739,13 @@ export function handleReport(ctx: ServiceContext, params: StatusParams): ReportV
 // A missed defect either names the criterion that passed although the defect
 // was there, or names none: no criterion covered it. The second kind is a gap
 // in the agreed criteria, and it is recorded against the acceptance as a whole.
-export function handleObserve(ctx: ServiceContext, params: ObserveParams): Observation {
+// The act's payload leaves the note out: it is kept with the observation.
+export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: Act | null = null): Observation {
   const { db } = ctx;
+  if (act) act.orderId = params.orderId;
   const project = requireProject(db, params.cwd);
+  if (act) act.projectId = project.projectId;
+  const said = { requestId: params.requestId, kind: params.kind, reviewId: params.reviewId, criterionId: params.criterionId, value: params.value };
   const paramsDigest = digest(['order.observe', params.orderId, params.kind, params.reviewId, params.criterionId, params.value, params.note]);
   return transaction(db, () => {
     const prior = findRequest(db, project.projectId, params.requestId);
@@ -731,6 +755,7 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
           requestId: params.requestId,
         });
       }
+      act?.record(db, { ...said, replayed: true });
       return JSON.parse(prior.response) as Observation;
     }
     const row = requireOrder(ctx, params.cwd, params.orderId);
@@ -779,6 +804,7 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams): Obser
       observedAt: now,
     };
     insertObservation(db, observation);
+    act?.record(db, { ...said, observationId: observation.observationId });
     if (params.kind !== 'impact_measurement') {
       // The look at a marked order: a finding replaces `nothing` and nothing else.
       recordLook(db, row.orderId, params.kind, now, true);
@@ -814,14 +840,17 @@ export function handleAuditsShow(ctx: ServiceContext, params: CanariesParams): A
 }
 
 // A person looked at a marked order and found nothing.
-export function handleAuditsDone(ctx: ServiceContext, params: AuditsDoneParams): AuditEntry {
+export function handleAuditsDone(ctx: ServiceContext, params: AuditsDoneParams, act: Act | null = null): AuditEntry {
+  if (act) act.orderId = params.orderId;
   const project = canaryProject(ctx.db, params);
+  if (act) act.projectId = project.projectId;
   return transaction(ctx.db, () => {
     if (!getOrder(ctx.db, project.projectId, params.orderId)) throw new VigivelaError('order_not_found', `No order ${params.orderId} in this project.`, { projectId: project.projectId });
     const audit = getAudit(ctx.db, params.orderId);
     if (!audit) throw new VigivelaError('invalid_request', `${params.orderId} is not marked for an audit.`, { orderId: params.orderId });
     if (audit.finding !== null) throw new VigivelaError('invalid_request', `${params.orderId} was already looked at: ${audit.finding}.`, { orderId: params.orderId, finding: audit.finding });
     recordLook(ctx.db, params.orderId, 'nothing', ctx.now(), false);
+    act?.record(ctx.db, { orderId: params.orderId, finding: 'nothing' });
     const done = getAudit(ctx.db, params.orderId);
     if (!done) throw new Error(`The audit of ${params.orderId} is gone.`);
     return auditEntry(ctx, done);
@@ -849,19 +878,25 @@ export async function handleConfigShow(ctx: ServiceContext, params: ListParams):
 // who pays for it. The choice records that billing source: a call is not
 // started on another one. "none" takes the executor away; orders then wait
 // where they are.
-export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigExecutorParams): Promise<ConfigView> {
+export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigExecutorParams, act: Act | null = null): Promise<ConfigView> {
   const project = requireProject(ctx.db, params.cwd);
+  if (act) act.projectId = project.projectId;
   const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
+  // The choice as the person made it: a key by its reference only.
+  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds };
   if (params.executor === 'none') {
     transaction(ctx.db, () => {
-      if (!choiceView(latestExecutorChoice(ctx.db, project.projectId))) return;
+      const had = choiceView(latestExecutorChoice(ctx.db, project.projectId)) !== null;
+      act?.record(ctx.db, { ...said, changed: had });
+      if (!had) return;
       insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: 'none', settings: null, chosenBy, chosenAt: ctx.now() });
     });
     return configView(ctx, project, connections);
   }
   const { settings } = await agreedChoice(ctx, params, project.root, connections);
   transaction(ctx.db, () => {
+    act?.record(ctx.db, { ...said, changed: true });
     insertExecutorChoice(ctx.db, { choiceId: newId('exc'), projectId: project.projectId, executor: params.executor, settings, chosenBy, chosenAt: ctx.now() });
   });
   // Orders that waited for an executor to be chosen start now.
@@ -1058,7 +1093,7 @@ export function handleMachineShow(ctx: ServiceContext): MachineSettingsView {
 // way `config executor` checks a project's choice; a part that is not given is
 // kept as it was, and the new row carries it. Nothing here changes the wall in
 // force or any project's choice.
-export async function handleMachineChange(ctx: ServiceContext, params: MachineChangeParams): Promise<MachineSettingsView> {
+export async function handleMachineChange(ctx: ServiceContext, params: MachineChangeParams, act: Act | null = null): Promise<MachineSettingsView> {
   let chosen: { executor: string; settings: ChoiceSettings } | null | undefined;
   if (params.defaultExecutor !== null) {
     chosen = params.defaultExecutor.executor === 'none' ? null : await agreedChoice(ctx, params.defaultExecutor, null, await ctx.executors.connections(null));
@@ -1068,7 +1103,10 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
   if (notify != null) await ctx.notices.tryOut(notify);
   transaction(ctx.db, () => {
     if (notify != null && latestMachineSettings(ctx.db)?.notify == null) ctx.notices.leaveOut(notify);
+    const was = latestMachineSettings(ctx.db)?.settingId ?? null;
     writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, requester: params.requester, tryoutId: null });
+    const written = latestMachineSettings(ctx.db);
+    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, changed: written && written.settingId !== was ? written.changed : [] });
   });
   return machineSettingsView(ctx);
 }
@@ -1115,7 +1153,13 @@ export function writeMachineSettings(
 }
 
 // A person asks the service to look for its wall again (a tool was installed, or the wall directories were changed).
-export async function handleWallLook(ctx: ServiceContext): Promise<WallLookResult> {
+// The act's entry is written before the look takes effect: the wall before it, and what the look builds it from.
+export async function handleWallLook(ctx: ServiceContext, act: Act | null = null): Promise<WallLookResult> {
+  if (act) {
+    const before = wallStatus(ctx);
+    const after = ctx.wall.inputsNow();
+    transaction(ctx.db, () => act.record(ctx.db, { before: { mode: before.containment.mode, readFrom: before.readFrom, directories: before.directories }, after: { readFrom: after.source, directories: after.directories } }));
+  }
   await ctx.wall.look();
   return { schemaVersion: SCHEMA_VERSION, wall: wallStatus(ctx) };
 }
@@ -1150,14 +1194,39 @@ export function handleCanariesShow(ctx: ServiceContext, params: CanariesParams):
 
 // Start a replay of the project's cases to the evaluator; returns the open run
 // at once. `canaries.show` has it once it ended.
-export async function handleCanariesRun(ctx: ServiceContext, params: CanariesParams): Promise<CanaryRun> {
+// The act's entry is written when the run starts, in the transaction that opens it, naming the run.
+export async function handleCanariesRun(ctx: ServiceContext, params: CanariesParams, act: Act | null = null): Promise<CanaryRun> {
   const project = canaryProject(ctx.db, params);
-  return ctx.engine.runCanaries(project.projectId);
+  if (act) act.projectId = project.projectId;
+  return ctx.engine.runCanaries(project.projectId, (runId) => act?.record(ctx.db, { runId }));
 }
 
 // Remove a case and its files (J27). Nothing else changes: a hold stays until a policy is accepted again.
-export function handleCanariesRemove(ctx: ServiceContext, params: CanariesRemoveParams): CanariesView {
+// The act's entry keeps what the case held: its order, review and criteria, and the path, digest and size of each file.
+export function handleCanariesRemove(ctx: ServiceContext, params: CanariesRemoveParams, act: Act | null = null): CanariesView {
   const project = canaryProject(ctx.db, params);
-  ctx.engine.removeCanaryCase(project.projectId, params.caseId);
+  if (act) act.projectId = project.projectId;
+  ctx.engine.removeCanaryCase(project.projectId, params.caseId, (removed) =>
+    act?.record(ctx.db, {
+      caseId: removed.caseId,
+      orderId: removed.orderId,
+      revision: removed.revision,
+      reviewId: removed.reviewId,
+      source: removed.source,
+      failing: removed.failing,
+      files: removed.files.map((f) => ({ path: f.path, digest: f.digest, size: f.size })),
+      createdAt: removed.createdAt,
+    }),
+  );
   return canariesView(ctx, project);
+}
+
+// --- The journal ------------------------------------------------------------------------
+
+// The entries of the journal, newest first: all of them, or those of a project (its ID or its root), of an order, or
+// since a time. Reading changes nothing and needs no token.
+export function handleJournalShow(ctx: ServiceContext, params: JournalParams): JournalView {
+  let projectId: string | null = null;
+  if (params.project !== null) projectId = canaryProject(ctx.db, { cwd: '/', project: params.project }).projectId;
+  return { schemaVersion: SCHEMA_VERSION, entries: listEntries(ctx.db, { projectId, orderId: params.order, since: params.since }) };
 }

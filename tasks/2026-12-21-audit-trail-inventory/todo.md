@@ -152,3 +152,39 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - The drill makes at most four cuts; the unit test covers dropping the oldest.
     - The cut runs at `size >= bound`.
     - The `ready` line on stdout carries no time.
+- **Slice 1, every act of a person is an entry, with the caller (acceptance 1 to 5).**
+  - Built by an agent of the main session's tier, as the approved table says (brief `brief-1.md` in the job's tmp).
+  - **The journal.** Migration 25 adds `journal`, with UPDATE and DELETE refused by triggers, and `order_events.act_id`. The new module is `src/store/journal.ts`; `journal.show` is among the reads.
+  - **The caller.** It travels in the header `x-vigivela-caller`, at most 4 KiB, validated in `parseCallerHeader` and reported as a yes/no for SSH, never an address.
+  - **The command.** `vigivela journal` takes `--project`, `--order`, `--since` and `--json`.
+  - **Where entries are written.**
+    - Acts that change records write in their own transaction; decisions write at the start of theirs.
+    - `shutdown` and `wall.look` write before they take effect.
+    - `canaries.run` and `tryout.run` write inside the transaction that inserts the run.
+    - Refusals are written after the rollback, at most 60 a minute one by one, then counted.
+    - Login and logout write where the request is dispatched; the polls write only when the state changes.
+  - **Docs.** D3, D4, D5, D6, D7, D10 and D12 are in `docs/vigivela-implementation-spec.md`, word for word. **D5 and D10 already describe slice 2's proof of the process** (the process as the socket reports it, `proven`), as section 14 placed them. So this slice must not reach `develop` without slice 2.
+  - **The builder's red run.**
+    - Unit tests: run against a copy with the journal stubbed out, so all 6 failed on missing behaviour.
+    - Drills: run before any wiring, 5 of 8 failed (for example "one done entry of project.init: actual 0 expected 1"; control-token "actual: 0, expected: 49").
+  - **Verifier PASS.** Its mutations, each in a copy:
+    - no entry for `checks.accept`: drill-journal turned red;
+    - the token in `payload`: three tests turned red;
+    - the token in `message`: nothing turned red, because the masking removes it;
+    - no 60-a-minute bound: red;
+    - no UPDATE trigger: red;
+    - `journal.show` out of the reads: red.
+  - **Fixed after the verifier.**
+    - The memory of the last poll state was a map of the whole process, which kept abandoned reservations. Each journal keeper now keeps only the latest reservation of each kind of poll (`polled`, `src/service/server.ts`). The payload no longer carries `schemaVersion: undefined`.
+    - Under load (the unit suite running beside it), drill-journal failed once with `SQLITE_BUSY` in `queryDb`: right after `service stop` answers, the closing service still holds a lock. `queryDb` now sets `busy_timeout` to 5 s, so it waits for the lock instead of failing. That is a wait on a condition, not a sleep. Afterwards, under the same load, the three drills gave 14 pass, 0 fail. Alone, without the change, drill-journal passed 3 times out of 3.
+  - **Checks.**
+    - `bun run typecheck` passed.
+    - `bun test test/unit`: 620 pass, 5 skip, 0 fail.
+    - drill-journal, drill-never-recorded and drill-control-token: 8 pass.
+    - The drills of the touched acts: 131 pass, and 119 pass with 1 skip (builder). The verifier's four files: 60 pass.
+  - **Departures, recorded.**
+    - `test/unit/database.test.ts` lists every table, so it gained `journal`.
+    - There is no `DeliveryReport` contract file; the keys are asserted in drill-journal.
+    - `journal.show` has no paging.
+    - Events from login retries carry no act yet (slice 4).
+  - **Minor, left.** No test catches a token in `message` once the masking is bypassed.

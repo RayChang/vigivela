@@ -19,6 +19,7 @@ import {
   type ReportView,
   type InitPreview,
   type InitResult,
+  type JournalView,
   type OrderList,
   type OrderStatus,
   type PolicyView,
@@ -188,6 +189,13 @@ Usage:
       Close blocked work as failed, with a report.
   vigivela report <orderId> [--json]
       Show the closure report, or what remains before an open order closes.
+  vigivela journal [--project <id|path>] [--order <id>] [--since <time>] [--json]
+      Show the acts of people on this machine, newest first: who acted (with
+      what their client said of itself: the interface, whether it ran in a
+      terminal and over SSH, and its version), what, on which project or
+      order, and how it ended, also when it was refused. --project, --order
+      and --since (an ISO 8601 time, or a span such as 30m, 2h or 7d) narrow
+      it. It only reads.
   vigivela service run | status | stop | unit
       Run the service in the foreground, show or stop the running service, or
       print a systemd user unit:
@@ -643,6 +651,30 @@ async function cmdReport(args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
+// A time for --since: a span back from now (30m, 2h, 7d), or a time as written (the service checks it).
+function sinceTime(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  const span = /^([1-9][0-9]{0,5})([mhd])$/.exec(value);
+  if (span === null) return value;
+  const unit = span[2] === 'm' ? 60_000 : span[2] === 'h' ? 3_600_000 : 86_400_000;
+  return new Date(Date.now() - Number(span[1]) * unit).toISOString();
+}
+
+async function cmdJournal(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({
+      args,
+      allowPositionals: true,
+      strict: true,
+      options: { json: { type: 'boolean' }, project: { type: 'string' }, order: { type: 'string' }, since: { type: 'string' } },
+    }),
+  );
+  if (positionals.length > 0) throw new VigivelaError('usage', 'Usage: vigivela journal [--project <id|path>] [--order <id>] [--since <time>].');
+  const view = await call<JournalView>('journal.show', { project: values.project ?? null, order: values.order ?? null, since: sinceTime(values.since) });
+  emit(values.json ?? false, view, () => format.journalView(view));
+  return EXIT.ok;
+}
+
 async function runForeground(): Promise<number> {
   const paths = resolvePaths();
   // Loaded only here, so ordinary client commands never open SQLite.
@@ -756,6 +788,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdStatus(rest);
     case 'report':
       return cmdReport(rest);
+    case 'journal':
+      return cmdJournal(rest);
     case 'service':
       return cmdService(rest);
     default:

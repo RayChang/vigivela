@@ -18,6 +18,7 @@ import {
   parseDecisionParams,
   parseObserveParams,
   parseInitParams,
+  parseJournalParams,
   parseLoginPrepareParams,
   parseLoginReplaceParams,
   parseLoginReservationParams,
@@ -46,6 +47,7 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
+import { isActKind, JournalKeeper, journalCaller, type Act } from '../store/journal.ts';
 import { VERSION } from '../core/version.ts';
 import { openDatabase, type Database } from '../store/database.ts';
 import { listOpenProcessRuns } from '../store/canaries.ts';
@@ -68,6 +70,7 @@ import {
   handlePolicyAccept,
   handlePolicyShow,
   handleInit,
+  handleJournalShow,
   handleList,
   handleMachineChange,
   handleMachineShow,
@@ -109,7 +112,9 @@ export interface RunningService {
 
 // `via` is the interface of an admitted person's request; null for a request
 // that only reads, and for project.init, which is admitted here by its mode.
-function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, body: unknown, admit: () => Interface, via: Interface | null): unknown {
+// `act` is the person's act in the journal (src/store/journal.ts), null for a
+// read: the handlers write its entry in the transaction of what it changes.
+function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, body: unknown, admit: () => Interface, via: Interface | null, act: Act | null, keeper: JournalKeeper): unknown {
   switch (method) {
     case 'health':
       return ctx.health;
@@ -117,69 +122,83 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       const params = parseInitParams(body);
       // A preview only reads; accepting records the person's choice of sources.
       if (params.mode === 'accept') admit();
-      return handleInit(ctx, params);
+      return handleInit(ctx, params, params.mode === 'accept' ? act : null);
     }
     case 'checks.show':
       return handleChecksShow(ctx, parseListParams(body));
     case 'checks.accept':
-      return handleChecksAccept(ctx, parseChecksAcceptParams(body));
+      return handleChecksAccept(ctx, parseChecksAcceptParams(body), act);
     case 'policy.show':
       return handlePolicyShow(ctx, parseListParams(body));
     case 'policy.accept':
-      return handlePolicyAccept(ctx, parsePolicyAcceptParams(body));
+      return handlePolicyAccept(ctx, parsePolicyAcceptParams(body), act);
     case 'canaries.show':
       return handleCanariesShow(ctx, parseCanariesParams(body));
     case 'canaries.run':
-      return handleCanariesRun(ctx, parseCanariesParams(body));
+      return handleCanariesRun(ctx, parseCanariesParams(body), act);
     case 'canaries.remove':
-      return handleCanariesRemove(ctx, parseCanariesRemoveParams(body));
+      return handleCanariesRemove(ctx, parseCanariesRemoveParams(body), act);
     case 'audits.show':
       return handleAuditsShow(ctx, parseCanariesParams(body));
     case 'audits.done':
-      return handleAuditsDone(ctx, parseAuditsDoneParams(body));
+      return handleAuditsDone(ctx, parseAuditsDoneParams(body), act);
     case 'config.show':
       return handleConfigShow(ctx, parseListParams(body));
     case 'doctor.show':
       return handleDoctorShow(ctx, parseListParams(body));
     case 'config.executor':
-      return handleConfigExecutor(ctx, parseConfigExecutorParams(body));
+      return handleConfigExecutor(ctx, parseConfigExecutorParams(body), act);
     case 'machine.show':
       parseMachineShowParams(body);
       return handleMachineShow(ctx);
     case 'machine.change':
-      return handleMachineChange(ctx, parseMachineChangeParams(body));
+      return handleMachineChange(ctx, parseMachineChangeParams(body), act);
     case 'wall.look':
       parseMachineShowParams(body);
-      return handleWallLook(ctx);
+      return handleWallLook(ctx, act);
     case 'login.show':
       parseMachineShowParams(body);
       return handleLoginShow(ctx);
+    // The sign-in and sign-out are written where they are dispatched, once they are answered (src/service/login.ts
+    // records nothing of the journal): their entries hold the reservation and what the answer says, nothing of a login.
     case 'login.prepare':
       parseLoginPrepareParams(body);
-      return ctx.login.prepare();
-    case 'login.check':
-      return ctx.login.check(parseLoginReservationParams(body).reservation);
+      return answered(keeper, act, ctx.login.prepare(), (r) => ({ reservation: r.reservation }));
+    case 'login.check': {
+      const reservation = parseLoginReservationParams(body).reservation;
+      return answered(keeper, act, ctx.login.check(reservation), (r) => ({ reservation, payer: r.payer, first: r.first, differing: r.differing.length }));
+    }
     case 'login.replace': {
       const params = parseLoginReplaceParams(body);
-      return ctx.login.replace(params.reservation, params.payer, params.requester, via);
+      return answered(keeper, act, ctx.login.replace(params.reservation, params.payer, params.requester, via), (r) => ({ reservation: params.reservation, payer: params.payer, state: r.state }));
     }
-    case 'login.exchange':
-      return ctx.login.exchange(parseLoginReservationParams(body).reservation);
-    case 'login.cancel':
-      return ctx.login.cancel(parseLoginReservationParams(body).reservation);
+    case 'login.exchange': {
+      const reservation = parseLoginReservationParams(body).reservation;
+      return polled(keeper, act, reservation, ctx.login.exchange(reservation));
+    }
+    case 'login.cancel': {
+      const reservation = parseLoginReservationParams(body).reservation;
+      return answered(keeper, act, ctx.login.cancel(reservation), (r) => ({ reservation, cancelled: r.cancelled }));
+    }
     case 'logout.prepare':
       parseLoginPrepareParams(body);
-      return ctx.logout.prepare();
-    case 'logout.run':
-      return ctx.logout.run(parseLoginReservationParams(body).reservation);
-    case 'logout.state':
-      return ctx.logout.state(parseLoginReservationParams(body).reservation);
-    case 'logout.cancel':
-      return ctx.logout.cancel(parseLoginReservationParams(body).reservation);
+      return answered(keeper, act, ctx.logout.prepare(), (r) => ({ reservation: r.reservation, orders: r.orders.map((o) => o.orderId) }));
+    case 'logout.run': {
+      const reservation = parseLoginReservationParams(body).reservation;
+      return answered(keeper, act, ctx.logout.run(reservation), (r) => ({ reservation, state: r.state }));
+    }
+    case 'logout.state': {
+      const reservation = parseLoginReservationParams(body).reservation;
+      return polled(keeper, act, reservation, ctx.logout.state(reservation));
+    }
+    case 'logout.cancel': {
+      const reservation = parseLoginReservationParams(body).reservation;
+      return answered(keeper, act, ctx.logout.cancel(reservation), (r) => ({ reservation, cancelled: r.cancelled }));
+    }
     case 'tryout.run':
-      return handleTryoutRun(ctx, parseTryoutRunParams(body));
+      return handleTryoutRun(ctx, parseTryoutRunParams(body), act);
     case 'order.submit':
-      return handleSubmit(ctx, parseSubmitParams(body));
+      return handleSubmit(ctx, parseSubmitParams(body), via, act);
     case 'order.list':
       return handleList(ctx, parseListParams(body));
     case 'order.status':
@@ -187,14 +206,48 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'order.report':
       return handleReport(ctx, parseStatusParams(body));
     case 'order.observe':
-      return handleObserve(ctx, parseObserveParams(body));
+      return handleObserve(ctx, parseObserveParams(body), act);
+    case 'journal.show':
+      return handleJournalShow(ctx, parseJournalParams(body));
     default:
       if ((DECISION_METHODS as readonly string[]).includes(method)) {
         const decision = method as DecisionMethod;
-        return handleDecision(ctx, decision, parseDecisionParams(decision, body), via ?? admit());
+        return handleDecision(ctx, decision, parseDecisionParams(decision, body), via ?? admit(), act);
       }
       throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
   }
+}
+
+// An act whose handler writes nothing of the journal: its entry is written once it is answered, in a transaction of its
+// own, with what `said` takes from the answer.
+function answered<T>(keeper: JournalKeeper, act: Act | null, answer: T | Promise<T>, said: (result: T) => unknown): T | Promise<T> {
+  const write = (result: T): T => {
+    if (act) keeper.done(act, said(result));
+    return result;
+  };
+  return answer instanceof Promise ? answer.then(write) : write(answer);
+}
+
+// The state of a sign-in or sign-out last written, for each kind of poll. The CLI asks for the state every few seconds
+// while it waits (src/cli/login.ts): an entry is written when the state answered is not the one last written, so that
+// the journal holds each change and not each question. Only one sign-in or sign-out is reserved at a time, so each
+// kind keeps the state of its latest reservation only, and a reservation that is abandoned is forgotten when the
+// next one is polled. The memory belongs to the service's journal keeper, never to the process.
+const lastPolled = new WeakMap<JournalKeeper, Map<string, { reservation: string; said: string }>>();
+
+function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | null, reservation: string, answer: T): T {
+  if (!act) return answer;
+  const said = answer.state === 'waits' ? `waits:${JSON.stringify((answer as { running?: unknown }).running ?? [])}` : answer.state;
+  let kinds = lastPolled.get(keeper);
+  if (!kinds) lastPolled.set(keeper, (kinds = new Map()));
+  const last = kinds.get(act.kind);
+  if (last?.reservation !== reservation || last.said !== said) {
+    const { schemaVersion: _version, ...rest } = answer as T & { schemaVersion?: unknown };
+    keeper.done(act, { reservation, ...rest });
+    kinds.set(act.kind, { reservation, said });
+  }
+  if (answer.state === 'done' || answer.state === 'ended') kinds.delete(act.kind);
+  return answer;
 }
 
 // The scripted test executor, enabled by naming its script: it then works the
@@ -523,6 +576,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
   const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, now };
+  // Every act of a person is an entry of the journal; the keeper writes the refusals, bounded, and the acts written
+  // where they are dispatched.
+  const keeper = new JournalKeeper({ db, now, log });
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -553,6 +609,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
         // Already gone.
       }
       control.remove();
+      keeper.stop();
       db.close();
       lock.release();
       log('service stopped');
@@ -566,6 +623,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       unix: paths.socketPath,
       maxRequestBodySize: MAX_BODY_BYTES,
       async fetch(req) {
+        let act: Act | null = null;
+        let counts = false;
         try {
           const { pathname } = new URL(req.url);
           if (req.method !== 'POST' || !pathname.startsWith('/rpc/')) {
@@ -574,17 +633,35 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           const method = pathname.slice('/rpc/'.length);
           if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
           const caller = callerOf(req, control);
-          const admit = (): Interface => admitPerson(caller, method, log);
+          // A person's act: an entry of the journal however it ends. project.init is one only once it accepts.
+          act = isActKind(method) ? keeper.open(method, journalCaller(caller.reported)) : null;
+          counts = method !== 'project.init';
+          const admit = (): Interface => {
+            counts = true;
+            const admitted = admitPerson(caller, method, log);
+            if (act) {
+              act.admitted = true;
+              act.via = admitted;
+            }
+            // What the client said of itself is refused once the request is admitted, so that a refusal names it.
+            if (caller.reportedError) throw caller.reportedError;
+            return admitted;
+          };
           // Whatever is not reading acts in a person's name and is admitted
           // before its body is looked at. project.init decides by its mode.
           const via = READ_METHODS.includes(method) || method === 'project.init' ? null : admit();
           const body = await readJson(req);
+          const requester = (body as { requester?: unknown } | null)?.requester;
+          if (act && typeof requester === 'string' && requester !== '' && requester.length <= 256) act.requester = requester;
           if (method === 'shutdown') {
+            // Written before it takes effect.
+            if (act) keeper.done(act, {});
             void close();
             return Response.json({ schemaVersion: SCHEMA_VERSION, stopping: true });
           }
-          return Response.json(await dispatch(ctx, method, body, admit, via));
+          return Response.json(await dispatch(ctx, method, body, admit, via, act, keeper));
         } catch (error) {
+          if (act && counts) keeper.refused(act, error);
           return errorResponse(error, log);
         }
       },

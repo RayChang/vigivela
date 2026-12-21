@@ -939,6 +939,48 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE system_decisions ADD COLUMN by_sign_in INTEGER CHECK (by_sign_in IN (1));
     `,
   },
+  {
+    // The journal (src/store/journal.ts): every act of a person, done or refused, as one entry that is never changed or
+    // deleted. entry_id sorts by time. caller is what the client reported of itself (JSON, NULL where it sent nothing);
+    // project_id and order_id name what the act was about, as it named them (no foreign key: a refused act may name a
+    // project or an order that does not exist). code and message are those of a refusal or failure, masked; payload is
+    // what the act changed (JSON). An event a person's act wrote names its entry (order_events.act_id). Additive: a new
+    // table, and every earlier event reads NULL.
+    version: 25,
+    sql: `
+      CREATE TABLE journal (
+        entry_id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        version TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        caller TEXT,
+        project_id TEXT,
+        order_id TEXT,
+        outcome TEXT NOT NULL CHECK (outcome IN ('done', 'refused', 'failed')),
+        code TEXT,
+        message TEXT,
+        payload TEXT,
+        CHECK ((outcome = 'done') = (code IS NULL))
+      );
+      CREATE INDEX journal_by_project ON journal (project_id, entry_id);
+      CREATE INDEX journal_by_order ON journal (order_id, entry_id);
+
+      CREATE TRIGGER journal_is_not_updated
+      BEFORE UPDATE ON journal
+      BEGIN
+        SELECT RAISE(ABORT, 'the journal is kept as it was: an entry is never changed');
+      END;
+
+      CREATE TRIGGER journal_is_not_deleted
+      BEFORE DELETE ON journal
+      BEGIN
+        SELECT RAISE(ABORT, 'the journal is kept as it was: an entry is never deleted');
+      END;
+
+      ALTER TABLE order_events ADD COLUMN act_id TEXT REFERENCES journal (entry_id);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

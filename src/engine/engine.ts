@@ -4654,13 +4654,19 @@ export class Engine {
   // Remove a case of the project and its files (J27). An ID the project does
   // not hold is refused with a sentence that names it; so is a removal while a
   // run of the project is under way, which reads the files of its cases.
-  removeCanaryCase(projectId: ProjectId, caseId: string): void {
+  // `onRemoved` is called in the transaction that deletes the case, with what the case held (the person's act is
+  // written there); the case removed is returned.
+  removeCanaryCase(projectId: ProjectId, caseId: string, onRemoved?: (removed: CanaryCase) => void): CanaryCase {
     const found = getCase(this.db, caseId);
     if (!found || found.projectId !== projectId) throw new VigivelaError('case_not_found', `The project keeps no canary case ${caseId} (vigivela canaries).`, { caseId });
     if (this.canaryRuns.has(projectId)) throw new VigivelaError('claim_conflict', 'A canary run of this project is under way: remove the case when it has ended.');
-    transaction(this.db, () => deleteCase(this.db, caseId));
+    transaction(this.db, () => {
+      onRemoved?.(found);
+      deleteCase(this.db, caseId);
+    });
     removeCaseFiles(this.canaryBase, caseId);
     this.log(`canary case ${caseId} was removed by a person`);
+    return found;
   }
 
   // After a start: a run that was open belongs to a service that is gone, and
@@ -4686,7 +4692,8 @@ export class Engine {
   // at a time. The run goes on in the background and the open run is returned
   // at once: a person asks again (`canaries.show`) until it has ended. Nothing
   // is written to role_calls, check_runs, reviews or any order.
-  async runCanaries(projectId: ProjectId): Promise<CanaryRun> {
+  // `onStart` is called with the run's ID in the transaction that opens the run (the person's act is written there).
+  async runCanaries(projectId: ProjectId, onStart?: (runId: string) => void): Promise<CanaryRun> {
     const rules = this.rules(projectId);
     const executor = this.executorFor(projectId);
     if (!rules) throw new VigivelaError('invalid_request', 'The canaries need an accepted policy: none is accepted (vigivela policy).');
@@ -4712,9 +4719,10 @@ export class Engine {
       runId = newId('cnr');
       const evaluator = roleActor('judge', executor.name, executor.model ?? null);
       const set = latestPolicySet(this.db, projectId);
-      transaction(this.db, () =>
-        insertRun(this.db, { runId, projectId, policyDigest: set?.digest ?? rules.digest, checkSetDigest: latestCheckSet(this.db, projectId)?.digest ?? null, evaluator, startedAt: this.now() }),
-      );
+      transaction(this.db, () => {
+        insertRun(this.db, { runId, projectId, policyDigest: set?.digest ?? rules.digest, checkSetDigest: latestCheckSet(this.db, projectId)?.digest ?? null, evaluator, startedAt: this.now() });
+        onStart?.(runId);
+      });
     } catch (error) {
       release();
       throw error;

@@ -10,6 +10,7 @@ import {
   type Intervention,
   type InterventionKind,
   type InterventionSummary,
+  type JournalCaller,
   type OrderState,
   type ReferredDecision,
   type Review,
@@ -29,6 +30,7 @@ import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
+import { callerOf } from '../store/journal.ts';
 
 // Event kinds that are interventions, and how they count.
 function interventionKind(event: OrderEvent): InterventionKind | null {
@@ -56,11 +58,14 @@ function interventionKind(event: OrderEvent): InterventionKind | null {
   }
 }
 
-export function interventionsFrom(events: readonly OrderEvent[]): InterventionSummary {
+// `callerOf` gives the caller of an act's entry in the journal: each intervention names the act that wrote its event,
+// with that caller.
+export function interventionsFrom(events: readonly OrderEvent[], callerOf: (actId: string) => JournalCaller | null = () => null): InterventionSummary {
   const list: Intervention[] = [];
   for (const event of events) {
     const kind = interventionKind(event);
-    if (kind) list.push({ kind, actor: event.actor, stateVersion: event.stateVersion, reason: event.reason, at: event.createdAt });
+    const act = event.actId ?? null;
+    if (kind) list.push({ kind, actor: event.actor, stateVersion: event.stateVersion, reason: event.reason, at: event.createdAt, act, caller: act === null ? null : callerOf(act) });
   }
   const count = (kind: InterventionKind): number => list.filter((i) => i.kind === kind).length;
   return {
@@ -224,7 +229,7 @@ function buildReport(db: Database, row: OrderRow, reason: string): DeliveryRepor
     artifacts: outcome === 'succeeded' && finalReview ? finalReview.artifacts : latestArtifacts(db, row.orderId, row.revision),
     firstDelivery: reviews[0] ?? null,
     finalReview,
-    interventions: interventionsFrom(events),
+    interventions: interventionsFrom(events, (actId) => callerOf(db, actId)),
     usage: summarizeUsage(listUsage(db, row.orderId)),
     timing: timingFrom(row.createdAt, events, closedAt),
     unresolvedCriteria: unresolved,

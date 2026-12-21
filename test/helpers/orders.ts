@@ -177,13 +177,15 @@ export async function serviceRpc<T>(
   sb: Sandbox,
   method: string,
   params: unknown,
-  sender: { token?: string | null; via?: string | null } = {},
+  sender: { token?: string | null; via?: string | null; caller?: Record<string, unknown> | string } = {},
 ): Promise<{ status: number; body: T }> {
   const token = sender.token === undefined ? controlToken(sb) : sender.token;
   const via = sender.via === undefined ? 'cli' : sender.via;
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (token !== null) headers.authorization = `Bearer ${token}`;
   if (via !== null) headers['x-vigivela-interface'] = via;
+  // What the client says of itself (x-vigivela-caller): left out unless given, as a test that calls the socket directly sends none.
+  if (sender.caller !== undefined) headers['x-vigivela-caller'] = typeof sender.caller === 'string' ? sender.caller : JSON.stringify(sender.caller);
   const res = await fetch(`http://localhost/rpc/${method}`, {
     unix: join(sb.env.VIGIVELA_RUNTIME_DIR ?? '', 'vigivela.sock'),
     method: 'POST',

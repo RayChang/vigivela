@@ -13,7 +13,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { VigivelaError } from '../core/errors.ts';
-import { CONTROL_HEADER, CONTROL_SCHEME, INTERFACE_HEADER, INTERFACES, type Interface, type RpcMethod } from '../core/protocol.ts';
+import { CALLER_HEADER, CONTROL_HEADER, CONTROL_SCHEME, INTERFACE_HEADER, INTERFACES, parseCallerHeader, type Interface, type ReportedCaller, type RpcMethod } from '../core/protocol.ts';
 
 export interface ControlToken {
   path: string;
@@ -65,16 +65,30 @@ export interface Caller {
   // The interface label it sent, unchecked.
   label: string | null;
   tokenPath: string;
+  // What the client said of itself (x-vigivela-caller), validated where it enters: null when it said nothing or what
+  // it said was refused (`reportedError`, thrown once the request is admitted). Every field is as reported, unchecked.
+  reported: ReportedCaller | null;
+  reportedError: VigivelaError | null;
 }
 
 export function callerOf(req: Request, control: ControlToken): Caller {
   const header = req.headers.get(CONTROL_HEADER);
   const presented = header !== null && header.startsWith(CONTROL_SCHEME) ? header.slice(CONTROL_SCHEME.length).trim() : null;
-  return { authorized: control.matches(presented), label: req.headers.get(INTERFACE_HEADER), tokenPath: control.path };
+  const label = req.headers.get(INTERFACE_HEADER);
+  let reported: ReportedCaller | null = null;
+  let reportedError: VigivelaError | null = null;
+  try {
+    reported = parseCallerHeader(req.headers.get(CALLER_HEADER), label);
+  } catch (error) {
+    if (!(error instanceof VigivelaError)) throw error;
+    reportedError = error;
+  }
+  return { authorized: control.matches(presented), label, tokenPath: control.path, reported, reportedError };
 }
 
 // Admit a request that acts in a person's name, and return the interface it
-// came through. Refused requests reach no handler, so nothing is recorded.
+// came through. A refused request reaches no handler, so it changes nothing; the
+// refusal is an entry of the journal that names nobody (src/store/journal.ts).
 export function requirePerson(caller: Caller, method: RpcMethod): Interface {
   if (!caller.authorized) {
     throw new VigivelaError(

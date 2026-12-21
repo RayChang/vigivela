@@ -22,7 +22,8 @@ import { closeOrder } from '../engine/report.ts';
 import { goingOnFrom, transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
 import { transaction } from '../store/database.ts';
-import { answerQuestion, approveRevision, getRevision, lastEventId, markEventsInterface, questionReturnStep, saveDraft, supersedeRevision } from '../store/engine.ts';
+import { answerQuestion, approveRevision, getRevision, questionReturnStep, saveDraft, supersedeRevision, writingFor } from '../store/engine.ts';
+import type { Act } from '../store/journal.ts';
 import {
   activeAuthorization,
   endActiveClaim,
@@ -387,10 +388,16 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   },
 };
 
-export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface): DecisionResult {
+// `act` is the person's act in the journal (src/store/journal.ts): its entry is written in the decision's transaction,
+// before the decision's events, which name it. Its payload is the decision's parameters without its text, which stays
+// where the decision keeps it (the answer, the event's reason).
+export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null = null): DecisionResult {
   const { db } = ctx;
+  if (act) act.orderId = params.orderId;
   const project = requireProject(db, params.cwd);
+  if (act) act.projectId = project.projectId;
   const paramsDigest = digest([method, params.orderId, params.at, params.text]);
+  const payload = { requestId: params.requestId, at: params.at, text: params.text !== null };
   const result = transaction(db, () => {
     const prior = findRequest(db, project.projectId, params.requestId);
     if (prior) {
@@ -401,6 +408,7 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
           { requestId: params.requestId },
         );
       }
+      act?.record(db, { ...payload, replayed: true });
       return JSON.parse(prior.response) as DecisionResult;
     }
     const row = getOrder(db, project.projectId, params.orderId);
@@ -417,33 +425,36 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
     if (row.state === 'closed') throw notPending(row, COMMAND[method]);
     const now = ctx.now();
     const actor = `person:${params.requester ?? 'unknown'}`;
-    const before = lastEventId(db, row.orderId);
+    act?.record(db, payload);
+    // Every event the decision writes names its act and the interface it came through.
+    const writes = <T>(write: () => T): T => writingFor(db, { actId: act?.entryId ?? null, via }, write);
     // The blocks the order waited on end with this decision: a person is the
     // last rung. They are ended first, so that a block the decision itself
     // leads to (a limit reached on a return) stays open. A refused decision
     // throws below and takes this back with it.
     const command = COMMAND[method];
-    endBlocks(
-      db,
-      row.orderId,
-      (block) => !isWorkLoop(block),
-      {
-        ending: 'person',
-        by: actor,
-        command: command === 'revoke' ? null : command,
-        what:
-          command === 'revoke'
-            ? 'A person revoked the grant.'
-            : `A person chose ${command}.`,
-      },
-      now,
-    );
-    // Where the service had concluded on this gate too, the person's command is
-    // written beside its conclusion. First, so that a decision that closes the
-    // order is in the report it writes; a refused decision takes it back.
-    if (command !== 'revoke') recordPersonDecision(db, row.orderId, row.stateVersion, command, actor, now);
-    const written = DECISIONS[method](ctx, row, params, actor, now);
-    markEventsInterface(db, row.orderId, before, via);
+    const written = writes(() => {
+      endBlocks(
+        db,
+        row.orderId,
+        (block) => !isWorkLoop(block),
+        {
+          ending: 'person',
+          by: actor,
+          command: command === 'revoke' ? null : command,
+          what:
+            command === 'revoke'
+              ? 'A person revoked the grant.'
+              : `A person chose ${command}.`,
+        },
+        now,
+      );
+      // Where the service had concluded on this gate too, the person's command is
+      // written beside its conclusion. First, so that a decision that closes the
+      // order is in the report it writes; a refused decision takes it back.
+      if (command !== 'revoke') recordPersonDecision(db, row.orderId, row.stateVersion, command, actor, now);
+      return DECISIONS[method](ctx, row, params, actor, now);
+    });
     const response: DecisionResult = {
       schemaVersion: SCHEMA_VERSION,
       projectId: written.projectId,

@@ -20,6 +20,7 @@ import { masked, short } from '../executor/claude-code.ts';
 import { transaction } from '../store/database.ts';
 import { liftHold } from '../store/login-holds.ts';
 import { endTryout, insertTryout } from '../store/tryouts.ts';
+import type { Act } from '../store/journal.ts';
 import { DEFAULT_CALL_TIMEOUT_SECONDS, withoutWallOff } from './executors.ts';
 import { agreedChoice, writeMachineSettings, type ServiceContext } from './handlers.ts';
 
@@ -50,14 +51,15 @@ function tokensOf(tokens: TryoutTokens | null): TryoutResult['tokens'] {
   return tokens === null ? null : { inputTokens: tokens.inputTokens, outputTokens: tokens.outputTokens, totalTokens: tokens.totalTokens };
 }
 
-// A person asks for an executor to be tried out. The control token was checked by the caller.
-export function handleTryoutRun(ctx: ServiceContext, params: TryoutRunParams): Promise<TryoutResult> {
+// A person asks for an executor to be tried out. The control token was checked by the caller. The person's act is
+// written in the journal when the try-out starts, in the transaction that opens it, naming it.
+export function handleTryoutRun(ctx: ServiceContext, params: TryoutRunParams, act: Act | null = null): Promise<TryoutResult> {
   const tryoutId = newId('try');
   // The turn is held from the handler's first look until the try-out has ended, however it ends.
-  return ctx.engine.turns.within('try-out', tryoutId, null, () => runTryout(ctx, params, tryoutId));
+  return ctx.engine.turns.within('try-out', tryoutId, null, () => runTryout(ctx, params, tryoutId, act));
 }
 
-async function runTryout(ctx: ServiceContext, params: TryoutRunParams, tryoutId: string): Promise<TryoutResult> {
+async function runTryout(ctx: ServiceContext, params: TryoutRunParams, tryoutId: string, act: Act | null): Promise<TryoutResult> {
   const candidate = params.defaultExecutor;
   const startedAt = ctx.now();
   const began = Date.now();
@@ -71,9 +73,10 @@ async function runTryout(ctx: ServiceContext, params: TryoutRunParams, tryoutId:
     refused = unmet(error);
     if (refused === null) throw error;
   }
-  transaction(ctx.db, () =>
-    insertTryout(ctx.db, { tryoutId, candidate: JSON.stringify(candidate), requestedBy: `person:${params.requester ?? 'unknown'}`, saveAsDefault: params.saveAsDefault, startedAt }),
-  );
+  transaction(ctx.db, () => {
+    insertTryout(ctx.db, { tryoutId, candidate: JSON.stringify(candidate), requestedBy: `person:${params.requester ?? 'unknown'}`, saveAsDefault: params.saveAsDefault, startedAt });
+    act?.record(ctx.db, { tryoutId, candidate, saveAsDefault: params.saveAsDefault });
+  });
 
   // Running the try-out lifts the hold on Vigivela's login of Claude Code, so that its renewal is the one the hold allows:
   // only where a renewal follows (Claude Code paid by a subscription, behind the wall that lets it renew, with a login of Vigivela's own).

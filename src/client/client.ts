@@ -1,11 +1,13 @@
 // The service client shared by every interface: one RPC call per request over
 // the Unix socket, plus discovery and autostart of the per-user service.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { userInfo } from 'node:os';
 import { closeSync, openSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { EXIT, isErrorCode, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
+  CALLER_HEADER,
   CONTROL_HEADER,
   CONTROL_SCHEME,
   INTERFACE_HEADER,
@@ -16,7 +18,7 @@ import {
   type Interface,
   type RpcMethod,
 } from '../core/protocol.ts';
-import { selfCommand } from '../core/version.ts';
+import { selfCommand, VERSION } from '../core/version.ts';
 
 // Nothing listens on the socket: the caller may start a service.
 export class ServiceUnreachable extends Error {
@@ -48,11 +50,33 @@ export function readControlToken(paths: VigivelaPaths): string | null {
   }
 }
 
+// What this client says of itself with each act (the x-vigivela-caller header): the account it runs as, the program and
+// its version, its process, whether it reads from a terminal and whether it runs in an SSH session (not from where).
+// The service records it as reported (src/store/journal.ts), with the interface the request named.
+export function callerHeader(): string {
+  let user: string | null = null;
+  try {
+    user = userInfo().username;
+  } catch {
+    // An account without a name: the user ID says who.
+  }
+  return JSON.stringify({
+    user,
+    uid: process.getuid?.() ?? null,
+    program: 'vigivela',
+    version: VERSION,
+    pid: process.pid,
+    terminal: process.stdin.isTTY === true,
+    ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_TTY),
+  });
+}
+
 export async function rpc<T>(socketPath: string, method: RpcMethod, params: unknown, timeoutMs = 30_000, sender?: Sender): Promise<T> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (sender) {
     headers[INTERFACE_HEADER] = sender.via;
     if (sender.token !== null) headers[CONTROL_HEADER] = `${CONTROL_SCHEME}${sender.token}`;
+    headers[CALLER_HEADER] = callerHeader();
   }
   let res: Response;
   try {

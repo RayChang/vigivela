@@ -51,13 +51,14 @@ export const RPC_METHODS = [
   'order.report',
   'order.observe',
   ...DECISION_METHODS,
+  'journal.show',
 ] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'order.list', 'order.status', 'order.report'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'order.list', 'order.status', 'order.report', 'journal.show'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -68,6 +69,10 @@ export type Interface = (typeof INTERFACES)[number];
 export const CONTROL_HEADER = 'authorization';
 export const CONTROL_SCHEME = 'Bearer ';
 export const INTERFACE_HEADER = 'x-vigivela-interface';
+// What the client says of itself, sent with every request it makes for a person (src/store/journal.ts records it):
+// JSON of at most MAX_CALLER_BYTES, in a header because the body of a refused request is never read.
+export const CALLER_HEADER = 'x-vigivela-caller';
+export const MAX_CALLER_BYTES = 4096;
 
 export function isRpcMethod(value: string): value is RpcMethod {
   return (RPC_METHODS as readonly string[]).includes(value);
@@ -548,4 +553,91 @@ export function parseObserveParams(raw: unknown): ObserveParams {
     requestId: clientId(obj, 'requestId'),
     requester: requester === '' ? null : requester,
   };
+}
+
+// What the client says of itself (CALLER_HEADER): the OS user name and ID it runs as, its program and version, its
+// process, whether its standard input is a terminal, and whether it runs in an SSH session (whether SSH_CONNECTION is
+// set, never the address). The plugin adds its session and conversation. Every field is as the client reported it:
+// nothing here is proven. `interface` is the label the request came with (INTERFACE_HEADER), put beside the rest.
+export interface ReportedCaller {
+  interface: string | null;
+  user: string | null;
+  uid: number | null;
+  program: string;
+  version: string | null;
+  pid: number | null;
+  terminal: boolean | null;
+  ssh: boolean | null;
+  session?: string;
+  conversation?: string;
+}
+
+const CALLER_WORD = /^[A-Za-z0-9_.:@+-]{1,128}$/;
+
+function callerField<T>(obj: Record<string, unknown>, key: string, check: (v: unknown) => v is T, what: string): T | null {
+  const value = obj[key];
+  if (value === undefined || value === null) return null;
+  if (!check(value)) throw invalid(`The caller header's "${key}" must be ${what}.`);
+  return value;
+}
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 4_294_967_295;
+const isFlag = (v: unknown): v is boolean => typeof v === 'boolean';
+const isWord = (v: unknown): v is string => typeof v === 'string' && CALLER_WORD.test(v);
+const isName = (v: unknown): v is string => typeof v === 'string' && v !== '' && v.length <= 256 && !/[\u0000-\u001f\u007f]/.test(v);
+
+// The caller header, validated where it enters. Null where the request sent none. A header that is not JSON, is longer
+// than MAX_CALLER_BYTES or holds a field of the wrong kind is refused; a field it does not know is left out.
+export function parseCallerHeader(raw: string | null, label: string | null): ReportedCaller | null {
+  if (raw === null) return null;
+  if (Buffer.byteLength(raw, 'utf8') > MAX_CALLER_BYTES) throw invalid(`The caller header is longer than ${MAX_CALLER_BYTES} bytes.`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw invalid('The caller header is not valid JSON.');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid('The caller header must be a JSON object.');
+  const obj = parsed as Record<string, unknown>;
+  const program = callerField(obj, 'program', isWord, 'the name of a program');
+  const session = callerField(obj, 'session', isWord, 'an ID');
+  const conversation = callerField(obj, 'conversation', isWord, 'an ID');
+  return {
+    interface: label !== null && isWord(label) ? label : null,
+    user: callerField(obj, 'user', isName, 'a user name of 1-256 characters'),
+    uid: callerField(obj, 'uid', isCount, 'a user ID'),
+    program: program ?? 'unknown',
+    version: callerField(obj, 'version', isWord, 'a version'),
+    pid: callerField(obj, 'pid', isCount, 'a process ID'),
+    terminal: callerField(obj, 'terminal', isFlag, 'true or false'),
+    ssh: callerField(obj, 'ssh', isFlag, 'true or false'),
+    ...(session !== null ? { session } : {}),
+    ...(conversation !== null ? { conversation } : {}),
+  };
+}
+
+// Show the journal: every entry, or those of a project (its ID or its root path), of an order, or since a time (an
+// ISO-8601 instant). Reading needs no token.
+export interface JournalParams {
+  project: string | null;
+  order: string | null;
+  since: string | null;
+}
+
+export function parseJournalParams(raw: unknown): JournalParams {
+  const obj = asObject(raw);
+  const project = optionalStr(obj, 'project');
+  if (project !== null && !(isClientIdShape(project) || (project.startsWith('/') && project.length <= 4096 && !project.includes('\0')))) {
+    throw invalid('"project" must be a project ID or the absolute path of a project root.');
+  }
+  const order = optionalStr(obj, 'order');
+  if (order !== null && !isClientIdShape(order)) throw invalid('"order" must be the ID of an order.');
+  const since = optionalStr(obj, 'since');
+  let instant: string | null = null;
+  if (since !== null) {
+    const time = Date.parse(since);
+    if (!/^\d{4}-\d\d-\d\d/.test(since) || !Number.isFinite(time)) throw invalid('"since" must be a time in ISO 8601, such as 2026-12-21T09:00:00Z.');
+    instant = new Date(time).toISOString();
+  }
+  return { project, order, since: instant };
 }

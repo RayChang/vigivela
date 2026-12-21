@@ -15,7 +15,8 @@ export interface OrderRow {
   stateVersion: number;
   state: OrderState;
   sourceKind: 'direct';
-  sourceInterface: 'cli';
+  // The interface the submission was admitted through.
+  sourceInterface: 'cli' | 'plugin';
   requester: string | null;
   originalRequest: string;
   pendingDecision: PendingDecision | null;
@@ -57,7 +58,7 @@ function toOrder(row: RawOrderRow): OrderRow {
     stateVersion: row.state_version,
     state: row.state as OrderState,
     sourceKind: 'direct',
-    sourceInterface: 'cli',
+    sourceInterface: row.source_interface === 'plugin' ? 'plugin' : 'cli',
     requester: row.requester,
     originalRequest: row.original_request,
     pendingDecision: row.pending_decision ? (JSON.parse(row.pending_decision) as PendingDecision) : null,

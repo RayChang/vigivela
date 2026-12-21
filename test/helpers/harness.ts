@@ -329,10 +329,13 @@ export function startService(sandbox: Sandbox): Promise<ServiceHandle> {
   });
 }
 
-// Run a read-only query on the service database, to check what the CLI cannot show.
+// Run a read-only query on the service database, to check what the CLI cannot show. A service that is closing its
+// database holds a lock for a moment after `service stop` answers, so the read waits for the lock, up to 5 seconds,
+// instead of failing on SQLITE_BUSY.
 export function queryDb<T>(sandbox: Sandbox, sql: string, ...params: (string | number)[]): T[] {
   const db = new Database(sandbox.dbPath, { readonly: true });
   try {
+    db.exec('PRAGMA busy_timeout = 5000');
     return db.query<T, (string | number)[]>(sql).all(...params);
   } finally {
     db.close();

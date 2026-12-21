@@ -34,12 +34,30 @@ export interface OrderEvent {
   createdAt: string;
   // The interface a person's decision came through; null for any other event.
   interface: string | null;
+  // The entry of the journal whose act wrote the event (src/store/journal.ts); null for any other event.
+  actId: string | null;
 }
 
-export function insertEvent(db: Database, event: Omit<OrderEvent, 'eventId' | 'interface'>): void {
+// The act of a person whose transaction is writing events now: every event it writes names its entry and the interface
+// it came through. Set only by writingFor, for the length of one synchronous call inside the act's transaction.
+const actsWriting = new WeakMap<Database, { actId: string | null; via: string }>();
+
+// Run `write` (inside the act's transaction) so that each event it writes names the act and the interface. The act's
+// entry is written first: the events refer to it.
+export function writingFor<T>(db: Database, act: { actId: string | null; via: string }, write: () => T): T {
+  actsWriting.set(db, act);
+  try {
+    return write();
+  } finally {
+    actsWriting.delete(db);
+  }
+}
+
+export function insertEvent(db: Database, event: Omit<OrderEvent, 'eventId' | 'interface' | 'actId'>): void {
+  const act = actsWriting.get(db);
   db.query(
-    `INSERT INTO order_events (order_id, revision, state_version, from_state, to_state, kind, actor, reason, payload, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO order_events (order_id, revision, state_version, from_state, to_state, kind, actor, reason, payload, created_at, interface, act_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     event.orderId,
     event.revision,
@@ -51,6 +69,8 @@ export function insertEvent(db: Database, event: Omit<OrderEvent, 'eventId' | 'i
     event.reason,
     event.payload === undefined || event.payload === null ? null : JSON.stringify(event.payload),
     event.createdAt,
+    act?.via ?? null,
+    act?.actId ?? null,
   );
 }
 
@@ -70,6 +90,7 @@ export function listEvents(db: Database, orderId: string): OrderEvent[] {
         payload: string | null;
         created_at: string;
         interface: string | null;
+        act_id: string | null;
       },
       [string]
     >('SELECT * FROM order_events WHERE order_id = ? ORDER BY event_id')
@@ -87,6 +108,7 @@ export function listEvents(db: Database, orderId: string): OrderEvent[] {
       payload: r.payload ? JSON.parse(r.payload) : null,
       createdAt: r.created_at,
       interface: r.interface,
+      actId: r.act_id,
     }));
 }
 

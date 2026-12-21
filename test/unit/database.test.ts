@@ -45,6 +45,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'client_requests',
       'criterion_results',
       'gate_holds',
+      'journal',
       'lg_checkpoints',
       'lg_writes',
       'login_exchanges',

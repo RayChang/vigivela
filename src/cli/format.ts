@@ -15,6 +15,8 @@ import type {
   DecisionResult,
   InitPreview,
   InitResult,
+  JournalEntry,
+  JournalView,
   LeftOutChange,
   OrderList,
   OrderStatus,
@@ -575,4 +577,30 @@ export { keychainClosedProfile } from '../executor/claude-code.ts';
 // What a sign-in shows the owner before it starts, and the command a script is told it would be.
 export function signInCommand(directory: string, program: string): string {
   return `CLAUDE_CONFIG_DIR=${directory} ${program} auth login`;
+}
+
+// Who acted, as the entry names them: the actor, and what the client reported of itself.
+function journalWho(e: JournalEntry): string {
+  const r = e.caller?.reported;
+  if (!r) return `${e.actor} (no caller)`;
+  const named = e.actor.startsWith('person:') ? e.actor.slice('person:'.length) : null;
+  const parts = [
+    r.interface ?? 'no interface',
+    ...(r.user !== null && r.user !== named ? [`user ${r.user}`] : []),
+    r.terminal === null ? 'terminal unknown' : r.terminal ? 'terminal' : 'not a terminal',
+    `${r.program}${r.version ? ` ${r.version}` : ''}`,
+    r.ssh === null ? 'SSH unknown' : r.ssh ? 'over SSH' : 'not over SSH',
+  ];
+  return `${e.actor} (${parts.join(', ')})`;
+}
+
+export function journalView(v: JournalView): string {
+  if (v.entries.length === 0) return 'No entry of the journal matches.';
+  return v.entries
+    .map((e) => {
+      const where = e.orderId ? `order ${e.orderId}` : e.projectId ? `project ${e.projectId}` : 'the machine';
+      const how = e.outcome === 'done' ? 'done' : `${e.outcome} (${e.code ?? 'no code'})${e.message ? `: ${e.message}` : ''}`;
+      return `${e.at}  ${journalWho(e)}  ${e.kind}  ${where}: ${how}`;
+    })
+    .join('\n');
 }

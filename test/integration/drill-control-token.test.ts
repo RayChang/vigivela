@@ -1,7 +1,8 @@
 // The control token. A request that acts in a person's name (submit, decide,
 // accept, observe, stop) is taken only from an interface that can read the
 // token of the running service. Anything else that reaches the socket can
-// read, and nothing more; what is refused leaves no record.
+// read, and nothing more; what is refused takes no effect, and is an entry of
+// the journal that names nobody and never the token presented.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -67,7 +68,7 @@ test('the service writes a new token for each run, readable by its owner only, a
   assert.equal(stale.body.error.code, 'not_authorized');
 });
 
-test('without the token a request made for a person is refused and records nothing; reading needs none', async () => {
+test('without the token a request made for a person is refused and changes nothing; the refusal is an entry of the journal without the token; reading needs none', async () => {
   const d = await setup(SCRIPT, { '.vigivela/checks.json': checksFile([]) });
   const { orderId, at } = await waitingForApproval(d);
   const before = recorded(d);
@@ -101,7 +102,15 @@ test('without the token a request made for a person is refused and records nothi
   // An unreadable body is not looked at before the caller is admitted.
   assert.equal((await serviceRpc<ErrorRecord>(d.sb, 'order.approve', 'not an object', { token: null })).body.error.code, 'not_authorized');
 
-  assert.deepEqual(recorded(d), before, 'nothing was recorded');
+  assert.deepEqual(recorded(d), before, 'nothing was changed');
+  // Each refusal is an entry: the method tried, the code, nobody as the actor, and never the value presented.
+  const refusals = queryDb<{ kind: string; actor: string; outcome: string; code: string }>(d.sb, "SELECT kind, actor, outcome, code FROM journal WHERE outcome <> 'done' ORDER BY entry_id");
+  assert.equal(refusals.length, 4 * attempts.length + 1);
+  assert.deepEqual([...new Set(refusals.map((r) => `${r.actor} ${r.outcome} ${r.code}`))], ['unknown refused not_authorized']);
+  assert.deepEqual([...new Set(refusals.map((r) => r.kind))].sort(), attempts.map(([method]) => method).sort());
+  const journalText = JSON.stringify(queryDb(d.sb, 'SELECT * FROM journal'));
+  assert.equal(journalText.includes(token), false, 'no entry carries the token');
+  assert.equal(journalText.includes('x'.repeat(43)), false, 'no entry carries the token presented');
   const still = await status(d, orderId);
   assert.equal(still.stateVersion, at);
   assert.equal(still.pendingDecision?.kind, 'approve_revision');

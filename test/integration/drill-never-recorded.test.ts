@@ -1,0 +1,69 @@
+// Drill "Never recorded" (the audit trail, section 11 of its specification). Distinct words are planted where a value
+// must never be copied from: a control token presented to the socket, a key in the project's key file that an act
+// names by its reference, and the text of a request. Then none of them may be found where it must not be: the token
+// and the key in no file of the state directory (the database, its write-ahead log, the log) and not in the service's
+// log; the request's text in no entry of the journal (it stays in the order). Each later slice of the audit trail
+// extends this drill with the words of what it records.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ErrorRecord, JournalView } from '../../src/core/contracts.ts';
+import { queryDb, runCli, cleanup } from '../helpers/harness.ts';
+import { proposal, script, serviceRpc, setup, submit } from '../helpers/orders.ts';
+
+afterEach(cleanup);
+
+const TOKEN_WORD = 'plantedtokenword';
+const KEY_WORD = 'plantedkeyword';
+const REQUEST_WORD = 'plantedrequestword';
+
+// Every regular file under a directory, as text.
+function filesUnder(dir: string): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const stat = statSync(path);
+    if (stat.isDirectory()) out.push(...filesUnder(path));
+    else if (stat.isFile()) out.push({ path, text: readFileSync(path, 'latin1') });
+  }
+  return out;
+}
+
+test('a token presented, a key named by its reference and a request\'s text are kept out of what the journal records', async () => {
+  const d = await setup(script([{ match: REQUEST_WORD, intake: [{ respond: 'proposal', proposal: proposal() }] }]), {}, 'project', { VIGIVELA_MODEL_API_URL: 'http://127.0.0.1:9/v1' });
+  // The key lies in the project's key file, which init made; the act names it by its reference only.
+  await appendFile(join(d.project, '.vigivela/secrets/keys.env'), `PLANTED=sk-${KEY_WORD}-0123456789\n`);
+  const asked = await runCli(d.sb, d.project, ['config', 'executor', 'model-api', '--credential', 'file:PLANTED', '--json']);
+  const billing = asked.json<ErrorRecord>().error.details?.billingSource;
+  assert.equal(typeof billing, 'string', asked.stdout);
+  const chosen = await runCli(d.sb, d.project, ['config', 'executor', 'model-api', '--credential', 'file:PLANTED', '--billing', String(billing), '--json']);
+  assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
+  // A token that is not the service's, presented with an act.
+  const refused = await serviceRpc<ErrorRecord>(d.sb, 'order.submit', { cwd: d.project, request: 'x', requestId: 'req-t', requester: 'mallory' }, { token: `${TOKEN_WORD}-${'t'.repeat(26)}`, caller: { user: 'mallory', program: 'curl' } });
+  assert.equal(refused.body.error.code, 'not_authorized');
+  const orderId = await submit(d, `Write the result ${REQUEST_WORD}`);
+
+  const view = await runCli(d.sb, d.project, ['journal', '--json']);
+  assert.equal(view.code, 0, view.stderr);
+  const entries = view.json<JournalView>().entries;
+  const kinds = entries.map((e) => [e.kind, e.outcome]);
+  assert.deepEqual(kinds.filter(([k]) => k !== 'project.init'), [['order.submit', 'done'], ['order.submit', 'refused'], ['config.executor', 'done'], ['config.executor', 'refused']]);
+  // What the acts did is recorded by reference.
+  const choice = entries.find((e) => e.kind === 'config.executor' && e.outcome === 'done');
+  assert.equal((choice?.payload as { credential?: string }).credential, 'file:PLANTED');
+  assert.equal(entries.find((e) => e.kind === 'order.submit' && e.outcome === 'done')?.orderId, orderId);
+  const rows = JSON.stringify(queryDb(d.sb, 'SELECT * FROM journal'));
+  assert.equal(rows.includes(REQUEST_WORD), false, 'the text of a request stays in the order, out of the journal');
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM orders WHERE original_request LIKE ?', `%${REQUEST_WORD}%`)[0]?.n, 1);
+
+  // Stopped, so that everything the service wrote is in its files.
+  assert.equal(await d.service.stop(), 0);
+  const files = filesUnder(d.sb.stateDir);
+  assert.ok(files.some((f) => f.path.endsWith('vigivela.db')));
+  for (const word of [TOKEN_WORD, KEY_WORD]) {
+    assert.deepEqual(files.filter((f) => f.text.includes(word)).map((f) => f.path), [], `${word} is in no file of the state directory`);
+    assert.equal(d.service.log().includes(word), false, `${word} is not in the service's log`);
+  }
+});
