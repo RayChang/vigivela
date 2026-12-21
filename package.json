@@ -8,7 +8,7 @@
     "vigivela": "dist/vigivela"
   },
   "engines": {
-    "bun": ">=1.3.11"
+    "bun": ">=1.3.14 <1.4.0 || >=1.4.1"
   },
   "scripts": {
     "build": "bun build src/cli/main.ts --compile --outfile dist/vigivela",
