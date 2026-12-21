@@ -222,9 +222,9 @@ Seven questions were put to the user, each with a recommended default. On 2026-1
 6. **How long are records kept?** *Decided:* the database's records as long as the state directory exists, as today. The texts and ways of calls are kept up to 2 GiB on a machine, the oldest closed orders' first to go, and their removal is itself recorded. `service.log` is cut at 10 MiB, with four older files kept (50 MiB in all). *Why:* the records are small, and the texts and the log are what grow.
 7. **Is reading recorded?** *Decided:* no. *Why:* it changes nothing, it would make most entries, and the views are built from records that are kept. Gap 10 stays open by choice.
 
-## 14. Sentences of `docs/` this changes (proposed, not agreed)
+## 14. Sentences of `docs/` this changes (agreed by the user on 2026-12-21)
 
-Every sentence of `docs/` that a slice makes wrong, and every one it adds. Each is quoted as it stands at `f6fb96d`, by its line in `docs/vigivela-implementation-spec.md`, with what is proposed and the slice that needs it. The user agrees them separately, and nothing in `docs/` changes before; each goes in with its slice. The PRD, the product definition and the implementation plan hold no sentence this changes (searched for the log, the requester, identity, the account, the agent's stream and the transcript). The login work changes the same file (the waiting spec, section 8), so the line numbers may move.
+Every sentence of `docs/` that a slice makes wrong, and every one it adds. Each is quoted as it stands at `f6fb96d`, by its line in `docs/vigivela-implementation-spec.md`, with what is proposed and the slice that needs it. The user agreed D1 to D14 on 2026-12-21 ("四件事的前兩件照建議", to the question whether these fourteen changes of the documents and the building plan without the costliest model go ahead). Each goes into `docs/` with its slice, not before. The PRD, the product definition and the implementation plan hold no sentence this changes (searched for the log, the requester, identity, the account, the agent's stream and the transcript). The login work changes the same file (the waiting spec, section 8), so the line numbers may move.
 
 **Line 17, the socket and the state (slices 2 and 6b).**
 
