@@ -3,11 +3,12 @@
 // leaves, and one wall built for real from the sources (the drills build it
 // from the compiled program).
 import { afterEach, test } from 'bun:test';
+import { SandboxManager } from '@anthropic-ai/sandbox-runtime';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, linkNeeded, macAdditions, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, srtFilesystem, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, linkNeeded, linuxOffline, macAdditions, macOffline, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, srtFilesystem, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { startChild, stopGroup } from '../../src/executor/process.ts';
@@ -55,6 +56,36 @@ test('what this wall adds goes after everything the runtime mounts and before th
   assert.throws(() => hardened(['/elsewhere/bwrap', '--', 'true'], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
   assert.throws(() => hardened(['/usr/bin/bwrap', '--ro-bind', '/', '/'], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
   assert.throws(() => hardened([], '/usr/bin/bwrap', []), (error: unknown) => error instanceof WallRefusal);
+});
+
+test('the offline Linux command keeps the namespace and seccomp helper without the runtime relay', () => {
+  const socket = '/tmp/proxy.sock';
+  const helper = '/state/apply-seccomp';
+  const args = ['/usr/bin/bwrap', '--unshare-net', '--bind', socket, socket, '--ro-bind', '/usr', '/usr', '--setenv', 'HTTP_PROXY', 'fixture', '--setenv', 'KEEP', '--setenv', '--unsetenv', 'SRT_ALLOW_NESTED_USERNS', '--', '/bin/sh', '-c', 'runtime relay'];
+  assert.deepEqual(linuxOffline(args, helper, [socket], 'exec /bin/true'), [
+    '/usr/bin/bwrap', '--unshare-net', '--ro-bind', '/usr', '/usr', '--setenv', 'KEEP', '--setenv', '--unsetenv', 'SRT_ALLOW_NESTED_USERNS',
+    '--ro-bind', '/dev/null', socket, '--setenv', 'SRT_ALLOW_NESTED_USERNS', '0', '--', helper, '/bin/sh', '-c', 'exec /bin/true',
+  ]);
+  for (const bad of [
+    args.filter(word => word !== '--unshare-net'),
+    [args[0]!, '--unknown-flag', ...args.slice(1)],
+    args.slice(0, -1),
+  ]) {
+    assert.throws(() => linuxOffline(bad, helper, [socket], 'exec /bin/true'), WallRefusal);
+  }
+});
+
+test('the offline Mac profile explicitly denies each proxy endpoint', () => {
+  assert.equal(macOffline([3128, 1080, 3128]), [
+    '(deny network-outbound network-bind network-inbound)',
+    '(deny network-outbound (remote ip "localhost:3128"))',
+    '(deny network-bind (local ip "localhost:3128"))',
+    '(deny network-inbound (local ip "localhost:3128"))',
+    '(deny network-outbound (remote ip "localhost:1080"))',
+    '(deny network-bind (local ip "localhost:1080"))',
+    '(deny network-inbound (local ip "localhost:1080"))',
+    '',
+  ].join('\n'));
 });
 
 test('the additions give a process a scratch space and a home of its own, no variable of the service, and cover a directory of the service inside what is shown', async () => {
@@ -168,6 +199,43 @@ test.skipIf(MAC)('of two bridge programs on the PATH the wall takes the one it s
   assert.deepEqual(none.containment, { mode: 'unavailable', detail: 'socat is installed outside what the wall shows' });
 });
 
+test('an offline SRT wall cannot connect to the local proxy of a named-host wall', async () => {
+  const base = await makeTempDir('vgv-srt-proxy-');
+  const project = join(base, 'project');
+  const state = join(base, 'state');
+  mkdirSync(project);
+  const wall = await detectWall({ mode: 'srt', read: bridgePrefix().join(':') || undefined, hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: () => {} });
+  try {
+    assert.equal(wall.containment.mode, 'srt');
+    const view = { root: project, source: project, writable: false };
+    const env = { PATH: process.env.PATH };
+    const ports = MAC
+      ? [...new Set([SandboxManager.getProxyPort(), SandboxManager.getSocksProxyPort()])].filter((port): port is number => port !== undefined).map(String)
+      : ['3128', '1080'];
+    assert.ok(ports.length > 0);
+    // Test raw loopback connections without forwarding a request to any host.
+    const script = 'for port in "$@"; do for host in 127.0.0.1 ::1; do if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then echo reached; else echo refused; fi; done; done';
+    const proxyNames = [
+      'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'NO_PROXY', 'no_proxy',
+      'GRPC_PROXY', 'grpc_proxy', 'FTP_PROXY', 'ftp_proxy', 'RSYNC_PROXY', 'DOCKER_HTTP_PROXY', 'DOCKER_HTTPS_PROXY',
+      'CLOUDSDK_PROXY_USERNAME', 'CLOUDSDK_PROXY_PASSWORD', 'GIT_SSH_COMMAND', 'GIT_CONFIG_PARAMETERS', 'SRT_SSH_PROXY_COMMAND', 'JAVA_TOOL_OPTIONS',
+    ];
+    const noProxyEnv = 'for key in ' + proxyNames.join(' ') + '; do if test -n "${!key}"; then echo "$key present"; fi; done';
+    const open = await wall.wrap(['/bin/bash', '-c', script, '_', ...ports], view, env, { hosts: ['127.0.0.1'] });
+    try {
+      const result = spawnSync(open.argv[0]!, open.argv.slice(1), { cwd: open.cwd, env: open.env, encoding: 'utf8', timeout: 5000 });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /reached/, 'the named-host wall has a working proxy listener');
+      const offline = await wall.wrap(['/bin/bash', '-c', script + '\n' + noProxyEnv, '_', ...ports], view, env);
+      try {
+        const denied = spawnSync(offline.argv[0]!, offline.argv.slice(1), { cwd: offline.cwd, env: offline.env, encoding: 'utf8', timeout: 5000 });
+        assert.equal(denied.status, 0, denied.stderr);
+        assert.equal(denied.stdout, 'refused\n'.repeat(ports.length * 2));
+      } finally { offline.release(); }
+    } finally { open.release(); }
+  } finally { await wall.close(); }
+});
+
 test('a wall built from the sources confines a process and hands it its arguments as they were', async () => {
   const base = await makeTempDir('vgv-srt-');
   const state = join(base, 'state');
@@ -183,7 +251,7 @@ test('a wall built from the sources confines a process and hands it its argument
   try {
     assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
     assert.equal(wall.refuses('a program', { hosts: ['api.anthropic.com'] }), null, 'this wall can give a process hosts');
-    const walled = await wall.wrap(['sh', 'show.sh', ...AWKWARD], { root: project, source: project, writable: false }, { PATH: process.env.PATH, SECRET: 'not passed on', JAVA_TOOL_OPTIONS: '-Dservice=1' });
+    const walled = await wall.wrap(['sh', 'show.sh', ...AWKWARD], { root: project, source: project, writable: false }, { PATH: process.env.PATH, SECRET: 'not passed on', JAVA_TOOL_OPTIONS: '-Dservice=1' }, { hosts: ['api.anthropic.com'] });
     assert.equal(walled.label, 'sh');
     assert.equal(walled.env.SECRET, undefined);
     const ran = spawnSync(walled.argv[0] ?? '', walled.argv.slice(1), { cwd: walled.cwd, env: walled.env, encoding: 'utf8', timeout: 20_000 });

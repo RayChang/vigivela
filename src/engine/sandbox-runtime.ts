@@ -132,6 +132,52 @@ export function hardened(words: readonly string[], bwrap: string, extra: readonl
   return [bwrap, ...flags, ...extra, ...words.slice(end)];
 }
 
+// SRT installs its local proxy even for an empty allowedDomains list. An
+// offline process needs neither the proxy's credentials nor its client setup.
+function proxyVariable(name: string): boolean {
+  return /proxy/i.test(name) || name === 'JAVA_TOOL_OPTIONS' || name === 'GIT_SSH_COMMAND' || name === 'GIT_CONFIG_PARAMETERS';
+}
+
+function withoutProxyEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !proxyVariable(name)));
+}
+
+// Keep the pinned runtime's filesystem and namespace arguments, but omit its
+// proxy bridge. Run the same bundled seccomp helper directly, with nested user
+// namespaces forbidden, instead of the runtime's shell script that launches
+// socat before that helper. Read option/value boundaries strictly so a path or
+// environment value can never be interpreted as another bubblewrap option.
+const OFFLINE_FLAG_ARITY: Readonly<Record<string, number>> = {
+  '--die-with-parent': 0, '--unshare-net': 0, '--unshare-pid': 0, '--unshare-user': 0,
+  '--disable-userns': 0, '--unshare-ipc': 0, '--unshare-uts': 0, '--unshare-cgroup-try': 0,
+  '--bind': 2, '--ro-bind': 2, '--dev-bind': 2, '--symlink': 2, '--setenv': 2,
+  '--unsetenv': 1, '--tmpfs': 1, '--dev': 1, '--proc': 1, '--dir': 1, '--cap-drop': 1, '--cap-add': 1,
+};
+
+export function linuxOffline(words: readonly string[], helper: string, sockets: readonly string[], command: string): string[] {
+  const end = words.indexOf('--');
+  const refuse = (): never => { throw new WallRefusal('No process was started: the sandbox runtime built its offline command in a form this wall does not know.'); };
+  if (end < 1 || words.length !== end + 4 || words[end + 1] !== '/bin/sh' || words[end + 2] !== '-c') refuse();
+  const result = [words[0]!];
+  const flags = new Set<string>();
+  for (let i = 1; i < end;) {
+    const flag = words[i]!;
+    const count = OFFLINE_FLAG_ARITY[flag];
+    if (typeof count !== 'number' || i + count >= end) return refuse();
+    const args = words.slice(i + 1, i + 1 + count);
+    flags.add(flag);
+    i += 1 + count;
+    if (flag === '--setenv' && proxyVariable(args[0]!)) continue;
+    if ((flag === '--bind' || flag === '--ro-bind' || flag === '--dev-bind') && args.some(path => sockets.includes(path))) continue;
+    result.push(flag, ...args);
+  }
+  if (!flags.has('--unshare-net')) refuse();
+  // A broad owner-listed read path might otherwise show a host socket.
+  for (const socket of sockets) result.push('--ro-bind', '/dev/null', socket);
+  result.push('--setenv', 'SRT_ALLOW_NESTED_USERNS', '0', '--', helper, '/bin/sh', '-c', command);
+  return result;
+}
+
 // The program to start, as a path that exists behind the wall, and the one
 // file to show for it, if any. The same rules as the bubblewrap wall has
 // (wall.ts, programFor), with one difference: a process finds everything
@@ -246,7 +292,9 @@ function wallOf(options: Options): Wall {
       const source = realPath(view.source);
       const apart = writeApart(basename(name) || 'The process', written, [source, options.helper, options.javaAgent, program.show]);
       if (apart) throw apart;
-      const read = [...options.shown, source, options.helper, options.javaAgent, ...options.sockets, ...(program.show === null ? [] : [program.show]), ...needed, ...written];
+      const hosts = needs?.hosts ?? [];
+      const online = hosts.length > 0;
+      const read = [...options.shown, source, options.helper, options.javaAgent, ...(online ? options.sockets : []), ...(program.show === null ? [] : [program.show]), ...needed, ...written];
       // Every wrap has an id nobody inside can guess: the proxy tells by it
       // which process a connection belongs to, and so which hosts it may reach.
       const commandId = randomBytes(16).toString('base64url');
@@ -256,9 +304,9 @@ function wallOf(options: Options): Wall {
       };
       const built = await SandboxManager.wrapWithSandboxArgv(command, '/bin/sh', custom, undefined, source, { commandId });
       const walled = hardened(shellWords(built.argv[2] ?? ''), options.bwrap, additions(options, read, view, { read: needed, write: written }));
-      const hosts = needs?.hosts ?? [];
-      if (hosts.length > 0) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
-      return { argv: walled, cwd: source, env: environment(env, needs), label: name, release: () => SandboxManager.unregisterCommandNetworkLists(commandId) };
+      if (online) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
+      const childEnv = environment(env, needs);
+      return { argv: online ? walled : linuxOffline(walled, options.helper, options.sockets, command), cwd: source, env: online ? childEnv : withoutProxyEnvironment(childEnv), label: name, release: () => SandboxManager.unregisterCommandNetworkLists(commandId) };
     },
     refuses: () => null,
     environment,
@@ -555,6 +603,16 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
   return `${lines.join('\n')}\n`;
 }
 
+// Named-operation rules matching the proxy's localhost ports are needed:
+// a generic deny alone does not override the runtime's specific allows.
+export function macOffline(ports: readonly number[]): string {
+  return ['(deny network-outbound network-bind network-inbound)', ...[...new Set(ports)].flatMap(port => [
+    `(deny network-outbound (remote ip "localhost:${port}"))`,
+    `(deny network-bind (local ip "localhost:${port}"))`,
+    `(deny network-inbound (local ip "localhost:${port}"))`,
+  ])].join('\n') + '\n';
+}
+
 // The reaper, the first process inside the sandbox. It starts the program
 // with the standard input it was given and waits for it, then ends every
 // process of the sandbox: in a sandbox `kill -KILL -1` reaches the processes
@@ -781,6 +839,11 @@ function macWallOf(options: MacOptions): Wall {
       const needed = named.map(realPath);
       const written = (needs?.write ?? []).filter((dir) => existsSync(dir)).map(realPath);
       const program = programAt(name, options, view, [...needed, ...written]);
+      const hosts = needs?.hosts ?? [];
+      const online = hosts.length > 0;
+      const proxyPort = SandboxManager.getProxyPort();
+      const socksPort = SandboxManager.getSocksProxyPort();
+      if (!online && (proxyPort === undefined || socksPort === undefined)) throw new WallRefusal('No process was started: the sandbox runtime did not report its proxy ports.');
       const source = realPath(view.source);
       const apart = writeApart(basename(name) || 'The process', written, [source, options.javaAgent, options.scratch, program.show]);
       if (apart) throw apart;
@@ -820,23 +883,24 @@ function macWallOf(options: MacOptions): Wall {
         cleanUp();
         throw error;
       }
-      const hosts = needs?.hosts ?? [];
-      if (hosts.length > 0) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
+      if (online) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
+      const proxyPorts = [proxyPort, socksPort].filter((port): port is number => port !== undefined);
       // The runtime's variables, but its shared scratch directory is not
       // where temporary files go, and its Java options do not carry the
       // service's own.
       const { TMPDIR: _shared, JAVA_TOOL_OPTIONS: java, ...ways } = parts.assignments;
       const javaOptions = java === undefined ? {} : { JAVA_TOOL_OPTIONS: `${/\s/.test(agent) ? `"${agent}"` : agent} -Djava.net.preferIPv4Stack=true` };
-      const profile = parts.profile + macAdditions(read, keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath), [source, scratch, life, options.javaAgent], {
+      const profile = parts.profile + (online ? '' : '\n' + macOffline(proxyPorts)) + macAdditions(read, keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath), [source, scratch, life, options.javaAgent], {
         needed: [...needed, ...written],
         closed: needs?.closeServices,
         keychains: needs?.refuseKeychainWrites === true ? options.home : undefined,
       });
+      const childEnv = { ...ways, ...javaOptions, ...macEnvironment(env, needs, options.home, scratch) };
       let released = false;
       return {
         argv: ['/bin/sh', '-c', MAC_SUPERVISOR, 'vigivela-wall', life, profile, MAC_REAPER, program.exec, ...rest],
         cwd: source,
-        env: { ...ways, ...javaOptions, ...macEnvironment(env, needs, options.home, scratch) },
+        env: online ? childEnv : withoutProxyEnvironment(childEnv),
         label: name,
         release: () => {
           if (released) return;

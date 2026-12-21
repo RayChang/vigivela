@@ -96,7 +96,7 @@ test('behind the sandbox runtime a process reaches the hosts its adapter names a
 
   // The list was that one process's: the next process names nothing and reaches nothing.
   await worked(d, 'Ask with no host');
-  assert.deepEqual(seen(d, 'none/seen.txt'), { a: '403', b: '403', body: 'Connection blocked by network allowlist', direct: 'not reached' });
+  assert.deepEqual(seen(d, 'none/seen.txt'), { a: '000', b: '000', body: '', direct: 'not reached' });
   assert.equal(a.requests(), 2);
   assert.equal(b.requests(), 0);
 });
