@@ -2,7 +2,7 @@
 // at its limit whatever the program does: a start waits on it before the socket listens.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lookAtPrograms } from '../../src/service/server.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -37,10 +37,19 @@ test('a program that answers is recorded with its version', async () => {
 test('a program that ignores the stop signal, and a child of it that keeps its output open, hold the start no longer than the limit', async () => {
   const pidFile = join(await makeTempDir('start-look-pid-'), 'pid');
   const program = await standIn(`trap '' TERM\nsleep 30 &\necho $! > '${pidFile}'\nwait`);
-  const started = Date.now();
-  const [claude] = await lookAtPrograms({ VIGIVELA_CLAUDE: program }, {}, true, 300);
-  const took = Date.now() - started;
-  lingering = Number(readFileSync(pidFile, 'utf8').trim()) || null;
-  assert.deepEqual(claude && { version: claude.version, detail: claude.detail }, { version: null, detail: 'no answer within 0.3 s' });
-  assert.ok(took < 2000, `the look took ${took} ms`);
+  // On a busy machine the program can be stopped at the limit before it has started its child (seen on a Mac in the
+  // whole suite on 2026-12-22). Every look must end at its limit; the look is made again until one of them met the
+  // child as well, five at most.
+  for (let looks = 1; ; looks += 1) {
+    const started = Date.now();
+    const [claude] = await lookAtPrograms({ VIGIVELA_CLAUDE: program }, {}, true, 300);
+    const took = Date.now() - started;
+    assert.deepEqual(claude && { version: claude.version, detail: claude.detail }, { version: null, detail: 'no answer within 0.3 s' });
+    assert.ok(took < 2000, `the look took ${took} ms`);
+    if (existsSync(pidFile)) {
+      lingering = Number(readFileSync(pidFile, 'utf8').trim()) || null;
+      return;
+    }
+    assert.ok(looks < 5, 'in five looks the program never started its child before the limit');
+  }
 });
