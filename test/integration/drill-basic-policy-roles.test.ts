@@ -366,9 +366,39 @@ test('criterion 3: the project that accepted the earlier basic text keeps it wit
   assert.equal((await policy(d)).accepted?.digest, EARLIER_DIGEST);
 });
 
-test('criterion 4: the same project is told of the new basic policy and can take it: policy says it differs and offers it, doctor names the policy as attention, and after policy accept --basic the new rules are in force', async () => {
-  const d = await setup(script([]));
+// An order without a token limit, as an executor has none unless its owner sets one, that widens twice beside what it
+// delivers. Every criterion is a tool check, so nobody is asked to judge at `accept`.
+const UNLIMITED = { maxTokens: null, maxAttempts: 4 };
+const MORE = 'out/more.txt';
+const unbounded = (...paths: string[]): Record<string, unknown> =>
+  proposal({ deliverables: deliverables(...paths), criteria: paths.map((path, i) => contains(String.fromCharCode(65 + i), path, 'done')), budget: UNLIMITED });
+const UNBOUNDED_FLOW = {
+  match: 'Unbounded flow',
+  intake: [{ respond: 'proposal', proposal: unbounded(RESULT) }],
+  // The first call of each revision (the steps of the work are counted again for each revision): it asks to widen at
+  // revisions 1 and 2, and delivers at revision 3.
+  execute: [
+    {
+      when: { revision: 1 },
+      then: change('u1', unbounded(RESULT, EXTRA)),
+      else: { when: { revision: 2 }, then: change('u2', unbounded(RESULT, EXTRA, MORE)), else: { respond: 'artifacts', files: [RESULT, EXTRA, MORE].map((path) => write(path, 'done\n')) } },
+    },
+  ],
+  arbitrate: [allowing()],
+};
+
+test('criterion 4: the same project is told of the new basic policy and can take it: policy says it differs and offers it, doctor names the policy as attention, and after policy accept --basic the new rules are in force and decide the next gate of an open order without a token limit, whose earlier widening the earlier text left to a person', async () => {
+  const d = await setup(script([UNBOUNDED_FLOW]));
   await acceptEarlier(d);
+
+  // Under the earlier text, which names a token limit in its rule, an order without one is a person's at every gate.
+  const orderId = await submit(d, 'Unbounded flow: write the result');
+  await decideOk(d, 'approve', orderId, (await until(d, orderId, 'the draft', pendingKind('approve_revision'))).stateVersion);
+  const asked = await until(d, orderId, 'the first widening', pendingKind('approve_change'));
+  const noLimit = 'No admission rule covers the order (inside-the-project: the order has no token limit).';
+  assert.ok(asked.waiting?.detail.includes(`The rules did not allow it by themselves: ${noLimit}`), asked.waiting?.detail);
+  assert.equal(asked.revision, 1);
+
   const shown = await policy(d);
   const text = (await runCli(d.sb, d.project, ['policy'])).stdout;
   assert.ok(text.includes(`The basic policy of this version is ${shown.basic.digest}, which differs from the accepted one; the accepted one stays in force until you accept it:`), text);
@@ -402,6 +432,44 @@ test('criterion 4: the same project is told of the new basic policy and can take
   assert.equal(doctorAfter.findings.find((f) => f.check === 'policy')?.level, 'ok');
   // Both acceptances are on record, the earlier below the new.
   assert.deepEqual(queryDb<{ digest: string }>(d.sb, 'SELECT digest FROM project_policy_sets ORDER BY rowid').map((r) => r.digest), [EARLIER_DIGEST, shown.basic.digest]);
+
+  // The widening that was waiting stays the person's; the order's next widening is decided by the new text, which
+  // names no token limit: the rules allow it, the arbiter is asked first, and the service makes it by itself.
+  const still = await until(d, orderId, 'still the first widening', pendingKind('approve_change'));
+  assert.equal(still.stateVersion, asked.stateVersion);
+  await decideOk(d, 'approve', orderId, still.stateVersion);
+  const closed = await until(d, orderId, 'closure', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.equal(closed.revision, 3);
+  assert.deepEqual(
+    queryDb<{ gate: string; mode: string; decider: string; verdict: string; reason: string; policy_digest: string }>(d.sb, 'SELECT gate, mode, decider, verdict, reason, policy_digest FROM system_decisions WHERE order_id = ? ORDER BY rowid', orderId).map((c) => [
+      c.gate,
+      c.mode,
+      c.decider,
+      c.verdict,
+      c.policy_digest,
+      c.verdict === 'escalate' ? c.reason : c.reason.endsWith(' The arbiter allowed it: ARBITER-WHY it adds one file beside the first.'),
+    ]),
+    [
+      ['start', 'shadow', 'rule', 'escalate', EARLIER_DIGEST, noLimit],
+      ['change', 'auto', 'rule', 'escalate', EARLIER_DIGEST, noLimit],
+      ['change', 'auto', 'arbiter:scripted:default', 'allow', shown.basic.digest, true],
+    ],
+  );
+  assert.deepEqual(
+    queryDb<{ revision: number; policy: string; rule_id: string | null; policy_digest: string | null }>(d.sb, 'SELECT revision, policy, rule_id, policy_digest FROM authorizations WHERE order_id = ? ORDER BY revision', orderId).map((g) => [
+      g.revision,
+      g.policy,
+      g.rule_id,
+      g.policy_digest,
+    ]),
+    [
+      [1, 'explicit_approval', null, null],
+      [2, 'explicit_approval', null, null],
+      [3, 'standing_policy', 'inside-the-project', shown.basic.digest],
+    ],
+  );
+  assert.deepEqual(events(d, orderId).filter((e) => e.actor.startsWith('person:')).map((e) => [e.kind, e.payload?.approved]), [['approval', 'revision'], ['approval', 'change']]);
 });
 
 // --- Criterion 5: each role at work under the new basic policy, with the scripted executor -------------------------------
