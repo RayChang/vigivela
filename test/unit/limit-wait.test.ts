@@ -6,7 +6,7 @@ import type { UsageEntry } from '../../src/core/contracts.ts';
 import { parseExecutorResponse, type ExecutorResponse } from '../../src/executor/adapter.ts';
 import { parseJudgeResponse } from '../../src/executor/roles.ts';
 import { DEFAULT_LIMITS } from '../../src/engine/ladder.ts';
-import { callsAsMade, limitPlan, limitRow, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
+import { callsAsMade, limitPlan, limitRow, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
 import { goingOnFrom } from '../../src/engine/transitions.ts';
 import { autonomyDecisions } from '../../src/engine/report.ts';
 import type { AttemptRow, OrderEvent } from '../../src/store/engine.ts';
@@ -78,8 +78,8 @@ test('a used-up quota uses no attempt, whoever reports it; every other end of a 
 
 test('the row goes back to the last answer that was no refusal; a restart neither breaks nor lengthens it', () => {
   assert.equal(limitRow(attempts(refused(), DONE), []), null);
-  assert.deepEqual(limitRow(attempts(refused()), []), { first: 'a1', since: T(0), refusals: 1, cutOffs: 0, waitedMs: 0 });
-  assert.deepEqual(limitRow(attempts(refused(), DONE, refused(), 'interrupted', refused()), []), { first: 'a3', since: T(2), refusals: 2, cutOffs: 0, waitedMs: 0 });
+  assert.deepEqual(limitRow(attempts(refused()), []), { first: 'a1', since: T(0), refusals: 1, cutOffs: 0, waitedMs: 0, timed: 0 });
+  assert.deepEqual(limitRow(attempts(refused(), DONE, refused(), 'interrupted', refused()), []), { first: 'a3', since: T(2), refusals: 2, cutOffs: 0, waitedMs: 0, timed: 0 });
   // A refusal without the mark, and an outage, are other things.
   assert.equal(limitRow(attempts(refused(), refused([], null), refused()), [])?.first, 'a3');
   assert.equal(limitRow(attempts(refused(), OUTAGE, refused()), [])?.first, 'a3');
@@ -90,9 +90,9 @@ test('the waits are those the service planned, of this row alone; a person asked
   const events = [waited('a1'), resumed('a1', 7 * DAY), waited('a3'), resumed('a3', 1000, 'a3'), waited('a4'), resumed('a4', 2000, 'a3')];
   assert.equal(limitRow(four, events)?.waitedMs, 3000);
   // A person's retry before the wait is over: no wait of the service ended, and the row goes on.
-  assert.deepEqual(limitRow(attempts(refused(), refused()), [waited('a1'), event('retry', null)]), { first: 'a1', since: T(0), refusals: 2, cutOffs: 0, waitedMs: 0 });
+  assert.deepEqual(limitRow(attempts(refused(), refused()), [waited('a1'), event('retry', null)]), { first: 'a1', since: T(0), refusals: 2, cutOffs: 0, waitedMs: 0, timed: 0 });
   // At a bound the person was asked: what comes after their retry counts anew.
-  assert.deepEqual(limitRow(attempts(refused(), refused(), refused()), [waited('a1'), resumed('a1', 8 * DAY), waited('a2', { waitMs: null, asked: true }), event('retry', null)]), { first: 'a3', since: T(2), refusals: 1, cutOffs: 0, waitedMs: 0 });
+  assert.deepEqual(limitRow(attempts(refused(), refused(), refused()), [waited('a1'), resumed('a1', 8 * DAY), waited('a2', { waitMs: null, asked: true }), event('retry', null)]), { first: 'a3', since: T(2), refusals: 1, cutOffs: 0, waitedMs: 0, timed: 0 });
   // An event of another shape is no wait for the limit.
   for (const payload of [null, 'x', { limit: null }, { limit: { attemptId: 1 } }]) assert.equal(limitWaitOf(event('executor_unavailable', payload)), null);
 });
@@ -119,7 +119,7 @@ test('a timer is never set for more than an hour, so that a machine that slept i
 
 test('the wait doubles up to one hour; after eight days, or three tries cut off in their middle, a person is asked', () => {
   const limits = { ...DEFAULT_LIMITS, resumeFirstDelaySeconds: 30, resumeAttempts: 1, resumeMaxWaitHours: 0.001 };
-  const row = (more: Partial<LimitRow>): LimitRow => ({ first: 'a1', since: T(0), refusals: 1, cutOffs: 0, waitedMs: 0, ...more });
+  const row = (more: Partial<LimitRow>): LimitRow => ({ first: 'a1', since: T(0), refusals: 1, cutOffs: 0, waitedMs: 0, timed: 0, ...more });
   // Neither the number of retries nor the allowance of an outage applies.
   assert.deepEqual([1, 2, 3, 7, 8, 9, 200, 5000].map((refusals) => limitPlan(limits, row({ refusals }))), [30_000, 60_000, 120_000, 1_920_000, HOUR, HOUR, HOUR, HOUR].map((delayMs) => ({ delayMs })));
   assert.deepEqual(limitPlan({ ...limits, resumeFirstDelaySeconds: 7200 }, row({})), { delayMs: HOUR }, 'a longer first wait of the policy is cut to the hour');
@@ -146,4 +146,44 @@ test('the report tells a row of tries at the limit as one decision, and every ot
     [T(6), { count: 1, lastAt: T(6) }],
   ]);
   assert.equal('tries' in (decisions[1] ?? {}), false, 'the record of an ordinary retry is as it was');
+});
+
+test('the end of a limit is taken only when it is ahead of the clock and at most eight days ahead', () => {
+  const now = T(0);
+  const ahead = (ms: number): string => new Date(Date.parse(now) + ms).toISOString();
+  assert.equal(usableUntil(ahead(HOUR), now), ahead(HOUR));
+  assert.equal(usableUntil(ahead(8 * DAY), now), ahead(8 * DAY));
+  for (const bad of [now, ahead(-1000), ahead(8 * DAY + 1), 'tomorrow', '', null, undefined]) assert.equal(usableUntil(bad, now), null, String(bad));
+});
+
+test('a refusal counts as tried at a given time when the try before it was made at one; the oldest is never counted, and a try without one ends the count', () => {
+  const four = attempts(refused(), refused(), refused(), refused());
+  const at = (id: string, until: string | null): OrderEvent => event('resumed', { blockId: 'b', policyDigest: 'p', limit: { attemptId: id, first: 'a1', waitMs: 1000, until, asked: false } });
+  assert.equal(limitRow(four, [at('a1', null), at('a2', null), at('a3', null)])?.timed, 0);
+  assert.equal(limitRow(four, [at('a1', T(90)), at('a2', T(90)), at('a3', T(90))])?.timed, 3);
+  assert.equal(limitRow(four, [at('a1', null), at('a2', T(90)), at('a3', T(90))])?.timed, 2);
+  assert.equal(limitRow(four, [at('a1', T(90)), at('a2', null), at('a3', T(90))])?.timed, 1, 'the count stops at the first try without a time, going back');
+  assert.equal(limitRow(four, [at('a1', T(90)), at('a2', T(90)), at('a3', null)])?.timed, 0);
+  assert.equal(limitRow(attempts(refused()), [])?.timed, 0);
+});
+
+test('with the end of a limit the wait is to that time and a minute, and a refused try keeps a least distance; the hour does not cut the wait to the time', () => {
+  const limits = { ...DEFAULT_LIMITS, resumeFirstDelaySeconds: 600 };
+  const row = (more: Partial<LimitRow>): LimitRow => ({ first: 'a1', since: T(0), refusals: 1, cutOffs: 0, waitedMs: 0, timed: 0, ...more });
+  const now = T(100);
+  const ahead = (ms: number): { until: string; now: string } => ({ until: new Date(Date.parse(now) + ms).toISOString(), now });
+  assert.deepEqual(limitPlan(limits, row({ refusals: 10 }), ahead(10 * 60_000)), { delayMs: 11 * 60_000 }, 'ten refusals would be an hour without the time');
+  assert.deepEqual(limitPlan(limits, row({ refusals: 10 }), null), { delayMs: HOUR });
+  assert.deepEqual(limitPlan(limits, row({ refusals: 2 }), ahead(3 * DAY)), { delayMs: 3 * DAY + 60_000 });
+  const near = ahead(60_000);
+  assert.deepEqual([0, 1, 2, 3, 200].map((timed) => limitPlan(limits, row({ refusals: 5, timed }), near)), [120_000, 600_000, 1_200_000, 2_400_000, HOUR].map((delayMs) => ({ delayMs })));
+  // The wait to the time counts toward the eight days.
+  const over = limitPlan(limits, row({ refusals: 3, waitedMs: 7 * DAY }), ahead(2 * DAY));
+  assert.ok('stop' in over);
+  assert.ok(over.stop.includes(ahead(2 * DAY).until), over.stop);
+  assert.match(over.stop, /eight days/);
+  assert.deepEqual(limitPlan(limits, row({ waitedMs: 7 * DAY }), ahead(DAY - 120_000)), { delayMs: DAY - 60_000 });
+  const cut = limitPlan(limits, row({ cutOffs: 3 }), ahead(60_000));
+  assert.ok('stop' in cut);
+  assert.match(cut.stop, /cut off the work 3 times/);
 });

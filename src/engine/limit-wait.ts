@@ -38,6 +38,16 @@ export interface LimitRow {
   cutOffs: number;
   // The waits of the service that ended with a try, as they were planned.
   waitedMs: number;
+  // How many of the newest refusals, in a row, were tried at a time the executor had named (the oldest is never counted).
+  timed: number;
+}
+
+// The end of a limit as the engine takes it: ahead of its clock and at most eight days ahead. Otherwise null.
+export function usableUntil(until: string | null | undefined, now: string): string | null {
+  if (typeof until !== 'string') return null;
+  const at = Date.parse(until);
+  const from = Date.parse(now);
+  return Number.isFinite(at) && Number.isFinite(from) && at > from && at - from <= LONGEST_ROW_MS ? until : null;
 }
 
 // The mark of a refusal that ends without anybody doing anything, or null.
@@ -97,23 +107,39 @@ export function limitRow(calls: readonly MadeCall[], events: readonly OrderEvent
   if (!first) return null;
   const ids = new Set(row.map((a) => a.attemptId));
   const beforeRetry = new Set(waits.slice(0, Math.max(0, waits.findLastIndex(({ kind }) => kind === 'retry'))).flatMap(({ wait }) => (wait ? [wait.attemptId] : [])));
+  // A refusal was tried at a given time when the try that followed the call before it was made at one.
+  const ordered = row.toReversed();
+  const timedAfter = new Set(waits.flatMap(({ kind, wait }) => (kind === 'resumed' && wait?.until ? [wait.attemptId] : [])));
+  let timed = 0;
+  for (let i = ordered.length - 1; i >= 1 && timedAfter.has((ordered[i - 1] as MadeCall).attemptId); i -= 1) timed += 1;
   return {
     first: first.attemptId,
     since: first.endedAt ?? first.startedAt,
     refusals: row.length,
     cutOffs: row.filter((a) => a.response !== null && cutOff(a.response) && !beforeRetry.has(a.attemptId)).length,
     waitedMs: waits.reduce((sum, { kind, wait }) => (kind === 'resumed' && wait && ids.has(wait.attemptId) ? sum + (wait.waitMs ?? 0) : sum), 0),
+    timed,
   };
 }
 
 // The wait before the next try, or why a person decides. Neither `resumeAttempts` nor `resumeMaxWaitHours` applies:
 // the limit passes by itself, and a try that it refuses brings nothing about.
-export function limitPlan(limits: Pick<LadderLimits, 'resumeFirstDelaySeconds'>, row: LimitRow): { delayMs: number } | { stop: string } {
+export function limitPlan(limits: Pick<LadderLimits, 'resumeFirstDelaySeconds'>, row: LimitRow, at: { until: string; now: string } | null = null): { delayMs: number } | { stop: string } {
   if (row.cutOffs >= MOST_CUT_OFF) {
     return { stop: `The limit of the subscription cut off the work ${row.cutOffs} times in a row since ${row.since}, and each try begins anew: the task may be larger than the plan allows in one window.` };
   }
   // The exponent is bounded so that a long row gives no infinite number.
-  const delayMs = Math.min(LONGEST_WAIT_MS, Math.round(limits.resumeFirstDelaySeconds * 1000 * 2 ** Math.min(row.refusals - 1, 40)));
+  let delayMs: number;
+  if (at) {
+    // To the time and a minute; after a try made at a time that was refused, never less than the growing distance (capped at the hour).
+    const least = row.timed > 0 ? Math.min(LONGEST_WAIT_MS, Math.round(limits.resumeFirstDelaySeconds * 1000 * 2 ** Math.min(row.timed - 1, 40))) : 0;
+    delayMs = Math.max(Date.parse(at.until) + 60_000 - Date.parse(at.now), least);
+    if (row.waitedMs + delayMs > LONGEST_ROW_MS) {
+      return { stop: `The limit of the subscription refused every try since ${row.since} and ends only at ${at.until}: that is over eight days of waiting.` };
+    }
+    return { delayMs };
+  }
+  delayMs = Math.min(LONGEST_WAIT_MS, Math.round(limits.resumeFirstDelaySeconds * 1000 * 2 ** Math.min(row.refusals - 1, 40)));
   if (row.waitedMs + delayMs > LONGEST_ROW_MS) {
     return { stop: `The limit of the subscription refused every try since ${row.since}: ${row.refusals} in a row, over eight days of waiting. No window of a plan is that long, so something else holds the order, or other work uses the plan up each time.` };
   }

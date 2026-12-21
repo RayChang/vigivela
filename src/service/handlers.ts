@@ -512,15 +512,19 @@ function describeState(
           nextAction: { actor: 'service', description: `Retry the call by itself at ${resumeAt}${passes ? ', in case the limit has passed' : ''}. To decide earlier: vigivela retry ${id} ${at}, or vigivela fail ${id} "<reason>" ${at}.` },
         };
       }
+      // Where the retry is a person's and the executor named the end of the limit, that person reads it.
+      const ends = listOpenBlocks(ctx.db, row.orderId).find((b) => b.facts.passes?.until)?.facts.passes?.until;
+      const endsSaid = ends ? `The limit ends at ${ends}; retry after it.` : '';
+      const endsDetail = (w: typeof row.waiting): typeof row.waiting => (w && ends ? { ...w, detail: `${w.detail}${/[.!?]$/.test(w.detail) ? '' : '.'} ${endsSaid}` } : w);
       if (row.state === 'waiting_for_executor') {
         return {
-          waiting: row.waiting,
-          nextAction: { actor: 'person', description: `Make ${chosenName()} available again, then vigivela retry ${id} ${at}, or close the order with vigivela fail ${id} "<reason>" ${at} or ${cancel}.` },
+          waiting: endsDetail(row.waiting),
+          nextAction: { actor: 'person', description: `${endsSaid ? `${endsSaid} ` : ''}Make ${chosenName()} available again, then vigivela retry ${id} ${at}, or close the order with vigivela fail ${id} "<reason>" ${at} or ${cancel}.` },
         };
       }
       return {
-        waiting: row.waiting,
-        nextAction: { actor: 'person', description: `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.` },
+        waiting: endsDetail(row.waiting),
+        nextAction: { actor: 'person', description: `${endsSaid ? `${endsSaid} ` : ''}Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.` },
       };
     }
     case 'blocked': {

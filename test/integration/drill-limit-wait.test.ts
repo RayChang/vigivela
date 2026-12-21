@@ -252,7 +252,10 @@ test('work that the limit cuts off three times in a row goes to a person with it
 });
 
 test('in shadow the person retries, and the rules conclude once for the row, not at every refusal', async () => {
-  const d = await drill([...times(3, LIMIT), OK], { attempts: 1, resume: 'shadow' });
+  // The first refusal names when the limit ends: the conclusion says when the service would have tried, not after how long.
+  const ends = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const wouldTry = new Date(Date.parse(ends) + 60_000).toISOString();
+  const d = await drill([{ ...LIMIT, passes: { until: ends } }, ...times(2, LIMIT), OK], { attempts: 1, resume: 'shadow' });
   const orderId = await approved(d);
   let version = 0;
   for (let i = 0; i < 3; i++) {
@@ -263,6 +266,8 @@ test('in shadow the person retries, and the rules conclude once for the row, not
   await until(d, orderId, 'closure', inState('closed'));
   const referred = (await report(d, orderId)).report?.autonomy?.referred ?? [];
   assert.deepEqual(referred.filter((r) => r.gate === 'resume').map((r) => [r.mode, r.verdict]), [['shadow', 'allow']]);
+  const said = referred.find((r) => r.gate === 'resume')?.reason ?? '';
+  assert.ok(said.includes(`at ${wouldTry}`) && !said.includes('second(s)'), said);
 });
 
 test('a round a person granted past a stop condition is not used up by a try the limit refused', async () => {
@@ -276,3 +281,42 @@ test('a round a person granted past a stop condition is not used up by a try the
   const closed = await until(d, orderId, 'closure', (s) => s.state === 'closed' || (s.state === 'blocked' && s.stateVersion > stopped.stateVersion));
   assert.equal(closed.outcome, 'succeeded', 'the person is not asked the same thing again');
 });
+
+// The time the executor names when the limit ends; a time that is not ahead of the clock is taken as not given.
+const limitAt = (until: string): Record<string, unknown> => ({ ...LIMIT, passes: { until } });
+const limitOf = (d: Drill, orderId: string, kind: string): { until: string | null }[] =>
+  events(d, orderId).filter((e) => e.kind === kind).map((e) => (JSON.parse(e.payload ?? 'null') as { limit: { until: string | null } }).limit);
+
+test('the service tries again a minute after the end of the limit that the executor names; a time that is past is not taken', async () => {
+  const ends = new Date(Date.now() + 2 * 3_600_000).toISOString();
+  const d = await drill([limitAt(ends), limitAt('2026-01-01T00:00:00.000Z'), OK], { limits: SLOW });
+  const orderId = await approved(d);
+  const first = await until_(d, orderId);
+  assert.equal(open(first)?.resumeAt, new Date(Date.parse(ends) + 60_000).toISOString());
+  assert.equal(open(first)?.facts.passes?.until, ends);
+  assert.deepEqual(limitOf(d, orderId, 'executor_unavailable').map((l) => l.until), [ends]);
+  assert.ok(first.waiting?.detail.includes(open(first)?.resumeAt ?? '?'), 'the status names the next try');
+
+  await d.service.stop();
+  makeDue(d, orderId);
+  d.service = await startService(d.sb);
+  const second = await until(d, orderId, 'the second refusal', (s) => (open(s)?.steps.at(-1)?.tries ?? 0) === 2);
+  // The time was past: the wait is the second of slice 1's row, and nothing of the time is written.
+  assert.equal(Date.parse(open(second)?.resumeAt ?? '') - Date.parse(open(second)?.steps.at(-1)?.at ?? ''), 1_200_000);
+  assert.equal(open(second)?.facts.passes?.until, null);
+  assert.deepEqual(limitOf(d, orderId, 'executor_unavailable').map((l) => l.until), [ends, null]);
+  assert.deepEqual(limitOf(d, orderId, 'resumed').map((l) => l.until), [ends]);
+});
+
+test('where a person retries, the status says when the limit ends', async () => {
+  const ends = new Date(Date.now() + 2 * 3_600_000).toISOString();
+  const d = await drill([limitAt(ends), OK], { resume: null });
+  const orderId = await approved(d);
+  const waiting = await until_(d, orderId, persons);
+  assert.ok(waiting.waiting?.detail.includes(`The limit ends at ${ends}; retry after it.`), waiting.waiting?.detail);
+  assert.ok(waiting.nextAction.description.includes(`The limit ends at ${ends}; retry after it.`), waiting.nextAction.description);
+  await decideOk(d, 'retry', orderId, waiting.stateVersion);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+});
+
+const until_ = (d: Drill, orderId: string, test: (s: OrderStatus) => boolean = inState('waiting_for_executor')): Promise<OrderStatus> => until(d, orderId, 'the wait', test);

@@ -156,7 +156,7 @@ import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaselin
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
-import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usesNoAttempt, type LimitWait } from './limit-wait.ts';
+import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -5216,13 +5216,14 @@ export class Engine {
     let delayMs: number | null = null;
     let why = '';
     const limit = wait.passes ? limitRow(callsAsMade(listAttemptsAsMade(this.db, row.orderId), listRoleCalls(this.db, row.orderId)), listEvents(this.db, row.orderId)) : null;
+    const taken = limit && wait.passes ? usableUntil(wait.passes.until, now) : null;
     let asked = false;
     if (!mayResume(wait.cause)) {
       why = personsBecause(wait.cause);
       concluded = { verdict: 'escalate', reason: why, ruleId: null };
     } else if (rules && (barred === null || shadow)) {
       const made = this.resumesMade(row.orderId);
-      const plan = limit ? limitPlan(rules.limits, limit) : resumePlan(rules.limits, made.count, made.waitedMs);
+      const plan = limit ? limitPlan(rules.limits, limit, taken ? { until: taken, now } : null) : resumePlan(rules.limits, made.count, made.waitedMs);
       if ('stop' in plan) {
         asked = limit !== null;
         why = plan.stop;
@@ -5232,7 +5233,7 @@ export class Engine {
       } else {
         why = barred;
         // Of a row of refusals the first is concluded on, and its end (above), not every try between.
-        concluded = limit !== null && limit.refusals > 1 ? null : { verdict: 'allow', reason: `The service would have retried the call by itself after ${Math.round(plan.delayMs / 1000)} second(s).`, ruleId: null };
+        concluded = limit !== null && limit.refusals > 1 ? null : { verdict: 'allow', reason: taken ? `The service would have tried again by itself at ${new Date(Date.parse(now) + plan.delayMs).toISOString()}, after the end of the limit.` : `The service would have retried the call by itself after ${Math.round(plan.delayMs / 1000)} second(s).`, ruleId: null };
       }
     } else {
       why = barred ?? '';
@@ -5254,7 +5255,7 @@ export class Engine {
         pendingDecision: { kind: 'resolve_block', reason: wait.detail, commands: ['retry', 'fail', 'cancel'] },
         waiting: { cause: wait.waitingCause, detail: wait.detail },
         step: wait.step,
-        ...(limit ? { payload: { limit: { attemptId: attempt.attemptId, first: limit.first, waitMs: delayMs, until: wait.passes?.until ?? null, asked } satisfies LimitWait } } : {}),
+        ...(limit ? { payload: { limit: { attemptId: attempt.attemptId, first: limit.first, waitMs: delayMs, until: taken, asked } satisfies LimitWait } } : {}),
       },
       now,
     );
@@ -5267,7 +5268,7 @@ export class Engine {
         kind: 'unavailable',
         attempt: attempt.number,
         step: wait.step === 'intake' || wait.step === 'negotiate' ? 'intake' : wait.step === 'review' ? 'review' : 'execute',
-        facts: facts(wait.detail, { cause: wait.hold === true ? HOLD_CAUSE : wait.cause, ...(limit && wait.passes ? { passes: wait.passes } : {}) }),
+        facts: facts(wait.detail, { cause: wait.hold === true ? HOLD_CAUSE : wait.cause, ...(limit && wait.passes ? { passes: { ...wait.passes, until: taken } } : {}) }),
         rung: resumeAt === null ? 4 : 1,
         what: `${before}${resumeAt === null ? `${why} A person decides.` : `The service ${limit ? 'tries again' : 'retries the call by itself'} at ${resumeAt}.`}`,
         ...(limit ? { tries: limit.refusals } : {}),
