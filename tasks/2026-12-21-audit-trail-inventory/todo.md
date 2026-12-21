@@ -304,3 +304,25 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - After a rolled-back `init`, the key file and the `.gitignore` line stay on disk, and a retry says they were already there (`src/service/handlers.ts`, `prepareKeyFile`).
     - No test drives `setup`'s `machine.key` call (`src/cli/setup.ts`). `test/integration/setup.test.ts` could.
     - The same SIGTERM wait is in `runBriefly` (`src/executor/claude-code.ts`, the look before a run). It was there before this branch, and `src/executor/` was outside this slice.
+- **The broker read against slices 2, 3 and 5 (2026-12-22).**
+  - **Read.**
+    - `tasks/2026-12-21-codex-login/implementation-spec.md` on `docs/codex-login-research` (`dd74a5b`; proposed, not approved).
+    - The two commits of `feature/codex-executor-login` (`7d2694f` "add shared agent tool lifecycle", `7f65d35` "add codex transport and login lifecycle").
+  - **Slice 2 (the socket says which process asked): no conflict.**
+    - Under the broker no agent or action process gets the control socket: its spec, sections 1.4 and 6, and `src/executor/agent-tools.ts` line 3 on that branch.
+    - Tool callbacks come over the agent's own stdio, so they are not a person's acts.
+    - The refusal of `fromService` stays a second line, for the wall off.
+    - Only text conflicts are expected, in `src/service/server.ts` and `src/core/protocol.ts`.
+  - **Slice 5 (the circumstances of each call): one change of shape, within the spec's words.**
+    - A brokered call runs behind two walls: the agent turn's (empty view, provider routes) and each action's (offline).
+    - The wall a call records is therefore kept with its purpose, so that the broker adds the action's wall without changing the record.
+    - Codex's account gets the same keyed fingerprint, from `account/read`. Its spec stores "no token or raw account identity", which a keyed fingerprint keeps.
+  - **Slice 3 (what the executor was told and did): built after the Codex branch is on `develop`.**
+    - For a brokered call, the tool calls are the service's own callbacks, through `AgentBroker` on that branch, not lines of the agent's stream.
+    - The broker spec also keeps "enough non-secret action intent and result to detect whether an interrupted effect was performed". That record and slice 3's must be one record, as with the login exchange: whichever lands first holds the facts, and the other adds to it.
+    - Both branches change `src/executor/adapter.ts`, `src/executor/process.ts` and `src/engine/engine.ts`.
+  - **Migration numbers clash.**
+    - The Codex branch's migration is 26, with the note "Migration 25 belongs to the audit-trail branch and must precede this migration when integrated".
+    - This branch now has 25 (slice 1) and 26 (slice 7).
+    - Neither is on `develop`, so the branch that lands second takes the next free number. Codex is to be told.
+  - **Order from here.** Slice 2 now; slice 5 after it; slice 3 after the Codex branch is on `develop`. The login part of slice 4 waits for the same branch.
