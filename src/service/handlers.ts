@@ -39,7 +39,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
-import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { capitalized, executorName, notifyProgram, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
@@ -79,7 +79,7 @@ import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint }
 import { insertExecutorChoice, latestChoicesOfProjects, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
 import { getTryout } from '../store/tryouts.ts';
-import { listEntries, type Act } from '../store/journal.ts';
+import { listEntries, sameWall, type Act, type ServiceSink } from '../store/journal.ts';
 import type { Interface } from '../core/protocol.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
 
@@ -99,6 +99,8 @@ export interface ServiceContext {
   // The sign-out of that login (`logout.*`).
   logout: LogoutRunner;
   now: () => string;
+  // Where the service tells its own entries of the journal: a look that found the wall changed.
+  journal: ServiceSink;
 }
 
 // What a change of the machine's settings needs of the notices (src/service/notices.ts).
@@ -263,17 +265,18 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
     const replaced = current ? getSources(db, projectId) : null;
     if (current) touchProject(db, projectId, now);
     else insertProject(db, projectId, root, now);
-    // The sources accepted, with their digests, and the set they replaced. The act's entry comes first, in the same
-    // transaction: the new set names it.
-    act?.record(db, { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced }, { projectId });
+    // The place for the project's keys, made once the project is registered (in this transaction, which nothing else
+    // runs beside): from then on every executor is kept out of it. It holds no key, and it never throws.
+    const keyFile = prepareKeyFile(root);
+    // The sources accepted, with their digests, and the set they replaced, and whether this init made the key file and
+    // the line of .gitignore. The act's entry comes first, in the same transaction: the new set names it.
+    act?.record(db, { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced, keyFile }, { projectId });
     replaceSources(db, projectId, toSave, now, act?.entryId ?? null);
     const row = findProjectByRoot(db, root);
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
-    return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined };
+    return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined, keyFile };
   });
-  // The place for the project's keys, made once the project is registered:
-  // from then on every executor is kept out of it. It holds no key.
-  return { ...registered, keyFile: prepareKeyFile(root) };
+  return registered;
 }
 
 export function requireProject(db: Database, cwd: string): ProjectRow {
@@ -1169,14 +1172,29 @@ export function writeMachineSettings(
 
 // A person asks the service to look for its wall again (a tool was installed, or the wall directories were changed).
 // The act's entry is written before the look takes effect: the wall before it, and what the look builds it from.
+// The wall as the entry of a look records it.
+function wallOf(status: WallStatus): { mode: string; detail: string | null; readFrom: string; directories: string[] } {
+  return { mode: status.containment.mode, detail: status.containment.detail, readFrom: status.readFrom, directories: status.directories };
+}
+
 export async function handleWallLook(ctx: ServiceContext, act: Act | null = null): Promise<WallLookResult> {
+  const before = wallStatus(ctx);
   if (act) {
-    const before = wallStatus(ctx);
     const after = ctx.wall.inputsNow();
     transaction(ctx.db, () => act.record(ctx.db, { before: { mode: before.containment.mode, readFrom: before.readFrom, directories: before.directories }, after: { readFrom: after.source, directories: after.directories } }));
   }
   await ctx.wall.look();
-  return { schemaVersion: SCHEMA_VERSION, wall: wallStatus(ctx) };
+  const now = wallStatus(ctx);
+  // A look that found the wall changed is an entry of the service with both, naming the act of the person who asked.
+  if (!sameWall(wallOf(before), wallOf(now))) ctx.journal.noted({ kind: 'service.wall', payload: { act: act?.entryId ?? null, before: wallOf(before), after: wallOf(now) } });
+  return { schemaVersion: SCHEMA_VERSION, wall: now };
+}
+
+// The CLI wrote a key into the machine's key file, which goes through no socket: the act says so, with the reference and
+// whether a key was replaced. Nothing else changes, and no value is ever sent.
+export function handleMachineKey(ctx: ServiceContext, params: MachineKeyParams, act: Act | null = null): { schemaVersion: typeof SCHEMA_VERSION; reference: string; replaced: boolean } {
+  if (act) transaction(ctx.db, () => act.record(ctx.db, { reference: params.reference, replaced: params.replaced }));
+  return { schemaVersion: SCHEMA_VERSION, reference: params.reference, replaced: params.replaced };
 }
 
 // --- Canaries ---------------------------------------------------------------------------

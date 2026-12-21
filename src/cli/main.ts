@@ -687,7 +687,8 @@ async function runForeground(): Promise<number> {
     write: (line) => void process.stderr.write(line),
   });
   const service = await startService(paths, log);
-  const stop = (): void => void service.close();
+  // The stop entry names the signal that stopped the service.
+  const stop = (signal: NodeJS.Signals): void => void service.close({ by: 'signal', signal });
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
   process.stdout.write(

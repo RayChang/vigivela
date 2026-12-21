@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process';
-import { homedir, tmpdir } from 'node:os';
-import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { homedir, hostname, tmpdir } from 'node:os';
+import { accessSync, appendFileSync, chmodSync, constants, existsSync, lstatSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
@@ -24,6 +25,7 @@ import {
   parseLoginReservationParams,
   parseListParams,
   parseMachineChangeParams,
+  parseMachineKeyParams,
   parseMachineShowParams,
   parseStatusParams,
   parseSubmitParams,
@@ -38,7 +40,7 @@ import {
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
-import { detectWall, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
+import { detectWall, findProgram, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
 import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/claude-login.ts';
@@ -47,9 +49,9 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { callerOf, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
 import { handleDecision } from './decisions.ts';
-import { isActKind, JournalKeeper, journalCaller, type Act, type ErrorSink } from '../store/journal.ts';
+import { credentialVariablesNamed, isActKind, JournalKeeper, journalCaller, recordStart, startVariables, type Act, type ErrorSink, type ProgramSeen, type ServiceNote, type StartFacts, type WallSeen } from '../store/journal.ts';
 import { VERSION } from '../core/version.ts';
-import { openDatabase, type Database } from '../store/database.ts';
+import { openMigrated, type Database } from '../store/database.ts';
 import { listOpenProcessRuns } from '../store/canaries.ts';
 import { listOpenCheckRuns } from '../store/checks.ts';
 import { listOpenProcessAttempts } from '../store/engine.ts';
@@ -73,6 +75,7 @@ import {
   handleJournalShow,
   handleList,
   handleMachineChange,
+  handleMachineKey,
   handleMachineShow,
   handleWallLook,
   handleObserve,
@@ -133,11 +136,85 @@ export async function closeWall(wall: Pick<Wall, 'close'>, log: Logger, errors: 
   }
 }
 
+// Why the service stops, as its stop entry names it: a person's act (`shutdown`), a signal, or the program that runs it.
+export type StopReason = { by: 'person'; act: string | null } | { by: 'signal'; signal: string } | { by: 'program' };
+
 export interface RunningService {
   health: HealthResult;
   // Resolves once the service has stopped, whether through close() or a shutdown request.
   closed: Promise<void>;
-  close(): Promise<void>;
+  // Stop the service; the reason of the first call is the one its stop entry names (by default the program that runs it).
+  close(reason?: StopReason): Promise<void>;
+}
+
+// How long a start asks an executor's program for its version: a program that does not answer holds the start up no
+// longer than this, and is recorded without one.
+const START_LOOK_MS = 3000;
+
+// Each executor's program as a start finds it, with the version it reports, asked as a look at the program asks it (in
+// the same environment, outside any wall). Claude Code is asked only where Vigivela's own login of it is in use, as every
+// start of the program names that login. The model API has no program: its version is that of its client library.
+export async function lookAtPrograms(env: NodeJS.ProcessEnv, asked: NodeJS.ProcessEnv, loginInUse: boolean, limitMs = START_LOOK_MS): Promise<ProgramSeen[]> {
+  const modelApi: ProgramSeen = { executor: MODEL_API, program: null, version: `sdk ${SDK_VERSION}`, detail: null };
+  const named = env.VIGIVELA_CLAUDE;
+  let program: string | null;
+  if (named !== undefined && named !== '') {
+    let runnable = false;
+    try {
+      runnable = isAbsolute(named) && statSync(named).isFile();
+      if (runnable) accessSync(named, constants.X_OK);
+    } catch {
+      runnable = false;
+    }
+    program = runnable ? named : null;
+  } else program = findProgram('claude', env.PATH);
+  const claude = (version: string | null, detail: string | null): ProgramSeen => ({ executor: CLAUDE_CODE, program, version, detail });
+  if (program === null) return [claude(null, 'not found'), modelApi];
+  if (!loginInUse) return [claude(null, "not asked: Vigivela's own login of Claude Code is not in use"), modelApi];
+  const version = await new Promise<ProgramSeen>((done) => {
+    let settled = false;
+    let child: ReturnType<typeof execFile> | null = null;
+    const settle = (seen: ProgramSeen): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(limit);
+      done(seen);
+    };
+    // execFile's own timeout sends SIGTERM and then waits for the program to close: a program that ignores the signal,
+    // or a child of it that keeps its output open, would hold the start. This timer ends the look at the limit whatever
+    // the program does, and leaves nothing of it to keep the service waiting.
+    const limit = setTimeout(() => {
+      try {
+        child?.kill('SIGKILL');
+      } catch {
+        // Already gone.
+      }
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
+      child?.unref();
+      settle(claude(null, `no answer within ${limitMs / 1000} s`));
+    }, limitMs);
+    try {
+      child = execFile(program, ['--version'], { cwd: tmpdir(), env: asked, maxBuffer: 64 * 1024, encoding: 'utf8' }, (error, stdout) => {
+        const found = /^(\d+\.\d+\.\d+[^\s]*)/.exec(String(stdout ?? '').trim())?.[1] ?? null;
+        settle(found !== null && !error ? claude(found, null) : claude(null, 'it did not answer with a version'));
+      });
+    } catch {
+      settle(claude(null, 'it could not be run'));
+    }
+  });
+  return [version, modelApi];
+}
+
+// The wall in force, as a start or a look records it.
+function wallSeen(wall: Pick<Wall, 'containment'>, readFrom: WallSeen['readFrom'], directories: readonly string[], env: NodeJS.ProcessEnv): WallSeen {
+  return {
+    mode: wall.containment.mode,
+    detail: wall.containment.detail,
+    modeFrom: env.VIGIVELA_WALL !== undefined && env.VIGIVELA_WALL !== '' ? 'variable' : 'default',
+    readFrom,
+    directories: [...directories],
+  };
 }
 
 // `via` is the interface of an admitted person's request; null for a request
@@ -183,6 +260,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleMachineShow(ctx);
     case 'machine.change':
       return handleMachineChange(ctx, parseMachineChangeParams(body), act);
+    case 'machine.key':
+      return handleMachineKey(ctx, parseMachineKeyParams(body), act);
     case 'wall.look':
       parseMachineShowParams(body);
       return handleWallLook(ctx, act);
@@ -412,8 +491,11 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const lock = acquireServiceLock(paths.lockPath);
 
   let db: Database;
+  let migrated: { before: number; after: number };
   try {
-    db = openDatabase(paths.dbPath);
+    const opened = openMigrated(paths.dbPath);
+    db = opened.db;
+    migrated = { before: opened.before, after: opened.after };
     removeStaleSocket(paths.socketPath);
   } catch (error) {
     lock.release();
@@ -497,6 +579,42 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // where they are dispatched. It is also the one keeper of the service's own errors, which the engine, the notices
   // and the requests tell it of.
   const keeper = new JournalKeeper({ db, now, log });
+  // The start is an entry, written before anything else of this run (and before the socket takes requests): with what
+  // the start finds of the service before it, an upgrade, a program at another version and a wall that changed. A start
+  // that cannot be written goes on, with a line of the log.
+  const askedEnv = (): NodeJS.ProcessEnv => wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT });
+  let startId: string | null = null;
+  // The version of each executor's program last seen, for the looks that follow.
+  let programsSeen = new Map<string, { program: string | null; version: string }>();
+  try {
+    const facts: StartFacts = {
+      version: VERSION,
+      pid: process.pid,
+      host: hostname(),
+      database: migrated,
+      programs: await lookAtPrograms(process.env, askedEnv(), login.ok),
+      wall: wallSeen(wall, wall.madeFrom.source, wall.madeFrom.directories, process.env),
+      ...startVariables(process.env, credentialVariablesNamed(db)),
+    };
+    const started = recordStart(db, facts, now);
+    startId = started.startId;
+    programsSeen = started.seen;
+  } catch (error) {
+    log(`journal: the start could not be written: ${(error as Error)?.message ?? String(error)}`);
+  }
+  // A start that does not finish stops with an entry that says so, so that the next start does not take it for a
+  // service that ended without a stop.
+  const startFailed = (error: unknown): void =>
+    keeper.stop({ kind: 'service.stop', outcome: 'failed', code: 'start_failed', message: `The start did not finish: ${(error as Error)?.message ?? String(error)}`, payload: { start: startId, by: 'start_failed' } });
+  // A look at Claude Code's program that finds another version than the last one seen is an entry with both.
+  const programLooked = (host: { program: string | null; version: string | null }): void => {
+    if (host.version === null) return;
+    const before = programsSeen.get(CLAUDE_CODE) ?? null;
+    if (before?.version === host.version) return;
+    const after = { program: host.program, version: host.version };
+    programsSeen.set(CLAUDE_CODE, after);
+    keeper.noted({ kind: 'service.program', payload: { executor: CLAUDE_CODE, before, after, start: startId } });
+  };
   // What is installed is looked for in the service's own environment, and
   // asked who pays in the one its process is started with: the service's own
   // where no wall is in force, the few variables a wall lets through otherwise.
@@ -505,7 +623,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const probe = (): ReturnType<typeof probeClaudeCode> =>
     !login.ok
       ? Promise.resolve({ status: 'login_required', program: null, version: null, billingSource: null, detail: NO_OWN_LOGIN })
-      : engine.turns.counted('look', () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }));
+      : engine.turns
+          .counted('look', () => probeClaudeCode(process.env, wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }))
+          .then((host) => {
+            programLooked(host);
+            return host;
+          });
   const readCredential = credentialReader(process.env, paths.stateDir);
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env);
   let engine: Engine;
@@ -522,6 +645,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     await engine.stopLeftoverProcesses();
     await settleNotices(db, now);
   } catch (error) {
+    startFailed(error);
     await wall.close();
     control.remove();
     db.close();
@@ -604,7 +728,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     boundMs: () => longestCallSeconds(db) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, now };
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, now, journal: keeper };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -613,7 +737,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   let closing: Promise<void> | undefined;
   let server: ReturnType<typeof Bun.serve> | undefined;
 
-  const close = (): Promise<void> => {
+  const close = (reason: StopReason = { by: 'program' }): Promise<void> => {
     closing ??= (async () => {
       // A graceful stop lets in-flight responses (including a shutdown reply)
       // finish. Then remove the socket, the database and finally the lock: the
@@ -635,10 +759,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
         // Already gone.
       }
       control.remove();
-      keeper.stop();
+      // The stop is the last entry of this run: it names the start, and how the service was stopped.
+      const stop: ServiceNote = { kind: 'service.stop', payload: { start: startId, ...reason } };
+      keeper.stop(stop);
       db.close();
       lock.release();
-      log('service stopped');
+      log(`service stopped (${reason.by === 'signal' ? `signal ${reason.signal}` : reason.by === 'person' ? 'asked by a person' : 'by the program that ran it'})`);
       resolveClosed();
     })();
     return closing;
@@ -685,7 +811,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           if (method === 'shutdown') {
             // Written before it takes effect.
             if (act) keeper.done(act, {});
-            void close();
+            void close({ by: 'person', act: act?.entryId ?? null });
             return Response.json({ schemaVersion: SCHEMA_VERSION, stopping: true });
           }
           // A test fault: an error nobody foresaw in a person's submission, once it was admitted and read.
@@ -713,6 +839,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     chmodSync(paths.socketPath, 0o600);
   } catch (error) {
     void server?.stop(true);
+    startFailed(error);
     await wall.close();
     control.remove();
     db.close();

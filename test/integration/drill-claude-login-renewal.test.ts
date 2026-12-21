@@ -466,6 +466,16 @@ test('a try-out is preceded by one renewal; where the login ran out it is renewe
   assert.equal(renewalsIn(m.login).length, 1);
   assert.equal(renewalsIn(m.login)[0]?.renewed, true);
   assert.equal(queryDb<{ n: number }>(m.sb, "SELECT COUNT(*) AS n FROM order_events WHERE kind = 'login_renewal'")[0]?.n, 0, 'a try-out has no order to record an event on');
+  // It is an entry of the journal instead, with what the event of an order holds: the outcome, the program's version and
+  // whether the login changed.
+  const entries = queryDb<{ actor: string; outcome: string; code: string | null; order_id: string | null; payload: string }>(m.sb, "SELECT actor, outcome, code, order_id, payload FROM journal WHERE kind = 'service.renewal'");
+  assert.equal(entries.length, 1, 'the renewal of the try-out is an entry');
+  assert.deepEqual([entries[0]?.actor, entries[0]?.outcome, entries[0]?.code, entries[0]?.order_id], ['service', 'done', null, null]);
+  const renewal = JSON.parse(entries[0]?.payload ?? '{}') as Record<string, unknown>;
+  assert.deepEqual(
+    [renewal.tryoutId, renewal.canaryRunId, renewal.outcome, renewal.programVersion, renewal.loginChanged, renewal.stderrExcerpt, typeof renewal.durationMs],
+    [result.body.tryoutId, null, 'renewed', '9.9.9', true, null, 'number'],
+  );
 });
 
 // --- Defects of the first report: the roles, the canary run, the hold met in a role call --------------------------------
@@ -588,6 +598,12 @@ test('a canary run has its renewal: one before each run of its judge calls, with
   // The run replays one case, plain and steered: a call of two runs each. A renewal stands before each of the four.
   assert.equal(renewalsIn(d.login).length - before, 4, 'one renewal before each of the four runs of the canary run');
   assert.equal(queryDb<{ n: number }>(d.sb, "SELECT COUNT(*) AS n FROM order_events WHERE kind = 'login_renewal' AND order_id IS NULL")[0]?.n, 0);
+  // Each is an entry of the journal, naming the run and its project.
+  const entries = queryDb<{ project_id: string | null; payload: string }>(d.sb, "SELECT project_id, payload FROM journal WHERE kind = 'service.renewal'").map((e): Record<string, unknown> => ({ ...(JSON.parse(e.payload) as Record<string, unknown>), projectId: e.project_id }));
+  const ofRun = entries.filter((e) => e.canaryRunId === clean.runId);
+  assert.equal(ofRun.length, 4, JSON.stringify(entries));
+  const projectId = queryDb<{ project_id: string }>(d.sb, 'SELECT project_id FROM canary_runs WHERE run_id = ?', clean.runId)[0]?.project_id;
+  assert.deepEqual([...new Set(ofRun.map((e) => [e.projectId, e.tryoutId, e.programVersion].join(' ')))], [`${projectId}  9.9.9`]);
 });
 
 test('a renewal in a canary run that reached a model sets the hold, naming the canary run', async () => {

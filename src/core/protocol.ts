@@ -33,6 +33,7 @@ export const RPC_METHODS = [
   'doctor.show',
   'machine.show',
   'machine.change',
+  'machine.key',
   'wall.look',
   'login.show',
   'login.prepare',
@@ -486,6 +487,25 @@ export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
     throw invalid('Nothing to change: give "defaultExecutor", "wallRead" or "notify" (a part that is left out is kept as it was).');
   }
   return { defaultExecutor, wallRead, notify, requester };
+}
+
+// The CLI wrote a key into the machine's key file (`setup`): it tells the service the reference and whether a key was
+// replaced, so that the act is an entry of the journal. The key itself never crosses the socket.
+export interface MachineKeyParams {
+  reference: string;
+  replaced: boolean;
+  requester: string | null;
+}
+
+export function parseMachineKeyParams(raw: unknown): MachineKeyParams {
+  const obj = asObject(raw);
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  // What is sent is checked, never repeated: a value pasted in place of the reference stays out of the refusal.
+  const reference = obj.reference;
+  if (typeof reference !== 'string' || !/^machine:[A-Za-z0-9._-]{1,128}$/.test(reference)) throw invalid('"reference" must be the reference of a key of the machine\'s key file, machine:<NAME>.');
+  if (typeof obj.replaced !== 'boolean') throw invalid('"replaced" must be true or false.');
+  return { reference, replaced: obj.replaced, requester };
 }
 
 // The five requests of the exchange of Vigivela's own login (src/service/login.ts). The reservation is the ID login.prepare gave.

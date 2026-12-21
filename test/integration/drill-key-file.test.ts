@@ -227,6 +227,12 @@ test('a key file that git tracks is not used, and is used again once it is out o
   assert.equal(init.json<InitResult>().keyFile.gitignore, 'added');
   const status = spawnSync('git', ['-C', d.project, 'status', '--porcelain', '--untracked-files=all'], { env: d.sb.env, encoding: 'utf8' }).stdout;
   assert.equal(status.includes('secrets'), false, status);
+
+  // Each accepting init says in its entry whether it made the key file and the line of .gitignore: the first made the
+  // file outside git, the one in the repository added the line, and one more finds both there.
+  assert.equal((await runCli(d.sb, d.project, ['init', '--accept-discovered', '--json'])).code, 0);
+  const inits = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM journal WHERE kind = 'project.init' AND outcome = 'done' ORDER BY at, entry_id").map((r) => (JSON.parse(r.payload) as { keyFile?: { created: boolean; gitignore: string } }).keyFile);
+  assert.deepEqual(inits.map((k) => [k?.created, k?.gitignore]), [[true, 'not_git'], [false, 'added'], [false, 'present']]);
 });
 
 test('a model is given nothing of the secrets directory by the service: not a listing, not a file, not a comparison, and no write lands there, at intake or during the work', async () => {

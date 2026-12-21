@@ -154,7 +154,7 @@ import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutProcess, tryoutProcessOpen } from '../store/tryouts.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
-import { NO_ERROR_SINK, type ErrorSink, type ServiceError } from '../store/journal.ts';
+import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
@@ -395,7 +395,7 @@ export interface EngineOptions {
   // renewal. Left out, no renewal is made.
   claudeLogin?: () => ClaudeLoginCheck;
   // Where the service's own errors are told, beside the lines of the log: the journal's keeper. Left out, nowhere.
-  errors?: ErrorSink;
+  errors?: ServiceSink;
   // How the processes a service that is gone left on record are looked at and stopped. Left out, those of
   // src/executor/process.ts; a test gives its own, to stand for a process that cannot be stopped.
   processes?: ProcessControl;
@@ -447,7 +447,7 @@ export class Engine {
   private readonly raised = new Set<string>();
   private stopping = false;
   private readonly claudeLogin: (() => ClaudeLoginCheck) | undefined;
-  private readonly errors: ErrorSink;
+  private readonly errors: ServiceSink;
   private readonly processes: ProcessControl;
   // Renewals of a login wait in a queue per login directory (by its real path): one at a time.
   private readonly renewalQueues = new Map<string, Promise<void>>();
@@ -461,7 +461,7 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     this.claudeLogin = options.claudeLogin;
-    this.errors = options.errors ?? NO_ERROR_SINK;
+    this.errors = options.errors ?? NO_SERVICE_SINK;
     this.processes = options.processes ?? { isRunning, stopGroup: (record) => stopGroup(record) };
     this.db = options.db;
     this.executors = options.executors;
@@ -1007,16 +1007,25 @@ export class Engine {
     return turn.catch((error: Error) => ({ outcome: 'failed' as const, usage: [], heldBy: null, reason: `The renewal could not be made: ${error.message}` }));
   }
 
-  private recordRenewal(who: { orderId: string | null }, outcome: RenewResult['outcome'], request: RenewRequest, loginChanged: boolean, durationMs: number, stderr: string | null): void {
-    if (who.orderId === null) return;
+  private recordRenewal(who: RenewalWho, outcome: RenewResult['outcome'], request: RenewRequest, loginChanged: boolean, durationMs: number, stderr: string | null): void {
+    const payload = renewalEventPayload({ outcome, programVersion: request.programVersion, loginChanged, durationMs, stderr });
+    if (who.orderId === null) {
+      // A renewal for a try-out or a canary run has no order to record an event on: it is an entry of the service's
+      // journal, with what the event of an order holds, naming the try-out or the run (and the run's project).
+      const canaryRunId = who.canaryRunId ?? null;
+      let projectId: string | null = null;
+      try {
+        if (canaryRunId !== null) projectId = this.db.query<{ project_id: string }, [string]>('SELECT project_id FROM canary_runs WHERE run_id = ?').get(canaryRunId)?.project_id ?? null;
+      } catch {
+        projectId = null;
+      }
+      const done = outcome === 'renewed' || outcome === 'current';
+      this.errors.noted({ kind: 'service.renewal', outcome: done ? 'done' : 'failed', code: done ? null : outcome, projectId, payload: { tryoutId: who.tryoutId, canaryRunId, ...payload } });
+      return;
+    }
     const row = getOrderById(this.db, who.orderId);
     if (!row) return;
-    recordRenewalEvent(
-      this.db,
-      { orderId: row.orderId, revision: row.revision, stateVersion: row.stateVersion, state: row.state },
-      renewalEventPayload({ outcome, programVersion: request.programVersion, loginChanged, durationMs, stderr }),
-      this.now(),
-    );
+    recordRenewalEvent(this.db, { orderId: row.orderId, revision: row.revision, stateVersion: row.stateVersion, state: row.state }, payload, this.now());
   }
 
   private async renewTurn(

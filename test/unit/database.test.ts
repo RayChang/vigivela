@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { ORDER_STATES, type SourceSet, type WorkOrder } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { newOrderId, newProjectId, type ProjectId } from '../../src/core/ids.ts';
-import { openDatabase, transaction } from '../../src/store/database.ts';
+import { openDatabase, openMigrated, transaction } from '../../src/store/database.ts';
 import { approveRevision, listDraftHistory, listUsage, saveDraft } from '../../src/store/engine.ts';
-import { insertEntry } from '../../src/store/journal.ts';
+import { insertEntry, listEntries, recordStart, type StartFacts } from '../../src/store/journal.ts';
+import { VERSION } from '../../src/core/version.ts';
 import { getSources, insertProject, listSourceSets, replaceSources } from '../../src/store/projects.ts';
 import { activeHold } from '../../src/store/login-holds.ts';
 import { getTryout } from '../../src/store/tryouts.ts';
@@ -863,5 +864,72 @@ test('every draft written is kept in a history that is only added to: three draf
   ]);
   assert.throws(() => db.run("UPDATE draft_history SET work_order = '{}'"), /a draft is kept as it was written/);
   assert.throws(() => db.run('DELETE FROM draft_history'), /a draft is kept as it was written/);
+  db.close();
+});
+
+test('a newer version over an older state directory: its start records the run before it that ended without a stop, the upgrade with user_version before and after, and a program that reports another version', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 25)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 25');
+  const at = (n: number): string => new Date(Date.UTC(2026, 11, 21, 0, 0, n)).toISOString();
+  const wall: StartFacts['wall'] = { mode: 'srt', detail: null, modeFrom: 'default', readFrom: 'none', directories: [] };
+  const earlier: StartFacts = {
+    version: '0.0.1',
+    pid: 111,
+    host: 'machine-a',
+    database: { before: 24, after: 25 },
+    programs: [{ executor: 'claude-code', program: '/opt/claude', version: '1.0.0', detail: null }],
+    wall,
+    variables: {},
+    credentialVariables: {},
+  };
+  const entry = seed.query(`INSERT INTO journal (entry_id, at, version, kind, actor, outcome, payload) VALUES (?, ?, '0.0.1', ?, ?, 'done', ?)`);
+  // The older service started, a person acted, and it ended without a stop.
+  entry.run('jnl_A', at(1), 'service.start', 'service', JSON.stringify(earlier));
+  entry.run('jnl_B', at(5), 'order.submit', 'person:ann', '{}');
+  seed.close();
+
+  const opened = openMigrated(path);
+  const db = opened.db;
+  assert.deepEqual([opened.before, opened.after], [25, LATEST_MIGRATION], 'user_version before and after the migrations');
+  const facts: StartFacts = { ...earlier, version: VERSION, pid: 222, database: { before: opened.before, after: opened.after }, programs: [{ executor: 'claude-code', program: '/opt/claude', version: '1.1.0', detail: null }] };
+  const started = recordStart(db, facts, () => at(9));
+  const written = listEntries(db, { since: at(9) });
+  const one = (kind: string): (typeof written)[number] => {
+    const found = written.filter((e) => e.kind === kind);
+    assert.equal(found.length, 1, `one entry of ${kind}: ${JSON.stringify(written.map((e) => e.kind))}`);
+    return found[0] as (typeof written)[number];
+  };
+  const ended = one('service.ended_without_stop');
+  assert.deepEqual([ended.actor, ended.outcome, ended.code], ['service', 'failed', 'ended_without_stop']);
+  assert.deepEqual(ended.payload, { start: 'jnl_A', startedAt: at(1), pid: 111, version: '0.0.1', lastEntryAt: at(5) });
+  const upgrade = one('service.upgrade');
+  assert.deepEqual([upgrade.actor, upgrade.outcome], ['service', 'done']);
+  assert.deepEqual(upgrade.payload, { from: '0.0.1', to: VERSION, database: { before: 25, after: LATEST_MIGRATION }, start: started.startId });
+  const start = one('service.start');
+  assert.equal(start.entryId, started.startId);
+  assert.deepEqual(start.payload, facts);
+  const program = one('service.program');
+  assert.deepEqual(program.payload, { executor: 'claude-code', before: { program: '/opt/claude', version: '1.0.0' }, after: { program: '/opt/claude', version: '1.1.0' }, start: started.startId });
+  assert.equal(written.filter((e) => e.kind === 'service.wall').length, 0, 'the wall is as it was');
+  assert.deepEqual(started.seen.get('claude-code'), { program: '/opt/claude', version: '1.1.0' });
+
+  // A stop names its start: the next start of the same version, with no migration, finds nothing but itself; a wall that
+  // differs from the last start's is an entry with both.
+  transaction(db, () => insertEntry(db, { entryId: 'jnl_C', at: at(20), kind: 'service.stop', actor: 'service', caller: null, projectId: null, orderId: null, outcome: 'done', code: null, message: null, payload: { start: started.startId, by: 'signal', signal: 'SIGTERM' } }));
+  const off: StartFacts['wall'] = { mode: 'off', detail: 'Turned off by the owner (VIGIVELA_WALL=off).', modeFrom: 'variable', readFrom: 'none', directories: [] };
+  const again = recordStart(db, { ...facts, pid: 333, database: { before: LATEST_MIGRATION, after: LATEST_MIGRATION }, wall: off }, () => at(30));
+  const next = listEntries(db, { since: at(30) });
+  assert.deepEqual(next.map((e) => e.kind).sort(), ['service.start', 'service.wall']);
+  assert.deepEqual(next.find((e) => e.kind === 'service.wall')?.payload, { before: wall, after: off, start: again.startId });
+
+  // A new state directory is no upgrade.
+  const fresh = openMigrated(await dbPath());
+  assert.deepEqual([fresh.before, fresh.after], [0, LATEST_MIGRATION]);
+  recordStart(fresh.db, { ...facts, database: { before: 0, after: LATEST_MIGRATION } }, () => at(40));
+  assert.deepEqual(listEntries(fresh.db).map((e) => e.kind), ['service.start']);
+  fresh.db.close();
   db.close();
 });

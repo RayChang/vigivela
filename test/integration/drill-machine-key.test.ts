@@ -15,9 +15,9 @@ import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConfigView, ErrorRecord } from '../../src/core/contracts.ts';
-import { cleanup, makeProject, runCli, startService, type Sandbox } from '../helpers/harness.ts';
+import { cleanup, makeProject, queryDb, runCli, startService, type Sandbox } from '../helpers/harness.ts';
 import { chooseModel, filesHolding, scripted, setupModel, type ModelDrill, type Turn } from '../helpers/model.ts';
-import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, setup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, serviceRpc, setup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { ENGINE_NAME, ENGINES, engineMissing, wallEnv } from '../helpers/wall.ts';
 
 afterEach(cleanup);
@@ -102,6 +102,19 @@ test('two projects name the same machine key, and the model service receives it 
   for (const text of printed) assert.equal(text.includes(KEY), false);
   assert.equal((d.service.log() + d.service.out()).includes(KEY), false);
   assert.equal(lstatSync(keyFile(d.sb)).mode & 0o777, 0o600);
+
+  // The CLI that wrote a key into the machine's key file tells the service so: an act with the reference and whether a
+  // key was replaced, never the key. A reference that is not one of the machine's key file is refused, and not repeated.
+  const told = await serviceRpc<{ reference: string; replaced: boolean }>(d.sb, 'machine.key', { reference: 'machine:TEAM', replaced: true, requester: 'ann' });
+  assert.equal(told.status, 200, JSON.stringify(told.body));
+  const pasted = await serviceRpc<ErrorRecord>(d.sb, 'machine.key', { reference: KEY, replaced: false, requester: 'ann' });
+  assert.equal(pasted.status, 400, JSON.stringify(pasted.body));
+  assert.equal(JSON.stringify(pasted.body).includes(KEY), false, 'the refusal does not repeat what was sent');
+  const acts = queryDb<{ actor: string; outcome: string; code: string | null; payload: string | null }>(d.sb, "SELECT actor, outcome, code, payload FROM journal WHERE kind = 'machine.key' ORDER BY at, entry_id");
+  assert.deepEqual(acts.map((a) => [a.actor, a.outcome, a.code, a.payload === null ? null : JSON.parse(a.payload)]), [
+    ['person:ann', 'done', null, { reference: 'machine:TEAM', replaced: true }],
+    ['person:ann', 'refused', 'invalid_request', null],
+  ]);
 
   // The owner replaces the key on the machine: both projects carry the new one, with nothing chosen again.
   const before = d.model.requests.length;

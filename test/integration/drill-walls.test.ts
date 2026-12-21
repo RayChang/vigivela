@@ -552,6 +552,20 @@ test('the service says how it confines, and refuses a setting it does not know',
   assert.match(d.service.log(), /wall: off: Turned off by the owner/);
   await d.service.stop();
 
+  // Each start says the wall in force and where it came from; a wall that differs from the last start's is an entry
+  // with both. The last start says that the wall is off, why, and that a variable turned it off.
+  const told = (kind: string): { entryId: string; payload: Record<string, unknown> }[] =>
+    queryDb<{ entry_id: string; payload: string }>(d.sb, 'SELECT entry_id, payload FROM journal WHERE kind = ? ORDER BY at, entry_id', kind).map((r) => ({ entryId: r.entry_id, payload: JSON.parse(r.payload) as Record<string, unknown> }));
+  const starts = told('service.start');
+  assert.equal(starts.length, 4, 'one entry for each start');
+  const last = starts[3];
+  assert.deepEqual(last?.payload.wall, { mode: 'off', detail: 'Turned off by the owner (VIGIVELA_WALL=off): executor processes and check commands run as the user, unconfined.', modeFrom: 'variable', readFrom: 'none', directories: [] });
+  assert.deepEqual((last?.payload.variables as Record<string, unknown>).VIGIVELA_WALL, { kind: 'mode', value: 'off' });
+  assert.equal((starts[0]?.payload.wall as { modeFrom?: string }).modeFrom, 'default');
+  const walls = told('service.wall');
+  assert.deepEqual(walls.map((w) => w.payload.start), starts.slice(1).map((s) => s.entryId), 'each start whose wall differs from the last start\'s');
+  assert.deepEqual([walls[2]?.payload.before, walls[2]?.payload.after], [starts[2]?.payload.wall, last?.payload.wall]);
+
   d.sb.env.VIGIVELA_WALL = 'maybe';
   await assert.rejects(startService(d.sb), /VIGIVELA_WALL must be "bwrap", "srt" or "off", got "maybe"/);
   assert.equal(existsSync(join(d.sb.stateDir, 'control-token')), false, 'a service that did not start leaves no token');

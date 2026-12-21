@@ -434,8 +434,9 @@ test('without the control token it is refused, and nothing is recorded or starte
   assert.match(m.service.log(), /refused tryout\.run/);
 });
 
-test('while a try-out\'s process runs wall.look is refused; a service killed then leaves no process after the next start, and the try-out is ended as failed', async () => {
-  const m = await machine({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ wait: true }] }] });
+test('while a try-out\'s process runs wall.look is refused; a service killed then leaves no process after the next start, and the try-out is ended as failed; the next start finds the program\'s new version, and a look that finds the wall changed says what changed', async () => {
+  const script: FakeScript = { auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ wait: true }] }] };
+  const m = await machine(script);
   const pending = tryout(m.sb, { ...CLAUDE, callTimeoutSeconds: 100 }, true).catch(() => null);
   await waitFor('the program to wait', async () => (existsSync(join(m.fake.dir, 'waiting')) ? true : undefined));
   const pid = Number(readFileSync(join(m.fake.dir, 'waiting'), 'utf8'));
@@ -453,6 +454,9 @@ test('while a try-out\'s process runs wall.look is refused; a service killed the
   await m.service.kill();
   await pending;
   assert.equal(isAlive(pid), true, 'the crash left the process running');
+  // Meanwhile the program was updated, and the wall's directories are no longer named by the service's environment.
+  await m.fake.set({ ...script, version: '9.9.10' });
+  delete m.sb.env.VIGIVELA_WALL_READ;
   const next = await startService(m.sb);
   assert.equal(isAlive(pid), false, 'the next start stopped it');
   assert.match(next.log(), /stopped leftover executor process \d+ of try-out/);
@@ -465,6 +469,24 @@ test('while a try-out\'s process runs wall.look is refused; a service killed the
   assert.equal(settings(m.sb).length, 0, 'a try-out cut short saves nothing');
   // The wall may be looked for again now.
   assert.equal((await look(m.sb)).status, 200);
+
+  // The start found the program at another version than the last one seen: an entry with before and after.
+  const told = (kind: string): { entryId: string; payload: Record<string, unknown> }[] =>
+    queryDb<{ entry_id: string; payload: string }>(m.sb, 'SELECT entry_id, payload FROM journal WHERE kind = ? ORDER BY at, entry_id', kind).map((r) => ({ entryId: r.entry_id, payload: JSON.parse(r.payload) as Record<string, unknown> }));
+  const starts = told('service.start');
+  assert.equal(starts.length, 2);
+  const programs = (start: { payload: Record<string, unknown> } | undefined): unknown => (start?.payload.programs as { executor: string; version: string | null }[]).find((p) => p.executor === 'claude-code')?.version;
+  assert.deepEqual([programs(starts[0]), programs(starts[1])], ['9.9.9', '9.9.10']);
+  assert.deepEqual(told('service.program').map((e) => e.payload), [{ executor: 'claude-code', before: { program: m.fake.program, version: '9.9.9' }, after: { program: m.fake.program, version: '9.9.10' }, start: starts[1]?.entryId }]);
+  // A person names a directory of the wall in the machine's settings and asks for a look: the look finds the wall changed.
+  assert.equal((await change(m.sb, { wallRead: [m.sb.base] })).status, 200);
+  const looked = await look(m.sb);
+  assert.equal(looked.status, 200, JSON.stringify(looked.body));
+  const act = queryDb<{ entry_id: string }>(m.sb, "SELECT entry_id FROM journal WHERE kind = 'wall.look' AND outcome = 'done' ORDER BY at DESC, entry_id DESC")[0];
+  const changed = told('service.wall').filter((e) => e.payload.act !== undefined);
+  assert.equal(changed.length, 1, 'the look before it changed nothing, and left no entry');
+  const wall = (readFrom: string, directories: string[]): Record<string, unknown> => ({ mode: 'off', detail: looked.body.wall.containment.detail, readFrom, directories });
+  assert.deepEqual(changed[0]?.payload, { act: act?.entry_id, before: wall('none', []), after: wall('machine', [m.sb.base]) });
 });
 
 test('a service that is stopped while a try-out runs ends it as failed and stops its process, without waiting for the time limit', async () => {

@@ -502,8 +502,9 @@ async function chooseKey(): Promise<string | null> {
     out('  No key was typed.');
     return null;
   }
+  let done: Awaited<ReturnType<typeof writeMachineKey>>;
   try {
-    const done = await writeMachineKey(resolvePaths().stateDir, name, typed);
+    done = await writeMachineKey(resolvePaths().stateDir, name, typed);
     out(`  saved   the key is in this machine's key file (${machineKeyFileOf(resolvePaths().stateDir)}) as ${name} (${done}); the service keeps only the reference machine:${name}`);
   } catch (error) {
     if (error instanceof KeyFileProblem) {
@@ -511,6 +512,14 @@ async function chooseKey(): Promise<string | null> {
       return null;
     }
     throw error;
+  }
+  // The key went into the file, past the service: the CLI tells it so, with the reference and whether a key was
+  // replaced, so that the act is an entry of the journal. The key itself is never sent.
+  try {
+    await call('machine.key', { reference: `machine:${name}`, replaced: done === 'replaced', requester: requesterNow });
+  } catch (error) {
+    if (!(error instanceof VigivelaError)) throw error;
+    out(`  The service was not told of the key: ${error.message}`);
   }
   return `machine:${name}`;
 }

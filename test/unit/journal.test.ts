@@ -8,7 +8,11 @@ import type { JournalEntry } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { MAX_CALLER_BYTES, parseCallerHeader, READ_METHODS, RPC_METHODS } from '../../src/core/protocol.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { ACT_KINDS, COUNTED_KIND, getEntry, JournalKeeper, listEntries, RefusalBound, type ServiceError } from '../../src/store/journal.ts';
+import { ACT_KINDS, COUNTED_KIND, credentialVariablesNamed, getEntry, JournalKeeper, listEntries, RefusalBound, startVariables, type ServiceError } from '../../src/store/journal.ts';
+import { insertExecutorChoice } from '../../src/store/executors.ts';
+import { insertMachineSettings } from '../../src/store/machine.ts';
+import { insertProject } from '../../src/store/projects.ts';
+import type { ProjectId } from '../../src/core/ids.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -297,4 +301,77 @@ test('writing an error never throws into the path that met it: inside an open tr
   // Not even a log that throws makes it throw.
   const deaf = new JournalKeeper({ db, now: () => AT, log: () => { throw new Error('stderr is gone'); } });
   assert.doesNotThrow(() => deaf.failed({ kind: 'error.notice', place: 'deaf', error: new Error('x') }));
+});
+
+test('a start keeps a variable by its value only where it is a path, a mode or an address (without its user part); one a credential reference names, and one it does not know, only as set', async () => {
+  const env = {
+    PATH: '/usr/bin',
+    VIGIVELA_STATE_DIR: '/s/state',
+    VIGIVELA_WALL: 'off',
+    VIGIVELA_WALL_READ: '/opt/a:/opt/b',
+    VIGIVELA_MODEL_API_URL: 'https://ann:secretpassword@models.example/v1',
+    VIGIVELA_TEST_TIMES: 'notice_look_ms=100',
+    // A path by its name, but named by a credential reference: never by its value.
+    VIGIVELA_CLAUDE: 'plantedpathword',
+    VIGIVELA_PLANTED: 'plantedvalueword',
+    VIGIVELA_SOMETHING_NEW: 'unknownvalueword',
+    OTHER_KEY: 'otherkeyword',
+  };
+  const seen = startVariables(env, ['VIGIVELA_PLANTED', 'VIGIVELA_CLAUDE', 'OTHER_KEY', 'MISSING_KEY']);
+  assert.deepEqual(seen.variables, {
+    VIGIVELA_STATE_DIR: { kind: 'path', value: '/s/state' },
+    VIGIVELA_WALL: { kind: 'mode', value: 'off' },
+    VIGIVELA_WALL_READ: { kind: 'path', value: '/opt/a:/opt/b' },
+    VIGIVELA_MODEL_API_URL: { kind: 'address', value: 'https://<user>@models.example/v1' },
+    VIGIVELA_TEST_TIMES: { kind: 'mode', value: 'notice_look_ms=100' },
+    VIGIVELA_CLAUDE: { kind: 'credential', set: true },
+    VIGIVELA_PLANTED: { kind: 'credential', set: true },
+    VIGIVELA_SOMETHING_NEW: { kind: 'other', set: true },
+  });
+  assert.deepEqual(seen.credentialVariables, { MISSING_KEY: false, OTHER_KEY: true, VIGIVELA_CLAUDE: true, VIGIVELA_PLANTED: true });
+  for (const word of ['ann', 'secretpassword', 'plantedpathword', 'plantedvalueword', 'unknownvalueword', 'otherkeyword']) assert.equal(JSON.stringify(seen).includes(word), false, word);
+  // An address that is not one is kept only as set.
+  assert.deepEqual(startVariables({ VIGIVELA_MODEL_API_URL: 'not an address' }, []).variables, { VIGIVELA_MODEL_API_URL: { kind: 'address', set: true } });
+
+  // The references on record: the executors projects chose and the machine's default, `env:` ones only.
+  const db = await freshDb();
+  const settings = (credential: string): { model: null; billingSource: string; credential: string; budget: { maxTokens: null; maxAttempts: number }; callTimeoutSeconds: number } => ({ model: null, billingSource: 'api_key:x', credential, budget: { maxTokens: null, maxAttempts: 1 }, callTimeoutSeconds: 60 });
+  insertProject(db, 'prj_1' as ProjectId, '/p', AT);
+  insertExecutorChoice(db, { choiceId: 'ch_1', projectId: 'prj_1', executor: 'model-api', settings: settings('env:VIGIVELA_PLANTED'), chosenBy: 'person:ann', chosenAt: AT });
+  insertExecutorChoice(db, { choiceId: 'ch_2', projectId: 'prj_1', executor: 'model-api', settings: settings('file:TEAM'), chosenBy: 'person:ann', chosenAt: AT });
+  insertMachineSettings(db, { settingId: 'ms_1', executor: 'model-api', settings: settings('env:OTHER_KEY'), wallRead: null, notify: null, changed: ['default_executor'], changedBy: 'person:ann', changedAt: AT, tryoutId: null });
+  assert.deepEqual(credentialVariablesNamed(db), ['OTHER_KEY', 'VIGIVELA_PLANTED']);
+  db.close();
+});
+
+test('an entry of the service that is not an error is written with the actor service; where it cannot be written the log says so and nothing throws; the stop is written after what was counted, and nothing after it', async () => {
+  const db = await freshDb();
+  const lines: string[] = [];
+  let ms = Date.parse(AT);
+  // Each entry is written a millisecond after the one before, so that their order is that of their times.
+  let tick = 0;
+  const keeper = new JournalKeeper({ db, now: () => new Date(Date.parse(AT) + ++tick).toISOString(), log: (m) => lines.push(m), clock: () => ms, repeatWindowMs: 1000 });
+  keeper.noted({ kind: 'service.renewal', payload: { tryoutId: 'try_1', outcome: 'renewed' } });
+  keeper.noted({ kind: 'service.renewal', outcome: 'failed', code: 'login_ended', projectId: 'prj_1', payload: { canaryRunId: 'cnr_1', outcome: 'login_ended' } });
+  const written = listEntries(db);
+  assert.deepEqual(written.map((e) => [e.kind, e.actor, e.caller, e.outcome, e.code, e.projectId]).sort(), [
+    ['service.renewal', 'service', null, 'done', null, null],
+    ['service.renewal', 'service', null, 'failed', 'login_ended', 'prj_1'],
+  ]);
+  // An error counted is written before the stop; nothing is written after it.
+  keeper.failed({ kind: 'error.notice', place: 'n', error: new Error('x') });
+  ms += 1;
+  keeper.failed({ kind: 'error.notice', place: 'n', error: new Error('x') });
+  ms += 1;
+  keeper.stop({ kind: 'service.stop', payload: { start: 'jnl_s', by: 'signal', signal: 'SIGTERM' } });
+  keeper.noted({ kind: 'service.renewal', payload: { after: 'stop' } });
+  const kinds = listEntries(db).map((e) => [e.kind, (e.payload as { repeats?: unknown }).repeats !== undefined]);
+  assert.deepEqual(kinds.slice(0, 2), [['service.stop', false], ['error.notice', true]], 'the stop is the last entry, after the count');
+  assert.equal(listEntries(db).length, 5);
+  db.close();
+  const other = new JournalKeeper({ db, now: () => AT, log: (m) => lines.push(m) });
+  assert.doesNotThrow(() => other.noted({ kind: 'service.renewal', payload: {} }));
+  assert.match(lines.at(-1) ?? '', /^journal: an entry of the service \(service\.renewal\) could not be written: /);
+  assert.doesNotThrow(() => other.stop({ kind: 'service.stop', payload: {} }));
+  assert.match(lines.at(-1) ?? '', /^journal: an entry of the service \(service\.stop\) could not be written: /);
 });

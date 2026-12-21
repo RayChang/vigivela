@@ -1,13 +1,16 @@
 // Drill "Stop safely" (plan §2). A used-up attempt limit or token budget stops
 // work with a reason and a next action. Cancelling or revoking during a run
 // leaves the running worker unable to publish or to move the order on, and
-// failed and cancelled orders keep their evidence and closure reports.
+// failed and cancelled orders keep their evidence and closure reports. A person
+// who stops the service leaves their act, and the journal names it in the
+// service's stop (the audit trail, slice 4).
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import type { DecisionResult } from '../../src/core/contracts.ts';
-import { cleanup, queryDb, waitFor } from '../helpers/harness.ts';
+import { cleanup, queryDb, runCli, waitFor } from '../helpers/harness.ts';
 import { decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -68,6 +71,29 @@ test('a used-up attempt limit blocks with the reason and next action; failing it
   assert.deepEqual(r.unresolvedCriteria, ['A']);
   assert.equal(r.artifacts[0]?.path, 'result.txt');
   assert.equal(r.interventions.events.at(-1)?.kind, 'failure');
+
+  // The service's start is an entry: its version, pid and host, the programs found, the wall and where it came from,
+  // and the variables that are set. A person stops it: their act, and the stop that names it.
+  const entries = (kind: string): { entry_id: string; actor: string; outcome: string; payload: string }[] =>
+    queryDb(d.sb, 'SELECT entry_id, actor, outcome, payload FROM journal WHERE kind = ? ORDER BY at, entry_id', kind);
+  const [start] = entries('service.start');
+  assert.ok(start, 'the start is an entry');
+  assert.deepEqual([start.actor, start.outcome], ['service', 'done']);
+  const started = JSON.parse(start.payload) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(started).sort(), ['credentialVariables', 'database', 'host', 'pid', 'programs', 'variables', 'version', 'wall']);
+  assert.deepEqual([started.pid, started.host], [d.service.pid, hostname()]);
+  assert.match(String(started.version), /^\d+\.\d+\.\d+/);
+  assert.deepEqual((started.programs as { executor: string }[]).map((p) => p.executor), ['claude-code', 'model-api']);
+  assert.deepEqual((started.variables as Record<string, unknown>).VIGIVELA_STATE_DIR, { kind: 'path', value: d.sb.stateDir });
+  assert.deepEqual((started.variables as Record<string, unknown>).VIGIVELA_TEST_EXECUTOR, { kind: 'path', value: d.sb.env.VIGIVELA_TEST_EXECUTOR });
+  assert.deepEqual(started.wall, { mode: 'srt', detail: null, modeFrom: 'default', readFrom: 'environment', directories: (d.sb.env.VIGIVELA_WALL_READ ?? '').split(':').filter(Boolean) });
+  const stopped = await runCli(d.sb, d.project, ['service', 'stop', '--json']);
+  assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
+  const [act] = entries('shutdown');
+  assert.equal(act?.outcome, 'done');
+  assert.deepEqual(entries('service.stop').map((e) => JSON.parse(e.payload)), [{ start: start.entry_id, by: 'person', act: act?.entry_id }]);
+  // The CLI is answered before the service has ended: its last line follows.
+  await waitFor('the last line of the service', async () => (/service stopped \(asked by a person\)/.test(d.service.log()) ? true : undefined));
 });
 
 test('a used-up token budget stops work before it starts', async () => {

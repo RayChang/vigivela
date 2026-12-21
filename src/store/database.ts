@@ -8,9 +8,27 @@ function readUserVersion(db: SqliteDatabase): number {
   return db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
 }
 
+// The database opened, with SQLite's user_version before and after the migrations this opening applied.
+export interface OpenedDatabase {
+  db: Database;
+  before: number;
+  after: number;
+}
+
+// The database, with its migration version (SQLite's user_version) before and after the migrations this start ran: the
+// two are the same where none ran, and before is 0 for a new state directory.
+export function openMigrated(path: string): OpenedDatabase {
+  const db = openWith(path);
+  return { db: db.db, before: db.before, after: readUserVersion(db.db) };
+}
+
 // Open the service database. The version check runs before anything that could
 // write to the file, so a database from a newer build is left exactly as it was.
 export function openDatabase(path: string): Database {
+  return openWith(path).db;
+}
+
+function openWith(path: string): { db: Database; before: number } {
   // strict: a missing query parameter throws instead of binding NULL.
   const db = new SqliteDatabase(path, { strict: true });
   try {
@@ -27,7 +45,7 @@ export function openDatabase(path: string): Database {
     db.run('PRAGMA journal_mode = WAL');
     db.run('PRAGMA synchronous = FULL');
     migrate(db, current);
-    return db;
+    return { db, before: current };
   } catch (error) {
     db.close();
     throw error;

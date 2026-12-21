@@ -270,3 +270,37 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - typecheck passed.
     - Unit: 636 pass, 5 skip, 0 fail (after my two tests).
     - Drills: 49 pass in the verifier's six files. The builder's drills of the paths it touched: 155 pass.
+- **Slice 4 without its login part: the machine's own story (acceptance 13, 14, 15, 17, 18).**
+  - Built by an agent of the main session's tier (brief `brief-4.md`).
+  - The login part (acceptance 16) waits: `feature/codex-executor-login` rewrites `src/service/login.ts`, so building the login entries now would conflict with it.
+  - **What it does.**
+    - `service.start` keeps the version, pid and host; the database's `user_version` before and after; each program with its version; the wall with where its mode came from; and the `VIGIVELA_` variables.
+      - A path or a mode keeps its value, masked and capped at 4096 characters.
+      - An address keeps its value with the user part as `<user>@`.
+      - A variable that a credential reference names, or any other, is kept as `set: true`.
+    - `service.stop` names the signal, the person or the program, or `start_failed`.
+    - A start that finds no stop for the last start records `ended_without_stop` with `lastEntryAt`.
+    - The wall is an entry only when a start or `wall.look` finds it changed.
+    - The renewals of a try-out or a canary run are entries.
+    - `machine.key` carries a `machine:<NAME>` reference and whether a key was replaced, never a value.
+    - `init`'s act says whether it made the key file and its `.gitignore` line.
+  - **Program versions.** A start asks Claude Code `--version` when Vigivela's own login of it is in use (the default). The verifier confirmed that this covers a normal start.
+  - **The builder's red run.**
+    - Unit: 3 fail (`user_version` `[0,0]`, `startVariables` `{}`, `noted` `[]`).
+    - Drills: 9 fail, among them `Unknown method "machine.key"`, `keyFile undefined` and `starts.length 0≠2`.
+    - It fixed a race of its own in drill-stop by waiting for the log line.
+  - **Verifier: FAIL on one should-fix.**
+    - All acceptance commands passed: unit 639 pass, the nine drill files 83 pass.
+    - The four start-sensitive files took the same time as at HEAD: service 6 s, control-token 7 s, setup 48 s, init 19 s against 18 s.
+    - Mutations a to d were each red.
+    - The defect: `execFile`'s `timeout` sends SIGTERM and then waits for the program to close. A stand-in that ignored SIGTERM held the start 8 s against the 3 s limit, and one that never ends would hold it for ever.
+  - **Fixed by me.**
+    - `lookAtPrograms` (`src/service/server.ts`) now ends the look at the limit by its own timer, kills with SIGKILL, and lets go of the program's output.
+    - The limit is a parameter, so the test does not wait 3 s.
+    - New `test/unit/start-look.test.ts`: a stand-in that ignores SIGTERM and leaves a child holding its output ends at 0.3 s. It is red when the timer does not end the look.
+    - After the fix: typecheck passed; unit 641 pass, 5 skip, 0 fail; drill-tryout, drill-recovery and drill-claude-login-renewal 44 pass.
+    - The verifier has not re-read this fix.
+  - **Follow-ups, not built.**
+    - After a rolled-back `init`, the key file and the `.gitignore` line stay on disk, and a retry says they were already there (`src/service/handlers.ts`, `prepareKeyFile`).
+    - No test drives `setup`'s `machine.key` call (`src/cli/setup.ts`). `test/integration/setup.test.ts` could.
+    - The same SIGTERM wait is in `runBriefly` (`src/executor/claude-code.ts`, the look before a run). It was there before this branch, and `src/executor/` was outside this slice.
