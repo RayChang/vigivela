@@ -128,9 +128,9 @@ test('startup stops a recorded account-only Codex process before it can touch a 
   }
 });
 
-test('the native startup notification is accepted only for disabled remote control', async () => {
+test('native startup accepts skill changes and only disabled remote control', async () => {
   const disabled = { method: 'remoteControl/status/changed', params: { status: 'disabled' } };
-  const fixture = mock([disabled, start, turn, { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }]);
+  const fixture = mock([disabled, { method: 'skills/changed', params: {} }, start, turn, { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }]);
   await assert.rejects(runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), /final structured answer/);
   const active = mock([{ ...disabled, params: { status: 'connected' } }, start]);
   await assert.rejects(runTurn(active.protocol, active.tools, input, emptyObservation()), /active remote control/);

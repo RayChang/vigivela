@@ -32,7 +32,7 @@ const rpcId = (value: unknown): value is string | number => (typeof value === 's
 // request is never treated as a notification, even if the method is familiar.
 const passiveNotifications = new Set([
   'account/updated', 'account/rateLimits/updated', 'thread/started', 'thread/status/changed',
-  'warning', 'deprecationNotice', 'configWarning', 'serverRequest/resolved',
+  'warning', 'deprecationNotice', 'configWarning', 'serverRequest/resolved', 'skills/changed',
 ]);
 
 function passive(frame: ObjectValue): boolean {
