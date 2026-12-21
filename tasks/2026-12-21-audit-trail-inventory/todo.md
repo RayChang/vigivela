@@ -362,3 +362,14 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
   - **Not supported.** A client that half-closes gets no answer on Bun 1.3.11, with or without `allowHalfOpen`. Our client never half-closes, and a comment in `server.ts` says so.
   - **Leftover processes.** Two orphaned test services from this session's runs were still running: one from a drill at about 21:50 on 2026-12-21, and one from the verifier's copy. Both were stopped by pid. Which test leaves a service behind is a follow-up.
   - **Pending.** The Mac run of `test/unit/peer.test.ts` and the four drills. The `dlopen` and the four calls have never run.
+- **Slice 2 on the Mac (2026-12-22, about 02:40).**
+  - The branch went to the Mac as a git bundle, not through GitHub.
+  - It ran in a new pane of the vigivela workspace (Bun 1.4.5, Apple Silicon), worktree `.worktrees/feature-audit-trail`, log `/tmp/vigivela-audit-mac.log` on the Mac.
+  - **First run.**
+    - Typecheck passed. `test/unit/peer.test.ts`: 7 pass. The `dlopen` path and the four calls now ran on a real Mac.
+    - Four drills: 43 pass, 1 fail.
+    - drill-journal's check of the proven pid, program and parents passed on the Mac, and so did drill-control-token's refusal of `fromService`.
+    - The fail was the new idle test, at its last step: "the unread connection is closed: not within 5000 ms". The service had already stopped, so the stop was not held. On a Mac a paused Bun client reads nothing, and so sees no end.
+  - **Fix.** The test's client reads again before it waits for the close (`a2f2fef`).
+    - On Linux that test passes alone.
+    - On the Mac, drill-control-token passes in full: 8 pass, 0 fail (`/tmp/vigivela-audit-mac2.log`).
