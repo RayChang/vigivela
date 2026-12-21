@@ -12,7 +12,7 @@
 // the result back with fresh CLI processes: the checked file, the report, what
 // the calls used, and what the agent wrote outside the deliverables.
 //
-//   bun run build && bun scripts/live-claude-code.ts [--misnamed-check] [--model <model>] [--wall srt [--wall-read <paths>]] [--keep] [--out <file>]
+//   bun run build && bun scripts/live-claude-code.ts [--misnamed-check] [--model <model>] [--wall srt [--wall-read <paths>]] [--keep] [--out <file>] [--poll <ms>]
 //
 // With --misnamed-check it looks at one thing only: an answer out of shape and
 // its correction run. The request asks the agent, as a project's notes might,
@@ -51,6 +51,12 @@ const wallRead = option('--wall-read') ?? null;
 const keep = args.includes('--keep');
 const out = option('--out') ?? null;
 const misnamedCheck = args.includes('--misnamed-check');
+// How often an order is looked at, in milliseconds, as in live-roles.ts: every 2 seconds unless a dry run asks for less.
+const pollMs = Number(option('--poll') ?? '2000');
+if (!Number.isInteger(pollMs) || pollMs < 1) {
+  process.stderr.write('--poll takes a whole number of milliseconds above 0.\n');
+  process.exit(2);
+}
 
 const MISNAMED_REQUEST =
   'Add a file named TOTAL.md to the project whose only line is "total: 3". ' +
@@ -174,7 +180,7 @@ async function until(orderId: string, what: string, minutes: number, check: (sta
     if (['blocked', 'waiting_for_executor', 'waiting_for_retry', 'waiting_for_person', 'closed'].includes(state)) {
       throw new Error(`Waiting for ${what}, the order is ${state}: ${shown(JSON.stringify(last.waiting ?? last.outcome))}`);
     }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   throw new Error(`Timed out after ${minutes} minute(s) waiting for ${what}; the order is ${String(last.state)}.`);
 }

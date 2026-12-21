@@ -37,7 +37,8 @@ async function drill(script: FakeScript, args: string[], deepTmp = false): Promi
   const tmp = deepTmp ? join(shallow, 'd'.repeat(100)) : shallow;
   await mkdir(tmp, { recursive: true });
   const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: sb.base, LANG: 'C.UTF-8', TMPDIR: tmp, VIGIVELA_CLAUDE: fake.program, VIGIVELA_CLAUDE_LOGIN_DIR: login };
-  const child = spawn(process.execPath, [SCRIPT, '--out', out, ...args], { cwd: sb.base, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // The script looks at the order every 0.1 s instead of every 2 s, as the dry runs of live-roles.ts do.
+  const child = spawn(process.execPath, [SCRIPT, '--out', out, '--poll', '100', ...args], { cwd: sb.base, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')));
   const code = await new Promise<number | null>((resolve) => child.once('close', resolve));
