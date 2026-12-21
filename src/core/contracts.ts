@@ -1421,8 +1421,17 @@ export interface AuditsView {
 
 // --- `vigivela login`: a change of Vigivela's own login of Claude Code ---------------------------------------
 // The five requests of the exchange (`login.*` in RPC_METHODS). None is a read, so each goes under the control token. They are
-// answered by src/service/login.ts. Nothing of a login is in any request or answer: the new place's path, the payer
-// (a plan, never an account) and the state of the reservation are all they carry.
+// answered by src/service/login.ts. They carry the new place, its program and launch policy, the payer
+// (a plan, never an account) and the reservation state. Credential contents never pass through them.
+
+// The scoped runtime grants for a Codex sign-in in the owner's CLI.
+export interface CodexLoginGrant {
+  kind: 'native' | 'fixture';
+  read: readonly string[];
+  hidden: readonly string[];
+  // The existing wall's approved directory needed by its Linux bridge.
+  bridgeRead: readonly string[];
+}
 
 // login.prepare { requester }: the service made the new place anew and reserved it.
 export interface LoginPrepareResult {
@@ -1432,6 +1441,8 @@ export interface LoginPrepareResult {
   dir: string;
   // The program to sign in with; null where it is not found.
   program: string | null;
+  // The scoped Codex sign-in policy, present only for the Codex choice.
+  codex?: CodexLoginGrant;
   // The reservation lapses after this many seconds without a login.exchange question.
   lapseSeconds: number;
 }

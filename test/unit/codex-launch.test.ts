@@ -1,0 +1,147 @@
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { codexOperationPlan, codexOwnerPaths, loginBridgeRead, selectCodexPolicy, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
+import { CODEX_VERSION } from '../../src/executor/codex-protocol.ts';
+import { codexLoginEnvironment } from '../../src/executor/codex-login.ts';
+import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
+import { bridgePrefix } from '../helpers/wall.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+function versionWall(calls: { argv: readonly string[]; needs: WallNeeds | undefined; env: NodeJS.ProcessEnv }[]): Wall {
+  return {
+    containment: { mode: 'srt', detail: null },
+    async wrap(argv, view, env, needs) {
+      calls.push({ argv, needs, env });
+      return { argv: [...argv], cwd: view.source, label: argv[0]!, env, release() {} };
+    },
+    refuses: () => null,
+    environment: env => env,
+    async close() {},
+  };
+}
+
+async function executable(version: string): Promise<{ source: string; owner: string }> {
+  const owner = join(realpathSync(await makeTempDir('vgv-codex-owner-')), '.codex');
+  const source = join(owner, 'packages', 'codex');
+  mkdirSync(dirname(source), { recursive: true, mode: 0o700 });
+  writeFileSync(source, `#!/bin/sh\n[ "$1" = --version ] || exit 99\nprintf '%s\\n' '${version}'\n`, { mode: 0o700 });
+  return { source, owner };
+}
+
+test('native Codex remains unavailable without the release qualification, and the fixture is offline', async () => {
+  const never = async (): Promise<CodexLaunchPolicy> => { throw new Error('Native discovery must not run.'); };
+  assert.equal(await selectCodexPolicy(null, never), null);
+  const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: ['/fixture/codex'], release() {} };
+  assert.equal(await selectCodexPolicy(fixture, never), fixture);
+  for (const operation of ['login', 'account', 'inference', 'logout'] as const) {
+    assert.deepEqual(codexOperationPlan(fixture, '/fixture/login', operation).needs.hosts, []);
+  }
+});
+
+test('the native executable is staged apart from the private home and version-checked with an offline wall', async () => {
+  const { source, owner } = await executable(`codex-cli ${CODEX_VERSION}`);
+  const calls: Parameters<typeof versionWall>[0] = [];
+  const before = readFileSync(source);
+  const alias = join(dirname(owner), 'codex-on-path');
+  symlinkSync(source, alias);
+  const policy = await stageNativeCodexPolicy(alias, [owner], versionWall(calls));
+  try {
+    assert.equal(policy.kind, 'native');
+    assert.equal(policy.version, CODEX_VERSION);
+    assert.notEqual(policy.program, source);
+    assert.equal(policy.program.startsWith(owner + '/'), false);
+    assert.deepEqual(readFileSync(policy.program), before);
+    assert.deepEqual(readFileSync(source), before);
+    assert.equal(lstatSync(source).mode & 0o777, 0o700);
+    assert.equal(lstatSync(policy.program).mode & 0o777, 0o500);
+    assert.deepEqual(policy.read, [policy.program]);
+    assert.deepEqual(calls.map(c => c.argv), [[policy.program, '--version']]);
+    assert.deepEqual(calls[0]!.needs?.hosts, []);
+    assert.equal(calls[0]!.env.CODEX_HOME?.startsWith(owner + '/'), false);
+  } finally { policy.release(); }
+  assert.equal(existsSync(policy.program), false);
+  assert.equal(existsSync(source), true);
+});
+
+test('the staged executable can be verified by the actual offline wall while its source home stays hidden', async () => {
+  const { source, owner } = await executable(`codex-cli ${CODEX_VERSION}`);
+  const helpers = await makeTempDir('vgv-codex-program-wall-');
+  const wall = await detectWall({ mode: 'srt', read: bridgePrefix().join(':'), hidden: [owner], path: process.env.PATH, helperDir: helpers, log: () => {} });
+  try {
+    const policy = await stageNativeCodexPolicy(source, [owner], wall);
+    try { assert.equal(policy.version, CODEX_VERSION); }
+    finally { policy.release(); }
+  } finally { await wall.close(); }
+});
+
+test('a wrong version or unavailable wall never yields a native launch policy', async () => {
+  const { source, owner } = await executable('codex-cli 0.1.0');
+  const calls: Parameters<typeof versionWall>[0] = [];
+  await assert.rejects(stageNativeCodexPolicy(source, [owner], versionWall(calls)), /version/);
+  assert.equal(calls.length, 1);
+  assert.equal(existsSync(calls[0]!.argv[0]!), false);
+  const wall = versionWall(calls);
+  await assert.rejects(stageNativeCodexPolicy(source, [owner], { ...wall, containment: { mode: 'off', detail: null } }), /sandbox runtime/);
+  assert.equal(calls.length, 1);
+});
+
+test('each native operation has only its own hosts, private grant, and explicit platform trust environment', () => {
+  const policy = { kind: 'native' as const, read: ['/managed/codex'] };
+  const dir = '/managed/login';
+  const expected: Record<CodexOperation, string[]> = {
+    login: ['auth.openai.com'], account: ['auth.openai.com', 'chatgpt.com'],
+    inference: ['auth.openai.com', 'chatgpt.com'], logout: ['auth.openai.com'],
+  };
+  for (const operation of Object.keys(expected) as CodexOperation[]) {
+    const { needs, environment } = codexOperationPlan(policy, dir, operation);
+    assert.deepEqual(needs.hosts, expected[operation]);
+    assert.deepEqual(needs.write, [dir]);
+    assert.ok(needs.read?.includes('/managed/codex'));
+    assert.ok(needs.read?.includes(dir));
+    assert.equal(needs.refuseKeychainWrites, true);
+    assert.ok(needs.closeServices?.includes('com.apple.securityd.*'));
+    assert.equal(environment.CODEX_HOME, dir);
+    const ambient = { OPENAI_API_KEY: 'synthetic', CODEX_CA_CERTIFICATE: '/ambient/ca', SSL_CERT_FILE: '/ambient/ca' };
+    const sanitized = walledEnvironment({ ...ambient, ...environment }, needs);
+    assert.equal(codexLoginEnvironment(ambient, dir).SSL_CERT_FILE, undefined);
+    assert.equal(sanitized.OPENAI_API_KEY, undefined);
+    assert.equal(sanitized.CODEX_CA_CERTIFICATE, undefined);
+    if (process.platform === 'darwin') {
+      assert.equal(sanitized.SSL_CERT_FILE, '/private/etc/ssl/cert.pem');
+      assert.ok(needs.inherit?.includes('SSL_CERT_FILE'));
+      assert.ok(needs.read?.includes('/private/etc/ssl/cert.pem'));
+    } else {
+      assert.equal(sanitized.SSL_CERT_FILE, undefined);
+      assert.equal(needs.inherit?.includes('SSL_CERT_FILE'), false);
+    }
+  }
+});
+
+test('the Mac PEM bundle must be root-owned, regular and free of group or world write access', () => {
+  const stat = { uid: 0, mode: 0o100644, isFile: () => true };
+  assert.equal(trustedSystemCa(stat), true);
+  assert.equal(trustedSystemCa({ ...stat, uid: 501 }), false);
+  assert.equal(trustedSystemCa({ ...stat, mode: 0o100664 }), false);
+  assert.equal(trustedSystemCa({ ...stat, mode: 0o100646 }), false);
+  assert.equal(trustedSystemCa({ ...stat, isFile: () => false }), false);
+  if (process.platform === 'darwin') assert.equal(trustedSystemCa(lstatSync('/private/etc/ssl/cert.pem')), true);
+});
+
+test('the owner default and explicit Codex homes are separately excluded', () => {
+  assert.deepEqual(codexOwnerPaths({ HOME: '/owner', CODEX_HOME: '/alternate' }), ['/owner/.codex', '/alternate']);
+  assert.deepEqual(codexOwnerPaths({ HOME: '/owner' }), ['/owner/.codex']);
+});
+
+
+test('an external bridge receives only its installation directory already approved for the wall', () => {
+  const bridge = '/package-manager/Cellar/socat/1/bin/socat';
+  assert.deepEqual(loginBridgeRead(bridge, ['/package-manager']), ['/package-manager']);
+  assert.deepEqual(loginBridgeRead(bridge, ['/']), ['/package-manager']);
+  assert.deepEqual(loginBridgeRead(bridge, ['/package-manager/Cellar/socat/1']), ['/package-manager/Cellar/socat/1']);
+  assert.throws(() => loginBridgeRead(bridge, ['/unrelated']), /approved wall directories/);
+  assert.deepEqual(loginBridgeRead('/usr/bin/socat', []), []);
+});

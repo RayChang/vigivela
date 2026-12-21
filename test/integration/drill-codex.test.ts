@@ -51,6 +51,10 @@ test.skipIf(!canTalk)('Codex login, quota wait, replacement and logout use only 
   mkdirSync(other, { recursive: true, mode: 0o700 });
   const otherMarker = join(other, 'synthetic-marker');
   writeFileSync(otherMarker, 'other agent');
+  const ownerHome = join(d.sb.base, 'home', '.codex');
+  mkdirSync(ownerHome, { recursive: true, mode: 0o700 });
+  const ownerMarker = join(ownerHome, 'private-marker');
+  writeFileSync(ownerMarker, 'owner marker', { mode: 0o600 });
   const before = (await serviceRpc<LoginShowResult>(d.sb, 'login.show', { agent: 'codex-cli' })).body;
   assert.equal(before.ok, true);
   assert.equal(before.present, false);
@@ -90,6 +94,7 @@ test.skipIf(!canTalk)('Codex login, quota wait, replacement and logout use only 
   assert.equal(end.code, 0, end.stdout + end.stderr);
   assert.equal(existsSync(join(own, 'auth.json')), false);
   assert.equal(readFileSync(otherMarker, 'utf8'), 'other agent');
+  assert.equal(readFileSync(ownerMarker, 'utf8'), 'owner marker');
   const fingerprints = queryDb<{ account_fingerprint: string | null }>(d.sb, 'SELECT account_fingerprint FROM attempts WHERE order_id = ? ORDER BY rowid', orderId);
   assert.ok(fingerprints.length >= 2);
   assert.match(fingerprints[0]!.account_fingerprint ?? '', /^[0-9a-f]{64}$/);

@@ -2,7 +2,7 @@
 // The compiled service starts it in its real empty agent wall.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 // The Mac wall exposes the selected environment to the launching shell;
@@ -24,6 +24,12 @@ if (args.includes('login') || args.includes('logout')) {
   assert.equal(process.env.OPENAI_API_KEY, undefined);
   if (args.includes('login')) {
     assert.ok(args.includes('--device-auth'));
+    const otherMarker = join(home, '..', '..', 'vigivela-claude', 'login', 'synthetic-marker');
+    const ownerMarker = join(home, '..', '..', 'home', '.codex', 'private-marker');
+    for (const marker of [otherMarker, ownerMarker]) {
+      assert.throws(() => readFileSync(marker), 'the sign-in could read a protected marker');
+      assert.throws(() => lstatSync(marker), 'the sign-in could stat a protected marker');
+    }
     writeFileSync(join(home, 'auth.json'), 'synthetic fixture grant', { mode: 0o600 });
   } else {
     unlinkSync(join(home, 'auth.json'));

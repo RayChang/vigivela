@@ -20,6 +20,9 @@ test('login.show answers a record of this shape: the place, whether it is usable
   const none = (await serviceRpc<LoginShowResult>(d.sb, 'login.show', {}, { token: null })).body;
   assert.deepEqual(Object.keys(none).sort(), KEYS);
   assert.deepEqual([none.schemaVersion, none.ok, none.dir, none.reason, none.present, none.program, none.walled], [SCHEMA_VERSION, true, own, null, false, d.fake.program, true]);
+  const codex = (await serviceRpc<LoginShowResult>(d.sb, 'login.show', { agent: 'codex-cli' }, { token: null })).body;
+  assert.deepEqual([codex.ok, codex.dir, codex.present], [false, null, false]);
+  assert.match(codex.reason ?? '', /live login and isolation qualification/);
   mkdirSync(own, { recursive: true });
   writeFileSync(join(own, '.credentials.json'), '{}\n');
   assert.equal((await serviceRpc<LoginShowResult>(d.sb, 'login.show', {}, { token: null })).body.present, true);

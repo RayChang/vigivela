@@ -1,19 +1,19 @@
 // The Codex account control operations use a separate empty wall and are
 // counted by the Codex turn gate. The only enabled launcher before qualification
-// is an explicit local test fixture. A real account must not be probed here
-// until the live-provider gate has been agreed and passed.
+// is an explicit local test fixture. The native operation policy remains
+// disabled until the owner accepts the remaining live qualification.
 import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { findProgram, type Wall, type WallNeeds } from '../engine/wall.ts';
+import { findProgram, type Wall } from '../engine/wall.ts';
 import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
-import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, privateCodexAuth, codexLoginEnvironment, type CodexHome } from '../executor/codex-login.ts';
+import { codexLoginBridgeRead, codexOperationPlan, type CodexLaunchPolicy, type CodexOperation } from '../executor/codex-launch.ts';
 import { CODEX_VERSION, CodexFailure, CodexProtocol, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
 import type { CodexLaunch } from '../executor/codex.ts';
 import { startChild, stopGroup, type StartedChild } from '../executor/process.ts';
 import type { LoginShowResult } from '../core/protocol.ts';
-import { SCHEMA_VERSION } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type CodexLoginGrant } from '../core/contracts.ts';
 import { accountFingerprint } from '../core/paths.ts';
 import { isRecord } from '../executor/brief.ts';
 import { endCodexControl, openCodexControls, recordCodexControl } from '../store/login-exchanges.ts';
@@ -34,24 +34,14 @@ export interface CodexAccountFixture {
   script: string;
 }
 
-// Each qualified binary has explicit, operation-specific grants. Until the
-// owner reviews the native live qualification, only the offline fixture
-// provides a policy to the service.
-export interface CodexLaunchPolicy {
-  program: string;
-  version: string;
-  read: readonly string[];
-  accountHosts: readonly string[];
-  inferenceHosts: readonly string[];
-  logoutHosts: readonly string[];
-}
-
+// The fixture stays network-disabled even where the native policy names hosts.
 export function fixtureCodexPolicy(fixture: CodexAccountFixture): CodexLaunchPolicy {
   return {
+    kind: 'fixture',
     program: fixture.program,
     version: CODEX_VERSION,
     read: [fixture.program, fixture.runtime, dirname(fixture.script)],
-    accountHosts: [], inferenceHosts: [], logoutHosts: [],
+    release: () => {},
   };
 }
 
@@ -62,6 +52,7 @@ interface Deps {
   env: NodeJS.ProcessEnv;
   scratch: string;
   accountKeyPath: string;
+  hidden: readonly string[];
   wall: Wall;
   turns: Turns;
   db: Database;
@@ -108,14 +99,21 @@ export class CodexAccount {
       present: ok && home.ok && privateCodexAuth(home.dir), program: this.program, walled: this.walled };
   }
 
-  // The private grant is named, never opened. A dedicated fixture does not
-  // receive any network route; the real operation allowlist is a later gate.
-  private needs(dir: string, operation: 'account' | 'inference' | 'logout'): WallNeeds {
+  private policy(): CodexLaunchPolicy {
     const policy = this.deps.policy;
     if (!this.enabled || !policy) throw new CodexFailure('confinement', CODEX_LOGIN_PENDING);
-    const hosts = operation === 'account' ? policy.accountHosts : operation === 'inference' ? policy.inferenceHosts : policy.logoutHosts;
-    return { hosts, read: [...policy.read, dir], write: [dir],
-      inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true };
+    return policy;
+  }
+
+  // A person's CLI gets only the file grants and protected places that the
+  // service has approved. The common policy selects the login-only hosts.
+  signInGrant(approvedRead: readonly string[]): CodexLoginGrant {
+    const policy = this.policy();
+    return { kind: policy.kind, read: policy.read, hidden: this.deps.hidden, bridgeRead: codexLoginBridgeRead(this.deps.env.PATH, approvedRead) };
+  }
+
+  private plan(dir: string, operation: CodexOperation) {
+    return codexOperationPlan(this.policy(), dir, operation);
   }
 
   // A look's account name stays inside the probe. Only the keyed digest
@@ -133,7 +131,8 @@ export class CodexAccount {
       if (!privateCodexAuth(home.dir)) throw new CodexFailure('login', 'Vigivela has no usable Codex login. Run "vigivela login".');
       const account = await this.probeOnce(home.dir);
       if (account.status !== 'ready') throw new CodexFailure(account.status === 'login_required' ? 'login' : 'other', account.detail ?? 'Codex account preflight failed.');
-      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...this.needs(home.dir, 'inference'), environment: { CODEX_HOME: home.dir } }, accountFingerprint: this.fingerprints.get(account) ?? null, release };
+      const plan = this.plan(home.dir, 'inference');
+      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...plan.needs, environment: plan.environment }, accountFingerprint: this.fingerprints.get(account) ?? null, release };
     } catch (error) {
       release();
       throw error;
@@ -156,7 +155,8 @@ export class CodexAccount {
     let walled: Awaited<ReturnType<Wall['wrap']>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      walled = await this.deps.wall.wrap(argv, { root: empty, source: empty, writable: false, hidden: [] }, codexLoginEnvironment(this.deps.env, dir), this.needs(dir, duplex ? 'account' : 'logout'));
+      const plan = this.plan(dir, duplex ? 'account' : 'logout');
+      walled = await this.deps.wall.wrap(argv, { root: empty, source: empty, writable: false, hidden: [] }, { ...codexLoginEnvironment(this.deps.env, dir), ...plan.environment }, plan.needs);
       if (!this.enabled) throw new Error('Codex control is unavailable.');
       child = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(duplex ? { duplex: true } : {}) }, new Date().toISOString());
       this.children.add(child);

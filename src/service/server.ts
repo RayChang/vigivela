@@ -55,6 +55,7 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { CODEX_CLI, CodexExecutor } from '../executor/codex.ts';
 import { checkCodexHome, CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
+import { CODEX_NATIVE_RELEASED, codexOwnerPaths, selectCodexPolicy, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
 import { CodexAccount, fixtureCodexPolicy, recoverCodexControls, type CodexAccountFixture } from './codex-account.ts';
 import { isRecord } from '../executor/brief.ts';
 import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
@@ -298,7 +299,9 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     // Record the selected agent with the reservation, keeping account data out of the journal.
     case 'login.prepare': {
       const { agent = CLAUDE_CODE } = parseLoginPrepareParams(body);
-      return answered(keeper, act, loginFor(ctx, agent).prepare(), (r) => ({ agent, reservation: r.reservation }));
+      const exchanger = loginFor(ctx, agent);
+      const grant = agent === CODEX_CLI ? ctx.codex!.account.signInGrant(ctx.wall.builtFrom().directories) : undefined;
+      return answered(keeper, act, exchanger.prepare().then(result => grant ? { ...result, codex: grant } : result), (r) => ({ agent, reservation: r.reservation }));
     }
     case 'login.check': {
       const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
@@ -627,12 +630,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   if (!codexControlsRecovered) log('codex login: a leftover control process could not be stopped');
   const otherLoginPlaces = [...(login.ok ? [login.enclosing] : []), ...(newPlace === null ? [] : [newPlace])];
   const recheckCodex = () => checkCodexHome(process.env, paths, otherLoginPlaces);
-  const codexHome = checkCodexHome(process.env, paths, otherLoginPlaces, codexFixture !== null);
-  if (codexFixture !== null && codexHome.ok && codexControlsRecovered) {
+  const codexHome = checkCodexHome(process.env, paths, otherLoginPlaces, codexFixture !== null || CODEX_NATIVE_RELEASED);
+  if ((codexFixture !== null || CODEX_NATIVE_RELEASED) && codexHome.ok && codexControlsRecovered) {
     repairLoginExchange(db, codexHome.dir, newPlaceOf(codexHome.dir), () => new Date().toISOString(), CODEX_CLI);
   }
   const codexHidden = codexHome.ok ? [codexHome.enclosing, newPlaceOf(codexHome.dir)] : [];
-  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : []), ...codexHidden].map(realPath).concat(hiddenNew);
+  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : []), ...codexHidden, ...codexOwnerPaths(process.env)].map(realPath).concat(hiddenNew);
   const detect = (inputs: WallInputs): Promise<Wall> =>
     detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
   const NOTHING: WallInputs = { source: 'none', directories: [] };
@@ -730,7 +733,16 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           });
   const readCredential = credentialReader(process.env, paths.stateDir);
   const codexTurns = new Turns();
-  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: codexFixture ? fixtureCodexPolicy(codexFixture) : null, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const codexPolicy = await selectCodexPolicy(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async () => {
+    const source = findProgram('codex', process.env.PATH);
+    if (source === null) throw new Error('Codex CLI is unavailable.');
+    return stageNativeCodexPolicy(source, hidden, wall);
+  }).catch(() => { log('codex: the qualified executable could not be prepared'); return null; });
+  const releaseCodexPolicy = (): void => {
+    try { codexPolicy?.release(); }
+    catch { log('codex: the disposable executable could not be removed'); }
+  };
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: codexPolicy, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
@@ -747,6 +759,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     await settleNotices(db, now);
   } catch (error) {
     startFailed(error);
+    releaseCodexPolicy();
     await wall.close();
     control.remove();
     db.close();
@@ -880,6 +893,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       for (const socket of connections) if (socket.data?.phase === 'line' || socket.data?.phase === 'http') socket.end();
       server?.stop(true);
       await engine.stop();
+      releaseCodexPolicy();
       await noticesStopped;
       // After the last process behind it ended: what the wall itself keeps running.
       await closeWall(wall, log, keeper);
@@ -1092,6 +1106,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   } catch (error) {
     server?.stop(true);
     startFailed(error);
+    releaseCodexPolicy();
     await wall.close();
     control.remove();
     db.close();

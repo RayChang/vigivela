@@ -1,0 +1,166 @@
+// The launch policy for the pinned first-party local Codex CLI. No native
+// launcher is selected until the owner has accepted the remaining live gates.
+import { spawnSync } from 'node:child_process';
+import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, type Stats } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import type { CodexLoginGrant } from '../core/contracts.ts';
+import { detectWall, findProgram, isExecutableFile, realPath, SYSTEM_DIRS, within, type Wall, type WallNeeds, type WalledCommand } from '../engine/wall.ts';
+import { RENEWAL_CLOSE_SERVICES } from './claude-code.ts';
+import { CODEX_AUTH_ARGS, codexLoginEnvironment } from './codex-login.ts';
+import { CODEX_VERSION } from './codex-protocol.ts';
+import { startChild, stopGroup, type StartedChild } from './process.ts';
+
+// Changing this requires the acceptance of the remaining live qualification.
+// There is deliberately no runtime environment variable that overrides it.
+export const CODEX_NATIVE_RELEASED = false;
+export type CodexOperation = 'login' | 'account' | 'inference' | 'logout';
+export interface CodexLaunchPolicy {
+  kind: 'native' | 'fixture';
+  program: string;
+  version: string;
+  read: readonly string[];
+  release: () => void;
+}
+
+export async function selectCodexPolicy(fixture: CodexLaunchPolicy | null, native: () => Promise<CodexLaunchPolicy>): Promise<CodexLaunchPolicy | null> {
+  return fixture ?? (CODEX_NATIVE_RELEASED ? await native() : null);
+}
+
+export function codexOwnerPaths(env: NodeJS.ProcessEnv): string[] {
+  const paths = [join(env.HOME || homedir(), '.codex')];
+  if (env.CODEX_HOME) paths.push(resolve(env.CODEX_HOME));
+  return [...new Set(paths.map(realPath))];
+}
+
+const SYSTEM_CA = '/private/etc/ssl/cert.pem';
+export function trustedSystemCa(stat: Pick<Stats, 'uid' | 'mode' | 'isFile'>): boolean {
+  return stat.isFile() && stat.uid === 0 && (stat.mode & 0o022) === 0;
+}
+
+// Login and revocation use the OAuth issuer. The account and inference
+// processes also need the ChatGPT backend; either may refresh managed auth.
+const nativeHosts: Readonly<Record<CodexOperation, readonly string[]>> = {
+  login: ['auth.openai.com'],
+  account: ['auth.openai.com', 'chatgpt.com'],
+  inference: ['auth.openai.com', 'chatgpt.com'],
+  logout: ['auth.openai.com'],
+};
+
+export function codexOperationPlan(policy: Pick<CodexLaunchPolicy, 'kind' | 'read'>, dir: string, operation: CodexOperation): { needs: WallNeeds; environment: Record<string, string> } {
+  const environment: Record<string, string> = { CODEX_HOME: dir };
+  const read = [...policy.read, dir];
+  const inherit = ['CODEX_HOME'];
+  if (policy.kind === 'native' && process.platform === 'darwin') {
+    if (!trustedSystemCa(lstatSync(SYSTEM_CA))) throw new Error('The trusted macOS system CA bundle is unavailable.');
+    environment.SSL_CERT_FILE = SYSTEM_CA;
+    read.push(SYSTEM_CA);
+    inherit.push('SSL_CERT_FILE');
+  }
+  return {
+    needs: { hosts: policy.kind === 'native' ? [...nativeHosts[operation]] : [], read, write: [dir], inherit,
+      closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true },
+    environment,
+  };
+}
+
+// Use a service-lifetime private executable snapshot, independent of every
+// login. The standalone installation can live beneath a protected .codex
+// path. Copy only the executable, version-check the copy in an offline wall,
+// and never let an executor write it. An unsupported installation fails shut.
+export async function stageNativeCodexPolicy(source: string, hidden: readonly string[], wall: Wall): Promise<CodexLaunchPolicy> {
+  if (wall.containment.mode !== 'srt') throw new Error('Codex requires the sandbox runtime wall.');
+  const native = realpathSync(source);
+  if (!isExecutableFile(native)) throw new Error('The Codex executable is unavailable.');
+  const root = realpathSync(mkdtempSync(join(realpathSync('/tmp'), 'vgv-codex-program-')));
+  const release = (): void => rmSync(root, { recursive: true, force: true });
+  try {
+    if (hidden.some(path => within(root, realPath(path)))) throw new Error('The Codex program would be staged inside a protected directory.');
+    const program = join(root, 'codex');
+    const empty = join(root, 'empty');
+    mkdirSync(empty, { mode: 0o700 });
+    copyFileSync(native, program, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    chmodSync(program, 0o500);
+    const env = codexLoginEnvironment({ PATH: process.env.PATH, HOME: empty }, empty);
+    const wrapped = await wall.wrap([program, '--version'], { root: empty, source: empty, writable: false }, env,
+      { hosts: [], read: [program], inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true });
+    try {
+      const result = spawnSync(wrapped.argv[0]!, wrapped.argv.slice(1), { cwd: wrapped.cwd, env: wrapped.env, encoding: 'utf8', timeout: 5000, maxBuffer: 4096 });
+      if (result.status !== 0 || result.stdout.trim() !== `codex-cli ${CODEX_VERSION}`) throw new Error('The Codex executable does not have the qualified version.');
+    } finally { wrapped.release(); }
+    return { kind: 'native', program, version: CODEX_VERSION, read: [program], release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+// The bridge may be a package-manager wrapper with sibling programs and
+// libraries. Reuse only its own installation directory already approved for
+// the running service wall. System-installed bridges need no extra grant.
+export function loginBridgeRead(program: string, approved: readonly string[]): string[] {
+  const actual = realPath(program);
+  if (SYSTEM_DIRS.some(path => within(actual, realPath(path)))) return [];
+  const covering = approved.map(realPath).filter(path => within(actual, path)).sort((a, b) => b.length - a.length);
+  const permitted = covering[0];
+  if (!permitted) throw new Error('The sandbox runtime bridge is outside the approved wall directories.');
+  const cellar = actual.indexOf('/Cellar/');
+  const prefix = cellar > 0 ? actual.slice(0, cellar) : dirname(dirname(actual));
+  return [within(prefix, permitted) ? prefix : permitted];
+}
+
+export function codexLoginBridgeRead(path: string | undefined, approved: readonly string[]): string[] {
+  if (process.platform !== 'linux') return [];
+  const roots = [...SYSTEM_DIRS, ...approved].map(realPath);
+  const bridge = findProgram('socat', path, file => roots.some(root => within(realPath(file), root)));
+  if (bridge === null) throw new Error('The sandbox runtime bridge is unavailable in the approved wall directories.');
+  return loginBridgeRead(bridge, approved);
+}
+
+// Device authorization is done in the owner's CLI, using a separate scoped
+// SRT instance; the service holds the candidate reservation throughout. The
+// login has no project view and receives only the candidate grant, never the
+// service socket, existing grant, or the owner's agent configuration.
+export async function runCodexDeviceLogin(program: string, dir: string, grant: CodexLoginGrant, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const root = realpathSync(mkdtempSync(join(realpathSync('/tmp'), 'vgv-codex-sign-in-')));
+  const empty = join(root, 'empty');
+  mkdirSync(empty, { mode: 0o700 });
+  let wall: Wall | undefined;
+  let wrapped: WalledCommand | undefined;
+  let child: StartedChild | undefined;
+  let interrupted = false;
+  let succeeded = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stage = 'initialize its sandbox';
+  const interrupt = (): void => { interrupted = true; if (child) void stopGroup(child.record, 0); };
+  process.on('SIGINT', interrupt);
+  try {
+    const hidden = [...grant.hidden, ...codexOwnerPaths(env), join(env.HOME || homedir(), '.claude')];
+    wall = await detectWall({ mode: 'srt', read: grant.bridgeRead.join(delimiter), hidden, path: env.PATH, helperDir: join(root, 'wall'), log: message => process.stderr.write(`${message}\n`) });
+    if (interrupted) return false;
+    if (wall.containment.mode !== 'srt') throw new Error(wall.containment.detail ?? 'Sandbox runtime unavailable.');
+    stage = 'construct its scoped login wall';
+    const plan = codexOperationPlan(grant, dir, 'login');
+    wrapped = await wall.wrap([program, ...CODEX_AUTH_ARGS, 'login', '--device-auth'], { root: empty, source: empty, writable: false },
+      { ...codexLoginEnvironment(env, dir), ...plan.environment }, plan.needs);
+    if (interrupted) return false;
+    stage = 'start the scoped login process';
+    child = startChild(wrapped.argv, { cwd: wrapped.cwd, env: wrapped.env, onOutput: chunk => process.stdout.write(chunk) }, new Date().toISOString());
+    // The official device authorization is bounded to fifteen minutes.
+    timer = setTimeout(interrupt, 15 * 60_000);
+    const exit = await child.exited;
+    succeeded = exit.code === 0 && !interrupted;
+  } catch (error) {
+    process.stderr.write(`Codex sign-in could not ${stage}: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+  } finally {
+    if (timer) clearTimeout(timer);
+    process.off('SIGINT', interrupt);
+    if (child) {
+      if (!(await stopGroup(child.record, 0))) succeeded = false;
+      child.release();
+    }
+    wrapped?.release();
+    try { await wall?.close(); } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+  return succeeded;
+}

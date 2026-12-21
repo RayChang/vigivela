@@ -13,7 +13,7 @@ import type { LoginCancelResult, LoginCheckResult, LoginExchangeState, LoginPrep
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import type { LoginAgent, LoginShowResult, RpcMethod } from '../core/protocol.ts';
-import { CODEX_AUTH_ARGS, codexLoginEnvironment } from '../executor/codex-login.ts';
+import { runCodexDeviceLogin } from '../executor/codex-launch.ts';
 import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { keychainClosedProfile, signInCommand } from './format.ts';
 import { ask, yesNo } from './interactive.ts';
@@ -45,16 +45,17 @@ export async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: nu
 // The program's own sign-in, started in the owner's terminal with `dir` as its configuration directory. On a Mac under the
 // profile that closes the keychain, so that the login is kept as a file. While it runs the service is asked about the
 // reservation. True when it ended with 0.
-async function runSignIn(program: string, dir: string, agent: LoginAgent): Promise<boolean> {
+async function runSignIn(program: string, dir: string, agent: LoginAgent, grant?: LoginPrepareResult['codex']): Promise<boolean> {
   mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
   chmodSync(dirname(dir), 0o700);
   const codex = agent === 'codex-cli';
   if (codex) {
     mkdirSync(dir, { mode: 0o700 });
     chmodSync(dir, 0o700);
+    return grant ? runCodexDeviceLogin(program, dir, grant, process.env) : false;
   }
-  const env = codex ? codexLoginEnvironment(process.env, dir) : { ...process.env, CLAUDE_CONFIG_DIR: dir };
-  let argv = codex ? [program, ...CODEX_AUTH_ARGS, 'login', '--device-auth'] : [program, 'auth', 'login'];
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+  let argv = [program, 'auth', 'login'];
   if (process.platform === 'darwin') {
     const real = (path: string): string => {
       try {
@@ -147,7 +148,7 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
     out(`  ${label}'s own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`);
     if (process.platform === 'darwin') out(`  ${SIGN_IN_PROFILE_WORDS}`);
     signingIn = true;
-    const ended = await runSignIn(prepared.program, prepared.dir, agent).finally(() => {
+    const ended = await runSignIn(prepared.program, prepared.dir, agent, prepared.codex).finally(() => {
       signingIn = false;
     });
     if (broken) {
