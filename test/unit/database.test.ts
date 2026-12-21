@@ -300,7 +300,7 @@ test('a version 10 database keeps every usage record and system decision when th
     });
   }
   assert.deepEqual(Object.keys(after.usage_records?.[0] ?? {}).filter((c) => !(c in (expected.usage_records?.[0] ?? {}))), ['role_call_id', 'models', 'turns', 'duration_ms', 'end_kind']);
-  assert.deepEqual(Object.keys(after.system_decisions?.[0] ?? {}).filter((c) => !(c in (expected.system_decisions?.[0] ?? {}))), ['call_id', 'input_digest']);
+  assert.deepEqual(Object.keys(after.system_decisions?.[0] ?? {}).filter((c) => !(c in (expected.system_decisions?.[0] ?? {}))), ['call_id', 'input_digest', 'by_sign_in']);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
   assert.deepEqual(db.query("SELECT name FROM sqlite_schema WHERE name LIKE '%before_11'").all(), [], 'the copies used for the rebuild are gone');
   assert.deepEqual(

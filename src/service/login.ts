@@ -12,12 +12,15 @@ import {
   type LoginCancelResult,
   type LoginCheckResult,
   type LoginExchangeState,
+  type LoginRetried,
+  type LoginRetryFailed,
   type LoginPayerDifference,
   type LoginPrepareResult,
   type LoginReplaceResult,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
+import { retryBySignIn, type SignInRetries } from '../engine/login-retries.ts';
 import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -134,9 +137,10 @@ export type Repaired = 'nothing' | 'restored' | 'finished' | 'cleared' | 'comple
 // One function for the four states:
 //   `former` and no login in its own place: the first rename was made. The former is put back, the new login cleared, and
 //     the exchange recorded as failed.
-//   `former` and a login: both renames were made. The former is deleted; the exchange is recorded as renamed, then done.
+//   `former` and a login: both renames were made. The former is deleted; the exchange is recorded as renamed and left open.
 //   a login in the new place and no `former`: no rename was made. It is cleared, and a recorded exchange has failed.
-//   nothing in the new place, a login in its own, an exchange recorded and not finished: it was made. Recorded as done.
+//   nothing in the new place, a login in its own, an exchange recorded and not finished: it was made. Recorded as renamed and
+//     left open: its orders are retried after the engine has started, and the retries close it (finishExchange).
 // (Also: nothing in the new place and no login at all, with an exchange open: it has failed.) A finished exchange is never
 // changed. Whatever else lies in the new place is cleared: at the start no reservation holds it.
 export function repairLoginExchange(db: Database, loginDir: string, newPlace: string, now: () => string): Repaired {
@@ -146,14 +150,14 @@ export function repairLoginExchange(db: Database, loginDir: string, newPlace: st
   const hasFresh = kindOf(fresh) !== 'none';
   const hasLogin = kindOf(loginDir) !== 'none';
   const open = openExchange(db);
-  const finish = (done: boolean, reason: string): void => {
+  const finish = (_done: false, reason: string): void => {
     if (open === undefined) return;
-    transaction(db, () => {
-      if (done) {
-        markRenamed(db, open.exchangeId);
-        markDone(db, open.exchangeId, now());
-      } else markFailed(db, open.exchangeId, now(), reason);
-    });
+    transaction(db, () => markFailed(db, open.exchangeId, now(), reason));
+  };
+  // The exchange was made: it is recorded as renamed and stays open. The orders that waited are retried after the engine has
+  // started, and the record is closed with those retries (finishExchange), so that no later start retries them again.
+  const renamed = (): void => {
+    if (open !== undefined) transaction(db, () => markRenamed(db, open.exchangeId));
   };
   if (hasFormer && !hasLogin) {
     renameSync(former, loginDir);
@@ -164,7 +168,7 @@ export function repairLoginExchange(db: Database, loginDir: string, newPlace: st
   if (hasFormer) {
     rmSync(former, { recursive: true, force: true });
     clearNewPlace(newPlace);
-    finish(true, '');
+    renamed();
     return 'finished';
   }
   if (hasFresh) {
@@ -176,7 +180,7 @@ export function repairLoginExchange(db: Database, loginDir: string, newPlace: st
   if (placed) clearNewPlace(newPlace);
   if (open !== undefined) {
     if (hasLogin) {
-      finish(true, '');
+      renamed();
       return 'completed';
     }
     finish(false, 'The service ended with no login in place: the exchange was not made.');
@@ -185,7 +189,26 @@ export function repairLoginExchange(db: Database, loginDir: string, newPlace: st
   return 'nothing';
 }
 
-// --- The exchange --------------------------------------------------------------------------------------
+// --- The orders go on -----------------------------------------------------------------------------------
+
+// The orders that waited for the sign-in go on, and the record of the exchange is closed, in one database transaction: the
+// record changes from renamed to done only together with the retries, and the retries are made only while it says renamed.
+// So a service that ends before the commit retries them at the next start, and one that ends after it finds the record done
+// and retries nothing. Inside the transaction: the hold on the login is lifted, each order's blocks end by the person, its
+// state moves on, and the `shadow` conclusions beside are marked (src/engine/login-retries.ts). Outside it: the engine is
+// asked to go on with the orders (`kick`), which only starts their work, and the log. Null where no exchange is open (at a start: none that the repair left renamed).
+export function finishExchange(db: Database, now: () => string, log: (message: string) => void, options: { onlyRenamed?: boolean } = {}): ({ exchangeId: string } & SignInRetries) | null {
+  const open = openExchange(db);
+  if (open === undefined || (options.onlyRenamed === true && open.state !== 'renamed')) return null;
+  return transaction(db, () => {
+    markRenamed(db, open.exchangeId);
+    const retried = retryBySignIn(db, open.who, now(), log);
+    markDone(db, open.exchangeId, now());
+    return { exchangeId: open.exchangeId, ...retried };
+  });
+}
+
+// --- The exchange ----------------------------------------------------------------------------------------
 
 export interface ExchangerDeps {
   db: Database;
@@ -206,6 +229,8 @@ export interface ExchangerDeps {
   // Ends the service on purpose between two steps, in a test.
   fault?: (point: ExchangePoint) => void;
   deviceOf?: (path: string) => number;
+  // The engine goes on with an order that was retried (its work starts; nothing of the retry is written there).
+  kick?: (orderId: string) => void;
 }
 
 type Reservation = {
@@ -216,6 +241,9 @@ type Reservation = {
   checked: string | null;
   state: 'holds' | 'done' | 'ended';
   reason: string | null;
+  // The orders that went on and those that could not, once the exchange is done.
+  went: LoginRetried[];
+  failed: LoginRetryFailed[];
   cancel: () => void;
 };
 
@@ -243,7 +271,7 @@ export class LoginExchanger {
     }
     const made = makeNewPlace(loginDir, this.deps.deviceOf === undefined ? {} : { deviceOf: this.deps.deviceOf });
     if (!made.ok) throw new VigivelaError('unsafe_directory', made.reason);
-    const reservation: Reservation = { id: newId('lgr'), place: made.place, dir: made.dir, checked: null, state: 'holds', reason: null, cancel: () => {} };
+    const reservation: Reservation = { id: newId('lgr'), place: made.place, dir: made.dir, checked: null, state: 'holds', reason: null, went: [], failed: [], cancel: () => {} };
     this.current = reservation;
     this.keepAlive(reservation);
     return { schemaVersion: SCHEMA_VERSION, reservation: reservation.id, dir: made.dir, program: await this.deps.program(), lapseSeconds: this.deps.lapseMs / 1000 };
@@ -292,10 +320,9 @@ export class LoginExchanger {
       at('after_second_rename');
       rmSync(join(held.place, 'former'), { recursive: true, force: true });
       at('after_delete');
-      transaction(this.deps.db, () => {
-        markRenamed(this.deps.db, id2);
-        markDone(this.deps.db, id2, this.deps.now());
-      });
+      const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log);
+      held.went = closed?.went ?? [];
+      held.failed = closed?.failed ?? [];
       clearNewPlace(held.place);
     } catch (error) {
       // A step failed: the same repair as at a start puts the files in order. Where both renames were made the new login is in
@@ -309,6 +336,15 @@ export class LoginExchanger {
       }
       const newInForce = repaired === 'finished' || repaired === 'completed';
       if (newInForce) {
+        // The record was left open by the repair: the orders go on now, if they can, or at the next start.
+        try {
+          const closed = finishExchange(this.deps.db, this.deps.now, this.deps.log);
+          held.went = closed?.went ?? [];
+          held.failed = closed?.failed ?? [];
+        } catch {
+          this.deps.log('claude login: the orders that waited could not be retried now; the next start retries them');
+        }
+        this.kickAll(held.went);
         this.end(held, 'done', null);
         throw new VigivelaError('internal', 'A step after the renames failed, but the new login is in force. Nothing more is needed.');
       }
@@ -316,7 +352,8 @@ export class LoginExchanger {
       this.end(held, 'ended', `The exchange could not be made. ${words}`);
       throw new VigivelaError('internal', `The exchange could not be made. ${words} Nothing of it was changed.`);
     }
-    this.deps.log('claude login: exchanged');
+    this.deps.log(`claude login: exchanged; ${held.went.length} order(s) went on`);
+    this.kickAll(held.went);
     this.end(held, 'done', null);
     return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
   }
@@ -329,7 +366,7 @@ export class LoginExchanger {
       this.keepAlive(r);
       return { schemaVersion: SCHEMA_VERSION, state: 'holds' };
     }
-    return r.state === 'done' ? { schemaVersion: SCHEMA_VERSION, state: 'done' } : { schemaVersion: SCHEMA_VERSION, state: 'ended', reason: r.reason ?? 'The sign-in ended.' };
+    return r.state === 'done' ? { schemaVersion: SCHEMA_VERSION, state: 'done', orders: r.went, failed: r.failed } : { schemaVersion: SCHEMA_VERSION, state: 'ended', reason: r.reason ?? 'The sign-in ended.' };
   }
 
   // Breaking the command off: nothing changes and the new place is cleared. Safe to ask twice.
@@ -344,6 +381,10 @@ export class LoginExchanger {
   stop(): void {
     const r = this.current;
     if (r?.state === 'holds') this.end(r, 'ended', 'The service stopped.');
+  }
+
+  private kickAll(orders: LoginRetried[]): void {
+    for (const o of orders) this.deps.kick?.(o.orderId);
   }
 
   private held(id: string): Reservation {

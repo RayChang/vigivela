@@ -6,12 +6,14 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { interruptWords } from '../../src/cli/login.ts';
+import { interruptWords, wentOnWords } from '../../src/cli/login.ts';
 import { Turns } from '../../src/engine/turns.ts';
 import type { ClaudeCodeHost } from '../../src/executor/claude-code.ts';
-import { LoginExchanger, checkNewLogin, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
+import { LoginExchanger, checkNewLogin, finishExchange, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
 import { insertWanted, listExchanges, markRenamed, openExchange } from '../../src/store/login-exchanges.ts';
+import { getOrderById } from '../../src/store/orders.ts';
+import { seedOrder, seedProject } from '../helpers/waiting-orders.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -59,7 +61,7 @@ test('repair: former and no login: the former is put back, the new login cleared
   assert.deepEqual(listExchanges(p.db).map((e) => [e.exchangeId, e.state]), [[id, 'failed']]);
 });
 
-test('repair: former and a login: the former is deleted, and the exchange is recorded as renamed and then done', async () => {
+test('repair: former and a login: the former is deleted, and the exchange is recorded as renamed and left open for its retries', async () => {
   const p = await place();
   writeLoginAt(p.loginDir, FRESH);
   writeLoginAt(join(p.newPlace, 'former'), FORMER);
@@ -68,7 +70,10 @@ test('repair: former and a login: the former is deleted, and the exchange is rec
   assert.equal(textAt(p.loginDir), FRESH);
   assert.equal(existsSync(p.newPlace), false);
   const [row] = listExchanges(p.db);
-  assert.deepEqual([row?.exchangeId, row?.state, row?.endedAt], [id, 'done', now()]);
+  assert.deepEqual([row?.exchangeId, row?.state, row?.endedAt], [id, 'renamed', null]);
+  assert.equal(openExchange(p.db)?.exchangeId, id, 'it stays open until its retries close it (finishExchange)');
+  assert.equal(finishExchange(p.db, now, () => {}, { onlyRenamed: true })?.exchangeId, id);
+  assert.deepEqual(listExchanges(p.db).map((e) => e.state), ['done']);
 });
 
 test('repair: a login in the new place and no former: it is cleared and the exchange is recorded as not made', async () => {
@@ -91,6 +96,8 @@ test('repair: nothing in the new place, a login in its own and an exchange not f
     if (state === 'renamed') markRenamed(p.db, id);
     assert.equal(repairLoginExchange(p.db, p.loginDir, p.newPlace, now), 'completed');
     assert.equal(textAt(p.loginDir), FRESH);
+    assert.deepEqual(listExchanges(p.db).map((e) => e.state), ['renamed'], 'counted as made; its retries are made after the engine has started, and close it');
+    finishExchange(p.db, now, () => {}, { onlyRenamed: true });
     assert.deepEqual(listExchanges(p.db).map((e) => e.state), ['done']);
   }
 });
@@ -113,6 +120,7 @@ test('repair: nothing to repair changes nothing; a finished exchange is never ch
   assert.equal(textAt(p.loginDir), FORMER);
   const id = insertWanted(p.db, { who: 'person:ray', payer: 'subscription:max', at: now() });
   repairLoginExchange(p.db, p.loginDir, p.newPlace, now);
+  finishExchange(p.db, now, () => {}, { onlyRenamed: true });
   assert.equal(openExchange(p.db), undefined);
   assert.throws(() => p.db.run("UPDATE login_exchanges SET state = 'failed' WHERE exchange_id = ?", [id]), /kept as it was/);
   assert.throws(() => p.db.run('DELETE FROM login_exchanges'), /kept/);
@@ -187,6 +195,7 @@ interface Rig {
   fire: () => void;
   points: ExchangePoint[];
   probed: string[];
+  kicked: string[];
 }
 
 async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: ExchangePoint) => void): Promise<Rig> {
@@ -195,6 +204,7 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
   let lapse: (() => void) | null = null;
   const points: ExchangePoint[] = [];
   const probed: string[] = [];
+  const kicked: string[] = [];
   const exchanger = new LoginExchanger({
     db: p.db,
     now,
@@ -207,6 +217,7 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
       probed.push(dir);
       return { status: 'ready', program: '/bin/claude', version: '9.9.9', billingSource: 'subscription:max', detail: null, ...probe };
     },
+    kick: (id) => kicked.push(id),
     lapseMs: 60_000,
     schedule: (fn) => {
       lapse = fn;
@@ -219,7 +230,7 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
       failAt?.(point);
     },
   });
-  return { p, exchanger, turns, fire: () => lapse?.(), points, probed };
+  return { p, exchanger, turns, fire: () => lapse?.(), points, probed, kicked };
 }
 
 const signedIn = (_r: Rig, dir: string): void => writeLoginAt(dir, FRESH);
@@ -273,7 +284,7 @@ test('the exchange is refused while any Claude Code program runs, keeps the rese
   assert.deepEqual(r.exchanger.replace(held.reservation, checked.payer, 'ray'), { schemaVersion: 1, state: 'wanted' });
   assert.equal(textAt(r.p.loginDir), FRESH);
   assert.equal(existsSync(r.p.newPlace), false);
-  assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'done' });
+  assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'done', orders: [], failed: [] });
   assert.deepEqual(r.points, ['after_record', 'after_first_rename', 'after_second_rename', 'after_delete']);
   const [row] = listExchanges(r.p.db);
   assert.deepEqual([row?.who, row?.payer, row?.state], ['person:ray', 'subscription:max', 'done']);
@@ -326,10 +337,33 @@ test('a step that fails says which login is in force: the former before the seco
   }
 });
 
+test('the exchange retries the orders that waited, as the person who signed in, closes its record with them, and says which went on', async () => {
+  const r = await rig();
+  const project = seedProject(r.p.db, '/tmp/p', 'claude-code', 'subscription:max');
+  const waiting = seedOrder(r.p.db, project, { cause: 'login' });
+  const other = seedOrder(r.p.db, project, { cause: 'question' });
+  writeLoginAt(r.p.loginDir, FORMER);
+  const held = await r.exchanger.prepare();
+  signedIn(r, held.dir);
+  const checked = await r.exchanger.check(held.reservation);
+  r.exchanger.replace(held.reservation, checked.payer, 'ray');
+  assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'done', orders: [{ orderId: waiting, projectId: project, root: '/tmp/p' }], failed: [] });
+  assert.deepEqual(r.kicked, [waiting]);
+  assert.equal(getOrderById(r.p.db, waiting)?.state, 'queued');
+  assert.equal(getOrderById(r.p.db, other)?.state, 'waiting_for_person');
+  assert.deepEqual(listExchanges(r.p.db).map((e) => [e.who, e.state]), [['person:ray', 'done']]);
+});
+
 test('what a Ctrl-C prints is true of where the command was: a cancel before the exchange, none after it is asked for', () => {
   assert.match(interruptWords('preparing'), /Nothing was changed\. A reservation, if one was made, lapses by itself/);
   assert.equal(interruptWords('held'), 'Broken off. Nothing was changed.');
   const after = interruptWords('exchanging');
   assert.doesNotMatch(after, /Nothing was changed/);
   assert.match(after, /goes on in the service/);
+});
+
+test('the ending of the command lists the orders that went on with their projects, those that could not with why, or says that none waited', () => {
+  assert.deepEqual(wentOnWords({ orders: [], failed: [] }), ['No order waited for the login.']);
+  const lines = wentOnWords({ orders: [{ orderId: 'ord_1', root: '/p/one' }], failed: [{ orderId: 'ord_2', root: '/p/two', reason: 'The order does not wait for a retry.' }] });
+  assert.deepEqual(lines, ['1 order(s) that waited for the login went on:', '  ord_1  /p/one', '1 order(s) could not go on:', '  ord_2  /p/two  The order does not wait for a retry.']);
 });

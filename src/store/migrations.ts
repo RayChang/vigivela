@@ -930,6 +930,15 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // A retry made by signing in again (src/engine/login-retries.ts) is recorded beside the conclusion of the rules that
+    // waited for a person, in `shadow`: by_sign_in is 1 there. Such a row is not a person agreeing or disagreeing with the
+    // rules, so the counts of agreement leave it out. Additive; every earlier row reads NULL.
+    version: 24,
+    sql: `
+      ALTER TABLE system_decisions ADD COLUMN by_sign_in INTEGER CHECK (by_sign_in IN (1));
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

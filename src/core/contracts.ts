@@ -1458,8 +1458,20 @@ export interface LoginReplaceResult {
 // login.exchange { reservation }: the state of the reservation. Each question keeps it alive.
 export type LoginExchangeState =
   | { schemaVersion: typeof SCHEMA_VERSION; state: 'holds' }
-  | { schemaVersion: typeof SCHEMA_VERSION; state: 'done' }
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'done'; orders: LoginRetried[]; failed: LoginRetryFailed[] }
   | { schemaVersion: typeof SCHEMA_VERSION; state: 'ended'; reason: string };
+
+// An order that waited for the login or for the limit of a subscription, and went on when the owner signed in again.
+export interface LoginRetried {
+  orderId: string;
+  projectId: string;
+  root: string;
+}
+
+// One that could not be retried then, with the reason (it names nothing of a login).
+export interface LoginRetryFailed extends LoginRetried {
+  reason: string;
+}
 
 // login.cancel { reservation }: nothing changes, and the new place is cleared.
 export interface LoginCancelResult {

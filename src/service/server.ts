@@ -85,7 +85,7 @@ import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { acquireServiceLock } from './lock.ts';
-import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
+import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
 export type Logger = (message: string) => void;
 
@@ -471,6 +471,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       engine.turns.counted('look', () =>
         probeClaudeCode({ ...process.env, CLAUDE_CONFIG_DIR: dir }, { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir }, { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
       ),
+    kick: (orderId) => engine.kick(orderId),
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
     fault: (point) => {
       if (!exchangeFaults.has(point)) return;
@@ -556,6 +557,17 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
 
   log(`service ${VERSION} listening on ${paths.socketPath} (pid ${process.pid}, state ${paths.stateDir})`);
   engine.recover();
+  // An exchange the repair found made, with its orders not yet retried: they go on now that the engine is running, and the
+  // record is closed in the same transaction as the retries, so that a later start retries nothing again.
+  try {
+    const closed = finishExchange(db, now, log, { onlyRenamed: true });
+    if (closed !== null) {
+      log(`claude login: the exchange left open went on after the start: ${closed.went.length} order(s) retried, ${closed.failed.length} not`);
+      for (const o of closed.went) engine.kick(o.orderId);
+    }
+  } catch (error) {
+    log(`claude login: the orders that waited could not be retried at the start: ${(error as Error).message}`);
+  }
   notices.start();
   return { health, closed, close };
 }

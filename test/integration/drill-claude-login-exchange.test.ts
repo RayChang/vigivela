@@ -1,6 +1,7 @@
-// Drills "A safe change of account" (`vigivela login`, spec section 5, slice 4a; acceptance 14, 15, 17 and 18). The program is
+// Drills "A safe change of account" (`vigivela login`, spec section 5, slices 4a and 4b; acceptance 13, 14, 15, 17 and 18). The program is
 // the stand-in (test/helpers/fake-claude.ts); the owner is played through a pseudo-terminal. Every login is made up and holds
 // a planted word, which no output, log or record may carry.
+import { Database } from 'bun:sqlite';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -8,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXCHANGE_POINTS } from '../../src/service/login.ts';
 import { BILLING, choose, config, doneAnswer, markerId, proposalAnswer, setupClaude, SUBSCRIPTION, standInPaths, type ClaudeDrill, type FakeScript } from '../helpers/claude.ts';
-import { canTalk, cleanup, openTerminal, queryDb, runCli, startService, waitFor, type Sandbox, type TerminalSession } from '../helpers/harness.ts';
-import { decideOk, pendingKind, serviceRpc, status, submit, until } from '../helpers/orders.ts';
+import { canTalk, cleanup, makeProject, openTerminal, queryDb, runCli, startService, waitFor, type Sandbox, type TerminalSession } from '../helpers/harness.ts';
+import { acceptPolicy, decideOk, inState, pendingKind, serviceRpc, status, submit, until } from '../helpers/orders.ts';
 import { wallEnv } from '../helpers/wall.ts';
 
 afterEach(cleanup);
@@ -91,13 +92,19 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
 });
 
 test.skipIf(!canTalk)('(15) a service ended between each two steps of the exchange starts with one whole login, the former or the new, the check of its place passes, and the record says what became of it', async () => {
-  const d = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION } }), {}, { choose: false });
+  // An order that waits for the limit of the subscription: the orders that waited are retried once by the exchange, also when
+  // the service ended after the renames and before the record closed (the repair at the start, then the retries).
+  const atLimit = { failure: { status: 429, text: "You've hit your weekly limit · resets 1am (Asia/Taipei)" } };
+  const d = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [{ match: 'alpha', intake: Array.from({ length: 20 }, () => atLimit), execute: [] }] }));
+  const waiting = await submit(d, 'Do the alpha work');
+  await until(d, waiting, 'the refusal', inState('waiting_for_executor'));
+  const retries = (): number => queryDb<{ n: number }>(d.sb, "SELECT COUNT(*) AS n FROM order_events WHERE order_id = ? AND kind = 'retry' AND actor LIKE 'person:%'", waiting)[0]?.n ?? 0;
   // Where each point leaves the files: the first two before the new login took its place, the other two after.
-  const expected: Record<string, { word: string; repaired: string; state: string }> = {
-    after_record: { word: FORMER_WORD, repaired: 'cleared', state: 'failed' },
-    after_first_rename: { word: FORMER_WORD, repaired: 'restored', state: 'failed' },
-    after_second_rename: { word: NEW_WORD, repaired: 'finished', state: 'done' },
-    after_delete: { word: NEW_WORD, repaired: 'completed', state: 'done' },
+  const expected: Record<string, { word: string; repaired: string; state: string; retried: number }> = {
+    after_record: { word: FORMER_WORD, repaired: 'cleared', state: 'failed', retried: 0 },
+    after_first_rename: { word: FORMER_WORD, repaired: 'restored', state: 'failed', retried: 0 },
+    after_second_rename: { word: NEW_WORD, repaired: 'finished', state: 'done', retried: 1 },
+    after_delete: { word: NEW_WORD, repaired: 'completed', state: 'done', retried: 2 },
   };
   assert.deepEqual([...EXCHANGE_POINTS], Object.keys(expected), 'every point of the exchange is drilled');
   const logs: string[] = [];
@@ -126,6 +133,15 @@ test.skipIf(!canTalk)('(15) a service ended between each two steps of the exchan
     assert.deepEqual([shown.ok, shown.present], [true, true], `${point}: the check of the place passes`);
     assert.equal(exchanges(d.sb).length, n);
     assert.equal(exchanges(d.sb).at(-1)?.state, want.state, point);
+    // The order that waited was retried once by the start's repair (where the exchange counts as made), and a second start
+    // does not retry it again: the record was closed with the retry. Where the exchange failed, nobody retried it.
+    await waitFor(`${point}: the retries of the start`, async () => (retries() >= want.retried ? true : undefined));
+    await until(d, waiting, `${point}: refused again`, inState('waiting_for_executor'));
+    assert.equal(retries(), want.retried, point);
+    await d.service.stop();
+    d.service = await startService(d.sb);
+    logs.push(d.service.log());
+    assert.equal(retries(), want.retried, `${point}: a later start retries nothing again`);
   }
   assert.ok(![...logs, databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)), 'no login word is logged or recorded');
 });
@@ -172,7 +188,9 @@ test.skipIf(!canTalk)('(17, 18) with another plan the owner is asked first and a
   const peeked = JSON.parse(readFileSync(join(d.project, 'peeked.json'), 'utf8')) as Record<string, string[] | string>;
   // A hidden directory shows as empty or missing, and a file in it as an error: never a name or a byte of the new login.
   for (const path of peeks(d.sb)) assert.ok(JSON.stringify(peeked[path]) === '[]' || /^\(E/.test(String(peeked[path])), `${path} could not be read behind the wall: ${JSON.stringify(peeked[path])}`);
-  assert.deepEqual(peeked[peeks(d.sb)[0] ?? ''], [], 'the new place is shown empty');
+  // The two walls hide it differently: bwrap shows an empty directory, the Mac's sandbox-exec a missing one. Both mean "cannot be read".
+  const shownNew = peeked[peeks(d.sb)[0] ?? ''];
+  assert.ok(JSON.stringify(shownNew) === '[]' || /ENOENT/.test(String(shownNew)), `the new place is shown empty or missing: ${JSON.stringify(shownNew)}`);
   assert.ok(!JSON.stringify(peeked).includes(NEW_WORD), 'no word of the new login was seen');
 
   t.send('n\n');
@@ -267,4 +285,111 @@ test('outside a terminal vigivela login starts nothing, says what it would do an
   assert.equal(d.fake.logins().length, 0);
   assert.deepEqual(snapshot(loginDirOf(d.sb)), before);
   assert.equal(existsSync(newPlaceOf(d.sb)), false);
+});
+
+// Acceptance 13: after `vigivela login` the orders that waited for the limit of the subscription or for a login go on, in every
+// project on Claude Code, each once; what waits for a person for another cause, or is not worked by Claude Code, stays; the hold
+// is lifted; and in `shadow` the retry is recorded as made by a sign-in and is not counted as agreeing with the rules.
+test.skipIf(!canTalk)('(13) after login the orders that waited for the limit or a login go on once each in every project, the others stay, the hold is lifted, and a retry in shadow is recorded as made by a sign-in', async () => {
+  const atLimit = { failure: { status: 429, text: "You've hit your weekly limit · resets 1am (Asia/Taipei)" } };
+  const question = { answer: { outcome: 'question', question: { question: 'In which language?', evidence: ['The request names none.'], expectedDecision: 'A language.', category: 'choice_within_agreement' } } };
+  const draft = { answer: proposalAnswer() };
+  const refusing = (): FakeScript => ({
+    auth: SUBSCRIPTION,
+    authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION },
+    scenarios: [
+      { match: 'alpha', intake: [atLimit] },
+      { match: 'golf', intake: [atLimit] },
+      { match: 'bravo', intake: [atLimit] },
+      { match: 'charlie', intake: [atLimit] },
+      { match: 'delta', intake: [question] },
+    ],
+  });
+  const working = (): FakeScript => ({
+    ...refusing(),
+    scenarios: [...['alpha', 'golf', 'bravo', 'charlie', 'echo', 'foxtrot'].map((match) => ({ match, intake: [draft] })), { match: 'delta', intake: [question] }],
+  });
+  const d = await setupClaude(refusing(), {}, { wall: 'srt' });
+  putFormer(d.sb);
+  const addProject = async (name: string): Promise<{ sb: Sandbox; project: string }> => {
+    const project = await makeProject(d.sb, name);
+    const init = await runCli(d.sb, project, ['init', '--accept-discovered', '--json']);
+    assert.equal(init.code, 0, init.stdout + init.stderr);
+    assert.equal((await choose({ sb: d.sb, project }, 'claude-code', ['--billing', BILLING])).code, 0);
+    return { sb: d.sb, project };
+  };
+  const one = { sb: d.sb, project: d.project };
+  const two = await addProject('project-two');
+  const three = await addProject('project-three');
+  const four = await addProject('project-four');
+  // Project one: the service tries again by itself (a try is pending). Project two: the rules are in shadow. Project three: no
+  // rules, so a person's retry. Project four: its executor is taken away later.
+  await acceptPolicy(one, { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 600 } });
+  await acceptPolicy(two, { gates: { resume: 'shadow' } });
+
+  const alpha = await submit(one, 'Do the alpha work');
+  const golf = await submit(one, 'Do the golf work');
+  const delta = await submit(one, 'Do the delta work');
+  const bravo = await submit(two, 'Do the bravo work');
+  const charlie = await submit(three, 'Do the charlie work');
+  await until(one, alpha, 'a pending try', inState('waiting_for_executor'));
+  await until(one, golf, 'a pending try', inState('waiting_for_executor'));
+  await until(one, delta, 'the question', pendingKind('answer_question'));
+  await until(two, bravo, 'the wait', inState('waiting_for_executor'));
+  await until(three, charlie, 'the wait', inState('waiting_for_executor'));
+  // The agent's login ends: orders submitted now wait for a login.
+  writeFileSync(join(loginDirOf(d.sb), '.credentials.json'), `{"fake":true,"marker":"${FORMER_WORD}","freshUntil":null,"ended":false,"auth":{"loggedIn":false}}\n`);
+  const echo = await submit(one, 'Do the echo work');
+  const foxtrot = await submit(four, 'Do the foxtrot work');
+  await until(one, echo, 'the wait for a login', inState('waiting_for_executor'));
+  await until(four, foxtrot, 'the wait for a login', inState('waiting_for_executor'));
+  assert.equal((await choose(four, 'none')).code, 0, 'the executor of project four is taken away: its order is not Claude Code');
+
+  // While the service is stopped: golf is at a bound (the service's own try withdrawn, a person's retry left), and a hold stands.
+  await d.service.stop();
+  const db = new Database(d.sb.dbPath);
+  db.query('UPDATE blocks SET resume_at = NULL, wait_version = NULL, rung = 4 WHERE order_id = ? AND ended_at IS NULL').run(golf);
+  db.query("INSERT INTO login_holds (hold_id, kind, at, cause) VALUES ('hld_drill', 'set', ?, ?)").run(new Date().toISOString(), JSON.stringify({ orderId: null, attemptId: null, tryoutId: null, usage: [] }));
+  db.close();
+  d.service = await startService(d.sb);
+  await d.fake.set(working());
+  const waiting = [alpha, golf, bravo, charlie, echo];
+  const staying = [delta, foxtrot];
+  const retries = (id: string): number => queryDb<{ n: number }>(d.sb, "SELECT COUNT(*) AS n FROM order_events WHERE order_id = ? AND kind = 'retry' AND actor LIKE 'person:%'", id)[0]?.n ?? 0;
+  // Behind the wall the stand-in notes no calls, so the attempts of the order are counted.
+  const intakeCalls = (id: string): number => queryDb<{ n: number }>(d.sb, "SELECT COUNT(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'intake'", id)[0]?.n ?? 0;
+  const alphaCalls = intakeCalls(alpha);
+  const before = Object.fromEntries([...waiting, ...staying].map((id) => [id, retries(id)]));
+
+  const t = await startLogin(d.sb);
+  await t.waitFor('ok    signed in for Vigivela', 60_000);
+  const done = await t.end();
+  assert.equal(done.code, 0, done.stdout);
+  // The command's ending lists the orders that went on, with their projects, and not the others.
+  for (const [id, project] of [[alpha, one], [golf, one], [bravo, two], [charlie, three], [echo, one]] as const) {
+    assert.ok(done.stdout.includes(id) && done.stdout.includes(project.project), `${id} is listed with its project`);
+  }
+  for (const id of staying) assert.ok(!done.stdout.includes(id), `${id} is not listed`);
+
+  // Each went on once, and the pending try of the service fell away: alpha was tried once more, not twice.
+  for (const [id, project] of [[alpha, one], [golf, one], [bravo, two], [charlie, three], [echo, one]] as const) {
+    await until(project, id, `${id} went on`, pendingKind('approve_revision'));
+    assert.equal(retries(id), (before[id] ?? 0) + 1, `${id} was retried once`);
+    assert.equal(queryDb<{ n: number }>(d.sb, "SELECT COUNT(*) AS n FROM order_events WHERE order_id = ? AND kind = 'resumed'", id)[0]?.n, 0, `${id}: the service's own try did not follow`);
+  }
+  assert.equal(intakeCalls(alpha) - alphaCalls, 1, 'the order whose try was pending is tried once');
+  // The others stayed.
+  assert.equal(retries(delta), before[delta]);
+  assert.equal((await status(one, delta)).pendingDecision?.kind, 'answer_question');
+  assert.equal(retries(foxtrot), before[foxtrot]);
+  assert.equal((await status(four, foxtrot)).state, 'waiting_for_executor');
+  // The hold was lifted in the name of the person who signed in.
+  const holds = queryDb<{ kind: string; cause: string }>(d.sb, 'SELECT kind, cause FROM login_holds ORDER BY rowid');
+  assert.deepEqual(holds.map((h) => h.kind), ['set', 'lift']);
+  assert.ok((JSON.parse(holds[1]?.cause ?? '{}') as { person?: string }).person?.startsWith('person:'));
+  // In shadow the retry is recorded as made by a sign-in; it is neither agreeing nor disagreeing with the rules.
+  const decisions = queryDb<{ gate: string; mode: string; person_command: string | null; agreed: number | null; by_sign_in: number | null }>(d.sb, 'SELECT gate, mode, person_command, agreed, by_sign_in FROM system_decisions WHERE order_id = ?', bravo);
+  assert.deepEqual(decisions.map((x) => [x.gate, x.mode, x.person_command, x.agreed, x.by_sign_in]), [['resume', 'shadow', 'retry', null, 1]]);
+  assert.deepEqual(exchanges(d.sb).map((e) => e.state), ['done']);
+  assert.ok(![done.stdout, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)));
 });

@@ -70,6 +70,8 @@ export interface SystemDecisionRow {
   // cannot be said (the service concluded that a person must decide, or the
   // person has not decided).
   agreed: boolean | null;
+  // The owner's sign-in retried the order, not a person deciding the gate (src/engine/login-retries.ts).
+  bySignIn?: boolean;
 }
 
 interface RawSystemDecision {
@@ -90,6 +92,7 @@ interface RawSystemDecision {
   person_actor: string | null;
   person_at: string | null;
   agreed: number | null;
+  by_sign_in: number | null;
 }
 
 function toDecision(r: RawSystemDecision): SystemDecisionRow {
@@ -111,6 +114,7 @@ function toDecision(r: RawSystemDecision): SystemDecisionRow {
     personActor: r.person_actor,
     personAt: r.person_at,
     agreed: r.agreed === null ? null : r.agreed === 1,
+    bySignIn: r.by_sign_in === 1,
   };
 }
 
@@ -118,7 +122,7 @@ function toDecision(r: RawSystemDecision): SystemDecisionRow {
 // given, for a conclusion a role reached.
 export function insertSystemDecision(
   db: Database,
-  d: Omit<SystemDecisionRow, 'personCommand' | 'personActor' | 'personAt' | 'agreed'> & { callId?: string | null; inputDigest?: string | null },
+  d: Omit<SystemDecisionRow, 'personCommand' | 'personActor' | 'personAt' | 'agreed' | 'bySignIn'> & { callId?: string | null; inputDigest?: string | null },
 ): void {
   db.query(
     `INSERT INTO system_decisions (decision_id, project_id, order_id, revision, gate, mode, decider, verdict, reason, policy_digest, rule_id, state_version, decided_at, call_id, input_digest)
@@ -155,6 +159,13 @@ export function recordPersonDecision(db: Database, orderId: string, stateVersion
   }
 }
 
+// An owner who signed in again retried an order that waited at `stateVersion` (src/engine/login-retries.ts). A conclusion
+// of the rules beside it is marked as answered by the sign-in, and `agreed` stays empty: it is neither a person agreeing
+// with the rules nor disagreeing, and shadowCounts leaves the row out.
+export function recordSignInDecision(db: Database, orderId: string, stateVersion: number, actor: string, now: string): void {
+  db.query("UPDATE system_decisions SET person_command = 'retry', person_actor = ?, person_at = ?, agreed = NULL, by_sign_in = 1 WHERE order_id = ? AND state_version = ? AND person_command IS NULL").run(actor, now, orderId, stateVersion);
+}
+
 export function listSystemDecisions(db: Database, orderId: string): SystemDecisionRow[] {
   return db.query<RawSystemDecision, [string]>('SELECT * FROM system_decisions WHERE order_id = ? ORDER BY decided_at, rowid').all(orderId).map(toDecision);
 }
@@ -169,7 +180,7 @@ export function shadowCounts(db: Database, projectId: string): ShadowCount[] {
       `SELECT gate,
               SUM(CASE WHEN verdict IN ('allow', 'deny') AND agreed IS NOT NULL THEN 1 ELSE 0 END) AS decided,
               SUM(CASE WHEN verdict IN ('allow', 'deny') AND agreed = 1 THEN 1 ELSE 0 END) AS agreed,
-              SUM(CASE WHEN verdict = 'escalate' AND person_command IS NOT NULL THEN 1 ELSE 0 END) AS escalated,
+              SUM(CASE WHEN verdict = 'escalate' AND person_command IS NOT NULL AND by_sign_in IS NULL THEN 1 ELSE 0 END) AS escalated,
               SUM(CASE WHEN person_command IS NULL THEN 1 ELSE 0 END) AS waiting
        FROM system_decisions WHERE project_id = ? AND mode = 'shadow' GROUP BY gate ORDER BY gate`,
     )

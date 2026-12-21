@@ -195,9 +195,13 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
         }
       }
     }
+    let finished: Extract<LoginExchangeState, { state: 'done' }> | null = null;
     for (;;) {
       const state = await call<LoginExchangeState>('login.exchange', { reservation });
-      if (state.state === 'done') break;
+      if (state.state === 'done') {
+        finished = state;
+        break;
+      }
       if (state.state === 'ended') {
         out(`  problem  ${state.reason}`);
         reservation = null;
@@ -207,11 +211,27 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     }
     reservation = null;
     out(`  ok    signed in for Vigivela; the login is kept at ${own}`);
+    if (finished !== null) for (const line of wentOnWords(finished)) out(`  ${line}`);
     return 'done';
   } finally {
     if (beat !== undefined) clearInterval(beat);
     process.off('SIGINT', onInterrupt);
   }
+}
+
+// What became of the orders that waited for the login: those that went on, and those that could not, with the reason.
+export function wentOnWords(done: { orders: { orderId: string; root: string }[]; failed: { orderId: string; root: string; reason: string }[] }): string[] {
+  const lines: string[] = [];
+  if (done.orders.length === 0 && done.failed.length === 0) return ['No order waited for the login.'];
+  if (done.orders.length > 0) {
+    lines.push(`${done.orders.length} order(s) that waited for the login went on:`);
+    for (const o of done.orders) lines.push(`  ${o.orderId}  ${o.root}`);
+  }
+  if (done.failed.length > 0) {
+    lines.push(`${done.failed.length} order(s) could not go on:`);
+    for (const o of done.failed) lines.push(`  ${o.orderId}  ${o.root}  ${o.reason}`);
+  }
+  return lines;
 }
 
 // The command's own words for the sign-in it would start, outside a terminal.
