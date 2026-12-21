@@ -4,9 +4,9 @@ summary: Pitfalls found while building the policy file, admission and change by 
 category: lessons
 tags: [lessons, authorization, testing]
 status: seedling
-sources: [tasks/2026-12-12-policy-and-rules/todo.md]
+sources: [tasks/2026-12-12-policy-and-rules/todo.md, tasks/2026-12-21-accept-new-basic-policy/todo.md]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-21
 ---
 
 # Policy and rules lessons
@@ -36,3 +36,9 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The mutation script changes one source line at a time and restores it. The session was about to end while the script was still running; had it been interrupted between a change and its restore, a deliberately broken rule would have stayed in the working tree, in a file full of other uncommitted work, with nothing to say which line it was.
 - **Signal.** Writing the handoff: "nothing is committed" and "a script is still editing these files" were true at the same time.
 - **Tripwire.** The script restores in `finally`, and has a `check` mode that passes only when every original line is found exactly once and no changed line is found. Run `check` after every run and before any commit. Better still: commit the work under test before starting a run that edits it, so `git diff` shows a leftover.
+
+## A scripted order that widens twice took its first step again at its third revision
+
+- **Failure mode.** A drill's order was to widen at revision 1, widen again at revision 2 and deliver at revision 3, written as three steps in a row, one per call of the order. The scripted executor counts its steps again for each revision (`list[request.attempt - 1]` in `src/executor/scripted.ts`, where the attempt is the revision's): revision 2's first call took step 1 and revision 3's took step 1 again, which asked for the narrower agreement of revision 2, and the service sent that to a person ("It removes or alters a deliverable of the agreement"). The comment beside the worker of `drill-basic-policy-roles`, "the attempts of an order are counted over all its revisions", is about the budget's attempts, not the script's steps, and was read as the second.
+- **Signal.** The drill's wait for closure timed out, and its diagnostic printed the order at revision 3 with a change to revision 4 pending and that reason (2026-12-21, `tasks/2026-12-21-accept-new-basic-policy/todo.md`).
+- **Tripwire.** An order whose work runs at more than one revision picks each revision's step with `when: { revision }`, as criterion 4 of `drill-basic-policy-roles` does; the header of `src/executor/scripted.ts` says it: "The n-th intake (or execute) call for an order revision uses step n". The drill asserts the closing revision (3) and each conclusion with its digest, so a step taken at the wrong revision fails it.
