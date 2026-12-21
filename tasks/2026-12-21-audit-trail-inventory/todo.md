@@ -103,3 +103,32 @@ Started 2026-12-21 from `origin/develop` at `f6fb96d` (the inventory merged), on
   - `Bun.serve` → `requestIP` null, no descriptor.
   - `Bun.listen` → descriptor 13; `SO_PEERCRED` through `bun:ffi` → rc 0, uid 1000, gid 1000, the client's pid; `/proc` → program `nc.openbsd`, parent the server.
   - Recorded in the spec's section 1.1, with what it says of Bun's version: 1.3.11 is the lowest that `package.json` allows, and it behaved as 1.4.5 did on the Mac. A compiled executable was tried on the Mac only.
+
+# Part 3: the user's decisions, the sentences for `docs/`, the plan of building
+
+Asked by the home server's session on 2026-12-21: carry item 24 on to the point where the user must speak again. Same branch, `docs/audit-trail-spec`.
+
+## Checklist
+
+- [x] Record the user's decision on the seven questions in `spec.md` (section 13) and here.
+- [x] List exactly the sentences of `docs/` the spec changes, quoted as they stand, with what is proposed (spec, section 14).
+- [x] Write the plan of building as the dispatch skill's table, one row per slice, with its files, acceptance commands, order, and what it waits for (`dispatch.md`, part 3).
+- [x] Checks; commit. Do not push.
+
+## Working notes
+
+- **The user's decision, 2026-12-21**, in their own words as the home server's session relayed them: "確定，七件都照建議" ("agreed: all seven as recommended"). Every default of the spec's former section "Questions for the user" is therefore decided: (1) a person is the OS account and the process the socket proves, with what the client says of itself; (2) a process the service started does not act for a person; (3) `bun:ffi` is used for the peer, in one module, with a fallback; (4) the provider's account is kept only as a keyed fingerprint; (5) of a call, Vigivela's and the agent's own words are kept, the project's files by path and digest, a tool's result by its size; (6) records are kept as long as the state directory, the texts and ways up to 2 GiB, the log cut at 10 MiB with four older files; (7) reading is not recorded.
+- Decision 4 asks for the fingerprint wherever two calls are compared, so slice 5 now records it with each call (Claude Code already asks who pays before each call). Acceptance 19 covers it.
+- Found while planning: the report already counts each `resumed` event as a decision the service took, and would count an `auto` row of `system_decisions` a second time (`autonomyDecisions`, `src/engine/report.ts:110-120`). Slice 6 now says that the `resume` gate's new rows are left out of that count; acceptance 21 covers it.
+- Slice 6 is cut into 6a (records, after slice 1) and 6b (the log's size), because 6b touches none of the files of the branch `bugfix/subscription-limit-wait` and can start now.
+- The waits come from the home server's description: the branch changes `src/service/server.ts`, `src/engine/engine.ts`, `src/engine/turns.ts`, `src/service/login.ts`, `src/store/migrations.ts` (23 and 24), `src/core/protocol.ts` and `src/cli/setup.ts`. Codex's tool broker was not read (its specification is only on the home server); slices 2, 3 and 5 are marked to wait until it is read against them, from its description alone.
+
+## Results (part 3)
+
+- `spec.md`: third draft. Section 13 holds the decisions with the user's words; section 14 lists fourteen sentences (D1 to D14) of `docs/vigivela-implementation-spec.md`, each quoted as it stands at `f6fb96d` with its line, or placed after a quoted sentence. The quotes were checked against the file with a script: each is found, on the line given (17, 19, 41, 86, 87, 137, 139). The PRD, the product definition and the implementation plan hold none (searched).
+- `dispatch.md`, part 3: the table of building. Now: slice 6b. After the branch: 1, then 7, 8, 6a, 4. After the broker is read: 2, 5, 3. Proposed for `dispatch-expert`: 1, 2, 3, 5, 7. Every file the table names exists on this branch, except those marked new, the journal's files that slice 1 makes, and `src/engine/turns.ts` and `src/service/login.ts`, which the branch brings (checked with a script).
+- Checks, command → result:
+  - `grep -nE "/home/|/Users/" tasks/2026-12-21-audit-trail-inventory/spec.md tasks/2026-12-21-audit-trail-inventory/peer-probe.ts` → no line (exit 1).
+  - The same over `dispatch.md` → two lines, both the acceptance of earlier rows quoting this pattern itself; no path.
+- Not run: build, typecheck and tests, since nothing outside this folder changed. `docs/` is unchanged.
+- Waits for the user: approval of the table of `dispatch.md` (part 3, with the expert proposals) and of the sentences D1 to D14.
