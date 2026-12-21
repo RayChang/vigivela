@@ -11,6 +11,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BlockRecord, OrderStatus } from '../../src/core/contracts.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService } from '../helpers/harness.ts';
@@ -453,46 +454,52 @@ test('blocks and questions count together: after a resolver was asked for a bloc
 
 // --- 5. Every way the resolver can fail --------------------------------------------------
 
-for (const [name, step, outcome, said] of [
+const NO_ANSWER = [
   ['it finds it cannot be told', { respond: 'impossible', reason: 'No file says.', options: ['Ask the owner.'] }, 'impossible', /^The resolver could not answer it: No file says\. A person answers\.$/],
   ['it gives an approach, which is not an answer', { respond: 'approach', approach: 'Look harder.' }, 'approach', /^The resolver could not answer it: it gave an approach, which is not an answer\. A person answers\.$/],
   ['it is unavailable', { respond: 'unavailable', reason: 'quota', detail: 'Out of quota.' }, 'unavailable', /^The resolver could not be asked \(quota: Out of quota\.\)\. A person answers\.$/],
   ['it errors', { respond: 'error', message: 'It broke.' }, 'error', /^The resolver gave no usable answer \(It broke\.\)\. A person answers\.$/],
   ['its answer is out of shape', { respond: 'raw', value: { kind: 'answer', answer: 'data/totals.csv' } }, 'invalid_response', /^The resolver gave no usable answer \(.*assumed must be a boolean.*\)\. A person answers\.$/],
   ['it raises', { respond: 'throw', message: 'It raised.' }, 'error', /^The resolver gave no usable answer \(The role failed: It raised\.\)\. A person answers\.$/],
-] as [string, Record<string, unknown>, string, RegExp][]) {
-  test(`a person answers, and the conclusion is escalate, where ${name}`, async () => {
-    const r = await recording([asking('totals', 'fact_about_project', [step])]);
-    const d = await setup(r.executorScript, CLARIFY);
-    const orderId = await approved(d, 'Add up the totals');
-    const waiting = await until(d, orderId, 'the question', pendingKind('answer_question'));
-    assert.equal(waiting.nextAction.actor, 'person');
+] as [string, Record<string, unknown>, string, RegExp][];
+// One service, an order for each way after the other: each order is worked to its close before the next starts, so
+// the worker's last request is that order's, and every other check reads that order's own records.
+test('a person answers, and the conclusion is escalate, where the resolver finds it cannot be told, gives an approach, is unavailable, errors, answers out of shape or raises', async () => {
+  const r = await recording(NO_ANSWER.map(([, step], i) => asking(`case-${i + 1}`, 'fact_about_project', [step])));
+  const d = await setup(r.executorScript, CLARIFY);
+  for (const [i, [name, , outcome, said]] of NO_ANSWER.entries()) {
+    const orderId = await approved(d, `Add up the totals: case-${i + 1}`);
+    const waiting = await until(d, orderId, `the question (${name})`, pendingKind('answer_question'));
+    assert.equal(waiting.nextAction.actor, 'person', name);
     const [block] = openBlocks(waiting);
-    assert.deepEqual([block?.kind, block?.rung], ['needs_decision', 4]);
-    assert.equal(block?.steps[0]?.what, 'A resolver is asked to answer it (run 1 of 2).');
-    assert.match(block?.steps.at(-1)?.what ?? '', said);
+    assert.deepEqual([block?.kind, block?.rung], ['needs_decision', 4], name);
+    assert.equal(block?.steps[0]?.what, 'A resolver is asked to answer it (run 1 of 2).', name);
+    assert.match(block?.steps.at(-1)?.what ?? '', said, name);
     const [call] = roleCalls(d, orderId);
-    assert.equal(call?.outcome, outcome);
-    assert.ok(call?.applied_at);
+    assert.equal(call?.outcome, outcome, name);
+    assert.ok(call?.applied_at, name);
     const [row] = concluded(d, orderId);
-    assert.deepEqual([row?.gate, row?.mode, row?.decider, row?.verdict, row?.state_version], ['clarify', 'auto', RESOLVER, 'escalate', waiting.stateVersion]);
-    assert.match(row?.reason ?? '', said);
-    assert.equal(row?.call_id, call?.call_id);
+    assert.deepEqual([row?.gate, row?.mode, row?.decider, row?.verdict, row?.state_version], ['clarify', 'auto', RESOLVER, 'escalate', waiting.stateVersion], name);
+    assert.match(row?.reason ?? '', said, name);
+    assert.equal(row?.call_id, call?.call_id, name);
 
     await decideOk(d, 'reply', orderId, waiting.stateVersion, 'totals.csv');
-    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+    assert.equal((await until(d, orderId, `closure (${name})`, inState('closed'))).outcome, 'succeeded', name);
     const rep = (await report(d, orderId)).report;
-    assert.deepEqual(rep?.autonomy?.assumptions, []);
-    assert.deepEqual(rep?.autonomy?.resolverAnswers, []);
+    assert.deepEqual(rep?.autonomy?.assumptions, [], name);
+    assert.deepEqual(rep?.autonomy?.resolverAnswers, [], name);
     assert.deepEqual(
       rep?.autonomy?.referred?.map((x) => [x.gate, x.mode, x.verdict, x.person?.command, x.agreed]),
       [['clarify', 'auto', 'escalate', 'reply', null]],
+      name,
     );
     // The worker was given the person's answer, not marked as the resolver's.
     const given = workerAnswers(r);
-    assert.deepEqual(given.map((a) => [a.answer, a.answeredBy]), [['totals.csv', undefined]]);
-  });
-}
+    assert.deepEqual(given.map((a) => [a.answer, a.answeredBy]), [['totals.csv', undefined]], name);
+    // What the order delivered goes, so that the next starts from the project as it was set up.
+    await rm(join(d.project, 'result.txt'), { force: true });
+  }
+});
 
 // --- 6. Shadow ---------------------------------------------------------------------------
 

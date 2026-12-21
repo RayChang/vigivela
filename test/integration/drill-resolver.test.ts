@@ -11,6 +11,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Brief, OrderStatus, PendingDecision } from '../../src/core/contracts.ts';
 import { cleanup, makeProject, makeSandbox, makeTempDir, queryDb, runCli, startService, useScript, waitFor } from '../helpers/harness.ts';
@@ -481,44 +482,51 @@ test('in shadow the resolver runs beside the person: the order blocks as before,
 
 // --- When the resolver cannot be asked, or gives no answer ----------------------------
 
+// A worker that fails twice in a row and passes at its third attempt; the scenario answers a request that holds `match`.
+const stuckScenario = (match: string, resolve: unknown[] | undefined): Record<string, unknown> => ({
+  match,
+  intake: [{ respond: 'proposal', proposal: proposal({ criteria: A, budget: budget(6) }) }],
+  execute: [result('one\n'), result('two\n'), result('alpha\n')],
+  ...(resolve ? { resolve } : {}),
+});
 const stuck = (resolve: unknown[] | undefined, more: Record<string, unknown> = {}): Record<string, unknown> => ({
-  ...script([
-    {
-      match: 'stuck',
-      intake: [{ respond: 'proposal', proposal: proposal({ criteria: A, budget: budget(6) }) }],
-      execute: [result('one\n'), result('two\n'), result('alpha\n')],
-      ...(resolve ? { resolve } : {}),
-    },
-  ]),
+  ...script([stuckScenario('stuck', resolve)]),
   ...more,
 });
 
-for (const [name, step, outcome, said] of [
+const NO_ANSWER = [
   ['an answer out of shape', { respond: 'raw', value: { kind: 'approach', approach: '' } }, 'invalid_response', /^The resolver gave no usable answer \(.*approach must not be empty.*\)\. A person decides\.$/],
   ['an answer to a question nobody asked', { respond: 'answer', answer: 'Tabs.', assumed: false }, 'invalid_response', /^The resolver gave no usable answer \(.*no question was asked.*\)\. A person decides\.$/],
   ['a resolver that is unavailable', { respond: 'unavailable', reason: 'quota', detail: 'The quota is used up.' }, 'unavailable', /^The resolver could not be asked \(quota: The quota is used up\.\)\. A person decides\.$/],
   ['a call that raises', { respond: 'throw', message: 'boom' }, 'error', /^The resolver gave no usable answer \(The role failed: boom\)\. A person decides\.$/],
   ['a change that changes nothing', { respond: 'change', proposal: proposal({ criteria: A, budget: budget(6) }), reason: 'No reason.' }, 'change', /^The resolver proposed a change that alters nothing of the agreement\. A person decides\.$/],
-] as const) {
-  test(`${name} reaches a person, and the order is none the worse`, async () => {
-    const d = await setup(stuck([step]), UNBLOCK);
-    const orderId = await approved(d, 'Get stuck');
-    const blocked = await until(d, orderId, 'the block', inState('blocked'));
-    assert.equal(blocked.waiting?.cause, 'no_progress');
-    assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
-    assert.match(briefOf(blocked).tried.at(-1)?.what ?? '', said);
+] as const;
+// One service, an order for each way after the other: each order is worked to its close before the next starts, and
+// every check reads that order's own records.
+test('each way the resolver gives no answer (out of shape, an answer nobody asked for, unavailable, a raise, a change that changes nothing) reaches a person, and the order is none the worse', async () => {
+  const d = await setup(script(NO_ANSWER.map(([, step], i) => stuckScenario(`case-${i + 1}`, [step]))), UNBLOCK);
+  for (const [i, [name, , outcome, said]] of NO_ANSWER.entries()) {
+    const orderId = await approved(d, `Get stuck: case-${i + 1}`);
+    const blocked = await until(d, orderId, `the block (${name})`, inState('blocked'));
+    assert.equal(blocked.waiting?.cause, 'no_progress', name);
+    assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel'], name);
+    assert.match(briefOf(blocked).tried.at(-1)?.what ?? '', said, name);
     assert.deepEqual(
       roleCalls(d, orderId).map((c) => [c.purpose, c.outcome, c.applied_at !== null]),
       [['resolve', outcome, true]],
+      name,
     );
     assert.deepEqual(
       concluded(d, orderId).map((c) => [c.gate, c.mode, c.verdict]),
       [['unblock', 'auto', 'escalate']],
+      name,
     );
     await decideOk(d, 'retry', orderId, blocked.stateVersion);
-    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
-  });
-}
+    assert.equal((await until(d, orderId, `closure (${name})`, inState('closed'))).outcome, 'succeeded', name);
+    // What the order delivered goes, so that the next starts from the project as it was set up.
+    await rm(join(d.project, 'result.txt'), { force: true });
+  }
+});
 
 test('no resolver is asked without a wall, without the gate, or of an executor that does not play the role', async () => {
   const cases: [string, Record<string, unknown>, Policy | null, Record<string, string>, RegExp][] = [
@@ -729,37 +737,43 @@ test('an answer a crash left unapplied is applied only to the request it answers
 
 // --- Shadow keeps every answer from the person --------------------------------------------
 
-for (const [name, step] of [
+const IN_SHADOW = [
   ['impossible', { respond: 'impossible', reason: 'MARK-REASON: no way.', options: ['MARK-OPTION-ONE', 'MARK-OPTION-TWO'] }],
   ['a change', { respond: 'change', proposal: { ...widened, goal: 'MARK-PROPOSAL goal' }, reason: 'MARK-CHANGE-REASON' }],
   ['an answer out of shape', { respond: 'raw', value: { kind: 'approach', approach: '', evidence: ['MARK-RAW'] } }],
   ['unavailable', { respond: 'unavailable', reason: 'quota', detail: 'MARK-DETAIL' }],
   ['an error', { respond: 'error', message: 'MARK-ERROR', retryable: false }],
-] as const) {
-  test(`in shadow, ${name} leaves the order waiting for a person as with an approach, and what it said is kept from them`, async () => {
-    const d = await setup(stuck([step]), { gates: { unblock: 'shadow' }, limits: { resolutionRuns: 2 } });
-    const orderId = await approved(d, 'Get stuck in shadow');
-    const blocked = await until(d, orderId, 'the block', inState('blocked'));
-    assert.equal(blocked.waiting?.cause, 'no_progress');
-    assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
+] as const;
+// One service, an order for each answer after the other; every check reads that order's own records.
+test('in shadow, each answer that is not an approach (impossible, a change, out of shape, unavailable, an error) leaves the order waiting for a person as with an approach, and what it said is kept from them', async () => {
+  const d = await setup(script(IN_SHADOW.map(([, step], i) => stuckScenario(`case-${i + 1}`, [step]))), { gates: { unblock: 'shadow' }, limits: { resolutionRuns: 2 } });
+  for (const [i, [name]] of IN_SHADOW.entries()) {
+    const orderId = await approved(d, `Get stuck in shadow: case-${i + 1}`);
+    const blocked = await until(d, orderId, `the block (${name})`, inState('blocked'));
+    assert.equal(blocked.waiting?.cause, 'no_progress', name);
+    assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel'], name);
     assert.deepEqual(
       briefOf(blocked).tried.map((t) => [t.rung, t.what.slice(0, 39)]),
       [
         [2, 'A resolver is asked beside the person ('],
         [4, 'A person decides.'],
       ],
+      name,
     );
     assert.deepEqual(
       concluded(d, orderId).map((c) => [c.gate, c.mode, c.verdict]),
       [['unblock', 'shadow', 'escalate']],
+      name,
     );
-    assert.equal(roleCalls(d, orderId).length, 1);
+    assert.equal(roleCalls(d, orderId).length, 1, name);
     // Nothing the person can see holds what the resolver said, whatever it was.
-    assert.equal(JSON.stringify(blocked).includes('MARK-'), false, 'status');
-    assert.equal(JSON.stringify(await report(d, orderId)).includes('MARK-'), false, 'report');
-    assert.equal(eventText(d, orderId).includes('MARK-'), false, 'events');
-  });
-}
+    assert.equal(JSON.stringify(blocked).includes('MARK-'), false, `status (${name})`);
+    assert.equal(JSON.stringify(await report(d, orderId)).includes('MARK-'), false, `report (${name})`);
+    assert.equal(eventText(d, orderId).includes('MARK-'), false, `events (${name})`);
+    // The order stays blocked; what its attempts wrote goes, so that the next starts from the project as it was set up.
+    await rm(join(d.project, 'result.txt'), { force: true });
+  }
+});
 
 // --- An approach that uses up the order's tokens --------------------------------------------
 

@@ -8,6 +8,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { OrderStatus } from '../../src/core/contracts.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
@@ -126,6 +127,9 @@ const grants = (d: Drill, orderId: string): { revision: number; policy: string; 
   queryDb(d.sb, 'SELECT revision, policy, actor, rule_id FROM authorizations WHERE order_id = ? ORDER BY revision', orderId);
 const personActs = (list: { kind: string; actor: string }[]): string[] => list.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind);
 const waitingOnPerson = (d: Drill, orderId: string): Promise<OrderStatus> => until(d, orderId, 'the proposed change', pendingKind('approve_change'));
+// An order that closed delivered its notes into the project; the next order of the same service would find its
+// criteria passing already, and the rules do not start such an order. Its notes go, so it starts as in a fresh project.
+const deliveredGo = (d: Drill): Promise<void> => rm(join(d.project, 'docs'), { recursive: true, force: true });
 const callIsOpen = (d: Drill, orderId: string) => (s: OrderStatus): boolean => s.state === 'running' && arbiterCalls(d, orderId).length === 1;
 const DECIDER = 'arbiter:scripted:default';
 
@@ -278,43 +282,49 @@ const FAILURES: [string, Record<string, unknown>, string, string][] = [
   ['a call that raises', { respond: 'throw', message: 'boom' }, 'error', 'The arbiter gave no usable answer (The role failed: boom).'],
   ['an answer out of shape', { respond: 'raw', value: { kind: 'decision', verdict: 'perhaps', rules: [], reason: 'x' } }, 'invalid_response', 'The arbiter gave no usable answer (Executor response: verdict must be one of allow, deny, escalate).'],
 ];
-for (const [name, step, outcome, sentence] of FAILURES) {
-  test(`${name} reaches a person with its sentence, once, and approve then makes the revision`, async () => {
-    const d = await setup(script([scenario('fail it', [step])]), rules());
-    const orderId = await submit(d, 'Please fail it');
+// One service, an order for each way after the other: each order is worked to its close before the next starts, and
+// every check reads that order's own records.
+test('each of escalate, an arbiter that is unavailable, an error, a call that raises and an answer out of shape reaches a person with its sentence, once, and approve then makes the revision', async () => {
+  const d = await setup(script(FAILURES.map(([, step], i) => scenario(`case-${i + 1}`, [step]))), rules());
+  for (const [i, [name, , outcome, sentence]] of FAILURES.entries()) {
+    const orderId = await submit(d, `Please fail it: case-${i + 1}`);
     const waiting = await waitingOnPerson(d, orderId);
-    assert.equal(waiting.waiting?.cause, 'change_pending');
-    assert.ok(waiting.waiting?.detail.includes(` ${sentence} `) || waiting.waiting?.detail.endsWith(` ${sentence}`), waiting.waiting?.detail);
+    assert.equal(waiting.waiting?.cause, 'change_pending', name);
+    assert.ok(waiting.waiting?.detail.includes(` ${sentence} `) || waiting.waiting?.detail.endsWith(` ${sentence}`), `${name}: ${waiting.waiting?.detail}`);
     // The rules did not refuse it, so the detail does not say they did.
-    assert.equal(waiting.waiting?.detail.includes('did not allow it by themselves'), false);
-    assert.deepEqual(waiting.pendingDecision?.kind === 'approve_change' ? waiting.pendingDecision.commands : null, ['approve', 'return', 'cancel']);
+    assert.equal(waiting.waiting?.detail.includes('did not allow it by themselves'), false, name);
+    assert.deepEqual(waiting.pendingDecision?.kind === 'approve_change' ? waiting.pendingDecision.commands : null, ['approve', 'return', 'cancel'], name);
     // One conclusion, an escalate at the waiting order's state version (J19: no retry of the call).
     const [call] = arbiterCalls(d, orderId);
     assert.deepEqual(
       arbiterCalls(d, orderId).map((c) => [c.number, c.outcome, c.applied_at !== null]),
       [[1, outcome, true]],
+      name,
     );
     const [row] = concluded(d, orderId);
-    assert.deepEqual([row?.gate, row?.mode, row?.decider, row?.verdict, row?.rule_id, row?.state_version, row?.reason, row?.call_id, row?.input_digest], ['change', 'auto', DECIDER, 'escalate', 'docs', waiting.stateVersion, sentence, call?.call_id, call?.input_digest]);
-    assert.equal(concluded(d, orderId).length, 1);
-    assert.deepEqual(kindsOf(d, orderId).slice(-3), ['claimed', 'arbitration_requested', 'change_proposed']);
+    assert.deepEqual([row?.gate, row?.mode, row?.decider, row?.verdict, row?.rule_id, row?.state_version, row?.reason, row?.call_id, row?.input_digest], ['change', 'auto', DECIDER, 'escalate', 'docs', waiting.stateVersion, sentence, call?.call_id, call?.input_digest], name);
+    assert.equal(concluded(d, orderId).length, 1, name);
+    assert.deepEqual(kindsOf(d, orderId).slice(-3), ['claimed', 'arbitration_requested', 'change_proposed'], name);
     await decideOk(d, 'approve', orderId, waiting.stateVersion);
-    const closed = await until(d, orderId, 'closure', inState('closed'));
-    assert.equal(closed.outcome, 'succeeded');
-    assert.equal(closed.revision, 2);
+    const closed = await until(d, orderId, `closure (${name})`, inState('closed'));
+    assert.equal(closed.outcome, 'succeeded', name);
+    assert.equal(closed.revision, 2, name);
     assert.deepEqual(
       concluded(d, orderId).map((c) => [c.verdict, c.person_command, c.agreed]),
       [['escalate', 'approve', null]],
+      name,
     );
     const r = (await report(d, orderId)).report;
     assert.deepEqual(
       r?.autonomy?.referred?.map((x) => [x.gate, x.mode, x.decider, x.verdict, x.person?.command]),
       [['change', 'auto', DECIDER, 'escalate', 'approve']],
+      name,
     );
-    assert.deepEqual(r?.autonomy?.decisions.filter((x) => x.gate === 'change'), []);
-    assert.equal(arbiterCalls(d, orderId).length, 1, 'the call was not made again');
-  });
-}
+    assert.deepEqual(r?.autonomy?.decisions.filter((x) => x.gate === 'change'), [], name);
+    assert.equal(arbiterCalls(d, orderId).length, 1, `${name}: the call was not made again`);
+    await deliveredGo(d);
+  }
+});
 
 test('a person may return a change the arbiter left to them, and the work goes on under the revision in force', async () => {
   const { executorScript, requests } = await recording([scenario('return it', [decision('escalate', 'ARBITER-WHY close call.')])]);
@@ -461,8 +471,9 @@ test('the change a resolver proposes is arbitrated like a worker\'s: asked at th
 
 // --- 6. Shadow --------------------------------------------------------------------------------------------------
 
-// Nothing of the arbiter's answer is anywhere a person reads before they decide.
-async function assertNothingShown(d: Drill, orderId: string, hidden: string[]): Promise<void> {
+// Nothing of the arbiter's answer is anywhere a person reads before they decide. `escalated` is how many escalates of
+// the project's shadow conclusions people decided before this order's (an order of its own service has none).
+async function assertNothingShown(d: Drill, orderId: string, hidden: string[], escalated = 0): Promise<void> {
   const seen = JSON.stringify(await status(d, orderId)) + JSON.stringify(await report(d, orderId)) + JSON.stringify(events(d, orderId));
   const calls = arbiterCalls(d, orderId).flatMap((c) => [c.call_id, c.input_digest]);
   assert.ok(calls.length > 0, 'the arbiter was called');
@@ -472,7 +483,7 @@ async function assertNothingShown(d: Drill, orderId: string, hidden: string[]): 
   assert.equal(events(d, orderId).some((e) => e.actor.startsWith('arbiter:')), false);
   // The policy view counts the conclusion as not decided yet, whatever it is.
   const view = await policy(d);
-  assert.deepEqual(view.shadow.filter((c) => c.gate === 'change'), [{ gate: 'change', decided: 0, agreed: 0, escalated: 0, waiting: 1 }]);
+  assert.deepEqual(view.shadow.filter((c) => c.gate === 'change'), [{ gate: 'change', decided: 0, agreed: 0, escalated, waiting: 1 }]);
   for (const text of hidden) assert.equal(JSON.stringify(view).includes(text), false, `${text} is shown in the policy view`);
 }
 
@@ -550,30 +561,35 @@ test('in shadow a deny is agreed with by a return and not by an approve', async 
   );
 });
 
-for (const [name, step] of [
+const SHADOW_FAILURES = [
   ['escalate', decision('escalate', 'SHADOW-WHY close.')],
   ['unavailable', { respond: 'unavailable', reason: 'quota', detail: 'SHADOW-WHY down.' }],
   ['an error', { respond: 'error', message: 'SHADOW-WHY fell over', retryable: false }],
   ['a raise', { respond: 'throw', message: 'SHADOW-WHY boom' }],
   ['an answer out of shape', { respond: 'raw', value: { kind: 'decision', verdict: 'SHADOW-WHY', rules: [], reason: 'x' } }],
-] as const) {
-  test(`in shadow, ${name} is concluded as an escalate beside the person, and nothing of it is shown before they decide`, async () => {
-    const d = await setup(script([scenario('shadow fail', [step])]), rules({ mode: 'shadow' }));
-    const orderId = await submit(d, 'Please try shadow fail');
+] as const;
+// One service, an order for each way after the other. The policy view counts the project's conclusions, so the i-th
+// order finds the i escalates people decided before it, and adds its own once its person decided.
+test('in shadow, each of escalate, unavailable, an error, a raise and an answer out of shape is concluded as an escalate beside the person, and nothing of it is shown before they decide', async () => {
+  const d = await setup(script(SHADOW_FAILURES.map(([, step], i) => scenario(`case-${i + 1}`, [step]))), rules({ mode: 'shadow' }));
+  for (const [i, [name]] of SHADOW_FAILURES.entries()) {
+    const orderId = await submit(d, `Please try shadow fail: case-${i + 1}`);
     const waiting = await waitingOnPerson(d, orderId);
-    await assertNothingShown(d, orderId, ['SHADOW-WHY']);
+    await assertNothingShown(d, orderId, ['SHADOW-WHY'], i);
     const [row] = concluded(d, orderId);
-    assert.deepEqual([row?.mode, row?.verdict, row?.state_version], ['shadow', 'escalate', waiting.stateVersion]);
+    assert.deepEqual([row?.mode, row?.verdict, row?.state_version], ['shadow', 'escalate', waiting.stateVersion], name);
     await decideOk(d, 'approve', orderId, waiting.stateVersion);
-    await until(d, orderId, 'closure', inState('closed'));
+    await until(d, orderId, `closure (${name})`, inState('closed'));
     // An escalate is compared with nothing, and counted once the person decided.
-    assert.deepEqual([concluded(d, orderId)[0]?.person_command, concluded(d, orderId)[0]?.agreed], ['approve', null]);
+    assert.deepEqual([concluded(d, orderId)[0]?.person_command, concluded(d, orderId)[0]?.agreed], ['approve', null], name);
     assert.deepEqual(
       (await policy(d)).shadow.filter((s) => s.gate === 'change'),
-      [{ gate: 'change', decided: 0, agreed: 0, escalated: 1, waiting: 0 }],
+      [{ gate: 'change', decided: 0, agreed: 0, escalated: i + 1, waiting: 0 }],
+      name,
     );
-  });
-}
+    await deliveredGo(d);
+  }
+});
 
 // --- 7. Off by default; the phase holds the calls --------------------------------------------------------------
 
