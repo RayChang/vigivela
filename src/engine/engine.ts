@@ -3302,6 +3302,8 @@ export class Engine {
     if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return null;
     return this.turns.within('role call', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
+      // The order may have been decided while the executor was looked at.
+      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return null;
       const project = this.requireProject(row.projectId);
       const { documents } = this.contextFor(row.projectId);
       const askedIds = new Set(asked.map((c) => c.criterionId));

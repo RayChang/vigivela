@@ -287,6 +287,71 @@ test.skipIf(!canTalk)('(16) breaking the command off while the exchange waits le
   await decideOk(d, 'cancel', orderId, running.stateVersion, 'the call is not needed any more');
 });
 
+test.skipIf(!canTalk)('(16) an order a person cancels while the evaluator\'s start is held runs no evaluator once the exchange is made', async () => {
+  // The order A reaches judgment with the evaluator asked; B holds a long call that its own limit ends.
+  const criteria = [
+    { id: 'A', expected: 'result.txt says alpha', check: 'text_contains', path: 'result.txt', text: 'alpha' },
+    { id: 'H', expected: 'result.txt reads kindly', check: 'human', instructions: 'Look at it.' },
+  ];
+  const judged = {
+    match: 'alpha file',
+    intake: [{ answer: proposalAnswer({ goal: 'Write the result.', deliverables: [{ path: 'result.txt', description: 'The result.' }], criteria }) }],
+    negotiate: [{ answer: { kind: 'agree', procedures: [{ criterionId: 'H', procedure: 'Print result.txt and see that it reads kindly.' }], needsPerson: [] } }],
+    execute: [{ answer: doneAnswer(), edits: [{ path: 'result.txt', content: 'alpha\n' }], delayMs: 4000 }],
+    commands: [{ answer: { kind: 'commands', commands: [{ criterionId: 'H', argv: ['cat', 'result.txt'] }] } }],
+    judge: [{ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: ['{{run:1}}'], note: 'Kind.' }] } }],
+  };
+  const long = { match: 'beta file', intake: [{ answer: proposalAnswer(), delayMs: 60_000 }], execute: [] };
+  // The turns the service held, one snapshot per change (VIGIVELA_TEST_TURNS_FILE, a test-only view).
+  const turnsFile = join(tmpdir(), `vigivela-turns-${process.pid}-judge-held`);
+  rmSync(turnsFile, { force: true });
+  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [judged, long] }), {}, { env: { VIGIVELA_TEST_TURNS_FILE: turnsFile }, settings: ['--max-attempts', '6', '--max-tokens', '150000', '--call-timeout', '9'], wall: 'srt' });
+  await acceptPolicy(d, {
+    gates: { start: 'auto', change: 'auto', unblock: 'auto', accept: 'shadow' },
+    acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
+    admission: [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 200_000, maxAttempts: 6 }],
+    change: { widenWithin: ['docs'], maxWidenings: 1, maxRequests: 2, arbiter: true },
+    limits: { negotiationRounds: 1, resolutionRuns: 2 },
+  });
+  putFormer(d.sb);
+  // Behind the wall the stand-in cannot write its own log, so the service's records say what ran.
+  const running = (orderId: string, purpose: string): boolean => queryDb(d.sb, 'SELECT 1 FROM attempts WHERE order_id = ? AND purpose = ? AND ended_at IS NULL', orderId, purpose).length > 0;
+  const alpha = await submit(d, 'Write the alpha file');
+  await waitFor('the work of A to run', async () => (running(alpha, 'execute') ? true : undefined));
+  const beta = await submit(d, 'Write the beta file');
+  await waitFor('the work of B to run', async () => (running(beta, 'intake') ? true : undefined));
+
+  const t = await startLogin(d.sb);
+  await t.waitFor('before the login is exchanged.', 30_000);
+  // A's work ends while the exchange is wanted: the start of its judge call is held. A person cancels A meanwhile.
+  await waitFor('the work of A to end', async () => (queryDb(d.sb, "SELECT 1 FROM attempts WHERE order_id = ? AND purpose = 'execute' AND ended_at IS NOT NULL", alpha).length > 0 ? true : undefined));
+  assert.equal(exchanges(d.sb).length, 0, 'the exchange is still waited for when the work of A ended');
+  await decideOk(d, 'cancel', alpha, (await status(d, alpha)).stateVersion, 'not needed any more');
+
+  // B ends by its limit, the exchange is made, and what was held goes on.
+  await t.waitFor('ok    signed in for Vigivela', 40_000);
+  assert.equal((await t.end()).code, 0);
+  // A's role calls each hold a turn: the negotiation's, then the held judge call's, which begins once the exchange is made.
+  // Once that second turn has begun and ended, the judge call has gone as far as it will.
+  const roleTurnsOfA = (): { begun: number; open: boolean } => {
+    let begun = 0;
+    let open = false;
+    const lines = existsSync(turnsFile) ? readFileSync(turnsFile, 'utf8').split('\n').filter(Boolean) : [];
+    for (const line of lines) {
+      const now = (JSON.parse(line) as { turns: { kind: string; orderId: string | null }[] }).turns.some((t) => t.kind === 'role call' && t.orderId === alpha);
+      if (now && !open) begun += 1;
+      open = now;
+    }
+    return { begun, open };
+  };
+  await waitFor('the held judge call of A to have begun and ended', async () => {
+    const seen = roleTurnsOfA();
+    return seen.begun >= 2 && !seen.open ? true : undefined;
+  });
+  assert.deepEqual(queryDb(d.sb, 'SELECT purpose FROM role_calls WHERE order_id = ? ORDER BY rowid', alpha), [{ purpose: 'negotiate' }], 'no evaluator call was made for the order that was cancelled');
+  assert.equal((await status(d, alpha)).state, 'closed');
+});
+
 test('outside a terminal vigivela login starts nothing, says what it would do and ends non-zero; with --json the same is one JSON object', async () => {
   const d = await setupClaude(base(), {}, { choose: false });
   putFormer(d.sb);
