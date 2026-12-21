@@ -66,6 +66,16 @@ async function runSignIn(program: string, dir: string): Promise<boolean> {
   });
 }
 
+// Where the command is when Ctrl-C comes: asking for the reservation, holding it, or with the exchange asked for.
+export type InterruptPhase = 'preparing' | 'held' | 'exchanging';
+
+// What a Ctrl-C prints, which is only what is true in that phase. Once the exchange is asked for, a cancel cannot undo it.
+export function interruptWords(phase: InterruptPhase): string {
+  if (phase === 'preparing') return 'Broken off. Nothing was changed. A reservation, if one was made, lapses by itself.';
+  if (phase === 'held') return 'Broken off. Nothing was changed.';
+  return 'Broken off. The exchange may be made already or be under way: it goes on in the service. "vigivela doctor" shows whether the login works.';
+}
+
 export type SignInResult = 'done' | 'cancelled' | 'failed';
 
 // What runs, as the service named it (the turns of its own account): nothing of a login.
@@ -82,6 +92,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
   let reservation: string | null = null;
   let broken = false;
   let signingIn = false;
+  let phase: InterruptPhase = 'preparing';
   const cancel = async (): Promise<void> => {
     if (reservation === null) return;
     const id = reservation;
@@ -95,9 +106,10 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     // moment (a question is open, or a request is being made) nothing else would end the command: give the reservation up
     // and end it at once.
     if (signingIn) return;
-    void cancel().finally(() => {
+    // Once the exchange is asked for nothing is cancelled: the service goes on with it.
+    void (phase === 'exchanging' ? Promise.resolve() : cancel()).finally(() => {
       out();
-      out('  Broken off. Nothing was changed.');
+      out(`  ${interruptWords(phase)}`);
       process.exit(EXIT.failure);
     });
   };
@@ -113,6 +125,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
       return 'failed';
     }
     reservation = prepared.reservation;
+    phase = 'held';
     if (prepared.program === null) {
       out('  Claude Code is not installed for the service, so it cannot be signed in.');
       await cancel();
@@ -160,9 +173,11 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     }
     for (;;) {
       try {
+        phase = 'exchanging';
         await call<LoginReplaceResult>('login.replace', { reservation, payer: checked.payer, requester });
         break;
       } catch (error) {
+        phase = 'held';
         if (!(error instanceof VigivelaError) || error.code !== 'claim_conflict') {
           if (error instanceof VigivelaError) {
             out(`  problem  ${error.message}`);

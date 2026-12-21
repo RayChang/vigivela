@@ -6,6 +6,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { interruptWords } from '../../src/cli/login.ts';
 import { Turns } from '../../src/engine/turns.ts';
 import type { ClaudeCodeHost } from '../../src/executor/claude-code.ts';
 import { LoginExchanger, checkNewLogin, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
@@ -323,4 +324,12 @@ test('a step that fails says which login is in force: the former before the seco
     assert.equal(textAt(r.p.loginDir), word, point);
     assert.equal(r.exchanger.exchange(held.reservation).state, word === FRESH ? 'done' : 'ended', point);
   }
+});
+
+test('what a Ctrl-C prints is true of where the command was: a cancel before the exchange, none after it is asked for', () => {
+  assert.match(interruptWords('preparing'), /Nothing was changed\. A reservation, if one was made, lapses by itself/);
+  assert.equal(interruptWords('held'), 'Broken off. Nothing was changed.');
+  const after = interruptWords('exchanging');
+  assert.doesNotMatch(after, /Nothing was changed/);
+  assert.match(after, /goes on in the service/);
 });

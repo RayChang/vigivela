@@ -58,6 +58,8 @@ const base = (extra: Partial<FakeScript> = {}): FakeScript => ({ auth: SUBSCRIPT
 test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one that ends signed in to nothing and one that writes half a login each leave the former login byte for byte, and nothing is exchanged', async () => {
   const d = await setupClaude(base(), {}, { choose: false });
   putFormer(d.sb);
+  // A project that agreed to this plan, so that a login of another plan is asked about.
+  assert.equal((await choose(d, 'claude-code', ['--billing', BILLING])).code, 0);
   const before = snapshot(loginDirOf(d.sb));
   const seen: string[] = [];
   const variants: [string, FakeScript['authLogin'], RegExp][] = [
@@ -65,12 +67,17 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
     ['failed', { fail: true, marker: NEW_WORD }, /The sign-in did not finish, so nothing was changed\./],
     ['nothing', { nothing: true, marker: NEW_WORD }, /The sign-in did not finish, so nothing was changed\. The sign-in left no login in the new place\./],
     ['half', { half: true, marker: NEW_WORD }, /The sign-in did not finish, so nothing was changed\. Claude Code says it is not signed in with the new login\./],
+    ['Ctrl-C at the question', { marker: NEW_WORD, auth: PRO }, /Nothing was changed: the former login is in force\./],
   ];
   for (const [name, authLogin, said] of variants) {
     await d.fake.set(base({ authLogin }));
     const t = await startLogin(d.sb);
     await t.waitFor('fake claude: open https://example.invalid/oauth/authorize to sign in');
     if (name === 'broken off') t.send('\x03');
+    if (name === 'Ctrl-C at the question') {
+      await t.waitFor('Exchange the login anyway? [y/N] ', 30_000);
+      t.send('\x03');
+    }
     await t.waitFor(said);
     const done = await t.end();
     seen.push(done.stdout);
@@ -78,7 +85,7 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
     assert.deepEqual(snapshot(loginDirOf(d.sb)), before, `${name}: the former login is as it was, byte for byte`);
     assert.equal(existsSync(newPlaceOf(d.sb)), false, `${name}: the new place is cleared`);
   }
-  assert.equal(d.fake.logins().length, 4);
+  assert.equal(d.fake.logins().length, 5);
   assert.deepEqual(exchanges(d.sb), [], 'no exchange was wanted');
   assert.ok(![...seen, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)), 'no login word is printed, logged or recorded');
 });
