@@ -1,3 +1,4 @@
+import type { AgentTools } from './agent-tools.ts';
 // The judging roles at the executor boundary. Beside the worker (`intake`,
 // `execute`) an executor can be asked to play three roles, each a separate
 // call with its own request type, its own tools and no memory of any other
@@ -283,6 +284,7 @@ export interface RoleRun {
 
 // What a role may do during its call. A role writes nothing.
 export interface RoleTools {
+  agent?: AgentTools;
   // What the call may use of the order's tokens; null or absent where nothing limits it (a canary run belongs to no order).
   // It stands here and not in the request: the digest of a request is evidence of what the role was asked, and what is left
   // must not bear on a judgment. The resolver's is in its request (`remainingTokens`), because it is told.
@@ -317,7 +319,7 @@ export interface JudgeTools extends RoleTools {
 // The arbiter reads nothing and runs nothing: it has its request. A process of
 // its own starts behind the wall in an empty directory, with no view of the
 // project at all.
-export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn' | 'renew'>;
+export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn' | 'renew' | 'agent'>;
 
 // --- Boundary validation -------------------------------------------------------
 // What a role returns is external input: validate the shape before the service uses it.

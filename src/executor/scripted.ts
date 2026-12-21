@@ -125,6 +125,7 @@ interface Scenario extends Record<RolePurpose, Step[]> {
 
 // What the script says beside its scenarios.
 interface ScriptOptions {
+  agentTools?: true;
   writes: 'mediated' | 'work_copy';
   model: string | null;
   record: string | null;
@@ -204,11 +205,40 @@ async function lookAt(step: Step, tools: ExecutorTools): Promise<string[]> {
   return seen;
 }
 
+// A test-only, local agent exchanges JSON callbacks with the actual broker.
+// Its program is supplied by the trusted fixture, never by a tool request.
+async function exerciseAgent(step: Step, tools: { agent?: ExecutorTools['agent'] }, workDir?: string | null): Promise<{ seen: string[]; runs: string[] }> {
+  const seen: string[] = [];
+  const runs: string[] = [];
+  if (!Array.isArray(step.agent)) return { seen, runs };
+  if (!tools.agent) throw new Error('The fixture needs the agent tool interface.');
+  const argv = step.agent.map(String);
+  if (step.agentProbeWorkspace === true && workDir) argv.push(workDir);
+  const child = await tools.agent.start(argv);
+  try {
+    for (;;) {
+      const request = await child.channel.receive();
+      if (isRecord(request) && request.done === true) break;
+      const result = await tools.agent.call(request);
+      if (isRecord(request)) seen.push(`agent tool ${String(request.name)}: ${result.ok ? 'accepted' : 'refused'}`);
+      if (result.ok && isRecord(result.value) && typeof result.value.runId === 'string') runs.push(result.value.runId);
+      await child.channel.send(result);
+    }
+    child.channel.closeInput();
+    const exit = await child.exited;
+    if (exit.code !== 0) throw new Error('The fixture agent did not complete.');
+    return { seen, runs };
+  } finally {
+    await child.stop();
+  }
+}
+
 export class ScriptedExecutor implements ExecutorAdapter {
   readonly name: string;
   readonly version: string;
   readonly capabilities: readonly string[];
   readonly writes: 'mediated' | 'work_copy';
+  readonly agentTools?: true;
   readonly model?: string;
   // The judging roles: each is there only when the script has the executor play it.
   readonly negotiate?: ExecutorAdapter['negotiate'];
@@ -227,6 +257,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     this.capabilities = capabilities;
     this.scenarios = scenarios;
     this.writes = options.writes ?? 'mediated';
+    if (options.agentTools === true) this.agentTools = true;
     if (options.model) this.model = options.model;
     this.recordTo = options.record ?? null;
     this.traceTo = options.trace ?? null;
@@ -252,6 +283,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (!Array.isArray(capabilities) || !capabilities.every((c) => typeof c === 'string')) {
       bad(path, 'capabilities must be an array of strings');
     }
+    if (parsed.agentTools !== undefined && parsed.agentTools !== true) bad(path, 'agentTools must be true where set');
     if (parsed.writes !== undefined && parsed.writes !== 'mediated' && parsed.writes !== 'work_copy') bad(path, 'writes must be "mediated" or "work_copy"');
     if (!Array.isArray(parsed.scenarios)) bad(path, 'scenarios must be an array');
     const scenarios = parsed.scenarios.map((s, i) => {
@@ -272,6 +304,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     }
     return new ScriptedExecutor(name, version, capabilities as string[], scenarios, {
       writes: parsed.writes === 'work_copy' ? 'work_copy' : 'mediated',
+      ...(parsed.agentTools === true ? { agentTools: true } : {}),
       model: typeof parsed.model === 'string' ? parsed.model : null,
       record: typeof parsed.record === 'string' ? parsed.record : null,
       trace: typeof parsed.trace === 'string' ? parsed.trace : null,
@@ -384,8 +417,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       tools.reportUsage?.({ ...(n as object), ...readUsageFacts(n) } as never);
     }
     // What the tools gave, in words: a test reads it from the notes and the evidence.
-    const seen: string[] = [];
-    const ran: string[] = [];
+    const { seen, runs: ran } = await exerciseAgent(step, tools);
     if (Array.isArray(step.run)) {
       for (const argv of step.run) {
         if (!Array.isArray(argv)) continue;
@@ -511,6 +543,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
     // The service validates the full response shape; the script is test data.
     const usage = Array.isArray(step.usage) ? step.usage.map((u, i) => parseUsageEntry(u, `usage[${i}]`)) : [];
+    const agentSeen = (await exerciseAgent(step, tools, request.workDir)).seen;
     switch (step.respond) {
       case 'question':
         // The category goes out as the script gives it, known or not: sorting it is the service's job.
@@ -526,7 +559,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       case 'stop':
         return { kind: 'stopConditionMet', condition: String(step.condition), evidence: Array.isArray(step.evidence) ? step.evidence.map(String) : [], usage };
       case 'proposal': {
-        const seen = await lookAt(step, tools);
+        const seen = [...agentSeen, ...await lookAt(step, tools)];
         if (Array.isArray(step.spawn)) {
           const exit = await (await tools.spawn(step.spawn.map(String))).exited;
           if (exit.code !== 0) return { kind: 'error', message: `The executor process ended with ${exit.code ?? exit.signal}.`, retryable: false, usage };
@@ -540,7 +573,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       case 'artifacts': {
         if (step.afterAbort === true) await waitForAbort(signal);
         let also = '';
-        const seen = await lookAt(step, tools);
+        const seen = [...agentSeen, ...await lookAt(step, tools)];
         if (seen.length > 0) also = ` ${seen.join(' | ')}`;
         if (Array.isArray(step.spawn)) {
           // Like an adapter that returns as soon as it is stopped, without waiting

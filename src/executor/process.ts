@@ -4,7 +4,7 @@
 // left running before the step runs again. A recorded process is identified
 // by its PID and the kernel's start time for that PID, so a PID that was
 // reused by an unrelated process is never signalled.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 export interface ProcessRecord {
@@ -32,6 +32,8 @@ export interface StartedChild {
   // The process itself ended. Its output pipes can still be open: something
   // it started, and left running, may hold them.
   ended: Promise<{ code: number | null; signal: string | null }>;
+  // Present for an interactive JSON-lines child; independent of its stderr.
+  channel?: DuplexChannel;
   // Stop reading its output.
   release: () => void;
 }
@@ -165,6 +167,126 @@ function lineSplitter(handler: (line: string) => void): { push: (chunk: Buffer) 
   };
 }
 
+// One request/reply stream owned by the service. Each value is a single JSON line.
+export interface DuplexChannel {
+  send(message: unknown): Promise<void>;
+  receive(): Promise<unknown>;
+  closeInput(): void;
+}
+
+interface DuplexReader {
+  channel: DuplexChannel;
+  push(chunk: Buffer): void;
+  end(): void;
+  release(): void;
+  failure(): Error | null;
+}
+
+function duplexReader(child: ChildProcess, record: ProcessRecord): DuplexReader {
+  const messages: { value: unknown; size: number }[] = [];
+  let queuedBytes = 0;
+  let parts: Buffer[] = [];
+  let size = 0;
+  let pending: { resolve(value: unknown): void; reject(error: Error): void } | null = null;
+  let failure: Error | null = null;
+  let eof = false;
+  let inputClosed = false;
+  let writing = false;
+
+  const fail = (message: string): void => {
+    if (failure !== null) return;
+    failure = new Error(message);
+    messages.length = 0;
+    parts = [];
+    size = 0;
+    queuedBytes = 0;
+    pending?.reject(failure);
+    pending = null;
+    child.stdin?.destroy();
+    void stopGroup(record, 0);
+  };
+
+  const channel: DuplexChannel = {
+    async send(message) {
+      if (failure !== null) throw failure;
+      if (inputClosed || eof || !child.stdin || child.stdin.destroyed) throw new Error('The agent input is closed.');
+      if (writing) throw new Error('An agent request is already being written.');
+      let line: string | undefined;
+      try { line = JSON.stringify(message); } catch { throw new Error('The agent request is not JSON.'); }
+      if (line === undefined || Buffer.byteLength(line) > MAX_LINE_BYTES) throw new Error('The agent request exceeds the JSON frame limit or is invalid.');
+      writing = true;
+      try {
+        await new Promise<void>((resolve, reject) => child.stdin!.write(line + '\n', error => {
+          if (error) {
+            fail('The agent input pipe failed.');
+            reject(failure);
+          } else if (failure !== null) reject(failure);
+          else resolve();
+        }));
+      } finally {
+        writing = false;
+      }
+    },
+    receive() {
+      if (failure !== null) return Promise.reject(failure);
+      const next = messages.shift();
+      if (next !== undefined) {
+        queuedBytes -= next.size;
+        return Promise.resolve(next.value);
+      }
+      if (eof) return Promise.reject(new Error('The agent output is closed.'));
+      if (pending !== null) return Promise.reject(new Error('An agent response is already awaited.'));
+      return new Promise((resolve, reject) => { pending = { resolve, reject }; });
+    },
+    closeInput() {
+      if (inputClosed) return;
+      inputClosed = true;
+      child.stdin?.end();
+    },
+  };
+  child.stdin?.on('error', () => fail('The agent input pipe failed.'));
+  child.stdout?.on('error', () => fail('The agent output pipe failed.'));
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  return {
+    channel,
+    failure: () => failure,
+    push(chunk) {
+      if (failure !== null) return;
+      for (let start = 0; start < chunk.length;) {
+        const newline = chunk.indexOf(0x0a, start);
+        const stop = newline === -1 ? chunk.length : newline;
+        size += stop - start;
+        if (size > MAX_LINE_BYTES) { fail('The agent output frame exceeds the size limit.'); return; }
+        if (stop > start) parts.push(chunk.subarray(start, stop));
+        if (newline === -1) return;
+        let value: unknown;
+        try { value = JSON.parse(decoder.decode(Buffer.concat(parts, size))); }
+        catch { fail('The agent sent an invalid JSON frame.'); return; }
+        if (pending !== null) {
+          pending.resolve(value);
+          pending = null;
+        } else {
+          queuedBytes += size;
+          if (queuedBytes > MAX_LINE_BYTES || messages.length >= 1024) { fail('The agent output queue exceeds its limit.'); return; }
+          messages.push({ value, size });
+        }
+        parts = [];
+        size = 0;
+        start = newline + 1;
+      }
+    },
+    end() {
+      if (size !== 0) { fail('The agent output ended in an incomplete JSON frame.'); return; }
+      eof = true;
+      pending?.reject(new Error('The agent output is closed.'));
+      pending = null;
+    },
+    release() {
+      fail('The agent channel was closed.');
+    },
+  };
+}
+
 // Start argv[0] with the remaining arguments, without a shell, in a new process
 // group. Throws if it cannot be started. With onOutput, every chunk of standard
 // output and standard error goes to it as it arrives and nothing is kept here,
@@ -176,12 +298,13 @@ function lineSplitter(handler: (line: string) => void): { push: (chunk: Buffer) 
 // standard input, which is then closed; without it the process has none.
 export function startChild(
   argv: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; label?: string; stdin?: string },
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; label?: string; stdin?: string; duplex?: true },
   now: string,
 ): StartedChild {
   const [executable, ...args] = argv;
   if (!executable) throw new Error('A process needs a command.');
-  const child = spawn(executable, args, { cwd: options.cwd, env: options.env, detached: true, stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+  if (options.duplex && (options.stdin !== undefined || options.onLine || options.onOutput)) throw new Error('Duplex I/O cannot be combined with one-shot input or output handlers.');
+  const child = spawn(executable, args, { cwd: options.cwd, env: options.env, detached: true, stdio: [options.stdin === undefined && !options.duplex ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
   const pid = child.pid;
   if (pid === undefined) {
     child.on('error', () => {});
@@ -195,22 +318,39 @@ export function startChild(
   const record: ProcessRecord = { pid, pgid: pid, startToken: startToken(pid), executable: options.label ?? executable, startedAt: now };
   let stdout = '';
   let stderr = '';
+  const duplex = options.duplex ? duplexReader(child, record) : null;
   const onOutput = options.onOutput;
   const lines = options.onLine && !onOutput ? lineSplitter(options.onLine) : null;
-  child.stdout?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : lines ? lines.push(chunk) : (stdout += chunk.toString('utf8'))));
-  child.stdout?.on('end', () => lines?.end());
-  child.stderr?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : (stderr += chunk.toString('utf8'))));
+  child.stdout?.on('data', (chunk: Buffer) => (duplex ? duplex.push(chunk) : onOutput ? onOutput(chunk) : lines ? lines.push(chunk) : (stdout += chunk.toString('utf8'))));
+  child.stdout?.on('end', () => { lines?.end(); duplex?.end(); });
+  let stderrBytes = 0;
+  child.stderr?.on('data', (chunk: Buffer) => {
+    if (onOutput) { onOutput(chunk); return; }
+    if (duplex) {
+      const kept = chunk.subarray(0, Math.max(0, MAX_LINE_BYTES - stderrBytes));
+      stderrBytes += kept.length;
+      stderr += kept.toString('utf8');
+    } else stderr += chunk.toString('utf8');
+  });
   const exited = new Promise<ChildExit>((resolve) => {
-    child.on('error', (error) => resolve({ code: null, signal: null, stdout, stderr: `${stderr}${error.message}` }));
-    child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
+    child.on('error', (error) => {
+      duplex?.release();
+      resolve({ code: null, signal: null, stdout, stderr: duplex ? 'The agent process failed.' : `${stderr}${error.message}` });
+    });
+    child.on('close', (code, signal) => {
+      duplex?.end();
+      const protocolError = duplex?.failure();
+      resolve({ code: protocolError ? null : code, signal, stdout, stderr: protocolError ? protocolError.message : stderr });
+    });
   });
   const ended = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
     child.on('error', () => resolve({ code: null, signal: null }));
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });
   const release = (): void => {
+    duplex?.release();
     child.stdout?.destroy();
     child.stderr?.destroy();
   };
-  return { record, exited, ended, release };
+  return { record, exited, ended, release, ...(duplex ? { channel: duplex.channel } : {}) };
 }

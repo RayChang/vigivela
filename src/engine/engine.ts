@@ -171,12 +171,13 @@ import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiat
 import { evaluatorCriteria, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
-import { listProjectDir, readProjectFile } from './projectview.ts';
+import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
+import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
-import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
+import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
@@ -965,12 +966,24 @@ export class Engine {
     );
     // The wall the call runs behind, as it starts; the account the program was logged in to, as the call found it.
     transaction(this.db, () => recordTryoutWalls(this.db, tryoutId, this.walls()));
+    let agent: AgentBroker | null = null;
     try {
-      return await adapter.tryout(limitSeconds, { spawn: spawned.spawn, renew: spawned.renew }, controller.signal);
+      const tools = { spawn: spawned.spawn, renew: spawned.renew };
+      if (adapter.agentTools) {
+        agent = new AgentBroker({}, () => {
+          if (!this.wallInForce() || controller.signal.aborted || !this.tryouts.has(tryoutId)) throw new VigivelaError('not_authorized', CALL_ENDED_START);
+        }, async (argv, options) => {
+          const child = await spawned.spawn(argv, { ...options, duplex: true });
+          if (!child.channel) throw new Error('The agent did not get a duplex channel.');
+          return { ...child, channel: child.channel };
+        });
+      }
+      return await adapter.tryout(limitSeconds, agent ? brokeredTools(tools, agent) : tools, controller.signal);
     } catch (error) {
       return { kind: 'failed', failure: 'error', detail: (error as Error).message, tokens: null };
     } finally {
       transaction(this.db, () => recordTryoutAccount(this.db, tryoutId, accountOf(adapter)));
+      if (agent) { controller.abort(); await agent.close(); }
       // Nothing the try-out started may keep running, and its directory goes only once that is so.
       await spawned.end(() => {
         if (empty.made !== null) this.dropWorkCopy(empty.made);
@@ -1214,6 +1227,9 @@ export class Engine {
       ...(options.read === undefined ? {} : { read: options.read }),
       ...(options.inherit === undefined ? {} : { inherit: options.inherit }),
       ...(options.temp === undefined ? {} : { temp: options.temp }),
+      ...(options.write === undefined ? {} : { write: options.write }),
+      ...(options.closeServices === undefined ? {} : { closeServices: options.closeServices }),
+      ...(options.refuseKeychainWrites === undefined ? {} : { refuseKeychainWrites: options.refuseKeychainWrites }),
     });
     // Building a wall takes time: the call may have been stopped meanwhile,
     // or have started another process. From here to the record of the
@@ -1231,19 +1247,26 @@ export class Engine {
     }
     let started;
     try {
-      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }), ...(options.onLine === undefined ? {} : { onLine: options.onLine }) }, this.now());
+      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }), ...(options.onLine === undefined ? {} : { onLine: options.onLine }), ...(options.duplex === undefined ? {} : { duplex: options.duplex }) }, this.now());
     } catch (error) {
       walled.release();
       throw error;
     }
-    // What the wall set up for this one process goes when the process does.
-    void started.exited.then(walled.release, walled.release);
+    // With a duplex agent, keep the wall lease until the recorded group is
+    // settled, even if its leader has already closed both output pipes.
+    if (!started.channel) void started.exited.then(walled.release, walled.release);
     try {
       home.record(started.record);
     } catch (error) {
       // An unrecorded process could not be found after a restart: stop it now.
-      void stopGroup(started.record, 0);
+      void stopGroup(started.record, 0).finally(() => {
+        if (started.channel) { started.release(); walled.release(); }
+      });
       throw error;
+    }
+    if (started.channel) {
+      const release = started.release;
+      started.release = () => { release(); walled.release(); };
     }
     this.children.set(home.id, started);
     void started.ended.then(() => this.exitedChildren.add(started));
@@ -1254,10 +1277,58 @@ export class Engine {
     return {
       pid: started.record.pid,
       exited: started.exited,
+      ...(started.channel ? { channel: started.channel } : {}),
       stop: async () => {
         await stopGroup(started.record);
       },
     };
+  }
+
+  // A brokered agent gets an empty view and a tracked primary process. Its
+  // file actions are service-owned; authorized evaluator commands retain their
+  // separate check-run records and cancellation. No control socket is exposed.
+  private agentBinding(home: ProcessHome, live: () => void, actions: AgentActions): { broker: AgentBroker; dispose: () => Promise<void> } {
+    let empty: WorkCopy | null = null;
+    const check = (): void => {
+      if (!this.wallInForce()) throw new VigivelaError('not_authorized', 'The agent tool interface requires a wall.');
+      live();
+    };
+    const broker = new AgentBroker(actions, check, async (argv, options): Promise<AgentChild> => {
+      check();
+      if (empty === null) {
+        const made = workCopyAt(this.workBase, newId('att'));
+        try {
+          mkdirSync(made.tree, { recursive: true, mode: 0o700 });
+        } catch (error) {
+          this.dropWorkCopy(made);
+          throw error;
+        }
+        empty = made;
+      }
+      const child = await this.startIn(home, this.view(empty.tree, empty.tree, false), argv, { ...options, duplex: true });
+      if (!child.channel) throw new Error('The agent did not get a duplex channel.');
+      return { ...child, channel: child.channel };
+    });
+    return {
+      broker,
+      dispose: async () => {
+        await broker.close();
+        if (await this.settleChild(home) && empty !== null) this.dropWorkCopy(empty);
+      },
+    };
+  }
+
+  private roleActions(request: RoleRequest, tools: RoleTools | ArbiterTools): AgentActions {
+    const actions: AgentActions = 'read' in tools ? { read: tools.read, list: tools.list } : {};
+    if (request.purpose === 'judge' && request.mayRun && 'run' in tools) {
+      const judge = tools as JudgeTools;
+      const criteria = new Set(request.criteria.map(criterion => criterion.criterionId));
+      actions.run = async (criterion, argv) => {
+        if (!criteria.has(criterion)) throw new ViewRefusal('The evaluator was not asked about this criterion.');
+        return judge.run(argv, { criterionId: criterion });
+      };
+    }
+    return actions;
   }
 
   // A call runs one process at a time. Once a process has ended, the next may
@@ -1298,6 +1369,7 @@ export class Engine {
       });
       return false;
     }
+    if (child.channel) child.release();
     this.children.delete(home.id);
     if (outlived) this.log(`${whose(home)}: stopped ${label}, which outlived its call`);
     home.ended(this.now());
@@ -2016,7 +2088,7 @@ export class Engine {
       this.log(`order ${row.orderId}: attempt ${attempt.number} works in a copy of the project`);
     }
     const directory = workDir ?? root;
-    const workKept = this.kept(row.projectId, root, directory);
+    const workKept = { dirs: this.dirsAt(directory, workDir !== null), holdout: this.holdoutAt(row.projectId, [root, directory]) };
     const request: ExecutorRequest = {
       ...this.baseRequest(row, root, documents),
       workDir,
@@ -4087,11 +4159,20 @@ export class Engine {
     let response: RoleResponse = { kind: 'error', message: 'The role did not answer.', retryable: false, usage: [] };
     let outcome = 'error';
     let held: { dispose?: () => void | Promise<void> } | null = null;
+    let agent: ReturnType<Engine['agentBinding']> | null = null;
     try {
       const tools = input.tools(callId, controller.signal);
       held = tools;
       this.liftIfRetried(row.orderId);
-      const raw = await input.invoke(request, tools, controller.signal);
+      if (executor.agentTools) {
+        const ended = (): boolean => this.calls.get(row.orderId) !== controller || controller.signal.aborted;
+        const live = (): void => {
+          const current = getOrderById(this.db, row.orderId);
+          if (ended() || !current || current.state === 'closed' || current.revision !== row.revision || current.stateVersion !== row.stateVersion) throw new VigivelaError('not_authorized', CALL_ENDED_START);
+        };
+        agent = this.agentBinding(this.roleHome(row.orderId, callId, { signal: controller.signal, ended }), live, this.roleActions(request, tools));
+      }
+      const raw = await input.invoke(request, agent ? brokeredTools(tools, agent.broker) : tools, controller.signal);
       try {
         response = input.parse(raw);
         outcome = response.kind;
@@ -4105,6 +4186,7 @@ export class Engine {
       outcome = 'error';
     } finally {
       this.calls.delete(row.orderId);
+      if (agent) { controller.abort(); await agent.dispose(); }
       // What the role started is stopped, and what was made for it removed, before the call returns.
       await held?.dispose?.();
     }
@@ -5050,13 +5132,24 @@ export class Engine {
         home: (call) => this.canaryHome(run.runId, call),
       });
       let response: JudgeResponse;
+      let agent: ReturnType<Engine['agentBinding']> | null = null;
+      let caseEnded = false;
       try {
-        response = parseJudgeResponse(await run.executor.judge(request, tools, signal), askedIds, true);
+        if (run.executor.agentTools) {
+          const ended = (): boolean => caseEnded || signal.aborted;
+          agent = this.agentBinding(this.canaryHome(run.runId, { signal, ended }), () => {
+            if (ended()) throw new VigivelaError('not_authorized', CALL_ENDED_START);
+          }, this.roleActions(request, tools));
+        }
+        response = parseJudgeResponse(await run.executor.judge(request, agent ? brokeredTools(tools, agent.broker) : tools, signal), askedIds, true);
       } catch (error) {
         response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
       } finally {
-        // What the evaluator started (a command, a process) is stopped before the copy it ran in goes.
+        caseEnded = true;
+        // The judge owns the secondary check processes; disposing its tools
+        // cancels them before the broker waits for pending callbacks.
         await tools.dispose();
+        await agent?.dispose();
       }
       if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
       for (const entry of response.usage) count(entry);
@@ -5208,10 +5301,43 @@ export class Engine {
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
     let returned: unknown;
+    let agent: ReturnType<Engine['agentBinding']> | null = null;
     try {
       // A person's retry of a block the hold caused lifts the hold, before the adapter is called again.
       this.liftIfRetried(orderId);
-      returned = await executor.run(request, tools, controller.signal);
+      if (executor.agentTools) {
+        const live = (): OrderRow => {
+          const row = getOrderById(this.db, orderId);
+          if (this.calls.get(orderId) !== controller || controller.signal.aborted || !row || row.state === 'closed' || row.revision !== request.revision) throw new VigivelaError('not_authorized', CALL_ENDED_START);
+          if (request.claim) {
+            const claim = activeClaim(this.db, orderId);
+            if (!claim || claim.claimId !== request.claim.claimId || claim.fence !== request.claim.fence) throw new VigivelaError('not_authorized', 'The work claim ended.');
+          }
+          return row;
+        };
+        const actions: AgentActions = { read: tools.read, list: tools.list };
+        if (request.purpose === 'execute') {
+          const copy = request.workDir;
+          if (copy === null || executor.writes !== 'work_copy') throw new Error('A brokered worker requires an attempt work copy.');
+          actions.replace = (path, content, expected, actionId) => {
+            const current = live();
+            const workCopy = workCopyAt(this.workBase, attemptId);
+            const entry = { action: digestOf(actionId), pathDigest: digestOf(path), expected, contentDigest: digestOf(content) };
+            recordCopyEdit(workCopy, { ...entry, phase: 'intent' });
+            let result: string;
+            try {
+              result = replaceCopyFile(copy, path, content, expected, this.dirsAt(copy, true), this.holdoutAt(current.projectId, [copy]));
+            } catch (error) {
+              recordCopyEdit(workCopy, { ...entry, phase: 'failed' });
+              throw error;
+            }
+            recordCopyEdit(workCopy, { ...entry, phase: 'done' });
+            return result;
+          };
+        }
+        agent = this.agentBinding({ ...this.attemptHome(orderId, attemptId), call: { signal: controller.signal, ended: () => this.calls.get(orderId) !== controller } }, live, actions);
+      }
+      returned = await executor.run(request, agent ? brokeredTools(tools, agent.broker) : tools, controller.signal);
       response = parseExecutorResponse(returned);
     } catch (error) {
       const message = error instanceof VigivelaError ? error.message : `The executor failed: ${(error as Error).message}`;
@@ -5233,7 +5359,8 @@ export class Engine {
       }
     } finally {
       this.calls.delete(orderId);
-      await this.settleChild(this.attemptHome(orderId, attemptId));
+      if (agent) { controller.abort(); await agent.dispose(); }
+      else await this.settleChild(this.attemptHome(orderId, attemptId));
     }
     const refused = this.refused.get(attemptId);
     this.refused.delete(attemptId);

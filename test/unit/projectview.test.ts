@@ -2,9 +2,10 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { listProjectDir, readProjectFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, ViewRefusal } from '../../src/engine/projectview.ts';
+import { listProjectDir, readProjectFile, replaceCopyFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, ViewRefusal } from '../../src/engine/projectview.ts';
+import { digestOf } from '../../src/core/workspace.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -175,4 +176,23 @@ test.skipIf(process.platform !== 'darwin')('a secrets directory is neither read 
   // Listed: the directory is left out whatever its name on disk.
   assert.deepEqual(listProjectDir(root, '.vigivela', hidden).entries.map((e) => e.name), ['policy.json']);
   assert.deepEqual(listProjectDir(root, '.VIGIVELA', hidden).entries.map((e) => e.name), ['policy.json']);
+});
+
+
+test('a copy-only replacement requires the digest, protects hidden and aliased paths, and creates only new files', async () => {
+  const { root } = await project();
+  const hidden = [join(root, '.vigivela-state')];
+  const holdout = [join(root, 'src/deep')];
+  assert.equal(replaceCopyFile(root, 'a.txt', 'new', digestOf('a\n'), hidden, holdout), digestOf('new'));
+  assert.equal(readProjectFile(root, 'a.txt'), 'new');
+  assert.equal(replaceCopyFile(root, 'new/path.txt', 'create', null, hidden, holdout), digestOf('create'));
+  assert.equal(readProjectFile(root, 'new/path.txt'), 'create');
+  for (const path of ['inside-link', 'outside-link', 'up/elsewhere', '.git/HEAD', '.vigivela/secrets/new', '.vigivela-state/file', 'src/deep/new', 'src/../file']) {
+    refusal(() => replaceCopyFile(root, path, 'denied', null, hidden, holdout), /path|link|file|metadata|relative/i);
+  }
+  refusal(() => replaceCopyFile(root, 'a.txt', 'lost', digestOf('a\n'), hidden, holdout), /digest/);
+  refusal(() => replaceCopyFile(root, 'a.txt', 'lost', null, hidden, holdout), /digest/);
+  linkSync(join(root, 'a.txt'), join(root, 'alias.txt'));
+  refusal(() => replaceCopyFile(root, 'alias.txt', 'lost', digestOf('new'), hidden, holdout), /unlinked/);
+  assert.equal(readProjectFile(root, 'a.txt'), 'new');
 });

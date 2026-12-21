@@ -6,9 +6,10 @@
 // directory of the service, not a project's secrets directory, and never
 // through a link that leaves the project.
 // A file is text and has a size the service is willing to send on.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
-import { normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
+import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { dirname, join, relative, sep } from 'node:path';
+import { digestOf, normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 import { isSecretsDir } from '../project/secrets.ts';
 import { realPath, samePath, within } from './wall.ts';
 import { NOT_COPIED } from './workcopy.ts';
@@ -49,7 +50,7 @@ function locate(root: string, path: string, hidden: readonly string[], holdout: 
   }
   if (!within(real, realRoot)) throw new ViewRefusal(`${rel} leads outside the project, so it is not read.`);
   const first = relative(realRoot, real).split(sep)[0] ?? '';
-  if (NOT_COPIED.has(first)) throw new ViewRefusal(`${rel} is version control metadata, which an executor does not read.`);
+  if ([...NOT_COPIED].some(name => samePath(first, name))) throw new ViewRefusal(`${rel} is version control metadata, which an executor does not read.`);
   const kept = hidden.find((dir) => within(real, realPath(dir)));
   if (kept !== undefined) {
     throw new ViewRefusal(isSecretsDir(kept) ? `${rel} lies in a project's secrets directory, which no executor reads.` : `${rel} lies in a directory of the service, which an executor does not read.`);
@@ -118,7 +119,7 @@ export function listProjectDir(root: string, path: string, hidden: readonly stri
   const hiddenReal = [...hidden.map(realPath), ...holdout.map(realPath), ...holdout];
   const entries: ViewEntry[] = [];
   for (const name of names) {
-    if (top && NOT_COPIED.has(name)) continue;
+    if (top && [...NOT_COPIED].some(excluded => samePath(excluded, name))) continue;
     const file = join(real, name);
     if (hiddenReal.some((dir) => samePath(dir, file))) continue;
     let kind: ViewEntry['kind'] = 'other';
@@ -131,4 +132,61 @@ export function listProjectDir(root: string, path: string, hidden: readonly stri
     entries.push({ name, kind });
   }
   return { entries: entries.slice(0, VIEW_MAX_ENTRIES), more: Math.max(0, entries.length - VIEW_MAX_ENTRIES) };
+}
+
+// Only for a disposable work copy exclusively edited by the service. A brokered
+// adapter receives no native access to this tree, and the broker serializes all
+// its actions. Do not use this for an original project or a copy with a native
+// writer. A failed/cancelled attempt is discarded, not imported. The digest is
+// the digest of the UTF-8 text returned by readProjectFile.
+export function replaceCopyFile(root: string, path: string, content: string, expected: string | null, hidden: readonly string[], holdout: readonly string[]): string {
+  const rel = normalizeRelativePath(path);
+  if (rel === null || path.split('/').some(part => part === '..' || part === '.')) throw new ViewRefusal('Give a project-relative file path without traversal.');
+  if (Buffer.byteLength(content) > VIEW_MAX_FILE_BYTES || content.includes('\0') || Buffer.from(content).toString('utf8') !== content) throw new ViewRefusal('The replacement must be bounded UTF-8 text.');
+  const realRoot = realpathSync(root);
+  const parts = rel.split('/');
+  if ([...NOT_COPIED].some(name => samePath(parts[0]!, name))) throw new ViewRefusal('Version control metadata cannot be edited.');
+  const excluded = [...hidden.map(realPath), ...holdout.map(realPath)];
+  const missing: string[] = [];
+  let target = realRoot;
+  let mode = 0o600;
+  let present = false;
+  try {
+    for (const [index, part] of parts.entries()) {
+      target = join(target, part);
+      if (isSecretsDir(target) || excluded.some(dir => within(target, dir))) throw new ViewRefusal('This path is outside the work you may edit.');
+      let stat: ReturnType<typeof lstatSync>;
+      try { stat = lstatSync(target); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (index < parts.length - 1) missing.push(target);
+        continue;
+      }
+      if (stat.isSymbolicLink() || !within(realpathSync(target), realRoot)) throw new ViewRefusal('A link cannot be edited through this tool.');
+      if (index < parts.length - 1) {
+        if (!stat.isDirectory()) throw new ViewRefusal('A parent of the file is not a directory.');
+      } else {
+        if (!stat.isFile() || stat.nlink !== 1) throw new ViewRefusal('The destination must be a plain, unlinked file.');
+        present = true;
+        mode = stat.mode & 0o777;
+      }
+    }
+    if (present ? expected === null || expected !== digestOf(readProjectFile(realRoot, rel, hidden, holdout)) : expected !== null) {
+      throw new ViewRefusal('The file changed or does not match the expected digest. Read it again before replacing it.');
+    }
+    for (const dir of missing) mkdirSync(dir, { mode: 0o700 });
+    const temporary = join(dirname(target), '.vigivela-edit-' + randomBytes(12).toString('hex'));
+    const fd = openSync(temporary, 'wx', mode);
+    try {
+      try { writeFileSync(fd, content); } finally { closeSync(fd); }
+      if (present) renameSync(temporary, target);
+      else linkSync(temporary, target); // A new file must never overwrite one that appeared.
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+    return digestOf(content);
+  } catch (error) {
+    if (error instanceof ViewRefusal) throw error;
+    throw new ViewRefusal('The work-copy file could not be replaced.');
+  }
 }

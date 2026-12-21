@@ -105,3 +105,43 @@ test('a line over the bound is dropped whole, and the lines around it arrive', a
   await child.exited;
   assert.deepEqual(lines, ['before', 'after']);
 });
+
+test('a duplex child exchanges successive JSON frames and keeps stderr separate', async () => {
+  const dir = await makeTempDir('vgv-proc-');
+  const child = startChild(['/bin/sh', '-c', 'while IFS= read -r line; do printf "%s\\n" "$line"; done; echo done >&2'], { cwd: dir, env: process.env, duplex: true }, new Date().toISOString());
+  started.push(child.record.pid);
+  const channel = child.channel!;
+  await channel.send({ first: '中文' });
+  assert.deepEqual(await channel.receive(), { first: '中文' });
+  await channel.send({ second: [1, 2] });
+  assert.deepEqual(await channel.receive(), { second: [1, 2] });
+  channel.closeInput();
+  assert.deepEqual(await child.exited, { code: 0, signal: null, stdout: '', stderr: 'done\n' });
+  await assert.rejects(channel.receive(), /output is closed/);
+});
+
+test('duplex rejects malformed, incomplete and overlong frames and stops the process', async () => {
+  const dir = await makeTempDir('vgv-proc-');
+  for (const [script, expected] of [
+    ["printf 'not json\\n'; exec sleep 20", /invalid JSON/],
+    ["printf '{' ", /incomplete JSON/],
+    [`head -c ${MAX_LINE_BYTES + 1} /dev/zero | tr '\\0' x; exec sleep 20`, /frame exceeds/],
+  ] as const) {
+    const child = startChild(['/bin/sh', '-c', script], { cwd: dir, env: process.env, duplex: true }, new Date().toISOString());
+    started.push(child.record.pid);
+    await assert.rejects(child.channel!.receive(), expected);
+    await child.ended;
+    assert.equal(await stopGroup(child.record, 0), true);
+  }
+});
+
+test('a malformed trailing frame cannot be reported as successful completion', async () => {
+  const dir = await makeTempDir('vgv-proc-');
+  const child = startChild(['/bin/sh', '-c', `printf '%s\\n' '{"done":true}' broken`], { cwd: dir, env: process.env, duplex: true }, new Date().toISOString());
+  started.push(child.record.pid);
+  await child.exited;
+  const exit = await child.exited;
+  assert.equal(exit.code, null);
+  assert.match(exit.stderr, /invalid JSON/);
+  await assert.rejects(child.channel!.receive(), /invalid JSON/);
+});

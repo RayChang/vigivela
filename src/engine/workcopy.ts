@@ -9,7 +9,7 @@
 // every entry is treated as hostile: nothing is followed, and only the bytes
 // of a plain file with one name are ever read.
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digestOf } from '../core/workspace.ts';
 import { samePath } from './wall.ts';
@@ -120,6 +120,20 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
   if (!hidden.includes(root)) walk(root, copy.tree, '');
   writeFileSync(join(copy.dir, MANIFEST), JSON.stringify(manifest), { mode: 0o600 });
   return manifest;
+}
+
+// This journal lives beside the manifest, outside the agent's work view. It
+// records a private copy edit's intent and outcome without keeping its text or
+// raw callback identity. Existing recovery discards an interrupted attempt's
+// whole copy; a completed attempt imports only through the normal manifest.
+export function recordCopyEdit(copy: WorkCopy, entry: { action: string; pathDigest: string; expected: string | null; contentDigest: string; phase: 'intent' | 'done' | 'failed' }): void {
+  const fd = openSync(join(copy.dir, 'agent-edits.jsonl'), constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, JSON.stringify(entry) + '\n');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // The manifest of a work copy, or null when the copy is missing or unreadable

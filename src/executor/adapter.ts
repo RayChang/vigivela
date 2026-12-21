@@ -1,3 +1,5 @@
+import type { AgentTools } from './agent-tools.ts';
+import type { DuplexChannel } from './process.ts';
 // The boundary between the service and an executor (the scripted test executor
 // in phase 2; Claude Code and the model API in phase 3). An executor interprets
 // a request or carries out one claimed step. It proposes and reports; only the
@@ -194,6 +196,7 @@ export type TryoutResponse =
 // The things a try-out is given: the service's `spawn`, which starts a process behind the wall in force, in an empty
 // read-only directory made for the try-out and removed after it, and `renew` (see ExecutorTools).
 export interface TryoutTools {
+  agent?: AgentTools;
   spawn: ExecutorTools['spawn'];
   renew?: ExecutorTools['renew'];
 }
@@ -257,6 +260,8 @@ export interface RenewResult {
 
 // What a process an executor starts gets besides its arguments.
 export interface SpawnOptions {
+  // A private JSON-lines channel; cannot be combined with one-shot input/output.
+  duplex?: true;
   // Written to its standard input, which is then closed.
   stdin?: string;
   // Handler of its standard output's lines (without the newline). Standard output is then not kept: the exit
@@ -289,6 +294,7 @@ export interface SpawnOptions {
 
 // Service-mediated actions available to the executor during a call.
 export interface ExecutorTools {
+  agent?: AgentTools;
   // What an intake call may use of the order's tokens; null or absent where nothing limits it. It stands here and not in the
   // request, which says what is asked. A work call's is in its request (`remainingLimits`).
   readonly tokensLeft?: number | null;
@@ -318,6 +324,7 @@ export interface ExecutorTools {
 
 export interface ExecutorChild {
   pid: number;
+  channel?: DuplexChannel;
   exited: Promise<ChildExit>;
   // Stop the process and whatever it started, for an adapter that gives its
   // process a time limit. Resolves once they are gone.
@@ -327,6 +334,8 @@ export interface ExecutorChild {
 export interface ExecutorAdapter {
   readonly name: string;
   readonly version: string;
+  // This adapter uses only a service-owned tool catalog and an empty agent view.
+  readonly agentTools?: true;
   // Capabilities this adapter can enforce. An order needing anything else is not dispatched.
   readonly capabilities: readonly string[];
   // How the executor writes project files. mediated (the default): only
