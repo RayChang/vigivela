@@ -193,15 +193,19 @@ interface Rig {
   exchanger: LoginExchanger;
   turns: Turns;
   fire: () => void;
+  // Fires the timer of the bound on a wanted exchange.
+  fireBound: () => void;
   points: ExchangePoint[];
   probed: string[];
   kicked: string[];
 }
 
+const BOUND_MS = 7_000;
+
 async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: ExchangePoint) => void): Promise<Rig> {
   const p = await place();
   const turns = new Turns();
-  let lapse: (() => void) | null = null;
+  const timers: { fn: () => void; ms: number }[] = [];
   const points: ExchangePoint[] = [];
   const probed: string[] = [];
   const kicked: string[] = [];
@@ -219,10 +223,13 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
     },
     kick: (id) => kicked.push(id),
     lapseMs: 60_000,
-    schedule: (fn) => {
-      lapse = fn;
+    boundMs: () => BOUND_MS,
+    schedule: (fn, ms) => {
+      const timer = { fn, ms };
+      timers.push(timer);
       return () => {
-        if (lapse === fn) lapse = null;
+        const at = timers.indexOf(timer);
+        if (at >= 0) timers.splice(at, 1);
       };
     },
     fault: (point) => {
@@ -230,7 +237,7 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
       failAt?.(point);
     },
   });
-  return { p, exchanger, turns, fire: () => lapse?.(), points, probed, kicked };
+  return { p, exchanger, turns, fire: () => timers.find((t) => t.ms === 60_000)?.fn(), fireBound: () => timers.find((t) => t.ms === BOUND_MS)?.fn(), points, probed, kicked };
 }
 
 const signedIn = (_r: Rig, dir: string): void => writeLoginAt(dir, FRESH);
@@ -261,7 +268,7 @@ test('a second prepare while one is held gets claim_conflict, and cancel clears 
   await r.exchanger.prepare();
 });
 
-test('the exchange is refused while any Claude Code program runs, keeps the reservation and the new login, and is made at the second try', async () => {
+test('the exchange waits while any Claude Code program runs, is made in the step in which the last ends, and the held starts then go on', async () => {
   const r = await rig();
   writeLoginAt(r.p.loginDir, FORMER);
   const held = await r.exchanger.prepare();
@@ -269,25 +276,59 @@ test('the exchange is refused while any Claude Code program runs, keeps the rese
   const checked = await r.exchanger.check(held.reservation);
   assert.deepEqual([checked.payer, checked.first, r.probed], ['subscription:max', false, [held.dir]]);
   const turn = await r.turns.begin('attempt', 'ord_1', 'ord_1');
-  const refusal = await Promise.resolve().then(() => r.exchanger.replace(held.reservation, checked.payer, 'ray')).catch((e: { code?: string; details?: { running?: string[] }; message: string }) => e);
-  assert.equal((refusal as { code?: string }).code, 'claim_conflict');
-  assert.deepEqual((refusal as { details?: { running?: string[] } }).details?.running, ['attempt of order ord_1']);
-  assert.equal(textAt(r.p.loginDir), FORMER, 'nothing was changed');
+  assert.deepEqual(r.exchanger.replace(held.reservation, checked.payer, 'ray'), { schemaVersion: 1, state: 'wanted' });
+  assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'waits', running: ['attempt of order ord_1'] });
+  assert.equal(textAt(r.p.loginDir), FORMER, 'nothing was changed yet');
   assert.equal(textAt(join(r.p.newPlace, 'login')), FRESH, 'the new login is kept');
-  assert.equal(r.exchanger.exchange(held.reservation).state, 'holds');
-  assert.equal(listExchanges(r.p.db).length, 0, 'a refused exchange is not recorded');
-  // A renewal that began inside the turn outlives it, and still refuses.
+  assert.equal(listExchanges(r.p.db).length, 0, 'a waiting exchange is not recorded');
+  // A start meanwhile is held.
+  let started = false;
+  const next = r.turns.begin('attempt', 'ord_2', 'ord_2').then((t) => ((started = true), t));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(started, false);
+  // A renewal that began inside the turn outlives it, and still keeps the exchange waiting.
   const renewal = await turn.run(async () => r.turns.outside('renewal'));
   turn.end();
-  assert.throws(() => r.exchanger.replace(held.reservation, checked.payer, 'ray'), (e: { code?: string }) => e.code === 'claim_conflict');
+  assert.equal(textAt(r.p.loginDir), FORMER, 'a renewal still runs');
+  assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'waits', running: ['a renewal of the login'] });
   renewal.end();
-  assert.deepEqual(r.exchanger.replace(held.reservation, checked.payer, 'ray'), { schemaVersion: 1, state: 'wanted' });
-  assert.equal(textAt(r.p.loginDir), FRESH);
+  assert.equal(textAt(r.p.loginDir), FRESH, 'made in the step in which the last one ended');
   assert.equal(existsSync(r.p.newPlace), false);
   assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'done', orders: [], failed: [] });
+  assert.equal(started, false, 'the held start waits for the next step, after the renames');
+  (await next).end();
+  assert.equal(started, true);
   assert.deepEqual(r.points, ['after_record', 'after_first_rename', 'after_second_rename', 'after_delete']);
   const [row] = listExchanges(r.p.db);
   assert.deepEqual([row?.who, row?.payer, row?.state], ['person:ray', 'subscription:max', 'done']);
+});
+
+test('a wanted exchange ends as a break-off at the bound, at a cancel and at a lapse: the new place is cleared and the held starts go on', async () => {
+  for (const how of ['bound', 'cancel', 'lapse'] as const) {
+    const r = await rig();
+    writeLoginAt(r.p.loginDir, FORMER);
+    const held = await r.exchanger.prepare();
+    signedIn(r, held.dir);
+    const checked = await r.exchanger.check(held.reservation);
+    const turn = await r.turns.begin('role call', 'ord_1', 'ord_1');
+    r.exchanger.replace(held.reservation, checked.payer, 'ray');
+    const next = r.turns.begin('attempt', 'ord_2', 'ord_2');
+    const look = r.turns.counted('look', async () => 'looked');
+    if (how === 'bound') r.fireBound();
+    else if (how === 'cancel') assert.equal(r.exchanger.cancel(held.reservation).cancelled, true);
+    else r.fire();
+    assert.equal(textAt(r.p.loginDir), FORMER, how);
+    assert.equal(existsSync(r.p.newPlace), false, how);
+    const state = r.exchanger.exchange(held.reservation);
+    assert.equal(state.state, 'ended', how);
+    if (how === 'bound') assert.match(state.state === 'ended' ? state.reason : '', /still running after 7 seconds/);
+    (await next).end();
+    assert.equal(await look, 'looked', how);
+    assert.equal(listExchanges(r.p.db).length, 0, how);
+    turn.end();
+    assert.equal(r.turns.isWanted(), false, how);
+    assert.equal(r.fireBound(), undefined, 'no timer of the bound is left running');
+  }
 });
 
 test('a payer other than the one checked is refused, an unchecked login is refused, a first sign-in leaves out the first rename', async () => {

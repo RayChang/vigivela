@@ -1448,8 +1448,9 @@ export interface LoginCheckResult {
   first: boolean;
 }
 
-// login.replace { reservation, payer, requester }: the exchange is wanted. In this version it is made at once, or refused
-// with claim_conflict (details.running) while any Claude Code program runs; the reservation and the new login are kept.
+// login.replace { reservation, payer, requester }: the exchange is wanted. It is made at once where no Claude Code program
+// runs; otherwise the service holds every new start and look, waits until none runs, and makes it (login.exchange says
+// which). Either way this answers `wanted`.
 export interface LoginReplaceResult {
   schemaVersion: typeof SCHEMA_VERSION;
   state: 'wanted';
@@ -1458,6 +1459,8 @@ export interface LoginReplaceResult {
 // login.exchange { reservation }: the state of the reservation. Each question keeps it alive.
 export type LoginExchangeState =
   | { schemaVersion: typeof SCHEMA_VERSION; state: 'holds' }
+  // The exchange is wanted and waits for these programs to end (what runs, in words that name no login).
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'waits'; running: string[] }
   | { schemaVersion: typeof SCHEMA_VERSION; state: 'done'; orders: LoginRetried[]; failed: LoginRetryFailed[] }
   | { schemaVersion: typeof SCHEMA_VERSION; state: 'ended'; reason: string };
 

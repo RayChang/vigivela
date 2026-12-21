@@ -85,7 +85,7 @@ import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { acquireServiceLock } from './lock.ts';
-import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
+import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
 export type Logger = (message: string) => void;
 
@@ -472,6 +472,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
         probeClaudeCode({ ...process.env, CLAUDE_CONFIG_DIR: dir }, { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir }, { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
       ),
     kick: (orderId) => engine.kick(orderId),
+    boundMs: () => longestCallSeconds(db) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
     fault: (point) => {
       if (!exchangeFaults.has(point)) return;

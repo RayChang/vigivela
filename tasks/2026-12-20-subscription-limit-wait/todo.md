@@ -85,3 +85,26 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - Whole suite on the Mac, the same commit: exit 0, 1314 pass, 50 skip, 0 fail, 1645 s; conformance as MemorySaver.
 - Not checked: the event at a limit that is really reached (the trial `at-the-limit.sh` is still open); that the real program's result line equals its single answer (the stand-in shows only that the reader is consistent).
 
+
+### Slice 4: `vigivela login` (2026-12-21)
+
+- Built from `develop` `f6fb96d` by workers in turn (`dispatch-4.md`). Each was checked by a verifier in a fresh context. The commits:
+  - 4a (the turns, the exchange): `9e52b76`, `b2ee50a`, with the fixes `647d77e` and `42818a1`;
+  - 4b (the retries after a sign-in): `7cf88f1`, `26b1b1d`;
+  - 4c (the quiet moment): see the commit after this note.
+- 4a's whole suite at `42818a1`:
+  - Linux: exit 0, 1371 pass, 25 skip, 0 fail, 1396 tests, 2500 s.
+  - Mac: exit 1, 1345 pass, 50 skip, 1 fail, 1476 s. The failure: drill "(17, 18)" asserted `[]` for the hidden new place, and the Mac wall answers ENOENT. The protection holds. The assertion was fixed in `7cf88f1`; that is not yet re-run on the Mac.
+- 4b's verifier asked for one fix: no test failed when the retries and the closing of the record were split into two transactions. The worker added a test with a deferred foreign key. In a copy, the split went red, and the test went green in the worktree. The second verifier: PASS.
+- 4c, red first:
+  - with `src` at `26b1b1d`, 5 unit tests failed and both "(16)" drills failed. The old service refused with `claim_conflict`, so the terminal never said it was waiting.
+  - Its verifier: PASS. Typecheck passed, the unit suite gave 598 pass, 5 skip, 0 fail, and six drill files gave 125 pass, 0 fail, 501 s.
+  - Its mutations in a copy: a `begin` that does not wait turns 4 tests red; an exchange made after an `await` turns 3 red.
+- 4c choices the verifier accepted:
+  - `test/unit/login-exchange.test.ts` changed, though not on the worker's list: its "refused with claim_conflict" test contradicts 4c.
+  - The bound is the largest call limit over the Claude Code choices and the machine default, else 1800 s, as the spec says ("bounded by the time limit of a call").
+  - Looks outside a turn by a renewal (`loginStatus`) are counted and never held, so the renewal queue never waits for the exchange.
+- 4c open:
+  - **The judge call.** A held start of an order that a person cancels meanwhile goes on at release and meets its own checks. The intake, negotiation, resolver and arbiter look at the order again after `prepared()`, and the work attempt's claim refuses a stale state. The judge call (`judgeReview`, `src/engine/engine.ts` near line 3303) does not: it runs in the review step, after the attempt's turn has ended, so it can be held. A cancel during the hold would let one evaluator run on the subscription before its answer is dropped. Fixed red first in the next commit.
+  - **The bound and long turns.** A turn may last longer than one call: two runs of a judgment, or a correction run. The bound could then break off an exchange that was still waiting rightly. It agrees with the spec; noted, not changed.
+  - **Unit tests only.** The bound, a renewal during the wait, a try-out, a canary run and the gap between the two runs of a judgment have no drill. The cheapest drill that would add the most is a long scripted call, a second order started during the wait and a short `--call-timeout`, showing the bound's message through the real command and the held start going on afterwards.

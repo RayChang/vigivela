@@ -1,4 +1,4 @@
-// Drills "A safe change of account" (`vigivela login`, spec section 5, slices 4a and 4b; acceptance 13, 14, 15, 17 and 18). The program is
+// Drills "A safe change of account" (`vigivela login`, spec section 5, slices 4a to 4c; acceptance 13 to 18). The program is
 // the stand-in (test/helpers/fake-claude.ts); the owner is played through a pseudo-terminal. Every login is made up and holds
 // a planted word, which no output, log or record may carry.
 import { Database } from 'bun:sqlite';
@@ -216,17 +216,13 @@ test.skipIf(!canTalk)('(17, 18) with another plan the owner is asked first and a
   assert.ok(!text.includes(NEW_WORD) && !text.includes(FORMER_WORD), 'no word of a login is printed, logged or recorded');
 });
 
-const turnsFile = (): string => {
-  const file = join(tmpdir(), `vigivela-turns-${process.pid}-login-exchange`);
-  rmSync(file, { force: true });
-  return file;
-};
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-test.skipIf(!canTalk)('the exchange is refused while a call holds a turn, keeps the sign-in, and a second try succeeds; the next call runs on the new login', async () => {
-  const turns = turnsFile();
+test.skipIf(!canTalk)('(16) the exchange waits for a running call while a start and a look are held, none of the held is ended by its own time limit, and they go on with the new login', async () => {
   const hold = { match: 'alpha file', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] };
-  const next = { match: 'beta file', intake: [{ answer: proposalAnswer() }], execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }] }] };
-  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [hold, next] }), {}, { env: { VIGIVELA_TEST_TURNS_FILE: turns } });
+  // The held call runs 2.5 s, the limit of a call is 4 s, and it is held for more than 1.5 s: held and run together are over the limit.
+  const next = { match: 'beta file', intake: [{ answer: proposalAnswer(), delayMs: 2500 }], execute: [] };
+  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [hold, next] }), {}, { settings: ['--call-timeout', '4'] });
   putFormer(d.sb);
   const before = snapshot(loginDirOf(d.sb));
   const orderId = await submit(d, 'Write the alpha file');
@@ -235,40 +231,60 @@ test.skipIf(!canTalk)('the exchange is refused while a call holds a turn, keeps 
   await waitFor('the call to run', async () => (d.fake.prints().some((c) => c.purpose === 'execute') ? true : undefined));
 
   const t = await startLogin(d.sb);
-  const refused = await t.waitFor('Try again? [Y/n] ', 30_000);
-  assert.ok(refused.includes(`Not now: attempt of order ${orderId} run.`), refused);
-  assert.ok(refused.includes('The sign-in is kept; you need not sign in again.'));
-  assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'nothing was changed');
-  assert.ok(credentials(join(newPlaceOf(d.sb), 'login'))?.includes(NEW_WORD), 'the new login is kept for the second try');
-  assert.deepEqual(exchanges(d.sb), [], 'a refused exchange is not recorded');
-  assert.equal(d.fake.logins().length, 1);
+  await t.waitFor(`Waiting for attempt of order ${orderId} to end before the login is exchanged.`, 30_000);
+  assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'nothing was changed while it waits');
+  assert.ok(credentials(join(newPlaceOf(d.sb), 'login'))?.includes(NEW_WORD), 'the new login is kept while it waits');
+  assert.deepEqual(exchanges(d.sb), [], 'a waiting exchange is not recorded');
 
-  // The call ends (the order is cancelled), and the owner tries again without signing in again.
-  const running = await status(d, orderId);
-  await decideOk(d, 'cancel', orderId, running.stateVersion, 'the call is not needed any more');
-  await waitFor('every turn to end', async () => {
-    const last = readFileSync(turns, 'utf8').split('\n').filter(Boolean).at(-1);
-    const snap = last === undefined ? null : (JSON.parse(last) as { turns: unknown[] });
-    return snap !== null && snap.turns.length === 0 ? true : undefined;
-  });
-  t.send('\n');
-  await t.waitFor('ok    signed in for Vigivela');
+  // A start and a look meanwhile are held: no program starts, and the look does not answer.
+  const calls = d.fake.calls().length;
+  const second = await submit(d, 'Write the beta file');
+  let looked = false;
+  const looking = config(d).then((view) => ((looked = true), view));
+  await sleep(300);
+  assert.equal(looked, false, 'the look at the login waits');
+  assert.equal(d.fake.calls().length, calls, 'no program started during the exchange');
+
+  // The running call ends (by its own limit); the exchange is made; what was held goes on, on the new login.
+  await t.waitFor('ok    signed in for Vigivela', 30_000);
   const done = await t.end();
   assert.equal(done.code, 0, done.stdout);
-  assert.equal(d.fake.logins().length, 1, 'one sign-in served both tries');
-  assert.ok(credentials(loginDirOf(d.sb))?.includes(NEW_WORD), 'the new login is in force');
   assert.deepEqual(exchanges(d.sb).map((e) => e.state), ['done']);
-
-  // The next calls of the program run on the new login.
-  const shown = await config(d);
-  assert.equal(shown.connections[0]?.status, 'ready');
-  assert.equal(d.fake.calls().filter((c) => c.kind === 'auth').at(-1)?.marker, markerId(NEW_WORD));
-  const second = await submit(d, 'Write the beta file');
-  const proposal2 = await until(d, second, 'the proposal', pendingKind('approve_revision'));
-  await decideOk(d, 'approve', second, proposal2.stateVersion);
-  await until(d, second, 'closure', (s) => s.state === 'closed');
-  assert.equal(d.fake.prints().filter((c) => c.purpose === 'execute').at(-1)?.marker, markerId(NEW_WORD), 'the run was made on the new login');
+  assert.ok(credentials(loginDirOf(d.sb))?.includes(NEW_WORD), 'the new login is in force');
+  const shown = await looking;
+  assert.equal(shown.connections[0]?.status, 'ready', 'a look during the exchange never says that no login is there');
+  await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  assert.equal(d.fake.prints().filter((c) => c.purpose === 'intake').at(-1)?.marker, markerId(NEW_WORD), 'the held call ran on the new login, and its own limit did not end it');
   assert.ok(![done.stdout, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)));
+});
+
+test.skipIf(!canTalk)('(16) breaking the command off while the exchange waits lets the held call start, on the former login, and changes nothing', async () => {
+  const hold = { match: 'alpha file', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] };
+  const next = { match: 'beta file', intake: [{ answer: proposalAnswer() }], execute: [] };
+  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [hold, next] }));
+  putFormer(d.sb);
+  const before = snapshot(loginDirOf(d.sb));
+  const orderId = await submit(d, 'Write the alpha file');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  await waitFor('the call to run', async () => (d.fake.prints().some((c) => c.purpose === 'execute') ? true : undefined));
+
+  const t = await startLogin(d.sb);
+  await t.waitFor(`Waiting for attempt of order ${orderId} to end`, 30_000);
+  const second = await submit(d, 'Write the beta file');
+  await sleep(200);
+  assert.equal(d.fake.prints().filter((c) => c.purpose === 'intake').length, 1, 'the second order is held');
+  t.send('\x03');
+  await t.waitFor('Broken off. Nothing was changed.');
+  const ended = await t.end();
+  assert.notEqual(ended.code, 0);
+  await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  assert.equal(d.fake.prints().filter((c) => c.purpose === 'intake').at(-1)?.marker, markerId(FORMER_WORD), 'the held call ran on the former login');
+  assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'the former login is as it was');
+  assert.equal(existsSync(newPlaceOf(d.sb)), false, 'the new place is cleared');
+  assert.deepEqual(exchanges(d.sb), []);
+  const running = await status(d, orderId);
+  await decideOk(d, 'cancel', orderId, running.stateVersion, 'the call is not needed any more');
 });
 
 test('outside a terminal vigivela login starts nothing, says what it would do and ends non-zero; with --json the same is one JSON object', async () => {

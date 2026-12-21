@@ -1,5 +1,5 @@
-// The service's turns: which Claude Code programs run, and on whose behalf. Nothing is held yet; `quiet()` only says
-// whether nothing runs.
+// The service's turns: which Claude Code programs run, and on whose behalf; and, while an exchange is wanted, the holds
+// (a new turn and a look outside a turn wait; a renewal and what is inside an open turn go through).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Turns } from '../../src/engine/turns.ts';
@@ -118,5 +118,92 @@ test('a renewal begun inside a turn still keeps the service from being quiet aft
   renewal.end();
   renewal.end();
   assert.equal(turns.renewalsRunning(), 0);
+  assert.equal(turns.quiet(), true);
+});
+
+const later = (ms = 5): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const settled = async <T>(promise: Promise<T>): Promise<boolean> => {
+  let done = false;
+  void promise.then(() => (done = true));
+  await later();
+  return done;
+};
+
+test('while an exchange is wanted a new turn and a look outside a turn wait, and a renewal and what is inside an open turn go through', async () => {
+  const turns = new Turns();
+  const open = await turns.begin('attempt', 'ord_1', 'ord_1');
+  let atQuiet = 0;
+  turns.want(() => void (atQuiet += 1));
+  assert.equal(turns.isWanted(), true);
+  const begun = turns.begin('attempt', 'ord_2', 'ord_2');
+  const looked = turns.counted('look', async () => 'looked');
+  assert.equal(await settled(begun), false, 'a held begin');
+  assert.equal(await settled(looked), false, 'a look outside a turn is held');
+  // Inside the open turn: a look, a renewal and a nested start go through.
+  await open.run(async () => {
+    assert.equal(await turns.counted('look', async () => 'inside'), 'inside');
+    const renewal = turns.outside('renewal');
+    assert.equal(turns.renewalsRunning(), 1);
+    renewal.end();
+    (await turns.begin('role call', 'ord_1', 'ord_1')).end();
+  });
+  // A renewal outside any turn is never held either: the queue of the renewals does not wait for the exchange.
+  assert.equal(await turns.counted('renewal', async () => 'renewed'), 'renewed');
+  assert.deepEqual(turns.snapshot().turns.map((t) => t.id), ['ord_1'], 'the held start is not a turn yet');
+  assert.equal(atQuiet, 0);
+  open.end();
+  assert.equal(atQuiet, 1, 'told in the step of the last end, once');
+  assert.equal(await settled(begun), false, 'still held until the exchange is made and released');
+  turns.release();
+  (await begun).end();
+  assert.equal(await looked, 'looked');
+  assert.equal(turns.isWanted(), false);
+  assert.equal(turns.quiet(), true);
+});
+
+test('quiet, then the exchange, then release: nothing starts between the last end and the function that makes the exchange', async () => {
+  const turns = new Turns();
+  const a = await turns.begin('attempt', 'ord_1', 'ord_1');
+  const b = await turns.begin('canary case', 'cnr_1');
+  const renewal = await a.run(async () => turns.outside('renewal'));
+  const seen: string[] = [];
+  let held: Promise<unknown> | undefined;
+  turns.want(() => {
+    seen.push(`exchange with ${turns.snapshot().turns.length} turn(s), quiet ${turns.quiet()}`);
+    // A start made while the exchange is being made waits too.
+    held = turns.begin('attempt', 'ord_3', 'ord_3');
+    turns.release();
+  });
+  a.end();
+  b.end();
+  assert.equal(seen.length, 0, 'a renewal still runs');
+  renewal.end();
+  assert.deepEqual(seen, ['exchange with 0 turn(s), quiet true']);
+  assert.equal(turns.snapshot().turns.length, 0, 'the start made in it is not a turn until the next step');
+  (await held as { end(): void }).end();
+  // Nothing runs where it is wanted: the exchange is made at once.
+  turns.want(() => seen.push('at once'));
+  assert.deepEqual(seen.at(-1), 'at once');
+  turns.release();
+});
+
+test('a turn that ends by a stop, a look that ends, and a given-up exchange each release what waited', async () => {
+  const turns = new Turns();
+  const stopped = await turns.begin('role call', 'ord_1', 'ord_1');
+  const look = turns.outside('look');
+  turns.want(() => turns.release());
+  const begun = turns.begin('attempt', 'ord_2', 'ord_2');
+  stopped.end();
+  assert.equal(await settled(begun), false, 'a look still runs');
+  look.end();
+  (await begun).end();
+  // Given up with a start waiting (a cancel, a lapse, the bound): release alone lets it go on.
+  const open = await turns.begin('attempt', 'ord_3', 'ord_3');
+  turns.want(() => assert.fail('never quiet'));
+  const waiting = turns.begin('attempt', 'ord_4', 'ord_4');
+  assert.equal(await settled(waiting), false);
+  turns.release();
+  (await waiting).end();
+  open.end();
   assert.equal(turns.quiet(), true);
 });

@@ -67,22 +67,16 @@ async function runSignIn(program: string, dir: string): Promise<boolean> {
 }
 
 // Where the command is when Ctrl-C comes: asking for the reservation, holding it, or with the exchange asked for.
-export type InterruptPhase = 'preparing' | 'held' | 'exchanging';
+export type InterruptPhase = 'preparing' | 'held' | 'waiting' | 'exchanging';
 
 // What a Ctrl-C prints, which is only what is true in that phase. Once the exchange is asked for, a cancel cannot undo it.
 export function interruptWords(phase: InterruptPhase): string {
   if (phase === 'preparing') return 'Broken off. Nothing was changed. A reservation, if one was made, lapses by itself.';
-  if (phase === 'held') return 'Broken off. Nothing was changed.';
+  if (phase === 'held' || phase === 'waiting') return 'Broken off. Nothing was changed.';
   return 'Broken off. The exchange may be made already or be under way: it goes on in the service. "vigivela doctor" shows whether the login works.';
 }
 
 export type SignInResult = 'done' | 'cancelled' | 'failed';
-
-// What runs, as the service named it (the turns of its own account): nothing of a login.
-function runningWords(error: VigivelaError): string {
-  const running = error.details?.running;
-  return Array.isArray(running) ? running.filter((r): r is string => typeof r === 'string').join(', ') : 'Claude Code programs';
-}
 
 // The steps of a sign-in, for `vigivela login` and for setup. `own`: where the login is kept (for the words only).
 // Returns 'done' when the new login is in place, 'cancelled' when the owner said no or broke it off, 'failed' otherwise;
@@ -106,12 +100,20 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     // moment (a question is open, or a request is being made) nothing else would end the command: give the reservation up
     // and end it at once.
     if (signingIn) return;
-    // Once the exchange is asked for nothing is cancelled: the service goes on with it.
-    void (phase === 'exchanging' ? Promise.resolve() : cancel()).finally(() => {
+    // Once the exchange is asked for it is made or waits in the service: breaking off asks the service to give it up, and
+    // says what is true by its answer (it may have been made in the meantime).
+    void (async () => {
+      let said = phase;
+      if (phase === 'waiting' && reservation !== null) {
+        const id = reservation;
+        reservation = null;
+        const result = await call<LoginCancelResult>('login.cancel', { reservation: id }).catch(() => undefined);
+        said = result?.cancelled === true ? 'waiting' : 'exchanging';
+      } else if (phase !== 'exchanging') await cancel();
       out();
-      out(`  ${interruptWords(phase)}`);
+      out(`  ${interruptWords(said)}`);
       process.exit(EXIT.failure);
-    });
+    })();
   };
   process.on('SIGINT', onInterrupt);
   let beat: ReturnType<typeof setInterval> | undefined;
@@ -171,31 +173,18 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
         return 'cancelled';
       }
     }
-    for (;;) {
-      try {
-        phase = 'exchanging';
-        await call<LoginReplaceResult>('login.replace', { reservation, payer: checked.payer, requester });
-        break;
-      } catch (error) {
-        phase = 'held';
-        if (!(error instanceof VigivelaError) || error.code !== 'claim_conflict') {
-          if (error instanceof VigivelaError) {
-            out(`  problem  ${error.message}`);
-            await cancel();
-            return 'failed';
-          }
-          throw error;
-        }
-        out(`  Not now: ${runningWords(error)} run. The sign-in is kept; you need not sign in again.`);
-        const again = await yesNo('  Try again? [Y/n] ', true);
-        if (again !== true || broken) {
-          await cancel();
-          out('  Nothing was changed: the former login is in force.');
-          return 'cancelled';
-        }
-      }
+    // The exchange is made at once, or when no Claude Code program runs: the service holds new starts meanwhile.
+    phase = 'exchanging';
+    try {
+      await call<LoginReplaceResult>('login.replace', { reservation, payer: checked.payer, requester });
+    } catch (error) {
+      if (!(error instanceof VigivelaError)) throw error;
+      out(`  problem  ${error.message}`);
+      await cancel();
+      return 'failed';
     }
     let finished: Extract<LoginExchangeState, { state: 'done' }> | null = null;
+    let told = '';
     for (;;) {
       const state = await call<LoginExchangeState>('login.exchange', { reservation });
       if (state.state === 'done') {
@@ -206,6 +195,14 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
         out(`  problem  ${state.reason}`);
         reservation = null;
         return 'failed';
+      }
+      if (state.state === 'waits') {
+        phase = 'waiting';
+        const running = state.running.join(', ');
+        if (running !== told) {
+          told = running;
+          out(`  Waiting for ${running} to end before the login is exchanged. New starts of Claude Code wait too. The sign-in is kept. Ctrl-C breaks it off.`);
+        }
       }
       await delay(100);
     }

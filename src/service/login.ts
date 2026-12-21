@@ -27,6 +27,7 @@ import { transaction, type Database } from '../store/database.ts';
 import { insertWanted, markDone, markFailed, markRenamed, openExchange } from '../store/login-exchanges.ts';
 import { latestChoicesOfProjects } from '../store/executors.ts';
 import { latestMachineSettings } from '../store/machine.ts';
+import { DEFAULT_CALL_TIMEOUT_SECONDS } from './executors.ts';
 
 const CLAUDE_CODE = 'claude-code';
 
@@ -129,6 +130,17 @@ function differencesInStore(db: Database, payer: string): LoginPayerDifference[]
   return payerDifferences(payer, projects, own);
 }
 
+// The longest time one call of Claude Code may take under any agreement on this machine: the projects' choices and the
+// machine's default (the setting `--call-timeout`). A running call ends by then, so a wanted exchange waits no longer.
+export function longestCallSeconds(db: Database): number {
+  const seconds = latestChoicesOfProjects(db)
+    .filter((c) => c.executor === CLAUDE_CODE)
+    .map((c) => c.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
+  const machine = latestMachineSettings(db);
+  if (machine?.executor === CLAUDE_CODE) seconds.push(machine.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
+  return seconds.length === 0 ? DEFAULT_CALL_TIMEOUT_SECONDS : Math.max(...seconds);
+}
+
 // --- The repair of the files at the service's start ------------------------------------------------------
 
 export type Repaired = 'nothing' | 'restored' | 'finished' | 'cleared' | 'completed' | 'abandoned';
@@ -229,6 +241,8 @@ export interface ExchangerDeps {
   // Ends the service on purpose between two steps, in a test.
   fault?: (point: ExchangePoint) => void;
   deviceOf?: (path: string) => number;
+  // How long a wanted exchange may wait for the programs that run: the longest time one call of Claude Code may take.
+  boundMs: () => number;
   // The engine goes on with an order that was retried (its work starts; nothing of the retry is written there).
   kick?: (orderId: string) => void;
 }
@@ -240,6 +254,10 @@ type Reservation = {
   // The payer the check found, once it did.
   checked: string | null;
   state: 'holds' | 'done' | 'ended';
+  // The exchange is wanted and waits for the programs that run; what it was asked with.
+  waiting: { payer: string; requester: string | null; via: string | null } | null;
+  // Stops the timer of the bound.
+  cancelBound: () => void;
   reason: string | null;
   // The orders that went on and those that could not, once the exchange is done.
   went: LoginRetried[];
@@ -271,7 +289,7 @@ export class LoginExchanger {
     }
     const made = makeNewPlace(loginDir, this.deps.deviceOf === undefined ? {} : { deviceOf: this.deps.deviceOf });
     if (!made.ok) throw new VigivelaError('unsafe_directory', made.reason);
-    const reservation: Reservation = { id: newId('lgr'), place: made.place, dir: made.dir, checked: null, state: 'holds', reason: null, went: [], failed: [], cancel: () => {} };
+    const reservation: Reservation = { id: newId('lgr'), place: made.place, dir: made.dir, checked: null, state: 'holds', waiting: null, cancelBound: () => {}, reason: null, went: [], failed: [], cancel: () => {} };
     this.current = reservation;
     this.keepAlive(reservation);
     return { schemaVersion: SCHEMA_VERSION, reservation: reservation.id, dir: made.dir, program: await this.deps.program(), lapseSeconds: this.deps.lapseMs / 1000 };
@@ -292,8 +310,10 @@ export class LoginExchanger {
     return { schemaVersion: SCHEMA_VERSION, payer: host.billingSource, differing: differencesInStore(this.deps.db, host.billingSource), first };
   }
 
-  // The exchange is wanted, with the payer the owner saw. Refused with claim_conflict while any Claude Code program runs: the
-  // reservation and the new login stay, and the owner may ask again.
+  // The exchange is wanted, with the payer the owner saw. Where no Claude Code program runs it is made at once. Otherwise every
+  // new start and every look outside a turn is held, and the exchange is made in the step in which the last program ends
+  // (Turns.want); the held starts and looks go on after it. `exchange` says which. The wait ends at the bound, at a cancel and
+  // at a lapse, as a break-off does: the new place is cleared and the held go on.
   replace(id: string, payer: string, requester: string | null, via: string | null = null): LoginReplaceResult {
     const held = this.held(id);
     const loginDir = this.deps.loginDir;
@@ -302,12 +322,41 @@ export class LoginExchanger {
     if (payer !== held.checked) throw new VigivelaError('invalid_request', 'The payer is not the one the check found. Nothing was changed; check again.');
     const check = checkNewLogin(held.place);
     if (!check.ok) throw new VigivelaError('executor_unavailable', check.reason);
+    if (held.waiting !== null) return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
     const { turns } = this.deps;
-    if (!turns.quiet()) {
-      const running = whatRuns(turns);
-      throw new VigivelaError('claim_conflict', `Claude Code programs are running (${running.join(', ')}), so the login is not exchanged now. The sign-in is kept.`, { running });
+    if (turns.quiet()) {
+      this.make(held, loginDir, payer, requester, via);
+      return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
     }
-    // From here to the last rename nothing yields: no turn can begin in between.
+    held.waiting = { payer, requester, via };
+    held.cancelBound = this.schedule(() => {
+      if (held.state !== 'holds' || held.waiting === null) return;
+      const seconds = Math.round(this.deps.boundMs() / 1000);
+      this.deps.log('claude login: the exchange waited too long for the programs that run');
+      this.end(held, 'ended', `Claude Code programs were still running after ${seconds} seconds, the longest one call may take, so the login was not exchanged. Nothing was changed: the former login is in force. Sign in again when they have ended.`);
+    }, this.deps.boundMs());
+    // Called in the step in which the last turn ends: nothing can start between this and the renames below, which do not yield.
+    turns.want(() => {
+      if (held.state !== 'holds' || held.waiting === null) {
+        turns.release();
+        return;
+      }
+      try {
+        this.make(held, loginDir, payer, requester, via);
+      } catch {
+        // The reservation says how it ended (`exchange`), as it does for the one made at once.
+      }
+    });
+    return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
+  }
+
+  // The exchange itself, made with no step that yields: no turn can begin in between.
+  private make(held: Reservation, loginDir: string, payer: string, requester: string | null, via: string | null): void {
+    const check = checkNewLogin(held.place);
+    if (!check.ok) {
+      this.end(held, 'ended', check.reason);
+      throw new VigivelaError('executor_unavailable', check.reason);
+    }
     const who = `person:${requester ?? 'unknown'}`;
     const at = (point: ExchangePoint): void => this.deps.fault?.(point);
     const id2 = transaction(this.deps.db, () => insertWanted(this.deps.db, { who, payer, at: this.deps.now() }));
@@ -355,7 +404,6 @@ export class LoginExchanger {
     this.deps.log(`claude login: exchanged; ${held.went.length} order(s) went on`);
     this.kickAll(held.went);
     this.end(held, 'done', null);
-    return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
   }
 
   // The state of the reservation; asking keeps it alive.
@@ -364,6 +412,7 @@ export class LoginExchanger {
     if (r === undefined || r.id !== id) throw new VigivelaError('claim_obsolete', 'That sign-in is not held any more (it lapsed or was ended). Run "vigivela login" again.');
     if (r.state === 'holds') {
       this.keepAlive(r);
+      if (r.waiting !== null) return { schemaVersion: SCHEMA_VERSION, state: 'waits', running: whatRuns(this.deps.turns) };
       return { schemaVersion: SCHEMA_VERSION, state: 'holds' };
     }
     return r.state === 'done' ? { schemaVersion: SCHEMA_VERSION, state: 'done', orders: r.went, failed: r.failed } : { schemaVersion: SCHEMA_VERSION, state: 'ended', reason: r.reason ?? 'The sign-in ended.' };
@@ -405,6 +454,13 @@ export class LoginExchanger {
   private end(r: Reservation, state: 'done' | 'ended', reason: string | null): void {
     r.cancel();
     r.cancel = () => {};
+    r.cancelBound();
+    r.cancelBound = () => {};
+    // A wait for the programs ends with the reservation, however it ends: the starts and looks that were held go on.
+    if (r.waiting !== null) {
+      r.waiting = null;
+      this.deps.turns.release();
+    }
     r.state = state;
     r.reason = reason;
     try {
