@@ -942,6 +942,7 @@ test('the Codex account migration preserves old Claude exchanges and adds an emp
   const old = new Database(path);
   for (const migration of MIGRATIONS.filter(migration => migration.version <= 27)) old.run(migration.sql);
   old.run("INSERT INTO login_exchanges (exchange_id, who, payer, started_at, state) VALUES ('old', 'person:owner', 'subscription:max', '2026-12-21T00:00:00.000Z', 'wanted')");
+  old.run("INSERT INTO journal (entry_id, at, version, kind, actor, outcome, payload) VALUES ('jnl_old', '2026-12-21T00:00:00.000Z', '0.0.1', 'service.start', 'service', 'done', '{}')");
   old.run('PRAGMA user_version = 27');
   old.close();
   const db = openDatabase(path);
@@ -950,5 +951,6 @@ test('the Codex account migration preserves old Claude exchanges and adds an emp
     { exchange_id: 'old', agent: 'claude-code', payer: 'subscription:max', state: 'wanted' },
   ]);
   assert.deepEqual(db.query('SELECT * FROM codex_control_runs').all(), []);
+  assert.deepEqual(db.query("SELECT entry_id, kind FROM journal WHERE entry_id = 'jnl_old'").all(), [{ entry_id: 'jnl_old', kind: 'service.start' }]);
   db.close();
 });

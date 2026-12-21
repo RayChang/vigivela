@@ -34,6 +34,7 @@ export interface CodexSettings {
 export interface CodexLaunch {
   argv: readonly string[];
   options?: AgentSpawnOptions;
+  accountFingerprint?: string | null;
   release?: () => void;
 }
 
@@ -53,12 +54,22 @@ export class CodexExecutor implements ExecutorAdapter {
 
   private readonly settings: CodexSettings;
   private readonly launch: Start;
-  constructor(settings: CodexSettings, launch: Start) {
+  private readonly look: (() => Promise<string | null>) | undefined;
+  private fingerprint: string | null = null;
+  constructor(settings: CodexSettings, launch: Start, look?: () => Promise<string | null>) {
     this.settings = settings;
     this.launch = launch;
+    this.look = look;
     this.chosenBudget = settings.budget;
     if (settings.model !== null) this.model = settings.model;
     this.usageSource = CODEX_CLI + ':' + settings.billingSource;
+  }
+
+  get accountFingerprint(): string | null { return this.fingerprint; }
+
+  async prepare(): Promise<void> {
+    this.fingerprint = null;
+    if (this.look) this.fingerprint = await this.look();
   }
 
   private async call(agent: AgentTools | undefined, input: { instructions: string; brief: string; schema: object }, signal: AbortSignal, seconds = this.settings.callTimeoutSeconds): Promise<CallResult> {
@@ -78,6 +89,7 @@ export class CodexExecutor implements ExecutorAdapter {
       if (signal.aborted) throw new Error('stopped');
       const launch = await this.launch();
       release = launch.release;
+      this.fingerprint = launch.accountFingerprint ?? null;
       if (signal.aborted || timedOut) throw new Error('stopped');
       child = await agent.start(launch.argv, launch.options);
       if (signal.aborted || timedOut) throw new Error('stopped');

@@ -64,7 +64,7 @@ if (args.includes('app-server')) {
   assert.ok(existsSync(join(home, 'auth.json')), 'the walled fixture cannot see its auth file');
 }
 const signedIn = home === undefined || existsSync(join(home, 'auth.json'));
-reply(account, { account: signedIn ? { type: 'chatgpt', planType: 'plus', email: null } : null });
+reply(account, { account: signedIn ? { type: 'chatgpt', planType: 'plus', email: 'codex-fixture@example.invalid' } : null });
 const limits = await command('account/rateLimits/read');
 assert.deepEqual(limits.params, { supportsLunaReserve: false, excludeResetCreditDetails: true });
 const limited = home !== undefined && existsSync(join(home, 'fixture-quota'));

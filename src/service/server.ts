@@ -730,7 +730,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           });
   const readCredential = credentialReader(process.env, paths.stateDir);
   const codexTurns = new Turns();
-  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: codexFixture ? fixtureCodexPolicy(codexFixture) : null, env: process.env, scratch: join(paths.stateDir, 'work'), wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: codexFixture ? fixtureCodexPolicy(codexFixture) : null, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
@@ -770,7 +770,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // same probe and the same way to read a key. The model API has no project, so its key is never a project's.
   const adapterFor = (executor: string, settings: ChoiceSettings): ExecutorAdapter | null => {
     if (executor === CLAUDE_CODE) return new ClaudeCodeExecutor(settings, probe);
-    if (executor === CODEX_CLI) return new CodexExecutor(settings, async () => codexAccount.launch());
+    if (executor === CODEX_CLI) return new CodexExecutor(settings, async () => codexAccount.launch(), () => codexAccount.prepareFingerprint());
     if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
     return null;
   };

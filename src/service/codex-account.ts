@@ -14,6 +14,7 @@ import type { CodexLaunch } from '../executor/codex.ts';
 import { startChild, stopGroup, type StartedChild } from '../executor/process.ts';
 import type { LoginShowResult } from '../core/protocol.ts';
 import { SCHEMA_VERSION } from '../core/contracts.ts';
+import { accountFingerprint } from '../core/paths.ts';
 import { isRecord } from '../executor/brief.ts';
 import { endCodexControl, openCodexControls, recordCodexControl } from '../store/login-exchanges.ts';
 import type { Database } from '../store/database.ts';
@@ -60,6 +61,7 @@ interface Deps {
   policy: CodexLaunchPolicy | null;
   env: NodeJS.ProcessEnv;
   scratch: string;
+  accountKeyPath: string;
   wall: Wall;
   turns: Turns;
   db: Database;
@@ -68,6 +70,7 @@ interface Deps {
 
 export class CodexAccount {
   private readonly deps: Deps;
+  private readonly fingerprints = new WeakMap<ClaudeCodeHost, string>();
   private readonly homesInUse = new Map<string, Promise<void>>();
   private readonly controls = new Set<Promise<unknown>>();
   private readonly children = new Set<StartedChild>();
@@ -115,6 +118,13 @@ export class CodexAccount {
       inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true };
   }
 
+  // A look's account name stays inside the probe. Only the keyed digest
+  // is returned to the adapter for the call's audit circumstances.
+  async prepareFingerprint(): Promise<string | null> {
+    const found = await this.probe();
+    return this.fingerprints.get(found) ?? null;
+  }
+
   async launch(): Promise<CodexLaunch> {
     const home = this.home();
     if (!this.enabled || !home.ok || !this.program) throw new CodexFailure('confinement', this.show().reason ?? CODEX_LOGIN_PENDING);
@@ -123,7 +133,7 @@ export class CodexAccount {
       if (!privateCodexAuth(home.dir)) throw new CodexFailure('login', 'Vigivela has no usable Codex login. Run "vigivela login".');
       const account = await this.probeOnce(home.dir);
       if (account.status !== 'ready') throw new CodexFailure(account.status === 'login_required' ? 'login' : 'other', account.detail ?? 'Codex account preflight failed.');
-      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...this.needs(home.dir, 'inference'), environment: { CODEX_HOME: home.dir } }, release };
+      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...this.needs(home.dir, 'inference'), environment: { CODEX_HOME: home.dir } }, accountFingerprint: this.fingerprints.get(account) ?? null, release };
     } catch (error) {
       release();
       throw error;
@@ -199,10 +209,13 @@ export class CodexAccount {
     const base = { program: this.program, version: this.deps.policy?.version ?? null, billingSource: null };
     if (!privateCodexAuth(selected)) return { ...base, status: 'login_required', detail: 'Vigivela has no usable Codex login.' };
     try {
-      const payer = await this.control(selected, [this.program!, ...CODEX_AUTH_ARGS, 'app-server'], true, async child => {
+      const observation = await this.control(selected, [this.program!, ...CODEX_AUTH_ARGS, 'app-server'], true, async child => {
         const protocol = new CodexProtocol(child.channel!);
         await protocol.initialize();
-        const found = payerOf(await protocol.request('account/read', { refreshToken: false }));
+        const account = await protocol.request('account/read', { refreshToken: false });
+        const found = payerOf(account);
+        const name = isRecord(account.account) ? account.account.email : null;
+        const fingerprint = typeof name === 'string' && name !== '' ? accountFingerprint(name, this.deps.accountKeyPath) : null;
         const limits = await protocol.request('account/rateLimits/read', PASSIVE_LIMITS);
         const snapshot = isRecord(limits.rateLimitsByLimitId) && isRecord(limits.rateLimitsByLimitId.codex) ? limits.rateLimitsByLimitId.codex : limits.rateLimits;
         if (!isRecord(snapshot) || 'subscription:' + snapshot.planType !== found ||
@@ -212,9 +225,11 @@ export class CodexAccount {
         child.channel!.closeInput();
         if ((await child.exited).code !== 0 || !privateCodexAuth(selected)) throw new Error('Incomplete check.');
         await protocol.finish();
-        return found;
+        return { payer: found, fingerprint };
       });
-      return { ...base, status: 'ready', billingSource: payer, detail: null };
+      const host: ClaudeCodeHost = { ...base, status: 'ready', billingSource: observation.payer, detail: null };
+      if (observation.fingerprint !== null) this.fingerprints.set(host, observation.fingerprint);
+      return host;
     } catch (error) {
       return { ...base, status: error instanceof CodexFailure && error.reason === 'login' ? 'login_required' : 'unavailable', detail: 'Codex could not confirm its managed subscription login.' };
     }

@@ -90,4 +90,13 @@ test.skipIf(!canTalk)('Codex login, quota wait, replacement and logout use only 
   assert.equal(end.code, 0, end.stdout + end.stderr);
   assert.equal(existsSync(join(own, 'auth.json')), false);
   assert.equal(readFileSync(otherMarker, 'utf8'), 'other agent');
+  const fingerprints = queryDb<{ account_fingerprint: string | null }>(d.sb, 'SELECT account_fingerprint FROM attempts WHERE order_id = ? ORDER BY rowid', orderId);
+  assert.ok(fingerprints.length >= 2);
+  assert.match(fingerprints[0]!.account_fingerprint ?? '', /^[0-9a-f]{64}$/);
+  assert.ok(fingerprints.every(row => row.account_fingerprint === fingerprints[0]!.account_fingerprint));
+  const journal = queryDb<{ kind: string; payload: string }>(d.sb, "SELECT kind, payload FROM journal WHERE outcome = 'done' AND (kind LIKE 'login.%' OR kind LIKE 'logout.%')");
+  assert.ok(journal.some(entry => entry.kind === 'login.replace'));
+  assert.ok(journal.some(entry => entry.kind === 'logout.run'));
+  assert.ok(journal.every(entry => JSON.parse(entry.payload).agent === 'codex-cli'));
+  assert.ok(journal.every(entry => !entry.payload.includes('codex-fixture@example.invalid')));
 });
