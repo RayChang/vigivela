@@ -46,14 +46,20 @@ mv "$f.part" "$f.told"
   chmodSync(path, 0o755);
 }
 
+// The service looks for waits ten times a second rather than every 5 seconds (src/core/test-times.ts). The program
+// keeps its 15 seconds unless a test that waits for it to time out sets less: a program held until a test releases it
+// must not time out first, and a stop of the service is shown not to wait for it.
+const LOOKS = 'notice_look_ms=100';
+
 // A project with a running service that finds the stand-ins.
-async function notified(scenarios: unknown[], more: Record<string, unknown> = {}): Promise<NotifyDrill> {
+async function notified(scenarios: unknown[], more: Record<string, unknown> = {}, times = LOOKS): Promise<NotifyDrill> {
   const d = await setup({ ...script([{ match: 'sentinel', intake: [DRAFTS] }, ...scenarios]), ...more });
   await d.service.stop();
   const bin = join(d.sb.base, 'bin');
   mkdirSync(bin);
   mkdirSync(join(d.sb.base, 'told'));
   d.sb.env.PATH = `${bin}:${d.sb.env.PATH}`;
+  d.sb.env.VIGIVELA_TEST_TIMES = times;
   d.service = await startService(d.sb);
   const told = (): Told[] =>
     readdirSync(join(d.sb.base, 'told'))
@@ -249,7 +255,8 @@ test('an order nobody can work on is told, also where the wait begins without a 
   await waitFor('the notice of the withdrawn retry', async () => toldOf(d, orderId).find((t) => t.input.state === 'waiting_for_retry'), 20_000);
   assert.equal((await status(d, orderId)).stateVersion, s.stateVersion);
 
-  // Without its executor: the draft under way, and a request made then.
+  // Without its executor: the draft under way, and a request made then. The test times go with the executor, so the
+  // request made then is told at the next look, up to 5 seconds on.
   await d.service.stop();
   delete d.sb.env.VIGIVELA_TEST_EXECUTOR;
   d.service = await startService(d.sb);
@@ -262,7 +269,8 @@ test('an order nobody can work on is told, also where the wait begins without a 
 }, 120_000);
 
 test('a program that fails, hangs with a child, or is gone changes nothing in the order, leaves no process, and doctor says so', async () => {
-  const d = await notified([{ match: 'wait', intake: [DRAFTS] }]);
+  // The program that hangs is stopped at 4 seconds, which leaves time to decide its order while it runs.
+  const d = await notified([{ match: 'wait', intake: [DRAFTS] }], {}, `${LOOKS},notice_limit_ms=4000`);
   program(d, 'me');
   assert.equal((await notify(d, 'me')).code, EXIT.ok);
   const none = await doctorSays(d);
@@ -294,6 +302,7 @@ test('a program that fails, hangs with a child, or is gone changes nothing in th
   const s = await until(d, hung, 'the proposal', pendingKind('approve_revision'));
   await waitFor('the program to hang', async () => (existsSync(pids) && readFileSync(pids, 'utf8').trim().split('\n').length === 2 ? true : undefined), 20_000);
   await decideOk(d, 'cancel', hung, s.stateVersion, 'Not needed.');
+  assert.equal(notices(d.sb).find((n) => n.order_id === hung)?.outcome, null, 'the order was decided while the program ran');
   await waitFor('the notice to time out', async () => notices(d.sb).find((n) => n.order_id === hung && n.outcome === 'timed_out'), 40_000);
   for (const pid of readFileSync(pids, 'utf8').trim().split('\n')) assert.equal(isAlive(Number(pid)), false, `process ${pid} is left`);
   assert.match((await doctorSays(d)).summary, /it was still running at its time limit/);
@@ -340,7 +349,8 @@ test('a service that stops or dies while the program runs leaves no process, and
 }, 120_000);
 
 test('a program that is missing, fails or hangs is not saved, and neither is one named without the control token or by a project', async () => {
-  const d = await notified([]);
+  // The trial that hangs is stopped at 2 seconds, and says so: the 15 seconds of the product are in test/unit/test-times.test.ts.
+  const d = await notified([], {}, `${LOOKS},notice_limit_ms=2000`);
   const rows = (): unknown[] => queryDb(d.sb, 'SELECT * FROM machine_settings');
   const missing = await notify(d, 'me', ['--json']);
   assert.equal(missing.code, EXIT.failure);
@@ -354,7 +364,7 @@ test('a program that is missing, fails or hangs is not saved, and neither is one
   program(d, 'me', 'sleep 600 &');
   const hangs = await notify(d, 'me');
   assert.equal(hangs.code, EXIT.failure);
-  assert.match(hangs.stderr, /"vigivela-notify-me", or a process it started, was still running after 15 seconds/);
+  assert.match(hangs.stderr, /"vigivela-notify-me", or a process it started, was still running after 2 seconds/);
   assert.deepEqual(rows(), []);
 
   // A failed trial leaves the rest of the command undone, and the program of before in place.

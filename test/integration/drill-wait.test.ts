@@ -3,11 +3,11 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ErrorRecord, OrderList, OrderStatus } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
-import { addCleanup, CLI, cleanup, makeProject, runCli, startService, waitFor, type CliResult } from '../helpers/harness.ts';
+import { addCleanup, CLI, cleanup, makeProject, runCli, shortTempDir, startService, waitFor, type CliResult, type Sandbox } from '../helpers/harness.ts';
 import { acceptPolicy, decide, decideOk, inState, pendingKind, proposal, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -18,9 +18,13 @@ interface Waiting {
   result: Promise<CliResult>;
 }
 
-// `vigivela wait` in a process of its own, which may go on for as long as the test lets it.
-function wait(d: Pick<Drill, 'sb' | 'project'>, args: string[] = [], options: { autostart?: boolean } = {}): Waiting {
-  const child = spawn(CLI, ['wait', ...args], { cwd: d.project, env: { ...d.sb.env, ...(options.autostart ? {} : { VIGIVELA_NO_AUTOSTART: '1' }) }, stdio: ['ignore', 'pipe', 'pipe'] });
+// `vigivela wait` in a process of its own, which may go on for as long as the test lets it. It asks ten times a second
+// rather than every 2 seconds, and gives up after `gone` milliseconds if a test sets them (src/core/test-times.ts):
+// the product's 2 and 30 seconds are in test/unit/test-times.test.ts.
+function wait(d: Pick<Drill, 'sb' | 'project'>, args: string[] = [], options: { autostart?: boolean; gone?: number } = {}): Waiting {
+  const times = `wait_look_ms=100${options.gone === undefined ? '' : `,wait_gone_ms=${options.gone}`}`;
+  const env = { ...d.sb.env, VIGIVELA_TEST_TIMES: times, ...(options.autostart ? {} : { VIGIVELA_NO_AUTOSTART: '1' }) };
+  const child = spawn(CLI, ['wait', ...args], { cwd: d.project, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   let ended = false;
@@ -36,16 +40,61 @@ function wait(d: Pick<Drill, 'sb' | 'project'>, args: string[] = [], options: { 
   return { ended: () => ended, pid: child.pid ?? -1, result };
 }
 
+// A wait whose looks a test can count, so that it waits until the wait has looked again rather than for a time. The
+// wait talks to a socket of its own in front of the service's, which passes every request on. The socket goes away
+// (`away`) before the service stops and comes back (`back`) after it has started, so that the wait finds no service
+// there, as it would find none at the service's own socket.
+interface Watched extends Waiting {
+  // The methods the wait asked for, in order.
+  asked: () => string[];
+  away: () => Promise<void>;
+  back: () => void;
+  // The environment the wait runs in: a service it started would answer there.
+  sb: Sandbox;
+}
+
+async function watched(d: Pick<Drill, 'sb' | 'project'>, args: string[] = [], options: { autostart?: boolean; gone?: number } = {}): Promise<Watched> {
+  const dir = await shortTempDir();
+  const socket = join(dir, 'vigivela.sock');
+  const service = join(d.sb.runtimeDir, 'vigivela.sock');
+  const asked: string[] = [];
+  let server: ReturnType<typeof Bun.serve> | undefined;
+  const back = (): void => {
+    rmSync(socket, { force: true });
+    server = Bun.serve({
+      unix: socket,
+      async fetch(req) {
+        const { pathname } = new URL(req.url);
+        asked.push(pathname.replace(/^\/rpc\//, ''));
+        const answer = await fetch(`http://localhost${pathname}`, { unix: service, method: req.method, headers: req.headers, body: await req.arrayBuffer() });
+        return new Response(await answer.arrayBuffer(), { status: answer.status, headers: answer.headers });
+      },
+    });
+  };
+  const away = async (): Promise<void> => {
+    // As the service stops: what is asked already is answered, and nothing more is taken.
+    await server?.stop();
+    server = undefined;
+    rmSync(socket, { force: true });
+  };
+  back();
+  addCleanup(away);
+  const sb = { ...d.sb, env: { ...d.sb.env, VIGIVELA_RUNTIME_DIR: dir } };
+  return { ...wait({ sb, project: d.project }, args, options), asked: () => [...asked], away, back, sb };
+}
+
 // What a wait ended with, or a failure when it goes on.
 async function ends(w: Waiting, what: string): Promise<CliResult> {
   await waitFor(`the wait to end (${what})`, async () => (w.ended() ? true : undefined), 20_000);
   return w.result;
 }
 
-// The wait has looked at least once and goes on: it asks every 2 seconds.
-async function goesOn(w: Waiting, what: string): Promise<void> {
-  const until = Date.now() + 3_000;
-  await waitFor('two looks', async () => (Date.now() > until || w.ended() ? true : undefined));
+// The wait has looked twice more and goes on. The second look is asked for only once the answer to the first was read
+// and did not end the wait.
+async function goesOn(w: Watched, what: string): Promise<void> {
+  const looks = (): number => w.asked().filter((method) => method === 'order.list').length;
+  const from = looks();
+  await waitFor(`two more looks (${what})`, async () => (looks() >= from + 2 || w.ended() ? true : undefined));
   assert.equal(w.ended(), false, `the wait ended although ${what}`);
 }
 
@@ -148,10 +197,10 @@ test('the wait goes on while the service or the agent is at work, and beside clo
   await until(d, working, 'the work', inState('running'));
   const drafting = await submit(d, 'held draft');
   await until(d, drafting, 'the draft', inState('draft'));
-  const all = wait(d);
-  const one = wait(d, [drafting]);
+  const all = await watched(d);
+  const one = await watched(d, [drafting]);
   await goesOn(all, 'nobody is waited for');
-  assert.equal(one.ended(), false);
+  await goesOn(one, 'its order is a draft being written');
   const list = (await runCli(d.sb, d.project, ['list'])).stdout;
   assert.doesNotMatch(list, /need(s)? you/);
   // The list as a record is what it was: the mark is in the text only.
@@ -168,7 +217,7 @@ test('the wait goes on while the service or the agent is at work, and beside clo
   assert.match(told.stdout, new RegExp(`${drafting}  closed \\(cancelled\\)`));
   assert.match(told.stdout, new RegExp(`vigivela report ${drafting}`));
   assert.doesNotMatch(told.stdout, /needs you/);
-  assert.equal(all.ended(), false);
+  await goesOn(all, 'an order of it is still at work');
   // The last open order closes: nothing is left to wait for, and `&&` must announce nothing.
   await decideOk(d, 'cancel', working, (await status(d, working)).stateVersion, 'Not needed.');
   const none = await ends(all, 'no open order is left');
@@ -185,7 +234,7 @@ test('a retry the service owes is not waited for, until a policy without it is a
   await decideOk(d, 'approve', orderId, s.stateVersion);
   s = await until(d, orderId, 'the retry ahead', (o) => o.state === 'waiting_for_retry');
   assert.equal(s.nextAction.actor, 'service');
-  const w = wait(d);
+  const w = await watched(d);
   await goesOn(w, 'the service retries by itself');
   assert.doesNotMatch(await line(d, orderId), /needs you/);
   await acceptPolicy(d, {});
@@ -218,30 +267,41 @@ test('a restart of the service is waited out', async () => {
   const d = await setup(script([{ match: 'held', intake: [{ respond: 'wait' }, { respond: 'proposal', proposal: proposal({ criteria: [HUMAN] }) }] }]));
   const orderId = await submit(d, 'held');
   await until(d, orderId, 'the draft', inState('draft'));
-  const w = wait(d, [], { autostart: true });
+  const w = await watched(d, [], { autostart: true });
   await goesOn(w, 'the draft is being written');
+  await w.away();
   await d.service.stop();
-  await goesOn(w, 'the service is only restarted');
+  assert.equal(w.ended(), false, 'the wait ended although the service is only restarted');
+  // The proposal is written by the service that starts now, so a wait that ends with it went on through the restart.
   d.service = await startService(d.sb);
+  const before = w.asked().length;
+  w.back();
   const told = await ends(w, 'the proposal after the restart');
   assert.equal(told.code, EXIT.ok, told.stderr);
   assert.ok(told.stdout.includes(orderId));
+  // It found the service gone meanwhile: what it first asked of the new one is whether a service is back.
+  assert.equal(w.asked()[before], 'health', w.asked().slice(before).join(', '));
 }, 60_000);
 
 test('a service that stays stopped ends the wait with exit 5 and is not started by it', async () => {
   const d = await setup(script([{ match: 'held', intake: [{ respond: 'wait' }] }]));
   const orderId = await submit(d, 'held');
   await until(d, orderId, 'the draft', inState('draft'));
-  const w = wait(d, [], { autostart: true });
+  // It gives up after 2 seconds here; the product's 30, which let a restart finish, are in test/unit/test-times.test.ts.
+  const GONE = 2_000;
+  const w = await watched(d, [], { autostart: true, gone: GONE });
   await goesOn(w, 'the draft is being written');
-  await d.service.stop();
   const stopped = Date.now();
-  await waitFor('the wait to give up', async () => (w.ended() ? true : undefined), 45_000);
-  assert.ok(Date.now() - stopped > 25_000, 'a restart has time to finish');
+  await w.away();
+  await d.service.stop();
+  await waitFor('the wait to give up', async () => (w.ended() ? true : undefined), 20_000);
+  // Its last answer came just before the stop, as it had just looked: it went on for its time, not to its first failure.
+  const after = Date.now() - stopped;
+  assert.ok(after >= GONE - 500, `gave up ${after} ms after the stop`);
   const gone = await w.result;
   assert.equal(gone.code, EXIT.serviceUnavailable);
-  assert.match(gone.stderr, /has not answered for 30 seconds/);
-  assert.equal((await runCli(d.sb, d.project, ['service', 'status'])).code, EXIT.serviceUnavailable, 'no service was started');
+  assert.match(gone.stderr, /has not answered for 2 seconds/);
+  for (const sb of [d.sb, w.sb]) assert.equal((await runCli(sb, d.project, ['service', 'status'])).code, EXIT.serviceUnavailable, 'no service was started');
 }, 90_000);
 
 test('the wait needs no control token, as the list does not', async () => {
