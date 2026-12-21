@@ -348,6 +348,9 @@ test('a connection that sends no end of its line, or stops reading its answer, i
     throw error;
   });
   assert.equal(code, 0);
+  // A paused client is not told of the close on a Mac (it reads nothing, so it sees no end): it reads again, takes
+  // what the socket still held, and then finds the connection closed.
+  unread.socket.resume();
   await within('the unread connection is closed', unread.closed, 5000);
   assert.ok(unread.text().length < 4_000_000, 'the client read only part of the answer');
 });
