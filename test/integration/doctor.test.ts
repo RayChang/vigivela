@@ -363,7 +363,7 @@ test.each([['srt' as const], ['off' as const]])('(13) with the wall %s and no lo
   const f = find(v, 'executor', 'claude-code-login');
   assert.equal(f?.level, 'problem');
   assert.match(f?.summary ?? '', /Vigivela has no login of its own for Claude Code yet\./);
-  assert.match(f?.remedy ?? '', /vigivela setup/);
+  assert.match(f?.remedy ?? '', /vigivela login/);
   assert.equal(v.ready, false);
   assert.equal(names(missing.stdout, d.sb), false, 'no directory of the machine is named');
   assert.equal(names((await doctor(d.sb, d.sb.base)).stdout, d.sb), false);
@@ -380,7 +380,7 @@ test('(13) a place for the login that fails its check: doctor gives the check\'s
   const f = find(result.json<DoctorView>(), 'executor', 'claude-code-login');
   assert.equal(f?.level, 'problem');
   assert.match(f?.summary ?? '', /The directory for the login is not an absolute path\./);
-  assert.match(f?.remedy ?? '', /vigivela setup/);
+  assert.match(f?.remedy ?? '', /vigivela login/);
   assert.equal(names(result.stdout, d.sb), false);
   assert.equal(result.stdout.includes('relative/login'), false, 'the variable\'s value is not repeated');
 });

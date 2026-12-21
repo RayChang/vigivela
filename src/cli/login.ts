@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect, readControlToken, rpc } from '../client/client.ts';
-import type { LoginCancelResult, LoginCheckResult, LoginExchangeState, LoginMethod, LoginPrepareResult, LoginReplaceResult } from '../core/contracts.ts';
+import type { LoginCancelResult, LoginCheckResult, LoginExchangeState, LoginPrepareResult, LoginReplaceResult } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import type { LoginShowResult, RpcMethod } from '../core/protocol.ts';
@@ -35,10 +35,10 @@ function currentUser(): string | null {
   }
 }
 
-async function call<T>(method: RpcMethod | LoginMethod, params: unknown, timeoutMs?: number): Promise<T> {
+async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: number): Promise<T> {
   const paths = resolvePaths();
   await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
-  return rpc<T>(paths.socketPath, method as RpcMethod, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
+  return rpc<T>(paths.socketPath, method, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
 }
 
 // The program's own sign-in, started in the owner's terminal with `dir` as its configuration directory. On a Mac under the
@@ -81,6 +81,7 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
   const requester = currentUser();
   let reservation: string | null = null;
   let broken = false;
+  let signingIn = false;
   const cancel = async (): Promise<void> => {
     if (reservation === null) return;
     const id = reservation;
@@ -90,7 +91,15 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
   // Ctrl-C: the reservation is given up. The program's own sign-in gets the same signal from the terminal.
   const onInterrupt = (): void => {
     broken = true;
-    void cancel();
+    // While the program's own sign-in runs it gets the signal too, ends, and the flow goes on from there. At any other
+    // moment (a question is open, or a request is being made) nothing else would end the command: give the reservation up
+    // and end it at once.
+    if (signingIn) return;
+    void cancel().finally(() => {
+      out();
+      out('  Broken off. Nothing was changed.');
+      process.exit(EXIT.failure);
+    });
   };
   process.on('SIGINT', onInterrupt);
   let beat: ReturnType<typeof setInterval> | undefined;
@@ -115,7 +124,10 @@ export async function signInAndExchange(own: string): Promise<SignInResult> {
     }, askEveryMs());
     out(`  Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`);
     if (process.platform === 'darwin') out(`  ${SIGN_IN_PROFILE_WORDS}`);
-    const ended = await runSignIn(prepared.program, prepared.dir);
+    signingIn = true;
+    const ended = await runSignIn(prepared.program, prepared.dir).finally(() => {
+      signingIn = false;
+    });
     if (broken) {
       await cancel();
       out('  Broken off. Nothing was changed.');

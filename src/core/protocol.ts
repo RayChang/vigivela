@@ -35,6 +35,11 @@ export const RPC_METHODS = [
   'machine.change',
   'wall.look',
   'login.show',
+  'login.prepare',
+  'login.check',
+  'login.replace',
+  'login.exchange',
+  'login.cancel',
   'tryout.run',
   'order.submit',
   'order.list',
@@ -472,6 +477,40 @@ export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
     throw invalid('Nothing to change: give "defaultExecutor", "wallRead" or "notify" (a part that is left out is kept as it was).');
   }
   return { defaultExecutor, wallRead, notify, requester };
+}
+
+// The five requests of the exchange of Vigivela's own login (src/service/login.ts). The reservation is the ID login.prepare gave.
+export interface LoginRequesterParams {
+  requester: string | null;
+}
+export interface LoginReservationParams {
+  reservation: string;
+}
+export interface LoginReplaceParams extends LoginReservationParams, LoginRequesterParams {
+  payer: string;
+}
+
+function loginRequester(obj: Record<string, unknown>): string | null {
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  return requester;
+}
+
+export function parseLoginPrepareParams(raw: unknown): LoginRequesterParams {
+  return { requester: loginRequester(asObject(raw)) };
+}
+
+export function parseLoginReservationParams(raw: unknown): LoginReservationParams {
+  const reservation = str(asObject(raw), 'reservation');
+  if (!/^[A-Za-z0-9_]{1,64}$/.test(reservation)) throw invalid('"reservation" is the ID login.prepare gave.');
+  return { reservation };
+}
+
+export function parseLoginReplaceParams(raw: unknown): LoginReplaceParams {
+  const obj = asObject(raw);
+  const payer = str(obj, 'payer');
+  if (payer === '' || payer.length > 256) throw invalid('"payer" is the payer the check found.');
+  return { ...parseLoginReservationParams(raw), payer, requester: loginRequester(obj) };
 }
 
 export function parseTryoutRunParams(raw: unknown): TryoutRunParams {

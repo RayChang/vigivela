@@ -1415,16 +1415,9 @@ export interface AuditsView {
 }
 
 // --- `vigivela login`: a change of Vigivela's own login of Claude Code ---------------------------------------
-// The five requests of the exchange. Each acts in a person's name, so each goes under the control token. They are
+// The five requests of the exchange (`login.*` in RPC_METHODS). None is a read, so each goes under the control token. They are
 // answered by src/service/login.ts. Nothing of a login is in any request or answer: the new place's path, the payer
 // (a plan, never an account) and the state of the reservation are all they carry.
-
-export const LOGIN_METHODS = ['login.prepare', 'login.check', 'login.replace', 'login.exchange', 'login.cancel'] as const;
-export type LoginMethod = (typeof LOGIN_METHODS)[number];
-
-export function isLoginMethod(value: string): value is LoginMethod {
-  return (LOGIN_METHODS as readonly string[]).includes(value);
-}
 
 // login.prepare { requester }: the service made the new place anew and reserved it.
 export interface LoginPrepareResult {

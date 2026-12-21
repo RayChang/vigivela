@@ -166,10 +166,10 @@ function loginFindings(ctx: ServiceContext, loginRequired: boolean): { findings:
   const check = checkClaudeLogin(process.env, loginPaths(ctx), { create: false });
   if (!check.ok) {
     blocks = true;
-    findings.push(found('executor', 'claude-code-login', 'problem', `Vigivela has no usable login of its own for Claude Code: ${check.reason}`, 'Put that right, then run "vigivela setup" to sign in.'));
+    findings.push(found('executor', 'claude-code-login', 'problem', `Vigivela has no usable login of its own for Claude Code: ${check.reason}`, 'Put that right, then run "vigivela login" to sign in.'));
   } else if (!existsSync(join(check.dir, '.credentials.json'))) {
     blocks = loginRequired;
-    findings.push(found('executor', 'claude-code-login', loginRequired ? 'problem' : 'attention', 'Vigivela has no login of its own for Claude Code yet.', 'Run "vigivela setup" to sign in.'));
+    findings.push(found('executor', 'claude-code-login', loginRequired ? 'problem' : 'attention', 'Vigivela has no login of its own for Claude Code yet.', 'Run "vigivela login" to sign in.'));
   }
   const hold = activeHold(ctx.db);
   if (hold !== null && inForce(ctx)) {

@@ -188,7 +188,7 @@ interface Rig {
   probed: string[];
 }
 
-async function rig(probe: Partial<ClaudeCodeHost> = {}): Promise<Rig> {
+async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: ExchangePoint) => void): Promise<Rig> {
   const p = await place();
   const turns = new Turns();
   let lapse: (() => void) | null = null;
@@ -213,7 +213,10 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}): Promise<Rig> {
         if (lapse === fn) lapse = null;
       };
     },
-    fault: (point) => void points.push(point),
+    fault: (point) => {
+      points.push(point);
+      failAt?.(point);
+    },
   });
   return { p, exchanger, turns, fire: () => lapse?.(), points, probed };
 }
@@ -300,5 +303,24 @@ test('a login the program says is not signed in, or a place with no login file, 
   } catch (error) {
     assert.equal((error as Error).message.includes(PLANTED), false);
     assert.match((error as Error).message, /not signed in/);
+  }
+});
+
+test('a step that fails says which login is in force: the former before the second rename, the new one after both', async () => {
+  for (const [point, word, said] of [
+    ['after_first_rename', FORMER, /former login is in force/],
+    ['after_second_rename', FRESH, /new login is in force/],
+    ['after_delete', FRESH, /new login is in force/],
+  ] as const) {
+    const r = await rig({}, (p) => {
+      if (p === point) throw Object.assign(new Error('x'), { code: 'EIO' });
+    });
+    writeLoginAt(r.p.loginDir, FORMER);
+    const held = await r.exchanger.prepare();
+    signedIn(r, held.dir);
+    const checked = await r.exchanger.check(held.reservation);
+    assert.throws(() => r.exchanger.replace(held.reservation, checked.payer, 'ray'), (e: Error) => said.test(e.message), point);
+    assert.equal(textAt(r.p.loginDir), word, point);
+    assert.equal(r.exchanger.exchange(held.reservation).state, word === FRESH ? 'done' : 'ended', point);
   }
 });

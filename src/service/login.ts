@@ -12,7 +12,6 @@ import {
   type LoginCancelResult,
   type LoginCheckResult,
   type LoginExchangeState,
-  type LoginMethod,
   type LoginPayerDifference,
   type LoginPrepareResult,
   type LoginReplaceResult,
@@ -235,25 +234,6 @@ export class LoginExchanger {
     this.schedule = deps.schedule ?? realSchedule;
   }
 
-  // One of the five requests, its parameters taken from the body.
-  async handle(method: LoginMethod, body: unknown): Promise<unknown> {
-    switch (method) {
-      case 'login.prepare':
-        parseRequester(body);
-        return this.prepare();
-      case 'login.check':
-        return this.check(parseReservation(body));
-      case 'login.replace': {
-        const { reservation, payer, requester } = parseReplace(body);
-        return this.replace(reservation, payer, requester);
-      }
-      case 'login.exchange':
-        return this.exchange(parseReservation(body));
-      case 'login.cancel':
-        return this.cancel(parseReservation(body));
-    }
-  }
-
   // Makes the new place anew, and reserves it for this command.
   async prepare(): Promise<LoginPrepareResult> {
     const { loginDir } = this.deps;
@@ -318,15 +298,23 @@ export class LoginExchanger {
       });
       clearNewPlace(held.place);
     } catch (error) {
-      // A rename that failed: put the files back as they were, and record the exchange as not made.
+      // A step failed: the same repair as at a start puts the files in order. Where both renames were made the new login is in
+      // force (and the exchange counts as made); otherwise the former is.
       this.deps.log(`claude login: the exchange could not be made: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
+      let repaired: Repaired | null = null;
       try {
-        repairLoginExchange(this.deps.db, loginDir, held.place, this.deps.now);
+        repaired = repairLoginExchange(this.deps.db, loginDir, held.place, this.deps.now);
       } catch {
-        this.deps.log('claude login: the files could not be put back; the next start repairs them');
+        this.deps.log('claude login: the files could not be put in order; the next start repairs them');
       }
-      this.end(held, 'ended', 'The exchange could not be made; the former login is in force.');
-      throw new VigivelaError('internal', 'The exchange could not be made; the former login is in force. Nothing of it was changed.');
+      const newInForce = repaired === 'finished' || repaired === 'completed';
+      if (newInForce) {
+        this.end(held, 'done', null);
+        throw new VigivelaError('internal', 'A step after the renames failed, but the new login is in force. Nothing more is needed.');
+      }
+      const words = repaired === null ? 'The files could not be put in order; the next start of the service does so.' : 'The former login is in force.';
+      this.end(held, 'ended', `The exchange could not be made. ${words}`);
+      throw new VigivelaError('internal', `The exchange could not be made. ${words} Nothing of it was changed.`);
     }
     this.deps.log('claude login: exchanged');
     this.end(held, 'done', null);
@@ -394,31 +382,4 @@ function whatRuns(turns: Turns): string[] {
   if (renewals > 0) words.push(renewals === 1 ? 'a renewal of the login' : `${renewals} renewals of the login`);
   if (snap.outside.look > 0) words.push('a look at the login');
   return words;
-}
-
-// --- The requests' parameters ------------------------------------------------------------------------------
-
-function objectOf(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new VigivelaError('invalid_request', 'The request body must be a JSON object.');
-  return raw as Record<string, unknown>;
-}
-
-function parseRequester(raw: unknown): string | null {
-  const obj = objectOf(raw);
-  const requester = obj.requester;
-  if (requester === undefined || requester === null) return null;
-  if (typeof requester !== 'string' || requester === '' || requester.length > 256) throw new VigivelaError('invalid_request', '"requester" must be 1-256 characters.');
-  return requester;
-}
-
-function parseReservation(raw: unknown): string {
-  const reservation = objectOf(raw).reservation;
-  if (typeof reservation !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(reservation)) throw new VigivelaError('invalid_request', '"reservation" is the ID login.prepare gave.');
-  return reservation;
-}
-
-function parseReplace(raw: unknown): { reservation: string; payer: string; requester: string | null } {
-  const payer = objectOf(raw).payer;
-  if (typeof payer !== 'string' || payer === '' || payer.length > 256) throw new VigivelaError('invalid_request', '"payer" is the payer the check found.');
-  return { reservation: parseReservation(raw), payer, requester: parseRequester(raw) };
 }

@@ -1,6 +1,6 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { isLoginMethod, SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
@@ -16,6 +16,9 @@ import {
   parseDecisionParams,
   parseObserveParams,
   parseInitParams,
+  parseLoginPrepareParams,
+  parseLoginReplaceParams,
+  parseLoginReservationParams,
   parseListParams,
   parseMachineChangeParams,
   parseMachineShowParams,
@@ -149,6 +152,19 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'login.show':
       parseMachineShowParams(body);
       return handleLoginShow(ctx);
+    case 'login.prepare':
+      parseLoginPrepareParams(body);
+      return ctx.login.prepare();
+    case 'login.check':
+      return ctx.login.check(parseLoginReservationParams(body).reservation);
+    case 'login.replace': {
+      const params = parseLoginReplaceParams(body);
+      return ctx.login.replace(params.reservation, params.payer, params.requester);
+    }
+    case 'login.exchange':
+      return ctx.login.exchange(parseLoginReservationParams(body).reservation);
+    case 'login.cancel':
+      return ctx.login.cancel(parseLoginReservationParams(body).reservation);
     case 'tryout.run':
       return handleTryoutRun(ctx, parseTryoutRunParams(body));
     case 'order.submit':
@@ -462,7 +478,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       endNow();
     },
   });
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, now };
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, now };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -511,15 +527,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
             throw new VigivelaError('invalid_request', 'Use POST /rpc/<method>.');
           }
           const method = pathname.slice('/rpc/'.length);
-          if (!isLoginMethod(method) && !isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
-          const caller = callerOf(req, control);
-          // The five requests of the login's exchange are not in RPC_METHODS (src/core/protocol.ts); every one acts in a person's name.
-          const admit = (): Interface => admitPerson(caller, method as RpcMethod, log);
-          if (isLoginMethod(method)) {
-            admit();
-            return Response.json(await exchanger.handle(method, await readJson(req)));
-          }
           if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
+          const caller = callerOf(req, control);
+          const admit = (): Interface => admitPerson(caller, method, log);
           // Whatever is not reading acts in a person's name and is admitted
           // before its body is looked at. project.init decides by its mode.
           const via = READ_METHODS.includes(method) || method === 'project.init' ? null : admit();
