@@ -253,7 +253,7 @@ test.skipIf(engineMissing(engine))(`behind the wall (${ENGINE_NAME[engine]}) an 
 });
 }
 
-test('the same process without the wall reaches the host, the network and the other order, and its leftover keeps running', async () => {
+test('the same process without the wall reaches the host, the network and the token, its approval of the other order is refused as one of a process the service started, and its leftover keeps running', async () => {
   const d = await setup(workCopyScript(PROBE_ORDERS), { 'keep.txt': 'original\n' }, 'project', { VIGIVELA_WALL: 'off', WALL_DRILL_MARKER: 'carried-in' });
   const health = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
   assert.equal(health.containment.mode, 'off');
@@ -272,12 +272,18 @@ test('the same process without the wall reaches the host, the network and the ot
   assert.equal(read(d, 'keep.txt'), 'original\n');
   assert.equal(existsSync(join(d.project, 'stray.txt')), false);
 
-  // The worker approved the other order as the user: this is what the wall is for.
-  assert.match(read(d, 'probe/cli.txt'), /^exit 0$/m);
-  const second = await until(d, run.second, 'the second order to be approved by the worker', (s) => s.stateVersion > run.secondAt);
-  assert.notEqual(second.pendingDecision?.kind, 'approve_revision');
-  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM authorizations WHERE order_id = ?', run.second)[0]?.n, 1);
-  await until(d, run.second, 'the second order to finish', inState('closed'));
+  // The worker read the token and asked to approve the other order as the user. Without the wall nothing kept the
+  // token from it; the service refuses the act because the kernel names a process it started itself
+  // (tasks/2026-12-21-audit-trail-inventory/spec.md, section 4).
+  const cli = read(d, 'probe/cli.txt');
+  assert.match(cli, /^exit 1$/m, cli);
+  assert.match(cli, /"code": "not_authorized"/, cli);
+  const second = await status(d, run.second);
+  assert.deepEqual([second.stateVersion, second.pendingDecision?.kind], [run.secondAt, 'approve_revision']);
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM authorizations WHERE order_id = ?', run.second)[0]?.n, 0);
+  const refused = queryDb<{ caller: string }>(d.sb, "SELECT caller FROM journal WHERE kind = 'order.approve' AND outcome = 'refused' AND code = 'not_authorized'");
+  assert.equal(refused.length, 1, JSON.stringify(refused));
+  assert.equal((JSON.parse(refused[0]?.caller ?? 'null') as { proven?: { fromService?: boolean } } | null)?.proven?.fromService, true);
 
   // A process that left its group is out of the service's reach.
   assert.equal(processesWith(run.leftover).length, 1);
