@@ -141,3 +141,25 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
     - `claude auth status` of the owner (exit 0).
   - Afterwards `vigivela doctor` says "Vigivela has no login of its own for Claude Code yet. Run \"vigivela login\" to sign in."
   - The trial's script: the job's `logout-trial.sh`, copied to the Mac as `~/vigivela-logout-trial.sh`. The trial state is left at `~/vigivela-logout-trial`, with its service stopped.
+
+### The real limit (2026-12-21/22, Mac, Pro plan)
+
+- **The user's word.** "第三件事情你可以找個 vigivela 的任務讓 Mac 的 pane wP:p4 來執行 … 給個比較長的任務應該有機會 hit 5h limit". Later: "如果你要用 vigivela 來跑的話那就必須要將它更新到目前最新的版本".
+- **The setup.**
+  - `scripts/live-roles.ts` ran on the Mac in its own trial state, built from the latest `develop` with this branch's two script fixes (`9cf4808`, `5049df7`): `serviceWaits`, so that the script waits beside a service that waits.
+  - The trial ran in the Mac's visible pane, beside the Mac Claude Code's own work, on the same Pro plan. The owner's own Vigivela on the Mac was not touched.
+- **What happened to `ord_01MACH9XM7WB3PDT1GRR2JNDER`** (scenario `change`, round 15). Its events, read from the trial database read-only:
+  - 14:50:17Z (22:50 Taipei): `intake_started`.
+  - 14:50:27Z: `negotiation_requested`.
+  - 14:50:31Z: `executor_unavailable`, "The evaluator could not be asked: Claude Code reports that its usage limit is reached: You've hit your 5-hour limit · resets 2:30am (Asia/Taipei)". The script printed "waits with the service: {cause: executor_quota, … the service tries again at 2026-12-21T18:31:00.000Z}".
+  - 18:31:00.000Z (02:31 Taipei, the reset and a minute): `resumed`, "The service retried the call by itself."
+  - 18:31:08Z: `contract_proposed`, then `approval`.
+  - 18:31:20Z: `arbitration_requested`, then `change_admitted`.
+  - 18:31:39Z: `submitted`, then `accepted`, "All 2 criteria pass on the delivered artifacts."
+- **What it shows.**
+  - Its attempts are intake 1 (revision 1), execute 1 (revision 1) and execute 1 (revision 2). The wait used none.
+  - Nobody was asked while it waited, and nothing was charged as extra usage.
+  - Other runs of the plan hit the same limit at about the same time: the Mac Claude Code hit "You've hit your 5-hour limit · resets 2:30am" at 22:55.
+- **The run then went on by itself** through rounds 15 to 18. It was stopped with Ctrl-C at 02:45 ("LIMIT TRIAL ENDED"), so as not to spend more of the plan, and its service ended with it.
+- **Open items 26 and 27** are marked as seen at a real limit (`tasks/open-items.md`).
+- **Not seen.** The weekly limit. A limit that a `vigivela login` exchange ends.
