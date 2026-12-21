@@ -64,7 +64,8 @@ test('an entry is written once and never changed or deleted', async () => {
 
 test('a refused act is written after its rollback, in a transaction of its own, with its code and a masked message; one whose entry stands is a second entry naming it', async () => {
   const db = await freshDb();
-  const keeper = new JournalKeeper({ db, now: () => AT, log: () => {} });
+  let now = AT;
+  const keeper = new JournalKeeper({ db, now: () => now, log: () => {} });
   // The act's transaction wrote its entry and then failed: both are gone, and the refusal takes the act's ID.
   const stale = keeper.open('order.approve', CALLER);
   stale.admitted = true;
@@ -88,6 +89,8 @@ test('a refused act is written after its rollback, in a transaction of its own, 
   const look = keeper.open('wall.look', CALLER);
   look.admitted = true;
   transaction(db, () => look.record(db, { before: 'x' }));
+  // The records must have distinct times for a newest-first assertion.
+  now = new Date(Date.parse(AT) + 1).toISOString();
   keeper.refused(look, new Error('the helper broke'));
   const entries = listEntries(db).filter((e) => e.kind === 'wall.look');
   assert.deepEqual(
