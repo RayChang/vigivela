@@ -129,4 +129,15 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - Open:
   - **Minor.** If looking for the program throws, a login's or a logout's reservation stays held until it lapses (60 s), and both commands are refused meanwhile. The fix is to end it on the throw.
   - **No drill** for a failed sign-out end to end, or for Ctrl-C during the wait or during the sign-out. Unit tests cover the bound, a cancel and a lapse.
-  - **The Mac.** The real `claude auth logout` under the keychain-closed profile, and the owner's own login on a Mac left untouched, are seen only in a trial on the Mac with the user's consent. Whether a sign-out also ends the login at the provider is not known (spec section 6).
+  - Whether a sign-out also ends the login at the provider is not known (spec section 6).
+  - **`vigivela doctor` after a logout** names two problems. The second says what to do ("Run \"vigivela login\" to sign in."). The first says Claude Code keeps its login in the macOS keychain and proposes the model API executor, which is beside the point once Vigivela's own login is cleared. A wording follow-up for doctor, not a fault of the logout.
+- **The Mac trial** (2026-12-21, the user's consent "1. 可以用"), at `5ffd152`, built in the Mac's gate worktree.
+  - It ran in a trial state of its own (`VIGIVELA_STATE_DIR`), because the owner's live Vigivela on the Mac is an older build at database version 20 that the new build would migrate.
+  - In the Mac's visible test pane, `vigivela login` started Claude Code's own sign-in for the trial's login directory, under the keychain-closed profile. The owner signed in through the browser: "Login successful", then "ok signed in for Vigivela", exit 0.
+  - `vigivela logout`, Claude Code, "No open order is worked by Claude Code on a subscription.", yes: "ok Vigivela's login for Claude Code is cleared. The owner's own login is untouched.", exit 0. The trial's login file was gone afterwards.
+  - Looked at before the sign-in, between, and after the logout, all three unchanged:
+    - the live Vigivela login (699 bytes, changed Dec 18 21:11:36);
+    - the owner's keychain item "Claude Code-credentials" (1 found, modification date 20261221051054Z, earlier than the trial);
+    - `claude auth status` of the owner (exit 0).
+  - Afterwards `vigivela doctor` says "Vigivela has no login of its own for Claude Code yet. Run \"vigivela login\" to sign in."
+  - The trial's script: the job's `logout-trial.sh`, copied to the Mac as `~/vigivela-logout-trial.sh`. The trial state is left at `~/vigivela-logout-trial`, with its service stopped.
