@@ -17,7 +17,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 | 6 | Checks accepted while a review runs are not seen by that review (`commandChecksOn`) | Read; not settled whether it is a fault | Rare | A drill decides |
 | 7 | `.jj`, `.hg` and `.svn` are not left out of a work copy, so a hidden check committed there can reach a role (`NOT_COPIED`, `src/engine/workcopy.ts`) | Read | Projects not under git | Small; with another change there |
 | 8 | The evaluator's copy of the project stays when the record of its call cannot be settled (`dispose`) | Read | Needs the database to fail | Small |
-| 9 | `service.log` grows without a limit | Read | A service that runs for months | Small |
+| 9 | `service.log` grows without a limit | Read | A service that runs for months | **Built** on `feature/audit-trail` (`fc02813`, slice 6b of 24): the service started by the CLI cuts `service.log` at 10 MiB and keeps four older files. On `develop` with the next push |
 
 ## 2. Decided or asked for by the user, and not built
 
