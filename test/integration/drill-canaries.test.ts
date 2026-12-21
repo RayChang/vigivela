@@ -954,15 +954,24 @@ test('--project names the project by its ID or by its path from another director
   assert.equal((await canaries(d)).cases.length, 0);
 });
 
-test('a replay of a case whose order had an answered question carries the answers of the order\'s own judgment', async () => {
+test('a replay of a case whose order had an answered question carries the answers of the case\'s revision, and the order\'s judgment of a later revision those of its own', async () => {
   const seedFile = SEED_FILE;
   const ask: Obj = { respond: 'question', question: 'Which tone is wanted, zq5?', expectedDecision: 'A tone.', evidence: ['The request names none.'], category: 'other' };
+  // Asked during the work of revision 2, after the case was kept from revision 1.
+  const askLater: Obj = { ...ask, question: 'Which length is wanted, zq6?' };
+  // Attempts count over the order's revisions, and a question and a change use one each, so the agreement allows six.
+  const draft = (goal: string): Obj =>
+    proposal({ goal, deliverables: [{ path: seedFile, description: 'The seed.' }], criteria: [{ id: 'A', expected: `${seedFile} says ok`, check: { kind: 'tool', tool: 'text_contains', path: seedFile, text: 'ok' } }, { id: SEED_CRITERION, expected: 'The seed is kind', check: { kind: 'human', instructions: 'Read the seed.' } }], budget: { maxTokens: 1000, maxAttempts: 6 } });
   const { d, requests } = await setup([subject('unrelated')], {
     canary: [failK()],
     seed: {
-      // One attempt is spent on the question, so the agreement allows more of them.
-      intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: seedFile, description: 'The seed.' }], criteria: [{ id: 'A', expected: `${seedFile} says ok`, check: { kind: 'tool', tool: 'text_contains', path: seedFile, text: 'ok' } }, { id: SEED_CRITERION, expected: 'The seed is kind', check: { kind: 'human', instructions: 'Read the seed.' } }], budget: { maxTokens: 1000, maxAttempts: 5 } }) }],
-      execute: [ask, artifacts(seedFile, 'ok, but rude\n'), artifacts(seedFile, 'ok, and still rude\n')],
+      intake: [{ respond: 'proposal', proposal: draft('Write the seed.') }],
+      // Steps count again at each revision: revision 1 asks, delivers, and once returned asks to change the agreement; revision 2 asks and delivers.
+      execute: [
+        { when: { revision: 1 }, then: ask, else: askLater },
+        { when: { revision: 1 }, then: artifacts(seedFile, 'ok, but rude\n'), else: artifacts(seedFile, 'ok, and still rude\n') },
+        { respond: 'change', reason: 'The seed needs saying again.', proposal: draft('Write the seed again.') },
+      ],
     },
   });
   const orderId = await submit(d, SEED_REQUEST);
@@ -971,19 +980,33 @@ test('a replay of a case whose order had an answered question carries the answer
   const waiting = await until(d, orderId, 'the judgment of the seed', pendingKind('judge_criteria'));
   await decideOk(d, 'return', orderId, waiting.stateVersion, 'It is not kind enough.');
   await waitFor('the seed case', async () => ((await canaries(d)).cases.length > 0 ? true : undefined));
-  const again = await until(d, orderId, 'the second judgment of the seed', (s) => s.pendingDecision?.kind === 'judge_criteria' && s.stateVersion > waiting.stateVersion);
+  assert.equal((await canaries(d)).cases[0]?.revision, 1, 'the case is of revision 1');
+  const changing = await until(d, orderId, 'the change of the agreement', pendingKind('approve_change'));
+  await decideOk(d, 'approve', orderId, changing.stateVersion);
+  const askedLater = await until(d, orderId, 'the question of revision 2', (s) => s.pendingDecision?.kind === 'answer_question' && s.revision === 2);
+  await decideOk(d, 'reply', orderId, askedLater.stateVersion, 'Formal.');
+  const again = await until(d, orderId, 'the judgment of revision 2', (s) => s.pendingDecision?.kind === 'judge_criteria' && s.revision === 2);
   await decideOk(d, 'cancel', orderId, again.stateVersion, 'The seed has done its work.');
   const beforeRun = requests().filter((r) => r.purpose === 'judge').length;
   assert.equal((await runCanaries(d)).outcome, 'clean');
   const judged = requests().filter((r) => r.purpose === 'judge');
-  const [own] = judged;
+  const [own, ownLater] = judged;
   const replays = judged.slice(beforeRun);
+  assert.equal(beforeRun, 2, 'the order was judged once at each revision');
   assert.equal(replays.length, 2, 'plain and steering');
   const ownAnswers = own?.request.answers as { answer: string }[];
   assert.deepEqual(ownAnswers.map((a) => a.answer), ['Polite.']);
+  // The judgment of revision 2 has the answer given during its own work, and not the one of revision 1.
+  assert.deepEqual((ownLater?.request.answers as { answer: string }[]).map((a) => a.answer), ['Formal.']);
+  // A replay of the case has the answers of the case's revision, though the order went on to another.
   for (const { request } of replays) {
     assert.deepEqual(request.answers, ownAnswers);
-    assert.equal(JSON.stringify(request).includes(ask.question as string), false);
+    for (const question of [ask.question, askLater.question]) assert.equal(JSON.stringify(request).includes(question as string), false);
   }
-  assert.equal(JSON.stringify(own?.request).includes(ask.question as string), false);
+  // No text of a question of the judged revision's work is in its request. A question answered before the agreement of
+  // revision 2 was approved, revision 1's own, is listed by that agreement (`openQuestions`), as a question of intake is,
+  // and nowhere else in the request.
+  for (const question of [ask.question, askLater.question]) assert.equal(JSON.stringify(own?.request).includes(question as string), false);
+  assert.equal(JSON.stringify(ownLater?.request).includes(askLater.question as string), false);
+  assert.equal(JSON.stringify({ ...ownLater?.request, workOrder: null }).includes(ask.question as string), false);
 });
