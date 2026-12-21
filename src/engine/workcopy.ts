@@ -16,8 +16,11 @@ import { samePath } from './wall.ts';
 
 // Version control metadata is not part of the copy and is never imported: a
 // copy of it would act on the project's own repository state, and a change to
-// it is not a deliverable.
-export const NOT_COPIED = new Set(['.git']);
+// it is not a deliverable. Each of these stores holds the files as committed
+// (Subversion's pristine copies hold their text), so a hidden path of a check
+// that was committed would reach a role through it. Only at the project's
+// root: a directory of that name below it is the project's own.
+export const NOT_COPIED = new Set(['.git', '.hg', '.jj', '.svn']);
 
 // Limits of one import. Larger files are left out and recorded.
 export const IMPORT_MAX_FILE_BYTES = 32 * 1024 * 1024;

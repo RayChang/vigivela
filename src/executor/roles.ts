@@ -297,7 +297,7 @@ export interface RoleTools {
   // access of its own: the same signature and contract as
   // `ExecutorTools.spawn`. It starts behind the wall with the project
   // read-only, as a work copy would hold it (no secrets directory, no hidden
-  // path of an accepted check, no `.git`), and nothing can be written there.
+  // path of an accepted check, no version control metadata), and nothing can be written there.
   // The service records it on the role call, stops its group when the call is
   // stopped or ends, and stops it at the next start if a crash left it
   // running. One process at a time. A canary run's judge calls have no role call: their process is recorded on the run.

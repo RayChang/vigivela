@@ -3543,7 +3543,7 @@ export class Engine {
 
   // The copy of a tree that a role's commands and processes see, made when the
   // call first needs one and kept for the call: the secrets directories and
-  // `.git` are not in it. Where the tree is a copy already (a canary's), it is
+  // version control metadata (`NOT_COPIED`) are not in it. Where the tree is a copy already (a canary's), it is
   // that. `drop` removes what was made.
   private copyHolder(projectId: ProjectId, tree: string, copy: boolean): { shown: () => string; drop: () => void } {
     let held: WorkCopy | null = null;
@@ -3668,8 +3668,8 @@ export class Engine {
   //
   // What a command is shown as the project is what a work copy would hold, read-only
   // (a copy of the tree, made when the call first runs one): not the secrets
-  // directories, the hidden paths covered by the wall, and not `.git`, from which `git show` would print a
-  // hidden file that is committed, and where what the evaluator wrote would reach the
+  // directories, the hidden paths covered by the wall, and not version control metadata (`NOT_COPIED`), from
+  // which `git show` or the like would print a hidden file that is committed, and where what the evaluator wrote would reach the
   // worker. A canary's tree is such a copy already. The caller ends the call with `dispose`.
   private judgeToolsOn(input: {
     projectId: ProjectId;

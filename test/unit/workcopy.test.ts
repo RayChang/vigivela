@@ -12,6 +12,14 @@ import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
+// The stores of committed files other than `.git`, each holding the text of a file as committed: Subversion's
+// pristine copy, Mercurial's history, Jujutsu's store. What a hidden check committed is there too.
+const STORES: Record<string, string> = {
+  '.svn/pristine/3f/3f78.svn-base': 'committed text\n',
+  '.hg/store/data/a.txt.i': 'committed text\n',
+  '.jj/repo/store/extra/a': 'committed text\n',
+};
+
 // A project with plain files, an executable, a link, a directory and version control metadata.
 async function project(): Promise<{ root: string; copy: WorkCopy; outside: string }> {
   const base = await makeTempDir('vgv-workcopy-');
@@ -25,6 +33,10 @@ async function project(): Promise<{ root: string; copy: WorkCopy; outside: strin
   chmodSync(join(root, 'run.sh'), 0o755);
   symlinkSync('a.txt', join(root, 'link'));
   writeFileSync(join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  for (const [path, text] of Object.entries(STORES)) {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
   const outside = join(base, 'outside.txt');
   writeFileSync(outside, 'kept from the executor\n');
   return { root, copy: workCopyAt(join(base, 'work'), 'att_1'), outside };
@@ -42,7 +54,7 @@ test('the copy holds the files, the executable bit and the links of the project,
   assert.equal(readFileSync(join(copy.tree, 'src/deep/c.txt'), 'utf8'), 'c\n');
   assert.equal(readlinkSync(join(copy.tree, 'link')), 'a.txt');
   assert.ok((statSync(join(copy.tree, 'run.sh')).mode & 0o100) !== 0);
-  assert.equal(existsSync(join(copy.tree, '.git')), false);
+  for (const store of ['.git', '.hg', '.jj', '.svn']) assert.equal(existsSync(join(copy.tree, store)), false, `${store} was copied`);
   assert.deepEqual(readManifest(copy), manifest);
   // The copy is the executor's alone: changing it leaves the project as it was.
   writeFileSync(join(copy.tree, 'a.txt'), 'changed\n');
@@ -111,8 +123,10 @@ test('nothing is read through a link, a second name, a pipe or version control m
   linkSync(outside, join(copy.tree, 'hard.txt'));
   // A pipe: opening it must not block.
   assert.equal(spawnSync('mkfifo', [join(copy.tree, 'pipe')]).status, 0);
-  mkdirSync(join(copy.tree, '.git'));
-  writeFileSync(join(copy.tree, '.git/config'), '[core]\n');
+  for (const store of ['.git', '.hg', '.jj', '.svn']) {
+    mkdirSync(join(copy.tree, store), { recursive: true });
+    writeFileSync(join(copy.tree, store, 'config'), '[core]\n');
+  }
   // The link that was copied and not touched is no change.
   const diff = diffWorkCopy(copy, manifest);
   assert.deepEqual(diff.changed, [], 'no content was read');
@@ -121,6 +135,9 @@ test('nothing is read through a link, a second name, a pipe or version control m
     diff.irregular.map((i) => [i.path, i.detail]),
     [
       ['.git', 'it is version control metadata, which is not part of a work copy'],
+      ['.hg', 'it is version control metadata, which is not part of a work copy'],
+      ['.jj', 'it is version control metadata, which is not part of a work copy'],
+      ['.svn', 'it is version control metadata, which is not part of a work copy'],
       ['a.txt', `it is a link (to ${outside})`],
       ['dir-link', `it is a link (to ${join(outside, '..')})`],
       ['hard.txt', 'it has 2 names (a hard link)'],

@@ -128,7 +128,7 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
   // Negotiation: the evaluator's system text, the request and the draft in the first message, the tools of a reader.
   assert.match(negotiate?.system ?? '', /^You are the evaluator of Vigivela, a service that turns a person's request into a work order/);
   assert.deepEqual(negotiate?.tools, ['list_files', 'read_file']);
-  assert.match(negotiate?.system ?? '', /The commands you run see the project read-only, without its \.git .*so a procedure must not rely on git/);
+  assert.match(negotiate?.system ?? '', /The commands you run see the project read-only, without its version control metadata \(\.git, \.hg, \.jj or \.svn\), .*so a procedure must not rely on version control/);
   assert.match(negotiate?.brief ?? '', /judge me by model/);
   assert.match(negotiate?.brief ?? '', /\[H\] result\.txt is polite \(a person judges: Look at it\.\)/);
   assert.match(negotiate?.brief ?? '', /Criteria whose check is of kind "human" .*: H\./);

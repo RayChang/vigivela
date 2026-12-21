@@ -10,6 +10,9 @@ import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
 
+// The stores of committed files other than `.git`: Subversion's pristine copy, Mercurial's history, Jujutsu's store.
+const STORES = ['.svn/pristine/3f/3f78.svn-base', '.hg/store/data/a.txt.i', '.jj/repo/store/extra/a'];
+
 async function project(): Promise<{ base: string; root: string }> {
   const base = await makeTempDir('vgv-view-');
   const root = join(base, 'project');
@@ -20,6 +23,10 @@ async function project(): Promise<{ base: string; root: string }> {
   writeFileSync(join(root, 'src/b.txt'), 'bé\n');
   writeFileSync(join(root, 'src/deep/c.txt'), 'c\n');
   writeFileSync(join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  for (const path of STORES) {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), 'committed text\n');
+  }
   writeFileSync(join(root, '.vigivela-state/vigivela.db'), 'the database\n');
   writeFileSync(join(base, 'outside.txt'), 'kept from the executor\n');
   symlinkSync('a.txt', join(root, 'inside-link'));
@@ -68,6 +75,11 @@ test('version control metadata and a directory of the service are neither read n
   const hidden = [join(root, '.vigivela-state')];
   refusal(() => readProjectFile(root, '.git/HEAD', hidden), /^\.git\/HEAD is version control metadata, which an executor does not read\.$/);
   refusal(() => listProjectDir(root, '.git', hidden), /version control metadata/);
+  for (const path of STORES) {
+    const store = path.split('/')[0] ?? '';
+    refusal(() => readProjectFile(root, path, hidden), /is version control metadata, which an executor does not read\.$/);
+    refusal(() => listProjectDir(root, store, hidden), /version control metadata/);
+  }
   refusal(() => readProjectFile(root, '.vigivela-state/vigivela.db', hidden), /lies in a directory of the service, which an executor does not read\.$/);
   refusal(() => listProjectDir(root, '.vigivela-state', hidden), /lies in a directory of the service/);
   assert.deepEqual(
