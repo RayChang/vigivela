@@ -99,11 +99,11 @@ Vigivela keeps a login of its own, so a change of account in the owner's Claude 
 
 **The steps the command and the service take.** The service makes the exchange; the command only starts the sign-in and asks the owner. All requests go under the control token, as every other request of the owner's command.
 
-1. `login.prepare`: the service makes the new place (below) anew, private to its owner, and clears whatever an earlier sign-in left there. It checks that the place lies on the same file system as the login's place, and refuses otherwise, before any sign-in. It reserves the place for this command: a second `login` meanwhile gets `claim_conflict`. It answers with the path. The reservation lapses when the command stops asking about it (below) for longer than a bound, so a command that was killed holds nothing.
+1. `login.prepare`: the service makes the new place (below) anew, private to its owner, and clears whatever an earlier sign-in left there. It checks that the place lies on the same file system as the login's place, and refuses otherwise, before any sign-in. It reserves the place for this command: a second `login` meanwhile gets `claim_conflict`. It answers with the path. From here on the command asks about its reservation every few seconds (`login.exchange`), also while the owner signs in and while it asks about the payer. The reservation lapses after 60 seconds without such a question (settable for tests), so a command that was killed holds nothing.
 2. The command starts the agent's own sign-in with the new place as its configuration directory, as `setup` does today, on a Mac under the profile that keeps the sign-in out of the keychain.
 3. `login.check`: the service checks the place, as it checks the login's own (only the login, `.credentials.json`, and the program's lock beside it). It asks the program, with that place named, whether it is signed in and who pays. A login without `.credentials.json` is refused: on a Mac that file is what shows the sign-in stayed out of the keychain. It answers with the payer and with every project whose agreed payer, or the machine's default, differs from it (Who pays, below).
-4. `login.replace`, with the reservation and the payer the owner saw: the exchange is wanted. A payer other than the one checked is refused.
-5. `login.exchange`: the state the command asks for until the end. That is what it waits for, then done with the orders, or ended with the reason. Each question keeps the reservation alive.
+4. `login.replace`, with the reservation and the payer the owner saw: the exchange is wanted. A payer other than the one checked is refused. An exchange that is refused (in step 4a, because something runs) keeps the reservation and the new login; the command offers to try again without signing in again.
+5. `login.exchange`: the state of the reservation, which the command asks for from `login.prepare` to the end. Before the exchange it says the reservation holds; then what the exchange waits for; then done with the orders, or ended with the reason. Each question keeps the reservation alive.
 6. `login.cancel`: breaking the command off. Nothing changes, held starts go on, and the new place is cleared.
 
 A sign-in that was broken off, failed, or ended signed in to nothing changes nothing. The service clears the new place when the reservation ends in any way, and again at the next `login.prepare`.
@@ -111,7 +111,8 @@ A sign-in that was broken off, failed, or ended signed in to nothing changes not
 **The new place**, not over the former login. It is a directory beside the one around the login, named after it with `-new` (by default `vigivela-claude-new`, also where `VIGIVELA_CLAUDE_LOGIN_DIR` names another place). It is private to its owner and hidden by every wall from the start of the service, as the login's own place is: every wrap reads the hidden list when it runs, so a place that does not exist yet can be on it. In it `login` is the new login and `former` the one that is moved aside. It cannot be inside the directory around the login: the check of that place allows nothing but the login and its lock (`src/executor/claude-login.ts`).
 
 **Turns, and the quiet moment.** Today no one place knows every Claude Code program. Calls pass through `startIn`, a renewal starts a child of its own, and the looks at the login (`auth status`, `--version`) go past both. A running call also looks again before its correction run and before the second run of a judgment.
-- So a call holds a *turn* from the moment it is prepared (`prepared()`) until it settles: an attempt at intake or in work, a role call, each case of a canary run, a try-out. Renewals and looks inside a turn go through.
+- So a call holds a *turn* until it settles. An attempt at intake or in work, and a role call, take it where they are prepared (`prepared()`). Each case of a canary run takes its own at the start of the case. A try-out takes it at the first look of its handler (`src/service/tryout.ts`). Renewals and looks inside a turn go through.
+- A held turn ends at a stop of the call or of the service, and at a cancel, as the call would have.
 - While an exchange is wanted, new turns and looks outside any turn (doctor, config, setup) are held. When no turn is open the exchange is made, and the held starts and looks go on.
 - The exchange never waits inside the queue of the renewals. A running call could then wait for the exchange, and the exchange for the call.
 - The time a start was held does not count against the time limit of its call. After the hold who pays is looked at again, so that no call runs on another plan than its project agreed to.
@@ -123,14 +124,17 @@ A sign-in that was broken off, failed, or ended signed in to nothing changes not
 - `former` in the new place and no login in its own: the first rename was made. The former is put back, and the exchange is recorded as not made.
 - `former` in the new place and a login in its own: both renames were made. The former is deleted. Where the record says the orders were not yet retried, they are retried now, in the recorded person's name.
 - A login in the new place with no `former`: no rename was made. The new place is cleared, and a recorded exchange counts as not made.
-This repair is one function, with a unit test for each state.
+- Nothing in the new place, a login in its own, and an exchange recorded and not finished: the exchange was made (a first sign-in leaves out the first rename, and the former may have been deleted before the retries). The exchange counts as made, and the orders are retried.
+- Where the former is put back, the new login is cleared too.
+
+The files are repaired first, before the check of the login's place. The retries are made after the engine has started. The repair of the files is one function, with a unit test for each state.
 
 **Which orders go on, in both modes.** Signing in with `vigivela login` is the decision of the person who signed in, for every order that waited for it (S3).
 - They are the orders of every project on this machine whose chosen executor is Claude Code and whose open block has one of these causes: `quota` where a subscription pays, `login`, or `billing_hold`. Those at a bound and those whose retry is a person's are included.
 - The list is taken after the renames.
 - The hold on the login is lifted first, in that person's name, so that no order retried at the same time meets it again.
 - Then the service makes for each order the `retry` of that person, through the same steps as the command. The block ends by that person, and an automatic try that was pending falls away. So it counts toward none of the service's caps, the report does not call it a decision by rule, and the rows of section 2 start anew.
-- Where the `resume` gate is in `shadow`, such a retry is recorded as made by a sign-in. It is not counted as a person agreeing or disagreeing with the rules' conclusion.
+- Where the `resume` gate is in `shadow`, such a retry is recorded as made by a sign-in, in a column that a migration adds to `system_decisions` (additive). It is not counted as a person agreeing or disagreeing with the rules' conclusion.
 - One order that cannot be retried does not keep the others back.
 - An order that waits for a person for any other cause (a question, an approval, a judgment) is not touched.
 
@@ -145,9 +149,9 @@ This repair is one function, with a unit test for each state.
 **No secret passes through.** The sign-in is the agent's own. Vigivela moves the directory it wrote, and neither prints nor records what is in it.
 
 **In three steps**, each of use without the next:
-- **4a, a safe change of account.** It holds the new place, the requests, the sign-in, the checks of place and plan, the renames with their record, and the repair at the start. Here the exchange is refused with `claim_conflict` while a turn, a renewal or a look runs, as a check followed at once by the renames (as `SwitchableWall.replace` does). It shows acceptance 14, 15, 17 and 18.
+- **4a, a safe change of account.** It holds the new place, the requests, the sign-in, the checks of place and plan, the renames with their record, and the repair at the start. It builds the turns and counts them, with renewals and looks outside a turn counted on their own. The exchange is refused with `claim_conflict` while any is open, as a check followed at once by the renames (as `SwitchableWall.replace` does). It shows acceptance 14, 15, 17 and 18.
 - **4b, the orders go on.** The retries in the name of the person who signed in, the hold, `shadow`, and the retries at the repair. It shows acceptance 13.
-- **4c, the quiet moment.** Turns, held starts and looks, the bound and the break-off, so that the exchange waits instead of being refused. It shows acceptance 16.
+- **4c, the quiet moment.** Held starts and looks, the bound and the break-off, so that the exchange waits instead of being refused. It shows acceptance 16.
 
 **How it is tested.**
 - The stand-in (`test/helpers/fake-claude.ts`) gains several things. It keeps the plan in each login file, so that `auth status` answers per directory. It gains sign-ins that wait until they are broken off, that end with 0 and write nothing, and that write half a login, and it gains `auth logout`.
@@ -160,7 +164,7 @@ This repair is one function, with a unit test for each state.
   - what breaking off a sign-in leaves behind;
   - that the sign-out leaves the owner's own login and keychain as they were.
 
-Changed after the reading of 2026-12-21 (a reader who had not written the section). The requests and the reservation; turns in place of counted programs; the record of the exchange and the repair at the start; which orders go on, read by the user's sentence S3; the hold lifted first; `shadow`; the comparison of payers; setup; what the command prints; the steps 4a to 4c; how it is tested.
+Changed after the reading of 2026-12-21 (a reader who had not written the section). The requests and the reservation; turns in place of counted programs; the record of the exchange and the repair at the start; which orders go on, read by the user's sentence S3; the hold lifted first; `shadow`; the comparison of payers; setup; what the command prints; the steps 4a to 4c; how it is tested. After its second reading: the reservation kept alive from the start, where the turns of a try-out and a canary case begin, a held turn ends at a stop, the fourth state of the repair and the order of the repair, the column for `shadow`, and a refused exchange keeps the sign-in.
 
 ## 6. Slice 5: `vigivela logout`
 
