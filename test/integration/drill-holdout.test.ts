@@ -343,20 +343,28 @@ test('from a work copy, a change under a hidden path is left out as protected, w
 
 const REACH = (path: string): RegExp => new RegExp(`the deliverable ${path.replace(/\./g, '\\.')} reaches [a-z./]+, which the check holdout keeps hidden, and no work order may deliver there`);
 
-for (const path of ['test/holdout/more.txt', 'test/holdout', 'holdout.key', 'test']) {
-  test(`a draft whose deliverable ${path} reaches a hidden path cannot be approved, with its sentence`, async () => {
-    const d = await setup(script([{ match: 'reach hidden', intake: [{ respond: 'proposal', proposal: holdoutProposal({ deliverables: deliver('result.txt', path) }) }] }]));
-    const orderId = await submit(d, 'reach hidden');
-    const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+// Deliverables spelled directly, and through a link: the write is refused later, but a draft must not be approved or
+// admitted with them. One service, an order for each.
+const PLAIN_DELIVERABLES = ['test/holdout/more.txt', 'test/holdout', 'holdout.key', 'test'];
+const LINKED_DELIVERABLES = ['peek', 'alias/holdout/more.txt', 'alias/holdout', 'alias'];
+
+test('a draft whose deliverable reaches a hidden path, spelled directly or through a link, cannot be approved, with its sentence', async () => {
+  const paths = [...PLAIN_DELIVERABLES, ...LINKED_DELIVERABLES];
+  // The scenario of a path is matched by a part of the request: in brackets, so that "test" does not match "test/holdout".
+  const d = await setup(script(paths.map((path) => ({ match: `reach [${path}]`, intake: [{ respond: 'proposal', proposal: holdoutProposal({ deliverables: deliver('result.txt', path) }) }] }))));
+  linkAlias(d);
+  for (const path of paths) {
+    const orderId = await submit(d, `reach [${path}]`);
+    const proposed = await until(d, orderId, `the proposal of ${path}`, pendingKind('approve_revision'));
     const refused = await decide(d, 'approve', orderId, proposed.stateVersion);
-    assert.equal(refused.code, EXIT.conflict, 'the exit code of any draft that cannot be approved');
-    assert.equal(refused.json<ErrorRecord>().error.code, 'checks_changed');
-    assert.match(refused.stdout + refused.stderr, REACH(path));
-    assert.match(refused.json<ErrorRecord>().error.message, /its deliverables reach a path a check keeps hidden: .*the check holdout keeps hidden/);
-    assert.doesNotMatch(refused.stdout + refused.stderr, /the accepted checks changed after it was written/, 'nothing changed, and the refusal does not say so');
-    assert.equal((await status(d, orderId)).stateVersion, proposed.stateVersion, 'a refused approval changes nothing');
-  });
-}
+    assert.equal(refused.code, EXIT.conflict, `${path}: the exit code of any draft that cannot be approved`);
+    assert.equal(refused.json<ErrorRecord>().error.code, 'checks_changed', path);
+    assert.match(refused.stdout + refused.stderr, REACH(path), path);
+    assert.match(refused.json<ErrorRecord>().error.message, /its deliverables reach a path a check keeps hidden: .*the check holdout keeps hidden/, path);
+    assert.doesNotMatch(refused.stdout + refused.stderr, /the accepted checks changed after it was written/, `${path}: nothing changed, and the refusal does not say so`);
+    assert.equal((await status(d, orderId)).stateVersion, proposed.stateVersion, `${path}: a refused approval changes nothing`);
+  }
+});
 
 test('a draft that reaches a hidden path is not admitted by rule: a person is asked, and the same draft without it is admitted', async () => {
   const rules = { gates: { start: 'auto' }, admission: [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 50_000, maxAttempts: 6 }] };
@@ -381,24 +389,6 @@ test('a draft that reaches a hidden path is not admitted by rule: a person is as
   assert.equal(closed.outcome, 'succeeded');
   assert.equal(events(d, clean).some((e) => e.kind === 'approval'), false, 'admitted by rule, no person');
 });
-
-// Deliverables spelled through a link: the write is refused later, but a draft must not be approved or admitted with them.
-const LINKED_DELIVERABLES = ['peek', 'alias/holdout/more.txt', 'alias/holdout', 'alias'];
-
-for (const path of LINKED_DELIVERABLES) {
-  test(`a draft whose deliverable ${path} leads at a hidden path through a link cannot be approved, with its sentence`, async () => {
-    const d = await setup(script([{ match: 'reach linked', intake: [{ respond: 'proposal', proposal: holdoutProposal({ deliverables: deliver('result.txt', path) }) }] }]));
-    linkAlias(d);
-    const orderId = await submit(d, 'reach linked');
-    const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
-    const refused = await decide(d, 'approve', orderId, proposed.stateVersion);
-    assert.equal(refused.code, EXIT.conflict);
-    assert.equal(refused.json<ErrorRecord>().error.code, 'checks_changed');
-    assert.match(refused.stdout + refused.stderr, REACH(path));
-    assert.match(refused.json<ErrorRecord>().error.message, /its deliverables reach a path a check keeps hidden: .*the check holdout keeps hidden/);
-    assert.equal((await status(d, orderId)).stateVersion, proposed.stateVersion, 'a refused approval changes nothing');
-  });
-}
 
 test('a draft whose deliverables lead at a hidden path through links is not admitted by rule: a person is asked', async () => {
   const rules = { gates: { start: 'auto' }, admission: [{ id: 'anywhere', writes: ['.'], capabilities: ['workspace.write'], maxTokens: 50_000, maxAttempts: 6 }] };
@@ -436,18 +426,23 @@ test('a criterion that reads a hidden path with a tool is refused: what it repor
 const THROUGH_LINKS = ['peek', 'alias/holdout/expect.txt'];
 const linkAlias = (d: Drill): void => symlinkSync('test', join(d.project, 'alias'));
 
-for (const path of THROUGH_LINKS) {
-  for (const tool of ['sha256', 'text_contains', 'text_absent', 'file_exists'] as const) {
-    test(`a ${tool} criterion on ${path}, which leads at a hidden file, is a problem of the draft`, async () => {
-      const check = { kind: 'tool', tool, path, ...(tool === 'sha256' ? { digest: digestOf('something else') } : tool === 'file_exists' ? {} : { text: 'beta' }) };
-      const d = await setup(script([{ match: 'probe linked', intake: [{ respond: 'proposal', proposal: holdoutProposal({ criteria: [hiddenCriterion(), { id: 'P', expected: 'it reads', check }] }) }] }]));
-      linkAlias(d);
-      const orderId = await submit(d, 'probe linked');
-      const blocked = await until(d, orderId, 'the block', inState('blocked'));
-      assert.match(blocked.waiting?.detail ?? '', new RegExp(`criterion P reads ${path.replace(/\./g, '\\.')}, which the check holdout keeps hidden`));
-    });
+test('a criterion of each tool on a path that leads at a hidden file through a link is a problem of the draft', async () => {
+  const cases = THROUGH_LINKS.flatMap((path) => (['sha256', 'text_contains', 'text_absent', 'file_exists'] as const).map((tool) => ({ path, tool, name: `${tool} on ${path}` })));
+  const d = await setup(
+    script(
+      cases.map(({ path, tool, name }) => {
+        const check = { kind: 'tool', tool, path, ...(tool === 'sha256' ? { digest: digestOf('something else') } : tool === 'file_exists' ? {} : { text: 'beta' }) };
+        return { match: `probe ${name}`, intake: [{ respond: 'proposal', proposal: holdoutProposal({ criteria: [hiddenCriterion(), { id: 'P', expected: 'it reads', check }] }) }] };
+      }),
+    ),
+  );
+  linkAlias(d);
+  for (const { path, name } of cases) {
+    const orderId = await submit(d, `probe ${name}`);
+    const blocked = await until(d, orderId, `the block of ${name}`, inState('blocked'));
+    assert.match(blocked.waiting?.detail ?? '', new RegExp(`criterion P reads ${path.replace(/\./g, '\\.')}, which the check holdout keeps hidden`), name);
   }
-}
+});
 
 // Tool criteria on a file that is plain at the approval (and a log that cannot be checked at the first review).
 const LATE = [

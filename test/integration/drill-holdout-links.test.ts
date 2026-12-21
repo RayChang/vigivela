@@ -12,6 +12,10 @@
 // and at approval, and a tool criterion at draft time. What the others rest on
 // (a context document, a tool criterion at the baseline and at a review) is
 // covered by the unit tests of the function they ask (test/unit/holdout.test.ts).
+// The draft is drilled here only for a hidden path that is a link: for the
+// other three spellings drill-holdout.test.ts drills a deliverable at
+// admission and at approval and a tool criterion at draft time, and the unit
+// tests decide each spelling.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, symlinkSync } from 'node:fs';
@@ -353,7 +357,12 @@ for (const s of SPELLINGS) {
 
 const REACH = (path: string, kept: string): string => `the deliverable ${path} reaches ${kept}, which the check holdout keeps hidden, and no work order may deliver there`;
 
-for (const s of SPELLINGS) {
+// The first three spellings are drilled at the draft in drill-holdout.test.ts ("... spelled directly or through a
+// link ...", "... is not admitted by rule ...", "a criterion of each tool on a path that leads at a hidden file ...",
+// "a criterion that reads a hidden path with a tool is refused ..."), and decided in test/unit/holdout.test.ts
+// ("a draft whose deliverables reach a hidden path ...", "a tool criterion may not read a hidden path ...", "a
+// deliverable or a tool criterion spelled through a link ..."). A hidden path that is a link is drilled nowhere else.
+for (const s of SPELLINGS.filter((x) => x.name.startsWith('a hidden path that is a link'))) {
   test(`${s.name}: a draft that delivers there is not admitted by rule nor approved, and a tool criterion there is a problem of the draft`, async () => {
     const delivered = [s.named, ...(s.dir ? [s.dir] : [])];
     const d = await setup(
