@@ -5,9 +5,9 @@ category: decisions
 tags: [decisions, acceptance, verification, security]
 aliases: ["command check", "standing check", "registered check", "checks.json"]
 status: developing
-sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, docs/vigivela-implementation-spec.md]
+sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-21-checks-accepted-mid-review/todo.md]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-21
 ---
 
 # Checks that run a command, standing checks and protected files
@@ -26,7 +26,7 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 **Decision (implementation).** Acceptance is its own command and is never part of `vigivela init`. The spec says that initialization grants no permission to execute project content; accepting checks is that permission, so it is asked for separately and explicitly. Every accepted set is kept (`project_check_sets`, append-only); the latest is in force. An empty list deregisters every check.
 
-**Decision (implementation).** A command runs only when two things agree: the approved revision carries it, and the owner's accepted checks still carry the same command under that name. A review leaves a criterion unverified, without running anything, when they do not.
+**Decision (implementation).** A command runs only when two things agree: the approved revision carries it, and the owner's accepted checks still carry the same command under that name. A review leaves a criterion unverified, without running anything, when they do not. The accepted checks are read when each command would start, not once when the review begins, so a change the owner accepts while a review runs reaches every command of it that has not started (since 2026-12-21; before, a review held to the checks it began with, `tasks/2026-12-21-checks-accepted-mid-review/todo.md`).
 
 **Decision (implementation, after a verifier's finding).** A draft is held to more than a running revision. It can be approved only when each command criterion equals the accepted check in every part the draft shows (command, time limit, `unstable`, paths, and the wording of a standing check), every standing check that now applies is among its criteria, and every deliverable that a check now rests on was named in the request the person saw. Otherwise the approval is refused with `checks_changed`.
 

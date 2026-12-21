@@ -13,6 +13,10 @@
 - The other stores of committed files are left out of a work copy and the evaluator's view; a role call's copy goes when the record of its process's end fails.
 - Pages updated: [[lessons/claude-code-roles]]
 
+## [2026-12-21] update | A review reads the accepted checks before each command
+- Open item 6 settled as a fault by the specification and fixed in its branch; the decision on command checks says when the accepted checks are read.
+- Pages updated: [[decisions/command-checks]]
+
 ## [2026-12-21] capture | The basic policy names no token limit
 - The user's decision of 2026-12-19 and 2026-12-20 (open item 29), what the basic policy named before, how a project moves to the new text, and why an open order without a token limit counts 0 against a day's ceiling; the claim that a gate in `auto` needs all three ceilings marked outdated.
 - A scripted order that widens twice took its first step again at its third revision: the scripted executor counts its steps again for each revision.
