@@ -147,7 +147,8 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.deepEqual(more, []);
   for (const call of [intake, work]) {
     assert.ok(call?.argv?.includes('-p') && call.argv.includes('--safe-mode') && call.argv.includes('--no-session-persistence'));
-    assert.equal(flag(call?.argv, '--output-format'), 'json');
+    assert.equal(flag(call?.argv, '--output-format'), 'stream-json');
+    assert.ok(call?.argv?.includes('--verbose'));
     assert.equal(flag(call?.argv, '--permission-prompts'), 'none');
     assert.equal(call?.argv?.includes('--model'), false, 'no model was chosen, so none is asked for');
     assert.ok(!flag(call?.argv, '--tools')?.includes('Bash'));
@@ -536,7 +537,7 @@ test('an answer that cannot be read is asked for once more where it was a struct
     assert.equal(keptAnswers(d, orderId).length, kept, `${request}: answers kept`);
     assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE order_id = ?', orderId)[0]?.n, usages, `${request}: usage of every run`);
   };
-  await blockedWith('no json please', /ended with code 1 without the result it was asked for: I could not do that\./, 1, 0, 1);
+  await blockedWith('no json please', /ended with code 1 without the result it was asked for\./, 1, 0, 1);
   await blockedWith('no answer please', /finished without the structured answer it was asked for/, 1, 0);
   await blockedWith('half an answer please', /not in the agreed shape after one correction: the outcome is "proposal" but "proposal" is missing/, 2, 2);
   const halfId = queryDb<{ order_id: string }>(d.sb, "SELECT order_id FROM orders WHERE original_request LIKE 'half an answer%'")[0]?.order_id ?? '';
@@ -806,4 +807,41 @@ test('a work run the service stops (a person cancels the order) leaves an entry 
   await until(d, orderId, 'closure', inState('closed'));
   const rows = observed(d, orderId);
   assert.deepEqual(rows.map((r) => [r.call_id, r.end_kind, r.total_tokens]), [['claude-code:intake:r1:1', 'success', 3250], ['claude-code:execute:r1:1', 'stopped', null]]);
+});
+
+test('a call refused at the limit with a rejected event waits with the time the limit ends, and nothing else of the stream reaches a log, a record or a message', async () => {
+  const PLANTED = 'planted-word-5c2e91';
+  const resetsAt = Math.floor(Date.now() / 1000) + 2 * 3600;
+  const proposal = { answer: proposalAnswer() };
+  const script = {
+    auth: SUBSCRIPTION,
+    planted: PLANTED,
+    scenarios: [
+      { match: 'at the limit', intake: [proposal], execute: [{ failure: { status: 429, text: "You've hit your limit" }, limitEvent: { status: 'rejected', resetsAt, rateLimitType: 'five_hour' } }] },
+      { match: 'without a result', intake: [proposal], execute: [{ answer: doneAnswer(), noResult: true }] },
+    ],
+  } as Parameters<typeof setupClaude>[0];
+  const d = await setupClaude(script, {}, { settings: ['--max-attempts', '1'] });
+
+  const limited = await approved(d, 'Write a greeting file at the limit');
+  const waiting = await until(d, limited, 'the wait for the limit', (s) => s.blocks.some((b) => b.endedAt === null && b.facts.passes !== undefined));
+  assert.deepEqual(waiting.blocks.find((b) => b.endedAt === null)?.facts.passes, { until: new Date(resetsAt * 1000).toISOString() });
+
+  const silent = await approved(d, 'Write a greeting file without a result');
+  const failed = await until(d, silent, 'the block of the call that gave no result', inState('blocked'));
+  assert.doesNotMatch(JSON.stringify(failed), new RegExp(PLANTED));
+
+  // The stand-in did write the word into its stream, and it is nowhere the service keeps or shows anything.
+  assert.ok(d.fake.prints().length >= 4, 'the calls were made');
+  const everything = [d.service.log(), d.service.out(), JSON.stringify(waiting), JSON.stringify(failed)];
+  for (const id of [limited, silent]) {
+    const shown = await runCli(d.sb, d.project, ['status', id, '--json']);
+    everything.push(shown.stdout, shown.stderr);
+    const reported = await runCli(d.sb, d.project, ['report', id, '--json']);
+    everything.push(reported.stdout, reported.stderr);
+  }
+  for (const { name } of queryDb<{ name: string }>(d.sb, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")) {
+    everything.push(JSON.stringify(queryDb<Record<string, unknown>>(d.sb, `SELECT * FROM "${name}"`)));
+  }
+  assert.equal(everything.filter((text) => text.includes(PLANTED)).length, 0);
 });

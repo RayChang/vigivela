@@ -5,7 +5,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isRunning, startChild, startToken, stopGroup } from '../../src/executor/process.ts';
+import { isRunning, MAX_LINE_BYTES, startChild, startToken, stopGroup } from '../../src/executor/process.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
 const started: number[] = [];
@@ -81,4 +81,27 @@ test('a process is given its standard input in one piece and then sees its end; 
   const none = startChild(['/bin/sh', '-c', 'cat; echo done'], { cwd: dir, env: process.env }, new Date().toISOString());
   started.push(none.record.pid);
   assert.equal((await none.exited).stdout, 'done\n', 'no input: the read ends at once');
+});
+
+test('with a line handler, standard output arrives line by line and is not kept; standard error stays apart', async () => {
+  const dir = await makeTempDir('vgv-proc-');
+  const lines: string[] = [];
+  // Two chunks split inside the two bytes of "é"; a CRLF line; a last line with no newline.
+  const script = String.raw`printf 'one\r\ntw\303'; sleep 0.2; printf '\251o\n\nlast'; echo oops >&2`;
+  const child = startChild(['/bin/sh', '-c', script], { cwd: dir, env: process.env, onLine: (line) => lines.push(line) }, new Date().toISOString());
+  started.push(child.record.pid);
+  const exit = await child.exited;
+  assert.deepEqual(lines, ['one', 'twéo', '', 'last']);
+  assert.equal(exit.stdout, '', 'standard output is not kept');
+  assert.equal(exit.stderr, 'oops\n', 'standard error is kept apart');
+});
+
+test('a line over the bound is dropped whole, and the lines around it arrive', async () => {
+  const dir = await makeTempDir('vgv-proc-');
+  const lines: string[] = [];
+  const script = `echo before; head -c ${MAX_LINE_BYTES + 10} /dev/zero | tr '\\0' 'x'; echo; echo after`;
+  const child = startChild(['/bin/sh', '-c', script], { cwd: dir, env: process.env, onLine: (line) => lines.push(line) }, new Date().toISOString());
+  started.push(child.record.pid);
+  await child.exited;
+  assert.deepEqual(lines, ['before', 'after']);
 });

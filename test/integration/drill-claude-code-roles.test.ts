@@ -161,7 +161,8 @@ test('the evaluator at negotiation, the arbiter at the change gate and the resol
     for (const option of ['--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert.ok(argv.includes(option), `${run.purpose}: ${option}`);
     assert.equal(flag(argv, '--permission-mode'), 'acceptEdits');
     assert.equal(flag(argv, '--permission-prompts'), 'none');
-    assert.equal(flag(argv, '--output-format'), 'json');
+    assert.equal(flag(argv, '--output-format'), 'stream-json');
+    assert.ok(argv.includes('--verbose'));
     assert.equal(flag(argv, '--setting-sources'), 'user');
     assert.equal(flag(argv, '--max-turns'), '12');
     assert.equal(flag(argv, '--model'), 'claude-test-model');

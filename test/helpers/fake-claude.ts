@@ -17,6 +17,17 @@
 //                                                       as they stand, over the stand-in's own (subtype, is_error, modelUsage, num_turns,
 //                                                       duration_ms and any other). A step without it writes the result it always did.
 //   { "text": "..." }                                     a try-out's answer (a call with no schema: "tryout" steps); {{seen}} is replaced as below
+// The output of a -p call follows --output-format. With "json" it is one object (the renewal's). With "stream-json" it is
+// one JSON object per line, as the real program writes it with --verbose: a system/init line, an assistant line, a user
+// line holding a tool result, then the result line the stand-in always wrote. Without --verbose a stream call fails as
+// the real program does: exit 1 and "Error: When using --print, --output-format=stream-json requires --verbose" on
+// standard error. The script's optional top-level "planted" is a word that is written into the init, assistant and
+// tool-result lines (default "planted-word-default"): a test looks for it where nothing of the stream may reach.
+// A step of a stream call may also hold, with an answer or a "failure":
+//   { "limitEvent": { ...rate_limit_info } }              writes { "type": "rate_limit_event", "rate_limit_info": {...} } before the result
+//   { "limitEvent": "odd" }                               an event of a wrong shape (rate_limit_info is a number)
+//   { "cutLine": true }                                   a line cut off in the middle of its JSON, before the result
+//   { "noResult": true }                                  the stream with no result line at all, then a short text on standard error, exit 1
 // A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve",
 // "arbitrate" and, for the evaluator at judgment, "commands" (the first run of a judgment: what to run) and "judge"
 // (the second: the verdicts). A role is told from the schema it is given (`--json-schema`). A step of a role may hold
@@ -109,6 +120,8 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   renewalLockHoldMs?: number;
   renewalProbe?: { write?: string[]; read?: string[]; into: string };
   authLogin?: { fail?: boolean; tryKeychain?: boolean };
+  // A word written into the lines of a stream that are not the result.
+  planted?: string;
 };
 
 function note(record: Record<string, unknown>): void {
@@ -329,6 +342,13 @@ if (args.includes('-p') && args[args.indexOf('--model') + 1] === 'vigivela-renew
   process.exit(code);
 }
 
+const streaming = args[args.indexOf('--output-format') + 1] === 'stream-json';
+if (streaming && !args.includes('--verbose')) {
+  process.stderr.write('Error: When using --print, --output-format=stream-json requires --verbose\n');
+  process.exit(1);
+}
+const planted = script.planted ?? 'planted-word-default';
+
 const prompt = readFileSync(0, 'utf8');
 const tools = args[args.indexOf('--tools') + 1] ?? '';
 // A judging role is told by the schema of its answer: the kinds it may give.
@@ -437,8 +457,28 @@ const holds = (step: Record<string, unknown>): boolean => {
 const step = steps.some((s) => s.when !== undefined) ? steps.find(holds) : steps[purpose === 'tryout' ? Math.min(n, steps.length) - 1 : n - 1];
 const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 };
 
+// What a streaming call writes before its result: the session, what the agent said and what a tool gave back, which
+// carry the planted word; then what the step asks for.
+function streamBefore(): void {
+  const lines: unknown[] = [
+    { type: 'system', subtype: 'init', session_id: 'fake-session', cwd: process.cwd(), tools: [], note: planted },
+    { type: 'assistant', session_id: 'fake-session', message: { role: 'assistant', content: [{ type: 'text', text: `I will read the file. ${planted}` }, { type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'x' } }] } },
+    { type: 'user', session_id: 'fake-session', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: `file says ${planted}` }] } },
+  ];
+  const event = step?.limitEvent;
+  if (event === 'odd') lines.push({ type: 'rate_limit_event', rate_limit_info: 7 });
+  else if (typeof event === 'object' && event !== null) lines.push({ type: 'rate_limit_event', rate_limit_info: event });
+  for (const line of lines) process.stdout.write(`${JSON.stringify(line)}\n`);
+  if (step?.cutLine === true) process.stdout.write(`${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: planted }] } }).slice(0, 40)}\n`);
+}
+
 function result(fields: Record<string, unknown>): never {
   const stepUsage = step && 'usage' in step ? step.usage : usage;
+  if (streaming) streamBefore();
+  if (streaming && step?.noResult === true) {
+    process.stderr.write('fake claude: the program stopped\n');
+    process.exit(1);
+  }
   process.stdout.write(
     `${JSON.stringify({
       type: 'result',

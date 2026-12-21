@@ -281,7 +281,15 @@ test('what is not the agreed output is a failed call with the reason, and an out
   assert.match(leaky, /auth failed for <address> with <key> and Bearer <key>$/);
   assert.match(failed(read(result({ is_error: true, api_error_status: 400, result: 'bad key sk-made-up-other-456 for a@b.example' }))), /bad key <key> for <address>$/);
   // A long answer is cut, so that a record never grows with what a program printed.
-  assert.ok(failed(read({ code: 1, signal: null, stdout: 'x'.repeat(5000), stderr: '' })).length < 800);
+  assert.ok(failed(read({ code: 1, signal: null, stdout: '', stderr: 'x'.repeat(5000) })).length < 800);
+  // No line of standard output is ever quoted; the end of standard error is, and where it is empty nothing is.
+  const planted = failed(read({ code: 1, signal: null, stdout: 'x'.repeat(5000) + ' PLANTED', stderr: '' }));
+  assert.doesNotMatch(planted, /PLANTED|xxx/);
+  assert.match(planted, /^final: Claude Code ended with code 1 without the result it was asked for\.$/);
+  const tail = failed(read({ code: 1, signal: null, stdout: 'PLANTED', stderr: `${'a'.repeat(900)} the end` }));
+  assert.doesNotMatch(tail, /PLANTED/);
+  assert.match(tail, / the end$/);
+  assert.ok(!tail.includes('a'.repeat(700)));
   // The service's validation has the last word on what the adapter let through.
   assert.throws(() => parseExecutorResponse(read(result({ structured_output: { outcome: 'proposal', proposal: { ...PROPOSAL, deliverables: [{ path: '../x', description: 'x' }] } } }))), /deliverables\[0\]\.path/);
 });
@@ -437,9 +445,15 @@ function fakeTools(exit: () => Promise<{ code: number | null; signal: string | n
       const stoppedExit = new Promise<{ code: number | null; signal: string | null; stdout: string; stderr: string }>((resolve) => {
         stop = () => resolve({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' });
       });
+      // A program that is given a handler of lines writes its standard output to it and keeps none, as the service's does.
+      const feed = (done: { code: number | null; signal: string | null; stdout: string; stderr: string }): typeof done => {
+        if (options?.onLine === undefined) return done;
+        for (const line of done.stdout.split('\n')) if (line !== '') options.onLine(line);
+        return { ...done, stdout: '' };
+      };
       const child: ExecutorChild = {
         pid: 4242,
-        exited: Promise.race([exit(), stoppedExit]),
+        exited: Promise.race([exit().then(feed), stoppedExit]),
         stop: async () => {
           record.stopped += 1;
           stop();
@@ -475,7 +489,9 @@ test('one call starts the program once, with the request on its input, its own c
   assert.equal(flag(call?.argv ?? [], '--tools'), 'Read,Glob,Grep');
   assert.equal(flag(call?.argv ?? [], '--permission-mode'), 'acceptEdits');
   assert.equal(flag(call?.argv ?? [], '--permission-prompts'), 'none');
-  assert.equal(flag(call?.argv ?? [], '--output-format'), 'json');
+  assert.equal(flag(call?.argv ?? [], '--output-format'), 'stream-json');
+  assert.ok(call?.argv.includes('--verbose'));
+  assert.equal(typeof call?.options?.onLine, 'function');
   assert.equal(flag(call?.argv ?? [], '--model'), 'sonnet');
   assert.deepEqual(JSON.parse(flag(call?.argv ?? [], '--json-schema') ?? ''), INTAKE_SCHEMA);
   assert.deepEqual(call?.options?.hosts, CLAUDE_CODE_HOSTS);
@@ -1258,4 +1274,129 @@ test('what was not started leaves no entry: a refusal of the wall, no login, a b
   const slow = fakeTools(never);
   const tried = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(0.05, { spawn: slow.tools.spawn }, new AbortController().signal);
   assert.ok(tried.kind === 'failed' && tried.failure === 'timeout' && tried.usage === undefined);
+});
+
+// --- The program's streaming output -----------------------------------------------------------
+
+const PLANT = 'planted-word-9f3a';
+const line = (value: unknown): string => JSON.stringify(value);
+// What a call writes before its result: the session, what the agent said and what a tool gave back, then any extra
+// lines, a line cut off in the middle, and the result as it was.
+function streamed(exit: Exit, extra: unknown[] = []): Exit {
+  const head = [
+    { type: 'system', subtype: 'init', note: PLANT },
+    { type: 'assistant', message: { content: [{ type: 'text', text: PLANT }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: PLANT }] } },
+    ...extra,
+  ].map(line);
+  return { ...exit, stdout: [...head, '{"type":"assistant","message":{"con', exit.stdout].filter((l) => l !== '').join('\n') };
+}
+const rejected = (info: Record<string, unknown>): unknown => ({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', ...info } });
+const SIGNAL = (): AbortSignal => new AbortController().signal;
+
+test('every call but the renewal reads the stream: stream-json with --verbose, a handler of lines; the renewal keeps json', async () => {
+  const executor = new ClaudeCodeExecutor(SETTINGS, async () => READY);
+  const seen: Array<[string, Started]> = [];
+  const note = (name: string, started: Started[]): void => void started.forEach((s, i) => seen.push([`${name}${i}`, s]));
+  const work = sequence([result({ structured_output: { outcome: 'done', summary: 'x' } })]);
+  await executor.run(request({ purpose: 'execute', workOrder: ORDER }), work.tools, SIGNAL());
+  note('work', work.started);
+  const intake = sequence([result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } })]);
+  await executor.run(request(), intake.tools, SIGNAL());
+  note('intake', intake.started);
+  const corrected = sequence([result({ structured_output: changeWith('check:web-unit') }), result({ structured_output: changeWith('web-unit') })]);
+  await executor.run(workRequest(), corrected.tools, SIGNAL());
+  note('correction', corrected.started);
+  const role = sequence([result({ structured_output: DECISION })]);
+  await executor.arbitrate(ARBITRATE, role.tools, SIGNAL());
+  note('role', role.started);
+  const tryout = sequence([result({ result: 'hi' })]);
+  await executor.tryout(30, { spawn: tryout.tools.spawn }, SIGNAL());
+  note('tryout', tryout.started);
+  assert.deepEqual(seen.map(([name]) => name), ['work0', 'intake0', 'correction0', 'correction1', 'role0', 'tryout0']);
+  for (const [name, call] of seen) {
+    assert.equal(flag(call.argv, '--output-format'), 'stream-json', name);
+    assert.ok(call.argv.includes('--verbose'), name);
+    assert.equal(typeof call.options?.onLine, 'function', name);
+  }
+  assert.equal(flag(renewalCommand('/opt/agent/claude'), '--output-format'), 'json');
+  assert.ok(!renewalCommand('/opt/agent/claude').includes('--verbose'));
+});
+
+const DECISION = { kind: 'decision', verdict: 'allow', rules: ['change.widenWithin'], reason: 'It serves the request.' };
+
+test('what a call reads is the same from a stream as from one line: intake, work, a correction run, the roles, a judgment and the try-out', async () => {
+  const executor = (): ClaudeCodeExecutor => new ClaudeCodeExecutor(SETTINGS, async () => READY);
+  const judging = (exits: Exit[]): { tools: never } => {
+    const base = sequence(exits);
+    return { tools: { ...base.tools, run: async () => { throw new Error('none named'); } } as never };
+  };
+  const scenarios: Record<string, (w: (e: Exit) => Exit) => Promise<unknown>> = {
+    intake: (w) => executor().run(request(), sequence([w(result({ structured_output: { outcome: 'proposal', proposal: PROPOSAL } }))]).tools, SIGNAL()),
+    work: (w) => executor().run(request({ purpose: 'execute', workOrder: ORDER }), sequence([w(result({ structured_output: { outcome: 'done', summary: 'x' }, modelUsage: { m: { inputTokens: 3, outputTokens: 4 } }, num_turns: 2 }))]).tools, SIGNAL()),
+    'a refused call': (w) => executor().run(request(), sequence([w(result({ is_error: true, api_error_status: 429, result: 'limit reached' }))]).tools, SIGNAL()),
+    'no result': (w) => executor().run(request(), sequence([w({ code: 1, signal: null, stdout: '', stderr: 'boom' })]).tools, SIGNAL()),
+    correction: (w) => executor().run(workRequest(), sequence([w(result({ structured_output: changeWith('check:web-unit') })), w(result({ structured_output: changeWith('web-unit') }))]).tools, SIGNAL()),
+    role: (w) => executor().arbitrate(ARBITRATE, sequence([w(result({ structured_output: DECISION }))]).tools, SIGNAL()),
+    judgment: (w) => executor().judge(JUDGE, judging([w(result({ structured_output: { kind: 'commands', commands: [] } })), w(result({ structured_output: { kind: 'verdicts', verdicts: [] } }))]).tools, SIGNAL()),
+    tryout: (w) => executor().tryout(30, { spawn: sequence([w(result({ result: 'the answer' }))]).tools.spawn }, SIGNAL()),
+  };
+  for (const [name, play] of Object.entries(scenarios)) {
+    const single = await play((e) => e);
+    const inStream = await play((e) => streamed(e));
+    assert.deepEqual(inStream, single, name);
+    assert.ok(!JSON.stringify(inStream).includes(PLANT), `${name}: nothing of the stream is in the response`);
+  }
+});
+
+test('a call refused at its limit gives the time the limit ends from the last refusing event; nothing odd fails the call', async () => {
+  const refused = (extra: unknown[], source = 'subscription:max', cut = true): Promise<ExecutorResponse> => {
+    const exit = result({ is_error: true, api_error_status: 429, result: 'limit reached' });
+    const withLines = cut ? streamed(exit, extra) : { ...exit, stdout: [...extra.map(line), exit.stdout].join('\n') };
+    return new ClaudeCodeExecutor({ ...SETTINGS, billingSource: source }, async () => ({ ...READY, billingSource: source })).run(request(), sequence([withLines]).tools, SIGNAL());
+  };
+  const passes = async (extra: unknown[], source?: string): Promise<unknown> => {
+    const response = await refused(extra, source);
+    assert.equal(response.kind, 'unavailable');
+    return response.kind === 'unavailable' ? (response.passes ?? null) : 'another kind';
+  };
+  const at = (seconds: number): string => new Date(seconds * 1000).toISOString();
+  assert.deepEqual(await passes([rejected({ resetsAt: 1_800_000_000 })]), { until: at(1_800_000_000) });
+  // The last refusing event counts; an event that allows does not.
+  assert.deepEqual(await passes([rejected({ resetsAt: 1_800_000_000 }), { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1_900_000_000 } }, rejected({ resetsAt: 1_800_003_600 })]), { until: at(1_800_003_600) });
+  assert.deepEqual(await passes([{ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', resetsAt: 1_800_000_000 } }]), { until: null });
+  // The time is the event's own, not one of the windows listed beside it.
+  assert.deepEqual(await passes([rejected({ resetsAt: 1_800_000_000, unifiedWindows: [{ resetsAt: 1_700_000_000 }] })]), { until: at(1_800_000_000) });
+  // Whatever is odd or missing is no time, and the call is read as it would be without the event.
+  for (const odd of [rejected({}), rejected({ resetsAt: '1800000000' }), rejected({ resetsAt: 1e20 }), rejected({ resetsAt: Number.NaN }), { type: 'rate_limit_event', rate_limit_info: 7 }, { type: 'rate_limit_event' }, { type: 'rate_limit_event', rate_limit_info: null }]) {
+    assert.deepEqual(await passes([odd]), { until: null }, line(odd));
+  }
+  assert.deepEqual(await passes([]), { until: null });
+  // Credits are to be bought: no time, and no wait.
+  assert.equal(await passes([rejected({ resetsAt: 1_800_000_000, errorCode: 'credits_required' })]), null);
+  assert.equal(await passes([{ type: 'rate_limit_event', errorCode: 'credits_required', rate_limit_info: { status: 'rejected', resetsAt: 1_800_000_000 } }]), null);
+  // A key's limit and a line that is not cut change nothing about who may wait.
+  assert.equal(await passes([rejected({ resetsAt: 1_800_000_000 })], 'api_key:ANTHROPIC_API_KEY'), null);
+  const plain = await refused([rejected({ resetsAt: 1_800_000_000 })], 'subscription:max', false);
+  assert.deepEqual(plain.kind === 'unavailable' && plain.passes, { until: at(1_800_000_000) });
+  // The detail is the program's words and holds nothing of the stream.
+  assert.match(plain.kind === 'unavailable' ? plain.detail : '', /usage limit is reached: limit reached$/);
+});
+
+test('a role refused at the limit carries the time too', async () => {
+  const exit = streamed(result({ is_error: true, api_error_status: 429, result: 'limit' }), [rejected({ resetsAt: 1_800_000_000 })]);
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).arbitrate(ARBITRATE, sequence([exit]).tools, SIGNAL());
+  assert.deepEqual(response.kind === 'unavailable' && response.passes, { until: new Date(1_800_000_000 * 1000).toISOString() });
+});
+
+test('a call that ends with no result says how, quotes the end of standard error, and quotes nothing of standard output', async () => {
+  const noResult = (stderr: string): Promise<ExecutorResponse> => new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), sequence([streamed({ code: 1, signal: null, stdout: '', stderr })]).tools, SIGNAL());
+  const silent = await noResult('');
+  assert.equal(silent.kind === 'error' && silent.message, 'Claude Code ended with code 1 without the result it was asked for.');
+  const loud = await noResult(`${'o'.repeat(900)} Error: the end sk-made-up-key-0123`);
+  assert.equal(loud.kind, 'error');
+  const message = loud.kind === 'error' ? loud.message : '';
+  assert.match(message, /Error: the end <key>$/);
+  assert.ok(message.length < 800);
+  assert.ok(!message.includes(PLANT));
 });

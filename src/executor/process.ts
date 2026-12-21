@@ -118,16 +118,65 @@ export async function stopGroup(record: ProcessRecord, graceMs = 2_000): Promise
   return goneWithin(record, 2_000);
 }
 
+// The longest line of standard output that is handed to `onLine`: a longer one is dropped whole.
+export const MAX_LINE_BYTES = 4 * 1024 * 1024;
+
+// Splits a byte stream on 0x0A. Bytes are split, not decoded chunks, so that a character cut across two chunks stays
+// whole. A line that grows past the bound is discarded up to its newline and nothing of it is handed on.
+function lineSplitter(handler: (line: string) => void): { push: (chunk: Buffer) => void; end: () => void } {
+  let parts: Buffer[] = [];
+  let size = 0;
+  let dropping = false;
+  const emit = (): void => {
+    const bytes = Buffer.concat(parts, size);
+    parts = [];
+    size = 0;
+    const text = bytes.toString('utf8');
+    handler(text.endsWith('\r') ? text.slice(0, -1) : text);
+  };
+  return {
+    push(chunk) {
+      let start = 0;
+      for (;;) {
+        const newline = chunk.indexOf(0x0a, start);
+        const stop = newline === -1 ? chunk.length : newline;
+        if (!dropping) {
+          if (size + (stop - start) > MAX_LINE_BYTES) {
+            dropping = true;
+            parts = [];
+            size = 0;
+          } else if (stop > start) {
+            parts.push(chunk.subarray(start, stop));
+            size += stop - start;
+          }
+        }
+        if (newline === -1) return;
+        if (dropping) dropping = false;
+        else emit();
+        start = newline + 1;
+      }
+    },
+    end() {
+      if (!dropping && size > 0) emit();
+      parts = [];
+      size = 0;
+      dropping = false;
+    },
+  };
+}
+
 // Start argv[0] with the remaining arguments, without a shell, in a new process
 // group. Throws if it cannot be started. With onOutput, every chunk of standard
 // output and standard error goes to it as it arrives and nothing is kept here,
-// so a process with a lot of output does not grow the service's memory.
+// so a process with a lot of output does not grow the service's memory. With
+// onLine (not together with onOutput), each line of standard output goes to it
+// without its newline and standard output is not kept; standard error is kept.
 // `label` names the program in the record when argv starts with something
 // that only carries it (the wall). `stdin` is written to the process's
 // standard input, which is then closed; without it the process has none.
 export function startChild(
   argv: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; label?: string; stdin?: string },
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; label?: string; stdin?: string },
   now: string,
 ): StartedChild {
   const [executable, ...args] = argv;
@@ -147,7 +196,9 @@ export function startChild(
   let stdout = '';
   let stderr = '';
   const onOutput = options.onOutput;
-  child.stdout?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : (stdout += chunk.toString('utf8'))));
+  const lines = options.onLine && !onOutput ? lineSplitter(options.onLine) : null;
+  child.stdout?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : lines ? lines.push(chunk) : (stdout += chunk.toString('utf8'))));
+  child.stdout?.on('end', () => lines?.end());
   child.stderr?.on('data', (chunk: Buffer) => (onOutput ? onOutput(chunk) : (stderr += chunk.toString('utf8'))));
   const exited = new Promise<ChildExit>((resolve) => {
     child.on('error', (error) => resolve({ code: null, signal: null, stdout, stderr: `${stderr}${error.message}` }));

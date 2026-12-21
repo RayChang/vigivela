@@ -259,6 +259,9 @@ export interface RenewResult {
 export interface SpawnOptions {
   // Written to its standard input, which is then closed.
   stdin?: string;
+  // Handler of its standard output's lines (without the newline). Standard output is then not kept: the exit
+  // holds an empty `stdout`. A line over 4 MiB is dropped whole.
+  onLine?: (line: string) => void;
   // Hosts it must reach to do its job at all (a coding agent's model
   // service). A wall that cannot give exactly these refuses to start it.
   hosts?: readonly string[];

@@ -105,7 +105,8 @@ test('Claude Code answers: the outcome has the time and the tokens, and the prog
   assert.equal(flag(seen.argv, '--setting-sources'), 'user');
   assert.ok(seen.argv.includes('--strict-mcp-config'));
   assert.ok(seen.argv.includes('-p'));
-  assert.equal(flag(seen.argv, '--output-format'), 'json');
+  assert.equal(flag(seen.argv, '--output-format'), 'stream-json');
+  assert.ok(seen.argv.includes('--verbose'));
   assert.equal(seen.argv.includes('--json-schema'), false, 'a plain answer, no schema');
   assert.ok(!seen.argv.some((a) => a === PROMPT), 'the prompt is not an argument');
   assert.deepEqual(seen.entries, [], 'an empty directory');

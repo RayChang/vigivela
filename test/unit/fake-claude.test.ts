@@ -10,7 +10,7 @@ import type { FakeScript } from '../helpers/claude.ts';
 const STAND_IN = join(import.meta.dir, '..', 'helpers', 'fake-claude.ts');
 const MARKER = 'marker-4f1c9e7a-not-a-real-token';
 const UNKNOWN_MODEL = ['-p', '--safe-mode', '--strict-mcp-config', '--setting-sources', 'user', '--tools', '', '--no-session-persistence', '--output-format', 'json', '--model', 'vigivela-renewal-not-a-model', 'Reply with OK'];
-const WORK = ['-p', '--output-format', 'json', '--tools', 'Read,Edit', '--json-schema', '{"type":"object"}', '--model', 'sonnet'];
+const WORK = ['-p', '--output-format', 'stream-json', '--verbose', '--tools', 'Read,Edit', '--json-schema', '{"type":"object"}', '--model', 'sonnet'];
 
 interface Setup {
   base: string;
@@ -56,7 +56,12 @@ function run(s: Setup, args: string[], input = ''): Ran {
   try {
     json = JSON.parse(stdout) as Record<string, unknown>;
   } catch {
-    // Not JSON: the test looks at stdout.
+    // Not one object: a stream has its result on the last line; else the test looks at stdout.
+    try {
+      json = JSON.parse(stdout.trim().split('\n').pop() ?? '') as Record<string, unknown>;
+    } catch {
+      // Not JSON either.
+    }
   }
   return { code: done.exitCode, stdout, stderr: done.stderr.toString(), json, ms: Date.now() - started };
 }
@@ -96,7 +101,7 @@ test('a run whose login ran out fails as a run with 401 and writes no edits', ()
   const s = setup({ tokens, scenarios: [scenario] }, stale());
   const work = join(s.base, 'work');
   mkdirSync(work);
-  const done = Bun.spawnSync([process.execPath, STAND_IN, '-p', '--output-format', 'json', '--tools', 'Read', '--json-schema', '{"type":"object"}'], {
+  const done = Bun.spawnSync([process.execPath, STAND_IN, '-p', '--output-format', 'stream-json', '--verbose', '--tools', 'Read', '--json-schema', '{"type":"object"}'], {
     cwd: work,
     env: { PATH: process.env.PATH ?? '', HOME: s.base, FAKE_CLAUDE_DIR: s.fake, CLAUDE_CONFIG_DIR: s.login },
     stdin: new TextEncoder().encode('# The request, as the person wrote it\n\nhello\n'),
@@ -112,7 +117,7 @@ test('a run whose login ran out fails as a run with 401 and writes no edits', ()
 
 test('a run with a fresh login is played as before', () => {
   const s = setup({ tokens, scenarios: [scenario] }, fresh());
-  const r = run(s, ['-p', '--output-format', 'json', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nhello\n');
+  const r = run(s, ['-p', '--output-format', 'stream-json', '--verbose', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nhello\n');
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.equal(r.json.is_error, false);
   assert.deepEqual(r.json.structured_output, { outcome: 'done', summary: 'ok' });
@@ -341,7 +346,7 @@ test('without tokens the renewal is answered as a current login does, and only t
   // The status and a run are as before, with no login file.
   const status = run(s, ['auth', 'status', '--json']);
   assert.equal(status.json.loggedIn, true);
-  const work = run(s, ['-p', '--output-format', 'json', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nx\n');
+  const work = run(s, ['-p', '--output-format', 'stream-json', '--verbose', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nx\n');
   assert.equal(work.json.is_error, true);
   assert.match(String(work.json.result), /no intake step 1/);
 });
@@ -357,7 +362,7 @@ test('a script with neither tokens nor renewal still gets the unknown-model answ
 test('a step may put fields into the result as they stand ("result"), and a step without it writes the result it always did', () => {
   const extra = { modelUsage: { 'm-a': { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } }, num_turns: 3, duration_ms: 1200, subtype: 'error_max_turns' };
   const s = setup({ scenarios: [{ match: 'hello', intake: [{ answer: { outcome: 'done', summary: 'ok' }, result: extra }, { answer: { outcome: 'done', summary: 'ok' } }, { failure: { status: 500, text: 'x' }, result: { num_turns: 7 } }] }] });
-  const ask = (): Ran => run(s, ['-p', '--output-format', 'json', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nhello\n');
+  const ask = (): Ran => run(s, ['-p', '--output-format', 'stream-json', '--verbose', '--tools', 'Read', '--json-schema', '{"type":"object"}'], '# The request, as the person wrote it\n\nhello\n');
   const first = ask();
   assert.deepEqual([first.json.modelUsage, first.json.num_turns, first.json.duration_ms, first.json.subtype], [extra.modelUsage, 3, 1200, 'error_max_turns']);
   assert.deepEqual(first.json.structured_output, { outcome: 'done', summary: 'ok' });
@@ -365,4 +370,45 @@ test('a step may put fields into the result as they stand ("result"), and a step
   assert.deepEqual(['modelUsage' in plain.json, 'num_turns' in plain.json, 'duration_ms' in plain.json, plain.json.subtype], [false, false, false, 'success']);
   const failed = ask();
   assert.deepEqual([failed.json.is_error, failed.json.num_turns, failed.json.api_error_status], [true, 7, 500]);
+});
+
+test('a stream call writes one JSON object per line, the planted word in every line but the last, and fails without --verbose', () => {
+  const s = setup({ planted: 'plant-7', scenarios: [{ match: 'hello', execute: [{ answer: { outcome: 'done', summary: 'ok' } }] }] } as FakeScript);
+  const input = '# The request, as the person wrote it\n\nhello\n';
+  const r = run(s, WORK, input);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.deepEqual(lines.map((l) => [l.type, l.subtype]), [['system', 'init'], ['assistant', undefined], ['user', undefined], ['result', 'success']]);
+  assert.deepEqual(r.stdout.trim().split('\n').map((l) => l.includes('plant-7')), [true, true, true, false]);
+  assert.deepEqual(r.json.structured_output, { outcome: 'done', summary: 'ok' });
+  // The default word where the script names none.
+  assert.ok(run(setup({ scenarios: [{ match: 'hello', execute: [{ answer: { outcome: 'done', summary: 'ok' } }] }] }), WORK, input).stdout.includes('planted-word-default'));
+  // Without --verbose it fails as the real program does.
+  const bare = run(s, WORK.filter((a) => a !== '--verbose'), input);
+  assert.equal(bare.code, 1);
+  assert.equal(bare.stdout, '');
+  assert.match(bare.stderr, /^Error: When using --print, --output-format=stream-json requires --verbose/);
+  // "json" is still one object.
+  const one = run(s, WORK.map((a) => (a === 'stream-json' ? 'json' : a)).filter((a) => a !== '--verbose'), input);
+  assert.equal(one.stdout.trim().split('\n').length, 1);
+});
+
+test('a step may play a refusing event, an odd one, a cut-off line, or no result at all', () => {
+  const event = { status: 'rejected', resetsAt: 1_800_000_000 };
+  const step = (extra: Record<string, unknown>) => ({ failure: { status: 429, text: 'limit' }, ...extra });
+  const s = setup({ scenarios: [{ match: 'hello', execute: [step({ limitEvent: event }), step({ limitEvent: 'odd' }), step({ cutLine: true }), step({ noResult: true })] }] });
+  const input = '# The request, as the person wrote it\n\nhello\n';
+  const types = (r: Ran): string[] => r.stdout.trim().split('\n').map((l) => { try { return String((JSON.parse(l) as Record<string, unknown>).type); } catch { return 'cut'; } });
+  const first = run(s, WORK, input);
+  assert.deepEqual(types(first), ['system', 'assistant', 'user', 'rate_limit_event', 'result']);
+  assert.deepEqual(JSON.parse(first.stdout.split('\n')[3] ?? ''), { type: 'rate_limit_event', rate_limit_info: event });
+  assert.equal(first.json.api_error_status, 429);
+  const odd = run(s, WORK, input);
+  assert.deepEqual(types(odd), ['system', 'assistant', 'user', 'rate_limit_event', 'result']);
+  assert.equal(typeof (JSON.parse(odd.stdout.split('\n')[3] ?? '') as { rate_limit_info: unknown }).rate_limit_info, 'number');
+  assert.deepEqual(types(run(s, WORK, input)), ['system', 'assistant', 'user', 'cut', 'result']);
+  const none = run(s, WORK, input);
+  assert.deepEqual(types(none), ['system', 'assistant', 'user']);
+  assert.equal(none.code, 1);
+  assert.ok(none.stderr.trim().length > 0 && none.stderr.length < 100);
 });

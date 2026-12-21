@@ -1125,7 +1125,7 @@ export class Engine {
     }
     let started;
     try {
-      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }) }, this.now());
+      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }), ...(options.onLine === undefined ? {} : { onLine: options.onLine }) }, this.now());
     } catch (error) {
       walled.release();
       throw error;

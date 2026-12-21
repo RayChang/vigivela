@@ -542,8 +542,10 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       'acceptEdits',
       '--permission-prompts',
       'none',
+      // One JSON object per line; the program requires --verbose for it.
       '--output-format',
-      'json',
+      'stream-json',
+      '--verbose',
       ...(schema === null ? [] : ['--json-schema', JSON.stringify(schema)]),
       '--no-session-persistence',
       ...(this.settings.model === null ? [] : ['--model', this.settings.model]),
@@ -561,9 +563,25 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     signal: AbortSignal,
     limitMs: number = this.settings.callTimeoutSeconds * 1000,
   ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }>; late: boolean } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
+    // Standard output arrives line by line and is not kept: of a stream only the last result and the last refusing
+    // limit event are, since what the agent read and wrote belongs to no log, record or message.
+    let resultLine: string | null = null;
+    let eventLine: string | null = null;
+    const onLine = (text: string): void => {
+      if (!text.includes('"result"') && !text.includes('rate_limit_event')) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return;
+      }
+      if (!isRecord(parsed)) return;
+      if (parsed.type === 'result') resultLine = text;
+      else if (isRefusingEvent(parsed)) eventLine = text;
+    };
     let child: ExecutorChild;
     try {
-      child = await spawn(argv, { stdin: prompt, ...claudeCodeNeeds(this.env, program) });
+      child = await spawn(argv, { stdin: prompt, onLine, ...claudeCodeNeeds(this.env, program) });
     } catch (error) {
       if (error instanceof WallRefusal) return { refused: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
       throw error;
@@ -584,7 +602,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if (timedOut) {
       return { stopped: { kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] }, late: true };
     }
-    return { exit };
+    // The kept lines, then what the program handed over whole (a spawn that does not split its output).
+    const stdout = [eventLine, resultLine, exit.stdout].filter((part): part is string => part !== null && part !== '').join('\n');
+    return { exit: { ...exit, stdout } };
   }
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
@@ -644,7 +664,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const result = resultOf(started.exit);
     if ('kind' in result) return withFirst(withEntry(result as Failed, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, 'no_result')));
     const entry: UsageEntry = { ...usageOf(result, request, ready.source), callId: correctionId };
-    const failed = failedResult(result, [entry], ready.source);
+    const failed = failedResult(result, [entry], ready.source, started.exit);
     if (failed !== null) {
       if (failed.kind === 'unavailable' && failed.reason === 'login') return withFirst((await this.afterLoginFailure(failed, renew, ready)).response);
       return withFirst(failed);
@@ -830,7 +850,7 @@ function shapeRefusal(exit: Exit, request: ExecutorRequest, source: string, budg
   const result = resultOf(exit);
   if ('kind' in result) return null;
   const entry = usageOf(result, request, source);
-  if (failedResult(result, [entry], source) !== null) return null;
+  if (failedResult(result, [entry], source, exit) !== null) return null;
   const answer = result.structured_output;
   if (!isRecord(answer)) return null;
   const judged = judgeAnswer(answer, request, [entry], budget);
@@ -948,30 +968,79 @@ export function roleUsageOf(result: Record<string, unknown>, request: Pick<RoleR
 type Exit = { code: number | null; signal: string | null; stdout: string; stderr: string };
 type Failed = Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }>;
 
-// What the program wrote as its one result, or the failed call that its not having written one is.
+// The lines of what the program wrote on standard output, as far as they are kept.
+const linesOf = (exit: Exit): string[] => exit.stdout.split('\n').filter((l) => l.trim() !== '');
+
+// What the program wrote as its result (the last line of type "result" of its stream, or its one answer), or the failed
+// call that its not having written one is. How it ended and the end of its standard error are said; no line of
+// standard output is.
 function resultOf(exit: Exit): Record<string, unknown> | Failed {
-  let result: unknown;
+  let result: Record<string, unknown> | null = null;
   try {
-    result = JSON.parse(exit.stdout);
+    const whole: unknown = JSON.parse(exit.stdout);
+    if (isRecord(whole) && whole.type === 'result') result = whole;
   } catch {
-    result = null;
+    // Not one object: a stream, read by lines.
   }
-  if (!isRecord(result) || result.type !== 'result') {
+  if (result === null) {
+    for (const text of linesOf(exit)) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (isRecord(parsed) && parsed.type === 'result') result = parsed;
+      } catch {
+        // A line that is not JSON is skipped.
+      }
+    }
+  }
+  if (result === null) {
     const ended = exit.code === null ? `was ended by ${exit.signal ?? 'a signal'}` : `ended with code ${exit.code}`;
-    const said = masked(exit.stderr.trim() || exit.stdout.trim());
-    return { kind: 'error', message: `Claude Code ${ended} without the result it was asked for${said ? `: ${short(said)}` : '.'}`, retryable: false, usage: [] };
+    const said = masked(exit.stderr.trim());
+    const tail = said.length > DETAIL_CHARS ? `…${said.slice(-DETAIL_CHARS)}` : said;
+    return { kind: 'error', message: `Claude Code ${ended} without the result it was asked for${tail ? `: ${tail}` : '.'}`, retryable: false, usage: [] };
   }
   return result;
+}
+
+// An event of the stream that says a limit refused the call.
+function isRefusingEvent(event: Record<string, unknown>): boolean {
+  return event.type === 'rate_limit_event' && isRecord(event.rate_limit_info) && event.rate_limit_info.status === 'rejected';
+}
+
+// What a subscription's refusal at its limit says about the time it passes: `{ until }` (null where it is not known),
+// or null where it does not pass by itself (the account must buy credits). The time is the last refusing event's
+// `resetsAt`, seconds since 1970; it is not judged here. A missing, odd or cut-off event gives no time and never fails.
+function limitPasses(exit: Exit | null): { until: string | null } | null {
+  let event: Record<string, unknown> | null = null;
+  for (const text of exit === null ? [] : linesOf(exit)) {
+    if (!text.includes('rate_limit_event')) continue;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed) && isRefusingEvent(parsed)) event = parsed;
+    } catch {
+      // Cut off: skipped.
+    }
+  }
+  if (event === null) return { until: null };
+  const info = event.rate_limit_info as Record<string, unknown>;
+  if (info.errorCode === 'credits_required' || event.errorCode === 'credits_required') return null;
+  const at = info.resetsAt;
+  if (typeof at !== 'number' || !Number.isFinite(at)) return { until: null };
+  const date = new Date(at * 1000);
+  // A year beyond four digits has no plain ISO form: not a time of a limit.
+  return { until: Number.isNaN(date.getTime()) || date.getUTCFullYear() > 9999 ? null : date.toISOString() };
 }
 
 // The failed call a result that says it failed is, with what the run used; null for a result that succeeded.
 // `source` is who pays, as the usage names it (null for a try-out, which nothing waits on): the limit of a subscription
 // passes by itself, and the spending limit of a key may need its owner.
-function failedResult(result: Record<string, unknown>, usage: UsageEntry[], source: string | null): Failed | null {
+function failedResult(result: Record<string, unknown>, usage: UsageEntry[], source: string | null, exit: Exit | null = null): Failed | null {
   if (result.is_error !== true && result.subtype === 'success') return null;
   const said = short(masked(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
   const status = count(result.api_error_status);
-  if (status === 429) return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? { passes: { until: null } } : {}) };
+  if (status === 429) {
+    const passes = source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? limitPasses(exit) : null;
+    return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(passes === null ? {} : { passes }) };
+  }
   if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela setup" to sign in again.`, usage };
   const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
   return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
@@ -984,7 +1053,7 @@ export function readAnswer(exit: Exit, request: ExecutorRequest, source: string,
   const result = resultOf(exit);
   if ('kind' in result) return withEntry(result as Failed, unfinished(usageOf({}, request, source), 'no_result'));
   const usage = [usageOf(result, request, source)];
-  const failed = failedResult(result, usage, source);
+  const failed = failedResult(result, usage, source, exit);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
@@ -1007,7 +1076,7 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
-  const failed = failedResult(result, usage, source);
+  const failed = failedResult(result, usage, source, exit);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
@@ -1027,7 +1096,7 @@ export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: st
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
-  const failed = failedResult(result, usage, source);
+  const failed = failedResult(result, usage, source, exit);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
