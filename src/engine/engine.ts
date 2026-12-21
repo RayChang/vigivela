@@ -4645,7 +4645,6 @@ export class Engine {
     const verdicts = new Map<string, CommandVerdict>();
     // By check name: within a revision a name stands for one definition.
     const ran = new Map<string, CommandVerdict>();
-    const accepted = latestCheckSet(this.db, input.projectId);
     for (const criterion of criteria) {
       const check = criterion.check;
       if (check.kind !== 'command') continue;
@@ -4655,19 +4654,19 @@ export class Engine {
         this.log(`${label}: criterion ${criterion.id}: uses the run of ${check.name} made for another criterion`);
         continue;
       }
-      // The owner's accepted checks decide what may run today: a command the
-      // owner has since changed or removed is not run, whatever the approved
-      // revision says.
-      if (!stillAccepted(check, accepted)) {
-        const reason = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
-        verdicts.set(criterion.id, commandVerdict(check, [], reason, this.now()));
-        this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
-        continue;
-      }
       const runs: CommandRun[] = [];
       let problem: string | null = null;
       for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
         if (input.signal.aborted || this.stopping) return null;
+        // The owner's accepted checks decide what may run, as they stand when
+        // the command would start: a command the owner has since changed or
+        // removed is not run, whatever the approved revision says, also when
+        // the change came while this review ran.
+        if (!stillAccepted(check, latestCheckSet(this.db, input.projectId))) {
+          problem = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
+          this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
+          break;
+        }
         const runId = newId('run');
         const startedAt = this.now();
         // Behind the wall the project is read-only: a check reads the

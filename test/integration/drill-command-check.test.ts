@@ -393,6 +393,36 @@ test('when the accepted checks change, a draft cannot be approved and an approve
   assert.deepEqual(lines(join(d.project, '.runs')), ['v1']);
 });
 
+test('a check the owner changes while a review runs is not run by that review', async () => {
+  // `first` holds the review until the file "go" appears; `second` runs after it.
+  const first = { name: 'first', expected: 'The first check passes.', run: ['sh', '-c', 'echo first >> .runs; while [ ! -e go ]; do sleep 0.05; done'] };
+  const v1 = checksFile([first, { name: 'second', expected: 'The second check passes.', run: ['sh', '-c', 'echo second-v1 >> .runs'] }]);
+  const v2 = checksFile([first, { name: 'second', expected: 'The second check passes.', run: ['sh', '-c', 'echo second-v2 >> .runs'] }]);
+  const p = proposal({ deliverables: [{ path: 'report.txt', description: 'The count.' }], criteria: [named('F', 'first'), named('S', 'second')] });
+  const d = await setup(
+    script([{ match: 'count report', intake: [{ respond: 'proposal', proposal: p }], execute: [{ respond: 'artifacts', files: [{ path: 'report.txt', content: 'total: 3\n' }] }] }]),
+    { [CHECKS]: v1 },
+  );
+  await acceptChecks(d);
+  const orderId = await submit(d, 'Write the count report');
+  await approveDraft(d, orderId);
+  await waitFor('the review to run the first check', async () => (lines(join(d.project, '.runs')).includes('first') ? true : undefined));
+
+  // While `first` runs, the owner replaces `second`; then `first` may end.
+  await writeFile(join(d.project, CHECKS), v2);
+  await acceptChecks(d);
+  await writeFile(join(d.project, 'go'), '');
+  const ended = await until(d, orderId, 'the review to end', (s) => s.state === 'blocked' || s.state === 'closed');
+
+  // Neither the approved command of `second` (no longer accepted) nor the new one (never approved) ran.
+  assert.deepEqual(lines(join(d.project, '.runs')), ['first']);
+  assert.deepEqual(runsOf(d, orderId).map((r) => [r.criterion_id, r.check_name, r.outcome]), [['F', 'first', 'completed']]);
+  assert.equal(ended.state, 'blocked');
+  assert.equal(ended.waiting?.cause, 'unverifiable_criteria');
+  assert.match(ended.waiting?.detail ?? '', /S \(The check second is no longer registered with the command this revision was approved with/);
+  assert.deepEqual(ended.latestReview?.criteria.map((c) => [c.criterionId, c.result]), [['F', 'pass'], ['S', 'unverified']]);
+});
+
 test('a change proposed during the work can add a registered check, and cannot be approved when it names an unregistered one', async () => {
   const fileOnly = { id: 'A', expected: 'report.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'report.txt' } };
   const deliverables = [{ path: 'report.txt', description: 'The count.' }];
