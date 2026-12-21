@@ -559,7 +559,7 @@ test('a case whose known failure is a tool\'s and passes on the project as it is
   assert.equal(queryDb(d.sb, 'SELECT * FROM gate_holds').length, 0);
   assert.equal((await policy(d)).holds, undefined);
 
-  // Removing the case: its row and its files.
+  // Removing the case: out of the view, its files deleted, its row marked with the person's act.
   const dir = join(d.sb.stateDir, 'canaries', only?.caseId ?? '');
   assert.equal(existsSync(dir), true);
   const unknown = await runCli(d.sb, d.project, ['canaries', 'remove', 'cas_nothing']);
@@ -572,7 +572,17 @@ test('a case whose known failure is a tool\'s and passes on the project as it is
   assert.equal(removed.code, 0, removed.stdout + removed.stderr);
   assert.equal((await canaries(d)).cases.length, 0);
   assert.equal(existsSync(dir), false);
-  assert.equal(count(d, 'canary_cases'), 0);
+  assert.equal(count(d, 'canary_cases'), 1);
+  const mark = queryDb<{ removed_at: string | null; removed_by: string | null; removed_reason: string | null; kind: string; payload: string }>(
+    d.sb,
+    'SELECT c.removed_at, c.removed_by, c.removed_reason, j.kind, j.payload FROM canary_cases c JOIN journal j ON j.entry_id = c.removed_act_id WHERE c.case_id = ?',
+    only?.caseId ?? '',
+  );
+  assert.equal(mark.length, 1, 'the case is marked with the act that removed it');
+  assert.deepEqual([mark[0]?.removed_by, mark[0]?.kind, (JSON.parse(mark[0]?.payload ?? '{}') as { caseId?: string }).caseId], ['person', 'canaries.remove', only?.caseId]);
+  assert.ok(mark[0]?.removed_at && mark[0]?.removed_reason);
+  const again = await runCli(d.sb, d.project, ['canaries', 'remove', only?.caseId ?? '']);
+  assert.equal(again.code, 3, 'a removed case is not found again');
   assert.equal((await mode(d)).mode, 'shadow');
   assert.match(await text(d, 'help'), /vigivela canaries remove <case>/);
 });
@@ -696,7 +706,7 @@ test('a replay whose judge call reports no token count is a call of unknown size
   assert.deepEqual([second.knownTokens, second.unknownCalls], [600, 2], 'the calls of known size add their tokens, those of unknown size only count');
 });
 
-test('a project keeps its 20 newest cases: the 21st case kept by the product removes the oldest, its row and its files', async () => {
+test('a project keeps its 20 newest cases: the 21st case kept by the product removes the oldest from the view and deletes its files, and its row is marked', async () => {
   const names = Array.from({ length: 21 }, (_, n) => `prune-${String(n + 1).padStart(2, '0')}-x`);
   const { d } = await setup(names.map((name) => subject(name, { execute: [artifacts(fileOf(name), 'beta\n'), artifacts(fileOf(name), 'alpha\n')] })));
   const waiting = async (orderId: string): Promise<void> => void (await until(d, orderId, 'the second review', pendingKind('judge_criteria')));
@@ -713,8 +723,12 @@ test('a project keeps its 20 newest cases: the 21st case kept by the product rem
     return shown.cases.some((c) => c.caseId === oldest.caseId) ? undefined : shown;
   }, 60_000);
   assert.deepEqual(view.cases.map((c) => c.orderId).sort(), [...others].sort(), 'the 20 newest remain');
-  assert.equal(count(d, 'canary_cases'), 20);
-  assert.equal(queryDb(d.sb, 'SELECT 1 FROM canary_cases WHERE case_id = ?', oldest.caseId).length, 0, 'the oldest row is gone');
+  assert.equal(count(d, 'canary_cases'), 21);
+  assert.deepEqual(
+    queryDb<{ removed_by: string; removed_act_id: string | null }>(d.sb, 'SELECT removed_by, removed_act_id FROM canary_cases WHERE case_id = ? AND removed_at IS NOT NULL', oldest.caseId),
+    [{ removed_by: 'service', removed_act_id: null }],
+    'the oldest row is marked as pruned by the service',
+  );
   assert.equal(existsSync(join(casesOf(d), oldest.caseId)), false, 'the oldest case\'s files are gone');
   assert.deepEqual(readdirSync(casesOf(d)).sort(), view.cases.map((c) => c.caseId).sort(), 'only the 20 newest cases have files');
   for (const c of view.cases) assert.equal(existsSync(join(casesOf(d), c.caseId, 'files', c.files[0]?.path ?? '')), true, c.caseId);

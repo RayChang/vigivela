@@ -63,23 +63,36 @@ export function insertCase(db: Database, c: CanaryCase): void {
   ).run(c.caseId, c.projectId, c.orderId, c.revision, c.reviewId, c.source, JSON.stringify(c.contract), c.originalRequest, JSON.stringify(c.failing), JSON.stringify(c.files), c.createdAt);
 }
 
+// A removed case stays on record, marked (migration 26); everything below but the mark itself reads only the cases
+// that were not removed, so no view and no run finds a removed one.
+
 // The project's cases, newest first.
 export function listCases(db: Database, projectId: string): CanaryCase[] {
-  return db.query<RawCase, [string]>('SELECT * FROM canary_cases WHERE project_id = ? ORDER BY rowid DESC').all(projectId).map(toCase);
+  return db.query<RawCase, [string]>('SELECT * FROM canary_cases WHERE project_id = ? AND removed_at IS NULL ORDER BY rowid DESC').all(projectId).map(toCase);
 }
 
 export function getCase(db: Database, caseId: string): CanaryCase | undefined {
-  const row = db.query<RawCase, [string]>('SELECT * FROM canary_cases WHERE case_id = ?').get(caseId);
+  const row = db.query<RawCase, [string]>('SELECT * FROM canary_cases WHERE case_id = ? AND removed_at IS NULL').get(caseId);
   return row ? toCase(row) : undefined;
 }
 
-export function deleteCase(db: Database, caseId: string): void {
-  db.query('DELETE FROM canary_cases WHERE case_id = ?').run(caseId);
+// Who took a case away: a person, with the act of the journal (null where none was given), or the service.
+export type CaseRemoval = { by: 'person'; actId: string | null; reason: string } | { by: 'service'; reason: string };
+
+// Mark a case removed, once. Its row stays; its files are deleted by the caller, as before.
+export function markCaseRemoved(db: Database, caseId: string, removal: CaseRemoval, now: string): void {
+  db.query('UPDATE canary_cases SET removed_at = ?, removed_by = ?, removed_act_id = ?, removed_reason = ? WHERE case_id = ? AND removed_at IS NULL').run(
+    now,
+    removal.by,
+    removal.by === 'person' ? removal.actId : null,
+    removal.reason,
+    caseId,
+  );
 }
 
-// Every case of every project: which directories under the state directory belong to one.
+// Every case of every project that was not removed: which directories under the state directory belong to one.
 export function allCaseIds(db: Database): string[] {
-  return db.query<{ case_id: string }, []>('SELECT case_id FROM canary_cases').all().map((r) => r.case_id);
+  return db.query<{ case_id: string }, []>('SELECT case_id FROM canary_cases WHERE removed_at IS NULL').all().map((r) => r.case_id);
 }
 
 // --- Runs ---------------------------------------------------------------------------

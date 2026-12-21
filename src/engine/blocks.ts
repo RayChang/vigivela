@@ -3,7 +3,7 @@
 // function here is called inside the transaction that changes the order.
 import type { BlockEnding, BlockFacts, BlockKind, BlockPath, BlockRecord, BlockStep, DecisionCommand } from '../core/contracts.ts';
 import { newId } from '../core/ids.ts';
-import { endBlock, getBlock, insertBlock, listOpenBlocks, updateBlock, type BlockRow } from '../store/blocks.ts';
+import { endBlock, getBlock, insertBlock, listOpenBlocks, updateBlock, type BlockRow, type StoredStep } from '../store/blocks.ts';
 import type { Database } from '../store/database.ts';
 
 // Blocks of the work loop: the order keeps working while they are open (the
@@ -37,6 +37,11 @@ function mergeFacts(before: BlockFacts, now: BlockFacts): BlockFacts {
   };
 }
 
+// Whether two sets of facts say the same: as stored, they are JSON.
+function sameFacts(a: BlockFacts, b: BlockFacts): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export interface BlockInput {
   kind: BlockKind;
   // The attempt it arose in (its number within the revision and step), if any.
@@ -51,21 +56,24 @@ export interface BlockInput {
 }
 
 // Record a block. A block of the same kind that is still open for the order is
-// the same block: this occurrence is added to it as a further step. Of a row of
-// tries at a limit the block keeps the first step and the last.
+// the same block: this occurrence is added to it as a further step, which keeps
+// the facts it replaced where it changed them. Of a row of tries at a limit the
+// block keeps the first step and the last.
 export function openBlock(db: Database, order: { orderId: string; revision: number }, input: BlockInput, now: string): BlockRow {
   const step: BlockStep = { rung: input.rung, at: now, what: input.what, ...(input.tries === undefined ? {} : { tries: input.tries }) };
   const open = listOpenBlocks(db, order.orderId).find((b) => b.kind === input.kind);
   const blockId = open?.blockId ?? newId('blk');
   const replaced = input.tries !== undefined && open?.steps.at(-1)?.tries !== undefined && open.steps.at(-2)?.tries !== undefined;
   if (open) {
+    const merged = mergeFacts(open.facts, input.facts);
+    const kept: StoredStep = sameFacts(open.facts, merged) ? step : { ...step, replacedFacts: open.facts };
     updateBlock(db, {
       blockId,
       revision: order.revision,
       attempt: input.attempt ?? open.attempt,
-      facts: mergeFacts(open.facts, input.facts),
+      facts: merged,
       rung: Math.max(open.rung, input.rung),
-      steps: [...(replaced ? open.steps.slice(0, -1) : open.steps), step],
+      steps: [...(replaced ? open.storedSteps.slice(0, -1) : open.storedSteps), kept],
     });
   } else {
     insertBlock(db, { blockId, orderId: order.orderId, revision: order.revision, kind: input.kind, attempt: input.attempt, step: input.step, facts: input.facts, rung: input.rung, steps: [step], openedAt: now });
@@ -77,7 +85,7 @@ export function openBlock(db: Database, order: { orderId: string; revision: numb
 
 // Add a step to an open block without changing what it is about.
 export function addBlockStep(db: Database, block: BlockRow, rung: number, what: string, now: string): void {
-  updateBlock(db, { blockId: block.blockId, revision: block.revision, attempt: block.attempt, facts: block.facts, rung: Math.max(block.rung, rung), steps: [...block.steps, { rung, at: now, what }] });
+  updateBlock(db, { blockId: block.blockId, revision: block.revision, attempt: block.attempt, facts: block.facts, rung: Math.max(block.rung, rung), steps: [...block.storedSteps, { rung, at: now, what }] });
 }
 
 export interface BlockEnd {
@@ -98,7 +106,7 @@ export function endBlocks(db: Database, orderId: string, which: (block: BlockRow
     endBlock(
       db,
       block.blockId,
-      { ending: end.ending, by: end.by, command: end.command ?? null, supersededBy: end.supersededBy ?? null, rung: Math.max(block.rung, rung), steps: [...block.steps, { rung, at: now, what: end.what }] },
+      { ending: end.ending, by: end.by, command: end.command ?? null, supersededBy: end.supersededBy ?? null, rung: Math.max(block.rung, rung), steps: [...block.storedSteps, { rung, at: now, what: end.what }] },
       now,
     );
   }

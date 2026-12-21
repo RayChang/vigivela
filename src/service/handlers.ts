@@ -263,9 +263,10 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
     const replaced = current ? getSources(db, projectId) : null;
     if (current) touchProject(db, projectId, now);
     else insertProject(db, projectId, root, now);
-    replaceSources(db, projectId, toSave, now);
-    // The sources accepted, with their digests, and the set they replaced.
+    // The sources accepted, with their digests, and the set they replaced. The act's entry comes first, in the same
+    // transaction: the new set names it.
     act?.record(db, { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced }, { projectId });
+    replaceSources(db, projectId, toSave, now, act?.entryId ?? null);
     const row = findProjectByRoot(db, root);
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
     return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined };
@@ -1217,6 +1218,7 @@ export function handleCanariesRemove(ctx: ServiceContext, params: CanariesRemove
       files: removed.files.map((f) => ({ path: f.path, digest: f.digest, size: f.size })),
       createdAt: removed.createdAt,
     }),
+    act?.entryId ?? null,
   );
   return canariesView(ctx, project);
 }

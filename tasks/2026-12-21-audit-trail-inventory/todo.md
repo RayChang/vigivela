@@ -188,3 +188,33 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - `journal.show` has no paging.
     - Events from login retries carry no act yet (slice 4).
   - **Minor, left.** No test catches a token in `message` once the masking is bypassed.
+- **Slice 7, nothing changes in place without a trace (acceptance 24).**
+  - Built by an agent of the main session's tier (brief `brief-7.md`).
+  - Two changes outside row 7, both allowed with conditions:
+    - `src/service/handlers.ts`: the act is recorded first, then the set, in one transaction; `removeCanaryCase` gets the act;
+    - `test/integration/drill-limit-wait.test.ts`: it fakes older events through `rewriteEvents` (`test/helpers/fake-records.ts`), which drops and re-creates the triggers inside one `BEGIN IMMEDIATE … COMMIT` and checks them.
+  - Besides those, one assertion block in `test/unit/ladder.test.ts:195`.
+  - **Migration 26.**
+    - `order_events`: no delete, and no update but filling `interface` or `act_id` from NULL. `markEventsInterface` gained `AND interface IS NULL`.
+    - `project_source_sets`: insert-only. `getSources` reads the latest set, and old `project_sources` rows stay in force until a project's first set.
+    - `canary_cases` gets `removed_at`, `removed_by`, `removed_act_id` and `removed_reason`: no delete, and a row is marked once. Views, runs and the start-up cleanup leave marked cases out.
+    - `draft_history`: insert-only, written after a revision accepts a draft.
+  - **Outside the migration.**
+    - A person's judgment keeps the pending results it replaced (`replaced`).
+    - A later block of the same kind keeps `replacedFacts`, which the public record, the brief and role requests do not show.
+  - **Old rows are not rewritten.** New columns are NULL; drafts and cases from before have no history.
+  - **D9** is in `docs/vigivela-implementation-spec.md`, word for word.
+  - **The builder's red run.** It used stubs with no behaviour, so the tests failed on behaviour (for example "Missing expected exception: UPDATE order_events SET reason …", `0 !== 2` sets, draft_history `[]`). One check passed before the change: a look stays beside the observation that replaced it, which slice 1 already gives.
+  - **Fixed by me.** `drill-control-token` counted `project_sources`, which nothing writes now. It counts `project_source_sets` (4 pass).
+  - **Verifier PASS.**
+    - Upgrade check (scratch test, not in the repo): databases at versions 24 and 25 with old sources and a canary case reach 26. The sources and the case read as before, the old rows are unchanged, a new set takes over, and a delete of a case throws. 44 assertions passed.
+    - Mutations, each red:
+      - an update trigger that allows any update;
+      - `getSources` reading the oldest set, and `replaceSources` deleting earlier sets;
+      - a removal that deletes the row;
+      - no draft history;
+      - `replacedFacts` in the steps (indirectly: no test names the brief).
+    - The only UPDATE or DELETE of the guarded tables in `src/` are `markEventsInterface` and `markCaseRemoved`, both guarded.
+  - **Checks.** `bun run typecheck` passed; unit 623 pass, 5 skip, 0 fail; eight drill files 82 pass, 0 fail (264 s, run after the unit suite, not beside it).
+  - **Minor, left.** The check before `rewriteEvents`' transaction runs outside it, which does not matter in tests.
+  - **Open.** A block step keeps only the replaced facts, not the replaced attempt or revision, as the spec says.

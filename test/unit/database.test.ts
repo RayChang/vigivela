@@ -2,11 +2,13 @@ import { afterEach, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { ORDER_STATES } from '../../src/core/contracts.ts';
+import { ORDER_STATES, type SourceSet, type WorkOrder } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
-import { newOrderId, newProjectId } from '../../src/core/ids.ts';
+import { newOrderId, newProjectId, type ProjectId } from '../../src/core/ids.ts';
 import { openDatabase, transaction } from '../../src/store/database.ts';
-import { listUsage } from '../../src/store/engine.ts';
+import { approveRevision, listDraftHistory, listUsage, saveDraft } from '../../src/store/engine.ts';
+import { insertEntry } from '../../src/store/journal.ts';
+import { getSources, insertProject, listSourceSets, replaceSources } from '../../src/store/projects.ts';
 import { activeHold } from '../../src/store/login-holds.ts';
 import { getTryout } from '../../src/store/tryouts.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
@@ -44,6 +46,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'claims',
       'client_requests',
       'criterion_results',
+      'draft_history',
       'gate_holds',
       'journal',
       'lg_checkpoints',
@@ -60,6 +63,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'project_check_sets',
       'project_executor_choices',
       'project_policy_sets',
+      'project_source_sets',
       'project_sources',
       'projects',
       'questions',
@@ -684,5 +688,180 @@ test('a version 21 database opens with its machine settings kept and no program 
   assert.equal(lastNoticeSince(db, at)?.stateVersion, 4, 'a wait that is not told says nothing of the program');
   assert.deepEqual(listOpenNotices(db), []);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
+  db.close();
+});
+
+// --- Migration 26: nothing changes in place without a trace -------------------------------------------------------
+
+// A journal entry of a person's act, for the records that name one.
+function act(db: Database, entryId: string, kind: string, at: string): void {
+  insertEntry(db, { entryId, at, kind, actor: 'person:ann', caller: null, projectId: 'prj_1', orderId: null, outcome: 'done', code: null, message: null, payload: null });
+}
+
+test('a version 25 database keeps every row as it was; from then on an event is never deleted or changed, but its interface and its act are filled in once', async () => {
+  const path = await dbPath();
+  const seed = new Database(path);
+  seed.run('PRAGMA foreign_keys = ON');
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 25)) seed.run(migration.sql);
+  seed.run('PRAGMA user_version = 25');
+  const at = '2026-12-21T00:00:00.000Z';
+  seed.run(`INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', '${at}', '${at}')`);
+  seed.run(`INSERT INTO project_sources (project_id, kind, path, name, digest, origin, confirmed_at) VALUES
+    ('prj_1', 'knowledge', 'kb/index.md', NULL, 'sha256:k', 'discovered', '${at}'),
+    ('prj_1', 'instructions', 'AGENTS.md', NULL, 'sha256:a', 'discovered', '${at}')`);
+  seed.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 2, 'review', 'direct', 'cli', NULL, 'r', '${at}', '${at}')`,
+  );
+  seed.run(`INSERT INTO order_revisions (order_id, revision, status, work_order, created_at) VALUES ('ord_1', 1, 'draft', '{"title":"t"}', '${at}')`);
+  const event = seed.query(
+    `INSERT INTO order_events (order_id, revision, state_version, from_state, to_state, kind, actor, reason, payload, created_at) VALUES ('ord_1', 1, ?, ?, ?, ?, ?, ?, NULL, '${at}')`,
+  );
+  event.run(1, 'received', 'draft', 'submitted', 'person:ann', null);
+  event.run(2, 'draft', 'review', 'proposed', 'service', 'The work is done.');
+  seed.run(`INSERT INTO attempts (attempt_id, order_id, revision, purpose, number, executor, executor_version, context_versions, started_at) VALUES ('att_1', 'ord_1', 1, 'execute', 1, 'scripted', '1', '[]', '${at}')`);
+  seed.run(`INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at) VALUES ('rev_1', 'ord_1', 1, 'att_1', 1, '[]', '${at}')`);
+  seed.run(
+    `INSERT INTO canary_cases (case_id, project_id, order_id, revision, review_id, source, contract, original_request, failing, files, created_at)
+     VALUES ('cas_1', 'prj_1', 'ord_1', 1, 'rev_1', 'returned_by_person', '{}', 'r', '["A"]', '[]', '${at}')`,
+  );
+  const tables = ['project_sources', 'order_events', 'order_revisions', 'canary_cases'] as const;
+  const dump = (db: Database): Record<string, Record<string, unknown>[]> =>
+    Object.fromEntries(tables.map((t) => [t, db.query<Record<string, unknown>, []>(`SELECT * FROM ${t} ORDER BY rowid`).all()]));
+  const expected = dump(seed);
+  seed.close();
+
+  const db = openDatabase(path);
+  assert.equal(userVersion(db), LATEST_MIGRATION);
+  // Every row is as it was; a column the migration added holds nothing for a row that existed before it.
+  const after = dump(db);
+  for (const table of tables) {
+    const was = expected[table] ?? [];
+    const now = after[table] ?? [];
+    assert.equal(now.length, was.length, table);
+    now.forEach((row, i) => {
+      const before = was[i] ?? {};
+      for (const [column, value] of Object.entries(row)) {
+        if (column in before) assert.deepEqual(value, before[column], `${table}.${column}`);
+        else assert.equal(value, null, `${table}.${column} was added empty`);
+      }
+    });
+  }
+  assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
+
+  // An event is never deleted, and nothing of it changes...
+  const refuse = (sql: string): void => assert.throws(() => db.run(sql), /an event is kept as it was/, sql);
+  refuse("UPDATE order_events SET reason = 'Another reason.' WHERE event_id = 2");
+  refuse("UPDATE order_events SET created_at = '2026-01-01T00:00:00.000Z'");
+  refuse("UPDATE order_events SET payload = '{}' WHERE event_id = 1");
+  refuse('DELETE FROM order_events WHERE event_id = 2');
+  // ...but that its interface and its act are filled in once, from nothing. Writing the same value again changes nothing.
+  db.run("UPDATE order_events SET interface = 'cli' WHERE event_id = 1");
+  db.run("UPDATE order_events SET interface = 'cli' WHERE event_id = 1");
+  refuse("UPDATE order_events SET interface = 'plugin' WHERE event_id = 1");
+  refuse("UPDATE order_events SET interface = NULL WHERE event_id = 1");
+  act(db, 'jnl_1', 'order.approve', at);
+  act(db, 'jnl_2', 'order.approve', at);
+  db.run("UPDATE order_events SET act_id = 'jnl_1' WHERE event_id = 2");
+  refuse("UPDATE order_events SET act_id = 'jnl_2' WHERE event_id = 2");
+  refuse("UPDATE order_events SET act_id = NULL WHERE event_id = 2");
+  assert.deepEqual(db.query('SELECT event_id, reason, interface, act_id FROM order_events ORDER BY event_id').all(), [
+    { event_id: 1, reason: null, interface: 'cli', act_id: null },
+    { event_id: 2, reason: 'The work is done.', interface: null, act_id: 'jnl_1' },
+  ]);
+
+  // Nothing was made up for what was there before: no set of sources, no draft in the history. The sources accepted
+  // before are in force until the next acceptance, which adds a set and leaves them where they are.
+  assert.deepEqual(listSourceSets(db, 'prj_1'), []);
+  assert.deepEqual(listDraftHistory(db, 'ord_1'), []);
+  const legacy: SourceSet = {
+    contextSources: [
+      { kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:a', origin: 'discovered' },
+      { kind: 'knowledge', path: 'kb/index.md', digest: 'sha256:k', origin: 'discovered' },
+    ],
+    skills: [],
+  };
+  assert.deepEqual(getSources(db, 'prj_1' as ProjectId), legacy);
+  const next: SourceSet = { contextSources: [{ kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:b', origin: 'discovered' }], skills: [] };
+  act(db, 'jnl_3', 'project.init', at);
+  transaction(db, () => replaceSources(db, 'prj_1' as ProjectId, next, at, 'jnl_3'));
+  assert.deepEqual(getSources(db, 'prj_1' as ProjectId), next);
+  assert.deepEqual(db.query('SELECT * FROM project_sources ORDER BY rowid').all(), expected.project_sources, 'the sources accepted before stay');
+  assert.throws(() => db.run("UPDATE project_sources SET digest = 'sha256:x'"), /kept as they were/);
+  assert.throws(() => db.run('DELETE FROM project_sources'), /kept as they were/);
+  db.close();
+});
+
+test('each accepting set of sources is added with its act: earlier sets stay, the latest is in force, and a set is never changed', async () => {
+  const db = openDatabase(await dbPath());
+  const at = (n: number): string => new Date(Date.UTC(2026, 11, 21, 0, 0, n)).toISOString();
+  const project = 'prj_1' as ProjectId;
+  insertProject(db, project, '/p', at(0));
+  act(db, 'jnl_1', 'project.init', at(1));
+  act(db, 'jnl_2', 'project.init', at(2));
+  const first: SourceSet = {
+    contextSources: [
+      { kind: 'knowledge', path: 'kb/b.md', digest: 'sha256:b', origin: 'discovered' },
+      { kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:a', origin: 'discovered' },
+    ],
+    skills: [],
+  };
+  const second: SourceSet = {
+    contextSources: [{ kind: 'instructions', path: 'AGENTS.md', digest: 'sha256:a2', origin: 'discovered' }],
+    skills: [{ kind: 'skill', name: 'demo', path: '.agents/skills/demo/SKILL.md', digest: 'sha256:s', origin: 'added' }],
+  };
+  assert.deepEqual(getSources(db, project), { contextSources: [], skills: [] }, 'a project with no set has none in force');
+  transaction(db, () => replaceSources(db, project, first, at(1), 'jnl_1'));
+  // Read as before: by kind, then by path.
+  assert.deepEqual(getSources(db, project), { contextSources: [first.contextSources[1], first.contextSources[0]], skills: [] });
+  transaction(db, () => replaceSources(db, project, second, at(2), 'jnl_2'));
+  assert.deepEqual(getSources(db, project), second);
+  assert.deepEqual(
+    listSourceSets(db, project).map((s) => [s.projectId, s.actId, s.acceptedAt, s.sources]),
+    [
+      [project, 'jnl_1', at(1), first],
+      [project, 'jnl_2', at(2), second],
+    ],
+  );
+  // A set names an act that exists, or none; it is never changed or removed.
+  assert.throws(() => transaction(db, () => replaceSources(db, project, first, at(3), 'jnl_none')), /FOREIGN KEY constraint failed/);
+  assert.equal(listSourceSets(db, project).length, 2);
+  assert.throws(() => db.run(`UPDATE project_source_sets SET accepted_at = '${at(9)}'`), /a set of sources is kept as it was/);
+  assert.throws(() => db.run('DELETE FROM project_source_sets'), /a set of sources is kept as it was/);
+  db.close();
+});
+
+test('every draft written is kept in a history that is only added to: three drafts of one revision leave three rows', async () => {
+  const db = openDatabase(await dbPath());
+  const at = (n: number): string => new Date(Date.UTC(2026, 11, 21, 0, 0, n)).toISOString();
+  insertProject(db, 'prj_1' as ProjectId, '/p', at(0));
+  db.run(
+    `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, requester, original_request, created_at, updated_at)
+     VALUES ('ord_1', 'prj_1', 1, 1, 'draft', 'direct', 'cli', NULL, 'r', '${at(0)}', '${at(0)}')`,
+  );
+  const draft = (title: string): WorkOrder => ({ title }) as unknown as WorkOrder;
+  transaction(db, () => {
+    saveDraft(db, 'ord_1', 1, draft('one'), at(1));
+    saveDraft(db, 'ord_1', 1, draft('two'), at(2));
+    saveDraft(db, 'ord_1', 1, draft('three'), at(3));
+    saveDraft(db, 'ord_1', 2, draft('other'), at(4));
+  });
+  approveRevision(db, 'ord_1', 1, at(5));
+  // An approved revision cannot change, and a refused draft leaves nothing in the history.
+  assert.throws(() => saveDraft(db, 'ord_1', 1, draft('four'), at(6)), /an approved revision cannot change/);
+  const history = (): unknown[][] => listDraftHistory(db, 'ord_1').map((h) => [h.orderId, h.revision, h.sequence, (h.workOrder as unknown as { title: string }).title, h.writtenAt]);
+  assert.deepEqual(history(), [
+    ['ord_1', 1, 1, 'one', at(1)],
+    ['ord_1', 1, 2, 'two', at(2)],
+    ['ord_1', 1, 3, 'three', at(3)],
+    ['ord_1', 2, 1, 'other', at(4)],
+  ]);
+  // The revision holds its latest draft, as before.
+  assert.deepEqual(db.query('SELECT revision, work_order FROM order_revisions ORDER BY revision').all(), [
+    { revision: 1, work_order: '{"title":"three"}' },
+    { revision: 2, work_order: '{"title":"other"}' },
+  ]);
+  assert.throws(() => db.run("UPDATE draft_history SET work_order = '{}'"), /a draft is kept as it was written/);
+  assert.throws(() => db.run('DELETE FROM draft_history'), /a draft is kept as it was written/);
   db.close();
 });

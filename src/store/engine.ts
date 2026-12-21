@@ -118,9 +118,10 @@ export function lastEventId(db: Database, orderId: string): number {
 
 // Mark the events a person's decision wrote with the interface it came
 // through. Call inside the decision's transaction with the last event ID
-// from before it, so that exactly its events are marked.
+// from before it, so that exactly its events are marked. An event's interface
+// is filled in once, from nothing (a trigger of migration 26 refuses any other change).
 export function markEventsInterface(db: Database, orderId: string, afterEventId: number, via: string): void {
-  db.query('UPDATE order_events SET interface = ? WHERE order_id = ? AND event_id > ?').run(via, orderId, afterEventId);
+  db.query('UPDATE order_events SET interface = ? WHERE order_id = ? AND event_id > ? AND interface IS NULL').run(via, orderId, afterEventId);
 }
 
 // --- Questions ------------------------------------------------------------------
@@ -309,13 +310,46 @@ function withHidden(workOrder: WorkOrder): WorkOrder {
 }
 
 // Save the draft for a revision. An approved revision is immutable (a trigger
-// in migration 2 enforces it), so this only ever replaces a draft.
+// in migration 2 enforces it), so this only ever replaces a draft. Each draft
+// written is also kept in the history of drafts (migration 26), after the
+// revision took it: a draft the revision refused leaves no row there.
 export function saveDraft(db: Database, orderId: string, revision: number, workOrder: WorkOrder, now: string): void {
+  const text = JSON.stringify(workOrder);
   db.query(
     `INSERT INTO order_revisions (order_id, revision, status, work_order, created_at)
      VALUES (?, ?, 'draft', ?, ?)
      ON CONFLICT (order_id, revision) DO UPDATE SET work_order = excluded.work_order`,
-  ).run(orderId, revision, JSON.stringify(workOrder), now);
+  ).run(orderId, revision, text, now);
+  db.query(
+    `INSERT INTO draft_history (order_id, revision, sequence, work_order, written_at)
+     VALUES (?, ?, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM draft_history WHERE order_id = ? AND revision = ?), ?, ?)`,
+  ).run(orderId, revision, orderId, revision, text, now);
+}
+
+// One draft as it was written, in the history of drafts.
+export interface DraftWritten {
+  orderId: string;
+  revision: number;
+  sequence: number;
+  workOrder: WorkOrder;
+  writtenAt: string;
+}
+
+// Every draft written for the order since migration 26, by revision and in the order written.
+export function listDraftHistory(db: Database, orderId: string): DraftWritten[] {
+  return db
+    .query<{ order_id: string; revision: number; sequence: number; work_order: string; written_at: string }, [string]>(
+      'SELECT * FROM draft_history WHERE order_id = ? ORDER BY revision, sequence',
+    )
+    .all(orderId)
+    .map((r) => ({
+      orderId: r.order_id,
+      revision: r.revision,
+      sequence: r.sequence,
+      // Written by the service from a validated work order.
+      workOrder: JSON.parse(r.work_order) as WorkOrder,
+      writtenAt: r.written_at,
+    }));
 }
 
 // The revision a later approved change replaced. Its work order stays as approved.

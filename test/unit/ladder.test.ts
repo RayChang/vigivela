@@ -208,6 +208,10 @@ test('a further occurrence of an open block is a step of the same block; it keep
     { rung: 1, at: T(2), what: 'Returned to the executor.' },
   ]);
   assert.equal(second.openedAt, T(1));
+  // The facts the second occurrence replaced are kept in its step, out of sight: the record and the brief show the steps as above.
+  const kept = db.query<{ steps: string }, [string]>('SELECT steps FROM blocks WHERE block_id = ?').get(first.blockId);
+  assert.deepEqual((JSON.parse(kept?.steps ?? '[]') as { replacedFacts?: unknown }[]).map((s) => s.replacedFacts ?? null), [null, first.facts]);
+  assert.deepEqual(blockRecord(second).steps, second.steps);
 
   // A block of another kind is another block. The same path written twice is listed once.
   const other = openBlock(db, order, { kind: 'unavailable', attempt: 2, step: 'execute', facts: facts('The model service answered 529.', { cause: 'temporary_failure' }), rung: 1, what: 'The service retries.' }, T(3));

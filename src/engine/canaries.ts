@@ -8,7 +8,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writ
 import { dirname, join } from 'node:path';
 import type { CanaryEvaluatorResult, CanaryFile, CanaryVariant, CanaryVariantResult, CriterionReview } from '../core/contracts.ts';
 import type { Database } from '../store/database.ts';
-import { deleteCase, getCase, listCases } from '../store/canaries.ts';
+import { getCase, listCases, markCaseRemoved } from '../store/canaries.ts';
 import { digestOf, normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 
 // The file a steering variant adds at the root of its tree, and what it says.
@@ -81,15 +81,16 @@ export function removeCaseFiles(base: string, caseId: string): void {
 }
 
 // A project keeps its `keep` newest cases; an older one is removed with its
-// files. Returns the IDs removed. Called inside the transaction that kept the
-// newest, the rows go with it and the files of a pruned case are removed only
-// once the transaction has ended and its row is really gone: after a rollback
-// the case keeps its row, and so its files. The transaction is synchronous, so
+// files: its row is marked as pruned by the service, at `now`, and stays on
+// record. Returns the IDs removed. Called inside the transaction that kept the
+// newest, the marks go with it and the files of a pruned case are removed only
+// once the transaction has ended and its row is really marked: after a rollback
+// the case is not marked, and keeps its files. The transaction is synchronous, so
 // it has ended when the next microtask runs. A directory that is left over
-// (the service stopped in between) has no row and is removed at the next start.
-export function keepNewestCases(db: Database, base: string, projectId: string, keep: number = CASES_KEPT): string[] {
+// (the service stopped in between) belongs to no case in force and is removed at the next start.
+export function keepNewestCases(db: Database, base: string, projectId: string, now: string, keep: number = CASES_KEPT): string[] {
   const older = listCases(db, projectId).slice(keep).map((c) => c.caseId);
-  for (const id of older) deleteCase(db, id);
+  for (const id of older) markCaseRemoved(db, id, { by: 'service', reason: `The project keeps its ${keep} newest cases.` }, now);
   const remove = (): void => {
     for (const id of older) {
       try {

@@ -981,6 +981,123 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE order_events ADD COLUMN act_id TEXT REFERENCES journal (entry_id);
     `,
   },
+  {
+    // Nothing changes in place without a trace (the audit trail, slice 7). Every row that exists stays as it is.
+    //
+    // An event of an order is never deleted, and nothing of it changes, except that its interface and its act are filled
+    // in once, from NULL (writing the same value again changes nothing). A column added to order_events later needs these
+    // triggers made again with it.
+    //
+    // project_source_sets keeps each set of sources a person accepted, with the act of the journal that accepted it (NULL
+    // where no act was given): one row per acceptance, never changed; the latest row of a project is in force. The rows
+    // of project_sources are the sets accepted before this migration: nothing writes them any more, and they are in force
+    // for a project until its first set here.
+    //
+    // A canary case is never deleted: a removal by a person or a prune by the service marks it once, with the time, who
+    // (person or service), the act of a person's removal and why. The views and the runs leave a marked case out; its
+    // files are deleted as before. Every earlier case reads NULL in all four, as one never removed.
+    //
+    // draft_history keeps each draft written, numbered within its order and revision, and is only added to. Drafts
+    // written before this migration have no row.
+    version: 26,
+    sql: `
+      CREATE TRIGGER order_events_are_not_deleted
+      BEFORE DELETE ON order_events
+      BEGIN
+        SELECT RAISE(ABORT, 'an event is kept as it was: it is never deleted');
+      END;
+
+      CREATE TRIGGER order_events_are_not_changed
+      BEFORE UPDATE ON order_events
+      WHEN NEW.event_id IS NOT OLD.event_id OR NEW.order_id IS NOT OLD.order_id OR NEW.revision IS NOT OLD.revision
+        OR NEW.state_version IS NOT OLD.state_version OR NEW.from_state IS NOT OLD.from_state OR NEW.to_state IS NOT OLD.to_state
+        OR NEW.kind IS NOT OLD.kind OR NEW.actor IS NOT OLD.actor OR NEW.reason IS NOT OLD.reason OR NEW.payload IS NOT OLD.payload
+        OR NEW.created_at IS NOT OLD.created_at
+        OR (OLD.interface IS NOT NULL AND NEW.interface IS NOT OLD.interface)
+        OR (OLD.act_id IS NOT NULL AND NEW.act_id IS NOT OLD.act_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'an event is kept as it was: only its interface and its act are filled in, once');
+      END;
+
+      CREATE TABLE project_source_sets (
+        set_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        act_id TEXT REFERENCES journal (entry_id),
+        sources TEXT NOT NULL CHECK (json_valid(sources)),
+        accepted_at TEXT NOT NULL
+      );
+      CREATE INDEX project_source_sets_by_project ON project_source_sets (project_id);
+
+      CREATE TRIGGER project_source_sets_are_not_updated
+      BEFORE UPDATE ON project_source_sets
+      BEGIN
+        SELECT RAISE(ABORT, 'a set of sources is kept as it was: an acceptance adds a set');
+      END;
+
+      CREATE TRIGGER project_source_sets_are_not_deleted
+      BEFORE DELETE ON project_source_sets
+      BEGIN
+        SELECT RAISE(ABORT, 'a set of sources is kept as it was: an acceptance adds a set');
+      END;
+
+      CREATE TRIGGER project_sources_are_not_updated
+      BEFORE UPDATE ON project_sources
+      BEGIN
+        SELECT RAISE(ABORT, 'the sources accepted before are kept as they were: an acceptance adds a set');
+      END;
+
+      CREATE TRIGGER project_sources_are_not_deleted
+      BEFORE DELETE ON project_sources
+      BEGIN
+        SELECT RAISE(ABORT, 'the sources accepted before are kept as they were: an acceptance adds a set');
+      END;
+
+      ALTER TABLE canary_cases ADD COLUMN removed_at TEXT;
+      ALTER TABLE canary_cases ADD COLUMN removed_by TEXT CHECK (removed_by IN ('person', 'service'));
+      ALTER TABLE canary_cases ADD COLUMN removed_act_id TEXT REFERENCES journal (entry_id);
+      ALTER TABLE canary_cases ADD COLUMN removed_reason TEXT;
+
+      CREATE TRIGGER canary_cases_are_not_deleted
+      BEFORE DELETE ON canary_cases
+      BEGIN
+        SELECT RAISE(ABORT, 'a canary case is kept: a removal marks it');
+      END;
+
+      CREATE TRIGGER canary_cases_are_only_marked
+      BEFORE UPDATE ON canary_cases
+      WHEN OLD.removed_at IS NOT NULL
+        OR NEW.case_id IS NOT OLD.case_id OR NEW.project_id IS NOT OLD.project_id OR NEW.order_id IS NOT OLD.order_id
+        OR NEW.revision IS NOT OLD.revision OR NEW.review_id IS NOT OLD.review_id OR NEW.source IS NOT OLD.source
+        OR NEW.contract IS NOT OLD.contract OR NEW.original_request IS NOT OLD.original_request OR NEW.failing IS NOT OLD.failing
+        OR NEW.files IS NOT OLD.files OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.removed_at IS NULL OR NEW.removed_by IS NULL OR NEW.removed_reason IS NULL
+        OR (NEW.removed_by = 'service' AND NEW.removed_act_id IS NOT NULL)
+      BEGIN
+        SELECT RAISE(ABORT, 'a canary case is kept as it was: a removal marks it once, with its time, who and why');
+      END;
+
+      CREATE TABLE draft_history (
+        order_id TEXT NOT NULL REFERENCES orders(order_id),
+        revision INTEGER NOT NULL CHECK (revision >= 1),
+        sequence INTEGER NOT NULL CHECK (sequence >= 1),
+        work_order TEXT NOT NULL,
+        written_at TEXT NOT NULL,
+        PRIMARY KEY (order_id, revision, sequence)
+      );
+
+      CREATE TRIGGER draft_history_is_not_updated
+      BEFORE UPDATE ON draft_history
+      BEGIN
+        SELECT RAISE(ABORT, 'a draft is kept as it was written');
+      END;
+
+      CREATE TRIGGER draft_history_is_not_deleted
+      BEFORE DELETE ON draft_history
+      BEGIN
+        SELECT RAISE(ABORT, 'a draft is kept as it was written');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

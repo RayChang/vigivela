@@ -4,6 +4,13 @@
 import type { BlockEnding, BlockFacts, BlockKind, BlockRecord, BlockStep, DecisionCommand } from '../core/contracts.ts';
 import type { Database } from './database.ts';
 
+// A step as stored. A later occurrence of the same kind keeps in its step the facts it replaced (the block's facts just
+// before it), where it changed them. They stay on record and out of sight: `steps` of a row, the public record, the
+// brief and a role's request show a step without them.
+export interface StoredStep extends BlockStep {
+  replacedFacts?: BlockFacts;
+}
+
 // A block as stored: the public record, and what only the service uses.
 export interface BlockRow extends BlockRecord {
   orderId: string;
@@ -11,6 +18,8 @@ export interface BlockRow extends BlockRecord {
   waitVersion: number | null;
   // The block that took over when the work loop was stopped.
   supersededBy: string | null;
+  // The steps as stored, with what each kept; a write of the steps starts from these.
+  storedSteps: StoredStep[];
 }
 
 interface RawBlock {
@@ -34,6 +43,7 @@ interface RawBlock {
 }
 
 function toBlock(r: RawBlock): BlockRow {
+  const storedSteps = JSON.parse(r.steps) as StoredStep[];
   return {
     blockId: r.block_id,
     orderId: r.order_id,
@@ -43,7 +53,8 @@ function toBlock(r: RawBlock): BlockRow {
     step: r.step as BlockRecord['step'],
     facts: JSON.parse(r.facts) as BlockFacts,
     rung: r.rung,
-    steps: JSON.parse(r.steps) as BlockStep[],
+    steps: storedSteps.map(({ replacedFacts: _replaced, ...step }) => step),
+    storedSteps,
     openedAt: r.opened_at,
     resumeAt: r.resume_at,
     waitVersion: r.wait_version,
@@ -57,19 +68,19 @@ function toBlock(r: RawBlock): BlockRow {
 
 // The public record of a stored block.
 export function blockRecord(row: BlockRow): BlockRecord {
-  const { orderId: _orderId, waitVersion: _waitVersion, supersededBy: _supersededBy, ...record } = row;
+  const { orderId: _orderId, waitVersion: _waitVersion, supersededBy: _supersededBy, storedSteps: _storedSteps, ...record } = row;
   return record;
 }
 
-export function insertBlock(db: Database, b: Pick<BlockRow, 'blockId' | 'orderId' | 'revision' | 'kind' | 'attempt' | 'step' | 'facts' | 'rung' | 'steps' | 'openedAt'>): void {
+export function insertBlock(db: Database, b: Pick<BlockRow, 'blockId' | 'orderId' | 'revision' | 'kind' | 'attempt' | 'step' | 'facts' | 'rung' | 'openedAt'> & { steps: StoredStep[] }): void {
   db.query(
     `INSERT INTO blocks (block_id, order_id, revision, kind, attempt, step, facts, rung, steps, opened_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(b.blockId, b.orderId, b.revision, b.kind, b.attempt, b.step, JSON.stringify(b.facts), b.rung, JSON.stringify(b.steps), b.openedAt);
 }
 
-// Write what a further occurrence added to an open block.
-export function updateBlock(db: Database, b: Pick<BlockRow, 'blockId' | 'revision' | 'attempt' | 'facts' | 'rung' | 'steps'>): void {
+// Write what a further occurrence added to an open block. `steps` are the stored steps, each with what it kept.
+export function updateBlock(db: Database, b: Pick<BlockRow, 'blockId' | 'revision' | 'attempt' | 'facts' | 'rung'> & { steps: StoredStep[] }): void {
   db.query('UPDATE blocks SET revision = ?, attempt = ?, facts = ?, rung = ?, steps = ? WHERE block_id = ? AND ended_at IS NULL').run(
     b.revision,
     b.attempt,
@@ -88,7 +99,7 @@ export function setBlockResume(db: Database, blockId: string, resumeAt: string |
 export function endBlock(
   db: Database,
   blockId: string,
-  end: { ending: BlockEnding; by: string; command: DecisionCommand | null; supersededBy?: string | null; steps: BlockStep[]; rung: number },
+  end: { ending: BlockEnding; by: string; command: DecisionCommand | null; supersededBy?: string | null; steps: StoredStep[]; rung: number },
   now: string,
 ): void {
   db.query(

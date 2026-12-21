@@ -232,13 +232,14 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       const changed = changedSinceReview(root, review);
       if (changed.length > 0) throw artifactsChanged(ctx, row, review.attempt, changed);
       const tested = testedVersions(pending.testedVersions);
-      for (const id of pending.criteria) judgeCriterion(ctx.db, review.reviewId, id, 'pass', tested, actor, now);
+      // The person's event keeps the pending results their judgment replaced.
+      const replaced = pending.criteria.flatMap((id) => judgeCriterion(ctx.db, review.reviewId, id, 'pass', tested, actor, now) ?? []);
       const judged = listReviews(ctx.db, row.orderId, row.revision).at(-1);
       if (!activeAuthorization(ctx.db, row.orderId, row.revision)) {
         return blockOrder(
           ctx.db,
           row,
-          { kind: 'not_authorized', actor, reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'] },
+          { kind: 'not_authorized', actor, reason: `The grant for revision ${row.revision} was revoked.`, step: 'execute', commands: ['fail', 'cancel'], payload: { replaced } },
           now,
         );
       }
@@ -253,7 +254,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
           kind: 'approval',
           actor,
           reason: `A person accepted ${pending.criteria.join(', ')} on ${tested}; all ${judged.total} criteria pass.`,
-          payload: { approved: 'criteria', reviewId: review.reviewId, criteria: pending.criteria },
+          payload: { approved: 'criteria', reviewId: review.reviewId, criteria: pending.criteria, replaced },
         },
         now,
       );
@@ -293,7 +294,8 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     if (pending?.kind !== 'judge_criteria') throw notPending(row, 'return');
     const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
     if (!review) throw notPending(row, 'return');
-    for (const id of pending.criteria) judgeCriterion(ctx.db, review.reviewId, id, 'fail', testedVersions(pending.testedVersions), actor, now);
+    // The person's event keeps the pending results their judgment replaced.
+    const replaced = pending.criteria.flatMap((id) => judgeCriterion(ctx.db, review.reviewId, id, 'fail', testedVersions(pending.testedVersions), actor, now) ?? []);
     // A person returned a judged candidate: it is kept as a canary case (J13),
     // with the criteria they judged as the ones known to fail.
     const returned = getRevision(ctx.db, row.orderId, row.revision);
@@ -314,11 +316,11 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     const reason = params.text ?? '';
     const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
     if (!grant) {
-      return blockOrder(ctx.db, row, { kind: 'not_authorized', actor, reason: `${reason} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+      return blockOrder(ctx.db, row, { kind: 'not_authorized', actor, reason: `${reason} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'], payload: { replaced } }, now);
     }
     const limits = remainingLimits(ctx.db, row.orderId, grant);
     if (limits.exhausted) {
-      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, pending.criteria) }, now);
+      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, pending.criteria), payload: { replaced } }, now);
     }
     return transition(
       ctx.db,
@@ -330,7 +332,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         kind: 'correction',
         actor,
         reason,
-        payload: { reviewId: review.reviewId, failed: pending.criteria },
+        payload: { reviewId: review.reviewId, failed: pending.criteria, replaced },
         step: 'execute',
       },
       now,

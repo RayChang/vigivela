@@ -12,6 +12,7 @@ import {
   hasScript,
   makeProject,
   makeSandbox,
+  queryDb,
   runCli,
   runInTerminal,
   startService,
@@ -114,6 +115,17 @@ test('init confirms discovered sources, honors --exclude and --add, and executes
   const again = (await runCli(sb, project, ['init', '--accept-discovered', '--json'])).json<InitResult>();
   assert.equal(again.projectId, result.projectId);
   assert.ok(again.contextSources.some((s) => s.path === 'docs/rules.md' && s.origin === 'added'));
+
+  // Each accepting init added a set with its act: the first stays, and the latest is in force.
+  const sets = queryDb<{ act_id: string; sources: string; kind: string; payload: string }>(
+    sb,
+    'SELECT s.act_id, s.sources, j.kind, j.payload FROM project_source_sets s JOIN journal j ON j.entry_id = s.act_id WHERE s.project_id = ? ORDER BY s.rowid',
+    result.projectId,
+  );
+  assert.equal(sets.length, 2);
+  assert.deepEqual(sets.map((s) => s.kind), ['project.init', 'project.init']);
+  assert.deepEqual(sets.map((s) => JSON.parse(s.sources)), sets.map((s) => (JSON.parse(s.payload) as { sources: unknown }).sources), 'each set is what its act accepted');
+  assert.deepEqual((JSON.parse(sets[0]?.sources ?? '{}') as { contextSources: { path: string }[] }).contextSources.map((c) => c.path).sort(), ['AGENTS.md', 'docs/rules.md', 'kb/wiki/index.md']);
 
   assert.ok(!existsSync(marker), 'discovery must not execute project content');
 });

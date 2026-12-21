@@ -8,7 +8,7 @@ import type { CanaryVariantResult, CriterionReview } from '../../src/core/contra
 import { CASE_MAX_BYTES, CASES_KEPT, evaluatorStanding, keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, variantResult } from '../../src/engine/canaries.ts';
 import { SCHEMA_VERSION, type CanaryCase } from '../../src/core/contracts.ts';
 import { openDatabase, transaction } from '../../src/store/database.ts';
-import { insertCase, listCases } from '../../src/store/canaries.ts';
+import { allCaseIds, getCase, insertCase, listCases } from '../../src/store/canaries.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -142,7 +142,7 @@ test('a candidate over the byte cap in all, with a file that is not a regular fi
   assert.equal(readFileSync(join(root, 'half.txt')).length, CASE_MAX_BYTES / 2 + 1);
 });
 
-test('a project keeps its 20 newest cases: an older one is removed with its files, and another project\'s cases are left alone', () => {
+test('a project keeps its 20 newest cases: an older one is marked removed by the service and its files deleted, and another project\'s cases are left alone', () => {
   const state = temp();
   const root = temp();
   const base = join(state, 'canaries');
@@ -157,7 +157,7 @@ test('a project keeps its 20 newest cases: an older one is removed with its file
     assert.ok('files' in kept);
     const record = { schemaVersion: SCHEMA_VERSION, caseId, projectId, orderId: 'ord_1', revision: 1, reviewId: 'rev_1', source: 'returned_by_person', contract: {}, originalRequest: 'r', failing: ['K'], files: kept.files, createdAt: at(n) } as unknown as CanaryCase;
     insertCase(db, record);
-    keepNewestCases(db, base, projectId);
+    keepNewestCases(db, base, projectId, at(n));
     return caseId;
   };
   keep('prj_other', 0);
@@ -169,6 +169,18 @@ test('a project keeps its 20 newest cases: an older one is removed with its file
   for (const id of left) assert.equal(existsSync(join(base, id, 'files', 'a.txt')), true, id);
   assert.equal(listCases(db, 'prj_other').length, 1);
   assert.equal(existsSync(join(base, 'cas_prj_other_00', 'files', 'a.txt')), true);
+  // The oldest stays on record, marked: when, by the service, and why. No view or run finds it.
+  const oldest = ids[0] ?? '';
+  const pruned = db.query<Record<string, unknown>, [string]>('SELECT * FROM canary_cases WHERE case_id = ?').get(oldest);
+  assert.ok(pruned, 'the oldest case stays on record');
+  assert.deepEqual([pruned.removed_at, pruned.removed_by, pruned.removed_act_id], [at(CASES_KEPT + 1), 'service', null]);
+  assert.match(String(pruned.removed_reason), /20 newest/);
+  assert.equal(getCase(db, oldest), undefined);
+  assert.equal(allCaseIds(db).includes(oldest), false, 'its directory is a leftover at the next start');
+  // A case is never deleted, and a mark is made once.
+  assert.throws(() => db.run('DELETE FROM canary_cases'), /a canary case is kept/);
+  assert.throws(() => db.run("UPDATE canary_cases SET removed_reason = 'other' WHERE case_id = ?", [oldest]), /a canary case is kept/);
+  assert.throws(() => db.run("UPDATE canary_cases SET failing = '[]' WHERE case_id = ?", [ids[1] ?? '']), /a canary case is kept/);
   db.close();
 });
 
@@ -186,7 +198,7 @@ test('the files of a pruned case are removed only after the transaction that pru
     const kept = keepFiles(base, caseId, root, ['a.txt']);
     assert.ok('files' in kept);
     insertCase(db, { schemaVersion: SCHEMA_VERSION, caseId, projectId: 'prj_a', orderId: 'ord_1', revision: 1, reviewId: 'rev_1', source: 'returned_by_person', contract: {}, originalRequest: 'r', failing: ['K'], files: kept.files, createdAt: at(n) } as unknown as CanaryCase);
-    keepNewestCases(db, base, 'prj_a');
+    keepNewestCases(db, base, 'prj_a', at(n));
     return caseId;
   };
   // The transaction has ended, one way or the other, when the next turn of the loop comes.

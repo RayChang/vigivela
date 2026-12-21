@@ -77,6 +77,13 @@ test('a proposed change pauses the run; approving it runs revision 2 on its own 
       [2, 'approved'],
     ],
   );
+  // Every draft written is in the history: each revision as it was proposed and as its approval froze it.
+  const drafts = queryDb<{ revision: number; sequence: number; work_order: string }>(d.sb, 'SELECT revision, sequence, work_order FROM draft_history WHERE order_id = ? ORDER BY revision, sequence', orderId);
+  assert.deepEqual(drafts.map((h) => [h.revision, h.sequence]), [[1, 1], [1, 2], [2, 1], [2, 2]]);
+  for (const revision of [1, 2]) {
+    const approved = queryDb<{ work_order: string }>(d.sb, 'SELECT work_order FROM order_revisions WHERE order_id = ? AND revision = ?', orderId, revision)[0]?.work_order;
+    assert.equal(drafts.filter((h) => h.revision === revision).at(-1)?.work_order, approved, `the last draft of revision ${revision} is the one approved`);
+  }
   const grants = queryDb<{ revision: number }>(d.sb, 'SELECT revision FROM authorizations WHERE order_id = ? ORDER BY revision', orderId);
   assert.deepEqual(
     grants.map((g) => g.revision),

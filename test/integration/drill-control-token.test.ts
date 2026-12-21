@@ -35,7 +35,7 @@ function recorded(d: Drill): Record<string, number> {
     authorizations: count('authorizations'),
     checkSets: count('project_check_sets'),
     observations: count('observations'),
-    sources: count('project_sources'),
+    sources: count('project_source_sets'),
   };
 }
 

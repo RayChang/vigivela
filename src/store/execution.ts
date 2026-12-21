@@ -299,7 +299,18 @@ export function insertReview(db: Database, orderId: string, attemptId: string, r
 }
 
 // Record a person's judgment of a criterion that was pending on a review,
-// bound to the artifact versions they were shown (testedVersion).
+// bound to the artifact versions they were shown (testedVersion). Returns the
+// pending result the judgment replaced, as the review left it, for the
+// decision's event to keep; null where the criterion was not pending.
+export interface ReplacedResult {
+  criterionId: string;
+  result: 'pending';
+  testedVersion: string | null;
+  evidence: CheckEvidence | null;
+  reviewer: string;
+  decidedAt: string;
+}
+
 export function judgeCriterion(
   db: Database,
   reviewId: string,
@@ -308,11 +319,26 @@ export function judgeCriterion(
   testedVersion: string,
   reviewer: string,
   now: string,
-): void {
+): ReplacedResult | null {
+  const pending = db
+    .query<{ tested_version: string | null; evidence: string | null; reviewer: string; decided_at: string }, [string, string]>(
+      "SELECT tested_version, evidence, reviewer, decided_at FROM criterion_results WHERE review_id = ? AND criterion_id = ? AND result = 'pending'",
+    )
+    .get(reviewId, criterionId);
+  if (!pending) return null;
   db.query(
     `UPDATE criterion_results SET result = ?, tested_version = ?, reviewer = ?, decided_at = ?
      WHERE review_id = ? AND criterion_id = ? AND result = 'pending'`,
   ).run(result, testedVersion, reviewer, now, reviewId, criterionId);
+  return {
+    criterionId,
+    result: 'pending',
+    testedVersion: pending.tested_version,
+    // Written by the service from a validated review.
+    evidence: pending.evidence ? (JSON.parse(pending.evidence) as CheckEvidence) : null,
+    reviewer: pending.reviewer,
+    decidedAt: pending.decided_at,
+  };
 }
 
 export function listReviews(db: Database, orderId: string, revision?: number): Review[] {

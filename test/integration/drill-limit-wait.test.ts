@@ -5,6 +5,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { BlockRecord, OrderStatus, PendingDecision } from '../../src/core/contracts.ts';
+import { rewriteEvents } from '../helpers/fake-records.ts';
 import { cleanup, queryDb, runCli, startService } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
@@ -46,8 +47,13 @@ const outcomes = (d: Drill, orderId: string): (string | null)[] =>
 const open = (s: OrderStatus): BlockRecord | undefined => s.blocks.find((b) => b.endedAt === null);
 const persons = (s: OrderStatus): boolean => s.state === 'waiting_for_executor' && s.nextAction.actor === 'person';
 const tried = (s: OrderStatus): string => (s.pendingDecision as Extract<PendingDecision, { kind: 'resolve_block' }>).brief?.tried.at(-1)?.what ?? '';
-// Change the records of an order while the service is stopped.
+// Change the records of an order while the service is stopped. Events are rewritten around their guards, as an older
+// version or an older day would have left them (test/helpers/fake-records.ts).
 function write(d: Drill, sql: string, ...values: (string | number)[]): void {
+  if (/\border_events\b/.test(sql)) {
+    rewriteEvents(d.sb.dbPath, sql, ...values);
+    return;
+  }
   const db = new Database(d.sb.dbPath);
   db.query(sql).run(...values);
   db.close();

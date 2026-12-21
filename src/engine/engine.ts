@@ -151,7 +151,7 @@ import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold 
 import { masked, short } from '../executor/claude-code.ts';
 import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutProcess, tryoutProcessOpen } from '../store/tryouts.ts';
-import { allCaseIds, deleteCase, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
+import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
@@ -4646,23 +4646,23 @@ export class Engine {
       createdAt: input.now,
     };
     insertCase(this.db, record);
-    keepNewestCases(this.db, this.canaryBase, input.projectId);
+    keepNewestCases(this.db, this.canaryBase, input.projectId, input.now);
     this.log(`order ${input.orderId}: kept canary case ${caseId} (${input.source}; known to fail ${input.failing.join(', ')})`);
     return record;
   }
 
   // Remove a case of the project and its files (J27). An ID the project does
-  // not hold is refused with a sentence that names it; so is a removal while a
+  // not hold (or holds no more) is refused with a sentence that names it; so is a removal while a
   // run of the project is under way, which reads the files of its cases.
-  // `onRemoved` is called in the transaction that deletes the case, with what the case held (the person's act is
-  // written there); the case removed is returned.
-  removeCanaryCase(projectId: ProjectId, caseId: string, onRemoved?: (removed: CanaryCase) => void): CanaryCase {
+  // `onRemoved` is called in the transaction that marks the case removed, with what the case held (the person's act is
+  // written there, first); the mark names that act (`actId`). The case removed is returned.
+  removeCanaryCase(projectId: ProjectId, caseId: string, onRemoved?: (removed: CanaryCase) => void, actId: string | null = null): CanaryCase {
     const found = getCase(this.db, caseId);
     if (!found || found.projectId !== projectId) throw new VigivelaError('case_not_found', `The project keeps no canary case ${caseId} (vigivela canaries).`, { caseId });
     if (this.canaryRuns.has(projectId)) throw new VigivelaError('claim_conflict', 'A canary run of this project is under way: remove the case when it has ended.');
     transaction(this.db, () => {
       onRemoved?.(found);
-      deleteCase(this.db, caseId);
+      markCaseRemoved(this.db, caseId, { by: 'person', actId, reason: 'A person removed it (vigivela canaries remove).' }, this.now());
     });
     removeCaseFiles(this.canaryBase, caseId);
     this.log(`canary case ${caseId} was removed by a person`);

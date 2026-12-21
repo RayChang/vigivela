@@ -142,6 +142,11 @@ test('with auditSample 0.2 the fifth of five orders that close with no person ju
   // The person's order was not counted: had it been, the fifth would be the sixth and floor(6 x 0.2) = floor(5 x 0.2).
   assert.deepEqual(auditRows(d).map((r) => [r.order_id, r.count, r.looked_at, r.finding]), [[fifth, 5, null, null]]);
   assert.equal(auditRows(d).some((r) => r.order_id === judged), false);
+  // The person's approval keeps the pending result it replaced.
+  const approval = queryDb<{ payload: string; actor: string }>(d.sb, "SELECT payload, actor FROM order_events WHERE order_id = ? AND kind = 'approval' AND actor LIKE 'person:%' ORDER BY event_id DESC LIMIT 1", judged)[0];
+  const replaced = (JSON.parse(approval?.payload ?? '{}') as { replaced?: { criterionId: string; result: string; reviewer: string }[] }).replaced;
+  assert.deepEqual(replaced?.map((r) => [r.criterionId, r.result]), [['H', 'pending']]);
+  assert.equal(queryDb<{ result: string }>(d.sb, "SELECT c.result FROM criterion_results c JOIN reviews r ON r.review_id = c.review_id WHERE r.order_id = ? AND c.criterion_id = 'H'", judged).at(-1)?.result, 'pass');
   assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM audits WHERE order_id IN (?, ?, ?, ?, ?)', ...ids.slice(0, 4), judged)[0]?.n, 0);
   // The mark is in the transaction that closed the order: it is there as soon as the order is closed (read straight from the closure above).
   assert.equal((await report(d, fifth)).report?.outcome, 'succeeded');
@@ -183,9 +188,12 @@ test('`vigivela audits` lists the marked orders nobody looked at; `audits done` 
   assert.deepEqual(await listed(d), [c]);
   assert.ok(auditRows(d).find((r) => r.order_id === b)?.looked_at);
 
-  // An observation after `audits done` replaces `nothing`.
+  // An observation after `audits done` replaces `nothing`: the look stays on record as its act, beside the observation.
   await observe(d, a, 'missed_defect');
   assert.equal(findingOf(d, a), 'missed_defect');
+  const looks = queryDb<{ outcome: string; payload: string }>(d.sb, "SELECT outcome, payload FROM journal WHERE kind = 'audits.done' AND order_id = ?", a);
+  assert.deepEqual(looks.map((l) => [l.outcome, (JSON.parse(l.payload) as { finding: string }).finding]), [['done', 'nothing']]);
+  assert.deepEqual(queryDb<{ kind: string }>(d.sb, 'SELECT kind FROM observations WHERE order_id = ?', a).map((o) => o.kind), ['missed_defect']);
   // One after another finding changes nothing.
   const before = auditRows(d);
   await observe(d, dd, 'missed_defect');
