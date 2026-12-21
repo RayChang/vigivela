@@ -9,10 +9,11 @@
 // every entry is treated as hostile: nothing is followed, and only the bytes
 // of a plain file with one name are ever read.
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, constants, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { digestOf } from '../core/workspace.ts';
 import { samePath } from './wall.ts';
+import { descriptorEntries, openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 
 // Version control metadata is not part of the copy and is never imported: a
 // copy of it would act on the project's own repository state, and a change to
@@ -52,7 +53,7 @@ function listed(dir: string): string[] {
 }
 
 // The digest of an open file, read in pieces: a file may be too large to hold.
-function digestOfOpen(fd: number): string {
+export function digestOfOpen(fd: number): string {
   const hash = createHash('sha256');
   const piece = new Uint8Array(1024 * 1024);
   let at = 0;
@@ -71,6 +72,46 @@ function unreadable(error: unknown): boolean {
   return code === 'EACCES' || code === 'EPERM' || code === 'ENOENT';
 }
 
+// A broker's copy may be read by model-directed service tools. Do not turn an
+// alias to an excluded inode into a fresh regular file, and never copy through
+// a symlink that replaced a source ancestor in between inspecting and opening.
+function copyBrokerFile(source: string, target: string): ManifestEntry | undefined {
+  const fd = openCanonicalDescriptor(source, false);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) return undefined;
+    const executable = isExecutable(stat.mode);
+    const mode = executable ? 0o700 : 0o600;
+    const out = openSync(target, 'wx', mode);
+    let keep = false;
+    try {
+      const hash = createHash('sha256');
+      const piece = new Uint8Array(1024 * 1024);
+      let at = 0;
+      while (at < stat.size) {
+        const count = readSync(fd, piece, 0, Math.min(piece.length, stat.size - at), at);
+        if (count === 0) break;
+        hash.update(piece.subarray(0, count));
+        let sent = 0;
+        while (sent < count) {
+          const n = writeSync(out, piece, sent, count - sent);
+          if (n === 0) throw new Error('A work-copy write made no progress.');
+          sent += n;
+        }
+        at += count;
+      }
+      if (fstatSync(fd).nlink !== 1) return undefined;
+      fchmodSync(out, mode);
+      keep = true;
+      return { kind: 'file', digest: `sha256:${hash.digest('hex')}`, executable };
+    } finally {
+      try { closeSync(out); } finally { if (!keep) rmSync(target, { force: true }); }
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // Copy the project into a fresh work copy and write its manifest. Plain files
 // are copied with their executable bit, links are recreated as links without
 // being followed, directories are recreated. Not copied: anything else (a
@@ -78,13 +119,16 @@ function unreadable(error: unknown): boolean {
 // in the manifest is that of the copy, the version the executor starts from.
 // `hidden` lists directories that are never copied wherever they lie: the
 // service's own state and runtime directories, should a project contain them.
-export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly string[] = []): Manifest {
+export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly string[] = [], brokered = false): Manifest {
   if (!removeWorkCopy(copy)) throw new Error(`an earlier work copy at ${copy.dir} could not be removed`);
   mkdirSync(copy.tree, { recursive: true, mode: 0o700 });
   const manifest: Manifest = {};
+  const namesIn = (dir: string): string[] => brokered
+    ? descriptorEntries(openCanonicalDescriptor(dir, true)).map(entry => entry.name).sort()
+    : listed(dir);
   const walk = (from: string, to: string, rel: string): void => {
-    for (const name of listed(from)) {
-      if (rel === '' && NOT_COPIED.has(name)) continue;
+    for (const name of namesIn(from)) {
+      if (rel === '' && (brokered ? [...NOT_COPIED].some(excluded => samePath(excluded, name)) : NOT_COPIED.has(name))) continue;
       const source = join(from, name);
       // Nor the copy itself, should it lie inside the project: it would be copied without end.
       if (hidden.some((dir) => samePath(dir, source)) || source === copy.dir) continue;
@@ -93,14 +137,19 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
       try {
         const stat = lstatSync(source);
         if (stat.isDirectory()) {
-          const names = listed(source); // before the directory is made: an unreadable one is not copied
+          const names = namesIn(source); // before the directory is made: an unreadable one is not copied
           mkdirSync(target, { mode: 0o700 });
           if (names.length > 0) walk(source, target, path);
         } else if (stat.isSymbolicLink()) {
-          const link = readlinkSync(source);
+          const link = brokered ? readCanonicalLink(source) : readlinkSync(source);
           symlinkSync(link, target);
           manifest[path] = { kind: 'link', target: link };
         } else if (stat.isFile()) {
+          if (brokered) {
+            const entry = copyBrokerFile(source, target);
+            if (entry) manifest[path] = entry;
+            continue;
+          }
           const executable = isExecutable(stat.mode);
           copyFileSync(source, target);
           chmodSync(target, executable ? 0o700 : 0o600);
@@ -117,7 +166,8 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
     }
   };
   // A hidden path that leads at the project's root itself (a link to ".") keeps all of it.
-  if (!hidden.includes(root)) walk(root, copy.tree, '');
+  const sourceRoot = brokered ? realpathSync(root) : root;
+  if (!hidden.some(dir => brokered ? samePath(dir, sourceRoot) : dir === root)) walk(sourceRoot, copy.tree, '');
   writeFileSync(join(copy.dir, MANIFEST), JSON.stringify(manifest), { mode: 0o600 });
   return manifest;
 }

@@ -2,7 +2,7 @@
 // protocol framing, claim and evaluator's independent check are all real.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { shellQuote } from '../../src/engine/sandbox-runtime.ts';
 import { acceptPolicy, decideOk, inState, pendingKind, proposal, script, setup, submit, until } from '../helpers/orders.ts';
@@ -30,6 +30,8 @@ const worker = agent(
   'test ! -e source.txt && test ! -e "$1/source.txt"',
   callback('read', 'read_file', { path: 'source.txt' }, true, 'source'),
   callback('hidden', 'read_file', { path: '.vigivela/secrets/key.txt' }, false),
+  callback('hardlink', 'read_file', { path: 'alias-key.txt' }, false),
+  callback('guess-hardlink', 'replace_file', { path: 'alias-key.txt', content: 'synthetic private data', expectedDigest: null }, true),
   callback('edit', 'replace_file', edit, true),
   callback('edit', 'replace_file', edit, true), // repeat of an already performed create
   callback('edit', 'replace_file', { ...edit, content: 'wrong' }, false),
@@ -39,13 +41,13 @@ const worker = agent(
 );
 
 test('the brokered worker edits only through the service and the evaluator runs an independent check while its agent waits', async () => {
-  const plan = proposal({ criteria: [
+  const plan = proposal({ deliverables: [{ path: 'result.txt', description: 'The result.' }, { path: 'alias-key.txt', description: 'A guessed file.' }], criteria: [
     { id: 'A', expected: 'result.txt exists', check: { kind: 'tool', tool: 'file_exists', path: 'result.txt' } },
     { id: 'H', expected: 'The result says written.', check: { kind: 'human', instructions: 'Read the result.' } },
   ] });
   const d = await setup({ ...script([{
     match: 'brokered order',
-    intake: [{ respond: 'proposal', proposal: plan, agent: agent(callback('intake-read', 'read_file', { path: 'source.txt' }, true, 'source')) }],
+    intake: [{ respond: 'proposal', proposal: plan, agent: agent(callback('intake-read', 'read_file', { path: 'source.txt' }, true, 'source'), callback('intake-hardlink', 'read_file', { path: 'alias-key.txt' }, false)) }],
     negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'H', procedure: 'Check the result content.' }], needsPerson: [], agent: agent(callback('no-edit', 'replace_file', edit, false)) }],
     execute: [{ respond: 'artifacts', agent: worker, agentProbeWorkspace: true }],
     judge: [{ respond: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', cite: true }], agent: agent(
@@ -56,6 +58,7 @@ test('the brokered worker edits only through the service and the evaluator runs 
   }]), writes: 'work_copy', agentTools: true },
   { 'source.txt': 'source', '.vigivela/secrets/key.txt': 'synthetic private data' }, 'project', wallEnv('srt'));
 
+  linkSync(join(d.project, '.vigivela/secrets/key.txt'), join(d.project, 'alias-key.txt'));
   await acceptPolicy(d, {
     gates: { start: 'auto', accept: 'shadow' },
     acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
@@ -69,6 +72,9 @@ test('the brokered worker edits only through the service and the evaluator runs 
   assert.equal(readFileSync(join(d.project, 'result.txt'), 'utf8'), 'written');
   assert.equal(existsSync(join(d.project, 'outside.txt')), false);
   assert.equal(readFileSync(join(d.project, '.vigivela/secrets/key.txt'), 'utf8'), 'synthetic private data');
+  // The omitted alias has not been read, classified as already imported, or
+  // replaced, even though the fixture guessed its exact bytes.
+  assert.equal(lstatSync(join(d.project, 'alias-key.txt')).nlink, 2);
   const attempts = queryDb<{ process: string | null; process_ended_at: string | null }>(d.sb, "SELECT process, process_ended_at FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId);
   assert.equal(attempts.length, 1);
   assert.ok(attempts[0]?.process && attempts[0].process_ended_at);

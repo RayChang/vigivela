@@ -7,7 +7,7 @@
 // interrupt() whenever the order waits for a person or an executor, and a
 // decision recorded by a handler resumes it.
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
@@ -172,12 +172,13 @@ import { evaluatorCriteria, judgedReviews, judgeFailureSentence, judgeRequest, j
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
+import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
-import { carryExecutable, createWorkCopy, diffWorkCopy, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
+import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
@@ -1891,7 +1892,7 @@ export class Engine {
             this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
           },
           tokensLeft: limitBeforeApproval(this.db, row, executor.chosenBudget)?.left ?? null,
-          read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
+          read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout, executor.agentTools === true),
           list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
           ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
         }),
@@ -2080,10 +2081,11 @@ export class Engine {
     // for this claim. It never writes into the project: after the call the
     // service brings in what the agreement allows (importCandidate).
     let workDir: string | null = null;
-    if (this.executorFor(row.projectId)?.writes === 'work_copy') {
+    const adapter = this.executorFor(row.projectId);
+    if (adapter?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        createWorkCopy(root, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [root])]);
+        createWorkCopy(root, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [root])], adapter.agentTools === true);
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         this.dropWorkCopy(copy);
@@ -2446,7 +2448,7 @@ export class Engine {
 
   // What the project holds at a path: null (nothing), the digest of a plain
   // file, "link:<target>" for a link, or "other".
-  private onDisk(root: string, rel: string): string | null {
+  private onDisk(root: string, rel: string, brokered = false): string | null {
     let file: string;
     try {
       file = resolveForRead(root, rel);
@@ -2455,6 +2457,23 @@ export class Engine {
       throw error;
     }
     try {
+      if (brokered) {
+        const canonical = join(realPath(dirname(file)), basename(file));
+        if (!within(canonical, realPath(root))) return 'other';
+        const stat = lstatSync(canonical);
+        if (stat.isSymbolicLink()) return `link:${readCanonicalLink(canonical)}`;
+        // Omitted source aliases must not become an equality oracle when the
+        // import compares the executor's guessed replacement with the disk.
+        if (!stat.isFile() || stat.nlink !== 1) return 'other';
+        const fd = openCanonicalDescriptor(canonical, false);
+        try {
+          const opened = fstatSync(fd);
+          if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stat.dev || opened.ino !== stat.ino) return 'other';
+          const digest = digestOfOpen(fd);
+          const after = fstatSync(fd);
+          return after.nlink === 1 && after.size === opened.size && after.mtimeMs === opened.mtimeMs ? digest : 'other';
+        } finally { closeSync(fd); }
+      }
       const stat = lstatSync(file);
       if (stat.isSymbolicLink()) return `link:${readlinkSync(file)}`;
       return stat.isFile() ? digestOf(readFileSync(file)) : 'other';
@@ -2567,6 +2586,7 @@ export class Engine {
   private importWorkCopy(row: OrderRow, claim: ClaimRow, attempt: AttemptRow, copy: WorkCopy, manifest: Manifest, record: ImportRecord): void {
     const root = this.requireProject(row.projectId).root;
     const diff = diffWorkCopy(copy, manifest);
+    const brokered = attempt.executor === 'codex-cli' || this.executorFor(row.projectId)?.agentTools === true;
     const { imported, removed, leftOut } = record;
     for (const entry of diff.irregular) {
       leftOut.push({ path: entry.path, change: 'write', reason: 'not_regular', detail: `${entry.path} was not read: ${entry.detail}.`, digest: null, size: entry.size });
@@ -2586,7 +2606,7 @@ export class Engine {
         leftOut.push({ ...base, reason: decision.reason, detail: decision.detail });
         continue;
       }
-      const found = this.onDisk(root, path);
+      const found = this.onDisk(root, path, brokered);
       if (found === null) {
         removed.push(path); // already gone: an earlier run of this import removed it
         continue;
@@ -2612,7 +2632,7 @@ export class Engine {
         continue;
       }
       // The change was made against the version the copy was taken from.
-      const found = this.onDisk(root, file.path);
+      const found = this.onDisk(root, file.path, brokered);
       if (found !== file.digest && found !== was(file.path)) {
         leftOut.push({ ...base, reason: 'conflict', detail: `The project holds another version of ${file.path} than the work copy was made from; the executor's version was not written over it.` });
         continue;
@@ -3527,7 +3547,7 @@ export class Engine {
             context: documents,
             answers: listWorkAnswers(this.db, row.orderId, row.revision),
           }),
-        tools: (callId, signal) => ({ ...this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun), tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft }),
+        tools: (callId, signal) => ({ ...this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, executor.agentTools === true), tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft }),
         invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
         parse: (raw) => parseJudgeResponse(raw, askedIds, true),
       });
@@ -3606,12 +3626,13 @@ export class Engine {
   }
 
   // The tools of one judge call at a review: the project to read, and `run`.
-  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean): JudgeTools {
+  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, brokered: boolean): JudgeTools {
     return this.judgeToolsOn({
       projectId: row.projectId,
       projectRoot,
       tree: root,
       copy: false,
+      brokered,
       callId,
       signal,
       mayRun,
@@ -3635,7 +3656,7 @@ export class Engine {
   // call first needs one and kept for the call: the secrets directories and
   // version control metadata (`NOT_COPIED`) are not in it. Where the tree is a copy already (a canary's), it is
   // that. `drop` removes what was made.
-  private copyHolder(projectId: ProjectId, tree: string, copy: boolean): { shown: () => string; drop: () => void } {
+  private copyHolder(projectId: ProjectId, tree: string, copy: boolean, brokered = false): { shown: () => string; drop: () => void } {
     let held: WorkCopy | null = null;
     let dropped = false;
     return {
@@ -3647,7 +3668,7 @@ export class Engine {
           const made = workCopyAt(this.workBase, newId('att'));
           try {
             // As a canary's copy is made: the hidden paths are in it and the wall covers them, so that they answer here as they always did.
-            createWorkCopy(tree, made, this.kept(projectId).dirs);
+            createWorkCopy(tree, made, this.kept(projectId).dirs, brokered);
           } catch (error) {
             this.dropWorkCopy(made);
             throw new Error(`the copy of the project to run in could not be made: ${(error as Error).message}`);
@@ -3772,6 +3793,7 @@ export class Engine {
     projectRoot: string;
     tree: string;
     copy: boolean;
+    brokered: boolean;
     callId: string;
     signal: AbortSignal;
     mayRun: boolean;
@@ -3792,7 +3814,7 @@ export class Engine {
     if (input.signal.aborted) ending.abort();
     else input.signal.addEventListener('abort', () => ending.abort(), { once: true });
     // Where the commands and the processes of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
-    const holder = this.copyHolder(input.projectId, input.tree, input.copy);
+    const holder = this.copyHolder(input.projectId, input.tree, input.copy, input.brokered);
     const shown = holder.shown;
     const roles = this.homeSpawn(input.home, input.signal, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
     const { projectId, projectRoot, tree, recorder } = input;
@@ -3860,7 +3882,7 @@ export class Engine {
         await roles.end(holder.drop);
       },
       reportUsage: input.reportUsage,
-      read: async (path) => readProjectFile(tree, path, dirs, holdout),
+      read: async (path) => readProjectFile(tree, path, dirs, holdout, input.brokered),
       list: async (path) => listProjectDir(tree, path, dirs, holdout),
       spawn: (argv, options) => roles.spawn(argv, options),
       renew: roles.renew,
@@ -4109,7 +4131,7 @@ export class Engine {
           reportUsage: (entry) => {
             this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
           },
-          read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout),
+          read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout, executor.agentTools === true),
           list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
           ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
         }),
@@ -5042,7 +5064,7 @@ export class Engine {
     const copy = workCopyAt(this.workBase, newId('att'));
     try {
       try {
-        createWorkCopy(project.root, copy, this.kept(projectId).dirs);
+        createWorkCopy(project.root, copy, this.kept(projectId).dirs, run.executor.agentTools === true);
       } catch (error) {
         return { result: referredVariant(c.caseId, variant, `The copy of the project could not be made: ${(error as Error).message}`) };
       }
@@ -5128,6 +5150,7 @@ export class Engine {
         projectRoot: project.root,
         tree,
         copy: true,
+        brokered: run.executor.agentTools === true,
         callId,
         signal,
         mayRun: run.rules.acceptance.evaluatorMayRun,
@@ -5320,7 +5343,12 @@ export class Engine {
           }
           return row;
         };
-        const actions: AgentActions = { read: tools.read, list: tools.list };
+        const tree = request.workDir ?? request.projectRoot;
+        const kept = { dirs: this.dirsAt(tree, request.workDir !== null), holdout: this.holdoutAt(live().projectId, [request.projectRoot, tree]) };
+        const actions: AgentActions = {
+          read: async path => readProjectFile(tree, path, kept.dirs, kept.holdout, true),
+          list: tools.list,
+        };
         if (request.purpose === 'execute') {
           const copy = request.workDir;
           if (copy === null || executor.writes !== 'work_copy') throw new Error('A brokered worker requires an attempt work copy.');

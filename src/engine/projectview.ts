@@ -6,13 +6,14 @@
 // directory of the service, not a project's secrets directory, and never
 // through a link that leaves the project.
 // A file is text and has a size the service is willing to send on.
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, relative, sep } from 'node:path';
 import { digestOf, normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 import { isSecretsDir } from '../project/secrets.ts';
 import { realPath, samePath, within } from './wall.ts';
 import { NOT_COPIED } from './workcopy.ts';
+import { descriptorEntries, openCanonicalDescriptor } from './view-descriptor.ts';
 
 export const VIEW_MAX_FILE_BYTES = 256 * 1024;
 export const VIEW_MAX_ENTRIES = 500;
@@ -62,7 +63,7 @@ function locate(root: string, path: string, hidden: readonly string[], holdout: 
 
 // The text of one file of the project.
 // `holdout` lists the absolute paths a check keeps hidden from this reader.
-export function readProjectFile(root: string, path: string, hidden: readonly string[] = [], holdout: readonly string[] = []): string {
+export function readProjectFile(root: string, path: string, hidden: readonly string[] = [], holdout: readonly string[] = [], brokered = false): string {
   if (isRoot(path)) throw new ViewRefusal('The project root is a directory: list it instead.');
   const real = locate(root, path, hidden, holdout);
   // Only a plain file is opened: opening a pipe would wait for a writer that
@@ -75,7 +76,7 @@ export function readProjectFile(root: string, path: string, hidden: readonly str
   let fd: number;
   try {
     plain(lstatSync(real));
-    fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openCanonicalDescriptor(real, false);
   } catch (error) {
     if (error instanceof ViewRefusal) throw error;
     throw new ViewRefusal(`${path} cannot be read by the service.`);
@@ -83,6 +84,7 @@ export function readProjectFile(root: string, path: string, hidden: readonly str
   try {
     const stat = fstatSync(fd);
     plain(stat);
+    if (brokered && stat.nlink !== 1) throw new ViewRefusal(`${path} is multiply linked, so it is not read.`);
     if (stat.size > VIEW_MAX_FILE_BYTES) throw new ViewRefusal(`${path} has ${stat.size} bytes; a file of more than ${VIEW_MAX_FILE_BYTES} bytes is not read.`);
     const bytes = new Uint8Array(stat.size);
     let at = 0;
@@ -91,6 +93,7 @@ export function readProjectFile(root: string, path: string, hidden: readonly str
       if (n === 0) break;
       at += n;
     }
+    if (brokered && fstatSync(fd).nlink !== 1) throw new ViewRefusal(`${path} became multiply linked, so it is not read.`);
     const read = bytes.subarray(0, at);
     if (read.includes(0)) throw new ViewRefusal(`${path} is not a text file.`);
     try {
@@ -107,30 +110,25 @@ export function readProjectFile(root: string, path: string, hidden: readonly str
 export function listProjectDir(root: string, path: string, hidden: readonly string[] = [], holdout: readonly string[] = []): ViewListing {
   const real = locate(root, path, hidden, holdout);
   const top = real === realpathSync(root);
-  let names: string[];
+  let listed: ViewEntry[];
   try {
     if (!lstatSync(real).isDirectory()) throw new ViewRefusal(`${path} is not a directory: read it instead.`);
-    names = readdirSync(real).sort();
+    listed = descriptorEntries(openCanonicalDescriptor(real, true));
   } catch (error) {
     if (error instanceof ViewRefusal) throw error;
     throw new ViewRefusal(`${path} cannot be read by the service.`);
   }
   // Left out by where an entry really lies, and a hidden path that is a link by its own name too.
-  const hiddenReal = [...hidden.map(realPath), ...holdout.map(realPath), ...holdout];
+  const hiddenReal = [...hidden, ...hidden.map(realPath), ...holdout, ...holdout.map(realPath)];
   const entries: ViewEntry[] = [];
-  for (const name of names) {
-    if (top && [...NOT_COPIED].some(excluded => samePath(excluded, name))) continue;
-    const file = join(real, name);
-    if (hiddenReal.some((dir) => samePath(dir, file))) continue;
-    let kind: ViewEntry['kind'] = 'other';
-    try {
-      const stat = lstatSync(file);
-      kind = stat.isDirectory() ? 'directory' : stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other';
-    } catch {
-      continue; // it went away while the directory was read
-    }
-    entries.push({ name, kind });
+  for (const entry of listed) {
+    if (top && [...NOT_COPIED].some(excluded => samePath(excluded, entry.name))) continue;
+    const file = join(real, entry.name);
+    if (hiddenReal.some(dir => samePath(dir, file))) continue;
+    entries.push(entry);
   }
+  // Preserve the existing deterministic, code-unit ordering.
+  entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   return { entries: entries.slice(0, VIEW_MAX_ENTRIES), more: Math.max(0, entries.length - VIEW_MAX_ENTRIES) };
 }
 

@@ -275,3 +275,16 @@ test.skipIf(process.platform !== 'darwin')('the copy holds no secrets directory 
   assert.deepEqual(Object.keys(manifest).filter((p) => p.toLowerCase().includes('secrets')), []);
   assert.equal(manifest['.Vigivela/policy.json']?.kind, 'file');
 });
+
+test('a brokered copy omits multiply linked source files, including aliases of an excluded file', async () => {
+  const { root, copy, outside } = await project();
+  linkSync(outside, join(root, 'outside-alias'));
+  linkSync(join(root, 'a.txt'), join(root, 'inside-alias'));
+  const manifest = createWorkCopy(root, copy, [], true);
+  assert.equal(existsSync(join(copy.tree, 'outside-alias')), false);
+  assert.equal(existsSync(join(copy.tree, 'inside-alias')), false);
+  assert.equal(manifest['outside-alias'], undefined);
+  assert.equal(manifest['inside-alias'], undefined);
+  assert.equal(manifest['a.txt'], undefined);
+  assert.equal(readFileSync(join(copy.tree, 'src/b.txt'), 'utf8'), 'b\n');
+});

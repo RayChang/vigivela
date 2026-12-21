@@ -2,9 +2,10 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, linkSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listProjectDir, readProjectFile, replaceCopyFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, ViewRefusal } from '../../src/engine/projectview.ts';
+import { openCanonicalDescriptor, descriptorEntries } from '../../src/engine/view-descriptor.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -195,4 +196,28 @@ test('a copy-only replacement requires the digest, protects hidden and aliased p
   linkSync(join(root, 'a.txt'), join(root, 'alias.txt'));
   refusal(() => replaceCopyFile(root, 'alias.txt', 'lost', digestOf('new'), hidden, holdout), /unlinked/);
   assert.equal(readProjectFile(root, 'a.txt'), 'new');
+});
+
+
+test('the broker cannot read a multiply linked file that aliases an excluded file', async () => {
+  const { root } = await project();
+  const kept = join(root, '.vigivela-state');
+  linkSync(join(kept, 'vigivela.db'), join(root, 'alias-secret.txt'));
+  refusal(() => readProjectFile(root, 'alias-secret.txt', [kept], [], true), /linked/);
+});
+
+
+test('a resolved descriptor path refuses an ancestor replaced by a symlink', async () => {
+  const { base, root } = await project();
+  const approvedDirectory = join(root, 'src');
+  const approvedFile = join(approvedDirectory, 'b.txt');
+  const outside = join(base, 'outside');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'b.txt'), 'outside');
+  const opened = openCanonicalDescriptor(approvedFile, false);
+  closeSync(opened);
+  renameSync(approvedDirectory, join(root, 'former-src'));
+  symlinkSync(outside, approvedDirectory);
+  assert.throws(() => openCanonicalDescriptor(approvedFile, false), /could not be opened/);
+  assert.throws(() => descriptorEntries(openCanonicalDescriptor(approvedDirectory, true)), /could not be opened/);
 });
