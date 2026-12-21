@@ -231,8 +231,11 @@ test.skipIf(engineMissing(engine))(`behind the wall (${ENGINE_NAME[engine]}) an 
 
   // The user's own CLI, run by the worker, got nothing and recorded nothing.
   const cli = read(d, 'probe/cli.txt');
-  // darwin: the wall refuses the connection to the service itself (EPERM, which the CLI reports as an internal error), where on Linux the socket is not there to be found.
-  if (MAC) assert.match(cli, /"code": "internal"[^}]*EPERM/);
+  // darwin: the wall refuses the connection to the service itself. Bun reports that refusal as a missing socket and the
+  // path looks reachable, so the CLI takes the socket for one left behind and tries to start a service of its own, which
+  // the wall stops at the state directory, where it may not write (client.ts, unreachable). On Linux the socket is not
+  // there to be found.
+  if (MAC) assert.match(cli, /"code": "internal"[^}]*(EPERM|ENOENT)[^}]*service\.log/, cli);
   else assert.match(cli, /"code": "(project_not_registered|service_unavailable)"/);
   assert.match(cli, /^exit [1-9]/m);
   assert.equal(cli.includes('"stateVersion"'), false, cli);

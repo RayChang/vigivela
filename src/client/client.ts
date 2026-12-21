@@ -3,7 +3,7 @@
 // names it older, and stops it the way a client of protocol 1 did.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { userInfo } from 'node:os';
-import { closeSync, openSync, readFileSync } from 'node:fs';
+import { accessSync, closeSync, constants as fsConstants, lstatSync, openSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Socket } from 'bun';
 import { EXIT, isErrorCode, VigivelaError } from '../core/errors.ts';
@@ -33,6 +33,29 @@ export class ServiceUnreachable extends Error {
 
 // Bun reports a missing socket file and a socket nobody listens on alike.
 const UNREACHABLE_CODES = new Set(['FailedToOpenSocket', 'ENOENT', 'ECONNREFUSED', 'ConnectionRefused']);
+
+// Bun also reports a connection the kernel refused for want of permission with one of those codes: ENOENT from
+// Bun.connect on Linux (Bun 1.3.11), FailedToOpenSocket from fetch. Taken for "no service here", it makes the client
+// start a service of its own beside the one it may not reach. So the path is looked at before: a path this process may
+// not look at, or a socket it may not write to, is a service it may not reach. A socket it may write to and still not
+// connect to is taken for one left by a service that ended, which a new service replaces. The Mac wall's refusal is
+// such a case (Bun 1.4.5 reports it as ENOENT, and the path looks reachable): the client behind it tries to start a
+// service, and the wall stops that at the state directory.
+function unreachable(socketPath: string, code: string): Error {
+  try {
+    lstatSync(socketPath);
+  } catch (error) {
+    const looked = (error as NodeJS.ErrnoException).code;
+    if (looked === 'ENOENT' || looked === 'ENOTDIR') return new ServiceUnreachable(socketPath, code);
+    return new VigivelaError('service_unavailable', `This process may not reach the service at ${socketPath} (${looked ?? 'unknown'}).`);
+  }
+  try {
+    accessSync(socketPath, fsConstants.W_OK);
+  } catch {
+    return new VigivelaError('service_unavailable', `There is a socket at ${socketPath}, but this process may not connect to it.`);
+  }
+  return new ServiceUnreachable(socketPath, code);
+}
 
 // What an interface presents with a request made for a person: its name and
 // the control token of the running service (service/control.ts).
@@ -107,9 +130,9 @@ function exchange(socketPath: string, line: string, timeoutMs: number): Promise<
         sent += n;
       }
     };
-    const unreachable = (error: unknown): void => {
+    const failed = (error: unknown): void => {
       const { code } = error as { code?: string };
-      settle(() => reject(code !== undefined && UNREACHABLE_CODES.has(code) ? new ServiceUnreachable(socketPath, code) : error));
+      settle(() => reject(code !== undefined && UNREACHABLE_CODES.has(code) ? unreachable(socketPath, code) : error));
     };
     Bun.connect({
       unix: socketPath,
@@ -133,10 +156,10 @@ function exchange(socketPath: string, line: string, timeoutMs: number): Promise<
           settle(() => (text.includes('\n') ? resolve(text) : reject(error)));
         },
         connectError(_s, error) {
-          unreachable(error);
+          failed(error);
         },
       },
-    }).catch(unreachable);
+    }).catch(failed);
   });
 }
 
@@ -154,7 +177,7 @@ async function olderRequest<T>(socketPath: string, method: 'health' | 'shutdown'
     res = await fetch(`http://localhost/rpc/${method}`, { unix: socketPath, method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     const { code, name } = error as { code?: string; name?: string };
-    if (code !== undefined && UNREACHABLE_CODES.has(code)) throw new ServiceUnreachable(socketPath, code);
+    if (code !== undefined && UNREACHABLE_CODES.has(code)) throw unreachable(socketPath, code);
     if (name === 'TimeoutError') throw new VigivelaError('service_unavailable', `The service did not answer within ${timeoutMs} ms.`);
     throw error;
   }

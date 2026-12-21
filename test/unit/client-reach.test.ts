@@ -1,0 +1,66 @@
+// What the client takes for "no service here", after which it starts one. On Linux, Bun reports a connection the kernel
+// refused for want of permission as ENOENT, the code of a socket that is not there (Bun 1.3.11); on a Mac it reports it as
+// a failure of its own (Bun 1.4.5). Either way a process that may not reach the service must not take that for a missing
+// service and start one of its own beside it.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
+import { join } from 'node:path';
+import { probe } from '../../src/client/client.ts';
+import type { VigivelaPaths } from '../../src/core/paths.ts';
+import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
+
+const servers: Server[] = [];
+const locked: string[] = [];
+
+afterEach(async () => {
+  for (const path of locked.splice(0)) chmodSync(path, 0o700);
+  await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  await cleanup();
+});
+
+const pathsAt = (socketPath: string, stateDir: string): VigivelaPaths => ({ socketPath, stateDir }) as VigivelaPaths;
+
+async function listening(socketPath: string): Promise<void> {
+  const server = createServer((c) => c.end());
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()));
+}
+
+const asRoot = process.getuid?.() === 0;
+
+test('no socket at the path is no service, and the client may start one', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  assert.equal(await probe(pathsAt(join(dir, 'vigivela.sock'), dir)), undefined);
+});
+
+test('a socket left by a service that ended is no service, and the client may start one', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  const socketPath = join(dir, 'vigivela.sock');
+  const listener = Bun.spawn([process.execPath, '-e', `require('node:net').createServer(() => {}).listen(${JSON.stringify(socketPath)})`], { stdout: 'ignore', stderr: 'ignore' });
+  await waitFor('the listener', async () => (existsSync(socketPath) ? true : undefined), 5000);
+  listener.kill('SIGKILL');
+  await listener.exited;
+  assert.equal(existsSync(socketPath), true, 'the socket is left behind');
+  assert.equal(await probe(pathsAt(socketPath, dir)), undefined);
+});
+
+test.skipIf(asRoot)('a socket in a directory this process may not enter is not taken for no service', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  const run = join(dir, 'run');
+  mkdirSync(run, { mode: 0o700 });
+  const socketPath = join(run, 'vigivela.sock');
+  await listening(socketPath);
+  chmodSync(run, 0o000);
+  locked.push(run);
+  await assert.rejects(probe(pathsAt(socketPath, dir)), (error: Error) => error.name !== 'ServiceUnreachable');
+});
+
+test.skipIf(asRoot)('a socket this process may not connect to is not taken for no service', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  const socketPath = join(dir, 'vigivela.sock');
+  await listening(socketPath);
+  chmodSync(socketPath, 0o000);
+  await assert.rejects(probe(pathsAt(socketPath, dir)), (error: Error) => error.name !== 'ServiceUnreachable');
+});
