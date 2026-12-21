@@ -38,7 +38,7 @@ test('the program is asked in Vigivela\'s own login directory, not in the one th
   assert.equal(existsSync(ours), false);
   const without = await choose(d, 'claude-code', ['--billing', 'subscription:max']);
   assert.notEqual(without.code, 0, 'the owner\'s own login is not used');
-  assert.match(without.stdout + without.stderr, /run .{1,2}vigivela setup.{1,2} to sign in\./);
+  assert.match(without.stdout + without.stderr, /run .{1,2}vigivela login.{1,2} to sign in\./);
   assert.ok(d.fake.configDirs().length > 0, 'the program was asked');
   assert.deepEqual([...new Set(d.fake.configDirs())], [ours], 'every start of the program named Vigivela\'s directory, never the service\'s own');
 
@@ -147,6 +147,6 @@ test('a place that fails its checks is no login: the service starts, the check s
   const chosen = await choose(d, 'claude-code', ['--billing', 'subscription:max']);
   assert.notEqual(chosen.code, 0);
   const said = chosen.stdout + chosen.stderr;
-  assert.match(said, /vigivela setup/);
+  assert.match(said, /vigivela login/);
   assert.ok(!said.includes(enclosing), 'no directory is named');
 });

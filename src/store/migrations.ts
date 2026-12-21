@@ -899,6 +899,37 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // The exchanges of Vigivela's own login of Claude Code (src/store/login-exchanges.ts): one row for each, recorded before
+    // its first rename. who is the person who signed in, payer the plan that pays (never an account). The state goes
+    // wanted, renamed, done, or else failed; a finished row (done or failed) is never changed again, and none is deleted.
+    version: 23,
+    sql: `
+      CREATE TABLE login_exchanges (
+        exchange_id TEXT PRIMARY KEY,
+        who TEXT NOT NULL,
+        payer TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        state TEXT NOT NULL CHECK (state IN ('wanted', 'renamed', 'done', 'failed')),
+        reason TEXT,
+        CHECK ((ended_at IS NULL) = (state IN ('wanted', 'renamed')))
+      );
+
+      CREATE TRIGGER login_exchanges_finished_stay
+      BEFORE UPDATE ON login_exchanges
+      WHEN OLD.state IN ('done', 'failed')
+      BEGIN
+        SELECT RAISE(ABORT, 'a finished exchange of the login is kept as it was');
+      END;
+
+      CREATE TRIGGER login_exchanges_are_not_deleted
+      BEFORE DELETE ON login_exchanges
+      BEGIN
+        SELECT RAISE(ABORT, 'exchanges of the login are kept');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

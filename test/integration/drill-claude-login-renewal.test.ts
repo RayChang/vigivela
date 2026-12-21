@@ -187,9 +187,9 @@ test('where no wall is in force, or a key pays, there is no renewal', async () =
 
 // --- Criterion 8: a login that has ended ---------------------------------------------------------------------------
 
-const SETUP_SENTENCE = /vigivela setup/;
+const SETUP_SENTENCE = /vigivela login/;
 
-test('a renewal that fails with the status saying the program is not logged in: no run is made, and the order waits as login with the sentence naming vigivela setup', async () => {
+test('a renewal that fails with the status saying the program is not logged in: no run is made, and the order waits as login with the sentence naming vigivela login', async () => {
   const d = await renewing({ renewal: [{ end: true }], scenarios: [GREETING] });
   const orderId = await submit(d, 'Write a greeting file');
   const waiting = await until(d, orderId, 'the wait', waitingOn('executor_login'));

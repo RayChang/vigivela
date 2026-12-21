@@ -98,9 +98,25 @@
 //                                   the rename of the login file worked ("rename"; null where it did not renew) and whether the lock directory
 //                                   existed at its real path ("lockExists"), as JSON to that file.
 //
+// The plan in each login file (all opt-in; for `vigivela login`):
+//   The login file may hold "auth": { ... }, the fields `auth status` answers with. A status asked in a directory whose login
+//   file has it answers that, so that two logins answer differently, each by its own directory. A drill writes the former login's
+//   file with it; the stand-in's own sign-in writes it from "authLogin.auth". A login file that is there and cannot be read
+//   (half a login) says not logged in, whatever the script's "auth". Every status and run is noted with a digest of the "marker"
+//   of the login file it saw (`marker`: the first 8 hex digits of its SHA-256, null where it has none), so a drill can tell
+//   which login a call ran on without the word itself being in any note.
+//   "authLogin": { "marker": "<word>", "auth": {...} }    the made-up login's marker (default "made-up-login-marker") and plan
+//   "authLogin": { "wait": true }       the sign-in shows its address, then waits until it is broken off (SIGINT or SIGTERM); it
+//                                       writes nothing, and a break-off ends it with that signal
+//   "authLogin": { "nothing": true }    the sign-in ends with 0 and writes nothing (signed in to nothing)
+//   "authLogin": { "half": true }       the sign-in writes half a login (a file that cuts off in the middle) and ends with 0
+//   "authLogin": { "fail": true }       the sign-in ends with 1 and writes nothing (as before)
+//   The marker of a login is a planted word where a drill sets one: no output, log or record of the service may hold it.
+//
 // Behind a wall the directory is read-only: the calls are then not noted, and
 // every call is the first of its kind.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -119,7 +135,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   renewal?: Record<string, unknown>[];
   renewalLockHoldMs?: number;
   renewalProbe?: { write?: string[]; read?: string[]; into: string };
-  authLogin?: { fail?: boolean; tryKeychain?: boolean };
+  authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
   // A word written into the lines of a stream that are not the result.
   planted?: string;
 };
@@ -135,7 +151,7 @@ function note(record: Record<string, unknown>): void {
 // The login of the stand-in, where a script has "tokens": its own file in the login directory.
 const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? homedir(), '.claude');
 const loginPath = join(configDir, '.credentials.json');
-type Login = { fake?: boolean; marker?: string; freshUntil?: number | null; ended?: boolean };
+type Login = { fake?: boolean; marker?: string; freshUntil?: number | null; ended?: boolean; auth?: Record<string, unknown> };
 function readLogin(): Login | null {
   try {
     return JSON.parse(readFileSync(loginPath, 'utf8')) as Login;
@@ -143,6 +159,10 @@ function readLogin(): Login | null {
     return null;
   }
 }
+// A login file that is there and cannot be read (half a login).
+const broken = (): boolean => existsSync(loginPath) && readLogin() === null;
+// What the notes say of a login file's marker: a short digest, never the word (the marker is in no log line).
+const markerId = (login: Login | null): string | null => (typeof login?.marker === 'string' ? createHash('sha256').update(login.marker).digest('hex').slice(0, 8) : null);
 const loggedOut = (login: Login | null): boolean => login === null || login.ended === true;
 const ranOut = (login: Login): boolean => typeof login.freshUntil === 'number' && login.freshUntil <= Date.now();
 // Written as the real program writes its login: a file beside it, renamed over it.
@@ -165,11 +185,12 @@ if (args[0] === '--version') {
 }
 
 if (args[0] === 'auth' && args[1] === 'status') {
-  note({ kind: 'auth' });
+  const seen = readLogin();
+  note({ kind: 'auth', marker: markerId(seen) });
   const auth =
-    script.tokens !== undefined && loggedOut(readLogin())
+    broken() || (script.tokens !== undefined && loggedOut(seen))
       ? { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }
-      : ((process.env.ANTHROPIC_API_KEY !== undefined ? script.authWithKey : undefined) ?? script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' });
+      : (seen?.auth ?? (process.env.ANTHROPIC_API_KEY !== undefined ? script.authWithKey : undefined) ?? script.auth ?? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' });
   // The real program prints the account too; the service must not carry it anywhere.
   process.stdout.write(`${JSON.stringify({ ...auth, email: 'someone@example.invalid', orgName: 'Example Org' })}\n`);
   process.exit(auth.loggedIn === true ? 0 : 1);
@@ -199,8 +220,21 @@ if (args[0] === 'auth' && args[1] === 'login') {
     process.stderr.write('fake claude: the sign-in failed\n');
     process.exit(1);
   }
+  if (options.wait === true) {
+    // Until it is broken off: a signal ends it.
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (options.nothing === true) {
+    process.stdout.write('fake claude: ended, signed in to nothing\n');
+    process.exit(0);
+  }
   mkdirSync(configDir, { recursive: true });
-  writeLogin({ fake: true, marker: 'made-up-login-marker', freshUntil: script.tokens === undefined ? null : Date.now() + script.tokens.lifetimeMs, ended: false });
+  if (options.half === true) {
+    writeFileSync(loginPath, '{"fake":true,"marker":"half-a-login","freshUn', { mode: 0o600 });
+    process.exit(0);
+  }
+  writeLogin({ fake: true, marker: options.marker ?? 'made-up-login-marker', freshUntil: script.tokens === undefined ? null : Date.now() + script.tokens.lifetimeMs, ended: false, ...(options.auth === undefined ? {} : { auth: options.auth }) });
   process.stdout.write('fake claude: signed in\n');
   process.exit(0);
 }
@@ -423,7 +457,7 @@ try {
 } catch {
   // Read-only behind a wall.
 }
-note({ kind: 'print', purpose, n, scenario: scenario?.match, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
+note({ kind: 'print', marker: markerId(readLogin()), purpose, n, scenario: scenario?.match, argv: args, cwd: process.cwd(), prompt, pid: process.pid, hasApiKey: process.env.ANTHROPIC_API_KEY !== undefined });
 
 // A login kept in the keychain is not there for a program behind a wall (the
 // wall closes the keychain's services): the real program then answers that

@@ -583,6 +583,8 @@ test('the machine\'s default does not change a project that chose before it: its
 
 const TOKENS = { lifetimeMs: 3_600_000 };
 const loginDirOf = (sb: Sandbox): string => join(sb.base, 'vigivela-claude', 'login');
+// The program's own sign-in runs into the new place, and the service exchanges it with the login in force (`vigivela login`).
+const signInDirOf = (sb: Sandbox): string => join(sb.base, 'vigivela-claude-new', 'login');
 
 test.skipIf(!canTalk)('(13) the choice has two levels: what is found, then who pays; a key leads to the key questions, and nothing is saved before an answer', async () => {
   const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
@@ -624,7 +626,8 @@ test.skipIf(!canTalk)('(13) a subscription with Vigivela\'s login missing: setup
   // The stand-in ran once, with Vigivela's directory, and its login is a file there.
   const logins = m.fake.logins();
   assert.equal(logins.length, 1);
-  assert.equal(logins[0]?.configDir, own);
+  assert.equal(logins[0]?.configDir, signInDirOf(m.sb), 'the program signed in into the new place, which the service then exchanged');
+  assert.equal(existsSync(join(m.sb.base, 'vigivela-claude-new')), false);
   assert.ok(existsSync(join(own, '.credentials.json')));
   assert.equal(statSync(join(m.sb.base, 'vigivela-claude')).mode & 0o777, 0o700);
   assert.equal(signed.includes('made-up-login-marker'), false, 'setup shows nothing of the login');
@@ -692,7 +695,7 @@ test.skipIf(!canTalk)('(13) the sign-in is started with the wall off too: Vigive
   t.send('1\n');
   const signed = await t.waitFor('3 of 3  Try it');
   assert.ok(signed.includes(`ok    signed in for Vigivela; the login is kept at ${own}`), signed);
-  assert.deepEqual(m.fake.logins().map((l) => l.configDir), [own]);
+  assert.deepEqual(m.fake.logins().map((l) => l.configDir), [signInDirOf(m.sb)]);
   assert.ok(existsSync(join(own, '.credentials.json')));
   t.send('\x04');
   await t.end();

@@ -315,7 +315,7 @@ test('a used-up limit and a refused login are the executor being unavailable, wi
     const login = read(result({ is_error: true, api_error_status: status, result: 'invalid token' }));
     assert.deepEqual([login.kind, login.kind === 'unavailable' && login.reason], ['unavailable', 'login']);
     // The remedy is said: Vigivela renews the login before each run; one that is still refused has ended.
-    assert.equal(login.kind === 'unavailable' ? login.detail : '', `Claude Code's login was refused (${status}): invalid token Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela setup" to sign in again.`);
+    assert.equal(login.kind === 'unavailable' ? login.detail : '', `Claude Code's login was refused (${status}): invalid token Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela login" to sign in again.`);
   }
 });
 
@@ -785,7 +785,7 @@ test('a login that ended, a renewal that reached a model, and a hold each stop t
   };
   const ended = await run('login_ended');
   assert.equal(ended.started, 0);
-  assert.deepEqual(ended.response.kind === 'unavailable' ? [ended.response.reason, ended.response.detail, ended.response.hold] : null, ['login', 'Vigivela has no login of its own for Claude Code here. Run "vigivela setup" to sign in.', undefined]);
+  assert.deepEqual(ended.response.kind === 'unavailable' ? [ended.response.reason, ended.response.detail, ended.response.hold] : null, ['login', 'Vigivela has no login of its own for Claude Code here. Run "vigivela login" to sign in.', undefined]);
   const reached = await run('reached_model', { heldBy: { orderId: 'ord_1', tryoutId: null } });
   assert.equal(reached.started, 0);
   assert.ok(reached.response.kind === 'unavailable' && reached.response.reason === 'billing' && reached.response.hold === true && reached.response.usage.length === 0);
@@ -813,13 +813,13 @@ test('a run that fails as login is renewed again: renewed or failed is a retryab
   for (const outcome of ['renewed', 'failed'] as const) {
     const r = await refusedRun(outcome);
     assert.ok(r.kind === 'error' && r.retryable === true, outcome);
-    assert.match(r.kind === 'error' ? r.message : '', /may have ended: run "vigivela setup"/);
+    assert.match(r.kind === 'error' ? r.message : '', /may have ended: run "vigivela login"/);
   }
   const current = await refusedRun('current');
   assert.ok(current.kind === 'unavailable' && current.reason === 'login');
-  assert.match(current.kind === 'unavailable' ? current.detail : '', /still refused has ended: run "vigivela setup"/);
+  assert.match(current.kind === 'unavailable' ? current.detail : '', /still refused has ended: run "vigivela login"/);
   const ended = await refusedRun('login_ended');
-  assert.ok(ended.kind === 'unavailable' && ended.reason === 'login' && ended.detail.includes('vigivela setup'));
+  assert.ok(ended.kind === 'unavailable' && ended.reason === 'login' && ended.detail.includes('vigivela login'));
   const reached = await refusedRun('reached_model');
   assert.ok(reached.kind === 'unavailable' && reached.reason === 'billing' && reached.hold === true);
 });
@@ -852,7 +852,7 @@ test('in a try-out a renewal that reached a model fails it as billing with the u
   assert.equal(reached.started.length, 0);
   const ended = renewing('login_ended');
   const second = await new ClaudeCodeExecutor(SETTINGS, async () => READY).tryout(30, { spawn: ended.tools.spawn, renew: ended.tools.renew }, new AbortController().signal);
-  assert.ok(second.kind === 'failed' && second.failure === 'login' && second.detail.includes('vigivela setup'));
+  assert.ok(second.kind === 'failed' && second.failure === 'login' && second.detail.includes('vigivela login'));
 });
 
 test('each run of a judging role has its own renewal: a judgment that may run commands makes two', async () => {

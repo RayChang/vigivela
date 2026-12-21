@@ -1413,3 +1413,63 @@ export interface AuditsView {
   projectId: ProjectId;
   audits: AuditEntry[];
 }
+
+// --- `vigivela login`: a change of Vigivela's own login of Claude Code ---------------------------------------
+// The five requests of the exchange. Each acts in a person's name, so each goes under the control token. They are
+// answered by src/service/login.ts. Nothing of a login is in any request or answer: the new place's path, the payer
+// (a plan, never an account) and the state of the reservation are all they carry.
+
+export const LOGIN_METHODS = ['login.prepare', 'login.check', 'login.replace', 'login.exchange', 'login.cancel'] as const;
+export type LoginMethod = (typeof LOGIN_METHODS)[number];
+
+export function isLoginMethod(value: string): value is LoginMethod {
+  return (LOGIN_METHODS as readonly string[]).includes(value);
+}
+
+// login.prepare { requester }: the service made the new place anew and reserved it.
+export interface LoginPrepareResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  reservation: string;
+  // Where the program's own sign-in keeps its login (its CLAUDE_CONFIG_DIR), inside the new place.
+  dir: string;
+  // The program to sign in with; null where it is not found.
+  program: string | null;
+  // The reservation lapses after this many seconds without a login.exchange question.
+  lapseSeconds: number;
+}
+
+// A project, or the machine's default, whose agreed payer is not the one the new login has.
+export interface LoginPayerDifference {
+  kind: 'project' | 'machine';
+  projectId: string | null;
+  root: string | null;
+  agreed: string;
+}
+
+// login.check { reservation }: the new login is a login, and this is who pays for it.
+export interface LoginCheckResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  payer: string;
+  differing: LoginPayerDifference[];
+  // Where there is no login of Vigivela's own yet: the exchange leaves out its first rename.
+  first: boolean;
+}
+
+// login.replace { reservation, payer, requester }: the exchange is wanted. In this version it is made at once, or refused
+// with claim_conflict (details.running) while any Claude Code program runs; the reservation and the new login are kept.
+export interface LoginReplaceResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  state: 'wanted';
+}
+
+// login.exchange { reservation }: the state of the reservation. Each question keeps it alive.
+export type LoginExchangeState =
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'holds' }
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'done' }
+  | { schemaVersion: typeof SCHEMA_VERSION; state: 'ended'; reason: string };
+
+// login.cancel { reservation }: nothing changes, and the new place is cleared.
+export interface LoginCancelResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  cancelled: boolean;
+}

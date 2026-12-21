@@ -259,7 +259,7 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
   // The answer is not repeated in the message: it holds the account's details.
   if (!isRecord(status)) return unavailable(version, `"${name} auth status --json" did not answer with its status${answer.failed ? ` (${answer.failed})` : ''}.`);
   if (status.loggedIn !== true) {
-    return { status: 'login_required', program, version, billingSource: null, detail: "Claude Code is not logged in with Vigivela's own login: it is missing or has ended; run \"vigivela setup\" to sign in." };
+    return { status: 'login_required', program, version, billingSource: null, detail: "Claude Code is not logged in with Vigivela's own login: it is missing or has ended; run \"vigivela login\" to sign in." };
   }
   if (options.loginAsFile === true && !existsSync(claudeCodeNeeds(env, program).read[1] ?? '')) {
     return {
@@ -284,7 +284,7 @@ interface Stop {
   usage: UsageEntry[];
 }
 
-const RENEWED_RETRY = `Claude Code's login was refused during the run. Vigivela renewed it, so the call is tried again; if this lasts, the login may have ended: run "vigivela setup" to sign in again.`;
+const RENEWED_RETRY = `Claude Code's login was refused during the run. Vigivela renewed it, so the call is tried again; if this lasts, the login may have ended: run "vigivela login" to sign in again.`;
 
 const heldWhere = (by: RenewResult['heldBy']): string =>
   by === null ? '' : by.orderId !== null ? ` (set in order ${by.orderId})` : by.tryoutId !== null ? ` (set in try-out ${by.tryoutId})` : by.canaryRunId != null ? ` (set in canary run ${by.canaryRunId})` : '';
@@ -1041,7 +1041,7 @@ function failedResult(result: Record<string, unknown>, usage: UsageEntry[], sour
     const passes = source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? limitPasses(exit) : null;
     return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(passes === null ? {} : { passes }) };
   }
-  if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela setup" to sign in again.`, usage };
+  if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela login" to sign in again.`, usage };
   const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
   return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
 }

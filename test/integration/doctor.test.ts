@@ -112,7 +112,7 @@ test('an agent that is logged out is not ready, and the remedy is Vigivela\'s ow
   const { code, view: v } = await view(d.sb, d.project);
   assert.equal(code, EXIT.failure);
   assert.equal(find(v, 'project_executor')?.level, 'problem');
-  assert.match(find(v, 'project_executor')?.remedy ?? '', /vigivela setup/);
+  assert.match(find(v, 'project_executor')?.remedy ?? '', /vigivela login/);
   assert.doesNotMatch(find(v, 'project_executor')?.remedy ?? '', /as that user|\(\/login\)/);
   assert.equal(find(v, 'executor', 'claude-code')?.level, 'attention');
   // Outside the project the same machine has no agent to work with at all.

@@ -78,4 +78,4 @@ export function checkClaudeLogin(env: NodeJS.ProcessEnv, paths: { stateDir: stri
 }
 
 // What a check before a run says where there is no login of Vigivela's own.
-export const NO_OWN_LOGIN = 'Vigivela has no login of its own for Claude Code here. Run "vigivela setup" to sign in.';
+export const NO_OWN_LOGIN = 'Vigivela has no login of its own for Claude Code here. Run "vigivela login" to sign in.';

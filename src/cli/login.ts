@@ -1,0 +1,232 @@
+// `vigivela login`: sign in to a coding agent again, for Vigivela's own login. The owner's command only starts the program's
+// own sign-in and asks the owner; the service makes the exchange (src/service/login.ts). It asks which coding agent, whether
+// or not a login is there. Setup signs in through the same steps (`signInAndExchange`). Nothing of a login passes through
+// here: the sign-in is the agent's own, and the service checks and moves what it wrote.
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, realpathSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
+import { connect, readControlToken, rpc } from '../client/client.ts';
+import type { LoginCancelResult, LoginCheckResult, LoginExchangeState, LoginMethod, LoginPrepareResult, LoginReplaceResult } from '../core/contracts.ts';
+import { EXIT, VigivelaError } from '../core/errors.ts';
+import { resolvePaths } from '../core/paths.ts';
+import type { LoginShowResult, RpcMethod } from '../core/protocol.ts';
+import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
+import { keychainClosedProfile, signInCommand } from './format.ts';
+import { ask, yesNo } from './interactive.ts';
+
+const SIGN_IN_PROFILE_WORDS = 'On a Mac it runs under a profile that closes the keychain, so that the login is kept as a file.';
+
+// How often the command asks the service about its reservation (the service lets it lapse after 60 seconds without a question).
+const askEveryMs = (): number => {
+  const named = Number(process.env.VIGIVELA_LOGIN_ASK_MS);
+  return Number.isFinite(named) && named > 0 ? named : 5000;
+};
+
+const out = (text = ''): void => void process.stdout.write(`${text}\n`);
+
+function currentUser(): string | null {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
+  }
+}
+
+async function call<T>(method: RpcMethod | LoginMethod, params: unknown, timeoutMs?: number): Promise<T> {
+  const paths = resolvePaths();
+  await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
+  return rpc<T>(paths.socketPath, method as RpcMethod, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
+}
+
+// The program's own sign-in, started in the owner's terminal with `dir` as its configuration directory. On a Mac under the
+// profile that closes the keychain, so that the login is kept as a file. While it runs the service is asked about the
+// reservation. True when it ended with 0.
+async function runSignIn(program: string, dir: string): Promise<boolean> {
+  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(dir), 0o700);
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
+  let argv = [program, 'auth', 'login'];
+  if (process.platform === 'darwin') {
+    const real = (path: string): string => {
+      try {
+        return realpathSync(path);
+      } catch {
+        return path;
+      }
+    };
+    argv = ['/usr/bin/sandbox-exec', '-p', keychainClosedProfile([homedir(), real(homedir())], RENEWAL_CLOSE_SERVICES), ...argv];
+  }
+  return new Promise<boolean>((done) => {
+    const child = spawn(argv[0] ?? program, argv.slice(1), { env, stdio: 'inherit' });
+    child.once('error', () => done(false));
+    child.once('close', (code) => done(code === 0));
+  });
+}
+
+export type SignInResult = 'done' | 'cancelled' | 'failed';
+
+// What runs, as the service named it (the turns of its own account): nothing of a login.
+function runningWords(error: VigivelaError): string {
+  const running = error.details?.running;
+  return Array.isArray(running) ? running.filter((r): r is string => typeof r === 'string').join(', ') : 'Claude Code programs';
+}
+
+// The steps of a sign-in, for `vigivela login` and for setup. `own`: where the login is kept (for the words only).
+// Returns 'done' when the new login is in place, 'cancelled' when the owner said no or broke it off, 'failed' otherwise;
+// nothing is changed in the last two.
+export async function signInAndExchange(own: string): Promise<SignInResult> {
+  const requester = currentUser();
+  let reservation: string | null = null;
+  let broken = false;
+  const cancel = async (): Promise<void> => {
+    if (reservation === null) return;
+    const id = reservation;
+    reservation = null;
+    await call<LoginCancelResult>('login.cancel', { reservation: id }).catch(() => undefined);
+  };
+  // Ctrl-C: the reservation is given up. The program's own sign-in gets the same signal from the terminal.
+  const onInterrupt = (): void => {
+    broken = true;
+    void cancel();
+  };
+  process.on('SIGINT', onInterrupt);
+  let beat: ReturnType<typeof setInterval> | undefined;
+  try {
+    let prepared: LoginPrepareResult;
+    try {
+      prepared = await call<LoginPrepareResult>('login.prepare', { requester });
+    } catch (error) {
+      if (!(error instanceof VigivelaError)) throw error;
+      out(`  problem  ${error.message}`);
+      return 'failed';
+    }
+    reservation = prepared.reservation;
+    if (prepared.program === null) {
+      out('  Claude Code is not installed for the service, so it cannot be signed in.');
+      await cancel();
+      return 'failed';
+    }
+    // From here the service is asked about the reservation every few seconds, also while the owner signs in and answers.
+    beat = setInterval(() => {
+      if (reservation !== null) void call<LoginExchangeState>('login.exchange', { reservation }).catch(() => undefined);
+    }, askEveryMs());
+    out(`  Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${own}`);
+    if (process.platform === 'darwin') out(`  ${SIGN_IN_PROFILE_WORDS}`);
+    const ended = await runSignIn(prepared.program, prepared.dir);
+    if (broken) {
+      await cancel();
+      out('  Broken off. Nothing was changed.');
+      return 'cancelled';
+    }
+    if (!ended) {
+      out('  problem  The sign-in did not finish, so nothing was changed.');
+      await cancel();
+      return 'failed';
+    }
+    let checked: LoginCheckResult;
+    try {
+      checked = await call<LoginCheckResult>('login.check', { reservation });
+    } catch (error) {
+      if (!(error instanceof VigivelaError)) throw error;
+      out(`  problem  The sign-in did not finish, so nothing was changed. ${error.message}`);
+      await cancel();
+      return 'failed';
+    }
+    if (checked.differing.length > 0) {
+      out(`  The new login is paid for by ${checked.payer}. These agreed to another payer:`);
+      for (const d of checked.differing) out(`    ${d.kind === 'machine' ? "this machine's default executor" : d.root}: ${d.agreed}`);
+      out('  Their orders will wait for billing until each is chosen again with "vigivela config executor claude-code --billing <payer>".');
+      const yes = await yesNo('  Exchange the login anyway? [y/N] ', false);
+      if (yes !== true || broken) {
+        await cancel();
+        out('  Nothing was changed: the former login is in force.');
+        return 'cancelled';
+      }
+    }
+    for (;;) {
+      try {
+        await call<LoginReplaceResult>('login.replace', { reservation, payer: checked.payer, requester });
+        break;
+      } catch (error) {
+        if (!(error instanceof VigivelaError) || error.code !== 'claim_conflict') {
+          if (error instanceof VigivelaError) {
+            out(`  problem  ${error.message}`);
+            await cancel();
+            return 'failed';
+          }
+          throw error;
+        }
+        out(`  Not now: ${runningWords(error)} run. The sign-in is kept; you need not sign in again.`);
+        const again = await yesNo('  Try again? [Y/n] ', true);
+        if (again !== true || broken) {
+          await cancel();
+          out('  Nothing was changed: the former login is in force.');
+          return 'cancelled';
+        }
+      }
+    }
+    for (;;) {
+      const state = await call<LoginExchangeState>('login.exchange', { reservation });
+      if (state.state === 'done') break;
+      if (state.state === 'ended') {
+        out(`  problem  ${state.reason}`);
+        reservation = null;
+        return 'failed';
+      }
+      await delay(100);
+    }
+    reservation = null;
+    out(`  ok    signed in for Vigivela; the login is kept at ${own}`);
+    return 'done';
+  } finally {
+    if (beat !== undefined) clearInterval(beat);
+    process.off('SIGINT', onInterrupt);
+  }
+}
+
+// The command's own words for the sign-in it would start, outside a terminal.
+async function wouldDo(): Promise<string> {
+  let command = '';
+  try {
+    const login = await call<LoginShowResult>('login.show', {});
+    if (login.ok && login.dir !== null && login.program !== null) {
+      const enclosing = dirname(login.dir);
+      command = ` It would start: ${signInCommand(join(dirname(enclosing), `${basename(enclosing)}-new`, 'login'), login.program)} (into a new place, not over the login in force). ${SIGN_IN_PROFILE_WORDS}`;
+    }
+  } catch {
+    // Nothing more to name.
+  }
+  return `Outside a terminal, vigivela login starts nothing and changes nothing. In a terminal it asks which coding agent to sign in to, starts that agent's own sign-in,${command ? '' : ' '}checks the login and who pays, and puts it in the place of the former login.${command}`;
+}
+
+export async function cmdLogin(args: string[]): Promise<number> {
+  let values;
+  try {
+    ({ values } = parseArgs({ args, allowPositionals: false, strict: true, options: { json: { type: 'boolean' } } }));
+  } catch (error) {
+    throw new VigivelaError('usage', `${(error as Error).message} Run "vigivela help".`);
+  }
+  const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  if (values.json === true || !terminal) throw new VigivelaError('usage', await wouldDo());
+  out('Signs in again for Vigivela. Which coding agent do you sign in to?');
+  out('  1  Claude Code');
+  out('  2  Codex CLI     not available in this version of Vigivela');
+  let pick = await ask('Choose (no default): ');
+  for (;;) {
+    if (pick === null) return EXIT.failure;
+    pick = pick.trim();
+    if (pick === '1') break;
+    out(pick === '2' ? 'Codex CLI is not available in this version of Vigivela.' : '');
+    pick = await ask('Type 1 or 2: ');
+  }
+  const login = await call<LoginShowResult>('login.show', {});
+  if (!login.ok || login.dir === null) {
+    out(login.reason ?? "Vigivela's login for Claude Code cannot be kept here.");
+    return EXIT.failure;
+  }
+  const result = await signInAndExchange(login.dir);
+  return result === 'done' ? EXIT.ok : EXIT.failure;
+}

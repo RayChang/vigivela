@@ -1,6 +1,7 @@
 // Helpers for drills with the Claude Code adapter: a stand-in program takes
 // the place of `claude`, so no drill uses the network, a login or a model.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -66,7 +67,10 @@ export interface FakeScript {
   renewalProbe?: RenewalProbe;
   // The program's own sign-in (`auth login`): `fail` ends it with an error; `tryKeychain` has it try a write under the
   // home's Library/Keychains and note what it was told (a Mac drill).
-  authLogin?: { fail?: boolean; tryKeychain?: boolean };
+  // `wait`: waits until it is broken off, writing nothing; `nothing`: ends with 0 writing nothing; `half`: writes half a login and
+  // ends with 0; `marker` and `auth`: the made-up login's marker (a planted word) and the plan its login file keeps, which `auth
+  // status` answers in that login's directory (see the stand-in).
+  authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
 }
 
 export interface FakeCall {
@@ -80,6 +84,8 @@ export interface FakeCall {
   hasApiKey?: boolean;
   // A run that was refused because its login ran out (`tokens`): it is noted with n 0 and does not use up a step.
   stale?: boolean;
+  // A digest of the marker of the login file a status or a run saw (`markerId`; null where there was none): which login the call ran on.
+  marker?: string | null;
   // A sign-in (`login`): the CLAUDE_CONFIG_DIR it saw, and what its try at the keychain's folder was told.
   configDir?: string;
   keychain?: string;
@@ -103,6 +109,9 @@ export interface FakeClaude {
   remove(): Promise<void>;
   install(): Promise<void>;
 }
+
+// What a call's `marker` holds for a login file whose marker is `word`.
+export const markerId = (word: string): string => createHash('sha256').update(word).digest('hex').slice(0, 8);
 
 export const SUBSCRIPTION = { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' };
 export const BILLING = 'subscription:max';

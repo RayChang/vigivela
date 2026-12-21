@@ -1,0 +1,424 @@
+// A change of Vigivela's own login of Claude Code, made by the service (spec section 5, slice 4a).
+//
+// The owner's command signs in with the program's own sign-in into a new place, and the service checks that login and who
+// pays, then puts it in the place of the former one with two renames, recorded beforehand. The new place is a directory
+// beside the one around the login, named after it with `-new`; in it `login` is the new login and `former` the one that was
+// moved aside. Nothing of a login is read, printed, logged or recorded here: the files are moved, and only their existence
+// and their kind are looked at. The program is asked (with the new place named) whether it is signed in and who pays.
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import {
+  SCHEMA_VERSION,
+  type LoginCancelResult,
+  type LoginCheckResult,
+  type LoginExchangeState,
+  type LoginMethod,
+  type LoginPayerDifference,
+  type LoginPrepareResult,
+  type LoginReplaceResult,
+} from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { newId } from '../core/ids.ts';
+import type { Turns } from '../engine/turns.ts';
+import type { ClaudeCodeHost } from '../executor/claude-code.ts';
+import { transaction, type Database } from '../store/database.ts';
+import { insertWanted, markDone, markFailed, markRenamed, openExchange } from '../store/login-exchanges.ts';
+import { latestChoicesOfProjects } from '../store/executors.ts';
+import { latestMachineSettings } from '../store/machine.ts';
+
+const CLAUDE_CODE = 'claude-code';
+
+// The reservation lapses after this long without a question (settable: VIGIVELA_LOGIN_RESERVATION_SECONDS).
+export const LOGIN_RESERVATION_SECONDS = 60;
+
+// The points between two steps of the exchange, where a test may end the service.
+export const EXCHANGE_POINTS = ['after_record', 'after_first_rename', 'after_second_rename', 'after_delete'] as const;
+export type ExchangePoint = (typeof EXCHANGE_POINTS)[number];
+
+// --- The new place -------------------------------------------------------------------------------------
+
+// Beside the directory around the login, named after it with `-new`.
+export function newPlaceOf(loginDir: string): string {
+  const enclosing = dirname(loginDir);
+  return join(dirname(enclosing), `${basename(enclosing)}-new`);
+}
+
+const kindOf = (path: string): 'none' | 'directory' | 'other' => {
+  try {
+    return lstatSync(path).isDirectory() ? 'directory' : 'other';
+  } catch {
+    return 'none';
+  }
+};
+
+// Remove the new place and all that is in it. A link or a file in its name is removed as itself.
+export function clearNewPlace(newPlace: string): void {
+  const kind = kindOf(newPlace);
+  if (kind === 'none') return;
+  if (kind === 'other') unlinkSync(newPlace);
+  else rmSync(newPlace, { recursive: true, force: true });
+}
+
+export type NewPlace = { ok: true; place: string; dir: string } | { ok: false; reason: string };
+
+const deviceOfPath = (path: string): number => statSync(path).dev;
+
+// Make the new place anew, private to its owner, and say where the program's sign-in keeps its login in it. The place must
+// lie on the same file system as the directory that holds the login's place: the exchange is two renames. A reason names no
+// directory.
+export function makeNewPlace(loginDir: string, options: { deviceOf?: (path: string) => number } = {}): NewPlace {
+  const deviceOf = options.deviceOf ?? deviceOfPath;
+  const place = newPlaceOf(loginDir);
+  const enclosing = dirname(loginDir);
+  try {
+    clearNewPlace(place);
+    mkdirSync(place, { recursive: true, mode: 0o700 });
+    chmodSync(place, 0o700);
+    // The login's place may not be made yet (nothing was signed in): then the directory around it is the nearest that is.
+    let holder = enclosing;
+    while (kindOf(holder) === 'none' && dirname(holder) !== holder) holder = dirname(holder);
+    if (deviceOf(place) !== deviceOf(holder)) {
+      clearNewPlace(place);
+      return { ok: false, reason: "The new place for the sign-in is not on the same file system as the login's place, so the exchange could not be made with two renames." };
+    }
+    return { ok: true, place, dir: join(place, 'login') };
+  } catch {
+    return { ok: false, reason: 'The new place for the sign-in could not be made.' };
+  }
+}
+
+export type NewLoginCheck = { ok: true } | { ok: false; reason: string };
+
+// The new place holds the login and the program's lock beside it, and nothing else; the login is a real directory and its
+// `.credentials.json` a real file (on a Mac that file is what shows that the sign-in stayed out of the keychain). Nothing
+// is opened. A reason names no directory.
+export function checkNewLogin(place: string): NewLoginCheck {
+  try {
+    const stat = lstatSync(place);
+    if (!stat.isDirectory()) return { ok: false, reason: 'The new place is not a directory.' };
+    if (stat.uid !== (process.getuid?.() ?? stat.uid)) return { ok: false, reason: 'The new place is owned by another user.' };
+    if ((stat.mode & 0o777) !== 0o700) return { ok: false, reason: 'The new place is not private to its owner (mode 0700).' };
+    if (readdirSync(place).some((entry) => entry !== 'login' && entry !== 'login.lock')) return { ok: false, reason: 'The new place holds something other than the login and its lock.' };
+    if (!lstatSync(join(place, 'login')).isDirectory()) return { ok: false, reason: 'The new login is not a directory.' };
+    if (!lstatSync(join(place, 'login', '.credentials.json')).isFile()) return { ok: false, reason: 'The sign-in left no login file.' };
+  } catch {
+    return { ok: false, reason: 'The sign-in left no login in the new place.' };
+  }
+  return { ok: true };
+}
+
+// --- Who pays ------------------------------------------------------------------------------------------
+
+// The projects whose agreed payer is not `payer`, and the machine's default if it is not. A payer is compared whole.
+export function payerDifferences(payer: string, projects: { projectId: string; root: string; executor: string; billingSource: string | null }[], machine: { executor: string; billingSource: string } | null): LoginPayerDifference[] {
+  const found: LoginPayerDifference[] = [];
+  for (const p of projects) {
+    if (p.executor !== CLAUDE_CODE || p.billingSource === null || p.billingSource === payer) continue;
+    found.push({ kind: 'project', projectId: p.projectId, root: p.root, agreed: p.billingSource });
+  }
+  if (machine !== null && machine.executor === CLAUDE_CODE && machine.billingSource !== payer) found.push({ kind: 'machine', projectId: null, root: null, agreed: machine.billingSource });
+  return found;
+}
+
+function differencesInStore(db: Database, payer: string): LoginPayerDifference[] {
+  const projects = latestChoicesOfProjects(db).map((c) => ({ projectId: c.projectId, root: c.root, executor: c.executor, billingSource: c.settings?.billingSource ?? null }));
+  const machine = latestMachineSettings(db);
+  const own = machine?.executor != null && machine.settings !== null ? { executor: machine.executor, billingSource: machine.settings.billingSource } : null;
+  return payerDifferences(payer, projects, own);
+}
+
+// --- The repair of the files at the service's start ------------------------------------------------------
+
+export type Repaired = 'nothing' | 'restored' | 'finished' | 'cleared' | 'completed' | 'abandoned';
+
+// What a service that ended in the middle of an exchange left. Run at the start, before the place of the login is checked.
+// One function for the four states:
+//   `former` and no login in its own place: the first rename was made. The former is put back, the new login cleared, and
+//     the exchange recorded as failed.
+//   `former` and a login: both renames were made. The former is deleted; the exchange is recorded as renamed, then done.
+//   a login in the new place and no `former`: no rename was made. It is cleared, and a recorded exchange has failed.
+//   nothing in the new place, a login in its own, an exchange recorded and not finished: it was made. Recorded as done.
+// (Also: nothing in the new place and no login at all, with an exchange open: it has failed.) A finished exchange is never
+// changed. Whatever else lies in the new place is cleared: at the start no reservation holds it.
+export function repairLoginExchange(db: Database, loginDir: string, newPlace: string, now: () => string): Repaired {
+  const former = join(newPlace, 'former');
+  const fresh = join(newPlace, 'login');
+  const hasFormer = kindOf(former) !== 'none';
+  const hasFresh = kindOf(fresh) !== 'none';
+  const hasLogin = kindOf(loginDir) !== 'none';
+  const open = openExchange(db);
+  const finish = (done: boolean, reason: string): void => {
+    if (open === undefined) return;
+    transaction(db, () => {
+      if (done) {
+        markRenamed(db, open.exchangeId);
+        markDone(db, open.exchangeId, now());
+      } else markFailed(db, open.exchangeId, now(), reason);
+    });
+  };
+  if (hasFormer && !hasLogin) {
+    renameSync(former, loginDir);
+    clearNewPlace(newPlace);
+    finish(false, 'The service ended after the first rename: the former login was put back.');
+    return 'restored';
+  }
+  if (hasFormer) {
+    rmSync(former, { recursive: true, force: true });
+    clearNewPlace(newPlace);
+    finish(true, '');
+    return 'finished';
+  }
+  if (hasFresh) {
+    clearNewPlace(newPlace);
+    finish(false, 'The service ended before any rename: the new login was cleared.');
+    return 'cleared';
+  }
+  const placed = kindOf(newPlace) !== 'none';
+  if (placed) clearNewPlace(newPlace);
+  if (open !== undefined) {
+    if (hasLogin) {
+      finish(true, '');
+      return 'completed';
+    }
+    finish(false, 'The service ended with no login in place: the exchange was not made.');
+    return 'abandoned';
+  }
+  return 'nothing';
+}
+
+// --- The exchange --------------------------------------------------------------------------------------
+
+export interface ExchangerDeps {
+  db: Database;
+  now: () => string;
+  log: (message: string) => void;
+  // The login's own place, or null where it is refused (its reason is in `refused`).
+  loginDir: string | null;
+  refused: string | null;
+  turns: Turns;
+  // The program to sign in with.
+  program: () => Promise<string | null>;
+  // The program asked, with the place named, whether it is signed in and who pays.
+  probe: (dir: string) => Promise<ClaudeCodeHost>;
+  // After how long without a question the reservation lapses.
+  lapseMs: number;
+  // Sets a timer and returns the way to cancel it; a test supplies its own.
+  schedule?: (fn: () => void, ms: number) => () => void;
+  // Ends the service on purpose between two steps, in a test.
+  fault?: (point: ExchangePoint) => void;
+  deviceOf?: (path: string) => number;
+}
+
+type Reservation = {
+  id: string;
+  place: string;
+  dir: string;
+  // The payer the check found, once it did.
+  checked: string | null;
+  state: 'holds' | 'done' | 'ended';
+  reason: string | null;
+  cancel: () => void;
+};
+
+const realSchedule = (fn: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
+
+export class LoginExchanger {
+  private current: Reservation | undefined;
+  private readonly schedule: (fn: () => void, ms: number) => () => void;
+  private readonly deps: ExchangerDeps;
+
+  constructor(deps: ExchangerDeps) {
+    this.deps = deps;
+    this.schedule = deps.schedule ?? realSchedule;
+  }
+
+  // One of the five requests, its parameters taken from the body.
+  async handle(method: LoginMethod, body: unknown): Promise<unknown> {
+    switch (method) {
+      case 'login.prepare':
+        parseRequester(body);
+        return this.prepare();
+      case 'login.check':
+        return this.check(parseReservation(body));
+      case 'login.replace': {
+        const { reservation, payer, requester } = parseReplace(body);
+        return this.replace(reservation, payer, requester);
+      }
+      case 'login.exchange':
+        return this.exchange(parseReservation(body));
+      case 'login.cancel':
+        return this.cancel(parseReservation(body));
+    }
+  }
+
+  // Makes the new place anew, and reserves it for this command.
+  async prepare(): Promise<LoginPrepareResult> {
+    const { loginDir } = this.deps;
+    if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (this.current?.state === 'holds') {
+      throw new VigivelaError('claim_conflict', 'Another "vigivela login" holds the new place. Wait for it to end, or break it off.');
+    }
+    const made = makeNewPlace(loginDir, this.deps.deviceOf === undefined ? {} : { deviceOf: this.deps.deviceOf });
+    if (!made.ok) throw new VigivelaError('unsafe_directory', made.reason);
+    const reservation: Reservation = { id: newId('lgr'), place: made.place, dir: made.dir, checked: null, state: 'holds', reason: null, cancel: () => {} };
+    this.current = reservation;
+    this.keepAlive(reservation);
+    return { schemaVersion: SCHEMA_VERSION, reservation: reservation.id, dir: made.dir, program: await this.deps.program(), lapseSeconds: this.deps.lapseMs / 1000 };
+  }
+
+  // Checks the new login, and says who pays and which agreements differ.
+  async check(id: string): Promise<LoginCheckResult> {
+    const held = this.held(id);
+    const files = checkNewLogin(held.place);
+    if (!files.ok) throw new VigivelaError('executor_unavailable', files.reason);
+    const host = await this.deps.probe(held.dir);
+    this.held(id);
+    if (host.status !== 'ready' || host.billingSource === null) {
+      throw new VigivelaError('executor_unavailable', host.status === 'login_required' ? 'Claude Code says it is not signed in with the new login.' : (host.detail ?? 'Claude Code did not answer as expected with the new login.'));
+    }
+    held.checked = host.billingSource;
+    const first = this.deps.loginDir === null || kindOf(this.deps.loginDir) === 'none';
+    return { schemaVersion: SCHEMA_VERSION, payer: host.billingSource, differing: differencesInStore(this.deps.db, host.billingSource), first };
+  }
+
+  // The exchange is wanted, with the payer the owner saw. Refused with claim_conflict while any Claude Code program runs: the
+  // reservation and the new login stay, and the owner may ask again.
+  replace(id: string, payer: string, requester: string | null): LoginReplaceResult {
+    const held = this.held(id);
+    const loginDir = this.deps.loginDir;
+    if (loginDir === null) throw new VigivelaError('executor_unavailable', this.deps.refused ?? "Vigivela's login for Claude Code cannot be kept here.");
+    if (held.checked === null) throw new VigivelaError('invalid_request', 'The new login was not checked yet: ask login.check first.');
+    if (payer !== held.checked) throw new VigivelaError('invalid_request', 'The payer is not the one the check found. Nothing was changed; check again.');
+    const check = checkNewLogin(held.place);
+    if (!check.ok) throw new VigivelaError('executor_unavailable', check.reason);
+    const { turns } = this.deps;
+    if (!turns.quiet()) {
+      const running = whatRuns(turns);
+      throw new VigivelaError('claim_conflict', `Claude Code programs are running (${running.join(', ')}), so the login is not exchanged now. The sign-in is kept.`, { running });
+    }
+    // From here to the last rename nothing yields: no turn can begin in between.
+    const who = `person:${requester ?? 'unknown'}`;
+    const at = (point: ExchangePoint): void => this.deps.fault?.(point);
+    const id2 = transaction(this.deps.db, () => insertWanted(this.deps.db, { who, payer, at: this.deps.now() }));
+    try {
+      at('after_record');
+      const hadLogin = kindOf(loginDir) !== 'none';
+      if (hadLogin) renameSync(loginDir, join(held.place, 'former'));
+      at('after_first_rename');
+      renameSync(held.dir, loginDir);
+      at('after_second_rename');
+      rmSync(join(held.place, 'former'), { recursive: true, force: true });
+      at('after_delete');
+      transaction(this.deps.db, () => {
+        markRenamed(this.deps.db, id2);
+        markDone(this.deps.db, id2, this.deps.now());
+      });
+      clearNewPlace(held.place);
+    } catch (error) {
+      // A rename that failed: put the files back as they were, and record the exchange as not made.
+      this.deps.log(`claude login: the exchange could not be made: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
+      try {
+        repairLoginExchange(this.deps.db, loginDir, held.place, this.deps.now);
+      } catch {
+        this.deps.log('claude login: the files could not be put back; the next start repairs them');
+      }
+      this.end(held, 'ended', 'The exchange could not be made; the former login is in force.');
+      throw new VigivelaError('internal', 'The exchange could not be made; the former login is in force. Nothing of it was changed.');
+    }
+    this.deps.log('claude login: exchanged');
+    this.end(held, 'done', null);
+    return { schemaVersion: SCHEMA_VERSION, state: 'wanted' };
+  }
+
+  // The state of the reservation; asking keeps it alive.
+  exchange(id: string): LoginExchangeState {
+    const r = this.current;
+    if (r === undefined || r.id !== id) throw new VigivelaError('claim_obsolete', 'That sign-in is not held any more (it lapsed or was ended). Run "vigivela login" again.');
+    if (r.state === 'holds') {
+      this.keepAlive(r);
+      return { schemaVersion: SCHEMA_VERSION, state: 'holds' };
+    }
+    return r.state === 'done' ? { schemaVersion: SCHEMA_VERSION, state: 'done' } : { schemaVersion: SCHEMA_VERSION, state: 'ended', reason: r.reason ?? 'The sign-in ended.' };
+  }
+
+  // Breaking the command off: nothing changes and the new place is cleared. Safe to ask twice.
+  cancel(id: string): LoginCancelResult {
+    const r = this.current;
+    if (r === undefined || r.id !== id || r.state !== 'holds') return { schemaVersion: SCHEMA_VERSION, cancelled: false };
+    this.end(r, 'ended', 'The sign-in was broken off.');
+    return { schemaVersion: SCHEMA_VERSION, cancelled: true };
+  }
+
+  // The service stops: what is held is cleared.
+  stop(): void {
+    const r = this.current;
+    if (r?.state === 'holds') this.end(r, 'ended', 'The service stopped.');
+  }
+
+  private held(id: string): Reservation {
+    const r = this.current;
+    if (r === undefined || r.id !== id || r.state !== 'holds') throw new VigivelaError('claim_obsolete', 'That sign-in is not held any more (it lapsed or was ended). Run "vigivela login" again.');
+    return r;
+  }
+
+  private keepAlive(r: Reservation): void {
+    r.cancel();
+    r.cancel = this.schedule(() => {
+      if (r.state !== 'holds') return;
+      this.deps.log('claude login: the reservation lapsed');
+      this.end(r, 'ended', `The reservation lapsed: no question came for ${this.deps.lapseMs / 1000} seconds.`);
+    }, this.deps.lapseMs);
+  }
+
+  private end(r: Reservation, state: 'done' | 'ended', reason: string | null): void {
+    r.cancel();
+    r.cancel = () => {};
+    r.state = state;
+    r.reason = reason;
+    try {
+      clearNewPlace(r.place);
+    } catch {
+      this.deps.log('claude login: the new place could not be cleared; the next start or the next sign-in clears it');
+    }
+  }
+}
+
+// What runs, in words that name no login: from the turns the service holds.
+function whatRuns(turns: Turns): string[] {
+  const snap = turns.snapshot();
+  const words = snap.turns.map((t) => `${t.kind}${t.orderId === null ? '' : ` of order ${t.orderId}`}`);
+  const renewals = turns.renewalsRunning();
+  if (renewals > 0) words.push(renewals === 1 ? 'a renewal of the login' : `${renewals} renewals of the login`);
+  if (snap.outside.look > 0) words.push('a look at the login');
+  return words;
+}
+
+// --- The requests' parameters ------------------------------------------------------------------------------
+
+function objectOf(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new VigivelaError('invalid_request', 'The request body must be a JSON object.');
+  return raw as Record<string, unknown>;
+}
+
+function parseRequester(raw: unknown): string | null {
+  const obj = objectOf(raw);
+  const requester = obj.requester;
+  if (requester === undefined || requester === null) return null;
+  if (typeof requester !== 'string' || requester === '' || requester.length > 256) throw new VigivelaError('invalid_request', '"requester" must be 1-256 characters.');
+  return requester;
+}
+
+function parseReservation(raw: unknown): string {
+  const reservation = objectOf(raw).reservation;
+  if (typeof reservation !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(reservation)) throw new VigivelaError('invalid_request', '"reservation" is the ID login.prepare gave.');
+  return reservation;
+}
+
+function parseReplace(raw: unknown): { reservation: string; payer: string; requester: string | null } {
+  const payer = objectOf(raw).payer;
+  if (typeof payer !== 'string' || payer === '' || payer.length > 256) throw new VigivelaError('invalid_request', '"payer" is the payer the check found.');
+  return { reservation: parseReservation(raw), payer, requester: parseRequester(raw) };
+}

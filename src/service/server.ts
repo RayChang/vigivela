@@ -1,6 +1,6 @@
-import { appendFileSync, chmodSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
-import { SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
+import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isLoginMethod, SCHEMA_VERSION, type ErrorRecord } from '../core/contracts.ts';
 import { httpStatusFor, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import {
@@ -35,7 +35,7 @@ import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode } from '../executor/claude-code.ts';
-import { checkClaudeLogin, NO_OWN_LOGIN } from '../executor/claude-login.ts';
+import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/claude-login.ts';
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
@@ -82,6 +82,7 @@ import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { acquireServiceLock } from './lock.ts';
+import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
 export type Logger = (message: string) => void;
 
@@ -196,12 +197,40 @@ function loadFaults(log: Logger): Set<Fault> {
   const faults = new Set<Fault>();
   if (!process.env.VIGIVELA_TEST_EXECUTOR) return faults;
   for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter(Boolean)) {
+    if (name.startsWith(EXCHANGE_FAULT_PREFIX)) continue;
     const fault = FAULTS.find((f) => f === name);
     if (!fault) throw new Error(`Unknown test fault "${name}".`);
     faults.add(fault);
     log(`test fault enabled: ${name}`);
   }
   return faults;
+}
+
+// Test-only switches that end the service between two steps of the exchange of the login (`exchange_after_record`,
+// `exchange_after_first_rename`, `exchange_after_second_rename`, `exchange_after_delete`), named in VIGIVELA_TEST_FAULT
+// like the engine's. Like those they are honored only where the service is a test's: with the scripted test executor, or
+// with a program of Claude Code that is the test stand-in (a `script.json` lies beside the program that VIGIVELA_CLAUDE
+// names, which no installed program has). Named anywhere else they do nothing, so a production service never ends itself.
+const EXCHANGE_FAULT_PREFIX = 'exchange_';
+function loadExchangeFaults(log: Logger): Set<ExchangePoint> {
+  const faults = new Set<ExchangePoint>();
+  const program = process.env.VIGIVELA_CLAUDE;
+  const standIn = program !== undefined && program !== '' && isAbsolute(program) && existsSync(join(dirname(program), 'script.json'));
+  if (!process.env.VIGIVELA_TEST_EXECUTOR && !standIn) return faults;
+  for (const name of (process.env.VIGIVELA_TEST_FAULT ?? '').split(',').filter((n) => n.startsWith(EXCHANGE_FAULT_PREFIX))) {
+    const point = EXCHANGE_POINTS.find((p) => `${EXCHANGE_FAULT_PREFIX}${p}` === name);
+    if (!point) throw new Error(`Unknown test fault "${name}".`);
+    faults.add(point);
+    log(`test fault enabled: ${name}`);
+  }
+  return faults;
+}
+
+// Ends the service at once, as a kill would. A signal to oneself may arrive a moment late: wait for it.
+function endNow(): never {
+  process.kill(process.pid, 'SIGKILL');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  return process.exit(137);
 }
 
 // Admit a request made for a person, and log a refusal: it names the method
@@ -291,13 +320,28 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // Claude Code's login of Vigivela's own: checked now, its enclosing directory kept from every walled process, and
   // named for every process of the program (process.env is what a spawned process inherits from). The service's own
   // CLAUDE_CONFIG_DIR is never passed on. A refused place is no login: the check before a run says so.
+  // An exchange of the login that a service which ended in between left half done is repaired first, before the place of
+  // the login is checked.
+  const namedLogin = claudeLoginDir(process.env, paths.stateDir);
+  const loginPlace = isAbsolute(namedLogin) ? resolve(namedLogin) : null;
+  const newPlace = loginPlace === null ? null : newPlaceOf(loginPlace);
+  if (loginPlace !== null && newPlace !== null) {
+    try {
+      const repaired = repairLoginExchange(db, loginPlace, newPlace, () => new Date().toISOString());
+      if (repaired !== 'nothing') log(`claude login: an exchange left unfinished was repaired (${repaired})`);
+    } catch (error) {
+      log(`claude login: an exchange left unfinished could not be repaired: ${(error as NodeJS.ErrnoException).code ?? 'error'}`);
+    }
+  }
   const login = checkClaudeLogin(process.env, paths);
   if (login.ok) process.env.CLAUDE_CONFIG_DIR = login.dir;
   else {
     delete process.env.CLAUDE_CONFIG_DIR;
     log(`claude login: not used, ${login.reason}`);
   }
-  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : [])].map(realPath);
+  // The new place for a sign-in is kept from every wall from the start, though it does not exist yet.
+  const hiddenNew = login.ok && newPlace !== null ? [join(realPath(dirname(newPlace)), basename(newPlace))] : [];
+  const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : [])].map(realPath).concat(hiddenNew);
   const detect = (inputs: WallInputs): Promise<Wall> =>
     detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
   const NOTHING: WallInputs = { source: 'none', directories: [] };
@@ -396,6 +440,28 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     return null;
   };
   const notices = new Notifier({ db, engine, now }, process.env, log);
+  // The exchange of Vigivela's own login: the program is asked in the new place, in the same environment it is asked in for the login's own.
+  const exchangeFaults = loadExchangeFaults(log);
+  const reservationSeconds = Number(process.env.VIGIVELA_LOGIN_RESERVATION_SECONDS);
+  const exchanger = new LoginExchanger({
+    db,
+    now,
+    log,
+    loginDir: login.ok ? login.dir : null,
+    refused: login.ok ? null : login.reason,
+    turns: engine.turns,
+    program: async () => (await executors.connections(null)).claudeCode.program,
+    probe: (dir) =>
+      engine.turns.counted('look', () =>
+        probeClaudeCode({ ...process.env, CLAUDE_CONFIG_DIR: dir }, { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir }, { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
+      ),
+    lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
+    fault: (point) => {
+      if (!exchangeFaults.has(point)) return;
+      log(`test fault: stopping hard at ${EXCHANGE_FAULT_PREFIX}${point}`);
+      endNow();
+    },
+  });
   const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, now };
 
   let resolveClosed!: () => void;
@@ -413,6 +479,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // an answer: it is stopped first, so that it does not hold the stop up for its time limit. So is the trial of
       // a program that tells the owner, and one that runs.
       engine.abortTryouts();
+      exchanger.stop();
       const noticesStopped = notices.stop();
       await server?.stop();
       await engine.stop();
@@ -444,9 +511,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
             throw new VigivelaError('invalid_request', 'Use POST /rpc/<method>.');
           }
           const method = pathname.slice('/rpc/'.length);
-          if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
+          if (!isLoginMethod(method) && !isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
           const caller = callerOf(req, control);
-          const admit = (): Interface => admitPerson(caller, method, log);
+          // The five requests of the login's exchange are not in RPC_METHODS (src/core/protocol.ts); every one acts in a person's name.
+          const admit = (): Interface => admitPerson(caller, method as RpcMethod, log);
+          if (isLoginMethod(method)) {
+            admit();
+            return Response.json(await exchanger.handle(method, await readJson(req)));
+          }
+          if (!isRpcMethod(method)) throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
           // Whatever is not reading acts in a person's name and is admitted
           // before its body is looked at. project.init decides by its mode.
           const via = READ_METHODS.includes(method) || method === 'project.init' ? null : admit();

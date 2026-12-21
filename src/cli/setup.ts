@@ -2,10 +2,9 @@
 // change it later. Everything is a request to the service; two things are done here: writing a key the owner types
 // into the machine's key file, because a key goes through no socket, and starting Claude Code's own sign-in in the
 // owner's terminal. Setup reads nothing of that sign-in: it looks again through the service. Each confirmed step is saved by itself, so a setup that was broken off goes on.
-import { spawn } from 'node:child_process';
-import { accessSync, chmodSync, constants, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import { homedir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import { parseArgs } from 'node:util';
 import { connect, readControlToken, rpc } from '../client/client.ts';
 import {
@@ -28,12 +27,12 @@ import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type LoginShowResult, type RpcMethod } from '../core/protocol.ts';
 import { executorName } from '../core/words.ts';
-import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { ask, yesNo } from './interactive.ts';
-import { keychainClosedProfile, signInCommand } from './format.ts';
+import { signInCommand } from './format.ts';
+import { signInAndExchange } from './login.ts';
 import { promptSecret } from './secret-prompt.ts';
 
 const CLAUDE_CODE = 'claude-code';
@@ -377,54 +376,17 @@ const findingOf = (doctor: DoctorView, executor: string): DoctorFinding | undefi
 
 const blank = (executor: string): Candidate => ({ executor, billing: null, model: null, credential: null, maxTokens: null, maxAttempts: null, callTimeoutSeconds: null });
 
-// Claude Code's own sign-in, started in the owner's terminal for Vigivela's login directory. Setup reads nothing of it.
-// On a Mac it runs under a profile that closes the keychain, so that the login is kept as a file.
-async function runSignIn(program: string, dir: string): Promise<boolean> {
-  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
-  chmodSync(dirname(dir), 0o700);
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
-  let argv = [program, 'auth', 'login'];
-  if (process.platform === 'darwin') {
-    const real = (path: string): string => {
-      try {
-        return realpathSync(path);
-      } catch {
-        return path;
-      }
-    };
-    argv = ['/usr/bin/sandbox-exec', '-p', keychainClosedProfile([homedir(), real(homedir())], RENEWAL_CLOSE_SERVICES), ...argv];
-  }
-  const ignore = (): void => {};
-  process.on('SIGINT', ignore);
-  try {
-    return await new Promise<boolean>((done) => {
-      const child = spawn(argv[0] ?? program, argv.slice(1), { env, stdio: 'inherit' });
-      child.once('error', () => done(false));
-      child.once('close', (code) => done(code === 0));
-    });
-  } finally {
-    process.off('SIGINT', ignore);
-  }
-}
-
-// Starts Claude Code's sign-in for Vigivela's own login (used with the wall on or off). True when it ended well and the
-// login is there; false when it failed or was broken off, and nothing was changed. `login`: the place, already checked.
+// Starts Claude Code's sign-in for Vigivela's own login (used with the wall on or off), through the same steps as
+// `vigivela login`: the program signs in into a new place, the service checks it and exchanges it with the former login (with
+// none there it is a first sign-in). True when the login is in place; false when it failed or was broken off, and nothing
+// was changed. `login`: the place, already checked.
 async function signInForVigivela(login: LoginShowResult): Promise<boolean> {
   if (login.dir === null) return false;
   if (login.program === null) {
     out('  Claude Code is not installed for the service, so it cannot be signed in.');
     return false;
   }
-  out(`  Claude Code's own sign-in starts now, in this terminal, for Vigivela. It keeps the login at ${login.dir}`);
-  if (process.platform === 'darwin') out(`  ${SIGN_IN_PROFILE_WORDS}`);
-  const ended = await runSignIn(login.program, login.dir);
-  const again = await call<LoginShowResult>('login.show', {});
-  if (!ended || !again.ok || !again.present) {
-    out('  problem  The sign-in did not finish, so nothing was changed.');
-    return false;
-  }
-  out(`  ok    signed in for Vigivela; the login is kept at ${again.dir ?? login.dir}`);
-  return true;
+  return (await signInAndExchange(login.dir)) === 'done';
 }
 
 // Which AI works new projects. Nothing is chosen until the owner answers, also when one is found.
@@ -443,6 +405,7 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     let behind = finding?.level === 'ok';
     if (claude.ok) {
       out(`  1  Claude Code   signed in, paid for by ${payer(claude.payer)}; ${behind ? 'works behind the wall here' : 'cannot work behind the wall here'}`);
+      out('                   To change the account, run "vigivela login".');
       if (!behind && finding?.remedy) out(`                   ${finding.remedy}`);
     } else {
       out(`  1  Claude Code   ${claude.status === 'login_required' ? 'not signed in' : claude.status === 'not_installed' ? 'not installed' : 'cannot be used'}`);

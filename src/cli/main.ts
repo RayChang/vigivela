@@ -29,6 +29,7 @@ import { resolvePaths } from '../core/paths.ts';
 import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
+import { cmdLogin } from './login.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import { cmdWait } from './wait.ts';
@@ -54,6 +55,13 @@ Usage:
       for you, with one JSON object on its standard input ("text" is a whole
       sentence to pass on; nothing an AI wrote is in it). It is tried first,
       and kept only when that goes through; "none" takes it away.
+  vigivela login [--json]
+      Sign in again for Vigivela's own login of a coding agent (Claude Code), to
+      change the account or after the login ended. It asks which agent, starts
+      the agent's own sign-in into a new place, checks the login and who pays,
+      and puts it in the place of the former one. It is refused while a Claude
+      Code program runs; the sign-in is kept and you may try again. Outside a
+      terminal it starts nothing, says what it would do, and exits non-zero.
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
           [--use-default-executor --billing <source>] [--json]
       Register the project root (the current directory, the registered project
@@ -722,6 +730,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdDoctor(rest);
     case 'setup':
       return cmdSetup(rest);
+    case 'login':
+      return cmdLogin(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':

@@ -106,3 +106,17 @@ test('snapshot lists the open turns with kind, id and order, and the counts outs
   assert.equal(snap.turns.length, 2, 'what was read does not change');
   assert.equal(turns.snapshot().turns.length, 0);
 });
+
+test('a renewal begun inside a turn still keeps the service from being quiet after the turn ends', async () => {
+  const turns = new Turns();
+  const turn = await turns.begin('attempt', 'ord_1', 'ord_1');
+  const renewal = await turn.run(async () => turns.outside('renewal'));
+  assert.deepEqual(turns.snapshot().outside, { renewal: 0, look: 0 }, 'the turn covers it in the snapshot');
+  assert.equal(turns.renewalsRunning(), 1);
+  turn.end();
+  assert.equal(turns.quiet(), false, 'the renewal outlived its turn, and counts');
+  renewal.end();
+  renewal.end();
+  assert.equal(turns.renewalsRunning(), 0);
+  assert.equal(turns.quiet(), true);
+});

@@ -32,6 +32,8 @@ export interface TurnsSnapshot {
 export class Turns {
   private readonly held = new Set<Turn>();
   private readonly outsideCounts: Record<OutsideKind, number> = { renewal: 0, look: 0 };
+  // Renewals that began inside a turn. A renewal can outlive the turn that asked for it, and nothing else counts it then.
+  private insideRenewals = 0;
   private readonly current = new AsyncLocalStorage<Turn>();
   // Told after every change of what is held or counted; a test-only view of the service reads it.
   onChange: ((snapshot: TurnsSnapshot) => void) | undefined;
@@ -80,7 +82,19 @@ export class Turns {
 
   // Counts a renewal or a look that runs outside any turn; inside one the turn covers it, and nothing is counted.
   outside(kind: OutsideKind): Outside {
-    if (this.inside() !== undefined) return { end: () => {} };
+    if (this.inside() !== undefined) {
+      if (kind !== 'renewal') return { end: () => {} };
+      // Not shown in the snapshot (the turn covers it), but `quiet()` stays false for as long as it runs.
+      let over = false;
+      this.insideRenewals += 1;
+      return {
+        end: () => {
+          if (over) return;
+          over = true;
+          this.insideRenewals -= 1;
+        },
+      };
+    }
     let ended = false;
     this.outsideCounts[kind] += 1;
     this.changed();
@@ -104,9 +118,14 @@ export class Turns {
     }
   }
 
-  // No turn is open, and no renewal or look outside a turn runs.
+  // No turn is open, no look outside a turn runs, and no renewal runs, wherever it began.
   quiet(): boolean {
-    return this.held.size === 0 && this.outsideCounts.renewal === 0 && this.outsideCounts.look === 0;
+    return this.held.size === 0 && this.outsideCounts.renewal === 0 && this.outsideCounts.look === 0 && this.insideRenewals === 0;
+  }
+
+  // How many renewals run now, wherever they began.
+  renewalsRunning(): number {
+    return this.outsideCounts.renewal + this.insideRenewals;
   }
 
   private changed(): void {
