@@ -233,29 +233,31 @@ const FAILURES: { name: string; script: FakeScript; kind: string; reason: RegExp
   { name: 'an answer with nothing in it', script: { auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ text: '' }] }] }, kind: 'error', reason: /no answer/ },
   { name: 'a program that is not there', script: { auth: SUBSCRIPTION, scenarios: READY }, kind: 'not_installed', reason: /VIGIVELA_CLAUDE|not installed|program/ },
 ];
-for (const f of FAILURES) {
-  test(`${f.name}: it fails as ${f.kind} with the reason, nothing of it is saved, and the former default stays`, async () => {
-    const m = await machine({ auth: SUBSCRIPTION, scenarios: READY });
-    await change(m.sb, { defaultExecutor: CLAUDE });
-    const before = await show(m.sb);
+// One service, a try-out of each failure after the other; the program is taken away last.
+test('each way a try-out fails: it fails as its kind with the reason, nothing of it is saved, and the former default stays', async () => {
+  const m = await machine({ auth: SUBSCRIPTION, scenarios: READY });
+  await change(m.sb, { defaultExecutor: CLAUDE });
+  const before = await show(m.sb);
+  for (const f of FAILURES) {
     if (f.kind === 'not_installed') await m.fake.remove();
     else await m.fake.set(f.script);
     const failed = await tryout(m.sb, CLAUDE, true);
-    assert.equal(failed.status, 200, JSON.stringify(failed.body));
-    assert.equal(failed.body.outcome, 'failed', JSON.stringify(failed.body));
-    assert.equal(failed.body.failure?.kind, f.kind);
-    assert.match(failed.body.failure?.reason ?? '', f.reason);
-    assert.equal(failed.body.savedAsDefault, false);
-    assert.equal(failed.body.tokens === null || typeof failed.body.tokens === 'object', true);
+    assert.equal(failed.status, 200, `${f.name}: ${JSON.stringify(failed.body)}`);
+    assert.equal(failed.body.outcome, 'failed', `${f.name}: ${JSON.stringify(failed.body)}`);
+    assert.equal(failed.body.failure?.kind, f.kind, f.name);
+    assert.match(failed.body.failure?.reason ?? '', f.reason, f.name);
+    assert.equal(failed.body.savedAsDefault, false, f.name);
+    assert.equal(failed.body.tokens === null || typeof failed.body.tokens === 'object', true, f.name);
     // An address in what the program printed is not repeated.
-    assert.doesNotMatch(JSON.stringify(failed.body), /ann@example\.invalid/);
-    assert.doesNotMatch(JSON.stringify(tryouts(m.sb)), /ann@example\.invalid/);
-    assert.equal(tryouts(m.sb).at(-1)?.failure_kind, f.kind);
-    assert.equal(tryouts(m.sb).at(-1)?.save_as_default, 1);
-    assert.deepEqual(await show(m.sb), before);
-    assert.equal(settings(m.sb).length, 1);
-  });
-}
+    assert.doesNotMatch(JSON.stringify(failed.body), /ann@example\.invalid/, f.name);
+    assert.doesNotMatch(JSON.stringify(tryouts(m.sb)), /ann@example\.invalid/, f.name);
+    assert.equal(tryouts(m.sb).at(-1)?.failure_kind, f.kind, f.name);
+    assert.equal(tryouts(m.sb).at(-1)?.save_as_default, 1, f.name);
+    assert.deepEqual(await show(m.sb), before, f.name);
+    assert.equal(settings(m.sb).length, 1, f.name);
+  }
+  assert.equal(tryouts(m.sb).length, FAILURES.length, 'one try-out for each');
+});
 
 test('a request that is not a choice at all is refused as a request, and records no try-out', async () => {
   const m = await machine({ auth: SUBSCRIPTION, scenarios: READY });
