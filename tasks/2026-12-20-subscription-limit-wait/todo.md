@@ -18,7 +18,7 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - [ ] The trial at the real limit (`at-the-limit.sh`), when the limit is next reached
 - [x] Slice 1: the service waits until the limit ends (2026-12-21, Results)
 - [x] Slice 2: the judging roles wait as well (2026-12-21, Results)
-- [ ] Slice 3: the exact time
+- [x] Slice 3: the exact time (2026-12-21, Results)
 - [ ] Slice 4: `vigivela login`
 - [ ] Slice 5: `vigivela logout`
 - [ ] The knowledge base: `kb/wiki/decisions/claude-code-executor.md` ("What stays open")
@@ -74,4 +74,14 @@ Branch `bugfix/subscription-limit-wait`, from `develop` `bfce2e7`.
 - Whole suite on the Mac, the same commit: exit 0, 1299 pass, 50 skip, 0 fail, 1620 s; conformance the same as MemorySaver.
 - A verifier in a fresh context: PASS, no change asked for. Its two low findings: (1) a role's refusal in `shadow`, which nobody waits for, stands in the row of a later refusal, so the row's first refusal and its count are a little earlier and larger. Left as it is: the row is the refusals with no call between that went through, whoever acted meanwhile, as a person's retry does not break it either; the eight-day bound counts only planned waits and is not changed by it. (2) At a bound a person can only retry, fail or cancel: recorded above as a follow-up. It also noted that at the review step the service's try and a person's retry run the command checks again before the evaluator is asked; that costs time and no quota, and it is what a retry at review did before.
 - Not checked: a role at a bound for the resolver and the arbiter (only the review of a draft is drilled there); a restart in the middle of a role's wait; the real program at its limit.
+
+### Slice 3: the exact time (2026-12-21)
+
+- Starting from slice 2 on `develop` (`0790fd7`). Section 4 of the spec was read by somebody who had not written it: FAIL with three serious findings (the refused time was left in the records, when a try counts as made at a given time, standard output was quoted in errors, and a seam that keeps no lines apart), fixed in `6cb3123` and `103d329`; PASS on the second reading.
+- Built by two workers in turn (`dispatch.md`), each checked by a verifier in a fresh context: the stream (`fa3cbae`), the engine's rule of the time (`310b05b`); documents in `1e672ef`.
+- Red first: task 1's new unit tests and its drill failed before the change. Task 3's red run of its two drills was spoiled by a name the worker had shadowed; the verifier ran them against the program before the change, in a copy outside the worktree: both red for the right reason (a try an hour off, no time in the status), the unit file red (the function missing). The shadow conclusion's wording, found by the verifier, was fixed test-first.
+- Verifiers: task 1 PASS (no line of the stream but the result and the refusing event reaches a log, a record or a message; the renewal unchanged). Its low finding, a result written over several lines is not read on the live path, is left: `stream-json` writes one object per line. Task 3 PASS.
+- Whole suite on Linux, `310b05b`: exit 0, 1339 pass, 25 skip, 0 fail, 1364 tests in 115 files, 2648 s; conformance as MemorySaver.
+- Whole suite on the Mac, the same commit: exit 0, 1314 pass, 50 skip, 0 fail, 1645 s; conformance as MemorySaver.
+- Not checked: the event at a limit that is really reached (the trial `at-the-limit.sh` is still open); that the real program's result line equals its single answer (the stand-in shows only that the reader is consistent).
 
