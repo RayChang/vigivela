@@ -1,0 +1,17 @@
+// Loaded before every test file (bunfig.toml). Each run gets a home of its own, and the places Vigivela finds by
+// default lie inside it, so a test that forgets to name a state or runtime directory writes into a temporary one,
+// never into the owner's ~/.local/state/vigivela or onto the socket of the owner's running service. On 2026-12-22 a
+// unit test that named no state directory made a key file in the owner's own state directory.
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'vgv-home-')));
+process.env.HOME = home;
+process.env.XDG_STATE_HOME = join(home, '.local', 'state');
+process.env.XDG_CONFIG_HOME = join(home, '.config');
+process.env.XDG_RUNTIME_DIR = join(home, 'run');
+delete process.env.VIGIVELA_STATE_DIR;
+delete process.env.VIGIVELA_RUNTIME_DIR;
+process.env.VIGIVELA_TEST_HOME = home;
+process.on('exit', () => rmSync(home, { recursive: true, force: true }));

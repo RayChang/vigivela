@@ -30,3 +30,12 @@ test('the longest path each system takes is taken, and one byte more is refused'
   assert.equal(Buffer.byteLength(pathsFor(107, 'linux').socketPath), 107);
   assert.throws(() => pathsFor(108, 'linux'), /is longer than 107 bytes/);
 });
+
+// The tripwire of test/helpers/isolate-home.ts: what Vigivela finds by default lies in the run's own home.
+test('a test finds its default places in a home of its own, not in the owner\'s', () => {
+  const home = process.env.VIGIVELA_TEST_HOME ?? '';
+  assert.ok(home !== '' && home === process.env.HOME, 'the preload set the home');
+  const paths = resolvePaths();
+  assert.ok(paths.stateDir.startsWith(`${home}/`), paths.stateDir);
+  assert.ok(paths.socketPath.startsWith(`${home}/`) || paths.socketPath.startsWith('/tmp/'), paths.socketPath);
+});

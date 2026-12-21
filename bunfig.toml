@@ -4,3 +4,5 @@
 # to an agent, under tasks/), which fail by design.
 [test]
 root = "./test"
+# Every test runs with a home of its own (test/helpers/isolate-home.ts).
+preload = ["./test/helpers/isolate-home.ts"]
