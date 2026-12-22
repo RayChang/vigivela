@@ -90,12 +90,56 @@ assert.ok(tools.every(tool => tool.type === 'function' && tool.deferLoading === 
 assert.equal(existsSync('source.txt'), false);
 reply(opening, { isolatedDynamicTools: true, model: 'fixture-model', modelProvider: 'openai', approvalPolicy: 'never', thread: { id: threadId, ephemeral: true, cliVersion: '0.179.0', environments: [] } });
 const start = await command('turn/start');
-const params = start.params as { input: { text: string }[]; outputSchema: { properties: Record<string, { enum?: string[] }> }; environments: unknown };
+const params = start.params as { input: { text: string }[]; outputSchema: { properties: Record<string, { enum?: (string | null)[] }> }; environments: unknown };
 assert.deepEqual(params.environments, []);
 assert.ok(params.input[0]?.text);
 const turn = { id: turnId, status: 'inProgress', items: [] };
 send({ method: 'turn/started', params: { threadId, turn } }); // may arrive before the reply
 reply(start, { turn });
+
+// The provider's rule for strict structured output: the first fault found, as words, or null.
+const REFUSED = ['allOf', 'not', 'if', 'then', 'else', 'dependentRequired', 'dependentSchemas'];
+function strictFault(node: unknown, root = false): string | null {
+  if (typeof node !== 'object' || node === null || Array.isArray(node)) return null;
+  const schema = node as Record<string, unknown>;
+  if (root && schema.type !== 'object') return 'the root must be an object';
+  for (const word of REFUSED) if (word in schema) return `'${word}' is not permitted`;
+  const properties = schema.properties as Record<string, unknown> | undefined;
+  if (properties !== undefined) {
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    for (const key of Object.keys(properties)) {
+      if (!required.includes(key)) return `'required' is required to be supplied and to be an array including every key in properties. Missing '${key}'.`;
+    }
+    if (schema.additionalProperties !== false) return "'additionalProperties' is required to be supplied and to be false.";
+    for (const value of Object.values(properties)) {
+      const fault = strictFault(value);
+      if (fault) return fault;
+    }
+  }
+  return schema.items === undefined ? null : strictFault(schema.items);
+}
+// Strict output holds every key the schema names: null where the branch has no value.
+function filled(value: unknown, node: unknown): unknown {
+  if (typeof node !== 'object' || node === null) return value;
+  const schema = node as Record<string, unknown>;
+  if (Array.isArray(value)) return value.map(item => filled(item, schema.items));
+  if (typeof value !== 'object' || value === null || typeof schema.properties !== 'object' || schema.properties === null) return value;
+  const properties = schema.properties as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  for (const key of Object.keys(properties)) out[key] = key in out ? filled(out[key], properties[key]) : null;
+  return out;
+}
+const fault = strictFault(params.outputSchema, true);
+if (fault) {
+  const message = `Invalid schema for response_format 'codex_output_schema': In context=(), ${fault}`;
+  send({ method: 'error', params: { threadId, turnId, willRetry: false, error: { message, codexErrorInfo: 'other' } } });
+  send({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'failed', error: { message, codexErrorInfo: 'other' } } } });
+  for (;;) {
+    const tail = await frames.next();
+    if (tail.done) break;
+  }
+  process.exit(0);
+}
 let nextId = 0;
 async function tool(name: string, args: unknown, expected: boolean, callId = name): Promise<unknown> {
   const id = 'server-' + ++nextId;
@@ -144,7 +188,7 @@ if (fields.outcome?.enum?.includes('proposal')) {
 
 const usage = { inputTokens: 12, cachedInputTokens: 3, outputTokens: 5, reasoningOutputTokens: 2, totalTokens: 17 };
 send({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: usage, last: usage } } });
-send({ method: 'item/completed', params: { threadId, turnId, completedAtMs: 1, item: { type: 'agentMessage', id: 'answer', text: JSON.stringify(answer), phase: 'final_answer' } } });
+send({ method: 'item/completed', params: { threadId, turnId, completedAtMs: 1, item: { type: 'agentMessage', id: 'answer', text: JSON.stringify(filled(answer, params.outputSchema)), phase: 'final_answer' } } });
 send({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed', durationMs: 1 } } });
 for (;;) {
   const tail = await frames.next();

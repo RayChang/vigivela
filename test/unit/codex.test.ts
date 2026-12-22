@@ -12,7 +12,8 @@ afterEach(cleanup);
 import { CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
 import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
-import { documentLine } from '../../src/executor/brief.ts';
+import { INTAKE_SCHEMA, JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS, WORK_SCHEMA, documentLine } from '../../src/executor/brief.ts';
+import { relaxed, strict } from '../../src/executor/codex-schema.ts';
 import { CodexExecutor } from '../../src/executor/codex.ts';
 import { intakeBrief } from '../../src/executor/model-api.ts';
 import { digestOf } from '../../src/core/workspace.ts';
@@ -166,4 +167,68 @@ test('a Codex call keeps the input of its first turn once its client started, ea
   assert.ok(intakeBrief(request).includes('DOCWORD-72'), 'the client is given the document');
   assert.deepEqual(sent, [intakeBrief({ ...request, context: [{ ...doc, content: documentLine(doc) }] })]);
   assert.equal(sent[0]?.includes('DOCWORD-72'), false);
+});
+
+type Node = Record<string, unknown>;
+const GIVEN: [string, object][] = [['intake', INTAKE_SCHEMA], ['work', WORK_SCHEMA], ['judge commands', JUDGE_COMMANDS_SCHEMA], ...Object.entries(ROLE_SCHEMAS)];
+const REFUSED = ['allOf', 'not', 'if', 'then', 'else', 'dependentRequired', 'dependentSchemas'];
+// Every object closed with every property required, no refused keyword, at every depth.
+function strictFaults(node: unknown, at: string, faults: string[]): void {
+  if (typeof node !== 'object' || node === null) return;
+  const schema = node as Node;
+  for (const word of REFUSED) if (word in schema) faults.push(`${at}: ${word}`);
+  if (schema.properties !== undefined) {
+    const props = schema.properties as Node;
+    const required = (schema.required ?? []) as string[];
+    for (const key of Object.keys(props)) {
+      if (!required.includes(key)) faults.push(`${at}.${key}: not required`);
+      strictFaults(props[key], `${at}.${key}`, faults);
+    }
+    if (schema.additionalProperties !== false) faults.push(`${at}: not closed`);
+  }
+  if (schema.items !== undefined) strictFaults(schema.items, `${at}[]`, faults);
+}
+function optionalAcceptingNull(node: unknown, at: string, found: string[]): void {
+  if (typeof node !== 'object' || node === null) return;
+  const schema = node as Node;
+  if (schema.properties !== undefined) {
+    const props = schema.properties as Record<string, Node>;
+    const required = (schema.required ?? []) as string[];
+    for (const [key, value] of Object.entries(props)) {
+      const type = value.type;
+      if (!required.includes(key) && (type === 'null' || (Array.isArray(type) && type.includes('null')) || (Array.isArray(value.enum) && value.enum.includes(null)))) found.push(`${at}.${key}`);
+      optionalAcceptingNull(value, `${at}.${key}`, found);
+    }
+  }
+  if (schema.items !== undefined) optionalAcceptingNull(schema.items, `${at}[]`, found);
+}
+
+test('every answer format given to Codex is strict, and no optional property accepts null so the way back loses nothing', () => {
+  for (const [name, schema] of GIVEN) {
+    const before = JSON.stringify(schema);
+    const faults: string[] = [];
+    const converted = strict(schema);
+    assert.equal(converted.type, 'object');
+    strictFaults(converted, name, faults);
+    assert.deepEqual(faults, []);
+    assert.equal(JSON.stringify(schema), before, `${name}: the input is not changed`);
+    const found: string[] = [];
+    optionalAcceptingNull(schema, name, found);
+    assert.deepEqual(found, [], 'an optional property accepts null, so a null cannot be told from an absent value');
+  }
+});
+
+test('an answer in strict form, nulls and all, comes back as the sample the original schema describes', () => {
+  const criterion = { id: 'A', expected: 'result.txt exists', check: 'file_exists', path: 'result.txt' };
+  const proposal = { goal: 'g', scope: null, constraints: [], deliverables: [{ path: 'result.txt', description: 'd' }], criteria: [criterion], stopConditions: [] };
+  const question = { question: 'q', evidence: [], expectedDecision: 'e', category: 'other' };
+  const strictCriterion = { ...criterion, text: null, name: null, instructions: null, needsPerson: null };
+  const strictProposal = { ...proposal, criteria: [strictCriterion] };
+  const samples: [object, unknown, unknown][] = [
+    [INTAKE_SCHEMA, { outcome: 'proposal', proposal }, { outcome: 'proposal', proposal: strictProposal, question: null }],
+    [INTAKE_SCHEMA, { outcome: 'question', question }, { outcome: 'question', proposal: null, question }],
+    [WORK_SCHEMA, { outcome: 'change', change: { reason: 'r', proposal } }, { outcome: 'change', summary: null, question: null, stop: null, change: { reason: 'r', proposal: strictProposal } }],
+    [WORK_SCHEMA, { outcome: 'done', summary: 's' }, { outcome: 'done', summary: 's', question: null, stop: null, change: null }],
+  ];
+  for (const [schema, sample, asStrict] of samples) assert.deepEqual(relaxed(asStrict, schema), sample);
 });
