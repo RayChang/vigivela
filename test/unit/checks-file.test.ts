@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CHECKS_FILE, ChecksFileError, covers, overlaps, parseChecksFile, readChecksFile } from '../../src/project/checks-file.ts';
@@ -95,7 +95,8 @@ test('doesNotCover: a non-string, a blank string and one over the cap are refuse
 });
 
 test('the digest of a checks file is the SHA-256 of its raw bytes, whatever the parser accepts (tripwire)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'vgv-digest-'));
+  // Its real path: a project root is a real path, and on a Mac the temporary directory lies behind a link (/var).
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vgv-digest-')));
   try {
     mkdirSync(join(dir, '.vigivela'));
     const content = `${one({})}\n`;
