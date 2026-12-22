@@ -11,7 +11,7 @@ The Codex branch's Mac compatibility run with the official Bun 1.3.11 timed out 
 - [x] Raise `engines.bun`; make the integration harness refuse an unsupported Bun (red on 1.3.11, green on 1.3.14).
 - [x] Update `kb/wiki/decisions/runtime-and-service.md`, and the specification's runtime sentence ("Bun 1.3 or newer"), which the owner's word on the minimum covers.
 - [x] Whole suite on Linux with Bun 1.3.14 and on the Mac with Bun 1.4.5.
-- [ ] Owner's word on this server's Bun (1.3.11, shared with other services), then push.
+- [x] Owner's word on this server's Bun (1.3.11, shared with other services), then push: "Push + 升級" (2026-12-22); upgraded to 1.3.14 and pushed with `chore/release-prep` (`tasks/2026-12-22-release-prep/todo.md`).
 
 ## Acceptance
 

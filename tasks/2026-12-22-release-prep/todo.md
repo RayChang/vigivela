@@ -13,7 +13,7 @@ Branch `chore/release-prep`, from `develop` at `e8ea7fb`. The owner asked on 202
 - [x] `bun run build`, `bun run typecheck`, the unit tests.
 - [x] Whole suite on Linux (Bun 1.3.14) and on the Mac (Bun 1.4.5).
 - [x] A fresh read-only verifier over the branch; the pre-push scan.
-- [ ] The owner's word on the push, and on this server's Bun (1.3.11, below the new minimum).
+- [x] The owner's word on the push, and on this server's Bun (1.3.11, below the new minimum): "Push + 升級" (2026-12-22).
 
 ## Working notes
 
@@ -39,4 +39,4 @@ Branch `chore/release-prep`, from `develop` at `e8ea7fb`. The owner asked on 202
 - Linux, Bun 1.3.14, `bun run test` at `05eb046` → 1411 pass, 25 skip, 0 fail, 1436 tests, 2437 s; checkpointer conformance: same results as MemorySaver (its 10 failures are the runner's, shared with the baseline).
 - Mac, Bun 1.4.5, `bun run test` at `05eb046` in the visible pane → 1385 pass, 51 skip, 0 fail, 1436 tests, 1248 s; checkpointer conformance: same results as MemorySaver. The start-look test passed. 1436 tests where `develop` had 1459: the fold of role drills removed duplicates (106 to 79) and the branches added tests of their own.
 - Pre-push checks at `05eb046`: `/usr/bin/git diff origin/develop..HEAD` (2665 lines) through the scan → private doc 0, canary hits: 2; `git merge-base --is-ancestor 42489d02 HEAD` → yes; `origin/develop` still `e8ea7fb` after a fetch, so the push is a fast-forward.
-- Pending: the owner's word on the push to `develop`, and on upgrading this server's shared Bun (1.3.11).
+- The owner's word, 2026-12-22: "Push + 升級". This server's shared Bun `~/.bun/bin/bun` → 1.3.14 (the official zip checked against `SHASUMS256.txt`; 1.3.11 kept as a backup outside the repository); Lottery Watchdog restarted on it → ports listening, `/health` ok, no errors in its journal; `Bun.semver.satisfies` of the default Bun against `engines.bun` → true. Then pushed to `develop` as a fast-forward from `e8ea7fb`.
