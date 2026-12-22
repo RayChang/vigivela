@@ -884,11 +884,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       logout?.stop();
       codexExchanger.stop();
       codexLogout.stop();
-      await codexAccount.stop();
+      // Nothing is awaited before the answers under way are written: an await here let the answer to a shutdown be
+      // cut off, and `vigivela service stop` failed with "closed the connection without an answer" (seen on Linux
+      // and, every time, on a Mac; test/integration/service.test.ts).
+      const codexStopped = codexAccount.stop();
       const noticesStopped = notices.stop();
       server?.stop();
       // Each answer under way is written whole (or its client went away first).
       await Promise.allSettled([...answering]);
+      await codexStopped;
       // What is left had not sent its request, or came while the service stopped.
       for (const socket of connections) if (socket.data?.phase === 'line' || socket.data?.phase === 'http') socket.end();
       server?.stop(true);
