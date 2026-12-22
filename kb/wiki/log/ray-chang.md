@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-23] capture | Why Codex cannot be used, and two slips of the session
+- One lesson on a status reported only while Codex worked, so the reason was hidden when it was needed; two on the session's own slips: a shortened listing read as a deleted file, and a reviewer's unrun claim. The drill time-limit lesson recorded a repeat.
+- Pages updated: [[lessons/real-executors]], [[lessons/agent-coordination]]
+
 ## [2026-12-23] capture | Codex faults found by the first live turn
 - Four lessons from the Codex live qualification: a stand-in that accepted what the provider refuses, a notification of the pinned version the protocol did not know, failures told as one sentence, and an executable prepared once before the wall it needs.
 - Pages updated: [[lessons/real-executors]]

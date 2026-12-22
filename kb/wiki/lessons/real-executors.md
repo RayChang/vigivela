@@ -289,6 +289,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The first step of the live qualification; the service log said "codex: the qualified executable could not be prepared" before the wall was in force.
 - **Tripwire.** `CodexPolicyHolder` tries again after each look for the wall while nothing is held, and `test/unit/codex-launch.test.ts` shows a failed preparing followed by one that holds. Anything the service prepares at start that depends on the wall, a login or a program is prepared again when that dependency changes, not only at start.
 
+## Why Codex could not be used was told as the release gate's sentence
+
+- **Failure mode.** While Codex could not be used, every place a person reads gave the release gate's sentence ("Codex CLI has not passed the live login and isolation qualification yet.") or "not available in this version", whatever the cause; the service log said only "could not be prepared". And `ExecutorRegistry.connections()` reported Codex only while it was usable, so doctor said nothing of it and the choice of executor fell back to the same sentence. On the Mac the cause was a service started over ssh, whose `PATH` lacked the program.
+- **Signal.** The live qualification on the Mac: an order waited with the gate's sentence though the gate was open in that copy. After the first part of the fix, a reviewer reported the choice of executor fixed without running it; a run over ssh showed doctor and `config executor` still giving the old sentence.
+- **Tripwire.** `test/unit/codex.test.ts` (`codexUnusableReason`, `codexChoice`), `test/unit/codex-launch.test.ts` (the holder keeps the reason, a system error by its code only) and `test/unit/executors.test.ts` (Codex is reported with its reason while the gate is open, and not at all while it is closed). A status that is reported only when things work hides the reason exactly when it is needed: report the unusable state with its cause, and keep the gate's sentence for the gate.
+
 ## See also
 
 - [[decisions/claude-code-executor]]

@@ -4,9 +4,9 @@ summary: Pitfalls found while the main session waited on workers, verifiers and 
 category: lessons
 tags: [lessons, delegation, mac, reporting]
 status: seedling
-sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md]
+sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
 created: 2026-12-17
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # Agent coordination lessons
@@ -48,6 +48,19 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** Asked to run only the drills a task names, the session ran `bun test <files>` and not the suite's own command, which gives each test 30 seconds (`bun test --timeout 30000`, `package.json`). A drill of the stand-in of Claude Code took 5.09 seconds, was cut off at Bun's default of 5, and went on after its service was stopped: it failed with "No vigivela service answers", an error that reads like a fault of the product.
 - **Signal.** The time beside the failure was just over 5000 ms, and the error came as an "Unhandled error between tests" after the test had ended. With `--timeout 30000` the same files passed, 60 of 60 (`tasks/2026-12-21-basic-policy-token-limits/todo.md`).
 - **Tripwire.** A test file run on its own is run with the suite's limit: `bun test --timeout 30000 <files>`. A failure near 5000 ms, or one reported between tests, is first checked against the time limit, before any hypothesis about the product.
+- **Repeated on 2026-12-23.** The sentence above did not stop it: a run of four test files without the limit timed out two drills of the Claude login exchange, and one went on to start the program from a temporary directory already removed. Bun reports that as `ENOENT ... posix_spawn '<program>'`, naming the program, not the missing directory. A rule a person must remember is not a tripwire; the test preload sets the suite's limit for every run (see the task's Results).
+
+## A cut listing was read as a deleted file
+
+- **Failure mode.** To check whether `dist/vigivela` still existed, the session listed `dist/` through `head -5`. The program sorts after the two report files, so the listing ended before it, and the session told the owner the program had been deleted during a test run. It never was.
+- **Signal.** The program was there at the next look, and nothing had rebuilt it; the folder's time matched the session's own build.
+- **Tripwire.** Ask about one file with `ls -l <file>` or `test -e <file>`, never a shortened listing of its folder. Before telling the owner that something happened, the command that shows it is one that cannot hide the answer.
+
+## A reviewer reported a path fixed that it had not run
+
+- **Failure mode.** A fresh-context verifier passed the first part of a fix and stated that two more places now carried the new reason. It had read one path and assumed the others; on the machine, both still gave the old sentence. Its report also said a test no longer held a phrase that it still held.
+- **Signal.** A live run over ssh after the verdict, and one `grep` of the test file.
+- **Tripwire.** A verifier's brief names each consumer to trace and asks, case by case, what a person sees, with the line quoted or the command run. A claim in a report without a quoted line or a run command is checked before it is relayed.
 
 ## See Also
 
