@@ -287,9 +287,12 @@ test('a client that speaks HTTP gets the health of protocol 2 whatever it asks; 
 });
 
 // A connection of the test's own to the service's socket: what came back, and when it closed. `pauseAtFirst` stops
-// reading once the first part of the answer came, as a client that never reads the rest would.
+// reading once the first part of the answer came, as a client that never reads the rest would; after `resume()` it
+// reads on to the close. (Bun 1.4 hands a resumed socket what was still queued before it reports the close; a pause at
+// every part would stop it again at the next part and never see the close.)
 async function connection(socketPath: string, o: { pauseAtFirst?: boolean } = {}) {
   let text = '';
+  let paused = false;
   const first = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
   const socket = await Bun.connect({
@@ -297,7 +300,10 @@ async function connection(socketPath: string, o: { pauseAtFirst?: boolean } = {}
     socket: {
       data(s, chunk) {
         text += chunk.toString('utf8');
-        if (o.pauseAtFirst) s.pause();
+        if (o.pauseAtFirst && !paused) {
+          paused = true;
+          s.pause();
+        }
         first.resolve();
       },
       close: () => closed.resolve(),
