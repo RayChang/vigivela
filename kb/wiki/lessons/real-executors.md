@@ -1,12 +1,12 @@
 ---
 title: Real executor lessons
-summary: Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out (autonomous delivery stage 4, slices 1 to 5). Each entry names the signal that caught it and the tripwire against a repeat.
+summary: Pitfalls found while connecting Claude Code, the model API and Codex as a project's executors and building the wall with a way out (autonomous delivery stage 4, slices 1 to 5). Each entry names the signal that caught it and the tripwire against a repeat.
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md, tasks/2026-12-23-codex-live-qualification/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
 created: 2026-12-13
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 
 # Real executor lessons
@@ -264,6 +264,30 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The provider's client repeats a failed request up to twice by default, and Bun 1.3.11's `fetch` once more where a kept connection drops. One turn arrived up to four times with no usage entry, because only an answer that could not be read was recorded and a dropped connection was not. The open item had first been put off as not reachable from the product, which was true of the other provider's client only.
 - **Signal.** A stand-in on a bare socket that counts what arrives, driven through the product's own class. A first trial with the provider's client alone had missed that no entry was kept, and had taken a difference between two versions of Bun for one between Linux and the Mac.
 - **Tripwire.** `test/unit/model-api-requests.test.ts` compares arrivals with entries for each way a turn can fail. It is run with the suite's Bun and with a newer one. Before a client library or Bun is upgraded, this file is what says whether the number of requests is still the service's own. A trial of a cost goes through the class the product uses, and looks at the records too.
+
+## The stand-in Codex accepted answer formats the provider refuses
+
+- **Failure mode.** Every Codex test passed through a stand-in that took any answer format (JSON schema). OpenAI's strict structured output, which Codex uses, requires every property to be listed as required; five of the seven formats Vigivela gives Codex had optional properties, so the provider refused them before any model work, and no real order could run. The qualification logins of 2026-12-22 proved the sign-in only, never a turn, so nothing real had touched the formats before the release gate was to be opened.
+- **Signal.** The first real order of the live qualification (2026-12-23) blocked at intake with HTTP 400 `invalid_json_schema`, "'required' is required to be supplied and to be an array including every key in properties", read only after reasons were added in a disposable copy (see the next two entries).
+- **Tripwire.** The stand-in (`test/helpers/fake-codex.ts`) holds a format to the provider's rule and refuses one that breaks it with the provider's words, so `test/integration/drill-codex.test.ts` goes red on a non-strict format; `test/unit/codex.test.ts` checks every format Codex is given, as sent, at every depth. A stand-in for an outside service enforces each documented rule of that service the product relies on, read from the service's documentation, and a live check runs one real turn before a gate opens.
+
+## A new version of Codex sent a notification the protocol did not know
+
+- **Failure mode.** Codex 0.179.0 sends `turn/moderationMetadata` during every turn. The protocol fails a turn on any method it does not know, which is the safe default, but the list of known methods had been written from what the stand-in sends, not from the version that is pinned.
+- **Signal.** The try-out of the live qualification failed with "Codex did not return a verified result."; the method appeared only once the disposable copy recorded the last message received.
+- **Tripwire.** The stand-in sends `turn/moderationMetadata`, and a unit test runs a turn through each informational notification of 0.179.0. The list comes from the pinned binary itself: `codex app-server generate-json-schema --out <dir>` writes `ServerNotification.json` (88 kinds in 0.179.0). Before the pinned version changes, generate it for the new version and compare.
+
+## Every Codex failure was told as one sentence
+
+- **Failure mode.** The Codex adapter replaced each reason (a refused request, an unexpected message, a turn that failed with the provider's own error) with "Codex did not return a verified result.", and neither the record nor the service log kept the reason. Both faults above were hidden behind it; the Claude Code adapter had kept the provider's words, masked and shortened, from the start.
+- **Signal.** Diagnosing the live failures needed reasons added by hand in a disposable copy of the product.
+- **Tripwire.** `test/unit/codex.test.ts` drives the executor through each failure path and checks that the record names the reason Vigivela wrote, masked, with fixed sentences only for a stop, a time limit and a foreign error. A new adapter is held to the same: its failure record names the reason.
+
+## Codex was prepared once, before the wall that preparing needs
+
+- **Failure mode.** The service prepares the Codex executable at its start, behind the sandbox-runtime wall. On a new machine the first `vigivela setup` starts the service and only then sets the wall up, so the preparing failed, and nothing tried again: setup listed Codex as "not available in this version" until the service was restarted.
+- **Signal.** The first step of the live qualification; the service log said "codex: the qualified executable could not be prepared" before the wall was in force.
+- **Tripwire.** `CodexPolicyHolder` tries again after each look for the wall while nothing is held, and `test/unit/codex-launch.test.ts` shows a failed preparing followed by one that holds. Anything the service prepares at start that depends on the wall, a login or a program is prepared again when that dependency changes, not only at start.
 
 ## See also
 

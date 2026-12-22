@@ -48,7 +48,7 @@
 - [[lessons/ladder-without-model|Ladder without a model lessons]] — Pitfalls found while building block records, the caps and the retry by the service, each with its signal and a tripwire.
 - [[lessons/blind-judge|Blind judge experiment lessons]] — Pitfalls found while testing a reading-only judge on known-bad cases, each with its signal and a tripwire.
 - [[lessons/policy-and-rules|Policy and rules lessons]] — Pitfalls found while building the policy file, admission and change by rule, the ceilings and shadow mode, each with its signal and a tripwire.
-- [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code and the model API as a project's executors and building the wall with a way out, each with its signal and a tripwire.
+- [[lessons/real-executors|Real executor lessons]] — Pitfalls found while connecting Claude Code, the model API and Codex as a project's executors and building the wall with a way out, each with its signal and a tripwire.
 - [[lessons/mac-wall|Mac wall lessons]] — Pitfalls found while building the sandbox runtime wall for macOS, each with its signal and a tripwire.
 - [[lessons/claude-login-renewal|Claude Code login renewal lessons]] — Pitfalls found while having Claude Code renew a login of Vigivela's own before each walled run, with the hold and setup's sign-in, each with its signal and a tripwire.
 - [[lessons/judging-roles|Judging roles lessons]] — Pitfalls found while building the resolver, the evaluator, the arbiter, hidden paths, canaries, the audit and the live check of the roles, each with its signal and a tripwire.

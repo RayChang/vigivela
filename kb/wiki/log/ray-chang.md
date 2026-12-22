@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-23] capture | Codex faults found by the first live turn
+- Four lessons from the Codex live qualification: a stand-in that accepted what the provider refuses, a notification of the pinned version the protocol did not know, failures told as one sentence, and an executable prepared once before the wall it needs.
+- Pages updated: [[lessons/real-executors]]
+
 ## [2026-12-21] lint | Health check: 0 errors, 4 warnings, 3 info
 - Mode: structural
 - Pages scanned: 45
