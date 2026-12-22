@@ -4,7 +4,25 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.1.0, the first version: it runs fully with Claude Code signed in on a Claude subscription, on Linux and on macOS.
+This is version 0.1.0, the first version: it runs fully with Claude Code signed in on a Claude subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+
+## How it works
+
+1. **You submit a request.** `vigivela submit` stores it and prints an order ID. From then on the service has the order; your terminal or conversation can end.
+2. **The order is agreed before any work.** The coding agent reads the project and drafts an agreement: the criteria the result must meet, the files it may deliver and a budget. A question that would change the scope, the permissions or the result comes to you (`vigivela reply`), and nothing starts until you approve the agreement (`vigivela approve`).
+3. **The work runs behind a wall.** The agent reads and edits a copy of the project inside a sandbox; it runs no commands and never sees your keys. Only changes inside the agreed deliverables are brought back; the review lists anything left out and why.
+4. **The result is checked against the agreement.** The service runs the checks you registered for the project (commands in `.vigivela/checks.json`, used only after you accept them) on the delivered version. A criterion that needs a judgment comes to you, or, where your project's policy allows it, goes to an evaluator, a separate call that did not do the work. Work that fails a criterion goes back with the reason.
+5. **The order closes with a report.** It closes successfully only when every required criterion passes on the final result. The report shows which criteria passed on the first delivery and on the final one, how often the work went back, what the order cost in tokens, and what remains open.
+
+By default you decide at each of these points. A project policy (`.vigivela/policy.json`, in force only after you accept it) can let the service decide some of them under your rules and record each decision; accepting checks or a policy, a change of billing, a login and anything beyond what the policy allows still come to you.
+
+## When to use it
+
+- **Work you can state as an outcome**: a bug with a visible symptom, a small feature, a change that tests or a command can confirm.
+- **Work you do not want to watch**: submit it, close the conversation, and look again with `vigivela wait` or `vigivela status` when it suits you.
+- **Work that needs a record**: every order keeps what was agreed, what was checked, the evidence of each result and who decided what.
+
+It suits less well work you want to steer step by step, or a change whose success no one can state before it starts. A project without checks of its own still works, but more of the judging then comes to you.
 
 ## Requirements
 
@@ -80,9 +98,13 @@ systemctl --user daemon-reload && systemctl --user enable --now vigivela.service
 
 `service.log` is cut at 10 MiB, and four older files are kept.
 
-## Not in this version
+## Project status
 
-- Codex CLI: `setup` lists it as not available in this version. Other model providers than Anthropic.
+Vigivela is at 0.x: its commands and records may still change between versions. The records an order produces carry a `schemaVersion` and change only by adding to them.
+
+Not in this version, and planned:
+
+- Codex CLI as a second coding agent: `setup` lists it as not available in this version. Other model providers than Anthropic.
 - The Claude Code plugin, for submitting orders from a Claude Code conversation.
 - An installer and released programs.
 - Learning from closed orders.
