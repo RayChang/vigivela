@@ -13,6 +13,13 @@ The plan is `plan.md` in this folder. This file holds the owner's decisions, the
   - D3: the budget's figures by the plan's formulas. Whole run: the median of the measured runs times 1.25 is the ceiling, and above 1.5 times the median the run is red at once. A file: its median time times 1.5, never less than its median plus 5 s. One test: 15 s on Linux and 10 s on the Mac, with named exceptions, each with a reason.
   - D5 changed from the plan: no variable in either machine's shell profile. The budget names the machine by platform and core count (`linux-4` for this server, `darwin-10` for the Mac); on any other machine it prints the figures and never fails. Reason: nothing on the owner's machines has to change, and the two machines are told apart today.
 
+## Decisions for slice 3 (2026-12-22)
+
+- The owner agreed to the proposal after the measurements below ("好，測試通過就開始做第三步"): build with `--bytecode` first, verify on both machines, re-measure the budget with three runs per machine; 3c dropped (measured no saving); 3a and 3b decided by the plan's 5% rule after the re-measure; 3d not now.
+- Before it, both machines on one Bun ("先把 bun 的版本統一成 1.4.5"): this server 1.3.14 -> 1.4.5, the Mac's second copy 1.3.5 -> 1.4.5 (the Mac's test pane already ran 1.4.5).
+- Bun 1.5.0 (released 2026-12-18, no patch release yet) is tried after slice 3 as a step of its own, Mac first ("好，照建議先用 1.4.5 做完第三步").
+- A Rust rewrite of the core was asked about and set aside until after the first version ("好，照建議先完成第一版"); see `kb/wiki/decisions/runtime-and-service.md`.
+
 ## Slice 2 design
 
 - `bun run test` becomes `bun run scripts/test-suite.ts`: it takes a lock in `dist/` (refused beside a live run of the same checkout, naming its process), builds, runs `bun test --timeout 30000 --parallel` with a junit report in `dist/`, runs the conformance step, and judges the budget last. A failed test step ends the run with its exit code and no budget, as the old `&&` chain did; the test result is decided first, so a red budget never hides a red test. `bun run test:serial` runs the same steps one file after another and judges no budget (serial times are not the budget's).
@@ -126,4 +133,39 @@ Every run's conformance step: same results as MemorySaver.
 - The Mac's whole runs took 230 to 244 s against the 210.5 s measured at `f9d3641` (`bun test` called directly then), about a tenth more, the first with the machine nearly idle. Not explained: the 19 new unit tests take well under a second. Watched in the next slices; if it persists, the budget warns.
 - The red demonstrations of the guards are the verifiers' and the G1/G2 worker's (Results above): a file over alone, a file over only in the run, the whole run's two steps and its red at once, more than three files, an unregistered drill, a new fixed wait.
 - Slice 2 is done. Next: slice 3 (cheaper drills), shown to the owner first.
+
+### Slice 3: measurements before the proposal (2026-12-22, Linux, `d1b08b8`)
+
+- One start of the compiled `dist/vigivela --version`: 0.19 s wall, 0.17 s of it user CPU (three runs); `bun src/cli/main.ts --version` from source 0.05 s; `bun -e 0` 0.014 s.
+- Starts counted with a logging wrapper in place of `dist/vigivela` over eight drill files (`drill-stop`, `drill-ladder`, `drill-arbiter`, `drill-clarify`, `drill-notify`, `drill-claude-code`, `doctor`, `drill-command-check`; about a fifth of the drills' time): 2033 starts in 150 tests. `status` 538, `service run` 203, `service stop` 169, `policy` 209, `submit` 205, `init` 166, `approve` 148, `report` 99, `checks` 64, `doctor` 61, `config` 48, `reply` 33, `setup` 24. At 0.17 s of CPU each, about 350 CPU-seconds on a four-core machine.
+- `bun build --compile --bytecode`: one start 0.06 s (0.05 s user); binary 102 MB to 132 MB; bundle step about 3.7 s. `--minify` alone: 0.16 s.
+- The same eight files, `bun test --parallel`: plain build 173 s, bytecode build 102 s; 150 pass, 0 fail in both. The plain build was restored afterwards.
+- 3c measured: the stand-in from source 33 ms a start, bundled 32 ms. No saving; dropped.
+- Not yet measured: the whole suite with the bytecode build, the Mac, and how much 3a and 3b are still worth once a start costs a third.
+
+### Bun 1.4.5 on this server (`d1b08b8`, before slice 3)
+
+- First whole run with `bun run test` on 1.4.5: 652 s (1.3.14: 833 to 846 s), 1491 pass, 25 skip, 2 fail. Both failures came from the test side, not the product: with the product built by 1.3.14 and the tests run by 1.4.5, both still failed; with both on 1.3.14, both passed.
+  - `drill-control-token`, the unread connection: the test's client paused at every part of the answer, not only at the first as its comment says. Bun 1.4.5 hands a resumed socket what was still queued before the close, so the client read one more part, paused again and never saw the close. Reproduced outside the suite (`tmp/pause-exp`: 1.3.14 close at once, 1.4.5 not within 5 s). Fixed in `ba0741a`.
+  - `drill-claude-code`, the walled home: Bun 1.4.5 writes `~/.bun/install/cache/@t@` when it runs the `.ts` stand-in; 1.3.14 wrote nothing. The stand-in's wrapper now sets `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` (`ccd5ad6`).
+  - After the fixes: the two drill files with `fake-claude.test.ts` and `drill-registry.test.ts`, 53 pass on Linux with 1.4.5 and with 1.3.14 (build and runner), 52 pass and 1 skip on the Mac.
+- One start of the compiled CLI on 1.4.5: 0.14 s plain, 0.01 s with `--bytecode` (`--version`, `status`; three runs each); the help text of both builds is byte for byte the same; `Bun.main` of a bytecode build is still under `/$bunfs/`.
+
+### Slice 3 results (`c675843`, Bun 1.4.5 on both machines)
+
+| Machine | Run | Wall | Pass / skip / fail | Whole run (junit) |
+|---|---|---|---|---|
+| Linux | g1 | 286 s | 1493 / 25 / 0 | 282.5 s |
+| Linux | g2 | 289 s | 1493 / 25 / 0 | 285.2 s |
+| Linux | g3 | 295 s | 1493 / 25 / 0 | 292.3 s |
+| Mac | g1 | 160 s | 1467 / 51 / 0 | 157.5 s |
+| Mac | g2 | 158 s | 1467 / 51 / 0 | 156.7 s |
+| Mac | g3 | 160 s | 1467 / 51 / 0 | 157.8 s |
+
+- Against slice 2 (Bun 1.3.14 on Linux, plain build): Linux 833 to 844 s down to 282 to 292 s; the Mac 230 to 244 s down to 157 to 158 s. On Linux, Bun 1.4.5 alone (plain build) took 652 s.
+- `test/budget.json` re-measured from these runs, `measuredAt` `c675843`, the same formulas and single-test limits: `linux-4` run 285.17 s (ceiling 356.5), exceptions 6 -> 1; `darwin-10` run 157.49 s (ceiling 196.9), exceptions 9 -> 4; every dropped exception was under its limit in all three runs; the remaining ones keep their reasons. All six reports are green against it.
+- The budget now guards the bytecode build: the whole run on 1.4.5 without it (652 s) is red against the new budget, at once (more than three files over, and more than 1.5 times the run's measured time); output in `tmp/s3-red-demo.txt` of the session.
+- 3a and 3b by the plan's rule (5% of the drills' time on Linux), from a count of every start in one whole parallel run with a logging wrapper (11419 starts: `status` 4292, `submit` 992, `service run` 931, `policy` 924, `init` 789, `service stop` 771, ...) and one start's cost from a Bun process, 16.6 ms with bytecode (144.5 ms without): 3a at most 71 s of 978 s of drill file time (7.3%), less the final real `status` that 3a keeps at every `until` (928 `until(` in the tests, so about three to four looks each), so about 5%; 3b at most 13 s (1.3%). Neither is done: 3b is under the rule; 3a sits at it, would save about 12 to 15 s of a Linux whole run, and needs the old `until` kept in the drills that count journal reads. Revisit 3a if the budget shows the suite growing back. (The counting run itself had three failures, all from the wrapper: the journal and the unit name the executable's path, which the wrapper changed to `dist/vigivela.real`.)
+- 3c dropped (no saving, measured); 3d not done (the owner's word is needed, and the slice met its aim without it).
+- Open: Bun 1.5.0 trial, Mac first (decision above); the engines range has no upper bound, so 1.5.0 is accepted today without having been run.
 
