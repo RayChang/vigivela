@@ -77,7 +77,8 @@ function newestMtime(path: string): number {
 // Integration tests run the compiled executable; a stale one would test old code.
 // The Bun that runs them, and that `bun run test` builds with, must be one the
 // project supports: on a Mac, Bun 1.3.11 starts with an empty environment
-// behind the wall, and 1.3.12, 1.3.13 and 1.4.0 build executables macOS kills.
+// behind the wall, and 1.3.12, 1.3.13 and 1.4.0 build executables macOS kills;
+// 1.5.0 fails three drills (kb/wiki/decisions/runtime-and-service.md).
 let buildChecked = false;
 function assertFreshBuild(): void {
   if (buildChecked) return;
