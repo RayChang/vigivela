@@ -187,6 +187,8 @@ if (fields.outcome?.enum?.includes('proposal')) {
 }
 
 const usage = { inputTokens: 12, cachedInputTokens: 3, outputTokens: 5, reasoningOutputTokens: 2, totalTokens: 17 };
+// Codex 0.179.0 sends this live during a turn, before the answer.
+send({ method: 'turn/moderationMetadata', params: { threadId, turnId, metadata: { flagged: false } } });
 send({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: usage, last: usage } } });
 send({ method: 'item/completed', params: { threadId, turnId, completedAtMs: 1, item: { type: 'agentMessage', id: 'answer', text: JSON.stringify(filled(answer, params.outputSchema)), phase: 'final_answer' } } });
 send({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed', durationMs: 1 } } });

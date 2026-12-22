@@ -1,6 +1,7 @@
 // The pinned, local Codex 0.179.0 app-server stdio protocol. The service
 // never forwards raw provider responses, account identities or error text.
 import { isRecord } from './brief.ts';
+import { masked } from './masking.ts';
 import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { AgentTools, AgentToolResult } from './agent-tools.ts';
 import type { Passing, UsageEnd } from '../core/contracts.ts';
@@ -22,7 +23,15 @@ export class CodexFailure extends Error {
   }
 }
 
-function invalid(): never { throw new Error('Codex returned an unexpected protocol message.'); }
+// An error whose message Vigivela wrote itself, with any provider text masked and shortened: its words may be kept in a record.
+export class CodexFault extends Error {}
+const DETAIL_CHARS = 600;
+const short = (value: string): string => (value.length > DETAIL_CHARS ? `${value.slice(0, DETAIL_CHARS)}…` : value);
+const quoted = (value: unknown): string => short(masked(typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value)));
+// Names the method a frame carried, never the frame's content: it may hold the model's own words.
+function invalid(method?: unknown): never {
+  throw new CodexFault('Codex returned an unexpected protocol message' + (typeof method === 'string' ? ` (${quoted(method)}).` : '.'));
+}
 const object = (value: unknown): ObjectValue => isRecord(value) ? value : invalid();
 const identifier = (value: unknown): string => typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : invalid();
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -64,11 +73,14 @@ export class CodexProtocol {
     for (;;) {
       const frame = object(await this.channel.receive());
       if (frame.id === id && !Object.hasOwn(frame, 'method')) {
-        if (Object.hasOwn(frame, 'error')) throw new Error('The Codex server refused a protocol request.');
+        if (Object.hasOwn(frame, 'error')) {
+          const said = isRecord(frame.error) ? quoted(frame.error.message) : '';
+          throw new CodexFault(`The Codex server refused the protocol request ${quoted(method)}${said ? `: ${said}` : '.'}`);
+        }
         return object(frame.result);
       }
       if (passive(frame)) continue;
-      if (!duringTurn || typeof frame.method !== 'string') invalid();
+      if (!duringTurn || typeof frame.method !== 'string') invalid(frame.method);
       // turn/started and even a tool request can precede the turn/start reply.
       // Buffer these until the acknowledged thread and turn are known.
       const bytes = Buffer.byteLength(JSON.stringify(frame));
@@ -199,6 +211,9 @@ const allowedItems = new Set(['userMessage', 'agentMessage', 'reasoning', 'plan'
 const turnNotifications = new Set([
   'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
   'item/reasoning/summaryPartAdded', 'item/reasoning/textDelta', 'turn/plan/updated',
+  // Informational notifications Codex 0.179.0 may send during a turn.
+  'turn/moderationMetadata', 'model/safetyBuffering/updated', 'model/verification',
+  'modelProvider/authRecoveryStarted', 'modelProvider/authRecoveryCompleted', 'thread/compacted',
 ]);
 
 // Fresh isolated thread, acknowledged before any order data is sent.
@@ -241,11 +256,11 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
     const method = frame.method;
     if (typeof method !== 'string') invalid();
     if (Object.hasOwn(frame, 'id')) {
-      if (method !== 'item/tool/call' || !rpcId(frame.id)) invalid();
+      if (method !== 'item/tool/call' || !rpcId(frame.id)) invalid(method);
       const params = object(frame.params);
       if (params.threadId !== threadId || params.turnId !== turnId ||
-          (params.namespace !== null && params.namespace !== undefined)) invalid();
-      if (final !== null) invalid();
+          (params.namespace !== null && params.namespace !== undefined)) invalid(method);
+      if (final !== null) invalid(method);
       fallback = null;
       const result = await tools.call({ id: identifier(params.callId), name: identifier(params.tool), arguments: params.arguments });
       if (signal?.aborted) throw new Error('stopped');
@@ -254,10 +269,10 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
     }
     if (passive(frame)) continue;
     const params = object(frame.params);
-    if (params.threadId !== threadId) invalid();
+    if (params.threadId !== threadId) invalid(method);
     if (method === 'turn/started' || method === 'turn/completed') {
       const eventTurn = object(params.turn);
-      if (eventTurn.id !== turnId) invalid();
+      if (eventTurn.id !== turnId) invalid(method);
       if (method === 'turn/started') continue;
       seen.durationMs = count(eventTurn.durationMs);
       if (eventTurn.status !== 'completed' || eventTurn.error != null || fatalError) {
@@ -269,29 +284,35 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
           if (passes) throw new CodexFailure('quota', 'The included Codex subscription is at its usage limit.', passes);
         }
         if (failure === 'unauthorized') throw new CodexFailure('login', 'Codex reported that the login is unavailable.');
-        throw new Error('Codex did not complete its turn.');
+        const error = isRecord(eventTurn.error) ? eventTurn.error : {};
+        const why = [quoted(error.message), quoted(error.codexErrorInfo)].filter(part => part !== '');
+        throw new CodexFault(`Codex did not complete its turn (${quoted(eventTurn.status)})${why.length > 0 ? `: ${why.join(' / ')}` : '.'}`);
       }
       const answer = final ?? fallback;
-      if (answer === null) throw new Error('Codex did not return a final structured answer.');
+      if (answer === null) throw new CodexFault('Codex did not return a final structured answer.');
       let parsed: unknown;
-      try { parsed = JSON.parse(answer); } catch { throw new Error('Codex did not return a valid structured answer.'); }
+      try { parsed = JSON.parse(answer); } catch { throw new CodexFault('Codex did not return a valid structured answer.'); }
       seen.end = 'success';
       return object(parsed);
     }
-    if (params.turnId !== turnId) invalid();
+    if (params.turnId !== turnId) invalid(method);
     if (method === 'thread/tokenUsage/updated') {
       seen.usage = usageOfTotal(object(params.tokenUsage).total);
     } else if (method === 'item/started' || method === 'item/completed') {
       const item = object(params.item);
       if (typeof item.type !== 'string' || !allowedItems.has(item.type)) throw new CodexFailure('confinement', 'Codex reported an undeclared tool or activity.');
       if (method === 'item/completed' && item.type === 'agentMessage') {
-        if (typeof item.text !== 'string' || Buffer.byteLength(item.text) > MAX_LINE_BYTES / 2) invalid();
+        if (typeof item.text !== 'string' || Buffer.byteLength(item.text) > MAX_LINE_BYTES / 2) invalid(method);
         said?.(item.text);
-        if (item.phase === 'final_answer') { if (final !== null) invalid(); final = item.text; }
+        if (item.phase === 'final_answer') { if (final !== null) invalid(method); final = item.text; }
         else if (item.phase === null || item.phase === undefined) fallback = item.text;
       }
     } else if (method === 'error') {
       if (params.willRetry !== true) fatalError = true;
-    } else if (!turnNotifications.has(method)) invalid();
+    } else if (method === 'model/rerouted') {
+      const to = identifier(params.toModel);
+      if (input.model !== null && to !== input.model) throw new CodexFailure('billing', 'Codex moved the turn to a model other than the requested one.');
+      seen.model = to;
+    } else if (!turnNotifications.has(method)) invalid(method);
   }
 }

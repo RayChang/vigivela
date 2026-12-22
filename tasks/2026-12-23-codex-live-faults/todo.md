@@ -22,7 +22,7 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 ## Checklist
 
 - [x] T1 strict answer formats for Codex, stand-in made strict (red first)
-- [ ] T2 notifications of 0.179.0 and kept failure reasons (red first)
+- [x] T2 notifications of 0.179.0 and kept failure reasons (red first)
 - [ ] T3 the service prepares Codex again after the wall is looked for again (red first)
 - [ ] Lesson captured in the KB (the stand-in did not hold the provider's rules)
 - [ ] Whole suite on Linux and on the Mac, budget green on both
@@ -37,6 +37,12 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 - A service whose wall was not in force at start offers Codex after the wall is looked for again, without a restart (unit test of the preparation, red on `9176c8d`).
 - `bun run build`, `bun run typecheck`, `bun run test` green on Linux and the Mac.
 
+## Follow-ups
+
+- `masked()` (`src/executor/masking.ts`) hides `Bearer` tokens, `sk-` keys and addresses, but not a bare JWT or other opaque token; a provider error that echoed one would pass into a record. Shared with Claude Code's adapter, not introduced here (verifier remark on T2).
+- `short` and its 600-character bound now exist in `claude-code.ts`, `model-api.ts` and `codex-protocol.ts`; one shared helper would keep them equal.
+
 ## Results
 
 - **T1 (2026-12-23).** `src/executor/codex-schema.ts` (`strict`, `relaxed`); `CodexExecutor.call` sends `strict(schema)` and returns `relaxed(answer, schema)`; the stand-in refuses a non-strict schema with the provider's words and answers with every key. Red: on `9176c8d` with the new stand-in, `drill-codex` 0 pass 2 fail (timeouts); the same base with only the stand-in's strictness check off, 2 pass 0 fail, so the red is the refusal. Green: `bun run typecheck` pass; `test/unit/codex.test.ts` 11 pass; `drill-codex` 2 pass. Verifier: PASS, no defects; remarks: the unit check does not descend into `anyOf` (no schema has one) and an `enum` without a `type` takes the `anyOf` branch (valid).
+- **T2 (2026-12-23).** `runTurn` accepts the six informational notifications of 0.179.0, bound to the turn's thread and turn; `model/rerouted` records the new model and fails as billing when the owner named another; every failure keeps a reason Vigivela wrote (`CodexFault`), the provider's words masked and cut at 600 characters, the method only for an unexpected message, fixed sentences for stopped, timed out and foreign errors. The stand-in sends `turn/moderationMetadata`. Red: the two new unit tests failed on the old code; on `0e22d79` with the new stand-in `drill-codex` 0 pass 2 fail, and 2 pass with only that notification removed. A first verifier FAILED it on test gaps (the catch of `CodexExecutor.call`; a non-string or over-long `toModel`); a second worker (high effort) added tests for both and showed each fails when its behaviour is broken. Second verifier: PASS, no defects. `test/unit/codex.test.ts` 15 pass, `drill-codex` 2 pass, typecheck pass.

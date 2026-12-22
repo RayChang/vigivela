@@ -6,7 +6,7 @@ import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, 
 import { INTAKE_SCHEMA, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { relaxed, strict } from './codex-schema.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
-import { CODEX_VERSION, CodexFailure, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
+import { CODEX_VERSION, CodexFailure, CodexFault, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
 import { PHASE_OF, type ArbiterTools, type ArbitrateRequest, type ArbitrateResponse, type JudgeRequest, type JudgeResponse, type JudgeTools, type NegotiateRequest, type NegotiateResponse, type ResolveRequest, type ResolveResponse, type RoleRequest, type RoleResponse, type RoleTools } from './roles.ts';
 
 export const CODEX_CLI = 'codex-cli';
@@ -124,7 +124,7 @@ export class CodexExecutor implements ExecutorAdapter {
       seen.end = signal.aborted ? 'stopped' : timedOut ? 'timed_out' : 'error';
       const failure: Failed = error instanceof CodexFailure && !timedOut && !signal.aborted
         ? { kind: 'unavailable', reason: error.reason, detail: error.message, ...(error.passes ? { passes: error.passes } : {}), usage: [] }
-        : { kind: 'error', message: signal.aborted ? 'The Codex call was stopped.' : timedOut ? 'The Codex call timed out.' : 'Codex did not return a verified result.', retryable: false, usage: [] };
+        : { kind: 'error', message: signal.aborted ? 'The Codex call was stopped.' : timedOut ? 'The Codex call timed out.' : error instanceof CodexFault ? error.message : 'Codex did not return a verified result.', retryable: false, usage: [] };
       return { failure, seen };
     } finally {
       clearTimeout(timer);

@@ -9,7 +9,7 @@ import { openDatabase } from '../../src/store/database.ts';
 import { openCodexControls, recordCodexControl } from '../../src/store/login-exchanges.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
-import { CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
+import { CodexFailure, CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
 import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
 import { INTAKE_SCHEMA, JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS, WORK_SCHEMA, documentLine } from '../../src/executor/brief.ts';
@@ -231,4 +231,116 @@ test('an answer in strict form, nulls and all, comes back as the sample the orig
     [WORK_SCHEMA, { outcome: 'done', summary: 's' }, { outcome: 'done', summary: 's', question: null, stop: null, change: null }],
   ];
   for (const [schema, sample, asStrict] of samples) assert.deepEqual(relaxed(asStrict, schema), sample);
+});
+
+const ev = (method: string, extra: unknown) => ({ method, params: { threadId: 'thread', turnId: 'turn', ...(extra as object) } });
+const finalAnswer = ev('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '{"outcome":"done"}' } });
+const completed = { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } };
+
+test('the informational notifications of Codex 0.179.0 during a turn do not fail it, and a reroute is held to the named model', async () => {
+  const notes = [
+    ev('turn/moderationMetadata', { metadata: { flagged: false } }), ev('model/safetyBuffering/updated', {}), ev('model/verification', {}),
+    ev('modelProvider/authRecoveryStarted', {}), ev('modelProvider/authRecoveryCompleted', {}), ev('thread/compacted', {}),
+  ];
+  for (const note of notes) {
+    const fixture = mock([start, turn, note, finalAnswer, completed]);
+    assert.deepEqual(await runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), { outcome: 'done' }, String(note.method));
+  }
+  // A notification bound to another thread or turn is still refused.
+  const foreign = mock([start, turn, { method: 'thread/compacted', params: { threadId: 'other', turnId: 'turn' } }]);
+  await assert.rejects(runTurn(foreign.protocol, foreign.tools, input, emptyObservation()), /unexpected protocol/);
+  const reroute = ev('model/rerouted', { fromModel: 'fixture', toModel: 'other-model', reason: 'highRiskCyberActivity' });
+  const named = mock([start, turn, reroute, finalAnswer, completed]);
+  await assert.rejects(runTurn(named.protocol, named.tools, input, emptyObservation()), error => error instanceof CodexFailure && error.reason === 'billing');
+  const open = mock([{ ...start, result: { ...start.result, model: 'fixture' } }, turn, reroute, finalAnswer, completed]);
+  const seen = emptyObservation();
+  await runTurn(open.protocol, open.tools, { ...input, model: null }, seen);
+  assert.equal(seen.model, 'other-model');
+});
+
+test('a failure keeps its reason, masked and shortened, and never the content of a frame', async () => {
+  const secret = 'Bearer abcdefSECRET123';
+  const failed = { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'failed', error: { codexErrorInfo: 'badRequest', message: `The request was refused ${secret} ${'x'.repeat(2000)}` } } } };
+  const fixture = mock([start, turn, failed]);
+  await assert.rejects(runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), (error: Error) => {
+    assert.match(error.message, /did not complete its turn/);
+    assert.match(error.message, /The request was refused/);
+    assert.match(error.message, /badRequest/);
+    assert.ok(!error.message.includes('abcdefSECRET123'));
+    assert.ok(error.message.length < 900);
+    return true;
+  });
+  const refused = mock([{ id: 1, error: { message: 'model not available' } }]);
+  await assert.rejects(runTurn(refused.protocol, refused.tools, input, emptyObservation()), /thread\/start.*model not available/);
+  const odd = mock([start, turn, { method: 'item/surprise', params: { threadId: 'thread', turnId: 'turn', words: 'MODELWORDS' } }]);
+  await assert.rejects(runTurn(odd.protocol, odd.tools, input, emptyObservation()), (error: Error) => /item\/surprise/.test(error.message) && !error.message.includes('MODELWORDS'));
+});
+
+test('a rerouted model that is not a short string is refused and the recorded model stays, and another turn is refused', async () => {
+  for (const toModel of [5, null, { name: 'x' }, '', 'm'.repeat(257)]) {
+    const fixture = mock([start, turn, ev('model/rerouted', { fromModel: 'fixture', toModel, reason: 'highRiskCyberActivity' }), finalAnswer, completed]);
+    const seen = emptyObservation();
+    await assert.rejects(runTurn(fixture.protocol, fixture.tools, { ...input, model: null }, seen), /unexpected protocol/, String(toModel).slice(0, 12));
+    assert.equal(seen.model, 'fixture');
+  }
+  const longest = mock([start, turn, ev('model/rerouted', { fromModel: 'fixture', toModel: 'm'.repeat(256), reason: 'x' }), finalAnswer, completed]);
+  const seen = emptyObservation();
+  await runTurn(longest.protocol, longest.tools, { ...input, model: null }, seen);
+  assert.equal(seen.model, 'm'.repeat(256));
+  const otherTurn = mock([start, turn, { method: 'thread/compacted', params: { threadId: 'thread', turnId: 'other' } }, finalAnswer, completed]);
+  await assert.rejects(runTurn(otherTurn.protocol, otherTurn.tools, input, emptyObservation()), /unexpected protocol/);
+});
+
+// What a Codex call's own record says when it fails: the executor is driven with a stand-in client whose frames are given in order.
+const account = [
+  { id: 1, result: { userAgent: 'codex' } },
+  { id: 2, result: { account: { type: 'chatgpt', planType: 'plus' } } },
+  { id: 3, result: { ordinaryUsageAllowed: true, rateLimits: { planType: 'plus', spendControlReached: false, credits: { hasCredits: false, unlimited: false } } } },
+  { ...start, id: 4 }, { ...turn, id: 5 },
+];
+async function failureOf(how: { frames?: unknown[]; launchFails?: Error; seconds?: number; abortAfterMs?: number }): Promise<string> {
+  const frames = [...(how.frames ?? [])];
+  const executor = new CodexExecutor({ billingSource: payer, model: null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: how.seconds ?? 5 }, async () => {
+    if (how.launchFails) throw how.launchFails;
+    return { argv: ['codex', 'app-server'] };
+  });
+  const child: AgentChild = {
+    pid: 0, exited: new Promise(() => {}), stop: async () => {},
+    channel: { send: async () => {}, receive: () => { const next = frames.shift(); return next === undefined ? new Promise(() => {}) : next instanceof Error ? Promise.reject(next) : Promise.resolve(next); }, closeInput: () => {} },
+  };
+  const agent: AgentTools = { functions: [], start: async () => child, call: async () => ({ ok: true, value: null }) };
+  const unused = async (): Promise<never> => { throw new Error('unused'); };
+  const tools: ExecutorTools = { agent, publish: unused, reportUsage: () => {}, spawn: unused, read: unused, list: unused };
+  const request: ExecutorRequest = {
+    purpose: 'intake', attempt: 1, projectId: 'prj_1', orderId: 'ord_1', revision: 1, projectRoot: '/p', workspace: '/p', workDir: null,
+    originalRequest: 'Add a changelog entry.', workOrder: null, answers: [], context: [], checks: [], claim: null, permittedTools: [],
+    remainingLimits: null, priorReview: null, returnReason: null, priorResolution: null, objections: [], overriddenStopConditions: [],
+  };
+  const stop = new AbortController();
+  if (how.abortAfterMs !== undefined) setTimeout(() => stop.abort(), how.abortAfterMs);
+  const answer = await executor.run(request, tools, stop.signal);
+  assert.equal(answer.kind, 'error');
+  return (answer as { message: string }).message;
+}
+
+test('the record of a failed Codex call keeps a reason Vigivela wrote, masked, never a stack, and the fixed words for a stop and a timeout', async () => {
+  const secret = 'Bearer abcdefSECRET123';
+  const failed = { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'failed', error: { codexErrorInfo: 'badRequest', message: `The request was refused ${secret}` } } } };
+  const reason = await failureOf({ frames: [...account, failed] });
+  assert.match(reason, /did not complete its turn/);
+  assert.match(reason, /The request was refused/);
+  assert.match(reason, /badRequest/);
+  assert.ok(!reason.includes('abcdefSECRET123'));
+
+  const refused = await failureOf({ frames: [...account.slice(0, 3), { id: 4, error: { message: 'model not available' } }] });
+  assert.match(refused, /thread\/start.*model not available/);
+
+  const stack = new Error('boom in /srv/private/launcher.ts');
+  const foreign = await failureOf({ launchFails: stack });
+  assert.equal(foreign, 'Codex did not return a verified result.');
+  // A foreign error raised inside the conversation (the client's output breaks) is no different.
+  assert.equal(await failureOf({ frames: [new Error('pipe broke at /srv/private/channel.ts:9')] }), 'Codex did not return a verified result.');
+
+  assert.equal(await failureOf({ abortAfterMs: 30 }), 'The Codex call was stopped.');
+  assert.equal(await failureOf({ seconds: 0.05 }), 'The Codex call timed out.');
 });
