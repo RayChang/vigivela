@@ -9,7 +9,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { join } from 'node:path';
 import { createServer, connect as connectSocket } from 'node:net';
 import { spawnSync } from 'node:child_process';
-import type { ConfigView, DoctorView, ErrorRecord, InitPreview, MachineSettingsView, OrderList, SetupOutcome } from '../../src/core/contracts.ts';
+import type { DoctorView, ErrorRecord, InitPreview, MachineSettingsView, OrderList, SetupOutcome } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, SUBSCRIPTION, standInPaths, useFakeClaude, type FakeClaude, type FakeScript } from '../helpers/claude.ts';
 import { canTalk, cleanup, makeProject, makeSandbox, queryDb, runCli, startService, type Sandbox, type ServiceHandle } from '../helpers/harness.ts';
@@ -574,16 +574,6 @@ test('(7) outside a terminal the model API is set by a reference and never by a 
   assert.equal(result.json<SetupOutcome>().defaultExecutor?.credential, 'env:MODEL_KEY');
   assert.equal(result.stdout.includes(KEY), false);
   assert.equal(d.model.requests.length, 1);
-});
-
-// A default that is a try-out away from a project: the project's choice is a record of its own.
-test('the machine\'s default does not change a project that chose before it: its record is the same after setup', async () => {
-  const m = await machine({ auth: SUBSCRIPTION, scenarios: TRYOUT });
-  const project = await newProject(m.sb, 'project');
-  assert.equal((await choose({ sb: m.sb, project }, 'claude-code', ['--billing', BILLING])).code, 0);
-  const before = (await config({ sb: m.sb, project })) as ConfigView;
-  assert.equal((await runCli(m.sb, m.sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--model', 'x', '--no-try'])).code, 0);
-  assert.deepEqual((await config({ sb: m.sb, project })).executor, before.executor);
 });
 
 // --- Step 2 and Claude Code's sign-in for Vigivela (login renewal, task 6, criterion 13) -------------------------

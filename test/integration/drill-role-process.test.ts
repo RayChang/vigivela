@@ -397,50 +397,49 @@ for (const engine of ENGINES) {
     assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
   });
 
-  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a service killed while a canary run's judge process runs leaves no process behind after the next start, and the run ends as interrupted`, async () => {
+  // One service, two runs: the first ends with the service killed and started again, the second with the service stopped.
+  // The case's name is in every message.
+  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a service killed, and one stopped, while a canary run's judge process runs: no process is left behind, the killed one's run ends as interrupted`, async () => {
     const hold = { when: { readContains: { path: 'hold.txt', text: 'wait' } }, then: { respond: 'wait', spawn: ['sh', '-c', 'sleep 297 & sleep 297'] }, else: FAIL_K, forever: true };
     const { executorScript } = await traced([]);
     const d = await baseSetup(withSeed(executorScript, [hold]), {}, 'project', wallEnv(engine));
     await acceptPolicy(d, CANARY_RULES);
     await keepSeedCase(d);
     await writeFiles(d.project, { 'hold.txt': 'wait\n' });
+
+    const killedCase = 'killed';
     const started = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
-    assert.equal(started.status, 200, JSON.stringify(started.body));
+    assert.equal(started.status, 200, `${killedCase}: ${JSON.stringify(started.body)}`);
     const recorded = await waitFor("the canary run's process to be recorded", async () => runRow(d, started.body.runId).process ?? undefined);
     const pid = (JSON.parse(recorded) as { pid: number }).pid;
     leftovers.push(pid);
     await waitFor('what the process started to run', async () => (anyRunning('sleep 297') ? true : undefined));
-    assert.ok(running(pid), "the run's process runs");
+    assert.ok(running(pid), `${killedCase}: the run's process runs`);
 
     await d.service.kill();
     d.service = await startService(d.sb);
     // Gone before the service took any request.
-    assert.equal(running(pid), false, "the run's process was left running by the killed service");
-    assert.equal(anyRunning('sleep 297'), false, 'something the run\'s process started was left running');
+    assert.equal(running(pid), false, `${killedCase}: the run's process was left running by the killed service`);
+    assert.equal(anyRunning('sleep 297'), false, `${killedCase}: something the run's process started was left running`);
     const row = runRow(d, started.body.runId);
-    assert.equal(row.outcome, 'interrupted', 'the run ends as it does today');
-    assert.ok(row.process_ended_at, 'the leftover process is recorded as ended');
-    assert.match(d.service.log(), new RegExp(`executor process ${pid} of canary run cnr_`));
-    assert.deepEqual(leftInWork(d), [], 'the tree of the run is gone');
-  });
+    assert.equal(row.outcome, 'interrupted', `${killedCase}: the run ends as it does today`);
+    assert.ok(row.process_ended_at, `${killedCase}: the leftover process is recorded as ended`);
+    assert.match(d.service.log(), new RegExp(`executor process ${pid} of canary run cnr_`), killedCase);
+    assert.deepEqual(leftInWork(d), [], `${killedCase}: the tree of the run is gone`);
 
-  test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: a service stopped while a canary run's judge process runs stops the process and what it started`, async () => {
-    const hold = { when: { readContains: { path: 'hold.txt', text: 'wait' } }, then: { respond: 'wait', spawn: ['sh', '-c', 'sleep 298 & sleep 298'] }, else: FAIL_K, forever: true };
-    const { executorScript } = await traced([]);
-    const d = await baseSetup(withSeed(executorScript, [hold]), {}, 'project', wallEnv(engine));
-    await acceptPolicy(d, CANARY_RULES);
-    await keepSeedCase(d);
-    await writeFiles(d.project, { 'hold.txt': 'wait\n' });
-    const started = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
-    const recorded = await waitFor("the canary run's process to be recorded", async () => runRow(d, started.body.runId).process ?? undefined);
-    const pid = (JSON.parse(recorded) as { pid: number }).pid;
-    leftovers.push(pid);
-    await waitFor('what the process started to run', async () => (anyRunning('sleep 298') ? true : undefined));
+    // The same project, a second run, and this time the service is stopped.
+    const stoppedCase = 'stopped';
+    const second = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
+    assert.equal(second.status, 200, `${stoppedCase}: ${JSON.stringify(second.body)}`);
+    const secondRecorded = await waitFor("the second canary run's process to be recorded", async () => runRow(d, second.body.runId).process ?? undefined);
+    const secondPid = (JSON.parse(secondRecorded) as { pid: number }).pid;
+    leftovers.push(secondPid);
+    await waitFor('what the process started to run', async () => (anyRunning('sleep 297') ? true : undefined));
     await d.service.stop();
-    assert.equal(running(pid), false, "the run's process outlived the stopped service");
-    assert.equal(anyRunning('sleep 298'), false, 'what it started outlived the stopped service');
-    assert.ok(runRow(d, started.body.runId).process_ended_at, 'its end is recorded');
-    assert.deepEqual(leftInWork(d), [], 'the tree of the run is gone');
+    assert.equal(running(secondPid), false, `${stoppedCase}: the run's process outlived the stopped service`);
+    assert.equal(anyRunning('sleep 297'), false, `${stoppedCase}: what it started outlived the stopped service`);
+    assert.ok(runRow(d, second.body.runId).process_ended_at, `${stoppedCase}: its end is recorded`);
+    assert.deepEqual(leftInWork(d), [], `${stoppedCase}: the tree of the run is gone`);
   });
 }
 

@@ -34,7 +34,7 @@
     "test/integration/drill-audit.test.ts": {
       "covers": "An order the evaluator closes alone is marked by the audit share; `vigivela audits` lists it until `audits done` or an observation takes it off, and a missed defect holds accept at person.",
       "whyNotUnit": "It needs the built service with its control token, scripted orders, and the CLI's printed output and exit codes.",
-      "services": 13,
+      "services": 12,
       "raisedLimits": []
     },
     "test/integration/drill-baseline.test.ts": {
@@ -58,7 +58,7 @@
     "test/integration/drill-canaries.test.ts": {
       "covers": "`vigivela canaries run` replays kept bad cases to the evaluator; a clean run lets the accept gate act and a miss holds it at a person, as canaries, policy and the order show.",
       "whyNotUnit": "It needs the built executable, the service's database, real case files on disk, a service killed and restarted, and separate CLI processes.",
-      "services": 33,
+      "services": 32,
       "raisedLimits": []
     },
     "test/integration/drill-case-names.test.ts": {
@@ -148,7 +148,7 @@
     "test/integration/drill-holdout-links.test.ts": {
       "covers": "No role reads, lists or runs its way to a hidden path however a link spells it, and a write, deletion or new file there is refused by the check's name.",
       "whyNotUnit": "The hidden paths are judged where a real file lies: each probe is a real process behind the wall reading real links on disk, and the work copy is imported from the disk.",
-      "services": 6,
+      "services": 5,
       "raisedLimits": []
     },
     "test/integration/drill-holdout.test.ts": {

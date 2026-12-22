@@ -301,11 +301,15 @@ test('a false rejection on an order the evaluator accepted writes no hold: the a
   assert.equal(queryDb(d.sb, 'SELECT * FROM gate_holds').length, 0);
 });
 
-test('an observation on an order that is not marked makes no audit row, where some orders are marked and some are not', async () => {
-  const d = await setup([subject('half one', 'beta\n'), subject('half two')], 0.5);
-  const first = await closesAlone(d, 'half one');
-  const second = await closesAlone(d, 'half two');
+// --- 4. Refusals and the rule ---------------------------------------------------------------------------
+
+test('an observation on an order that is not marked makes no audit row, where some orders are marked and some are not; `audits done` is refused for an order that is not marked and for one already looked at; an unknown order is refused', async () => {
+  const d = await setup([subject('refuse one', 'beta\n'), subject('refuse two')], 0.5);
+  const first = await closesAlone(d, 'refuse one');
+  const second = await closesAlone(d, 'refuse two');
   assert.deepEqual(auditRows(d).map((r) => [r.order_id, r.count, r.looked_at, r.finding]), [[second, 2, null, null]], 'the first counted order is not marked, the second is');
+
+  // An observation on the order that is not marked records no audit, whichever kind it is.
   const before = auditRows(d);
   const firstReview = (await report(d, first)).report?.firstDelivery;
   assert.ok(firstReview);
@@ -314,15 +318,6 @@ test('an observation on an order that is not marked makes no audit row, where so
   await observe(d, first, 'missed_defect');
   assert.deepEqual(auditRows(d), before, 'a missed defect on the unmarked order leaves the audits as they were');
   assert.deepEqual(await listed(d), [second]);
-});
-
-// --- 4. Refusals and the rule ---------------------------------------------------------------------------
-
-test('`audits done` is refused for an order that is not marked and for one already looked at; an unknown order is refused', async () => {
-  const d = await setup([subject('refuse one'), subject('refuse two')], 0.5);
-  const first = await closesAlone(d, 'refuse one');
-  const second = await closesAlone(d, 'refuse two');
-  assert.deepEqual(auditRows(d).map((r) => r.order_id), [second]);
 
   const unmarked = await runCli(d.sb, d.project, ['audits', 'done', first]);
   assert.equal(unmarked.code, 2, unmarked.stdout + unmarked.stderr);

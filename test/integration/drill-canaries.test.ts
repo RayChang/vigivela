@@ -656,33 +656,30 @@ const casesOf = (d: Drill): string => join(d.sb.stateDir, 'canaries');
 const judgeCalls = (requests: Rig['requests']): number => requests().filter((r) => r.purpose === 'judge').length;
 const runRows = (d: Drill): number => count(d, 'canary_runs');
 
-// `canaries.run` is refused, with a sentence and an exit code, and nothing of a run is written.
-async function refused(d: Drill, code: number, sentence: string): Promise<void> {
-  const result = await runCli(d.sb, d.project, ['canaries', 'run']);
-  assert.equal(result.code, code, result.stdout + result.stderr);
-  assert.ok(result.stderr.includes(sentence), `stderr: ${result.stderr}`);
-  assert.equal(runRows(d), 0, 'no run was opened');
-  assert.deepEqual(treesOf(d), []);
-}
+// Each case's name is in every message. The first two share a service: the
+// policy is accepted after the first refusal, as its owner would, and the
+// second case is the policy that does not let the evaluator judge. The wall
+// and the executor are settings of a service, so each of those has its own.
+test('canaries run is refused with its sentence and exit code: no accepted policy, a policy that does not let the evaluator judge, no wall, an executor that does not play the evaluator', async () => {
+  const NO_JUDGE = rules({ gates: { start: 'auto', accept: 'person' }, acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false } });
+  const refusedAs = async (name: string, d: Drill, code: number, sentence: string): Promise<void> => {
+    const result = await runCli(d.sb, d.project, ['canaries', 'run']);
+    assert.equal(result.code, code, `${name}: ${result.stdout}${result.stderr}`);
+    assert.ok(result.stderr.includes(sentence), `${name}: stderr: ${result.stderr}`);
+    assert.equal(runRows(d), 0, `${name}: no run was opened`);
+    assert.deepEqual(treesOf(d), [], name);
+  };
 
-test('canaries run is refused with no accepted policy, exit code 2', async () => {
-  const { d } = await setup([subject('refused one')], { policy: false });
-  await refused(d, 2, 'The canaries need an accepted policy: none is accepted (vigivela policy).');
-});
+  const { d: policyDrill } = await setup([subject('refused one')], { policy: false });
+  await refusedAs('no accepted policy, exit code 2', policyDrill, 2, 'The canaries need an accepted policy: none is accepted (vigivela policy).');
+  await acceptPolicy(policyDrill, NO_JUDGE);
+  await refusedAs('the accepted policy does not let the evaluator judge, exit code 2', policyDrill, 2, 'The accepted policy does not let the evaluator judge (acceptance.evaluatorMayJudge), so there is nothing to replay.');
 
-test('canaries run is refused when the accepted policy does not let the evaluator judge, exit code 2', async () => {
-  const { d } = await setup([subject('refused two')], { rules: rules({ gates: { start: 'auto', accept: 'person' }, acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false } }) });
-  await refused(d, 2, 'The accepted policy does not let the evaluator judge (acceptance.evaluatorMayJudge), so there is nothing to replay.');
-});
+  const { d: wallDrill } = await setup([subject('refused three')], { env: { VIGIVELA_WALL: 'off' } });
+  await refusedAs('no wall is in force, exit code 2', wallDrill, 2, "No wall is in force, so the canaries are not run: every gate is a person's without one.");
 
-test('canaries run is refused when no wall is in force, exit code 2', async () => {
-  const { d } = await setup([subject('refused three')], { env: { VIGIVELA_WALL: 'off' } });
-  await refused(d, 2, "No wall is in force, so the canaries are not run: every gate is a person's without one.");
-});
-
-test('canaries run is refused when the executor does not play the evaluator, exit code 1', async () => {
-  const { d } = await setup([subject('refused four')], { executor: { roles: ['negotiate'] } });
-  await refused(d, 1, 'The executor chosen for the project does not play the evaluator, so the canaries are not run.');
+  const { d: executorDrill } = await setup([subject('refused four')], { executor: { roles: ['negotiate'] } });
+  await refusedAs('the executor does not play the evaluator, exit code 1', executorDrill, 1, 'The executor chosen for the project does not play the evaluator, so the canaries are not run.');
 });
 
 test('a replay whose judge call reports no token count is a call of unknown size: it adds nothing to the known tokens and is counted on the run', async () => {

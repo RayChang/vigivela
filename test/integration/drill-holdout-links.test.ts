@@ -313,43 +313,49 @@ for (const s of SPELLINGS) {
     if (s.fresh) assert.equal(existsSync(join(d.project, s.fresh)), false);
   });
 
-  test(`work copy, ${s.name}: a change, a new file and a link there are left out, the change and the new file with the sentence that names the check`, async () => {
+  // One service carries both work-copy cases of a spelling, one order after the other: what the first leaves out leaves the project
+  // as it was, so the second starts from the same files. The case's name is in every message.
+  test(`work copy, ${s.name}: a change, a new file and a link there are left out, and so is a deletion, with the sentence that names the check`, async () => {
     // A link in the copy is replaced by a file, as a process with file access would.
     const replace = s.links.some(([, link]) => link === s.named) ? [{ path: s.named, remove: true }] : [];
-    const edits = [
+    const editEdits = [
       ...replace,
       { path: s.named, content: 'tampered\n' },
       ...(s.fresh ? [{ path: s.fresh, content: 'new\n' }] : []),
       { path: 'lnk', linkTo: s.named },
       { path: 'result.txt', content: 'ok\n' },
     ];
-    const d = await setup(s, { ...script([{ match: 'edit', intake: [{ respond: 'proposal', proposal: proposal({ criteria: [hiddenCriterion], budget: budget(3) }) }], execute: [{ respond: 'artifacts', edits }] }]), writes: 'work_copy' });
-    const orderId = await approved(d, 'edit');
-    const last = await until(d, orderId, 'the end', ended);
-    assert.equal(last.outcome, 'succeeded', last.waiting?.detail ?? '');
-    const r = (await report(d, orderId)).report;
-    const left = r?.finalReview?.leftOut ?? [];
-    const writes = left.filter((c) => c.path !== 'lnk');
-    assert.ok(writes.length >= 1 + (s.fresh ? 1 : 0), JSON.stringify(left));
-    for (const c of writes) assert.deepEqual([c.change, c.reason, c.detail], ['write', 'protected', sentence(s)], c.path);
-    assert.deepEqual(left.filter((c) => c.path === 'lnk').map((c) => c.reason), ['not_regular'], 'the link is left out');
-    assert.equal(readFileSync(join(d.project, s.file), 'utf8'), `${MARK}\n`);
-    for (const [target, link] of s.links) assert.equal(readlinkSync(join(d.project, link)), target, `${link} is still the link it was`);
-    if (s.fresh) assert.equal(existsSync(join(d.project, s.fresh)), false);
-    assert.equal(existsSync(join(d.project, 'lnk')), false);
-    assert.equal(readFileSync(join(d.project, 'result.txt'), 'utf8'), 'ok\n', 'the rest is brought in');
-  });
+    const removeEdits = [...s.removable.map((path) => ({ path, remove: true })), { path: 'result.txt', content: 'ok\n' }];
+    const scenario = (match: string, edits: unknown[]): Record<string, unknown> => ({
+      match,
+      intake: [{ respond: 'proposal', proposal: proposal({ criteria: [hiddenCriterion], budget: budget(3) }) }],
+      execute: [{ respond: 'artifacts', edits }],
+    });
+    const d = await setup(s, { ...script([scenario('edit', editEdits), scenario('remove', removeEdits)]), writes: 'work_copy' });
 
-  test(`work copy, ${s.name}: a deletion there is left out with the sentence that names the check, or there is nothing to delete`, async () => {
-    const edits = [...s.removable.map((path) => ({ path, remove: true })), { path: 'result.txt', content: 'ok\n' }];
-    const d = await setup(s, { ...script([{ match: 'remove', intake: [{ respond: 'proposal', proposal: proposal({ criteria: [hiddenCriterion], budget: budget(3) }) }], execute: [{ respond: 'artifacts', edits }] }]), writes: 'work_copy' });
-    const orderId = await approved(d, 'remove');
-    const last = await until(d, orderId, 'the end', ended);
-    assert.equal(last.outcome, 'succeeded', last.waiting?.detail ?? '');
-    const left = (await report(d, orderId)).report?.finalReview?.leftOut ?? [];
-    for (const c of left) assert.deepEqual([c.change, c.reason, c.detail], ['delete', 'protected', sentence(s)], c.path);
-    assert.equal(readFileSync(join(d.project, s.file), 'utf8'), `${MARK}\n`);
-    for (const [target, link] of s.links) assert.equal(readlinkSync(join(d.project, link)), target, `${link} is still the link it was`);
+    const changeCase = 'a change, a new file and a link';
+    const edited = await approved(d, 'edit');
+    const lastEdit = await until(d, edited, 'the end', ended);
+    assert.equal(lastEdit.outcome, 'succeeded', `${changeCase}: ${lastEdit.waiting?.detail ?? ''}`);
+    const leftByEdit = (await report(d, edited)).report?.finalReview?.leftOut ?? [];
+    const writes = leftByEdit.filter((c) => c.path !== 'lnk');
+    assert.ok(writes.length >= 1 + (s.fresh ? 1 : 0), `${changeCase}: ${JSON.stringify(leftByEdit)}`);
+    for (const c of writes) assert.deepEqual([c.change, c.reason, c.detail], ['write', 'protected', sentence(s)], `${changeCase}: ${c.path}`);
+    assert.deepEqual(leftByEdit.filter((c) => c.path === 'lnk').map((c) => c.reason), ['not_regular'], `${changeCase}: the link is left out`);
+    assert.equal(readFileSync(join(d.project, s.file), 'utf8'), `${MARK}\n`, changeCase);
+    for (const [target, link] of s.links) assert.equal(readlinkSync(join(d.project, link)), target, `${changeCase}: ${link} is still the link it was`);
+    if (s.fresh) assert.equal(existsSync(join(d.project, s.fresh)), false, changeCase);
+    assert.equal(existsSync(join(d.project, 'lnk')), false, changeCase);
+    assert.equal(readFileSync(join(d.project, 'result.txt'), 'utf8'), 'ok\n', `${changeCase}: the rest is brought in`);
+
+    const deletionCase = 'a deletion (or nothing to delete)';
+    const removed = await approved(d, 'remove');
+    const lastRemove = await until(d, removed, 'the end', ended);
+    assert.equal(lastRemove.outcome, 'succeeded', `${deletionCase}: ${lastRemove.waiting?.detail ?? ''}`);
+    const leftByRemove = (await report(d, removed)).report?.finalReview?.leftOut ?? [];
+    for (const c of leftByRemove) assert.deepEqual([c.change, c.reason, c.detail], ['delete', 'protected', sentence(s)], `${deletionCase}: ${c.path}`);
+    assert.equal(readFileSync(join(d.project, s.file), 'utf8'), `${MARK}\n`, deletionCase);
+    for (const [target, link] of s.links) assert.equal(readlinkSync(join(d.project, link)), target, `${deletionCase}: ${link} is still the link it was`);
   });
 }
 

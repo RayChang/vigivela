@@ -96,53 +96,62 @@ test('acceptance is refused when a reviewed artifact was replaced, and accepted 
   assert.equal(r.finalReview?.criteria.find((c) => c.criterionId === 'B')?.testedVersion, `note.md@${digestOf(REVIEWED)}, appendix.md@${digestOf(APPENDIX)}`);
 });
 
-test('a reviewed artifact that is gone counts as changed, and the plain output names it', async () => {
+// One order serves every case: a refused acceptance moves nothing, and each
+// case puts its file back before the next one. The case's name is in every message.
+test('acceptance is refused when a file the review read changed or is gone, whichever kind of file it is', async () => {
   const { d, orderId, judging } = await awaitingJudgment();
-  await rm(join(d.project, 'note.md'));
+  const editedGuide = `${GUIDE}but shout when it matters\n`;
+  const editedAppendix = `${APPENDIX}and a late addition\n`;
+  const cases: { name: string; path: string; original: string; change: (path: string) => Promise<void>; changed: { path: string; reviewed: string; found: string | null } }[] = [
+    {
+      name: 'a reviewed artifact that is gone counts as changed',
+      path: 'note.md',
+      original: REVIEWED,
+      change: (path) => rm(path),
+      changed: { path: 'note.md', reviewed: digestOf(REVIEWED), found: null },
+    },
+    {
+      name: 'a file that a tool criterion read is checked too, even though the attempt did not publish it',
+      path: 'guide.md',
+      original: GUIDE,
+      change: (path) => writeFile(path, editedGuide),
+      changed: { path: 'guide.md', reviewed: digestOf(GUIDE), found: digestOf(editedGuide) },
+    },
+    {
+      name: 'a published artifact that no tool criterion reads is checked too',
+      path: 'appendix.md',
+      original: APPENDIX,
+      change: (path) => writeFile(path, editedAppendix),
+      changed: { path: 'appendix.md', reviewed: digestOf(APPENDIX), found: digestOf(editedAppendix) },
+    },
+  ];
+  for (const c of cases) {
+    const file = join(d.project, c.path);
+    await c.change(file);
 
-  const refused = await decide(d, 'approve', orderId, judging.stateVersion);
-  assert.equal(refused.code, 6, refused.stdout + refused.stderr);
-  const error = refused.json<ErrorRecord>().error;
-  assert.equal(error.code, 'artifacts_changed');
-  assert.deepEqual(error.details?.changed, [{ path: 'note.md', reviewed: digestOf(REVIEWED), found: null }]);
-  await assertStillWaiting(d, orderId, judging);
+    const refused = await decide(d, 'approve', orderId, judging.stateVersion);
+    assert.equal(refused.code, 6, `${c.name}: ${refused.stdout}${refused.stderr}`);
+    const error = refused.json<ErrorRecord>().error;
+    assert.equal(error.code, 'artifacts_changed', c.name);
+    assert.deepEqual(error.details?.changed, [c.changed], c.name);
+    await assertStillWaiting(d, orderId, judging);
 
-  const plain = await runCli(d.sb, d.project, ['approve', orderId, '--at', String(judging.stateVersion)]);
-  assert.equal(plain.code, 6);
-  assert.match(plain.stderr, /note\.md .*is missing/);
-  assert.match(plain.stderr, /vigivela return/);
+    if (c.changed.found === null) {
+      // The plain output names the missing file, and says how to go on.
+      const plain = await runCli(d.sb, d.project, ['approve', orderId, '--at', String(judging.stateVersion)]);
+      assert.equal(plain.code, 6, c.name);
+      assert.match(plain.stderr, /note\.md .*is missing/, c.name);
+      assert.match(plain.stderr, /vigivela return/, c.name);
 
-  // Over the socket the refusal is a conflict, like a stale decision.
-  const direct = await serviceRpc<ErrorRecord>(d.sb, 'order.approve', { cwd: d.project, orderId, at: judging.stateVersion, requestId: 'accept-direct', requester: null, text: null });
-  assert.equal(direct.status, 409);
-  assert.equal(direct.body.error.code, 'artifacts_changed');
-  await assertStillWaiting(d, orderId, judging);
-});
+      // Over the socket the refusal is a conflict, like a stale decision.
+      const direct = await serviceRpc<ErrorRecord>(d.sb, 'order.approve', { cwd: d.project, orderId, at: judging.stateVersion, requestId: 'accept-direct', requester: null, text: null });
+      assert.equal(direct.status, 409, c.name);
+      assert.equal(direct.body.error.code, 'artifacts_changed', c.name);
+      await assertStillWaiting(d, orderId, judging);
+    }
 
-test('a file that a tool criterion read is checked too, even though the attempt did not publish it', async () => {
-  const { d, orderId, judging } = await awaitingJudgment();
-  const edited = `${GUIDE}but shout when it matters\n`;
-  await writeFile(join(d.project, 'guide.md'), edited);
-
-  const refused = await decide(d, 'approve', orderId, judging.stateVersion);
-  assert.equal(refused.code, 6, refused.stdout + refused.stderr);
-  const error = refused.json<ErrorRecord>().error;
-  assert.equal(error.code, 'artifacts_changed');
-  assert.deepEqual(error.details?.changed, [{ path: 'guide.md', reviewed: digestOf(GUIDE), found: digestOf(edited) }]);
-  await assertStillWaiting(d, orderId, judging);
-});
-
-test('a published artifact that no tool criterion reads is checked too', async () => {
-  const { d, orderId, judging } = await awaitingJudgment();
-  const edited = `${APPENDIX}and a late addition\n`;
-  await writeFile(join(d.project, 'appendix.md'), edited);
-
-  const refused = await decide(d, 'approve', orderId, judging.stateVersion);
-  assert.equal(refused.code, 6, refused.stdout + refused.stderr);
-  const error = refused.json<ErrorRecord>().error;
-  assert.equal(error.code, 'artifacts_changed');
-  assert.deepEqual(error.details?.changed, [{ path: 'appendix.md', reviewed: digestOf(APPENDIX), found: digestOf(edited) }]);
-  await assertStillWaiting(d, orderId, judging);
+    await writeFile(file, c.original);
+  }
 });
 
 test('the work can still be returned while the files differ', async () => {
