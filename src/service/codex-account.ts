@@ -45,10 +45,30 @@ export function fixtureCodexPolicy(fixture: CodexAccountFixture): CodexLaunchPol
   };
 }
 
+// Why Codex cannot be used, or null when it can. A closed release gate is told
+// before anything else; otherwise the first cause in the order a person would
+// fix them, and a missing executable as the reason its preparation failed.
+export function codexUnusableReason(state: {
+  home: CodexHome; recovered: boolean; blocked: boolean; walled: boolean; stopping: boolean;
+  closed: boolean; policy: CodexLaunchPolicy | null; unprepared: string | null;
+}): string | null {
+  if (state.closed) return CODEX_LOGIN_PENDING;
+  if (!state.home.ok) return state.home.reason;
+  if (!state.recovered || state.blocked) return 'A previous Codex control process could not be stopped.';
+  if (!state.walled) return 'Codex requires the sandbox runtime wall.';
+  if (state.stopping) return 'The service is stopping.';
+  if (state.policy === null) return state.unprepared ?? 'The Codex executable has not been prepared yet.';
+  if (state.policy.version !== CODEX_VERSION) return `Codex CLI ${state.policy.version} is not the qualified version ${CODEX_VERSION}.`;
+  return null;
+}
+
 interface Deps {
   home: CodexHome;
   recheck: () => CodexHome;
   policy: () => CodexLaunchPolicy | null;
+  // Whether the release gate is closed, and why no policy is held (the preparation's reason).
+  closed: () => boolean;
+  unprepared: () => string | null;
   env: NodeJS.ProcessEnv;
   scratch: string;
   accountKeyPath: string;
@@ -69,6 +89,8 @@ export class CodexAccount {
   private blocked = false;
   constructor(deps: Deps) { this.deps = deps; }
   get program(): string | null { return this.deps.policy()?.program ?? findProgram('codex', this.deps.env.PATH); }
+  // Native Codex is not released in this version and no test fixture stands in: nothing about Codex is reported.
+  get closed(): boolean { return this.deps.closed(); }
   get enabled(): boolean { return !this.stopping && !this.blocked && this.deps.recovered && this.deps.policy()?.version === CODEX_VERSION && this.deps.home.ok && this.walled; }
   private home(): CodexHome {
     const current = this.deps.recheck();
@@ -95,13 +117,13 @@ export class CodexAccount {
     const home = this.home();
     const ok = this.enabled && home.ok;
     return { schemaVersion: SCHEMA_VERSION, ok, dir: ok && home.ok ? home.dir : null,
-      reason: ok ? null : !home.ok ? home.reason : !this.deps.recovered || this.blocked ? 'A previous Codex control process could not be stopped.' : !this.walled ? 'Codex requires the sandbox runtime wall.' : CODEX_LOGIN_PENDING,
+      reason: ok ? null : codexUnusableReason({ home, recovered: this.deps.recovered, blocked: this.blocked, walled: this.walled, stopping: this.stopping, closed: this.deps.closed(), policy: this.deps.policy(), unprepared: this.deps.unprepared() }) ?? CODEX_LOGIN_PENDING,
       present: ok && home.ok && privateCodexAuth(home.dir), program: this.program, walled: this.walled };
   }
 
   private policy(): CodexLaunchPolicy {
     const policy = this.deps.policy();
-    if (!this.enabled || !policy) throw new CodexFailure('confinement', CODEX_LOGIN_PENDING);
+    if (!this.enabled || !policy) throw new CodexFailure('confinement', this.show().reason ?? CODEX_LOGIN_PENDING);
     return policy;
   }
 

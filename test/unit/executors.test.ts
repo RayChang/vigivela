@@ -10,6 +10,7 @@ import type { ArbitrateRequest } from '../../src/executor/roles.ts';
 import { NO_CHANGE } from '../../src/project/policy-file.ts';
 import { MODEL_API } from '../../src/executor/model-api.ts';
 import { ExecutorRegistry } from '../../src/service/executors.ts';
+import type { CodexAccount } from '../../src/service/codex-account.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
 import { insertExecutorChoice } from '../../src/store/executors.ts';
 import { insertProject } from '../../src/store/projects.ts';
@@ -140,4 +141,30 @@ test('a model API choice of a project that is not registered gives no adapter: t
     );
     assert.equal(registry.source(stranger), null);
   });
+});
+
+test('while the release gate is open, Codex is reported with its reason even when it cannot be used; while it is closed, not at all', async () => {
+  const dir = await makeTempDir('vgv-executors-codex-');
+  const db = openDatabase(join(dir, 'test.db'));
+  try {
+    const reason = 'Codex CLI (the program "codex") is not on the PATH of the service.';
+    const account = (closed: boolean) => ({
+      enabled: false,
+      closed,
+      async probe() { return { status: 'unavailable' as const, program: null, version: null, billingSource: null, detail: reason }; },
+    // A stand-in with only what the registry reads of an account; the class itself needs a service around it.
+    }) as unknown as CodexAccount;
+    const registry = (codex: CodexAccount) => new ExecutorRegistry(db, null,
+      async () => ({ status: 'not_installed', program: null, version: null, billingSource: null, detail: 'not used' }),
+      async () => { throw new Error('No key is read by this test.'); }, {}, codex);
+    const open = await registry(account(false)).connections(null);
+    assert.equal(open.codex?.status, 'unavailable');
+    assert.equal(open.codex?.detail, reason, 'the reason reaches doctor and the choice of executor');
+    assert.ok(open.list.some(connection => connection.executor === 'codex-cli'));
+    const closed = await registry(account(true)).connections(null);
+    assert.equal(closed.codex, undefined, 'a version without Codex says nothing of it');
+    assert.ok(!closed.list.some(connection => connection.executor === 'codex-cli'));
+  } finally {
+    db.close();
+  }
 });

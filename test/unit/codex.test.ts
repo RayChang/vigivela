@@ -2,14 +2,15 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, linkSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkCodexHome, privateCodexAuth } from '../../src/executor/codex-login.ts';
-import { recoverCodexControls } from '../../src/service/codex-account.ts';
+import { checkCodexHome, CODEX_LOGIN_PENDING, privateCodexAuth } from '../../src/executor/codex-login.ts';
+import { codexUnusableReason, recoverCodexControls } from '../../src/service/codex-account.ts';
+import { codexChoice } from '../../src/cli/codex-choice.ts';
 import { isRunning, startChild, stopGroup } from '../../src/executor/process.ts';
 import { openDatabase } from '../../src/store/database.ts';
 import { openCodexControls, recordCodexControl } from '../../src/store/login-exchanges.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
-import { CodexFailure, CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
+import { CODEX_VERSION, CodexFailure, CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
 import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
 import { INTAKE_SCHEMA, JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS, WORK_SCHEMA, documentLine } from '../../src/executor/brief.ts';
@@ -343,4 +344,35 @@ test('the record of a failed Codex call keeps a reason Vigivela wrote, masked, n
 
   assert.equal(await failureOf({ abortAfterMs: 30 }), 'The Codex call was stopped.');
   assert.equal(await failureOf({ seconds: 0.05 }), 'The Codex call timed out.');
+});
+
+test('the reason Codex cannot be used names the cause, and the release gate is named only while it is closed', () => {
+  const ready = { home: { ok: true as const, dir: '/state/vigivela-codex/login', enclosing: '/state/vigivela-codex', present: true }, recovered: true, blocked: false, walled: true, stopping: false, closed: false,
+    policy: { kind: 'native' as const, program: '/staged/codex', version: CODEX_VERSION, read: [], release() {} }, unprepared: null };
+  assert.equal(codexUnusableReason(ready), null);
+  const notFound = 'Codex CLI (the program "codex") is not on the PATH of the service.';
+  assert.equal(codexUnusableReason({ ...ready, policy: null, unprepared: notFound }), notFound, 'a failed preparation is told as itself');
+  assert.equal(codexUnusableReason({ ...ready, closed: true, policy: null, unprepared: CODEX_LOGIN_PENDING, home: { ok: false, reason: 'The Codex login needs a private enclosing directory.' } }), CODEX_LOGIN_PENDING, 'a closed gate comes first');
+  assert.equal(codexUnusableReason({ ...ready, home: { ok: false, reason: 'The Codex login place changed.' } }), 'The Codex login place changed.');
+  assert.equal(codexUnusableReason({ ...ready, walled: false, policy: null, unprepared: notFound }), 'Codex requires the sandbox runtime wall.');
+  assert.match(codexUnusableReason({ ...ready, blocked: true }) ?? '', /control process could not be stopped/);
+  assert.match(codexUnusableReason({ ...ready, stopping: true }) ?? '', /stopping/);
+  assert.match(codexUnusableReason({ ...ready, policy: { ...ready.policy, version: '0.1.0' } }) ?? '', new RegExp(`0\\.1\\.0 is not the qualified version`));
+});
+
+test('the choice of Codex says "not available in this version" for a closed gate only, and otherwise why it cannot be used now', () => {
+  const show = (ok: boolean, reason: string | null) => ({ schemaVersion: 1 as const, ok, dir: null, reason, present: false, program: null, walled: true });
+  assert.deepEqual(codexChoice(show(true, null)), { usable: true, lines: ['Codex CLI'], refusal: null });
+  for (const closed of [null, show(false, CODEX_LOGIN_PENDING)]) {
+    const choice = codexChoice(closed);
+    assert.equal(choice.usable, false);
+    assert.deepEqual(choice.lines, ['Codex CLI     not available in this version of Vigivela']);
+    assert.equal(choice.refusal, 'Codex CLI is not available in this version of Vigivela.');
+  }
+  const reason = 'Codex CLI (the program "codex") is not on the PATH of the service.';
+  const blocked = codexChoice(show(false, reason));
+  assert.equal(blocked.usable, false);
+  assert.equal(blocked.lines[0], 'Codex CLI     cannot be used now');
+  assert.ok(blocked.lines[1]?.includes(reason));
+  assert.ok(blocked.refusal?.includes(reason));
 });

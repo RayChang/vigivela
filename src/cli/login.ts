@@ -15,6 +15,7 @@ import { resolvePaths } from '../core/paths.ts';
 import type { LoginAgent, LoginEnding, LoginShowResult, RpcMethod } from '../core/protocol.ts';
 import { runCodexDeviceLogin } from '../executor/codex-launch.ts';
 import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
+import { codexChoice } from './codex-choice.ts';
 import { keychainClosedProfile, signInCommand } from './format.ts';
 import { ask, yesNo } from './interactive.ts';
 
@@ -284,14 +285,16 @@ export async function chooseAgent(heading: string): Promise<LoginAgent | null> {
   out(heading);
   out('  1  Claude Code');
   const codex = await call<LoginShowResult>('login.show', { agent: 'codex-cli' }).catch(() => null);
-  out(codex?.ok ? '  2  Codex CLI' : '  2  Codex CLI     not available in this version of Vigivela');
+  const offer = codexChoice(codex);
+  out(`  2  ${offer.lines[0]}`);
+  for (const line of offer.lines.slice(1)) out(`                   ${line}`);
   let pick = await ask('Choose (no default): ');
   for (;;) {
     if (pick === null) return null;
     pick = pick.trim();
     if (pick === '1') return 'claude-code';
-    if (pick === '2' && codex?.ok) return 'codex-cli';
-    out(pick === '2' ? 'Codex CLI is not available in this version of Vigivela.' : '');
+    if (pick === '2' && offer.usable) return 'codex-cli';
+    out(pick === '2' ? offer.refusal ?? '' : '');
     pick = await ask('Type 1 or 2: ');
   }
 }

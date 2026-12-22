@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import type { CodexLoginGrant } from '../core/contracts.ts';
 import { detectWall, findProgram, isExecutableFile, realPath, SYSTEM_DIRS, within, type Wall, type WallNeeds, type WalledCommand } from '../engine/wall.ts';
 import { RENEWAL_CLOSE_SERVICES } from './claude-code.ts';
-import { CODEX_AUTH_ARGS, codexLoginEnvironment } from './codex-login.ts';
+import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, codexLoginEnvironment } from './codex-login.ts';
 import { CODEX_VERSION } from './codex-protocol.ts';
 import { startChild, stopGroup, type StartedChild } from './process.ts';
 
@@ -27,12 +27,17 @@ export async function selectCodexPolicy(fixture: CodexLaunchPolicy | null, nativ
   return fixture ?? (CODEX_NATIVE_RELEASED ? await native() : null);
 }
 
+// The longest reason of a failed preparation that is kept; it reaches logs, setup and an order's waiting reason.
+const PROBLEM_LIMIT = 400;
+
 // Owns the policy now in force. Preparing happens once; asking again helps
 // only while none is held (a failed first try, typically before a wall was in
-// force). A held policy is kept and never staged twice.
+// force). A held policy is kept and never staged twice. While none is held, it
+// tells why: the release gate is closed, or the reason the last try failed.
 export class CodexPolicyHolder {
   private held: CodexLaunchPolicy | null = null;
   private pending: Promise<CodexLaunchPolicy | null> | null = null;
+  private failure: string | null = null;
   private readonly fixture: CodexLaunchPolicy | null;
   private readonly native: () => Promise<CodexLaunchPolicy>;
   private readonly released: boolean;
@@ -42,11 +47,26 @@ export class CodexPolicyHolder {
     this.released = released;
   }
   get current(): CodexLaunchPolicy | null { return this.held; }
-  // Rejects when the preparation fails; nothing is then held.
+  // Native Codex is not released in this version and no test fixture stands in.
+  get closed(): boolean { return this.fixture === null && !this.released; }
+  // Why no policy is held, or null while one is.
+  get problem(): string | null {
+    if (this.held) return null;
+    if (this.closed) return CODEX_LOGIN_PENDING;
+    return this.failure ?? 'The Codex executable has not been prepared yet.';
+  }
+  // Rejects when the preparation fails; nothing is then held, and the reason is kept.
   prepare(): Promise<CodexLaunchPolicy | null> {
     if (this.held) return Promise.resolve(this.held);
     this.pending ??= (this.fixture ? Promise.resolve(this.fixture) : this.released ? this.native() : Promise.resolve(null))
-      .then(policy => { this.held = policy; return policy; })
+      .then(policy => { this.held = policy; this.failure = null; return policy; }, (error: unknown) => {
+        // Vigivela's own sentences name no directory; a system error's message names paths, so only its code is kept.
+        const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+        const reason = typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code) ? `The Codex executable could not be staged (${code}).`
+          : error instanceof Error && error.message.trim() !== '' ? error.message.trim() : 'The Codex executable could not be prepared.';
+        this.failure = reason.length > PROBLEM_LIMIT ? `${reason.slice(0, PROBLEM_LIMIT - 1)}…` : reason;
+        throw error;
+      })
       .finally(() => { this.pending = null; });
     return this.pending;
   }
@@ -116,7 +136,11 @@ export async function stageNativeCodexPolicy(source: string, hidden: readonly st
       { hosts: [], read: [program], inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true });
     try {
       const result = spawnSync(wrapped.argv[0]!, wrapped.argv.slice(1), { cwd: wrapped.cwd, env: wrapped.env, encoding: 'utf8', timeout: 5000, maxBuffer: 4096 });
-      if (result.status !== 0 || result.stdout.trim() !== `codex-cli ${CODEX_VERSION}`) throw new Error('The Codex executable does not have the qualified version.');
+      if (result.status !== 0 || result.stdout.trim() !== `codex-cli ${CODEX_VERSION}`) {
+        // The answer comes from the program: only a plain version number is repeated.
+        const found = result.status === 0 ? /^codex-cli (\d+\.\d+\.\d+[\w.-]{0,24})$/.exec(result.stdout.trim())?.[1] : undefined;
+        throw new Error(`Codex CLI ${found ?? 'of an unknown version'} is not the qualified version ${CODEX_VERSION}.`);
+      }
     } finally { wrapped.release(); }
     return { kind: 'native', program, version: CODEX_VERSION, read: [program], release };
   } catch (error) {

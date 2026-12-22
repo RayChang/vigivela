@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSy
 import { dirname, join } from 'node:path';
 import { CodexPolicyHolder, codexOperationPlan, codexOwnerPaths, loginBridgeRead, selectCodexPolicy, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
 import { CODEX_VERSION } from '../../src/executor/codex-protocol.ts';
-import { codexLoginEnvironment } from '../../src/executor/codex-login.ts';
+import { CODEX_LOGIN_PENDING, codexLoginEnvironment } from '../../src/executor/codex-login.ts';
 import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
 import { bridgePrefix } from '../helpers/wall.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -81,7 +81,7 @@ test('the staged executable can be verified by the actual offline wall while its
 test('a wrong version or unavailable wall never yields a native launch policy', async () => {
   const { source, owner } = await executable('codex-cli 0.1.0');
   const calls: Parameters<typeof versionWall>[0] = [];
-  await assert.rejects(stageNativeCodexPolicy(source, [owner], versionWall(calls)), /version/);
+  await assert.rejects(stageNativeCodexPolicy(source, [owner], versionWall(calls)), new RegExp(`Codex CLI 0\\.1\\.0 is not the qualified version ${CODEX_VERSION.replaceAll('.', '\\.')}`));
   assert.equal(calls.length, 1);
   assert.equal(existsSync(calls[0]!.argv[0]!), false);
   const wall = versionWall(calls);
@@ -158,10 +158,14 @@ test('a Codex executable that could not be prepared is prepared again on request
     if (calls === 1) throw new Error('no wall yet');
     return policyOf(freed);
   }, true);
+  assert.equal(holder.closed, false);
+  assert.match(holder.problem ?? '', /not been prepared yet/);
   await assert.rejects(holder.prepare(), /no wall yet/);
   assert.equal(holder.current, null);
+  assert.equal(holder.problem, 'no wall yet', 'the reason of the failed preparation is kept');
   const held = await holder.prepare();
   assert.equal(holder.current, held);
+  assert.equal(holder.problem, null);
   assert.equal(calls, 2);
   assert.equal(await holder.prepare(), held);
   assert.equal(calls, 2, 'a held policy is never staged twice');
@@ -177,8 +181,27 @@ test('with native Codex not released, preparing again never stages anything, and
   assert.equal(await holder.prepare(), null);
   assert.equal(await holder.prepare(), null);
   assert.equal(holder.current, null);
+  assert.equal(holder.closed, true);
+  assert.equal(holder.problem, CODEX_LOGIN_PENDING);
   const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: [], release() {} };
   const withFixture = new CodexPolicyHolder(fixture, never);
   assert.equal(await withFixture.prepare(), fixture);
   assert.equal(withFixture.current, fixture);
+  assert.equal(withFixture.closed, false);
+  assert.equal(withFixture.problem, null);
+});
+
+test('a failed preparation keeps a short reason, a system error only its code, and a throw that is not an error a sentence of its own', async () => {
+  const long = new CodexPolicyHolder(null, async () => { throw new Error(`x${'y'.repeat(2000)}`); }, true);
+  await assert.rejects(long.prepare());
+  assert.ok((long.problem ?? '').length <= 400);
+  assert.ok((long.problem ?? '').startsWith('xyyy'));
+  const odd = new CodexPolicyHolder(null, async () => { throw 42; }, true);
+  await assert.rejects(odd.prepare());
+  assert.equal(odd.problem, 'The Codex executable could not be prepared.');
+  const system = new CodexPolicyHolder(null, async () => {
+    throw Object.assign(new Error("EACCES: permission denied, copyfile '/home/someone/.local/bin/codex' -> '/state/codex-x/codex'"), { code: 'EACCES' });
+  }, true);
+  await assert.rejects(system.prepare(), /EACCES/);
+  assert.equal(system.problem, 'The Codex executable could not be staged (EACCES).', 'a system error is told by its code, never its paths');
 });

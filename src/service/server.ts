@@ -754,15 +754,15 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const codexTurns = new Turns();
   const codexPolicy = new CodexPolicyHolder(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async () => {
     const source = findProgram('codex', process.env.PATH);
-    if (source === null) throw new Error('Codex CLI is unavailable.');
+    if (source === null) throw new Error('Codex CLI (the program "codex") is not on the PATH of the service. Stop the service ("vigivela service stop"), then run vigivela again from a shell where "codex --version" works.');
     return stageNativeCodexPolicy(source, hidden, wall);
   });
-  await codexPolicy.prepare().catch(() => { log('codex: the qualified executable could not be prepared'); });
+  await codexPolicy.prepare().catch(() => { log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`); });
   const releaseCodexPolicy = (): void => {
     try { codexPolicy.release(); }
     catch { log('codex: the disposable executable could not be removed'); }
   };
-  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, closed: () => codexPolicy.closed, unprepared: () => codexPolicy.problem, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
@@ -801,7 +801,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       if (codexPolicy.current === null) {
         await codexPolicy.prepare().then(
           policy => { if (policy) log('codex: the qualified executable was prepared'); },
-          () => log('codex: the qualified executable could not be prepared'),
+          () => log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`),
         );
       }
     },

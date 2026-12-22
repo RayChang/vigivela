@@ -32,6 +32,7 @@ import { CredentialError, parseCredentialReference } from '../executor/credentia
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { ask, yesNo } from './interactive.ts';
 import { signInCommand } from './format.ts';
+import { codexChoice } from './codex-choice.ts';
 import { signInAndExchange } from './login.ts';
 import { promptSecret } from './secret-prompt.ts';
 
@@ -412,7 +413,9 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
       out(`  1  Claude Code   ${claude.status === 'login_required' ? 'not signed in' : claude.status === 'not_installed' ? 'not installed' : 'cannot be used'}`);
     }
     const codex = await call<LoginShowResult>('login.show', { agent: CODEX_CLI }).catch(() => null);
-    out(codex?.ok ? '  2  Codex CLI' : '  2  Codex CLI     not available in this version of Vigivela');
+    const offer = codexChoice(codex);
+    out(`  2  ${offer.lines[0]}`);
+    for (const line of offer.lines.slice(1)) out(`                   ${line}`);
     out(`  3  Model API     needs an Anthropic key, the one provider the model API speaks to in this version; paid for by use of that key`);
     const kept = machineKeyNames();
     if (kept.length > 0) out(`                   Kept in this machine's key file: ${kept.map((n) => `machine:${n}`).join(', ')}`);
@@ -421,8 +424,8 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     let pick = await answer('  Choose (no default): ');
     for (;;) {
       while (pick !== '1' && pick !== '2' && pick !== '3') pick = await answer('  Type 1, 2 or 3: ');
-      if (pick !== '2' || codex?.ok) break;
-      out('  Codex CLI is not available in this version of Vigivela.');
+      if (pick !== '2' || offer.usable) break;
+      out(`  ${offer.refusal}`);
       pick = await answer('  Type 1, 2 or 3: ');
     }
     if (pick === '1') {
