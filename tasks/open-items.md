@@ -50,7 +50,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 ## 4. Decided, for the formal release
 
 22. **Done and closed on 2026-12-21** (`tasks/2026-12-21-public-history-cleanup/todo.md`): the details in the public history from before 2026-12-12 are cleared from every commit on `develop` and `main`. GitHub still shows an old commit to whoever knows its ID; the user decided to leave it at that.
-23. `main` holds the first commit only. It is brought up to date at the formal release (the user, 2026-12-20).
+23. **Done on 2026-12-22**: `main` was brought up to date at the formal release, version 0.1.0 (`v0.1.0` on `806d075`, the owner's word "先做第一版0.1.0"; `tasks/2026-12-22-release-0.1.0/todo.md`). Before, it held the first commit only (the user, 2026-12-20).
 35. **Done: gathered on 2026-12-22 in branch `chore/release-prep` and pushed to `develop` the same day on the owner's word ("Push + 升級")** (`tasks/2026-12-22-release-prep/todo.md`): the Bun minimum raised to 1.3.14, 1.4.0 excepted (`tasks/2026-12-22-bun-minimum/todo.md`), the five branches finished on the Mac, `LICENSE` (Apache License 2.0, the owner's choice of 2026-12-22) and `README.md`. This server's shared Bun was upgraded from 1.3.11 to 1.3.14 the same day, on the same word. Lottery Watchdog, the other service that used it, was removed from this server right after at the owner's request.
 
 ## 5. Smaller follow-ups, recorded and not checked again
