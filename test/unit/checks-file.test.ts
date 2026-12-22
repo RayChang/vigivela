@@ -2,7 +2,11 @@
 // with a mistake is refused as a whole, with the first problem named.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { ChecksFileError, covers, overlaps, parseChecksFile } from '../../src/project/checks-file.ts';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CHECKS_FILE, ChecksFileError, covers, overlaps, parseChecksFile, readChecksFile } from '../../src/project/checks-file.ts';
 
 const file = (checks: unknown, extra: Record<string, unknown> = {}): string => JSON.stringify({ schemaVersion: 1, checks, ...extra });
 const one = (overrides: Record<string, unknown>): string => file([{ name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], ...overrides }]);
@@ -74,4 +78,32 @@ test('a path covers itself and what lies under it, and nothing that only starts 
   assert.equal(overlaps('src', 'src/a.ts'), true);
   assert.equal(overlaps('src', 'test'), false);
   assert.equal(overlaps('src', 'srcs'), false);
+});
+
+test('doesNotCover: accepted and stored trimmed; absent stays absent', () => {
+  const [withText] = parseChecksFile(one({ doesNotCover: '  Says nothing about the screen.  ' }));
+  assert.equal(withText?.doesNotCover, 'Says nothing about the screen.');
+  const [without] = parseChecksFile(one({}));
+  assert.equal('doesNotCover' in (without ?? {}), false);
+  assert.equal(parseChecksFile(one({ doesNotCover: 'x'.repeat(500) }))[0]?.doesNotCover, 'x'.repeat(500));
+});
+
+test('doesNotCover: a non-string, a blank string and one over the cap are refused', () => {
+  for (const value of [3, true, null, ['a'], '', '   ', 'x'.repeat(501)]) {
+    assert.throws(() => parseChecksFile(one({ doesNotCover: value })), (error) => error instanceof ChecksFileError && /checks\[0\]\.doesNotCover must say what passing does not show/.test(error.message), `${JSON.stringify(value)?.slice(0, 20)} must be refused`);
+  }
+});
+
+test('the digest of a checks file is the SHA-256 of its raw bytes, whatever the parser accepts (tripwire)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vgv-digest-'));
+  try {
+    mkdirSync(join(dir, '.vigivela'));
+    const content = `${one({})}\n`;
+    writeFileSync(join(dir, CHECKS_FILE), content);
+    const read = readChecksFile(dir);
+    assert.equal(read.status, 'ok');
+    assert.equal(read.status === 'ok' ? read.digest : null, `sha256:${createHash('sha256').update(content).digest('hex')}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

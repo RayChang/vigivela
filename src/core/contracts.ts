@@ -251,6 +251,8 @@ export interface CommandCheck {
   // Project paths only the check's own command reads: kept from every model (the
   // worker, the evaluator, the resolver) and protected from writes. Empty when the check hides nothing.
   hidden: string[];
+  // What passing the check does not show, in the owner's words. Shown to people (status, report); given to no model.
+  doesNotCover?: string;
   // The digest of the accepted checks file the definition was copied from.
   registration: string;
   // True when the service attached the check because of the order's
@@ -273,6 +275,8 @@ export interface RegisteredCheck {
   dependsOn: string[];
   // Project paths only the check's own command reads (a file, or a directory with everything under it).
   hidden: string[];
+  // What passing the check does not show, in the owner's words. Shown to people (checks, status, report); given to no model.
+  doesNotCover?: string;
 }
 
 // The registered checks in force: the content of the checks file as the owner
@@ -1103,7 +1107,8 @@ export interface AutonomyReport {
   resolverAnswers: ResolverAnswer[];
   // What the verdict on each criterion of the final revision rests on; `none`
   // when it was not checked or its check did not reach a verdict.
-  verification: { criterionId: string; by: VerifiedBy; result: CriterionOutcome | null }[];
+  // `doesNotCover` is the owner's text of a command criterion that has one; absent in a report stored before it.
+  verification: { criterionId: string; by: VerifiedBy; result: CriterionOutcome | null; doesNotCover?: string }[];
 }
 
 export interface ArtifactRef {

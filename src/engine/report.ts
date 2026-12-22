@@ -198,7 +198,7 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
         else if (criterion.check.kind === 'command') by = 'command';
         else if (reviewed.reviewer.startsWith('person:')) by = 'person';
       }
-      return { criterionId: criterion.id, by, result };
+      return { criterionId: criterion.id, by, result, ...(criterion.check.kind === 'command' && criterion.check.doesNotCover !== undefined ? { doesNotCover: criterion.check.doesNotCover } : {}) };
     }),
   };
 }

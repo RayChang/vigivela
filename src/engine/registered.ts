@@ -28,6 +28,7 @@ export function commandCheckFrom(check: RegisteredCheck, registration: string, s
     appliesTo: [...check.appliesTo],
     dependsOn: [...check.dependsOn],
     hidden: [...check.hidden],
+    ...(check.doesNotCover === undefined ? {} : { doesNotCover: check.doesNotCover }),
     registration,
     standing,
   };
@@ -158,6 +159,7 @@ export function draftProblems(
       same(current.appliesTo, check.appliesTo) &&
       same(current.dependsOn, check.dependsOn) &&
       same(current.hidden, check.hidden) &&
+      (current.doesNotCover ?? null) === (check.doesNotCover ?? null) &&
       (!check.standing || current.expected === c.expected);
     return asShown ? [] : [`${c.id} (${check.name}) is registered with other settings than shown`];
   });

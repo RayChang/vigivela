@@ -8,6 +8,10 @@ import type { CheckSet, CommandCheck, CommandRun, Criterion, RegisteredCheck } f
 import { commandVerdict, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
 import { commandCheckFrom, draftProblems, resolveCriteria, stillAccepted } from '../../src/engine/registered.ts';
 import type { ProposedCriterion } from '../../src/executor/adapter.ts';
+import type { ProjectId } from '../../src/core/ids.ts';
+import { openDatabase } from '../../src/store/database.ts';
+import { latestCheckSet } from '../../src/store/checks.ts';
+import { insertProject } from '../../src/store/projects.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -159,4 +163,37 @@ test('a frozen command stays usable only while the accepted checks carry the sam
     'the check unit now applies to its deliverables and is not among its criteria',
   ]);
   assert.deepEqual(draftProblems({ criteria, deliverables: [{ path: 'src/a.ts', description: '' }] }, set, undefined, EMPTY), []);
+});
+
+test('doesNotCover: copied into the command check, and a draft is held to it like the other settings', () => {
+  const withText: RegisteredCheck = { ...registered, doesNotCover: 'Says nothing about the screen.' };
+  const accepted: CheckSet = { ...set, checks: [withText] };
+  const frozen = commandCheckFrom(withText, accepted.digest, false);
+  assert.equal(frozen.doesNotCover, 'Says nothing about the screen.');
+  assert.equal('doesNotCover' in commandCheckFrom(registered, set.digest, false), false);
+  const draft = (c: CommandCheck): { criteria: Criterion[]; deliverables: [] } => ({ criteria: [{ id: 'U', expected: 'unit passes', check: c }], deliverables: [] });
+  assert.deepEqual(draftProblems(draft(frozen), accepted, undefined, EMPTY), []);
+  const other = ['U (unit) is registered with other settings than shown'];
+  // The draft lacks the text the accepted check has, or carries another one, or carries one the accepted check lacks.
+  assert.deepEqual(draftProblems(draft(commandCheckFrom(registered, set.digest, false)), accepted, undefined, EMPTY), other);
+  assert.deepEqual(draftProblems(draft({ ...frozen, doesNotCover: 'Another text.' }), accepted, undefined, EMPTY), other);
+  assert.deepEqual(draftProblems(draft(frozen), set, undefined, EMPTY), other);
+  // Both lack it: equal.
+  assert.deepEqual(draftProblems(draft(commandCheckFrom(registered, set.digest, false)), set, undefined, EMPTY), []);
+});
+
+test('doesNotCover: a check set stored before the field reads back without it, and a draft made from it still fits', async () => {
+  const base = await makeTempDir('vgv-notcovered-db-');
+  const db = openDatabase(join(base, 'v.db'));
+  const project = 'prj_old' as ProjectId;
+  insertProject(db, project, base, NOW);
+  const old = { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 60, unstable: false, appliesTo: ['src'], dependsOn: ['test'], hidden: [] };
+  db.query('INSERT INTO project_check_sets (set_id, project_id, path, digest, checks, accepted_by, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run('set_1', project, 'p', set.digest, JSON.stringify([old]), 'person:x', NOW);
+  const stored = latestCheckSet(db, project);
+  assert.equal(stored?.checks[0]?.doesNotCover, undefined);
+  assert.equal('doesNotCover' in (stored?.checks[0] ?? {}), false);
+  const copied = commandCheckFrom(stored?.checks[0] as RegisteredCheck, set.digest, false);
+  assert.equal('doesNotCover' in copied, false);
+  assert.deepEqual(draftProblems({ criteria: [{ id: 'U', expected: 'unit passes', check: copied }], deliverables: [] }, stored, undefined, EMPTY), []);
+  db.close();
 });

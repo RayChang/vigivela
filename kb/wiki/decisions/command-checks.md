@@ -7,7 +7,7 @@ aliases: ["command check", "standing check", "registered check", "checks.json"]
 status: developing
 sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-21-checks-accepted-mid-review/todo.md]
 created: 2026-12-12
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Checks that run a command, standing checks and protected files
@@ -61,6 +61,10 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 **Decision (implementation, after a verifier's finding).** Attaching compares paths exactly as the write guard does: without regard to letter case, and counting the place a link in a deliverable leads to. With two different comparisons, a deliverable written as `SRC/a` got no check and was then refused every write, with no way out. Standing criteria come in the order of the check names, so reordering the checks file does not look like a change to an agreement. A criterion that a proposal puts under a `check:` ID is left out and the request for approval says so, unless it only restates a check that is attached anyway.
 
 **Decision (implementation).** Which accepted file a command was copied from (`registration`) is where it came from, not what was agreed. The comparison of two revisions ignores it, so the same check from a file accepted later is not a change to the agreement.
+
+## What a check does not cover
+
+**Decision (user, plan item A2, 2026-12-22).** A registered check may carry an optional `doesNotCover`: what passing it does not show, in the owner's words (at most 500 characters, like `expected`). It is copied into the criterion's command check and frozen with the revision, a draft is compared on it like the other settings (a missing or changed text is `checks_changed`), the report's verification entry carries it, and `vigivela checks`, `status` and `report` show it. For a tool criterion the CLI adds a fixed sentence per kind of tool check, stored nowhere. **No request to a model carries the owner's text** (a test plants a word and looks for it in every renderer): a statement of where a check is blind would invite a worker to deliver less exactly there. It is an observation and changes no verdict or gate. It stays readable in the checks file to an agent that opens it; only `.vigivela/secrets/` is kept from executors.
 
 ## Files a check rests on
 

@@ -3,6 +3,7 @@
 import type {
   Authorization,
   AutonomyReport,
+  CheckToolName,
   Baseline,
   BlockRecord,
   AuditsView,
@@ -216,6 +217,14 @@ function commandLine(argv: readonly string[]): string {
   return argv.map((a) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(a) ? a : JSON.stringify(a))).join(' ');
 }
 
+// What each kind of tool check does not show. Fixed wording of the CLI, stored nowhere.
+const TOOL_LIMITS: Record<CheckToolName, string> = {
+  file_exists: 'Shows that the file exists, not what it holds or whether it works.',
+  sha256: 'Shows that the file is exactly the expected bytes, not that those bytes do what was asked.',
+  text_contains: 'Shows that the text is in the file, not that the file behaves as asked.',
+  text_absent: 'Shows that the text is not in the file, not that what it stood for is gone.',
+};
+
 // A criterion that runs a command shows the command: the person approving the
 // revision approves that it runs.
 export function criterionLine(c: Criterion): string {
@@ -224,12 +233,14 @@ export function criterionLine(c: Criterion): string {
     if (h.needsPerson) return `${c.id}: ${c.expected} [a person judges it, by the ${h.needsPerson.by === 'worker' ? "worker's" : "evaluator's"} word: ${h.needsPerson.reason}]`;
     if (h.procedure) return `${c.id}: ${c.expected} [the evaluator's procedure: ${h.procedure}]`;
   }
+  if (c.check.kind === 'tool') return `${c.id}: ${c.expected} [${TOOL_LIMITS[c.check.tool]}]`;
   if (c.check.kind !== 'command') return `${c.id}: ${c.expected}`;
-  return `${c.id}: ${c.expected} [runs ${commandLine(c.check.run)}; check ${c.check.name}${c.check.standing ? ', standing' : ''}${c.check.unstable ? ', runs twice' : ''}${c.check.hidden.length > 0 ? ', hidden check' : ''}]`;
+  return `${c.id}: ${c.expected} [runs ${commandLine(c.check.run)}; check ${c.check.name}${c.check.standing ? ', standing' : ''}${c.check.unstable ? ', runs twice' : ''}${c.check.hidden.length > 0 ? ', hidden check' : ''}${c.check.doesNotCover === undefined ? '' : `; does not cover: ${c.check.doesNotCover}`}]`;
 }
 
 function checkLines(check: RegisteredCheck): string[] {
   const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
+  if (check.doesNotCover !== undefined) lines.push(`    not covered: ${check.doesNotCover}`);
   if (check.appliesTo.length > 0) lines.push(`    applies to: ${check.appliesTo.join(', ')} (attached to every order that delivers there)`);
   if (check.dependsOn.length > 0) lines.push(`    depends on: ${check.dependsOn.join(', ')} (an executor may write there only as a listed deliverable)`);
   if (check.hidden.length > 0) lines.push(`    hidden:     ${check.hidden.join(', ')} (kept from every model: the worker, the evaluator and the resolver; only this check's own command reads it; no order may list it as a deliverable)`);
@@ -517,6 +528,10 @@ export function reportView(v: ReportView): string {
         const ended = run.timedOut ? 'stopped at the time limit' : run.exitCode !== null ? `exit ${run.exitCode}` : `ended by ${run.signal ?? 'a signal'}`;
         lines.push(`      run ${run.runId}: ${ended} after ${run.durationMs} ms; ${run.outputBytes} bytes of output, ${run.outputDigest}`);
       }
+      const owners = r.autonomy?.verification.find((x) => x.criterionId === c.criterionId)?.doesNotCover;
+      if (owners !== undefined) lines.push(`      does not cover: ${owners}`);
+      const tool = c.evidence?.tool;
+      if (tool !== undefined && tool in TOOL_LIMITS) lines.push(`      does not show: ${TOOL_LIMITS[tool as CheckToolName]}`);
     }
     if (r.baseline) lines.push(`  baseline:       ${baselineLine(r.baseline)}`);
     const i = r.interventions;

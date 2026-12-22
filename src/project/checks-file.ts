@@ -53,19 +53,20 @@ function paths(value: unknown, where: string): string[] {
 }
 
 // The project's directory of vigivela's own files (the checks file, the policy,
-// the secrets directory): no executor is given it, so no check hides it.
+// the secrets directory). Of it only the secrets directory is kept from executors
+// (`.vigivela/secrets/`); the checks file and the policy are not. A check still may not hide a path in it.
 const CONFIG_DIRECTORY = '.vigivela';
 
 // The hidden paths of a check: project paths as `dependsOn` has them, none in the vigivela directory.
 function hiddenPaths(value: unknown, where: string): string[] {
   const list = paths(value, where);
   for (const [i, path] of list.entries()) {
-    if (covers(CONFIG_DIRECTORY, path.toLowerCase())) bad(`${where}[${i}] must not lie in ${CONFIG_DIRECTORY}: the service's own directory and the secrets directory are kept from every executor already`);
+    if (covers(CONFIG_DIRECTORY, path.toLowerCase())) bad(`${where}[${i}] must not lie in ${CONFIG_DIRECTORY}: the secrets directory in it is kept from every executor already, and a check may not hide the rest of it`);
   }
   return list;
 }
 
-const CHECK_KEYS = ['name', 'expected', 'run', 'timeoutSeconds', 'unstable', 'appliesTo', 'dependsOn', 'hidden'] as const;
+const CHECK_KEYS = ['name', 'expected', 'run', 'timeoutSeconds', 'unstable', 'appliesTo', 'dependsOn', 'hidden', 'doesNotCover'] as const;
 
 function parseCheck(value: unknown, where: string): RegisteredCheck {
   if (!isRecord(value)) bad(`${where} must be an object`);
@@ -93,6 +94,10 @@ function parseCheck(value: unknown, where: string): RegisteredCheck {
   }
   const unstable = value.unstable ?? false;
   if (typeof unstable !== 'boolean') bad(`${where}.unstable must be true or false`);
+  const doesNotCover = value.doesNotCover;
+  if (doesNotCover !== undefined && (typeof doesNotCover !== 'string' || doesNotCover.trim() === '' || doesNotCover.length > MAX_EXPECTED_CHARS)) {
+    bad(`${where}.doesNotCover must say what passing does not show, in 1-${MAX_EXPECTED_CHARS} characters`);
+  }
   return {
     name,
     expected: expected.trim(),
@@ -102,6 +107,7 @@ function parseCheck(value: unknown, where: string): RegisteredCheck {
     appliesTo: paths(value.appliesTo, `${where}.appliesTo`),
     dependsOn: paths(value.dependsOn, `${where}.dependsOn`),
     hidden: hiddenPaths(value.hidden, `${where}.hidden`),
+    ...(doesNotCover === undefined ? {} : { doesNotCover: doesNotCover.trim() }),
   };
 }
 

@@ -82,6 +82,8 @@ function reportScenario(match: string, names: string[], contents: string[], budg
   };
 }
 
+const NOT_COVERED = 'Says nothing about how the report looks.';
+
 async function approveDraft(d: Drill, orderId: string): Promise<void> {
   const proposed = await until(d, orderId, 'the approval decision', pendingKind('approve_revision'));
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
@@ -90,7 +92,7 @@ async function approveDraft(d: Drill, orderId: string): Promise<void> {
 test('a registered check decides by its exit status: failing sends the work back with the output, passing closes the order', async () => {
   const totalSh = 'echo run >> .runs\nif grep -q "total: 3" report.txt; then echo "the total is 3"; else echo "expected total: 3" >&2; exit 1; fi\n';
   const d = await setup(script([reportScenario('count report', ['total'], ['total: 2\n', 'total: 3\n'])]), {
-    [CHECKS]: checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['sh', 'tools/total.sh'], dependsOn: ['tools'] }]),
+    [CHECKS]: checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['sh', 'tools/total.sh'], dependsOn: ['tools'], doesNotCover: NOT_COVERED }]),
     'tools/total.sh': totalSh,
   });
   const accepted = await acceptChecks(d);
@@ -98,7 +100,7 @@ test('a registered check decides by its exit status: failing sends the work back
   assert.deepEqual(Object.keys(accepted).sort(), ['accepted', 'file', 'path', 'projectId', 'schemaVersion', 'upToDate']);
   assert.deepEqual([accepted.schemaVersion, accepted.path], [1, CHECKS]);
   assert.deepEqual(Object.keys(accepted.accepted ?? {}).sort(), ['acceptedAt', 'acceptedBy', 'checks', 'digest', 'path']);
-  assert.deepEqual(Object.keys(accepted.accepted?.checks[0] ?? {}).sort(), ['appliesTo', 'dependsOn', 'expected', 'hidden', 'name', 'run', 'timeoutSeconds', 'unstable']);
+  assert.deepEqual(Object.keys(accepted.accepted?.checks[0] ?? {}).sort(), ['appliesTo', 'dependsOn', 'doesNotCover', 'expected', 'hidden', 'name', 'run', 'timeoutSeconds', 'unstable']);
   assert.deepEqual(Object.keys(accepted.file).sort(), ['checks', 'digest', 'status']);
   const orderId = await submit(d, 'Write the count report');
   const proposed = await until(d, orderId, 'the approval decision', pendingKind('approve_revision'));
@@ -114,15 +116,16 @@ test('a registered check decides by its exit status: failing sends the work back
     appliesTo: [],
     dependsOn: ['tools'],
     hidden: [],
+    doesNotCover: NOT_COVERED,
     registration: accepted.accepted?.digest,
     standing: false,
   } as CommandCheck);
   // The criterion and its check as `vigivela status --json` returns them, for a check with no hidden path.
   const criterion = proposed.workOrder?.criteria.find((c) => c.id === 'T1');
   assert.deepEqual(Object.keys(criterion ?? {}).sort(), ['check', 'expected', 'id']);
-  assert.deepEqual(Object.keys(criterion?.check ?? {}).sort(), ['appliesTo', 'dependsOn', 'hidden', 'kind', 'name', 'registration', 'run', 'standing', 'timeoutSeconds', 'unstable']);
+  assert.deepEqual(Object.keys(criterion?.check ?? {}).sort(), ['appliesTo', 'dependsOn', 'doesNotCover', 'hidden', 'kind', 'name', 'registration', 'run', 'standing', 'timeoutSeconds', 'unstable']);
   const plain = await runCli(d.sb, d.project, ['status', orderId]);
-  assert.match(plain.stdout, /T1: the check total passes \[runs sh tools\/total\.sh; check total\]/);
+  assert.match(plain.stdout, /T1: the check total passes \[runs sh tools\/total\.sh; check total; does not cover: Says nothing about how the report looks\.\]/);
   // Nothing ran before the approval, and the baseline does not run commands.
   assert.deepEqual(lines(join(d.project, '.runs')), []);
   assert.deepEqual(
@@ -192,6 +195,11 @@ test('a registered check decides by its exit status: failing sends the work back
   assert.equal(reasons.length, 1);
   assert.match(reasons[0]?.reason ?? '', /1\/2 criteria pass\. Failed: T1 \(total: exit 1\. Its output ends: expected total: 3\)/);
   const plainReport = await runCli(d.sb, d.project, ['report', orderId]);
+  // The owner's text is on the criterion's verification entry, and the readable report shows it after the criterion.
+  assert.equal(r.autonomy?.verification.find((v) => v.criterionId === 'T1')?.doesNotCover, NOT_COVERED);
+  assert.equal('doesNotCover' in (r.autonomy?.verification.find((v) => v.criterionId === 'A') ?? {}), false);
+  assert.match(plainReport.stdout, /\n      does not cover: Says nothing about how the report looks\.\n/);
+  assert.match(plainReport.stdout, /\n      does not show: Shows that the file exists, not what it holds or whether it works\.\n/);
   assert.match(plainReport.stdout, /T1: pass on report\.txt@sha256:[0-9a-f]{64} \(total: exit 0\.\) \[reviewer:vigivela\]/);
   assert.match(plainReport.stdout, /run run_[A-Za-z0-9_-]+: exit 0 after \d+ ms; 15 bytes of output, sha256:[0-9a-f]{64}/);
   assert.doesNotMatch(d.service.log(), /engine error/);
@@ -470,7 +478,7 @@ test('a change proposed during the work can add a registered check, and cannot b
   assert.deepEqual(asked.pendingDecision?.commands, ['approve', 'return', 'cancel']);
   // The person sees the command the proposed revision would run.
   const plain = await runCli(d.sb, d.project, ['status', known]);
-  assert.match(plain.stdout, /proposed: +revision 2 criteria: A: report\.txt exists; T: the check total passes \[runs sh -c "echo run >> \.runs; grep -q \\"total: 3\\" report\.txt"; check total\]/);
+  assert.match(plain.stdout, /proposed: +revision 2 criteria: A: report\.txt exists \[Shows that the file exists, not what it holds or whether it works\.\]; T: the check total passes \[runs sh -c "echo run >> \.runs; grep -q \\"total: 3\\" report\.txt"; check total\]/);
   await decideOk(d, 'approve', known, asked.stateVersion);
   const closed = await until(d, known, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');

@@ -6,6 +6,9 @@ import {
   SCHEMA_VERSION,
   type AuditsView,
   type AutonomyReport,
+  type CheckEvidence,
+  type CheckSet,
+  type CriterionReview,
   type Criterion,
   type DeliveryReport,
   type PolicyRules,
@@ -17,7 +20,7 @@ import {
   type UsageEntry,
 } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { auditsView, criterionLine, orderStatus, policyView, reportView } from '../../src/cli/format.ts';
+import { auditsView, checksView, criterionLine, orderStatus, policyView, reportView } from '../../src/cli/format.ts';
 import { summarizeUsage } from '../../src/engine/usage.ts';
 import { BASIC_POLICY } from '../../src/project/policy-file.ts';
 
@@ -112,7 +115,7 @@ const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
 const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total, models: null, turns: null, durationMs: null, end: null });
 
 // `usageField` replaces fields of the summary, to read what an older stored report holds.
-function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null): string[] {
+function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null, reviewed: CriterionReview[] | null = null): string[] {
   const report: DeliveryReport = {
     schemaVersion: SCHEMA_VERSION,
     orderId: ORDER,
@@ -123,7 +126,7 @@ function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usag
     executor: 'scripted',
     artifacts: [],
     firstDelivery: null,
-    finalReview: null,
+    finalReview: reviewed === null ? null : { reviewId: 'rev_x', revision: 1, attempt: 1, candidate: 1, artifacts: [], criteria: reviewed, passed: 0, total: reviewed.length, createdAt: 't' },
     interventions: { corrections: 0, reworks: 0, clarifications: 0, approvals: 1, events: [] },
     usage: { ...usageOf(usage), ...usageField } as DeliveryReport['usage'],
     timing: { createdAt: 't', closedAt: 't', queueMs: 0, executionMs: 0, hostWaitMs: 0, humanWaitMs: 0, retries: 0 },
@@ -308,4 +311,56 @@ test('report: the closure line says who closed the order and what held it; a rep
   assert.ok(reportWith({}, [], {}, { code: 'accepted', heldBy: [] }).includes("  closure:        accepted by the service's review"));
   assert.ok(reportWith({}, [], {}, { code: 'cancelled', heldBy: ['unavailable'] }).includes('  closure:        cancelled by a person, held by unavailable'));
   assert.ok(reportWith({}, [], {}, { code: 'failed', heldBy: [] }).includes('  closure:        failed by a person'));
+});
+
+const SENTENCES: Record<string, string> = {
+  file_exists: 'Shows that the file exists, not what it holds or whether it works.',
+  sha256: 'Shows that the file is exactly the expected bytes, not that those bytes do what was asked.',
+  text_contains: 'Shows that the text is in the file, not that the file behaves as asked.',
+  text_absent: 'Shows that the text is not in the file, not that what it stood for is gone.',
+};
+
+test('criterion lines: a tool criterion says what its kind of check does not show; a command criterion carries the owner\'s text', () => {
+  const tools: Criterion[] = [
+    { id: 'A', expected: 'a exists', check: { kind: 'tool', tool: 'file_exists', path: 'a' } },
+    { id: 'B', expected: 'b is fixed', check: { kind: 'tool', tool: 'sha256', path: 'b', digest: 'd' } },
+    { id: 'C', expected: 'c has x', check: { kind: 'tool', tool: 'text_contains', path: 'c', text: 'x' } },
+    { id: 'D', expected: 'd lacks x', check: { kind: 'tool', tool: 'text_absent', path: 'd', text: 'x' } },
+  ];
+  const kinds = ['file_exists', 'sha256', 'text_contains', 'text_absent'];
+  tools.forEach((c, i) => assert.equal(criterionLine(c), `${c.id}: ${c.expected} [${SENTENCES[kinds[i] ?? '']}]`));
+  const base = { kind: 'command' as const, name: 'unit', run: ['bun', 'test'], timeoutSeconds: 5, unstable: false, appliesTo: [], dependsOn: [], hidden: [], registration: 'sha256:r', standing: false };
+  assert.equal(criterionLine({ id: 'U', expected: 'It holds.', check: { ...base, doesNotCover: 'Not the screen.' } }), 'U: It holds. [runs bun test; check unit; does not cover: Not the screen.]');
+  assert.equal(criterionLine({ id: 'U', expected: 'It holds.', check: { ...base, hidden: ['t'], doesNotCover: 'Not the screen.' } }), 'U: It holds. [runs bun test; check unit, hidden check; does not cover: Not the screen.]');
+  assert.equal(criterionLine({ id: 'U', expected: 'It holds.', check: base }), 'U: It holds. [runs bun test; check unit]');
+});
+
+test('report: the owner\'s text and the tool sentence follow the criterion; none without evidence or without autonomy', () => {
+  const evidence = (tool: CheckEvidence['tool']): CheckEvidence => ({ tool, args: {}, passed: true, observed: 'ok', testedDigest: null, checkedAt: 't' });
+  const review = (criterionId: string, e: CheckEvidence | null): CriterionReview => ({ criterionId, result: 'pass', testedVersion: null, evidence: e, reviewer: 'service' });
+  const lines = reportWith(
+    { verification: [{ criterionId: 'U', by: 'command', result: 'pass', doesNotCover: 'Not the screen.' }, { criterionId: 'A', by: 'tool', result: 'pass' }] },
+    [],
+    {},
+    null,
+    [review('U', evidence('command')), review('A', evidence('file_exists')), review('B', evidence('text_absent')), review('N', null), review('E', evidence('evaluator'))],
+  );
+  const at = (id: string): number => lines.findIndex((l) => l.startsWith(`    ${id}: pass`));
+  assert.equal(lines[at('U') + 1], '      does not cover: Not the screen.');
+  assert.equal(lines[at('A') + 1], `      does not show: ${SENTENCES.file_exists}`);
+  assert.equal(lines[at('B') + 1], `      does not show: ${SENTENCES.text_absent}`);
+  assert.ok(!lines[at('N') + 1]?.includes('does not'));
+  assert.ok(!lines[at('E') + 1]?.includes('does not'));
+  assert.equal(lines.filter((l) => l.includes('does not cover:')).length, 1);
+  assert.equal(lines.filter((l) => l.includes('does not show:')).length, 2);
+});
+
+test('checks view: a check with the owner\'s text shows it after the time limit', () => {
+  const base = { expected: 'It passes.', run: ['bun', 'test'], timeoutSeconds: 9, unstable: false, appliesTo: [], dependsOn: [], hidden: [] };
+  const set: CheckSet = { path: '.vigivela/checks.json', digest: 'sha256:d', acceptedBy: 'person:o', acceptedAt: 't', checks: [{ name: 'unit', ...base, doesNotCover: 'Not the screen.' }, { name: 'plain', ...base }] };
+  const text = checksView({ schemaVersion: SCHEMA_VERSION, projectId: PROJECT, path: set.path, accepted: set, file: { status: 'missing' }, upToDate: false });
+  const lines = text.split('\n');
+  const i = lines.indexOf('    time limit: 9 s');
+  assert.equal(lines[i + 1], '    not covered: Not the screen.');
+  assert.equal(lines.filter((l) => l.includes('not covered:')).length, 1);
 });
