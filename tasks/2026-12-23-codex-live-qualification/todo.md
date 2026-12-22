@@ -56,6 +56,8 @@ A disposable copy of `bugfix/codex-trial-faults` at `25c0d01` (the three fixes; 
 
 The Mac, in one sitting on the owner's word: the owner enters a new device code; the same three checks with a copy of the same commit.
 
+Quota before and after: Vigivela reads the rate-limit windows (`account/rateLimits/read`) but shows no percentage, and the Codex CLI has no `status` or `usage` subcommand (`/status` exists only inside its interactive screen). A read-only script in the session scratchpad (`codex-usage.ts`) starts the official `codex app-server` on the owner's own Codex login and makes the same passive request: it prints each window's used percentage and reset time, with no model call. The windows belong to the ChatGPT account, so this reads the trial's quota as long as the trial signs in to the same account. First read on Linux, 2026-12-23 07:2x, after the Linux checks: 5-hour window 1% used (resets 11:27, so it opened at 06:27, the first try-out of the day), weekly window 69% used (resets 2026-12-27 19:29).
+
 ### Earlier next (done)
 
 Fix findings 2 to 4 in the product (and 1 if cheap), red first, on a branch; then resume day 0 from the first order with a copy of that branch. Findings 3 and 4 also need the provider's rules for strict structured output read from its documentation (which keywords it accepts besides `required` and `additionalProperties`).
