@@ -477,5 +477,5 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - Its should-fix, the outcomes of the evaluator's commands in the judge's kept text: kept. Their output tail is already recorded with each run (`check_runs.result`, the `CommandRun` of the evaluator's command), so the kept text adds no new kind of content; it is masked as every kept text.
   - **Documents.** D8, D11 and D14 are in `docs/vigivela-implementation-spec.md`; `kb/wiki/decisions/claude-code-executor.md` line 73 changed as D14. The row of `OrderCallsView` in the table of records waits for the owner's word.
   - **Whole suites at `b7fcc47` (2026-12-22).** Linux, Bun 1.3.14: 1452 pass, 25 skip, 0 fail, 1477 tests, 2500 s; conformance same as MemorySaver. Mac, Bun 1.4.5 (Herdr workspace "vigivela tests", `/tmp/vigivela-slice3.log` on the Mac): 1426 pass, 51 skip, 0 fail, 1477 tests, 1262 s; conformance same as MemorySaver.
-  - **Left.** The push to `develop` and the row of `OrderCallsView` in the documents' table of records, both on the owner's word. Slice 4's login part (acceptance 16) is the last of item 24.
+  - **The owner's word, 2026-12-22 ("好，推送並加上那一列").** The row of `OrderCallsView` is in the documents' table of records, after `JournalEntry`; slice 3 is pushed to `develop`. Slice 4's login part (acceptance 16) is the last of item 24.
 
