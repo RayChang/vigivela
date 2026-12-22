@@ -406,11 +406,16 @@ export function getReport(db: Database, orderId: string): DeliveryReport | undef
   const row = db.query<{ report: string }, [string]>('SELECT report FROM reports WHERE order_id = ?').get(orderId);
   if (!row) return undefined;
   // A report stored before baselines existed has no such field.
-  // The same for the autonomy part, on a report stored before blocks were recorded.
+  // The same for the autonomy part, on a report stored before blocks were recorded, and for the closure.
   const stored = {
     baseline: null,
     autonomy: null,
-    ...(JSON.parse(row.report) as Omit<DeliveryReport, 'baseline' | 'autonomy'> & { baseline?: DeliveryReport['baseline']; autonomy?: DeliveryReport['autonomy'] }),
+    closure: null,
+    ...(JSON.parse(row.report) as Omit<DeliveryReport, 'baseline' | 'autonomy' | 'closure'> & {
+      baseline?: DeliveryReport['baseline'];
+      autonomy?: DeliveryReport['autonomy'];
+      closure?: DeliveryReport['closure'];
+    }),
   };
   return {
     ...stored,

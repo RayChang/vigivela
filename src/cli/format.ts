@@ -12,6 +12,7 @@ import type {
   ConfigView,
   Criterion,
   DecisionResult,
+  DeliveryReport,
   InitPreview,
   InitResult,
   JournalEntry,
@@ -483,6 +484,17 @@ function modelsUsageLines(usage: UsageSummary): string[] {
   return lines;
 }
 
+const CLOSURE_PHRASE: Record<NonNullable<DeliveryReport['closure']>['code'], string> = {
+  accepted: "accepted by the service's review",
+  approved: 'approved by a person',
+  cancelled: 'cancelled by a person',
+  failed: 'failed by a person',
+};
+
+function closureLine(c: NonNullable<DeliveryReport['closure']>): string {
+  return CLOSURE_PHRASE[c.code] + (c.heldBy.length > 0 ? `, held by ${c.heldBy.join(', ')}` : '');
+}
+
 export function reportView(v: ReportView): string {
   const lines = [`Order ${v.orderId} (project ${v.projectId}), revision ${v.revision}, state ${v.state} (version ${v.stateVersion})`];
   const r = v.report;
@@ -493,6 +505,7 @@ export function reportView(v: ReportView): string {
   } else {
     lines.push(
       `  outcome:        ${r.outcome} (${r.reason})`,
+      ...(r.closure ? [`  closure:        ${closureLine(r.closure)}`] : []),
       `  executor:       ${r.executor ?? 'none'}`,
       `  first delivery: ${r.firstDelivery ? reviewLine(r.firstDelivery) : 'no candidate was reviewed'}`,
       `  final review:   ${r.finalReview ? reviewLine(r.finalReview) : 'none'}`,

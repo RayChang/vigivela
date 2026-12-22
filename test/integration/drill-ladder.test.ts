@@ -422,6 +422,7 @@ test('a person who decides during the wait is not overtaken by the retry', async
   const r = (await report(d, orderId)).report;
   assert.equal(r?.outcome, 'failed');
   assert.deepEqual(r?.autonomy?.blocks.map((b) => [b.kind, b.ending, b.command, b.resumeAt]), [['unavailable', 'person', 'fail', null]]);
+  assert.deepEqual(r?.closure, { code: 'failed', heldBy: ['unavailable'] });
   assert.deepEqual(r?.autonomy?.decisions, []);
 });
 
@@ -799,6 +800,7 @@ test('no block outlives its order: a person who closes it ends the blocks the wo
   await decideOk(d, 'cancel', orderId, asked.stateVersion, 'The agreement stays as it is.');
   const r = (await report(d, orderId)).report;
   assert.equal(r?.outcome, 'cancelled');
+  assert.deepEqual(r?.closure, { code: 'cancelled', heldBy: ['out_of_scope', 'needs_decision'] });
   assert.deepEqual(
     r?.autonomy?.blocks.map((b) => [b.kind, b.ending, b.command, b.rung, b.endedAt !== null]),
     [

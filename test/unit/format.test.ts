@@ -112,7 +112,7 @@ const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
 const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total, models: null, turns: null, durationMs: null, end: null });
 
 // `usageField` replaces fields of the summary, to read what an older stored report holds.
-function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}): string[] {
+function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null): string[] {
   const report: DeliveryReport = {
     schemaVersion: SCHEMA_VERSION,
     orderId: ORDER,
@@ -132,6 +132,7 @@ function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usag
     impactStudy: null,
     earlierRevisions: [],
     baseline: null,
+    closure,
     autonomy: { blocks: [], decisions: [], leftOut: [], refused: [], assumptions: [], resolverAnswers: [], verification: [], ...autonomy },
     closedAt: 't',
   };
@@ -295,4 +296,16 @@ test('status: a corrected answer says so, and a long answer is cut at 1 500 char
   assert.ok(text.includes('  answer not read: attempt 1 (intake, revision 1), corrected in the same call: the outcome'));
   assert.ok(text.includes(`    ${'a'.repeat(1_500)}… (the whole answer: vigivela status ${ORDER} --json)`));
   assert.equal(text.includes('TAIL'), false);
+});
+
+test('report: the closure line says who closed the order and what held it; a report without one has no such line', () => {
+  const none = reportWith({}, []);
+  assert.ok(!none.some((l) => l.startsWith('  closure:')));
+  assert.ok(none.includes('  closed:         t'));
+  const held = reportWith({}, [], {}, { code: 'approved', heldBy: ['rounds', 'limits'] });
+  assert.ok(held.includes('  closure:        approved by a person, held by rounds, limits'));
+  assert.ok(held.includes('  closed:         t'));
+  assert.ok(reportWith({}, [], {}, { code: 'accepted', heldBy: [] }).includes("  closure:        accepted by the service's review"));
+  assert.ok(reportWith({}, [], {}, { code: 'cancelled', heldBy: ['unavailable'] }).includes('  closure:        cancelled by a person, held by unavailable'));
+  assert.ok(reportWith({}, [], {}, { code: 'failed', heldBy: [] }).includes('  closure:        failed by a person'));
 });

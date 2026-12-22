@@ -1334,6 +1334,9 @@ export interface Timing {
 
 export type ClosureOutcome = 'succeeded' | 'failed' | 'cancelled';
 
+// Who closed an order: the service's review, or a person.
+export type ClosureCode = 'accepted' | 'approved' | 'cancelled' | 'failed';
+
 export interface DeliveryReport {
   schemaVersion: typeof SCHEMA_VERSION;
   orderId: OrderId;
@@ -1359,6 +1362,8 @@ export interface DeliveryReport {
   baseline: Baseline | null;
   // Null on a report stored before blocks were recorded.
   autonomy: AutonomyReport | null;
+  // How the order closed and the kinds of block that held it then; null on a report stored before this field.
+  closure: { code: ClosureCode; heldBy: BlockKind[] } | null;
   closedAt: string;
 }
 

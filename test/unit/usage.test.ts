@@ -170,3 +170,17 @@ test('models: a report stored without the field reads models null; one with it i
   assert.deepEqual(getReport(db, 'new')?.usage.models, { byModel: [], unnamedCalls: 3 });
   db.close();
 });
+
+test('a report stored without a closure reads closure null; one that has it keeps it', () => {
+  const db = new Database(':memory:');
+  db.run('CREATE TABLE reports (order_id TEXT PRIMARY KEY, revision INTEGER, outcome TEXT, report TEXT, created_at TEXT)');
+  const empty = { calls: 0, measuredCalls: 0, knownTokens: 0 };
+  const base = { usage: { totalTokens: 0, knownTokens: 0, calls: 0, unmeasuredCalls: 0, byPhase: { intake: empty, execution: empty, review: empty, retry: empty }, sources: [] }, firstDelivery: null, finalReview: null, earlierRevisions: [] };
+  const closure = { code: 'failed', heldBy: ['unavailable'] };
+  for (const [id, report] of [['ord_1', { ...base, orderId: 'ord_1' }], ['ord_2', { ...base, orderId: 'ord_2', closure }]] as const) {
+    db.query("INSERT INTO reports VALUES (?, 1, 'succeeded', ?, 't')").run(id, JSON.stringify(report));
+  }
+  assert.equal(getReport(db, 'ord_1')?.closure, null);
+  assert.deepEqual(getReport(db, 'ord_2')?.closure, closure);
+  db.close();
+});

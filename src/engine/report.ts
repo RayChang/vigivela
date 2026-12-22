@@ -5,6 +5,9 @@ import {
   SCHEMA_VERSION,
   type ArtifactRef,
   type AutonomyReport,
+  BLOCK_KINDS,
+  type BlockKind,
+  type ClosureCode,
   type ClosureOutcome,
   type DeliveryReport,
   type Intervention,
@@ -26,6 +29,7 @@ import { getRevision, listAttempts, listEvents, listOrderAttempts, listResolverA
 import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listIntents, listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
+import { REVIEWER } from './checks.ts';
 import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
@@ -199,7 +203,7 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
   };
 }
 
-function buildReport(db: Database, row: OrderRow, reason: string): DeliveryReport {
+function buildReport(db: Database, row: OrderRow, reason: string, closure: DeliveryReport['closure']): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
   const outcome = row.outcome as ClosureOutcome;
   const reviews = listReviews(db, row.orderId, row.revision);
@@ -242,9 +246,24 @@ function buildReport(db: Database, row: OrderRow, reason: string): DeliveryRepor
       .filter((r) => r.revision < row.revision && r.status !== 'draft')
       .map((r) => ({ revision: r.revision, status: r.status as 'approved' | 'superseded', approvedAt: r.approvedAt, reviews: listReviews(db, row.orderId, r.revision) })),
     baseline: workOrder?.baseline ?? null,
+    closure,
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     closedAt,
   };
+}
+
+// How an order closed, from who closed it and the outcome: one place, so no
+// caller works a code out itself. `heldBy` is kept once per kind, in the order
+// of BLOCK_KINDS. A pair that is not one of the four ways to close is a fault.
+export function closureOf(input: { actor: string; outcome: ClosureOutcome; heldBy: readonly BlockKind[] }): { code: ClosureCode; heldBy: BlockKind[] } {
+  const heldBy = BLOCK_KINDS.filter((kind) => input.heldBy.includes(kind));
+  if (input.actor === REVIEWER && input.outcome === 'succeeded') return { code: 'accepted', heldBy };
+  if (input.actor.startsWith('person:')) {
+    if (input.outcome === 'succeeded') return { code: 'approved', heldBy };
+    if (input.outcome === 'cancelled') return { code: 'cancelled', heldBy };
+    if (input.outcome === 'failed') return { code: 'failed', heldBy };
+  }
+  throw new Error(`No closure code for actor "${input.actor}" closing an order as ${input.outcome}.`);
 }
 
 export interface CloseInput {
@@ -262,6 +281,12 @@ export interface CloseInput {
 // outstanding claim, so an obsolete worker can no longer write. Call inside
 // transaction(); the reports primary key refuses a second report.
 export function closeOrder(db: Database, input: CloseInput, now: string): OrderRow {
+  // What held the order: its blocks still open, and those the closing step ended a moment ago. This rests on the
+  // closing step passing one `now` to the block ends it makes and to closeOrder (the review: engine.ts, its one
+  // `now`; handleDecision in service/decisions.ts), so equality with `now` finds exactly those.
+  const heldBy = listBlocks(db, input.orderId)
+    .filter((b) => b.endedAt === null || b.endedAt === now)
+    .map((b) => b.kind);
   endActiveClaim(db, input.orderId, input.outcome === 'succeeded' ? 'completed' : 'revoked', now);
   // No block outlives its order. One that is still open ends with the order:
   // by the person who closed it, or recovered when the review accepted the work.
@@ -294,6 +319,6 @@ export function closeOrder(db: Database, input: CloseInput, now: string): OrderR
     },
     now,
   );
-  insertReport(db, buildReport(db, row, input.reason));
+  insertReport(db, buildReport(db, row, input.reason, closureOf({ actor: input.actor, outcome: input.outcome, heldBy })));
   return row;
 }
