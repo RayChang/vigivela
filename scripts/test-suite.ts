@@ -1,0 +1,125 @@
+// The whole test suite as one command: `bun run test` (the files side by side, then the time budget) and
+// `bun run test:serial` (one file after another, no budget: serial times are not the budget's).
+//
+// Only one whole suite runs on a machine at a time: the times mean nothing if two runs share it, and some drills would
+// disturb their twins. A lock file in dist/ holds the process of the run; a second run refuses to start beside it.
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { cpus, loadavg, platform } from 'node:os';
+import { join, resolve } from 'node:path';
+import { machineKey, runCheck } from './test-budget.ts';
+
+const ROOT = resolve(import.meta.dir, '..');
+const LOCK = 'test-run.lock';
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Take the lock in `dir` (created if missing), or throw naming the run that holds it. */
+export function takeLock(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, LOCK);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(path, 'wx');
+      try {
+        writeSync(fd, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    let held: unknown;
+    try {
+      held = JSON.parse(readFileSync(path, 'utf8'));
+    } catch {
+      throw new Error(`the lock ${path} is unreadable; if no suite is running, delete it`);
+    }
+    const pid = typeof held === 'object' && held !== null ? (held as { pid?: unknown }).pid : undefined;
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) {
+      throw new Error(`the lock ${path} has no valid process number; if no suite is running, delete it`);
+    }
+    if (alive(pid)) {
+      throw new Error(`another whole suite is running here (process ${pid}, lock ${path}): one whole suite at a time on a machine`);
+    }
+    rmSync(path, { force: true });
+  }
+  throw new Error(`could not take the lock ${path}`);
+}
+
+/** Remove the lock in `dir` if this process holds it. */
+export function releaseLock(dir: string): void {
+  const path = join(dir, LOCK);
+  try {
+    const held = JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown };
+    if (held.pid === process.pid) rmSync(path, { force: true });
+  } catch {
+    // no lock, or not ours: nothing to remove
+  }
+}
+
+async function step(title: string, command: string[]): Promise<number> {
+  console.log(`\n== ${title}: ${command.join(' ')}`);
+  const child = Bun.spawn(command, { cwd: ROOT, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+  return await child.exited;
+}
+
+async function main(): Promise<number> {
+  const args = process.argv.slice(2);
+  const serial = args.includes('--serial');
+  const unknown = args.filter((arg) => arg !== '--serial');
+  if (unknown.length > 0) {
+    console.error(`unknown argument "${unknown[0]}"\nusage: bun run scripts/test-suite.ts [--serial]`);
+    return 2;
+  }
+  const dist = join(ROOT, 'dist');
+  try {
+    takeLock(dist);
+  } catch (error) {
+    console.error((error as Error).message);
+    return 1;
+  }
+  const release = () => releaseLock(dist);
+  const stop = (code: number) => () => {
+    release();
+    process.exit(code);
+  };
+  process.on('SIGINT', stop(130));
+  process.on('SIGTERM', stop(143));
+  try {
+    const load = Math.round((loadavg()[0] ?? 0) * 100) / 100;
+    console.log(`one-minute load at the start: ${load}`);
+    let code = await step('build', ['bun', 'run', 'build']);
+    if (code !== 0) return code;
+    mkdirSync(dist, { recursive: true });
+    const report = join('dist', 'test-report.xml');
+    code = await step('tests', ['bun', 'test', '--timeout', '30000', ...(serial ? [] : ['--parallel']), '--reporter=junit', `--reporter-outfile=${report}`, 'test/']);
+    if (code !== 0) return code;
+    code = await step('checkpointer conformance', ['bun', 'run', 'scripts/checkpointer-conformance.ts']);
+    if (code !== 0) return code;
+    if (serial) return 0;
+    console.log('\n== time budget');
+    return runCheck({
+      junit: join(ROOT, report),
+      budget: join(ROOT, 'test', 'budget.json'),
+      machine: machineKey(platform(), cpus().length),
+      lastRun: join(dist, 'test-last-run.json'),
+      rerun: true,
+      load,
+    });
+  } catch (error) {
+    console.error((error as Error).message);
+    return 2;
+  } finally {
+    release();
+  }
+}
+
+if (import.meta.main) process.exit(await main());
