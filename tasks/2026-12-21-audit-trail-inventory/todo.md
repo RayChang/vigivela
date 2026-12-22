@@ -448,3 +448,16 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - At `b7ccd9c`: 1 fail, with "service_unavailable: The service exited with code 1 while starting. See …/service.log". Under 1.3.11, the walled CLI did start a service, which ended at once.
   - On Linux, drill-walls gives 14 pass. On the Mac with Bun 1.4.5, it gives 9 pass, 5 skip.
   - **Not looked into.** Codex's other three Mac failures: delays of the Claude login exchange drills in its disposable environment with Bun 1.3.11, reproduced there on unmodified develop. In the normal Mac environment, with Bun 1.4.5, the whole suite passed them.
+- **Slice 3: what the executor was told and what it did (acceptance 10 to 12). Started 2026-12-22.**
+  - The owner asked for it on 2026-12-22 ("好，開始做稽核紀錄第三段"), once the Codex branch was on `develop` (`65ebf76`). Branch `feature/audit-trail-executor-calls`, from `65ebf76`. Slice 4's login part is not in it.
+  - **The broker, read again on `develop`.** `AgentBroker` (`src/executor/agent-tools.ts`) keeps its calls in memory only (`seen`), for the life of one call. No durable record of an action's intent and result exists, so the record of slice 3 is the only one and nothing has to be joined (the entry above feared two).
+  - **Choices of the lead, where the specification does not say:**
+    - A call hands what it sent and did to a recorder in its tools, as it goes, not with its result: a call that is stopped, runs out of time or fails keeps what it did up to there. The dispatch row said "returned with a call's result".
+    - A call can have several runs (Claude Code's correction run is the second run of its call); each run keeps its text and its way.
+    - The text is stored when a run starts, the way when the call settles. A service that dies during a call keeps the text and loses that run's way.
+    - Under the 2 GiB bound, try-outs and canary runs count as closed once they ended and are ranked by that time among the closed orders. If only open work is left, nothing is removed.
+    - Thinking blocks of the agent are not kept: decision 5 names its messages, its tool calls and the size of what each tool returned.
+    - `vigivela report <order> --calls` reads a new read method with a new public record; `order.report` and `DeliveryReport` stay as they are.
+  - Brief: `brief-3.md` in the job's tmp. A fresh reader read it against this specification: FAIL on the first draft (the stand-in's one planted word was both kept, as the agent's message, and checked to be in no record; and nine smaller points, among them the 4 MiB cap per run where the specification says per call), PASS on the revision.
+  - Open for the owner, asked once with the push: the row of the new public record (the calls of an order) in the documents' table of records, since D8 names only the flag.
+

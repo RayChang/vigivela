@@ -61,7 +61,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 - What Claude Code returns when the limit is reached: seen only shortly before it. `at-the-limit.sh` beside the draft of 26 shows it when the owner runs it then.
 - A command that withdraws a policy; whether a change request should use an attempt (`tasks/2026-12-12-policy-and-rules/todo.md`).
 - Handing an order to another executor without a second intake; more kinds of tool check; the effort a model is asked for (`tasks/2026-12-12-real-executors/todo.md`).
-- What the roles were not shown to do with a real model; a resolver's default marked as an assumption (`tasks/2026-12-15-roles-second-live-findings/todo.md`). The drill with two revisions is in branch `test/two-revision-answers` since 2026-12-21, not yet on `develop` (`tasks/2026-12-21-two-revision-answers/todo.md`).
+- What the roles were not shown to do with a real model; a resolver's default marked as an assumption (`tasks/2026-12-15-roles-second-live-findings/todo.md`). The drill with two revisions is on `develop` (`053f77b`, `tasks/2026-12-21-two-revision-answers/todo.md`).
 - A held gate in `doctor`; other notes of the judging roles (`tasks/2026-12-14-judging-roles/todo.md`, Follow-ups).
 - Linux that forbids user namespaces (`kb/wiki/decisions/autonomous-delivery.md`). Windows is not supported for now and is not an open item (the user, 2026-12-20).
 - What the specification leaves for later stages (its two sentences that begin "Left for later stages").
