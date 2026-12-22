@@ -55,7 +55,7 @@ Starting commit: `58369ba` (`origin/develop`). Worktree `.worktrees/test-two-rev
 
 - No whole suite (as asked); nothing run on Linux.
 - A revision fixed at 1 in the replay's caller would not be caught: the case is of revision 1. Catching it too needs a case of revision 2 and an order that goes on to revision 3; not worth a drill.
-- D3 waits for the owner.
+- D3 decided by the owner on 2026-12-22 ("照你的建議"): kept as it is, and the specification's `WorkOrder` row now says what a new revision's `openQuestions` hold.
 
 ### Usage limit
 
