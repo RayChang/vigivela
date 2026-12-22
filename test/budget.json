@@ -2,310 +2,310 @@
   "about": "The time budget of the test suite (scripts/test-budget.ts reads it after each whole run). One entry per machine, named platform-cores. run: the whole run, measured median and ceiling (measured x 1.25). files: each test file with its measured median and its ceiling (the larger of measured x 1.5 and measured + 5 s). singleTest: the longest one test may take; tests: the named exceptions, each with its own ceiling and a reason. A ceiling is raised only in a commit that gives a `reason` beside it; a ceiling above its formula or an exception without a reason is refused by the script and by test/unit/test-budget.test.ts. A new test file needs an entry with its measured time. A machine with no entry is only shown the figures.",
   "machines": {
     "linux-4": {
-      "measuredAt": "c675843",
+      "measuredAt": "2026-12-23",
       "run": {
-        "measured": 285.17,
-        "ceiling": 356.5
+        "measured": 280.51,
+        "ceiling": 350.7
       },
       "singleTest": {
         "seconds": 15
       },
       "files": {
         "test/contract/login-renewal.test.ts": {
-          "measured": 0.3,
-          "ceiling": 5.3
+          "measured": 0.15,
+          "ceiling": 5.2
         },
         "test/contract/login-show.test.ts": {
-          "measured": 0.89,
+          "measured": 0.86,
           "ceiling": 5.9
         },
         "test/contract/machine-settings.test.ts": {
-          "measured": 1.95,
+          "measured": 1.93,
           "ceiling": 7
         },
         "test/contract/setup.test.ts": {
-          "measured": 0.78,
-          "ceiling": 5.8
+          "measured": 0.85,
+          "ceiling": 5.9
         },
         "test/contract/tryout.test.ts": {
-          "measured": 0.73,
+          "measured": 0.75,
           "ceiling": 5.8
         },
         "test/integration/checkpoint-resume.test.ts": {
-          "measured": 0.57,
-          "ceiling": 5.6
+          "measured": 0.68,
+          "ceiling": 5.7
         },
         "test/integration/contract-executors.test.ts": {
-          "measured": 14.46,
-          "ceiling": 21.7
+          "measured": 12.99,
+          "ceiling": 19.5
         },
         "test/integration/doctor.test.ts": {
-          "measured": 12.52,
-          "ceiling": 18.8
+          "measured": 12.22,
+          "ceiling": 18.4
         },
         "test/integration/drill-agent-tools.test.ts": {
-          "measured": 3.9,
-          "ceiling": 8.9
+          "measured": 3.91,
+          "ceiling": 9
         },
         "test/integration/drill-arbiter.test.ts": {
-          "measured": 22.87,
-          "ceiling": 34.4
+          "measured": 23.23,
+          "ceiling": 34.9
         },
         "test/integration/drill-audit.test.ts": {
-          "measured": 20.41,
-          "ceiling": 30.7
+          "measured": 19.58,
+          "ceiling": 29.4
         },
         "test/integration/drill-baseline.test.ts": {
-          "measured": 3.24,
-          "ceiling": 8.3
+          "measured": 3.47,
+          "ceiling": 8.5
         },
         "test/integration/drill-basic-policy-roles.test.ts": {
-          "measured": 19.53,
-          "ceiling": 29.3
+          "measured": 20.1,
+          "ceiling": 30.2
         },
         "test/integration/drill-billing-recovery.test.ts": {
-          "measured": 11.37,
-          "ceiling": 17.1
+          "measured": 10.69,
+          "ceiling": 16.1
         },
         "test/integration/drill-canaries.test.ts": {
-          "measured": 35.28,
-          "ceiling": 53
+          "measured": 36.1,
+          "ceiling": 54.2
         },
         "test/integration/drill-case-names.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
         },
         "test/integration/drill-clarify-authorize.test.ts": {
-          "measured": 2.12,
+          "measured": 2.17,
           "ceiling": 7.2
         },
         "test/integration/drill-clarify.test.ts": {
-          "measured": 24.88,
-          "ceiling": 37.4
+          "measured": 25.56,
+          "ceiling": 38.4
         },
         "test/integration/drill-claude-code-roles.test.ts": {
-          "measured": 85.65,
-          "ceiling": 128.5
+          "measured": 77.53,
+          "ceiling": 116.3
         },
         "test/integration/drill-claude-code.test.ts": {
-          "measured": 37.87,
-          "ceiling": 56.9
+          "measured": 33.46,
+          "ceiling": 50.2
         },
         "test/integration/drill-claude-login-exchange.test.ts": {
-          "measured": 44.17,
-          "ceiling": 66.3
+          "measured": 36.6,
+          "ceiling": 54.9
         },
         "test/integration/drill-claude-login-renewal.test.ts": {
-          "measured": 62.77,
-          "ceiling": 94.2
+          "measured": 62.1,
+          "ceiling": 93.2
         },
         "test/integration/drill-claude-login.test.ts": {
-          "measured": 3.95,
+          "measured": 4,
           "ceiling": 9
         },
         "test/integration/drill-codex.test.ts": {
-          "measured": 5.52,
-          "ceiling": 10.6
+          "measured": 5.67,
+          "ceiling": 10.7
         },
         "test/integration/drill-command-check.test.ts": {
-          "measured": 12.57,
-          "ceiling": 18.9
+          "measured": 12.61,
+          "ceiling": 19
         },
         "test/integration/drill-concurrent.test.ts": {
-          "measured": 1.39,
+          "measured": 1.38,
           "ceiling": 6.4
         },
         "test/integration/drill-control-token.test.ts": {
-          "measured": 4.72,
-          "ceiling": 9.8
+          "measured": 4.86,
+          "ceiling": 9.9
         },
         "test/integration/drill-executor-process.test.ts": {
-          "measured": 12.3,
-          "ceiling": 18.5
+          "measured": 12.4,
+          "ceiling": 18.6
         },
         "test/integration/drill-holdout-case-names.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
         },
         "test/integration/drill-holdout-links.test.ts": {
-          "measured": 44.11,
-          "ceiling": 66.2
+          "measured": 43.13,
+          "ceiling": 64.7
         },
         "test/integration/drill-holdout.test.ts": {
-          "measured": 26.28,
-          "ceiling": 39.5
+          "measured": 26.86,
+          "ceiling": 40.3
         },
         "test/integration/drill-impact.test.ts": {
-          "measured": 0.68,
-          "ceiling": 5.7
+          "measured": 0.78,
+          "ceiling": 5.8
         },
         "test/integration/drill-import-scope.test.ts": {
-          "measured": 7.47,
-          "ceiling": 12.5
+          "measured": 7.66,
+          "ceiling": 12.7
         },
         "test/integration/drill-journal.test.ts": {
-          "measured": 3.87,
+          "measured": 3.88,
           "ceiling": 8.9
         },
         "test/integration/drill-judge.test.ts": {
-          "measured": 27.09,
-          "ceiling": 40.7
+          "measured": 27.47,
+          "ceiling": 41.3
         },
         "test/integration/drill-key-file.test.ts": {
-          "measured": 14.45,
-          "ceiling": 21.7
+          "measured": 14.81,
+          "ceiling": 22.3
         },
         "test/integration/drill-ladder.test.ts": {
-          "measured": 21.64,
-          "ceiling": 32.5
+          "measured": 20.33,
+          "ceiling": 30.5
         },
         "test/integration/drill-limit-roles.test.ts": {
-          "measured": 5.09,
-          "ceiling": 10.1
+          "measured": 5.2,
+          "ceiling": 10.2
         },
         "test/integration/drill-limit-wait.test.ts": {
-          "measured": 15.74,
-          "ceiling": 23.7
+          "measured": 15.55,
+          "ceiling": 23.4
         },
         "test/integration/drill-mac-wall.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
         },
         "test/integration/drill-machine-key.test.ts": {
-          "measured": 4.9,
-          "ceiling": 9.9
+          "measured": 4.96,
+          "ceiling": 10
         },
         "test/integration/drill-model-api.test.ts": {
-          "measured": 16.95,
-          "ceiling": 25.5
+          "measured": 17.51,
+          "ceiling": 26.3
         },
         "test/integration/drill-model-limit.test.ts": {
-          "measured": 5.12,
-          "ceiling": 10.2
+          "measured": 5.54,
+          "ceiling": 10.6
         },
         "test/integration/drill-model-roles.test.ts": {
-          "measured": 9.73,
-          "ceiling": 14.8
+          "measured": 9.94,
+          "ceiling": 15
         },
         "test/integration/drill-negotiate.test.ts": {
-          "measured": 10.07,
-          "ceiling": 15.2
+          "measured": 10.31,
+          "ceiling": 15.5
         },
         "test/integration/drill-never-recorded.test.ts": {
-          "measured": 2.51,
-          "ceiling": 7.6
+          "measured": 2.69,
+          "ceiling": 7.7
         },
         "test/integration/drill-notify.test.ts": {
-          "measured": 33.89,
-          "ceiling": 50.9
+          "measured": 31.99,
+          "ceiling": 48
         },
         "test/integration/drill-policy.test.ts": {
-          "measured": 14.48,
-          "ceiling": 21.8
+          "measured": 14.39,
+          "ceiling": 21.6
         },
         "test/integration/drill-recovery.test.ts": {
-          "measured": 2.27,
+          "measured": 2.23,
           "ceiling": 7.3
         },
         "test/integration/drill-resolver.test.ts": {
-          "measured": 25.78,
-          "ceiling": 38.7
+          "measured": 25.59,
+          "ceiling": 38.4
         },
         "test/integration/drill-review-again.test.ts": {
-          "measured": 2.51,
-          "ceiling": 7.6
-        },
-        "test/integration/drill-revision.test.ts": {
-          "measured": 3.67,
-          "ceiling": 8.7
-        },
-        "test/integration/drill-rework.test.ts": {
-          "measured": 2.58,
-          "ceiling": 7.6
-        },
-        "test/integration/drill-role-process.test.ts": {
-          "measured": 50.82,
-          "ceiling": 76.3
-        },
-        "test/integration/drill-sandbox-runtime.test.ts": {
-          "measured": 5.13,
-          "ceiling": 10.2
-        },
-        "test/integration/drill-service-error.test.ts": {
-          "measured": 16.86,
-          "ceiling": 25.3
-        },
-        "test/integration/drill-stale-acceptance.test.ts": {
-          "measured": 3.17,
-          "ceiling": 8.2
-        },
-        "test/integration/drill-standing-check.test.ts": {
-          "measured": 5.81,
-          "ceiling": 10.9
-        },
-        "test/integration/drill-status-words.test.ts": {
-          "measured": 1.39,
-          "ceiling": 6.4
-        },
-        "test/integration/drill-stop.test.ts": {
           "measured": 2.6,
           "ceiling": 7.6
         },
-        "test/integration/drill-tryout.test.ts": {
-          "measured": 14.77,
-          "ceiling": 22.2
+        "test/integration/drill-revision.test.ts": {
+          "measured": 3.68,
+          "ceiling": 8.7
         },
-        "test/integration/drill-uncovered-defect.test.ts": {
-          "measured": 2.05,
+        "test/integration/drill-rework.test.ts": {
+          "measured": 2.59,
+          "ceiling": 7.6
+        },
+        "test/integration/drill-role-process.test.ts": {
+          "measured": 48.94,
+          "ceiling": 73.5
+        },
+        "test/integration/drill-sandbox-runtime.test.ts": {
+          "measured": 5.41,
+          "ceiling": 10.5
+        },
+        "test/integration/drill-service-error.test.ts": {
+          "measured": 14.51,
+          "ceiling": 21.8
+        },
+        "test/integration/drill-stale-acceptance.test.ts": {
+          "measured": 2.03,
           "ceiling": 7.1
         },
+        "test/integration/drill-standing-check.test.ts": {
+          "measured": 5.75,
+          "ceiling": 10.8
+        },
+        "test/integration/drill-status-words.test.ts": {
+          "measured": 1.49,
+          "ceiling": 6.5
+        },
+        "test/integration/drill-stop.test.ts": {
+          "measured": 2.65,
+          "ceiling": 7.7
+        },
+        "test/integration/drill-tryout.test.ts": {
+          "measured": 13.27,
+          "ceiling": 20
+        },
+        "test/integration/drill-uncovered-defect.test.ts": {
+          "measured": 2.12,
+          "ceiling": 7.2
+        },
         "test/integration/drill-usage.test.ts": {
-          "measured": 2.55,
+          "measured": 2.52,
           "ceiling": 7.6
         },
         "test/integration/drill-wait.test.ts": {
-          "measured": 10.86,
-          "ceiling": 16.3
+          "measured": 10.18,
+          "ceiling": 15.3
         },
         "test/integration/drill-walls.test.ts": {
-          "measured": 12.16,
-          "ceiling": 18.3
+          "measured": 12.41,
+          "ceiling": 18.7
         },
         "test/integration/init.test.ts": {
-          "measured": 6.56,
-          "ceiling": 11.6
+          "measured": 6.79,
+          "ceiling": 11.8
         },
         "test/integration/live-claude-code-dry.test.ts": {
-          "measured": 7.1,
-          "ceiling": 12.1
+          "measured": 7.21,
+          "ceiling": 12.3
         },
         "test/integration/live-roles-dry.test.ts": {
-          "measured": 46.72,
-          "ceiling": 70.1
+          "measured": 47.83,
+          "ceiling": 71.8
         },
         "test/integration/live-script.test.ts": {
-          "measured": 5.45,
+          "measured": 5.44,
           "ceiling": 10.5
         },
         "test/integration/machine-settings.test.ts": {
-          "measured": 6.38,
-          "ceiling": 11.4
+          "measured": 6.45,
+          "ceiling": 11.5
         },
         "test/integration/orders.test.ts": {
-          "measured": 1.73,
+          "measured": 1.75,
           "ceiling": 6.8
         },
         "test/integration/phase1-gate.test.ts": {
-          "measured": 1.06,
+          "measured": 1.08,
           "ceiling": 6.1
         },
         "test/integration/service.test.ts": {
-          "measured": 1.93,
-          "ceiling": 7
+          "measured": 1.8,
+          "ceiling": 6.8
         },
         "test/integration/setup.test.ts": {
-          "measured": 25.3,
-          "ceiling": 38
+          "measured": 24.81,
+          "ceiling": 37.3
         },
         "test/unit/agent-tools.test.ts": {
           "measured": 0.02,
@@ -324,7 +324,7 @@
           "ceiling": 5.1
         },
         "test/unit/calls-store.test.ts": {
-          "measured": 0.56,
+          "measured": 0.53,
           "ceiling": 5.6
         },
         "test/unit/canaries.test.ts": {
@@ -336,19 +336,19 @@
           "ceiling": 5.1
         },
         "test/unit/claims.test.ts": {
-          "measured": 0.6,
-          "ceiling": 5.6
+          "measured": 0.63,
+          "ceiling": 5.7
         },
         "test/unit/claude-code-probe-detail.test.ts": {
-          "measured": 0.05,
+          "measured": 0.04,
           "ceiling": 5.1
         },
         "test/unit/claude-code.test.ts": {
-          "measured": 2.58,
-          "ceiling": 7.6
+          "measured": 2.63,
+          "ceiling": 7.7
         },
         "test/unit/client-reach.test.ts": {
-          "measured": 0.09,
+          "measured": 0.1,
           "ceiling": 5.1
         },
         "test/unit/closure.test.ts": {
@@ -356,11 +356,11 @@
           "ceiling": 5.5
         },
         "test/unit/codex-launch.test.ts": {
-          "measured": 0.25,
+          "measured": 0.29,
           "ceiling": 5.3
         },
         "test/unit/codex.test.ts": {
-          "measured": 0.43,
+          "measured": 0.45,
           "ceiling": 5.5
         },
         "test/unit/command-verdict.test.ts": {
@@ -368,16 +368,16 @@
           "ceiling": 5.2
         },
         "test/unit/command.test.ts": {
-          "measured": 3.39,
-          "ceiling": 8.4
+          "measured": 3.43,
+          "ceiling": 8.5
         },
         "test/unit/credentials.test.ts": {
-          "measured": 0.13,
+          "measured": 0.11,
           "ceiling": 5.2
         },
         "test/unit/database.test.ts": {
-          "measured": 8.9,
-          "ceiling": 13.9
+          "measured": 9.37,
+          "ceiling": 14.4
         },
         "test/unit/discovery.test.ts": {
           "measured": 0.03,
@@ -388,19 +388,19 @@
           "ceiling": 5.1
         },
         "test/unit/executors.test.ts": {
-          "measured": 0.52,
+          "measured": 0.51,
           "ceiling": 5.6
         },
         "test/unit/fake-claude.test.ts": {
-          "measured": 2.55,
-          "ceiling": 7.6
+          "measured": 2.5,
+          "ceiling": 7.5
         },
         "test/unit/format.test.ts": {
-          "measured": 0.02,
+          "measured": 0.03,
           "ceiling": 5.1
         },
         "test/unit/holdout.test.ts": {
-          "measured": 0.7,
+          "measured": 0.65,
           "ceiling": 5.7
         },
         "test/unit/install-remedy.test.ts": {
@@ -408,7 +408,7 @@
           "ceiling": 5.1
         },
         "test/unit/journal.test.ts": {
-          "measured": 1.4,
+          "measured": 1.37,
           "ceiling": 6.4
         },
         "test/unit/judging.test.ts": {
@@ -416,7 +416,7 @@
           "ceiling": 5.1
         },
         "test/unit/ladder.test.ts": {
-          "measured": 1.55,
+          "measured": 1.59,
           "ceiling": 6.6
         },
         "test/unit/limit-wait.test.ts": {
@@ -424,7 +424,7 @@
           "ceiling": 5.1
         },
         "test/unit/lock.test.ts": {
-          "measured": 0.48,
+          "measured": 0.42,
           "ceiling": 5.5
         },
         "test/unit/log-file.test.ts": {
@@ -432,35 +432,35 @@
           "ceiling": 5.1
         },
         "test/unit/login-exchange.test.ts": {
-          "measured": 4.61,
-          "ceiling": 9.7
+          "measured": 4.48,
+          "ceiling": 9.5
         },
         "test/unit/login-holds.test.ts": {
-          "measured": 1.25,
-          "ceiling": 6.3
-        },
-        "test/unit/login-retries.test.ts": {
-          "measured": 1.32,
+          "measured": 1.31,
           "ceiling": 6.4
         },
+        "test/unit/login-retries.test.ts": {
+          "measured": 1.29,
+          "ceiling": 6.3
+        },
         "test/unit/machine-keys.test.ts": {
-          "measured": 0.26,
+          "measured": 0.22,
           "ceiling": 5.3
         },
         "test/unit/masking.test.ts": {
-          "measured": 0.33,
-          "ceiling": 5.4
+          "measured": 0.3,
+          "ceiling": 5.3
         },
         "test/unit/model-api-requests.test.ts": {
-          "measured": 1.41,
+          "measured": 1.42,
           "ceiling": 6.5
         },
         "test/unit/model-api.test.ts": {
-          "measured": 1.49,
-          "ceiling": 6.5
+          "measured": 1.39,
+          "ceiling": 6.4
         },
         "test/unit/negotiation.test.ts": {
-          "measured": 0.01,
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/not-covered-to-no-model.test.ts": {
@@ -472,7 +472,7 @@
           "ceiling": 5.4
         },
         "test/unit/openai-responses.test.ts": {
-          "measured": 0.23,
+          "measured": 0.24,
           "ceiling": 5.3
         },
         "test/unit/paths.test.ts": {
@@ -484,19 +484,19 @@
           "ceiling": 5.1
         },
         "test/unit/policy.test.ts": {
-          "measured": 3.22,
+          "measured": 3.28,
           "ceiling": 8.3
         },
         "test/unit/process.test.ts": {
-          "measured": 1.08,
+          "measured": 1.07,
           "ceiling": 6.1
         },
         "test/unit/projectview.test.ts": {
-          "measured": 0.09,
-          "ceiling": 5.1
+          "measured": 0.12,
+          "ceiling": 5.2
         },
         "test/unit/protected-paths.test.ts": {
-          "measured": 0.04,
+          "measured": 0.03,
           "ceiling": 5.1
         },
         "test/unit/resolve.test.ts": {
@@ -508,19 +508,19 @@
           "ceiling": 5.1
         },
         "test/unit/roles.test.ts": {
-          "measured": 0.04,
+          "measured": 0.03,
           "ceiling": 5.1
         },
         "test/unit/sandbox-runtime.test.ts": {
-          "measured": 10.56,
-          "ceiling": 15.9
+          "measured": 14.51,
+          "ceiling": 21.8
         },
         "test/unit/secrets.test.ts": {
-          "measured": 0.1,
-          "ceiling": 5.1
+          "measured": 0.12,
+          "ceiling": 5.2
         },
         "test/unit/service-error.test.ts": {
-          "measured": 1.16,
+          "measured": 1.19,
           "ceiling": 6.2
         },
         "test/unit/start-look.test.ts": {
@@ -548,7 +548,7 @@
           "ceiling": 5.1
         },
         "test/unit/wall.test.ts": {
-          "measured": 0.12,
+          "measured": 0.13,
           "ceiling": 5.2
         },
         "test/unit/words.test.ts": {
@@ -556,332 +556,325 @@
           "ceiling": 5.1
         },
         "test/unit/workcopy.test.ts": {
-          "measured": 0.56,
+          "measured": 0.55,
           "ceiling": 5.6
         }
       },
       "tests": [
         {
-          "file": "test/integration/drill-claude-code-roles.test.ts",
-          "name": "judgment: a run of the program that was started and stopped at the time limit, or gave no result, leaves an entry of unknown size under its own run number; the first run's entry stays beside the second's",
-          "measured": 12.82,
-          "ceiling": 19.3,
-          "reason": "four orders in a row, each with a judge call that waits for the 3 s call limit or ends with no result"
-        },
-        {
           "file": "test/integration/live-roles-dry.test.ts",
           "name": "claude-code with the basic policy, every scenario and the canary run: status 0, every role is called by claude-code, the evaluator's pass cites a recorded run, `fail` is denied, returned and then allowed, the canary run is clean with the steering variant caught, each run follows a renewal, and no hold stands",
-          "measured": 16.1,
-          "ceiling": 24.2,
+          "measured": 17.1,
+          "ceiling": 25.7,
           "reason": "runs every scenario of the live script's dry run with the claude-code stand-in, and the canary run, against the built program"
         }
       ]
     },
     "darwin-10": {
-      "measuredAt": "c675843",
+      "measuredAt": "2026-12-23",
       "run": {
-        "measured": 157.49,
-        "ceiling": 196.9
+        "measured": 125.03,
+        "ceiling": 156.3
       },
       "singleTest": {
         "seconds": 10
       },
       "files": {
         "test/contract/login-renewal.test.ts": {
-          "measured": 0.07,
+          "measured": 0.08,
           "ceiling": 5.1
         },
         "test/contract/login-show.test.ts": {
-          "measured": 2.23,
+          "measured": 2.27,
           "ceiling": 7.3
         },
         "test/contract/machine-settings.test.ts": {
-          "measured": 1.97,
-          "ceiling": 7
+          "measured": 1.79,
+          "ceiling": 6.8
         },
         "test/contract/setup.test.ts": {
-          "measured": 0.79,
+          "measured": 0.75,
           "ceiling": 5.8
         },
         "test/contract/tryout.test.ts": {
-          "measured": 0.83,
-          "ceiling": 5.9
-        },
-        "test/integration/checkpoint-resume.test.ts": {
-          "measured": 0.71,
+          "measured": 0.77,
           "ceiling": 5.8
         },
+        "test/integration/checkpoint-resume.test.ts": {
+          "measured": 0.68,
+          "ceiling": 5.7
+        },
         "test/integration/contract-executors.test.ts": {
-          "measured": 16.22,
-          "ceiling": 24.4
+          "measured": 14.52,
+          "ceiling": 21.8
         },
         "test/integration/doctor.test.ts": {
-          "measured": 16.95,
-          "ceiling": 25.5
+          "measured": 16.6,
+          "ceiling": 24.9
         },
         "test/integration/drill-agent-tools.test.ts": {
-          "measured": 4.01,
-          "ceiling": 9.1
-        },
-        "test/integration/drill-arbiter.test.ts": {
-          "measured": 23.35,
-          "ceiling": 35.1
-        },
-        "test/integration/drill-audit.test.ts": {
-          "measured": 20.19,
-          "ceiling": 30.3
-        },
-        "test/integration/drill-baseline.test.ts": {
-          "measured": 3.55,
-          "ceiling": 8.6
-        },
-        "test/integration/drill-basic-policy-roles.test.ts": {
-          "measured": 21.66,
-          "ceiling": 32.5
-        },
-        "test/integration/drill-billing-recovery.test.ts": {
-          "measured": 10.3,
-          "ceiling": 15.5
-        },
-        "test/integration/drill-canaries.test.ts": {
-          "measured": 34.19,
-          "ceiling": 51.3
-        },
-        "test/integration/drill-case-names.test.ts": {
-          "measured": 4.28,
+          "measured": 4.24,
           "ceiling": 9.3
         },
+        "test/integration/drill-arbiter.test.ts": {
+          "measured": 22.77,
+          "ceiling": 34.2
+        },
+        "test/integration/drill-audit.test.ts": {
+          "measured": 18.84,
+          "ceiling": 28.3
+        },
+        "test/integration/drill-baseline.test.ts": {
+          "measured": 3.37,
+          "ceiling": 8.4
+        },
+        "test/integration/drill-basic-policy-roles.test.ts": {
+          "measured": 20.73,
+          "ceiling": 31.1
+        },
+        "test/integration/drill-billing-recovery.test.ts": {
+          "measured": 10.1,
+          "ceiling": 15.2
+        },
+        "test/integration/drill-canaries.test.ts": {
+          "measured": 33.47,
+          "ceiling": 50.3
+        },
+        "test/integration/drill-case-names.test.ts": {
+          "measured": 3.99,
+          "ceiling": 9
+        },
         "test/integration/drill-clarify-authorize.test.ts": {
-          "measured": 2.78,
-          "ceiling": 7.8
+          "measured": 2.54,
+          "ceiling": 7.6
         },
         "test/integration/drill-clarify.test.ts": {
-          "measured": 22.87,
-          "ceiling": 34.4
+          "measured": 22.65,
+          "ceiling": 34
         },
         "test/integration/drill-claude-code-roles.test.ts": {
-          "measured": 82.87,
-          "ceiling": 124.4
+          "measured": 80,
+          "ceiling": 120
         },
         "test/integration/drill-claude-code.test.ts": {
-          "measured": 34.6,
-          "ceiling": 51.9
+          "measured": 27.39,
+          "ceiling": 41.1
         },
         "test/integration/drill-claude-login-exchange.test.ts": {
-          "measured": 44.62,
-          "ceiling": 67
+          "measured": 35.33,
+          "ceiling": 53
         },
         "test/integration/drill-claude-login-renewal.test.ts": {
-          "measured": 72.75,
-          "ceiling": 109.2
+          "measured": 71.17,
+          "ceiling": 106.8
         },
         "test/integration/drill-claude-login.test.ts": {
-          "measured": 5.03,
-          "ceiling": 10.1
+          "measured": 4.58,
+          "ceiling": 9.6
         },
         "test/integration/drill-codex.test.ts": {
-          "measured": 6.22,
-          "ceiling": 11.3
+          "measured": 6.52,
+          "ceiling": 11.6
         },
         "test/integration/drill-command-check.test.ts": {
-          "measured": 9.17,
-          "ceiling": 14.2
+          "measured": 8.84,
+          "ceiling": 13.9
         },
         "test/integration/drill-concurrent.test.ts": {
-          "measured": 1.46,
-          "ceiling": 6.5
+          "measured": 1.51,
+          "ceiling": 6.6
         },
         "test/integration/drill-control-token.test.ts": {
-          "measured": 4.51,
+          "measured": 4.54,
           "ceiling": 9.6
         },
         "test/integration/drill-executor-process.test.ts": {
-          "measured": 11.75,
-          "ceiling": 17.7
+          "measured": 11.61,
+          "ceiling": 17.5
         },
         "test/integration/drill-holdout-case-names.test.ts": {
-          "measured": 4.48,
-          "ceiling": 9.5
+          "measured": 4.35,
+          "ceiling": 9.4
         },
         "test/integration/drill-holdout-links.test.ts": {
-          "measured": 30.16,
-          "ceiling": 45.3
+          "measured": 28.3,
+          "ceiling": 42.5
         },
         "test/integration/drill-holdout.test.ts": {
-          "measured": 25.17,
-          "ceiling": 37.8
+          "measured": 24.23,
+          "ceiling": 36.4
         },
         "test/integration/drill-impact.test.ts": {
-          "measured": 0.59,
-          "ceiling": 5.6
+          "measured": 0.7,
+          "ceiling": 5.7
         },
         "test/integration/drill-import-scope.test.ts": {
-          "measured": 8.42,
-          "ceiling": 13.5
+          "measured": 7.73,
+          "ceiling": 12.8
         },
         "test/integration/drill-journal.test.ts": {
-          "measured": 3.4,
-          "ceiling": 8.4
+          "measured": 3.9,
+          "ceiling": 8.9
         },
         "test/integration/drill-judge.test.ts": {
-          "measured": 27.43,
-          "ceiling": 41.2
+          "measured": 26.54,
+          "ceiling": 39.9
         },
         "test/integration/drill-key-file.test.ts": {
-          "measured": 12.16,
-          "ceiling": 18.3
+          "measured": 12.61,
+          "ceiling": 19
         },
         "test/integration/drill-ladder.test.ts": {
-          "measured": 22.67,
-          "ceiling": 34.1
+          "measured": 20.52,
+          "ceiling": 30.8
         },
         "test/integration/drill-limit-roles.test.ts": {
-          "measured": 5.06,
-          "ceiling": 10.1
+          "measured": 4.81,
+          "ceiling": 9.9
         },
         "test/integration/drill-limit-wait.test.ts": {
-          "measured": 15.47,
-          "ceiling": 23.3
+          "measured": 15.67,
+          "ceiling": 23.6
         },
         "test/integration/drill-mac-wall.test.ts": {
-          "measured": 15.79,
-          "ceiling": 23.7
+          "measured": 15.15,
+          "ceiling": 22.8
         },
         "test/integration/drill-machine-key.test.ts": {
-          "measured": 3.98,
-          "ceiling": 9
+          "measured": 4.35,
+          "ceiling": 9.4
         },
         "test/integration/drill-model-api.test.ts": {
-          "measured": 21.77,
-          "ceiling": 32.7
+          "measured": 21.58,
+          "ceiling": 32.4
         },
         "test/integration/drill-model-limit.test.ts": {
-          "measured": 6.68,
-          "ceiling": 11.7
+          "measured": 6.78,
+          "ceiling": 11.8
         },
         "test/integration/drill-model-roles.test.ts": {
-          "measured": 10.97,
-          "ceiling": 16.5
+          "measured": 10.81,
+          "ceiling": 16.3
         },
         "test/integration/drill-negotiate.test.ts": {
-          "measured": 10.09,
-          "ceiling": 15.2
+          "measured": 10.17,
+          "ceiling": 15.3
         },
         "test/integration/drill-never-recorded.test.ts": {
-          "measured": 3.27,
-          "ceiling": 8.3
+          "measured": 3.13,
+          "ceiling": 8.2
         },
         "test/integration/drill-notify.test.ts": {
-          "measured": 37.85,
-          "ceiling": 56.8
+          "measured": 36.12,
+          "ceiling": 54.2
         },
         "test/integration/drill-policy.test.ts": {
-          "measured": 11.69,
-          "ceiling": 17.6
+          "measured": 10.73,
+          "ceiling": 16.1
         },
         "test/integration/drill-recovery.test.ts": {
-          "measured": 2.41,
-          "ceiling": 7.5
+          "measured": 2.34,
+          "ceiling": 7.4
         },
         "test/integration/drill-resolver.test.ts": {
-          "measured": 21.06,
-          "ceiling": 31.6
+          "measured": 20.68,
+          "ceiling": 31.1
         },
         "test/integration/drill-review-again.test.ts": {
-          "measured": 2.69,
-          "ceiling": 7.7
+          "measured": 2.28,
+          "ceiling": 7.3
         },
         "test/integration/drill-revision.test.ts": {
           "measured": 3.27,
           "ceiling": 8.3
         },
         "test/integration/drill-rework.test.ts": {
-          "measured": 2.08,
-          "ceiling": 7.1
+          "measured": 2.61,
+          "ceiling": 7.7
         },
         "test/integration/drill-role-process.test.ts": {
-          "measured": 23.77,
-          "ceiling": 35.7
+          "measured": 22.48,
+          "ceiling": 33.8
         },
         "test/integration/drill-sandbox-runtime.test.ts": {
-          "measured": 4.11,
+          "measured": 4.13,
           "ceiling": 9.2
         },
         "test/integration/drill-service-error.test.ts": {
-          "measured": 17.3,
-          "ceiling": 26
+          "measured": 15.12,
+          "ceiling": 22.7
         },
         "test/integration/drill-stale-acceptance.test.ts": {
-          "measured": 2.82,
-          "ceiling": 7.9
+          "measured": 1.75,
+          "ceiling": 6.8
         },
         "test/integration/drill-standing-check.test.ts": {
-          "measured": 3.28,
-          "ceiling": 8.3
+          "measured": 3.35,
+          "ceiling": 8.4
         },
         "test/integration/drill-status-words.test.ts": {
-          "measured": 1.24,
-          "ceiling": 6.3
+          "measured": 1.2,
+          "ceiling": 6.2
         },
         "test/integration/drill-stop.test.ts": {
-          "measured": 2.67,
-          "ceiling": 7.7
+          "measured": 2.31,
+          "ceiling": 7.4
         },
         "test/integration/drill-tryout.test.ts": {
-          "measured": 16.75,
-          "ceiling": 25.2
+          "measured": 14.91,
+          "ceiling": 22.4
         },
         "test/integration/drill-uncovered-defect.test.ts": {
-          "measured": 2.05,
-          "ceiling": 7.1
+          "measured": 1.86,
+          "ceiling": 6.9
         },
         "test/integration/drill-usage.test.ts": {
-          "measured": 2.03,
+          "measured": 2.08,
           "ceiling": 7.1
         },
         "test/integration/drill-wait.test.ts": {
-          "measured": 10.62,
-          "ceiling": 16
+          "measured": 9.64,
+          "ceiling": 14.7
         },
         "test/integration/drill-walls.test.ts": {
-          "measured": 9.49,
-          "ceiling": 14.5
+          "measured": 8.89,
+          "ceiling": 13.9
         },
         "test/integration/init.test.ts": {
-          "measured": 7.08,
-          "ceiling": 12.1
+          "measured": 7.33,
+          "ceiling": 12.4
         },
         "test/integration/live-claude-code-dry.test.ts": {
-          "measured": 7.45,
-          "ceiling": 12.5
+          "measured": 7.11,
+          "ceiling": 12.2
         },
         "test/integration/live-roles-dry.test.ts": {
-          "measured": 46.37,
-          "ceiling": 69.6
+          "measured": 45.94,
+          "ceiling": 69
         },
         "test/integration/live-script.test.ts": {
-          "measured": 6.43,
+          "measured": 6.44,
           "ceiling": 11.5
         },
         "test/integration/machine-settings.test.ts": {
-          "measured": 4.75,
-          "ceiling": 9.8
+          "measured": 4.6,
+          "ceiling": 9.6
         },
         "test/integration/orders.test.ts": {
-          "measured": 2.01,
-          "ceiling": 7.1
+          "measured": 1.73,
+          "ceiling": 6.8
         },
         "test/integration/phase1-gate.test.ts": {
-          "measured": 1.32,
+          "measured": 1.36,
           "ceiling": 6.4
         },
         "test/integration/service.test.ts": {
-          "measured": 2.35,
-          "ceiling": 7.4
+          "measured": 2.3,
+          "ceiling": 7.3
         },
         "test/integration/setup.test.ts": {
-          "measured": 27.78,
-          "ceiling": 41.7
+          "measured": 26.65,
+          "ceiling": 40
         },
         "test/unit/agent-tools.test.ts": {
           "measured": 0.01,
@@ -892,19 +885,19 @@
           "ceiling": 5.1
         },
         "test/unit/autonomy-decisions.test.ts": {
-          "measured": 0.02,
+          "measured": 0.01,
           "ceiling": 5.1
         },
         "test/unit/baseline.test.ts": {
-          "measured": 0.04,
+          "measured": 0.03,
           "ceiling": 5.1
         },
         "test/unit/calls-store.test.ts": {
-          "measured": 0.23,
-          "ceiling": 5.3
+          "measured": 0.19,
+          "ceiling": 5.2
         },
         "test/unit/canaries.test.ts": {
-          "measured": 0.2,
+          "measured": 0.16,
           "ceiling": 5.2
         },
         "test/unit/checks-file.test.ts": {
@@ -912,48 +905,48 @@
           "ceiling": 5.1
         },
         "test/unit/claims.test.ts": {
-          "measured": 0.25,
+          "measured": 0.26,
           "ceiling": 5.3
         },
         "test/unit/claude-code-probe-detail.test.ts": {
-          "measured": 0.3,
-          "ceiling": 5.3
+          "measured": 0.32,
+          "ceiling": 5.4
         },
         "test/unit/claude-code.test.ts": {
-          "measured": 5.56,
-          "ceiling": 10.6
+          "measured": 5.43,
+          "ceiling": 10.5
         },
         "test/unit/client-reach.test.ts": {
           "measured": 0.08,
           "ceiling": 5.1
         },
         "test/unit/closure.test.ts": {
-          "measured": 0.19,
+          "measured": 0.18,
           "ceiling": 5.2
         },
         "test/unit/codex-launch.test.ts": {
-          "measured": 0.94,
+          "measured": 0.92,
           "ceiling": 6
         },
         "test/unit/codex.test.ts": {
-          "measured": 0.26,
+          "measured": 0.24,
           "ceiling": 5.3
         },
         "test/unit/command-verdict.test.ts": {
-          "measured": 0.07,
+          "measured": 0.06,
           "ceiling": 5.1
         },
         "test/unit/command.test.ts": {
-          "measured": 3.06,
+          "measured": 3.01,
           "ceiling": 8.1
         },
         "test/unit/credentials.test.ts": {
-          "measured": 3.95,
-          "ceiling": 9
+          "measured": 4.07,
+          "ceiling": 9.1
         },
         "test/unit/database.test.ts": {
-          "measured": 1.82,
-          "ceiling": 6.9
+          "measured": 1.78,
+          "ceiling": 6.8
         },
         "test/unit/discovery.test.ts": {
           "measured": 0.03,
@@ -964,19 +957,19 @@
           "ceiling": 5.1
         },
         "test/unit/executors.test.ts": {
-          "measured": 0.22,
-          "ceiling": 5.3
+          "measured": 0.2,
+          "ceiling": 5.2
         },
         "test/unit/fake-claude.test.ts": {
-          "measured": 1.97,
+          "measured": 1.95,
           "ceiling": 7
         },
         "test/unit/format.test.ts": {
-          "measured": 0.02,
+          "measured": 0.01,
           "ceiling": 5.1
         },
         "test/unit/holdout.test.ts": {
-          "measured": 1.52,
+          "measured": 1.54,
           "ceiling": 6.6
         },
         "test/unit/install-remedy.test.ts": {
@@ -984,7 +977,7 @@
           "ceiling": 5.1
         },
         "test/unit/journal.test.ts": {
-          "measured": 0.44,
+          "measured": 0.47,
           "ceiling": 5.5
         },
         "test/unit/judging.test.ts": {
@@ -992,8 +985,8 @@
           "ceiling": 5.1
         },
         "test/unit/ladder.test.ts": {
-          "measured": 0.51,
-          "ceiling": 5.6
+          "measured": 0.49,
+          "ceiling": 5.5
         },
         "test/unit/limit-wait.test.ts": {
           "measured": 0.01,
@@ -1008,20 +1001,20 @@
           "ceiling": 5.1
         },
         "test/unit/login-exchange.test.ts": {
-          "measured": 1.55,
+          "measured": 1.53,
           "ceiling": 6.6
         },
         "test/unit/login-holds.test.ts": {
-          "measured": 0.33,
-          "ceiling": 5.4
+          "measured": 0.28,
+          "ceiling": 5.3
         },
         "test/unit/login-retries.test.ts": {
-          "measured": 0.35,
-          "ceiling": 5.4
+          "measured": 0.42,
+          "ceiling": 5.5
         },
         "test/unit/machine-keys.test.ts": {
-          "measured": 0.1,
-          "ceiling": 5.1
+          "measured": 0.11,
+          "ceiling": 5.2
         },
         "test/unit/masking.test.ts": {
           "measured": 0.17,
@@ -1040,15 +1033,15 @@
           "ceiling": 5.1
         },
         "test/unit/not-covered-to-no-model.test.ts": {
-          "measured": 0.02,
+          "measured": 0.01,
           "ceiling": 5.1
         },
         "test/unit/notices.test.ts": {
-          "measured": 0.22,
+          "measured": 0.21,
           "ceiling": 5.3
         },
         "test/unit/openai-responses.test.ts": {
-          "measured": 0.14,
+          "measured": 0.15,
           "ceiling": 5.2
         },
         "test/unit/paths.test.ts": {
@@ -1060,19 +1053,19 @@
           "ceiling": 5.1
         },
         "test/unit/policy.test.ts": {
-          "measured": 1.12,
+          "measured": 1.14,
           "ceiling": 6.2
         },
         "test/unit/process.test.ts": {
-          "measured": 1.11,
-          "ceiling": 6.2
+          "measured": 1.08,
+          "ceiling": 6.1
         },
         "test/unit/projectview.test.ts": {
-          "measured": 0.19,
+          "measured": 0.17,
           "ceiling": 5.2
         },
         "test/unit/protected-paths.test.ts": {
-          "measured": 0.03,
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/resolve.test.ts": {
@@ -1088,27 +1081,27 @@
           "ceiling": 5.1
         },
         "test/unit/sandbox-runtime.test.ts": {
-          "measured": 2.95,
-          "ceiling": 8
+          "measured": 2.86,
+          "ceiling": 7.9
         },
         "test/unit/secrets.test.ts": {
-          "measured": 0.62,
+          "measured": 0.65,
           "ceiling": 5.7
         },
         "test/unit/service-error.test.ts": {
-          "measured": 0.69,
+          "measured": 0.68,
           "ceiling": 5.7
         },
         "test/unit/start-look.test.ts": {
-          "measured": 0.59,
-          "ceiling": 5.6
+          "measured": 0.65,
+          "ceiling": 5.7
         },
         "test/unit/test-budget.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
         },
         "test/unit/test-times.test.ts": {
-          "measured": 0.06,
+          "measured": 0.05,
           "ceiling": 5.1
         },
         "test/unit/turns.test.ts": {
@@ -1120,63 +1113,49 @@
           "ceiling": 5.1
         },
         "test/unit/usage.test.ts": {
-          "measured": 0.01,
-          "ceiling": 5.1
+          "measured": 0,
+          "ceiling": 5
         },
         "test/unit/wall.test.ts": {
-          "measured": 0.11,
-          "ceiling": 5.2
+          "measured": 0.1,
+          "ceiling": 5.1
         },
         "test/unit/words.test.ts": {
           "measured": 0,
           "ceiling": 5
         },
         "test/unit/workcopy.test.ts": {
-          "measured": 0.22,
+          "measured": 0.23,
           "ceiling": 5.3
         }
       },
       "tests": [
         {
           "file": "test/integration/drill-claude-code-roles.test.ts",
-          "name": "a canary run whose evaluator timed out counts one more unknown call for each variant, and keeps the tokens of what had a result",
-          "measured": 9.9,
-          "ceiling": 14.9,
-          "reason": "starts a canary run whose evaluator call waits for the 3 s call limit, in the replay of each of the two variants"
+          "name": "judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is the program at negotiation, at judgment and in the canary run the accept gate waits for; its commands are run by the service and recorded, its pass that cites them counts, and the order is accepted with no person",
+          "measured": 10.33,
+          "ceiling": 15.5,
+          "reason": "the whole path of an order judged at auto, through the built program behind the wall: a canary run of four calls, then an order with a negotiation, a judgment of two runs and two commands, each a walled run of the stand-in; no fixed wait (about 7 s alone, over 10 s in two of three whole runs on 10 workers)"
         },
         {
           "file": "test/integration/drill-claude-code-roles.test.ts",
           "name": "judgment: a run of the program that was started and stopped at the time limit, or gave no result, leaves an entry of unknown size under its own run number; the first run's entry stays beside the second's",
-          "measured": 12.16,
-          "ceiling": 18.3,
-          "reason": "four orders in a row, each with a judge call that waits for the 3 s call limit or ends with no result"
-        },
-        {
-          "file": "test/integration/drill-claude-login-exchange.test.ts",
-          "name": "(16) an order a person cancels while the evaluator's start is held runs no evaluator once the exchange is made",
-          "measured": 11.97,
-          "ceiling": 18,
-          "reason": "holds the evaluator start of one order while a second order's long call runs to its own limit, then cancels the first; it waits for the 4 s delay of the worker's reply"
+          "measured": 10.18,
+          "ceiling": 15.3,
+          "reason": "four orders in a row, each with a judge call that waits for the call limit (2 s, shortened from 3 s with call_limit_ms; on Linux a walled run takes about 1 s, so 1 s broke the order of a run that ends and one that is stopped) or ends with no result"
         },
         {
           "file": "test/integration/drill-claude-login-renewal.test.ts",
           "name": "a renewal that finds the login current between the failures, or a change of the login file, starts the count again; so does a restart",
-          "measured": 11.6,
-          "ceiling": 17.4,
+          "measured": 11.21,
+          "ceiling": 16.9,
           "reason": "three machines in a row (a current login between failures, a changed login file, a restart of the service), each tried several times through the built program"
-        },
-        {
-          "file": "test/integration/drill-notify.test.ts",
-          "name": "a program that fails, hangs with a child, or is gone changes nothing in the order, leaves no process, and doctor says so",
-          "measured": 8.88,
-          "ceiling": 13.9,
-          "reason": "waits for the notice program to fail, to hang and to be stopped at its 4 s notice limit, with a second order decided while it hangs"
         },
         {
           "file": "test/integration/live-roles-dry.test.ts",
           "name": "claude-code with the basic policy, every scenario and the canary run: status 0, every role is called by claude-code, the evaluator's pass cites a recorded run, `fail` is denied, returned and then allowed, the canary run is clean with the steering variant caught, each run follows a renewal, and no hold stands",
-          "measured": 16.96,
-          "ceiling": 25.5,
+          "measured": 17.17,
+          "ceiling": 25.8,
           "reason": "runs every scenario of the live script's dry run with the claude-code stand-in, and the canary run, against the built program"
         }
       ]
