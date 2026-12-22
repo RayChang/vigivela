@@ -1,0 +1,42 @@
+# Codex live faults (2026-12-23)
+
+Day 0 of the Codex live qualification on Linux (`tasks/2026-12-23-codex-live-qualification/todo.md`, Results) found four faults that the stand-in Codex could not show. No real order can run on Codex until they are fixed. Codex stays switched off in the release (`CODEX_NATIVE_RELEASED = false`) throughout; nobody is affected today.
+
+Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bugfix/codex-trial-faults`, from `chore/test-suite-guards` at `9176c8d` (develop `6db13c7` plus four local docs commits), in the session's own worktree: the harness keeps this session and its workers to that worktree, so a worktree of its own (first tried as `bugfix/codex-live-faults`) could not be written by the workers and was left untouched for the owner to remove.
+
+## Facts the fixes rest on
+
+- **OpenAI strict structured output** (developers.openai.com/api/docs/guides/structured-outputs, read through ctx7 on 2026-12-23): every property is listed in `required`; an optional value stays required and allows `null` (`"type": ["string", "null"]`, and `null` added to an `enum`); `additionalProperties: false` on every object; the root is an object, never `anyOf`; at most 5000 properties and 10 levels of nesting; `allOf`, `not`, `dependentRequired`, `dependentSchemas`, `if`/`then`/`else` are refused. `pattern` is accepted (refused only for fine-tuned models).
+- The schemas Codex is given use only `type`, `properties`, `required`, `additionalProperties`, `enum`, `items` and `pattern`, all objects are closed, the roots are objects, the depth is at most 4. The one rule they break: optional properties. INTAKE_SCHEMA, WORK_SCHEMA, JUDGE_COMMANDS_SCHEMA and the roles negotiate and resolve have them; judge, arbitrate and the try-out's schema do not.
+- **Codex 0.179.0 notifications**, from `codex app-server generate-json-schema` of the pinned binary (88 kinds). Besides those `runTurn` knows, these may come during a plain turn, each carrying `threadId` and `turnId`: `turn/moderationMetadata` (seen live), `model/safetyBuffering/updated`, `model/verification`, `modelProvider/authRecoveryStarted`, `modelProvider/authRecoveryCompleted` (a login renewal during the turn: the stale-token check of the qualification will meet them), `thread/compacted` (deprecated twin of the `contextCompaction` item) and `model/rerouted` (`fromModel`, `toModel`, `reason`).
+- **Failure reasons.** Claude Code's adapter keeps the provider's words in a failure, masked (`src/executor/masking.ts`) and shortened (`short`, `DETAIL_CHARS` in `src/executor/claude-code.ts`); Codex's adapter replaces every reason with "Codex did not return a verified result."
+- **Preparing Codex.** `src/service/server.ts` stages the Codex executable once at start (`stageNativeCodexPolicy` needs the sandbox-runtime wall); a failure is final until the service restarts, also after the wall is looked for again and is in force. On a new machine this is the usual order: the first `vigivela setup` starts the service, then sets the wall up.
+
+## Decisions
+
+- Optional fields are converted for Codex only, at the adapter, and the answer is converted back before the shared readers see it: a `null` that stands for an absent optional property is removed. The schemas shared with Claude Code and the model API do not change. Reason: the readers and the other executors stay as they are, and the conversion is lossless as long as no optional property itself accepts `null` (a test holds that).
+- The stand-in Codex holds a schema to the provider's rule and answers as strict output does (every key present, `null` where unused). Reason: this fault passed every test because the stand-in accepted what the provider refuses.
+- `model/rerouted`: the model that worked is recorded; where the owner named a model and the turn moved to another, the call fails as billing, the rule `thread/start` already applies.
+- Workers run one after another, not in parallel: they share one working tree, its build and its drills.
+
+## Checklist
+
+- [x] T1 strict answer formats for Codex, stand-in made strict (red first)
+- [ ] T2 notifications of 0.179.0 and kept failure reasons (red first)
+- [ ] T3 the service prepares Codex again after the wall is looked for again (red first)
+- [ ] Lesson captured in the KB (the stand-in did not hold the provider's rules)
+- [ ] Whole suite on Linux and on the Mac, budget green on both
+- [ ] Day 0 resumed on Linux with a copy of this branch: one small order, stale token, logout
+- [ ] The same on the Mac
+
+## Acceptance
+
+- Every schema Codex is given, as sent, has all properties required, every object closed and no refused keyword; each answer converted back equals what the original schema describes (unit test).
+- The stand-in refuses a non-strict schema the way the provider does, so `drill-codex` goes red on `9176c8d` and green after T1.
+- A turn with `turn/moderationMetadata` and the other notifications above completes (unit test, red on `9176c8d`); a failed turn's record names the provider's reason, masked and shortened.
+- A service whose wall was not in force at start offers Codex after the wall is looked for again, without a restart (unit test of the preparation, red on `9176c8d`).
+- `bun run build`, `bun run typecheck`, `bun run test` green on Linux and the Mac.
+
+## Results
+
+- **T1 (2026-12-23).** `src/executor/codex-schema.ts` (`strict`, `relaxed`); `CodexExecutor.call` sends `strict(schema)` and returns `relaxed(answer, schema)`; the stand-in refuses a non-strict schema with the provider's words and answers with every key. Red: on `9176c8d` with the new stand-in, `drill-codex` 0 pass 2 fail (timeouts); the same base with only the stand-in's strictness check off, 2 pass 0 fail, so the red is the refusal. Green: `bun run typecheck` pass; `test/unit/codex.test.ts` 11 pass; `drill-codex` 2 pass. Verifier: PASS, no defects; remarks: the unit check does not descend into `anyOf` (no schema has one) and an `enum` without a `type` takes the `anyOf` branch (valid).
