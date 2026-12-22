@@ -110,7 +110,7 @@ test('two projects name the same machine key, and the model service receives it 
   const pasted = await serviceRpc<ErrorRecord>(d.sb, 'machine.key', { reference: KEY, replaced: false, requester: 'ann' });
   assert.equal(pasted.status, 400, JSON.stringify(pasted.body));
   assert.equal(JSON.stringify(pasted.body).includes(KEY), false, 'the refusal does not repeat what was sent');
-  const acts = queryDb<{ actor: string; outcome: string; code: string | null; payload: string | null }>(d.sb, "SELECT actor, outcome, code, payload FROM journal WHERE kind = 'machine.key' ORDER BY at, entry_id");
+  const acts = queryDb<{ actor: string; outcome: string; code: string | null; payload: string | null }>(d.sb, "SELECT actor, outcome, code, payload FROM journal WHERE kind = 'machine.key' ORDER BY at, rowid");
   assert.deepEqual(acts.map((a) => [a.actor, a.outcome, a.code, a.payload === null ? null : JSON.parse(a.payload)]), [
     ['person:ann', 'done', null, { reference: 'machine:TEAM', replaced: true }],
     ['person:ann', 'refused', 'invalid_request', null],

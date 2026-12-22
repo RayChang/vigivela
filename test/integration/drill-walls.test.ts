@@ -573,7 +573,7 @@ test('the service says how it confines, and refuses a setting it does not know',
   // Each start says the wall in force and where it came from; a wall that differs from the last start's is an entry
   // with both. The last start says that the wall is off, why, and that a variable turned it off.
   const told = (kind: string): { entryId: string; payload: Record<string, unknown> }[] =>
-    queryDb<{ entry_id: string; payload: string }>(d.sb, 'SELECT entry_id, payload FROM journal WHERE kind = ? ORDER BY at, entry_id', kind).map((r) => ({ entryId: r.entry_id, payload: JSON.parse(r.payload) as Record<string, unknown> }));
+    queryDb<{ entry_id: string; payload: string }>(d.sb, 'SELECT entry_id, payload FROM journal WHERE kind = ? ORDER BY at, rowid', kind).map((r) => ({ entryId: r.entry_id, payload: JSON.parse(r.payload) as Record<string, unknown> }));
   const starts = told('service.start');
   assert.equal(starts.length, 4, 'one entry for each start');
   const last = starts[3];

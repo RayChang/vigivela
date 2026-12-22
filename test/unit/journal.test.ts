@@ -8,7 +8,7 @@ import type { JournalEntry } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { MAX_CALLER_BYTES, parseCallerHeader, READ_METHODS, RPC_METHODS } from '../../src/core/protocol.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { ACT_KINDS, COUNTED_KIND, credentialVariablesNamed, getEntry, JournalKeeper, listEntries, RefusalBound, startVariables, type ServiceError } from '../../src/store/journal.ts';
+import { ACT_KINDS, COUNTED_KIND, credentialVariablesNamed, getEntry, insertEntry, JournalKeeper, listEntries, RefusalBound, startVariables, type ServiceError } from '../../src/store/journal.ts';
 import { insertExecutorChoice } from '../../src/store/executors.ts';
 import { insertMachineSettings } from '../../src/store/machine.ts';
 import { insertProject } from '../../src/store/projects.ts';
@@ -122,6 +122,13 @@ test('entries are read newest first, and narrowed by project, order and time', a
   assert.deepEqual(listEntries(db, { projectId: 'prj_a' }).map((e) => e.entryId), [c, a]);
   assert.deepEqual(listEntries(db, { orderId: 'ord_1' }).map((e) => e.entryId), [a]);
   assert.deepEqual(listEntries(db, { since: '2026-12-21T00:00:00.000Z' }).map((e) => e.entryId), [c, b]);
+  // Two entries in one millisecond are read in the order they were written, newest first. An entry ID is random
+  // after its time, so it cannot break the tie: here the later entry has the lower ID.
+  const same = '2026-12-23T10:00:00.000Z';
+  const entry = (entryId: string) => ({ entryId, at: same, kind: 'order.submit', actor: 'person:ann', caller: null, projectId: null, orderId: null, outcome: 'done' as const, code: null, message: null, payload: null });
+  transaction(db, () => insertEntry(db, entry('jnl_ZZZZ')));
+  transaction(db, () => insertEntry(db, entry('jnl_AAAA')));
+  assert.deepEqual(listEntries(db, { since: same }).map((e) => e.entryId), ['jnl_AAAA', 'jnl_ZZZZ']);
   db.close();
 });
 

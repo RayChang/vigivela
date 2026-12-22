@@ -98,7 +98,7 @@ test('a token presented, a key named by its reference and a request\'s text are 
   assert.equal(looked.code, 0, looked.stdout + looked.stderr);
   assert.equal(looked.stdout.includes(ACCOUNT_WORD), false, 'what config shows of Claude Code names no account');
   assert.ok(existsSync(join(d.sb.stateDir, 'account-key')), 'the account was read: the key of its fingerprint was made');
-  const starts = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM journal WHERE kind = 'service.start' ORDER BY at, entry_id").map((r) => JSON.parse(r.payload) as { variables: Record<string, unknown>; credentialVariables: Record<string, boolean> });
+  const starts = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM journal WHERE kind = 'service.start' ORDER BY at, rowid").map((r) => JSON.parse(r.payload) as { variables: Record<string, unknown>; credentialVariables: Record<string, boolean> });
   assert.equal(starts.length, 2);
   assert.deepEqual(starts[0]?.variables.VIGIVELA_PLANTED_KEY, { kind: 'other', set: true }, 'a variable the start does not know is kept as set');
   assert.deepEqual(starts[1]?.variables.VIGIVELA_PLANTED_KEY, { kind: 'credential', set: true });

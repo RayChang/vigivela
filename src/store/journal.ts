@@ -150,7 +150,7 @@ export function listEntries(db: Database, filter: { projectId?: string | null; o
     where.push('at >= ?');
     params.push(filter.since);
   }
-  const sql = `SELECT * FROM journal${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY at DESC, entry_id DESC`;
+  const sql = `SELECT * FROM journal${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY at DESC, rowid DESC`;
   return db.query<RawEntry, string[]>(sql).all(...params).map(toEntry);
 }
 
@@ -624,7 +624,7 @@ const parsed = (payload: string | null): Record<string, unknown> => {
 function programsLastSeen(db: Database): Map<string, { program: string | null; version: string }> {
   const seen = new Map<string, { program: string | null; version: string }>();
   const rows = db
-    .query<{ kind: string; payload: string | null }, []>("SELECT kind, payload FROM journal WHERE kind IN ('service.start', 'service.program') ORDER BY at DESC, entry_id DESC LIMIT 200")
+    .query<{ kind: string; payload: string | null }, []>("SELECT kind, payload FROM journal WHERE kind IN ('service.start', 'service.program') ORDER BY at DESC, rowid DESC LIMIT 200")
     .all();
   for (const row of rows) {
     const payload = parsed(row.payload);
@@ -674,7 +674,7 @@ export function recordStart(db: Database, facts: StartFacts, now: () => string):
         message: failed?.message ?? null,
         payload,
       });
-    const last = db.query<StartRow, []>("SELECT entry_id, at, payload FROM journal WHERE kind = 'service.start' ORDER BY at DESC, entry_id DESC LIMIT 1").get();
+    const last = db.query<StartRow, []>("SELECT entry_id, at, payload FROM journal WHERE kind = 'service.start' ORDER BY at DESC, rowid DESC LIMIT 1").get();
     const before = last ? parsed(last.payload) : null;
     const seen = programsLastSeen(db);
     if (last) {

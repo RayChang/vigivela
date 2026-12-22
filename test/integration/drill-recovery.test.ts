@@ -65,7 +65,7 @@ interface Told {
 }
 // The entries of the journal, oldest first.
 const journal = (d: Drill): Told[] =>
-  queryDb<{ entry_id: string; at: string; kind: string; outcome: string; code: string | null; payload: string | null; actor: string }>(d.sb, 'SELECT entry_id, at, kind, outcome, code, payload, actor FROM journal ORDER BY at, entry_id').map((r) => ({
+  queryDb<{ entry_id: string; at: string; kind: string; outcome: string; code: string | null; payload: string | null; actor: string }>(d.sb, 'SELECT entry_id, at, kind, outcome, code, payload, actor FROM journal ORDER BY at, rowid').map((r) => ({
     entryId: r.entry_id,
     at: r.at,
     kind: r.kind,

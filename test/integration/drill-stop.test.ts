@@ -75,7 +75,7 @@ test('a used-up attempt limit blocks with the reason and next action; failing it
   // The service's start is an entry: its version, pid and host, the programs found, the wall and where it came from,
   // and the variables that are set. A person stops it: their act, and the stop that names it.
   const entries = (kind: string): { entry_id: string; actor: string; outcome: string; payload: string }[] =>
-    queryDb(d.sb, 'SELECT entry_id, actor, outcome, payload FROM journal WHERE kind = ? ORDER BY at, entry_id', kind);
+    queryDb(d.sb, 'SELECT entry_id, actor, outcome, payload FROM journal WHERE kind = ? ORDER BY at, rowid', kind);
   const [start] = entries('service.start');
   assert.ok(start, 'the start is an entry');
   assert.deepEqual([start.actor, start.outcome], ['service', 'done']);

@@ -20,7 +20,7 @@ const SOON = { VIGIVELA_TEST_TIMES: 'second_try_ms=200' };
 const faulty = (...faults: string[]): Promise<Drill> => setup(script([WORK]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: faults.join(',') });
 const engineErrors = (d: Drill): number => d.service.log().split('\n').filter((l) => l.includes('engine error:')).length;
 const stepErrors = (d: Drill, orderId: string): { actor: string; outcome: string; code: string | null; message: string | null; payload: string | null }[] =>
-  queryDb(d.sb, "SELECT actor, outcome, code, message, payload FROM journal WHERE order_id = ? AND kind = 'error.step' ORDER BY at, entry_id", orderId);
+  queryDb(d.sb, "SELECT actor, outcome, code, message, payload FROM journal WHERE order_id = ? AND kind = 'error.step' ORDER BY at, rowid", orderId);
 const attempts = (d: Drill, orderId: string): { purpose: string; outcome: string | null; ended_at: string | null }[] =>
   queryDb(d.sb, 'SELECT purpose, outcome, ended_at FROM attempts WHERE order_id = ? ORDER BY started_at, rowid', orderId);
 
@@ -234,7 +234,7 @@ test('an error nobody foresaw in a request is an entry of the service with its s
   assert.match(d.service.log(), /internal error: Error: test fault: request_error/);
   const entries = queryDb<{ entry_id: string; kind: string; actor: string; outcome: string; code: string | null; message: string | null; payload: string | null }>(
     d.sb,
-    "SELECT entry_id, kind, actor, outcome, code, message, payload FROM journal WHERE kind IN ('order.submit', 'error.request') ORDER BY at, entry_id",
+    "SELECT entry_id, kind, actor, outcome, code, message, payload FROM journal WHERE kind IN ('order.submit', 'error.request') ORDER BY at, rowid",
   );
   const act = entries.find((e) => e.kind === 'order.submit');
   const own = entries.find((e) => e.kind === 'error.request');

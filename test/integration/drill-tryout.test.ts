@@ -487,7 +487,7 @@ test('while a try-out\'s process runs wall.look is refused; a service killed the
 
   // The start found the program at another version than the last one seen: an entry with before and after.
   const told = (kind: string): { entryId: string; payload: Record<string, unknown> }[] =>
-    queryDb<{ entry_id: string; payload: string }>(m.sb, 'SELECT entry_id, payload FROM journal WHERE kind = ? ORDER BY at, entry_id', kind).map((r) => ({ entryId: r.entry_id, payload: JSON.parse(r.payload) as Record<string, unknown> }));
+    queryDb<{ entry_id: string; payload: string }>(m.sb, 'SELECT entry_id, payload FROM journal WHERE kind = ? ORDER BY at, rowid', kind).map((r) => ({ entryId: r.entry_id, payload: JSON.parse(r.payload) as Record<string, unknown> }));
   const starts = told('service.start');
   assert.equal(starts.length, 2);
   const programs = (start: { payload: Record<string, unknown> } | undefined): unknown => (start?.payload.programs as { executor: string; version: string | null }[]).find((p) => p.executor === 'claude-code')?.version;
@@ -497,7 +497,7 @@ test('while a try-out\'s process runs wall.look is refused; a service killed the
   assert.equal((await change(m.sb, { wallRead: [m.sb.base] })).status, 200);
   const looked = await look(m.sb);
   assert.equal(looked.status, 200, JSON.stringify(looked.body));
-  const act = queryDb<{ entry_id: string }>(m.sb, "SELECT entry_id FROM journal WHERE kind = 'wall.look' AND outcome = 'done' ORDER BY at DESC, entry_id DESC")[0];
+  const act = queryDb<{ entry_id: string }>(m.sb, "SELECT entry_id FROM journal WHERE kind = 'wall.look' AND outcome = 'done' ORDER BY at DESC, rowid DESC")[0];
   const changed = told('service.wall').filter((e) => e.payload.act !== undefined);
   assert.equal(changed.length, 1, 'the look before it changed nothing, and left no entry');
   const wall = (readFrom: string, directories: string[]): Record<string, unknown> => ({ mode: 'off', detail: looked.body.wall.containment.detail, readFrom, directories });

@@ -539,7 +539,7 @@ test('(7) outside a terminal setup without its flags changes nothing, names them
   assert.ok(doctor.findings.length > 0, JSON.stringify(doctor));
   const set = await runCli(m.sb, m.sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--no-try', '--json']);
   assert.equal(set.code, 0);
-  const changes = queryDb<{ payload: string; outcome: string }>(m.sb, "SELECT payload, outcome FROM journal WHERE kind = 'machine.change' ORDER BY at DESC, entry_id DESC");
+  const changes = queryDb<{ payload: string; outcome: string }>(m.sb, "SELECT payload, outcome FROM journal WHERE kind = 'machine.change' ORDER BY at DESC, rowid DESC");
   assert.equal(changes.length, 1, 'one change: the try-outs saved the default by themselves');
   assert.equal(changes[0]?.outcome, 'done');
   assert.deepEqual((JSON.parse(changes[0]?.payload ?? '{}') as { doctorFindings?: unknown }).doctorFindings, doctor.findings);
