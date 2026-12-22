@@ -49,7 +49,7 @@ import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, findProgram, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import { Turns } from '../engine/turns.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { accountFingerprintOf, CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, type ClaudeCodeHost, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
+import { accountFingerprintOf, callLimitSeconds, CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, type ClaudeCodeHost, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
 import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/claude-login.ts';
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
@@ -801,7 +801,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // The adapter of a candidate executor, for a try-out: the kinds the registry makes for a project's choice, with the
   // same probe and the same way to read a key. The model API has no project, so its key is never a project's.
   const adapterFor = (executor: string, settings: ChoiceSettings): ExecutorAdapter | null => {
-    if (executor === CLAUDE_CODE) return new ClaudeCodeExecutor(settings, probe);
+    if (executor === CLAUDE_CODE) return new ClaudeCodeExecutor({ ...settings, callTimeoutSeconds: callLimitSeconds(settings.callTimeoutSeconds, process.env) }, probe);
     if (executor === CODEX_CLI) return new CodexExecutor(settings, async () => codexAccount.launch(), () => codexAccount.prepareFingerprint());
     if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
     return null;

@@ -8,7 +8,7 @@ import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
 import type { ExecutorChoice, MachineConnection } from '../core/contracts.ts';
 import type { Engine, ExecutorSource } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { CLAUDE_CODE, CLAUDE_CODE_HOSTS, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
+import { callLimitSeconds, CLAUDE_CODE, CLAUDE_CODE_HOSTS, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
 import { CredentialError, KEY_FILE_HINT, storesFound, type CredentialReader } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
 import { CODEX_CLI, CODEX_TOOLS, CodexExecutor } from '../executor/codex.ts';
@@ -122,7 +122,7 @@ export class ExecutorRegistry {
     const known = this.made.get(projectId);
     if (known?.choiceId === choice.choiceId) return known.adapter;
     let adapter: ExecutorAdapter;
-    if (choice.executor === CLAUDE_CODE) adapter = new ClaudeCodeExecutor(choice.settings, this.probeClaudeCode);
+    if (choice.executor === CLAUDE_CODE) adapter = new ClaudeCodeExecutor({ ...choice.settings, callTimeoutSeconds: callLimitSeconds(choice.settings.callTimeoutSeconds, this.env) }, this.probeClaudeCode);
     else if (choice.executor === CODEX_CLI && this.codex) adapter = new CodexExecutor(choice.settings, async () => this.codex!.launch(), () => this.codex!.prepareFingerprint());
     else if (choice.executor === MODEL_API && choice.settings.credential !== undefined) {
       // A role call reads the key from the project's own files: the adapter is made for this project and given its root, which never changes.

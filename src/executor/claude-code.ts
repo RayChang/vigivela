@@ -11,6 +11,7 @@
 // starts the program, which uses its own. Before each call it asks the
 // program who pays (`claude auth status`), and does not start the agent when
 // that is not the billing source the project's owner chose the executor with.
+import { testTimes } from '../core/test-times.ts';
 import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -489,6 +490,15 @@ export interface ClaudeCodeSettings {
   budget: Budget;
   // How long one call may take before the service stops the agent.
   callTimeoutSeconds: number;
+}
+
+// The limit of one call in seconds: the executor's own, or a drill's shorter one (the test time `call_limit_ms`, honored
+// only with the stand-in of Claude Code or the scripted executor), so that a drill shows the limit without sitting out
+// whole seconds of it. The deadlines of work, role calls and judgment read `callTimeoutSeconds`, so the service applies
+// this where it makes the adapter; a try-out is given its limit by the caller (src/service/tryout.ts), which applies it too.
+export function callLimitSeconds(seconds: number, env: NodeJS.ProcessEnv): number {
+  const ms = testTimes(env).call_limit_ms;
+  return ms === undefined ? seconds : Math.min(seconds, ms / 1000);
 }
 
 export class ClaudeCodeExecutor implements ExecutorAdapter {

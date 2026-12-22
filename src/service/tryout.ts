@@ -16,7 +16,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { ExecutorChoiceParams, TryoutRunParams } from '../core/protocol.ts';
 import type { TryoutResponse, TryoutTokens } from '../executor/adapter.ts';
-import { masked, short } from '../executor/claude-code.ts';
+import { callLimitSeconds, CLAUDE_CODE, masked, short } from '../executor/claude-code.ts';
 import { transaction } from '../store/database.ts';
 import { liftHold } from '../store/login-holds.ts';
 import { endTryout, insertTryout } from '../store/tryouts.ts';
@@ -29,7 +29,12 @@ export const TRYOUT_MAX_SECONDS = 120;
 // How much of the answer is kept: it is one word, and a reply that is more is cut.
 const ANSWER_CHARS = 2000;
 
-const limitOf = (choice: ExecutorChoiceParams): number => Math.min(choice.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS, TRYOUT_MAX_SECONDS);
+// The limit of a try-out: the candidate's own call limit, at most TRYOUT_MAX_SECONDS; for Claude Code a drill's shorter
+// one (`call_limit_ms`) applies here too, as it does to the adapter's other calls.
+export function tryoutLimitSeconds(choice: Pick<ExecutorChoiceParams, 'executor' | 'callTimeoutSeconds'>, env: NodeJS.ProcessEnv): number {
+  const seconds = Math.min(choice.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS, TRYOUT_MAX_SECONDS);
+  return choice.executor === CLAUDE_CODE ? callLimitSeconds(seconds, env) : seconds;
+}
 
 // What a choice the machine cannot honour now comes to, from the reason `agreedChoice` refused it; null for a
 // refusal that is about the request itself (the choice is not one).
@@ -63,7 +68,7 @@ async function runTryout(ctx: ServiceContext, params: TryoutRunParams, tryoutId:
   const candidate = params.defaultExecutor;
   const startedAt = ctx.now();
   const began = Date.now();
-  const limitSeconds = limitOf(candidate);
+  const limitSeconds = tryoutLimitSeconds(candidate, process.env);
 
   let chosen: Awaited<ReturnType<typeof agreedChoice>> | null = null;
   let refused: { kind: TryoutFailureKind; reason: string } | null = null;

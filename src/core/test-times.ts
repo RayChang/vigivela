@@ -25,6 +25,10 @@ export const TEST_TIMES = [
   'idle_close_ms',
   // How long a renewal of Claude Code's login may run before the service stops it, if shorter than the adapter asks.
   'renewal_limit_ms',
+  // How long one call of Claude Code may run (work, a role, a judgment with its commands, a try-out) before the service
+  // stops it, if shorter than the executor was set with (`callLimitSeconds` in src/executor/claude-code.ts, and
+  // `tryoutLimitSeconds` in src/service/tryout.ts).
+  'call_limit_ms',
   // The size, in bytes, of the way a call keeps across its runs, past which its steps are counted and not kept (4 MiB;
   // src/store/calls.ts).
   'call_way_bytes',
