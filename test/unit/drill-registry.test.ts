@@ -18,9 +18,10 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-// Slice 4 of the test overhaul writes `covers` and `whyNotUnit` for every
-// file. Set this to true when slice 4 ends; after that a placeholder is red.
-const SLICE_4_DONE = false;
+// Slice 4 of the test overhaul wrote `covers` and `whyNotUnit` for every
+// file (2026-12-23), each drafted from a full reading of its file and reviewed;
+// from then on a placeholder is red.
+const SLICE_4_DONE = true;
 const PLACEHOLDER = 'to be written in slice 4';
 
 const ROOT = join(import.meta.dir, '..', '..');

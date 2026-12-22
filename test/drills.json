@@ -2,446 +2,446 @@
   "about": "The registry of the drill files and the allowed list of fixed waits, read by test/unit/drill-registry.test.ts (the plan: tasks/2026-12-22-test-overhaul/plan.md, G1 and G2). It is an aid and reads text only. \"drills\": one entry for each *.test.ts under test/integration and test/contract, keyed by its path from the repository root: covers (what only this file shows end to end), whyNotUnit (what a unit test could not show), services (how many places in the file start a service or a sandbox: calls of setup, setupClaude, setupModel, makeSandbox, startService, counted in the text), optional alone ({ reason }) for a file that must not run beside others, and raisedLimits (harness limits raised for a test: limit, test, needed, load, reason). covers and whyNotUnit hold the placeholder \"to be written in slice 4\" until slice 4 ends. \"waits\": the fixed waits in the usual spelling that are allowed: file, text (a part of the line that matches it alone in its file) and reason. When the test is red: for a file or a service count, ask in this order: can the new check be a unit test; can it be a case in an existing test of the same behaviour; only then add the service and change the number, with the reason in the commit. For a fixed wait: wait for the condition instead (a release file, a counted look, a settable test time in src/core/test-times.ts), or list the line here with its reason. An entry whose line is gone must be removed, so the list only shrinks unless a line is added with a reason.",
   "drills": {
     "test/integration/checkpoint-resume.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A killed service's paused order resumes in a new service from the SQLite checkpoint of the same workflow thread, with the executor asked once per step.",
+      "whyNotUnit": "It needs the compiled executable, a service killed without a clean shutdown, and the LangGraph checkpoint rows in SQLite read by a new process.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/contract-executors.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Every executor adapter, Claude Code and the model API alike: a request yields one validated result applied once with equal usage records, and an executor that cannot be used makes the order wait, not close.",
+      "whyNotUnit": "The same scenario runs through each adapter's stand-in program or loopback listener with the built service, so only the run of processes shows what each adapter sends and records.",
       "services": 9,
       "raisedLimits": []
     },
     "test/integration/doctor.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela doctor` reports, before any order, each finding's level and remedy for the service, the wall, the agent's sign-in, the model key and the login hold, read-only, in a project or outside one.",
+      "whyNotUnit": "Its findings come from a live service on its socket, the agent's login directory and a wall probed on this machine, through the built executable.",
       "services": 27,
       "raisedLimits": []
     },
     "test/integration/drill-agent-tools.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An agent the service runs edits and reads the work copy only through the service's tools, and a cancelled duplex agent's process is stopped with its partial edit left out.",
+      "whyNotUnit": "It runs shell agents against the built service behind the wall, with hard links and hidden files on disk, and checks process records and the work copy after a restart.",
       "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-arbiter.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The arbiter's allow, deny, escalation or failure on a change the rules allow makes the order admit it, return it or leave it to a person, with the reason in status and report.",
+      "whyNotUnit": "It needs the built executable, the socket and the service's database; the order's events, role calls and report are read by separate CLI processes, with a restart and a kill in the middle of a call.",
       "services": 36,
       "raisedLimits": []
     },
     "test/integration/drill-audit.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An order the evaluator closes alone is marked by the audit share; `vigivela audits` lists it until `audits done` or an observation takes it off, and a missed defect holds accept at person.",
+      "whyNotUnit": "It needs the built service with its control token, scripted orders, and the CLI's printed output and exit codes.",
       "services": 13,
       "raisedLimits": []
     },
     "test/integration/drill-baseline.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Before approval, status names the criteria already passing and the deliverables no check reads, and the report keeps the baseline taken at approval.",
+      "whyNotUnit": "The service stores the baseline with the draft, takes it again at approval and shows it in status and report; the stored file digest is read back from the database.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-basic-policy-roles.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Under the basic policy the evaluator reviews a draft before start, the resolver is asked beside the person at clarify and unblock, the arbiter precedes an autonomous change, and an earlier accepted text is kept.",
+      "whyNotUnit": "The roles run as programs the built service starts, their decisions and usage are recorded in the database through the socket; a unit test of the policy text shows none of it.",
       "services": 12,
       "raisedLimits": []
     },
     "test/integration/drill-billing-recovery.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An order waits at the agent's quota with the model API neither asked nor paid, and a killed or stopped service leaves each call it cut short on record once, with one artifact and one report after a restart.",
+      "whyNotUnit": "It kills and restarts the built service in the middle of a call, with a stand-in agent and model as processes, then reads the call records.",
       "services": 11,
       "raisedLimits": []
     },
     "test/integration/drill-canaries.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela canaries run` replays kept bad cases to the evaluator; a clean run lets the accept gate act and a miss holds it at a person, as canaries, policy and the order show.",
+      "whyNotUnit": "It needs the built executable, the service's database, real case files on disk, a service killed and restarted, and separate CLI processes.",
       "services": 33,
       "raisedLimits": []
     },
     "test/integration/drill-case-names.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "On a Mac, the owner's secrets directory is out of reach of the model and of checks under any spelling of its name, and the work copy holds none of it.",
+      "whyNotUnit": "It needs a case-insensitive disk, the service's own refusals of protected paths, a stand-in model on loopback and a process behind the wall that lists directories.",
       "services": 2,
       "raisedLimits": []
     },
     "test/integration/drill-clarify-authorize.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A project rule answers an intake question so none is asked; an ambiguous order waits for a person's reply across a service restart, and execution starts only under the approval's grant.",
+      "whyNotUnit": "It restarts the built service in the middle of an order and reads the grant and claim rows it wrote, with the CLI's output.",
       "services": 5,
       "raisedLimits": []
     },
     "test/integration/drill-clarify.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "When a worker asks a question, the resolver answers it at the clarify gate: in auto the order closes with no person and the report lists the answer; in shadow the person still answers.",
+      "whyNotUnit": "The order's events, role calls, the restart after a crash, the status text and the report are all written by the running service and its database.",
       "services": 31,
       "raisedLimits": []
     },
     "test/integration/drill-claude-code-roles.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "With Claude Code as the executor, the evaluator, arbiter and resolver each run once at their gate, read-only and behind the wall, and their arguments, input and usage are recorded on the order.",
+      "whyNotUnit": "It needs the stand-in program run as a process behind the wall, its arguments and input read back from its answer, and the runs and time limit the service records.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/drill-claude-code.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An order worked by Claude Code as the chosen executor from submit to close: config, the report's calls and usage, and the wait, block or call of unknown size that each failing call leaves.",
+      "whyNotUnit": "It runs the built service and a stand-in Claude Code as separate processes, and checks the program's arguments, the work copy, the walls and the account's fingerprint on disk.",
       "services": 20,
       "raisedLimits": []
     },
     "test/integration/drill-claude-login-exchange.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela login` or `logout` run while a call is running waits for it, the held orders go on, and the login is exchanged or cleared with a record of each exchange.",
+      "whyNotUnit": "It drives `vigivela login` and `logout` in a pseudo-terminal against the running service, a stand-in program and the wall, and looks for planted words in files, the log and the store.",
       "services": 15,
       "raisedLimits": []
     },
     "test/integration/drill-claude-login-renewal.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Claude Code's login is renewed before each run in a wall of its own; a renewal that reaches a model sets the hold, and the order waits as billing until a person retries it.",
+      "whyNotUnit": "It needs the stand-in program as a process behind the wall, its renewal lines on disk, a service restarted with its hold kept, and a process stopped at its limit.",
       "services": 5,
       "raisedLimits": []
     },
     "test/integration/drill-claude-login.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Choosing Claude Code asks the program in Vigivela's own login directory, never the service's, and a directory without a login says to run `vigivela login` and names no path.",
+      "whyNotUnit": "It needs a stand-in program that records its config directory, service restarts with a changed environment, and real login files whose snapshot must not change.",
       "services": 8,
       "raisedLimits": []
     },
     "test/integration/drill-codex.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An owner who signs Codex in, waits out its quota, signs it in again and signs it out sees the order retried once, and only Codex's own login changed.",
+      "whyNotUnit": "It drives `vigivela login` and `logout` in a terminal with a stand-in Codex behind the wall, and reads the login directory, the store and the journal.",
       "services": 2,
       "raisedLimits": []
     },
     "test/integration/drill-command-check.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A registered check command run by the service decides an order by its exit status, and only the registration the owner accepted runs, as status, report and correction show.",
+      "whyNotUnit": "It needs real child processes whose exits and kills are seen, the accepted checks file on disk, and a service stop or kill that must leave no process behind.",
       "services": 17,
       "raisedLimits": []
     },
     "test/integration/drill-concurrent.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Two people answer one displayed question: one reply advances the order and the other gets stale_state with the latest state; a replayed request ID returns the first result.",
+      "whyNotUnit": "Two requests race through the built service's socket, and a test-only fault makes a second worker contend; a unit test shows neither the replies nor the refused worker's log.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-control-token.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A command without the control token is refused, changes nothing and is journaled without the token; an older client gets a version mismatch and can still stop the service.",
+      "whyNotUnit": "It sends raw requests over the service's socket with and without the token, reads the kernel's view of the sender, and stands up a server that plays an older service.",
       "services": 9,
       "raisedLimits": []
     },
     "test/integration/drill-executor-process.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An executor process that outlives the service is recorded and stopped at the restart, at a cancel or when its call ends; a second process beside the first is refused, and a clean stop waits for it.",
+      "whyNotUnit": "Process groups, start times and a killed service leave real processes behind, so only the built service with live children and /proc shows whether they ended.",
       "services": 7,
       "raisedLimits": []
     },
     "test/integration/drill-holdout-case-names.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "On a Mac's case-insensitive disk, a hidden check's directory and file named in another case are neither read nor listed by any process behind the wall, while the check itself still reads them.",
+      "whyNotUnit": "It needs the Mac's wall, a case-insensitive disk with real hidden files, and processes the service starts; no unit test on Linux reproduces that.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/drill-holdout-links.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "No role reads, lists or runs its way to a hidden path however a link spells it, and a write, deletion or new file there is refused by the check's name.",
+      "whyNotUnit": "The hidden paths are judged where a real file lies: each probe is a real process behind the wall reading real links on disk, and the work copy is imported from the disk.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-holdout.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A check that names hidden paths: what the worker, resolver and evaluator can read, list or deliver, and that a failing hidden check returns only its name and its passing sentence to the worker.",
+      "whyNotUnit": "It needs the built service, the wall, real links and files on disk to show what each role's process and request contain.",
       "services": 22,
       "raisedLimits": []
     },
     "test/integration/drill-impact.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A requested impact study is kept with its missing baseline on the proposal and in the report, and a measurement taken after delivery is linked to the closed order without changing its report.",
+      "whyNotUnit": "It needs a proposal that asks for a study, the closed order's report read through the socket, and a replayed request ID that must record nothing new.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/drill-import-scope.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "What an approved work order delivers is brought from the executor's copy into the project, and every other change is left out with its reason on the report.",
+      "whyNotUnit": "It needs real links, pipes, a locked directory and a service killed in the middle of an import and started again, on disk in a work copy an executor process edits.",
       "services": 17,
       "raisedLimits": []
     },
     "test/integration/drill-journal.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela journal` shows one entry for each act of a person, with caller, project, order and outcome, a refused act's code, and a canary run or try-out while it still runs.",
+      "whyNotUnit": "It needs the service's socket and the kernel's proof of the sending process, which only a separate process can give.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-judge.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The evaluator's verdict at accept: a pass that cites a command the service ran closes the order with no person, a fail returns the work, and anything else waits for a person, as status and report show.",
+      "whyNotUnit": "It needs the built executable, a real wall, the evaluator's commands run as separate processes, and restarts or a cancel that stop them.",
       "services": 25,
       "raisedLimits": []
     },
     "test/integration/drill-key-file.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A project's key file `.vigivela/secrets/keys.env` works an order's calls, is refused with its reason when others can read it, git tracks it or it is a link, and no executor is given the directory.",
+      "whyNotUnit": "Each case needs the built service, a model listener, the wall and separate processes, and reads what the model received and the files on disk.",
       "services": 8,
       "raisedLimits": []
     },
     "test/integration/drill-ladder.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A blocked order as the person sees it: the block record, brief and options in status and report, and whether the service retries a failure by itself under the accepted rules.",
+      "whyNotUnit": "It needs the built service restarted, timers that fire while it runs, and a policy accepted on disk, so the retry, block and report records show only across processes.",
       "services": 32,
       "raisedLimits": []
     },
     "test/integration/drill-limit-roles.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A judging role (draft review, judgment, resolver, arbiter) that meets the subscription limit makes the order wait and asks the role again after the limit ends; nobody is asked, except in shadow mode.",
+      "whyNotUnit": "It needs the built service with its resume timer and order engine on a stand-in program, and reads the role calls and order state from the database.",
       "services": 7,
       "raisedLimits": []
     },
     "test/integration/drill-limit-wait.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "While a subscription's limit refuses the agent, the order waits by itself, uses no attempt and asks nobody, and status and list say when the next try is.",
+      "whyNotUnit": "The wait's times are written to the database and read back by status and list across restarts, and the next try is a timer of the running service.",
       "services": 9,
       "raisedLimits": []
     },
     "test/integration/drill-mac-wall.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "On a Mac, a process behind the wall cannot reach a keychain item or learn the machine's name, and whatever it leaves running ends with its service or its check.",
+      "whyNotUnit": "It needs macOS, the real security program, the host's process table, a killed and restarted service, and processes that leave their session; every test is skipped elsewhere.",
       "services": 17,
       "raisedLimits": []
     },
     "test/integration/drill-machine-key.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A machine key in the state directory's `secrets/keys.env` is named `machine:<NAME>` by two projects and refused with its reason when others can read it; the journal logs the reference, never the value.",
+      "whyNotUnit": "Two projects, the built service, a model listener and the machine's key file on disk are needed, and the journal rows the service writes.",
       "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-model-api.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An order worked through the model API: its key reference and billing agreement, the requests and usage records, and the wait, block or failure the person sees in status, report and config.",
+      "whyNotUnit": "It needs the built service, a loopback stand-in for the model service and real processes behind the wall, so requests, records and waits show only end to end.",
       "services": 18,
       "raisedLimits": []
     },
     "test/integration/drill-model-limit.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The token limit of a model API order stops its intake, draft review and judgment at what is left, shown as limit_reached until the owner raises it.",
+      "whyNotUnit": "It needs the usage rows and blocks the built service writes from separate requests to a stand-in model, read back from the database after each decision.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-model-roles.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The model API as evaluator: its negotiation and judgment run commands behind the wall, and the key appears only in the request header, never in a record, a process or the report.",
+      "whyNotUnit": "It needs the built executable, a loopback stand-in for the model and the credential store, and a process behind the wall whose environment is read: the key's path crosses all of them.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-negotiate.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The evaluator's review of the contract before work starts: its objection, revision and agreement with a procedure, and the start gate's admission or escalation, as status and report show.",
+      "whyNotUnit": "The rounds, their cap and the start gate run through the built service and its database, and a restart in the middle of a call is driven by killing the process.",
       "services": 17,
       "raisedLimits": []
     },
     "test/integration/drill-never-recorded.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "What the owner and an agent send, read and say stays out of the journal, the state files, the service log and the call store, except the words said, kept with their call.",
+      "whyNotUnit": "It needs the built service's files, log and store, read through its reader, and planted words searched for in every state file.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-notify.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The owner's own notice program, named with the setup command, is run once for each wait of an order with its words, and a trial, a missing program or a failing one changes no order and leaves no process.",
+      "whyNotUnit": "It needs the built service, a PATH of stand-in programs and real process exits, so the notice the owner's program receives is shown only end to end.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-policy.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The owner accepts a policy file by its digest; the service then starts, widens or refers an order by itself under the accepted rules, and the report names each decision and its rule.",
+      "whyNotUnit": "Each case runs the built CLI against a running service and reads the policy, authorization and decision rows from its database after the decision is made.",
       "services": 16,
       "raisedLimits": []
     },
     "test/integration/drill-recovery.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "After a crash between a publish and its record, the next start checks the file and records one artifact, or waits for a person on a conflicting file, and the journal names each start.",
+      "whyNotUnit": "It stops the built service with a test fault after a real file write, starts it again as a separate process, and reads the files on disk and the journal of starts and stops.",
       "services": 5,
       "raisedLimits": []
     },
     "test/integration/drill-resolver.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An order blocked by two reviews asks the resolver for an approach, which either closes it or stops at the run cap, the resolver's token share or a person's gate, as the report and the day's usage show.",
+      "whyNotUnit": "It needs the built executable, the service restarted in the middle of a call, the records in SQLite and a day's token ceiling shared by two orders.",
       "services": 34,
       "raisedLimits": []
     },
     "test/integration/drill-review-again.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A review that could not check a criterion, or a person's judgment still pending, is reviewed again on the same or changed files, and every review of the candidate stays on the report.",
+      "whyNotUnit": "It drives retry and approve through the built service on real files, a linked output directory among them, and reads the review rows and the report from the database.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-revision.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A change proposed during a run: approving it runs revision 2 under its own grant, returning it keeps revision 1, and the attempt limit counts across revisions, as status and report show.",
+      "whyNotUnit": "Revisions, grants, claims and draft history are read from the service's SQLite file after the order closes, through separate CLI processes of the built executable.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-rework.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The report of an order returned once shows each delivery's pass count and the exact bytes each review tested, including a file changed directly on disk after publishing.",
+      "whyNotUnit": "It needs a service that publishes files, a file the test changes on disk after publication, and a person's observation recorded through the socket.",
       "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-role-process.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A role's process runs behind the wall with the view its role allows and is stopped with its call or with the service, and the role call's record shows how it ended.",
+      "whyNotUnit": "It needs each wall engine, real process groups found by ps, project copies on disk, and the service killed and restarted.",
       "services": 12,
       "raisedLimits": []
     },
     "test/integration/drill-sandbox-runtime.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Behind the sandbox runtime's wall, a process the service runs reaches only the hosts its adapter names, keeps its scratch space to itself, and finds the service's directories hidden.",
+      "whyNotUnit": "It needs the built service with the sandbox runtime, listeners on the host, the host's /tmp and its process table.",
       "services": 11,
       "raisedLimits": []
     },
     "test/integration/drill-service-error.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An error inside the service stops an order's step twice, then the order waits for its owner with a `wait` entry and goes on after `retry`, with no call left open, as status, wait and report show.",
+      "whyNotUnit": "It needs a fault switched on by the environment, a settable time before the second try, service kills and restarts, and the journal and attempts on disk.",
       "services": 10,
       "raisedLimits": []
     },
     "test/integration/drill-stale-acceptance.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A person's acceptance is refused with the name of each reviewed file that changed, was deleted or was never published, and goes through once the reviewed bytes are back; the order stays waiting.",
+      "whyNotUnit": "The refusal comes from the running service over its socket, comparing bytes on disk with those a review read, with the order left unmoved.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/drill-standing-check.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The owner's standing checks attach to every order that delivers where they apply, and an executor's write to a file a check rests on is refused unless the approved work order lists it.",
+      "whyNotUnit": "It needs the accepted checks file on disk, links into protected paths, and the state of several orders across approval and writes in the built service.",
       "services": 5,
       "raisedLimits": []
     },
     "test/integration/drill-status-words.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The sentence `vigivela status` gives for who acts next while an order is drafted, worked or judged, and that each command named in it is one the command line accepts as written.",
+      "whyNotUnit": "It runs the built CLI against a live service, so the sentence and the commands it names are checked as the person would run them.",
       "services": 2,
       "raisedLimits": []
     },
     "test/integration/drill-stop.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A used-up attempt limit or token budget stops an order with a reason and a next action, a cancel or revoke during a run keeps the worker from publishing, and a failed order keeps its report.",
+      "whyNotUnit": "It needs a late worker process that writes after a revocation, the service's stop entry read after its log line, and separate CLI processes for `service stop`.",
       "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-tryout.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The owner tries an executor out before it becomes the machine's default: one short message gets an answer or a named failure kind, the saved default shows as tried, and a failed try saves nothing.",
+      "whyNotUnit": "It needs the built service, a stand-in program run as a process behind the wall, the try-out's rows and journal entry, and the end of the process, all read back over the socket.",
       "services": 6,
       "raisedLimits": []
     },
     "test/integration/drill-uncovered-defect.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A defect no criterion covered, reported after delivery, is recorded on the final review of a succeeded order and refused for an open, cancelled or failed one.",
+      "whyNotUnit": "The observation is written through the built service's request and read back from its database, with the report shown by the CLI.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-usage.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The usage block of `vigivela report`: token totals with calls of unknown size, counts per model, and the rule that `vigivela status` shows none of it.",
+      "whyNotUnit": "`report` and `status` run as separate CLI processes against the usage rows the service stored while it worked the order to closure.",
       "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-wait.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela wait` ends for each kind of decision that waits for the owner and exits 5 for a service that stays stopped; the list marks the order \"needs you\" until it is decided.",
+      "whyNotUnit": "It needs a `vigivela wait` process of its own, the service restarted or stopped under it, and a socket in front of the service that counts the looks it makes.",
       "services": 10,
       "raisedLimits": []
     },
     "test/integration/drill-walls.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A process the service starts for an executor or a check runs behind the wall and reaches no home, state, token or network, while a twin without the wall shows what it would reach.",
+      "whyNotUnit": "It needs the bubblewrap or sandbox-runtime wall, real child processes, the host's process table, the state directory and a loopback listener.",
       "services": 14,
       "raisedLimits": []
     },
     "test/integration/init.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela init` saves the discovered sources only when confirmed, makes the key file's place and its .gitignore line once, and offers or keeps the machine's default executor with its refusals.",
+      "whyNotUnit": "It needs the built init with a service, real project files and a git directory on disk, and the CLI's exit codes.",
       "services": 20,
       "raisedLimits": []
     },
     "test/integration/live-claude-code-dry.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The owner's live-claude-code script, run against the stand-in program, records each call's models, turns, duration and end, and a correction run for a wrongly named check.",
+      "whyNotUnit": "It runs the script as a process with its own service, socket and record file, with the stand-in program behind the wall, and reads the written record.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/live-roles-dry.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The owner's live-roles script records each judging role's call with the conclusion the service drew, and a bad option or an interrupt ends the run as the record says.",
+      "whyNotUnit": "It runs the script as a process against a stand-in model server, with a service, its socket, temporary directories, signals and a record file; the exit status is what the owner sees.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/live-script.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The live model-API script makes no request while its key file lacks a key and, once one is added, uses only that key and prints or records no key and no machine path.",
+      "whyNotUnit": "The script runs as its own process against a loopback stand-in model and a key file on disk; its stop, key source and printed output are seen from outside.",
       "services": 1,
       "raisedLimits": []
     },
     "test/integration/machine-settings.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A person's change to the machine's settings adds a row, the latest in force; a refused change writes nothing, and the report shows the default executor and the wall directories with who changed them.",
+      "whyNotUnit": "It needs the service's database, the control token over the socket, the wall looked up again for a call's process, and a row written by hand.",
       "services": 13,
       "raisedLimits": []
     },
     "test/integration/orders.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "A person submits a request through the CLI and sees the order's status and the list; the same request ID returns the recorded order, and a changed text under it is a conflict.",
+      "whyNotUnit": "It runs the built CLI as a separate process against a started service, so the request ID, the stored wording and the exit codes are seen end to end.",
       "services": 2,
       "raisedLimits": []
     },
     "test/integration/phase1-gate.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "Across repeated init, a service restart and a kill, one project ID and one order survive; a subdirectory finds the order, and another project's order and an unregistered directory are refused.",
+      "whyNotUnit": "It needs the built executable run as separate processes against a service that is stopped and killed, with the project registry and the orders on disk.",
       "services": 4,
       "raisedLimits": []
     },
     "test/integration/service.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "CLI clients started together autostart one service that keeps its project ID across a stop, and a second service on the same state directory is refused with exit 7.",
+      "whyNotUnit": "Several CLI clients and service processes race for one socket and one lock, and a stop, a restart and a second service are watched from outside.",
       "services": 8,
       "raisedLimits": []
     },
     "test/integration/setup.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "`vigivela setup` at a terminal lists the AI choices with who pays, asks two questions, saves nothing before an answer, and ends ready or not ready with its exit code.",
+      "whyNotUnit": "It needs the executable at a terminal, a stand-in Claude Code, the service's settings on disk and the wall; a unit test shows neither the prompts nor the exit codes.",
       "services": 12,
       "raisedLimits": []
     },
     "test/contract/login-renewal.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The login-renewal event the service records keeps its five fields, and an excerpt of the error, at most 300 characters, only for a renewal that failed.",
+      "whyNotUnit": "Nothing in it needs a process: it calls the event functions on a temporary database in-process; it stays here because public shapes have their contract test.",
       "services": 0,
       "raisedLimits": []
     },
     "test/contract/login-show.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The login.show record: where Vigivela's own Claude Code login is kept, whether that place can be used, whether a login is there, and the reason a place is refused.",
+      "whyNotUnit": "It reads the record from the built service with a stand-in Claude Code and the wall, so the fields and the refusal reach the caller as they are sent.",
       "services": 2,
       "raisedLimits": []
     },
     "test/contract/machine-settings.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The shape of the public records that machine.show, machine.change and wall.look answer: field names, schema version, and the notice, default-executor and other-project entries.",
+      "whyNotUnit": "It reads the record the built service answers, so field names and the schema version are checked as they are sent, not in the TypeScript type.",
       "services": 6,
       "raisedLimits": []
     },
     "test/contract/setup.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "The record `vigivela setup --json` prints keeps its fixed keys and result values through three stages: not ready, set without a try, and ready after a try-out.",
+      "whyNotUnit": "It needs the built CLI printing JSON with a started service and a stand-in program, since the public shape is what callers depend on.",
       "services": 2,
       "raisedLimits": []
     },
     "test/contract/tryout.test.ts": {
-      "covers": "to be written in slice 4",
-      "whyNotUnit": "to be written in slice 4",
+      "covers": "An agent or the owner calling tryout.run gets the same set of fields for an answer and for a failure, and machine.show shows the saved default as tried.",
+      "whyNotUnit": "The contract is the field set the built service answers over its socket, a public shape callers depend on.",
       "services": 2,
       "raisedLimits": []
     }
@@ -515,12 +515,12 @@
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
       "text": "settings: ['--call-timeout', '4'] });",
-      "reason": "the time limit of a call (4 s), above the 2.5 s run and below the time held plus the run: the test shows that a held call is not ended by its own limit; no wait is spent on the limit"
+      "reason": "the time limit of a call (4 s), above the 2.5 s run and below the time held plus the run: the test shows that a held call is not ended by its own limit. The first call (`wait: true`) is ended by this limit and the test waits for that, so 4 s are waited out in real time (corrected in slice 5; it said no wait was spent)"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
       "text": "'--billing', BILLING, '--call-timeout', '4'",
-      "reason": "the call limit given when the executor is chosen (4 s), as in the exchange test above; no call of this test runs out to it, so no wait is spent on it"
+      "reason": "the call limit given when the executor is chosen (4 s), as in the exchange test above; the first call (`wait: true`) is ended by it and the logout waits for that, so 4 s are waited out in real time (corrected in slice 5; it said no call ran out to it)"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
