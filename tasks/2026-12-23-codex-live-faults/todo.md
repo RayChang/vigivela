@@ -27,7 +27,7 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 - [x] Lessons captured in the KB (`kb/wiki/lessons/real-executors.md`, four entries)
 - [x] Whole suite on Linux and on the Mac, budget green on both (at `25c0d01`: Linux 1483 pass 0 fail, 282 s, budget 278.6 s of 350.7 s; Mac 1458 pass 0 fail, 132 s, budget 129.9 s of 156.3 s)
 - [x] Day 0 resumed on Linux with a copy of this branch: one small order, stale token, logout (all passed; `tasks/2026-12-23-codex-live-qualification/todo.md`)
-- [ ] The same on the Mac
+- [x] The same on the Mac (all passed, 2026-12-23 07:13 to 07:19)
 
 ## Acceptance
 
@@ -42,6 +42,7 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 - `masked()` (`src/executor/masking.ts`) hides `Bearer` tokens, `sk-` keys and addresses, but not a bare JWT or other opaque token; a provider error that echoed one would pass into a record. Shared with Claude Code's adapter, not introduced here (verifier remark on T2).
 - `selectCodexPolicy` (`src/executor/codex-launch.ts`) is now used only by its own unit test; the holder does the same selection. Remove both together (T3 verifier remark).
 - `CodexPolicyHolder` does not guard a prepare still in flight when `release` runs; unreachable in the service (stop waits for every answer first), cheap to harden. A retry after a wall look may hold the service up to 5 s (`spawnSync` of `codex --version`), once per look and only while none is held.
+- When the service cannot prepare Codex, the log says only "the qualified executable could not be prepared" and an order waits with "Codex CLI has not passed the live login and isolation qualification yet."; neither names the cause (on the Mac: a service started over ssh, whose `PATH` lacks `~/.local/bin`, did not find Codex). Name the cause in both.
 - `short` and its 600-character bound now exist in `claude-code.ts`, `model-api.ts` and `codex-protocol.ts`; one shared helper would keep them equal.
 
 ## Results

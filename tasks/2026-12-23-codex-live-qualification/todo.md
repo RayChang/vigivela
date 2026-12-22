@@ -52,11 +52,21 @@ A disposable copy of `bugfix/codex-trial-faults` at `25c0d01` (the three fixes; 
 - Observation: Codex leaves a `tmp/` directory in the login directory with mode 0775 (the service's umask 002); the enclosing directories are 0700, so nothing is exposed.
 - The isolated service is stopped; the trial directory is kept until the Mac is done.
 
+### Mac (2026-12-23, about 07:13 to 07:19)
+
+The same commit `25c0d01`, a copy in `~/vigivela-codex-trial/` on the Mac (outside `~/.claude`), the gate opened in the copy only, setup and logout in the visible test pane, the other commands over ssh.
+
+- **Quota, read with `codex-usage.ts` on the owner's own Mac login:** before, 5-hour window 1% used and weekly 69%, the same values and reset times as on Linux (the same account); after the first order, unchanged; after logout, unchanged. The whole Mac round used under one percent of the 5-hour window.
+- **Setup and login: passed.** The wall was in force; Codex listed; device sign-in by the owner; the try-out answered in 7 s and Codex became the machine's default.
+- **Check 1, a real order: passed.** Work order naming the registered check, approved by the owner's stand-in, closed `succeeded` by the service's review; 6540 tokens over 2 calls (`gpt-6.3-astra`, 2740 from cache).
+- **Check 2, a stale token renewed: passed, by the account read.** With the service stopped, the access token's expiry was set to a minute ago (`stale-token.py`, yes/no only: in the future before, a minute ago after, other fields, mode and inode unchanged). The renewal was made by `vigivela doctor`'s passive account read inside the wall (a Codex process the service starts for the `account` operation), before any order call: afterwards the login file was new (new inode, 0600), the access and refresh tokens were both new, and the expiry was in the future. The second order then closed `succeeded` with the renewed login (8501 tokens over 2 calls) after the owner's stand-in judged the one criterion given to a person. Which process renewed the token on Linux was not told apart.
+- **Check 3, logout: passed on this machine.** "Vigivela's Codex CLI login is cleared"; `auth.json` gone; `vigivela doctor`: "Vigivela has no usable Codex login."
+- **Not a product fault, but a finding.** A service started by a command over ssh could not prepare Codex: the non-interactive ssh `PATH` lacks `~/.local/bin`, where Codex is installed, so the service did not find it and the order waited for the executor ("Codex CLI has not passed the live login and isolation qualification yet."). Started from the test pane, the service prepared Codex. The log says only "the qualified executable could not be prepared", not why; and the waiting reason names the release qualification, which is not the cause.
+- The isolated service is stopped. The Mac's git signs commits with gpg, which is not installed there; the throwaway project's one commit was made with signing off for that commit only.
+
 ### Next
 
-The Mac, in one sitting on the owner's word: the owner enters a new device code; the same three checks with a copy of the same commit.
-
-Quota before and after: Vigivela reads the rate-limit windows (`account/rateLimits/read`) but shows no percentage, and the Codex CLI has no `status` or `usage` subcommand (`/status` exists only inside its interactive screen). A read-only script in the session scratchpad (`codex-usage.ts`) starts the official `codex app-server` on the owner's own Codex login and makes the same passive request: it prints each window's used percentage and reset time, with no model call. The windows belong to the ChatGPT account, so this reads the trial's quota as long as the trial signs in to the same account. First read on Linux, 2026-12-23 07:2x, after the Linux checks: 5-hour window 1% used (resets 11:27, so it opened at 06:27, the first try-out of the day), weekly window 69% used (resets 2026-12-27 19:29).
+Both machines passed. For the owner: push the fix branch to `develop`; then whether to open the release gate (`CODEX_NATIVE_RELEASED`), as its own change with the whole suites.
 
 ### Earlier next (done)
 
