@@ -1,7 +1,8 @@
-// Loaded before every test file (bunfig.toml). Each run gets a home of its own, and the places Vigivela finds by
-// default lie inside it, so a test that forgets to name a state or runtime directory writes into a temporary one,
-// never into the owner's ~/.local/state/vigivela or onto the socket of the owner's running service. On 2026-12-22 a
-// unit test that named no state directory made a key file in the owner's own state directory.
+// Loaded before every test file (bunfig.toml), once for each file. Each file gets a home of its own, and the places
+// Vigivela finds by default lie inside it, so a test that forgets to name a state or runtime directory writes into a
+// temporary one, never into the owner's ~/.local/state/vigivela or onto the socket of the owner's running service. On
+// 2026-12-22 a unit test that named no state directory made a key file in the owner's own state directory.
+import { afterAll } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,4 +15,8 @@ process.env.XDG_RUNTIME_DIR = join(home, 'run');
 delete process.env.VIGIVELA_STATE_DIR;
 delete process.env.VIGIVELA_RUNTIME_DIR;
 process.env.VIGIVELA_TEST_HOME = home;
-process.on('exit', () => rmSync(home, { recursive: true, force: true }));
+// Removed after the file's own tests and hooks. With --parallel no exit handler runs for a file, so `afterAll` is
+// what removes the home there; the exit handler stays for a run that ends before its hooks.
+const remove = () => rmSync(home, { recursive: true, force: true });
+afterAll(remove);
+process.on('exit', remove);

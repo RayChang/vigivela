@@ -14,7 +14,8 @@
   "scripts": {
     "build": "bun build src/cli/main.ts --compile --outfile dist/vigivela",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "bun run build && bun test --timeout 30000 test/ && bun run scripts/checkpointer-conformance.ts",
+    "test": "bun run build && bun test --timeout 30000 --parallel test/ && bun run scripts/checkpointer-conformance.ts",
+    "test:serial": "bun run build && bun test --timeout 30000 test/ && bun run scripts/checkpointer-conformance.ts",
     "test:conformance": "bun run scripts/checkpointer-conformance.ts"
   },
   "devDependencies": {
