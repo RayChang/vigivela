@@ -383,6 +383,10 @@
           "measured": 0.01,
           "ceiling": 5.1
         },
+        "test/unit/drill-registry.test.ts": {
+          "measured": 0.225,
+          "ceiling": 5.3
+        },
         "test/unit/executors.test.ts": {
           "measured": 0.45,
           "ceiling": 5.5
@@ -522,6 +526,10 @@
         "test/unit/start-look.test.ts": {
           "measured": 0.32,
           "ceiling": 5.4
+        },
+        "test/unit/test-budget.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
         },
         "test/unit/test-times.test.ts": {
           "measured": 0.01,
@@ -979,6 +987,10 @@
           "measured": 0.07,
           "ceiling": 5.1
         },
+        "test/unit/drill-registry.test.ts": {
+          "measured": 0.049,
+          "ceiling": 5.1
+        },
         "test/unit/executors.test.ts": {
           "measured": 0.22,
           "ceiling": 5.3
@@ -1118,6 +1130,10 @@
         "test/unit/start-look.test.ts": {
           "measured": 0.68,
           "ceiling": 5.7
+        },
+        "test/unit/test-budget.test.ts": {
+          "measured": 0.009,
+          "ceiling": 5.1
         },
         "test/unit/test-times.test.ts": {
           "measured": 0.06,

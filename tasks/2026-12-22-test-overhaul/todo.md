@@ -7,6 +7,20 @@ The plan is `plan.md` in this folder. This file holds the owner's decisions, the
 - 2026-12-22, the owner on the suite's time: "測試跑四十幾分鐘有點誇張也" and, on the choice between a quick trial and a root fix, "如果要花很多時間我偏向直接將時間投入做一次性的治本整合 包含未來新增的測試也要納入整合 不然之後又累積一堆開始變慢". Then: "好，跑完就開始試驗，同時派出 fable 去寫治本計劃".
 - 2026-12-22, after the first trial, asked whether parallel runs become the default (D1) and whether every merge keeps the whole suite on both machines (D2): "好，照建議做，同時跑改成預設並維持兩台都跑". D1 and D2 are agreed as recommended in `plan.md` section 5. The other decisions (D3 to D8) are taken at their recommended defaults under the same words and shown to the owner again when their slice comes; D5's per-machine shell setting changes the owner's machines and is asked for separately.
 
+## Decisions for slice 2
+
+- 2026-12-22, after the push of slice 1, the owner agreed slice 2 as recommended ("好 照你的建議") and then its dispatch table ("通過 請開始"):
+  - D3: the budget's figures by the plan's formulas. Whole run: the median of the measured runs times 1.25 is the ceiling, and above 1.5 times the median the run is red at once. A file: its median time times 1.5, never less than its median plus 5 s. One test: 15 s on Linux and 10 s on the Mac, with named exceptions, each with a reason.
+  - D5 changed from the plan: no variable in either machine's shell profile. The budget names the machine by platform and core count (`linux-4` for this server, `darwin-10` for the Mac); on any other machine it prints the figures and never fails. Reason: nothing on the owner's machines has to change, and the two machines are told apart today.
+
+## Slice 2 design
+
+- `bun run test` becomes `bun run scripts/test-suite.ts`: it takes a lock in `dist/` (refused beside a live run of the same checkout, naming its process), builds, runs `bun test --timeout 30000 --parallel` with a junit report in `dist/`, runs the conformance step, and judges the budget last. A failed test step ends the run with its exit code and no budget, as the old `&&` chain did; the test result is decided first, so a red budget never hides a red test. `bun run test:serial` runs the same steps one file after another and judges no budget (serial times are not the budget's).
+- `scripts/test-budget.ts` holds the reader of the junit report and the judgment, and also runs alone: `--check <junit>` judges a report already made (with `--budget`, `--machine` and `--last-run` to point elsewhere, for the red demonstrations), `--propose <machine> <junit...>` prints a machine's entry from measured runs (medians, formula ceilings), for a new machine and for the ratchet of later slices.
+- A file or a test over its ceiling gets one second look: its file is run alone, and it is red only if it is over alone as well; at most three files are run again, more than three over is red at once. The run's total is over its ceiling: a warning the first time and red when the run before on this machine was over too (remembered in `dist/test-last-run.json`); above 1.5 times the median, red at once.
+- `test/budget.json`: one entry per machine, with the measured figure beside each ceiling. A ceiling above its formula needs a `reason`, and every single-test exception has one; the script refuses a budget file that breaks this, and a unit test checks the real file. A test file with no entry is red ("add it with its measured time"); an entry whose file is gone is a notice.
+- `test/drills.json`: an entry for each file under `test/integration` and `test/contract` (`covers`, `whyNotUnit`, `services`, optional `alone` with a reason, `raisedLimits`), and the allowed list of fixed waits (`waits`: file, the text of the line, reason). `covers` and `whyNotUnit` may hold the placeholder "to be written in slice 4" until slice 4 ends, as the plan says.
+
 ## Acceptance (slice 1)
 
 - `bun run test` runs the files side by side (`--parallel`, one worker per core); `bun run test:serial` keeps the command run one after another.
@@ -27,7 +41,12 @@ The plan is `plan.md` in this folder. This file holds the owner's decisions, the
 - [x] Verifier on the slice's diff: PASS.
 - [x] Five Linux runs, three Mac runs, all 0 fail; one Linux run with `--parallel=3` to compare (D6).
 - [x] Results.
-- [ ] Slice 2 (guards), shown to the owner with D3 and D5 first.
+- [x] Slice 2 decisions shown to the owner (see Decisions).
+- [x] Slice 2, T1 (G3): `scripts/test-suite.ts`, `scripts/test-budget.ts`, `test/budget.json`, `package.json`, `test/unit/test-budget.test.ts`; verifier PASS.
+- [x] Slice 2, T2 (G1, G2): `test/drills.json`, `test/unit/drill-registry.test.ts`; verifier PASS (three `reason` texts corrected after it).
+- [ ] Each guard seen red once on purpose, output kept (a drill file without an entry; a `Bun.sleep(1500)` in a drill; a file ceiling below its time, red after its run alone; a whole-run ceiling set low, a warning on the first run and red on the second).
+- [x] `AGENTS.md`: the budget and the registry, a few lines.
+- [ ] Three whole runs in a row on each machine, 0 fail and the budget green.
 
 ## Working notes
 
@@ -84,4 +103,11 @@ Every run's conformance step: same results as MemorySaver.
 - The kept red run of a failure inside a worker is trial 1 (named, exit 1).
 - Load: Linux 4 to 7 on 4 cores; the Mac about 20 on 10 cores.
 - Slice 1 is done: parallel is what `bun run test` does.
+
+### Slice 2: the guards (`ff9d803`, `71cf4fe`)
+
+- Briefs checked by a fresh reader before dispatch: FAIL on seven points (among them a Linux junit file suite with `time="0"` whose time sits in its nested suites, the exception rule that did not match the expected counts, the two new unit files with no budget entry, a lock test that could have started the whole suite), all fixed, then PASS.
+- G3 (`scripts/test-budget.ts`, `scripts/test-suite.ts`, `test/budget.json`): built by a Sonnet worker, verified PASS. The verifier recomputed both run medians (Linux 828.8 s, the Mac 210.5 s) and every file's median from the reports, and ran the guard for real: a unit file far over its ceiling stayed red after its run alone (1.26 s alone against 0.01 s); `drill-stop` at a ceiling of 10 s was over in the report (10.48 s) and fine alone (8.87 s), so a notice and not red; a whole-run ceiling of 800 s warned on the first check and was red on the second; a measured run of 500 s was red at once; 19 files over were red at once with nothing run again; the lock refused a live process, replaced a dead one's lock and refused unreadable ones; importing the runner starts nothing. Exceptions: 6 on Linux, 9 on the Mac, each with a reason the verifier checked against the code for five of them.
+- G1 and G2 (`test/drills.json`, `test/unit/drill-registry.test.ts`): built by a Sonnet worker, verified PASS: 74 drill entries equal to the files, all 74 service counts recounted, 28 fixed waits each matching one line; four mutations red (an entry removed, a count changed, a stale entry, the placeholder after slice 4). The verifier found two wrong reasons and one loose one in `drill-claude-login-exchange.test.ts` (the 4 s call limit at line 370 shows that a held call is NOT ended by its limit; the 4 s run at line 500 ends by itself under a 9 s limit; the limit at line 415 is never run out to); corrected from the code. Red demonstrations kept by the worker: an unregistered drill file, and a `Bun.sleep(1500)` added to `drill-stop`.
+- The two new unit files were measured at `71cf4fe` with three parallel unit runs on each machine (median): `test-budget.test.ts` 0.010 s on Linux and 0.009 s on the Mac, `drill-registry.test.ts` 0.225 s and 0.049 s; ceilings by the formula, 5.1 to 5.3 s. On Linux the file suite of `test-budget.test.ts` reads 0.005 s by its own `time` and 0.010 s with its parts: the same junit shape as above.
 
