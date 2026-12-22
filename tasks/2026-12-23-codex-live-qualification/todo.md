@@ -40,6 +40,22 @@ Set up: `develop` at `6db13c7` by `git archive` into `~/vigivela-codex-trial/` (
 - **Finding 4, OpenAI refuses five of the seven answer formats Codex is given.** The first real order blocked at intake: "Invalid schema for response_format 'codex_output_schema': ... 'required' is required to be supplied and to be an array including every key in properties. Missing 'proposal'" (HTTP 400, `invalid_json_schema`), before any model work. A check of each schema (every property required, every object closed): INTAKE_SCHEMA, WORK_SCHEMA, JUDGE_COMMANDS_SCHEMA and the roles negotiate and resolve fail; judge and arbitrate pass; the try-out's passes. So no real order can run on Codex today. The fixture-based tests could not show it: the stand-in does not hold a schema to the provider's rules.
 - Stopped there: going on would test changes made in the copy, not the product. The trial directory, its Codex login and the blocked order are kept for the resumption; the isolated service is stopped.
 
+### Linux, resumed with the fixes (2026-12-23, about 06:59 to 07:03)
+
+A disposable copy of `bugfix/codex-trial-faults` at `25c0d01` (the three fixes; whole suites green at that commit: Linux 1483 pass 0 fail in 282 s, Mac 1458 pass 0 fail in 132 s, both within their time budgets), the gate opened in the copy only, the same state directory and Codex login as day 0.
+
+- **Finding 1 fixed, seen live.** A fresh state directory, `vigivela setup`: the service could not prepare Codex at its start (no wall yet), the wall was set and looked for again, the log said "codex: the qualified executable was prepared", and the same setup listed Codex CLI as a choice.
+- **Passive account read before:** `vigivela doctor`, "Codex CLI 0.179.0 is ready, paid for by subscription:plus". It reads the account and the rate-limit window but shows no used percentage, so no quota figure was read before or after; the usage below is the record's.
+- **Check 1, a real order: passed.** The order blocked on day 0 was retried: intake on Codex produced a work order naming the registered check (`greeting`), approved by the owner's stand-in at the gate (no policy accepted), worked, checked by the command, closed `succeeded` by the service's review in about 10 s of execution. `hello.txt` holds the line. Usage on `subscription:plus`, model `gpt-6.3-astra`: intake 2026 in / 168 out, work 4252 in (2746 from cache) / 104 out, 6550 tokens; the day-0 intake refused by the provider is on record with unknown usage (it ended before model work).
+- **Check 2, a stale token renewed: passed.** With the service stopped, the access token's JWT expiry was set to a minute ago (`stale-token.py` in the session scratchpad; it printed only yes/no: expiry was in the future before, now a minute ago, other fields unchanged, mode 0600 and inode unchanged). A second order ("bye.txt") then ran: after its first call the login file had been replaced (new inode, mode 0600), the access token and the refresh token were both new, and the new access token's expiry was in the future. The order closed `succeeded` after the owner's stand-in judged the one criterion Codex had given to a person (the file is exactly the line); 8501 tokens over 2 calls.
+- **Check 3, logout: passed on this machine.** `vigivela logout`, Codex CLI, confirmed: "Vigivela's Codex CLI login is cleared"; the log says "codex logout: signed out"; `auth.json` is gone and `vigivela doctor` says "Vigivela has no usable Codex login." Whether OpenAI revoked the token server-side was not checked independently (no token is left to try).
+- Observation: Codex leaves a `tmp/` directory in the login directory with mode 0775 (the service's umask 002); the enclosing directories are 0700, so nothing is exposed.
+- The isolated service is stopped; the trial directory is kept until the Mac is done.
+
 ### Next
+
+The Mac, in one sitting on the owner's word: the owner enters a new device code; the same three checks with a copy of the same commit.
+
+### Earlier next (done)
 
 Fix findings 2 to 4 in the product (and 1 if cheap), red first, on a branch; then resume day 0 from the first order with a copy of that branch. Findings 3 and 4 also need the provider's rules for strict structured output read from its documentation (which keywords it accepts besides `required` and `additionalProperties`).
