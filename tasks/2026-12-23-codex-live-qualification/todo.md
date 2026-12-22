@@ -4,23 +4,21 @@ The owner's word, 2026-12-23: "先安排做還沒驗證的那三件事" (arrange
 
 ## Facts the plan rests on
 
-- Codex refreshes a ChatGPT login when its access token is within a window of its expiry, or else when the last refresh is more than 8 days old (`proactive_refresh_reason`, `codex-rs/login/src/auth/manager.rs`, `TOKEN_REFRESH_INTERVAL = 8`, read through Context7 on the repository's main of 2026-12-22). The token's own expiry is inside the login file, which is not read; the 8-day bound makes a login stale with certainty without reading it.
-- Any call with a login refreshes it if it is stale. A login meant to show the refresh after natural staleness is therefore left untouched until then: no order, no account read, no service running with it.
-- Logout ends the login, so it comes after the refresh.
+- When Codex decides to refresh a ChatGPT login (`proactive_refresh_reason`, `codex-rs/login/src/auth/manager.rs`, read through Context7 on the repository's main of 2026-12-22): if the access token carries an expiry, it refreshes when that expiry is within a window of now, and nothing else counts; only a token without an expiry falls back to "last refresh more than 8 days ago" (`TOKEN_REFRESH_INTERVAL = 8`). A first draft of this plan said the 8-day bound made a login stale with certainty; that was wrong, and was corrected the same day before anything ran.
+- A token the server refuses is refreshed too (`RefreshReason::UnauthorizedRecovery`, same file).
+- The owner's word, 2026-12-23: make the token stale by hand instead of waiting, as in the Claude Code trial B2 of 2026-12-17 (`tasks/2026-12-17-claude-login-renewal/todo.md`). Only the access token's expiry is set to a minute ago; the refresh token and every other field stay; nothing is printed; the other fields and the file's mode are checked equal afterwards. The difference from a natural expiry: the trigger is the edited time, not the server's; the refresh that follows is the same.
 - Both machines run `codex-cli 0.179.0` (checked 2026-12-23), the version the launch policy pins.
 - The two independent qualification logins of 2026-12-22 (`~/.local/state/vigivela-codex-qualification-*` on each machine) are untouched since 2026-12-22 05:2x (file times only).
 - The release gate stays closed in the repository. The trials run a disposable copy of `develop` with the gate open, in an isolated state directory with its own service and socket, never the owner's own Vigivela service or state.
 
 ## Plan
 
-Day 0, on Linux, then on the Mac, each on the owner's word:
+On Linux, then on the Mac, each machine in one sitting, on the owner's word:
 1. Disposable copy of `develop` (`6db13c7`) with `CODEX_NATIVE_RELEASED = true`; build; an isolated state directory; a throwaway git project with one small task and one command check; the basic policy without an evaluator, to keep model calls few.
 2. `vigivela login`, Codex, through the production path: the owner enters the device code in a browser (the command runs in a Herdr pane the owner can see).
 3. A passive quota read before; one real small order on Codex to its closure; a passive quota read after. Record the outcome, the calls, the usage and the quota used.
-4. Stop the isolated service. Leave the login untouched.
-
-Day 8 (from the day-0 login time, about 2026-12-31), each machine, on the owner's word:
-5. One more small order with the untouched login: the service's managed refresh after natural staleness, inside its wall (`auth.openai.com`, `chatgpt.com`). Record that the login file was replaced (file metadata only) and the order's outcome.
+4. Stop the isolated service. Set the access token's expiry to a minute ago (above).
+5. A second small order: the service's managed refresh inside its wall (`auth.openai.com`, `chatgpt.com`). Record that the login file was replaced and its token's expiry is in the future (yes or no only), and the order's outcome.
 6. `vigivela logout`, Codex: the login is ended; a passive account read afterwards is refused.
 
 After both machines pass: a proposal to open the release gate, with the whole suites, for the owner's decision.
