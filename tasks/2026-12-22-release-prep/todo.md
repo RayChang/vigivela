@@ -10,8 +10,9 @@ Branch `chore/release-prep`, from `develop` at `e8ea7fb`. The owner asked on 202
 - [x] `LICENSE` (Apache License 2.0) and `package.json`'s `license`.
 - [x] `README.md` for a first-time user.
 - [x] `tasks/open-items.md` brought up to date.
-- [ ] `bun run build`, `bun run typecheck`, the unit tests.
-- [ ] Whole suite on Linux (Bun 1.3.14) and on the Mac (Bun 1.4.5).
+- [x] `bun run build`, `bun run typecheck`, the unit tests.
+- [x] Whole suite on Linux (Bun 1.3.14) and on the Mac (Bun 1.4.5).
+- [x] A fresh read-only verifier over the branch; the pre-push scan.
 - [ ] The owner's word on the push, and on this server's Bun (1.3.11, below the new minimum).
 
 ## Working notes
@@ -33,3 +34,9 @@ Branch `chore/release-prep`, from `develop` at `e8ea7fb`. The owner asked on 202
 
 - Linux, Bun 1.3.11 (this server): `bun run typecheck` after the conflicts of `7c019b6` → passed.
 - Linux, Bun 1.3.11: `bun test test/unit/start-look.test.ts` with the slow-first copy → old 1 pass 1 fail (ENOENT), new 2 pass; the committed file → 2 pass, 0 fail.
+- Linux, Bun 1.3.14 from the scratch directory first on `PATH`, at `05eb046`: `bun run build` → compiled; `bun run typecheck` → passed.
+- A fresh read-only verifier (no part in the merge; told not to build or test while the suites ran) → `VERDICT: PASS` on eight checks: every added code line of the five branches is on the branch (0 missing), no removal from `develop` left unexplained, the two hand-merged files resolve and typecheck, `tasks/open-items.md` keeps every added sentence and no row twice, the start-look loop, the licence's sha256 and `package.json`, seven README statements against the code, and no home path, e-mail address or other project's name in the diff. Its one reported missing sentence of row 30 was checked by hand: once on each source branch, once on this branch. It noted that if all five looks fail, a `sleep 30` child of the stand-in may outlive the test by up to 30 s; the old test had the same exposure, so it is left as is.
+- Linux, Bun 1.3.14, `bun run test` at `05eb046` → 1411 pass, 25 skip, 0 fail, 1436 tests, 2437 s; checkpointer conformance: same results as MemorySaver (its 10 failures are the runner's, shared with the baseline).
+- Mac, Bun 1.4.5, `bun run test` at `05eb046` in the visible pane → 1385 pass, 51 skip, 0 fail, 1436 tests, 1248 s; checkpointer conformance: same results as MemorySaver. The start-look test passed. 1436 tests where `develop` had 1459: the fold of role drills removed duplicates (106 to 79) and the branches added tests of their own.
+- Pre-push checks at `05eb046`: `/usr/bin/git diff origin/develop..HEAD` (2665 lines) through the scan → private doc 0, canary hits: 2; `git merge-base --is-ancestor 42489d02 HEAD` → yes; `origin/develop` still `e8ea7fb` after a fetch, so the push is a fast-forward.
+- Pending: the owner's word on the push to `develop`, and on upgrading this server's shared Bun (1.3.11).
