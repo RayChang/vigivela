@@ -1,0 +1,591 @@
+{
+  "about": "The registry of the drill files and the allowed list of fixed waits, read by test/unit/drill-registry.test.ts (the plan: tasks/2026-12-22-test-overhaul/plan.md, G1 and G2). It is an aid and reads text only. \"drills\": one entry for each *.test.ts under test/integration and test/contract, keyed by its path from the repository root: covers (what only this file shows end to end), whyNotUnit (what a unit test could not show), services (how many places in the file start a service or a sandbox: calls of setup, setupClaude, setupModel, makeSandbox, startService, counted in the text), optional alone ({ reason }) for a file that must not run beside others, and raisedLimits (harness limits raised for a test: limit, test, needed, load, reason). covers and whyNotUnit hold the placeholder \"to be written in slice 4\" until slice 4 ends. \"waits\": the fixed waits in the usual spelling that are allowed: file, text (a part of the line that matches it alone in its file) and reason. When the test is red: for a file or a service count, ask in this order: can the new check be a unit test; can it be a case in an existing test of the same behaviour; only then add the service and change the number, with the reason in the commit. For a fixed wait: wait for the condition instead (a release file, a counted look, a settable test time in src/core/test-times.ts), or list the line here with its reason. An entry whose line is gone must be removed, so the list only shrinks unless a line is added with a reason.",
+  "drills": {
+    "test/integration/checkpoint-resume.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 3,
+      "raisedLimits": []
+    },
+    "test/integration/contract-executors.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 9,
+      "raisedLimits": []
+    },
+    "test/integration/doctor.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 27,
+      "raisedLimits": []
+    },
+    "test/integration/drill-agent-tools.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 4,
+      "raisedLimits": []
+    },
+    "test/integration/drill-arbiter.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 36,
+      "raisedLimits": []
+    },
+    "test/integration/drill-audit.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 13,
+      "raisedLimits": []
+    },
+    "test/integration/drill-baseline.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-basic-policy-roles.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 12,
+      "raisedLimits": []
+    },
+    "test/integration/drill-billing-recovery.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 11,
+      "raisedLimits": []
+    },
+    "test/integration/drill-canaries.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 33,
+      "raisedLimits": []
+    },
+    "test/integration/drill-case-names.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/integration/drill-clarify-authorize.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 5,
+      "raisedLimits": []
+    },
+    "test/integration/drill-clarify.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 31,
+      "raisedLimits": []
+    },
+    "test/integration/drill-claude-code-roles.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/drill-claude-code.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 20,
+      "raisedLimits": []
+    },
+    "test/integration/drill-claude-login-exchange.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 15,
+      "raisedLimits": []
+    },
+    "test/integration/drill-claude-login-renewal.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 5,
+      "raisedLimits": []
+    },
+    "test/integration/drill-claude-login.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 8,
+      "raisedLimits": []
+    },
+    "test/integration/drill-codex.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/integration/drill-command-check.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 17,
+      "raisedLimits": []
+    },
+    "test/integration/drill-concurrent.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 3,
+      "raisedLimits": []
+    },
+    "test/integration/drill-control-token.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 9,
+      "raisedLimits": []
+    },
+    "test/integration/drill-executor-process.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 7,
+      "raisedLimits": []
+    },
+    "test/integration/drill-holdout-case-names.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/drill-holdout-links.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-holdout.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 22,
+      "raisedLimits": []
+    },
+    "test/integration/drill-impact.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/drill-import-scope.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 17,
+      "raisedLimits": []
+    },
+    "test/integration/drill-journal.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-judge.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 25,
+      "raisedLimits": []
+    },
+    "test/integration/drill-key-file.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 8,
+      "raisedLimits": []
+    },
+    "test/integration/drill-ladder.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 32,
+      "raisedLimits": []
+    },
+    "test/integration/drill-limit-roles.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 7,
+      "raisedLimits": []
+    },
+    "test/integration/drill-limit-wait.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 9,
+      "raisedLimits": []
+    },
+    "test/integration/drill-mac-wall.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 17,
+      "raisedLimits": []
+    },
+    "test/integration/drill-machine-key.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 4,
+      "raisedLimits": []
+    },
+    "test/integration/drill-model-api.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 18,
+      "raisedLimits": []
+    },
+    "test/integration/drill-model-limit.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-model-roles.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-negotiate.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 17,
+      "raisedLimits": []
+    },
+    "test/integration/drill-never-recorded.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 3,
+      "raisedLimits": []
+    },
+    "test/integration/drill-notify.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-policy.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 16,
+      "raisedLimits": []
+    },
+    "test/integration/drill-recovery.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 5,
+      "raisedLimits": []
+    },
+    "test/integration/drill-resolver.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 34,
+      "raisedLimits": []
+    },
+    "test/integration/drill-review-again.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 3,
+      "raisedLimits": []
+    },
+    "test/integration/drill-revision.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-rework.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 4,
+      "raisedLimits": []
+    },
+    "test/integration/drill-role-process.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 12,
+      "raisedLimits": []
+    },
+    "test/integration/drill-sandbox-runtime.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 11,
+      "raisedLimits": []
+    },
+    "test/integration/drill-service-error.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 10,
+      "raisedLimits": []
+    },
+    "test/integration/drill-stale-acceptance.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/drill-standing-check.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 5,
+      "raisedLimits": []
+    },
+    "test/integration/drill-status-words.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/integration/drill-stop.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 4,
+      "raisedLimits": []
+    },
+    "test/integration/drill-tryout.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/integration/drill-uncovered-defect.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 3,
+      "raisedLimits": []
+    },
+    "test/integration/drill-usage.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 4,
+      "raisedLimits": []
+    },
+    "test/integration/drill-wait.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 10,
+      "raisedLimits": []
+    },
+    "test/integration/drill-walls.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 14,
+      "raisedLimits": []
+    },
+    "test/integration/init.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 20,
+      "raisedLimits": []
+    },
+    "test/integration/live-claude-code-dry.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/live-roles-dry.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/live-script.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 1,
+      "raisedLimits": []
+    },
+    "test/integration/machine-settings.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 13,
+      "raisedLimits": []
+    },
+    "test/integration/orders.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/integration/phase1-gate.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 4,
+      "raisedLimits": []
+    },
+    "test/integration/service.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 8,
+      "raisedLimits": []
+    },
+    "test/integration/setup.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 12,
+      "raisedLimits": []
+    },
+    "test/contract/login-renewal.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 0,
+      "raisedLimits": []
+    },
+    "test/contract/login-show.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/contract/machine-settings.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 6,
+      "raisedLimits": []
+    },
+    "test/contract/setup.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/contract/tryout.test.ts": {
+      "covers": "to be written in slice 4",
+      "whyNotUnit": "to be written in slice 4",
+      "services": 2,
+      "raisedLimits": []
+    }
+  },
+  "waits": [
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "negotiate: [{ ...AGREE, delayMs: 60_000 }]",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "scenarios: [slow] }, rules(), [...SETTINGS, '--call-timeout', '3']",
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "delayMs: 60_000 }],",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "judging([slow], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']",
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "commands: [{ ...COMMANDS, delayMs: 60_000 }]",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "Judge second slow', { judge: [{ ...passing(['{{run:1}}']), delayMs: 60_000 }] }",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "judging([slowFirst, noFirst, slowSecond, noSecond]",
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "judging([judged('Judge flow')], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']",
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+    },
+    {
+      "file": "test/integration/drill-claude-code-roles.test.ts",
+      "text": "seeded.judge?.[0] as object), delayMs: 60_000",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code.test.ts",
+      "text": "times out at work', intake: [proposal], execute: [{ answer: doneAnswer(), delayMs: 60_000 }]",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code.test.ts",
+      "text": "{ answer: change('total'), delayMs: 60_000 }",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-code.test.ts",
+      "text": "settings: ['--call-timeout', '3']",
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+    },
+    {
+      "file": "test/integration/drill-claude-login-exchange.test.ts",
+      "text": "delayMs: 2500",
+      "reason": "a real run of the stand-in that takes 2.5 s while a start and a look are held; the test waits for it, so this is a real wait (the exchange has to outlast it, and the held calls must not be ended by their own limit)"
+    },
+    {
+      "file": "test/integration/drill-claude-login-exchange.test.ts",
+      "text": "settings: ['--call-timeout', '4'] });",
+      "reason": "the time limit of a call (4 s), above the 2.5 s run and below the time held plus the run: the test shows that a held call is not ended by its own limit; no wait is spent on the limit"
+    },
+    {
+      "file": "test/integration/drill-claude-login-exchange.test.ts",
+      "text": "'--billing', BILLING, '--call-timeout', '4'",
+      "reason": "the call limit given when the executor is chosen (4 s), as in the exchange test above; no call of this test runs out to it, so no wait is spent on it"
+    },
+    {
+      "file": "test/integration/drill-claude-login-exchange.test.ts",
+      "text": "delayMs: 4000",
+      "reason": "a real run of the stand-in that takes 4 s; the call limit is 9 s, so the run ends by itself, and the test waits for it ('the work of A to end'): a real wait"
+    },
+    {
+      "file": "test/integration/drill-claude-login-exchange.test.ts",
+      "text": "delayMs: 60_000 }], execute: []",
+      "reason": "held until the call's time limit stops it; never waited out"
+    },
+    {
+      "file": "test/integration/drill-claude-login-exchange.test.ts",
+      "text": "'--call-timeout', '9'",
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (9 s); B ends by it, and the test waits for that"
+    },
+    {
+      "file": "test/integration/drill-claude-login-renewal.test.ts",
+      "text": "Bun.sleep(1500)",
+      "reason": "a real wait: it gives the service time to retry, so that the test can see that it retried nothing while a renewal is held; no condition shows an absence"
+    },
+    {
+      "file": "test/integration/drill-claude-login-renewal.test.ts",
+      "text": "delayMs: 1000 }]",
+      "reason": "a real delay of the stand-in's renewal (1 s) so that two renewals join the queue before the first one starts; the test waits for the outcome"
+    },
+    {
+      "file": "test/integration/drill-claude-login-renewal.test.ts",
+      "text": "renewal: [{ delayMs: 120_000 }]",
+      "reason": "held until the call's renewal limit stops it; never waited out (the test shortens the renewal limit to 2 s with a test time)"
+    },
+    {
+      "file": "test/integration/drill-model-api.test.ts",
+      "text": "'--call-timeout', '600'",
+      "reason": "a value handed to the choose command and read back in its answer; no call waits for it"
+    },
+    {
+      "file": "test/integration/init.test.ts",
+      "text": "'--call-timeout', '600'",
+      "reason": "a value handed to the setup command and read back in its answer; no call waits for it"
+    },
+    {
+      "file": "test/unit/ladder.test.ts",
+      "text": "resumePlan(limits, 0, 0), { delayMs: 30_000 }",
+      "reason": "a value handed to the rule and compared with its answer; nothing is waited for"
+    },
+    {
+      "file": "test/unit/ladder.test.ts",
+      "text": "resumePlan(limits, 1, 30_000), { delayMs: 60_000 }",
+      "reason": "a value handed to the rule and compared with its answer; nothing is waited for"
+    },
+    {
+      "file": "test/unit/ladder.test.ts",
+      "text": "resumePlan(limits, 2, 90_000), { delayMs: 120_000 }",
+      "reason": "a value handed to the rule and compared with its answer; nothing is waited for"
+    },
+    {
+      "file": "test/unit/ladder.test.ts",
+      "text": "3_600_000 - 60_000), { delayMs: 60_000 }",
+      "reason": "a value handed to the rule and compared with its answer; nothing is waited for"
+    },
+    {
+      "file": "test/unit/limit-wait.test.ts",
+      "text": "row({ cutOffs: 2 })), { delayMs: 30_000 }",
+      "reason": "a value handed to the rule and compared with its answer; nothing is waited for"
+    }
+  ]
+}
