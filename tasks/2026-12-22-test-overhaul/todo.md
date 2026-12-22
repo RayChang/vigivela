@@ -44,9 +44,9 @@ The plan is `plan.md` in this folder. This file holds the owner's decisions, the
 - [x] Slice 2 decisions shown to the owner (see Decisions).
 - [x] Slice 2, T1 (G3): `scripts/test-suite.ts`, `scripts/test-budget.ts`, `test/budget.json`, `package.json`, `test/unit/test-budget.test.ts`; verifier PASS.
 - [x] Slice 2, T2 (G1, G2): `test/drills.json`, `test/unit/drill-registry.test.ts`; verifier PASS (three `reason` texts corrected after it).
-- [ ] Each guard seen red once on purpose, output kept (a drill file without an entry; a `Bun.sleep(1500)` in a drill; a file ceiling below its time, red after its run alone; a whole-run ceiling set low, a warning on the first run and red on the second).
+- [x] Each guard seen red once on purpose, output kept (a drill file without an entry; a `Bun.sleep(1500)` in a drill; a file ceiling below its time, red after its run alone; a whole-run ceiling set low, a warning on the first run and red on the second).
 - [x] `AGENTS.md`: the budget and the registry, a few lines.
-- [ ] Three whole runs in a row on each machine, 0 fail and the budget green.
+- [x] Three whole runs in a row on each machine, 0 fail and the budget green.
 
 ## Working notes
 
@@ -110,4 +110,20 @@ Every run's conformance step: same results as MemorySaver.
 - G3 (`scripts/test-budget.ts`, `scripts/test-suite.ts`, `test/budget.json`): built by a Sonnet worker, verified PASS. The verifier recomputed both run medians (Linux 828.8 s, the Mac 210.5 s) and every file's median from the reports, and ran the guard for real: a unit file far over its ceiling stayed red after its run alone (1.26 s alone against 0.01 s); `drill-stop` at a ceiling of 10 s was over in the report (10.48 s) and fine alone (8.87 s), so a notice and not red; a whole-run ceiling of 800 s warned on the first check and was red on the second; a measured run of 500 s was red at once; 19 files over were red at once with nothing run again; the lock refused a live process, replaced a dead one's lock and refused unreadable ones; importing the runner starts nothing. Exceptions: 6 on Linux, 9 on the Mac, each with a reason the verifier checked against the code for five of them.
 - G1 and G2 (`test/drills.json`, `test/unit/drill-registry.test.ts`): built by a Sonnet worker, verified PASS: 74 drill entries equal to the files, all 74 service counts recounted, 28 fixed waits each matching one line; four mutations red (an entry removed, a count changed, a stale entry, the placeholder after slice 4). The verifier found two wrong reasons and one loose one in `drill-claude-login-exchange.test.ts` (the 4 s call limit at line 370 shows that a held call is NOT ended by its limit; the 4 s run at line 500 ends by itself under a 9 s limit; the limit at line 415 is never run out to); corrected from the code. Red demonstrations kept by the worker: an unregistered drill file, and a `Bun.sleep(1500)` added to `drill-stop`.
 - The two new unit files were measured at `71cf4fe` with three parallel unit runs on each machine (median): `test-budget.test.ts` 0.010 s on Linux and 0.009 s on the Mac, `drill-registry.test.ts` 0.225 s and 0.049 s; ceilings by the formula, 5.1 to 5.3 s. On Linux the file suite of `test-budget.test.ts` reads 0.005 s by its own `time` and 0.010 s with its parts: the same junit shape as above.
+
+### Slice 2 acceptance (`7a470cf`, `bun run test`, three runs in a row on each machine)
+
+| Machine | Run | Wall | Pass / skip / fail | Whole run (junit) against ceiling | Load at start |
+|---|---|---|---|---|---|
+| Linux, Bun 1.3.14 | g1 | 843 s | 1493 / 25 / 0 | 840.6 s / 1036 s, ok | 0.96 |
+| Linux | g2 | 834 s | 1493 / 25 / 0 | 832.6 s / 1036 s, ok | 5.7 |
+| Linux | g3 | 846 s | 1493 / 25 / 0 | 844.1 s / 1036 s, ok | 5.89 |
+| Mac, Bun 1.4.5 | g1 | 233 s | 1467 / 51 / 0 | 232.1 s / 263.2 s, ok | 1.4 |
+| Mac | g2 | 245 s | 1467 / 51 / 0 | 243.8 s / 263.2 s, ok | 9.49 |
+| Mac | g3 | 231 s | 1467 / 51 / 0 | 229.9 s / 263.2 s, ok | 9.92 |
+
+- Every run: no file or test over its ceiling; conformance the same as MemorySaver; the steps in the designed order (build, tests, conformance, budget).
+- The Mac's whole runs took 230 to 244 s against the 210.5 s measured at `f9d3641` (`bun test` called directly then), about a tenth more, the first with the machine nearly idle. Not explained: the 19 new unit tests take well under a second. Watched in the next slices; if it persists, the budget warns.
+- The red demonstrations of the guards are the verifiers' and the G1/G2 worker's (Results above): a file over alone, a file over only in the run, the whole run's two steps and its red at once, more than three files, an unregistered drill, a new fixed wait.
+- Slice 2 is done. Next: slice 3 (cheaper drills), shown to the owner first.
 
