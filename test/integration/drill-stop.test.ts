@@ -91,9 +91,10 @@ test('a used-up attempt limit blocks with the reason and next action; failing it
   assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr);
   const [act] = entries('shutdown');
   assert.equal(act?.outcome, 'done');
-  assert.deepEqual(entries('service.stop').map((e) => JSON.parse(e.payload)), [{ start: start.entry_id, by: 'person', act: act?.entry_id }]);
-  // The CLI is answered before the service has ended: its last line follows.
+  // The CLI is answered before the service has ended: its last line follows, and the stop's entry comes before that
+  // line, so it is read only once the line is there.
   await waitFor('the last line of the service', async () => (/service stopped \(asked by a person\)/.test(d.service.log()) ? true : undefined));
+  assert.deepEqual(entries('service.stop').map((e) => JSON.parse(e.payload)), [{ start: start.entry_id, by: 'person', act: act?.entry_id }]);
 });
 
 test('a used-up token budget stops work before it starts', async () => {
