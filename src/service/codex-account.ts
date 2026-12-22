@@ -48,7 +48,7 @@ export function fixtureCodexPolicy(fixture: CodexAccountFixture): CodexLaunchPol
 interface Deps {
   home: CodexHome;
   recheck: () => CodexHome;
-  policy: CodexLaunchPolicy | null;
+  policy: () => CodexLaunchPolicy | null;
   env: NodeJS.ProcessEnv;
   scratch: string;
   accountKeyPath: string;
@@ -68,8 +68,8 @@ export class CodexAccount {
   private stopping = false;
   private blocked = false;
   constructor(deps: Deps) { this.deps = deps; }
-  get program(): string | null { return this.deps.policy?.program ?? findProgram('codex', this.deps.env.PATH); }
-  get enabled(): boolean { return !this.stopping && !this.blocked && this.deps.recovered && this.deps.policy?.version === CODEX_VERSION && this.deps.home.ok && this.walled; }
+  get program(): string | null { return this.deps.policy()?.program ?? findProgram('codex', this.deps.env.PATH); }
+  get enabled(): boolean { return !this.stopping && !this.blocked && this.deps.recovered && this.deps.policy()?.version === CODEX_VERSION && this.deps.home.ok && this.walled; }
   private home(): CodexHome {
     const current = this.deps.recheck();
     if (current.ok && this.deps.home.ok && current.dir === this.deps.home.dir) return current;
@@ -100,7 +100,7 @@ export class CodexAccount {
   }
 
   private policy(): CodexLaunchPolicy {
-    const policy = this.deps.policy;
+    const policy = this.deps.policy();
     if (!this.enabled || !policy) throw new CodexFailure('confinement', CODEX_LOGIN_PENDING);
     return policy;
   }
@@ -198,7 +198,7 @@ export class CodexAccount {
   }
 
   async probe(dir?: string): Promise<ClaudeCodeHost> {
-    const base = { program: this.program, version: this.deps.policy?.version ?? null, billingSource: null };
+    const base = { program: this.program, version: this.deps.policy()?.version ?? null, billingSource: null };
     const home = this.home();
     if (!this.enabled || !home.ok) return { ...base, status: 'unavailable', detail: this.show().reason };
     const stage = join(dirname(home.enclosing), basename(home.enclosing) + '-new', 'login');
@@ -211,7 +211,7 @@ export class CodexAccount {
   }
 
   private async probeOnce(selected: string): Promise<ClaudeCodeHost> {
-    const base = { program: this.program, version: this.deps.policy?.version ?? null, billingSource: null };
+    const base = { program: this.program, version: this.deps.policy()?.version ?? null, billingSource: null };
     if (!privateCodexAuth(selected)) return { ...base, status: 'login_required', detail: 'Vigivela has no usable Codex login.' };
     try {
       const observation = await this.control(selected, [this.program!, ...CODEX_AUTH_ARGS, 'app-server'], true, async child => {

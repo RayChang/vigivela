@@ -23,8 +23,8 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 
 - [x] T1 strict answer formats for Codex, stand-in made strict (red first)
 - [x] T2 notifications of 0.179.0 and kept failure reasons (red first)
-- [ ] T3 the service prepares Codex again after the wall is looked for again (red first)
-- [ ] Lesson captured in the KB (the stand-in did not hold the provider's rules)
+- [x] T3 the service prepares Codex again after the wall is looked for again (red first)
+- [x] Lessons captured in the KB (`kb/wiki/lessons/real-executors.md`, four entries)
 - [ ] Whole suite on Linux and on the Mac, budget green on both
 - [ ] Day 0 resumed on Linux with a copy of this branch: one small order, stale token, logout
 - [ ] The same on the Mac
@@ -40,9 +40,12 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 ## Follow-ups
 
 - `masked()` (`src/executor/masking.ts`) hides `Bearer` tokens, `sk-` keys and addresses, but not a bare JWT or other opaque token; a provider error that echoed one would pass into a record. Shared with Claude Code's adapter, not introduced here (verifier remark on T2).
+- `selectCodexPolicy` (`src/executor/codex-launch.ts`) is now used only by its own unit test; the holder does the same selection. Remove both together (T3 verifier remark).
+- `CodexPolicyHolder` does not guard a prepare still in flight when `release` runs; unreachable in the service (stop waits for every answer first), cheap to harden. A retry after a wall look may hold the service up to 5 s (`spawnSync` of `codex --version`), once per look and only while none is held.
 - `short` and its 600-character bound now exist in `claude-code.ts`, `model-api.ts` and `codex-protocol.ts`; one shared helper would keep them equal.
 
 ## Results
 
 - **T1 (2026-12-23).** `src/executor/codex-schema.ts` (`strict`, `relaxed`); `CodexExecutor.call` sends `strict(schema)` and returns `relaxed(answer, schema)`; the stand-in refuses a non-strict schema with the provider's words and answers with every key. Red: on `9176c8d` with the new stand-in, `drill-codex` 0 pass 2 fail (timeouts); the same base with only the stand-in's strictness check off, 2 pass 0 fail, so the red is the refusal. Green: `bun run typecheck` pass; `test/unit/codex.test.ts` 11 pass; `drill-codex` 2 pass. Verifier: PASS, no defects; remarks: the unit check does not descend into `anyOf` (no schema has one) and an `enum` without a `type` takes the `anyOf` branch (valid).
 - **T2 (2026-12-23).** `runTurn` accepts the six informational notifications of 0.179.0, bound to the turn's thread and turn; `model/rerouted` records the new model and fails as billing when the owner named another; every failure keeps a reason Vigivela wrote (`CodexFault`), the provider's words masked and cut at 600 characters, the method only for an unexpected message, fixed sentences for stopped, timed out and foreign errors. The stand-in sends `turn/moderationMetadata`. Red: the two new unit tests failed on the old code; on `0e22d79` with the new stand-in `drill-codex` 0 pass 2 fail, and 2 pass with only that notification removed. A first verifier FAILED it on test gaps (the catch of `CodexExecutor.call`; a non-string or over-long `toModel`); a second worker (high effort) added tests for both and showed each fails when its behaviour is broken. Second verifier: PASS, no defects. `test/unit/codex.test.ts` 15 pass, `drill-codex` 2 pass, typecheck pass.
+- **T3 (2026-12-23).** `CodexPolicyHolder` (`src/executor/codex-launch.ts`) holds the prepared Codex executable: prepare once, try again only while none is held, one attempt shared, release once. `CodexAccount` reads the policy through it; `server.ts` prepares at start as before and again after each look for the wall while none is held, and releases through it. Red: the new unit tests could not load (the class did not exist). Green: typecheck pass; `codex-launch` and `codex` unit tests 25 pass; `drill-codex` 2 pass. Verifier: PASS, no defects; it traced the live flow (setup sets the wall, looks for it again, lists the executors) and found Codex listed in the same run (`src/cli/setup.ts:226-228`, `src/service/server.ts:796-806`, `src/service/codex-account.ts:72`); no test drives the server wiring.

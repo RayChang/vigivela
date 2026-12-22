@@ -56,7 +56,7 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { CODEX_CLI, CodexExecutor } from '../executor/codex.ts';
 import { checkCodexHome, CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
-import { CODEX_NATIVE_RELEASED, codexOwnerPaths, selectCodexPolicy, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
+import { CODEX_NATIVE_RELEASED, CodexPolicyHolder, codexOwnerPaths, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
 import { CodexAccount, fixtureCodexPolicy, recoverCodexControls, type CodexAccountFixture } from './codex-account.ts';
 import { isRecord } from '../executor/brief.ts';
 import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
@@ -752,16 +752,17 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           });
   const readCredential = credentialReader(process.env, paths.stateDir);
   const codexTurns = new Turns();
-  const codexPolicy = await selectCodexPolicy(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async () => {
+  const codexPolicy = new CodexPolicyHolder(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async () => {
     const source = findProgram('codex', process.env.PATH);
     if (source === null) throw new Error('Codex CLI is unavailable.');
     return stageNativeCodexPolicy(source, hidden, wall);
-  }).catch(() => { log('codex: the qualified executable could not be prepared'); return null; });
+  });
+  await codexPolicy.prepare().catch(() => { log('codex: the qualified executable could not be prepared'); });
   const releaseCodexPolicy = (): void => {
-    try { codexPolicy?.release(); }
+    try { codexPolicy.release(); }
     catch { log('codex: the disposable executable could not be removed'); }
   };
-  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: codexPolicy, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
@@ -796,6 +797,13 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       const inputs = wallKeeper.inputsNow();
       await lookForWallAgain(wall, { detect: () => detect(inputs), running: () => workRunning(db), inputs, nothing: NOTHING, log, errors: keeper });
       log(`wall: looked for again (directories from ${inputs.source === 'none' ? 'nowhere' : inputs.source === 'machine' ? "the machine's settings" : 'VIGIVELA_WALL_READ'}): ${describeWall(wall)}`);
+      // The wall may only now be in force: prepare the Codex executable again if it could not be.
+      if (codexPolicy.current === null) {
+        await codexPolicy.prepare().then(
+          policy => { if (policy) log('codex: the qualified executable was prepared'); },
+          () => log('codex: the qualified executable could not be prepared'),
+        );
+      }
     },
   };
   // The adapter of a candidate executor, for a try-out: the kinds the registry makes for a project's choice, with the

@@ -2,7 +2,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { codexOperationPlan, codexOwnerPaths, loginBridgeRead, selectCodexPolicy, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
+import { CodexPolicyHolder, codexOperationPlan, codexOwnerPaths, loginBridgeRead, selectCodexPolicy, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
 import { CODEX_VERSION } from '../../src/executor/codex-protocol.ts';
 import { codexLoginEnvironment } from '../../src/executor/codex-login.ts';
 import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
@@ -144,4 +144,41 @@ test('an external bridge receives only its installation directory already approv
   assert.deepEqual(loginBridgeRead(bridge, ['/package-manager/Cellar/socat/1']), ['/package-manager/Cellar/socat/1']);
   assert.throws(() => loginBridgeRead(bridge, ['/unrelated']), /approved wall directories/);
   assert.deepEqual(loginBridgeRead('/usr/bin/socat', []), []);
+});
+
+function policyOf(released: { count: number }): CodexLaunchPolicy {
+  return { kind: 'native', program: '/staged/codex', version: CODEX_VERSION, read: ['/staged/codex'], release() { released.count += 1; } };
+}
+
+test('a Codex executable that could not be prepared is prepared again on request, kept once held, and freed once', async () => {
+  const freed = { count: 0 };
+  let calls = 0;
+  const holder = new CodexPolicyHolder(null, async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('no wall yet');
+    return policyOf(freed);
+  }, true);
+  await assert.rejects(holder.prepare(), /no wall yet/);
+  assert.equal(holder.current, null);
+  const held = await holder.prepare();
+  assert.equal(holder.current, held);
+  assert.equal(calls, 2);
+  assert.equal(await holder.prepare(), held);
+  assert.equal(calls, 2, 'a held policy is never staged twice');
+  holder.release();
+  holder.release();
+  assert.equal(freed.count, 1);
+  assert.equal(holder.current, null);
+});
+
+test('with native Codex not released, preparing again never stages anything, and the fixture is held', async () => {
+  const never = async (): Promise<CodexLaunchPolicy> => { throw new Error('Native discovery must not run.'); };
+  const holder = new CodexPolicyHolder(null, never);
+  assert.equal(await holder.prepare(), null);
+  assert.equal(await holder.prepare(), null);
+  assert.equal(holder.current, null);
+  const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: [], release() {} };
+  const withFixture = new CodexPolicyHolder(fixture, never);
+  assert.equal(await withFixture.prepare(), fixture);
+  assert.equal(withFixture.current, fixture);
 });

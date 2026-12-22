@@ -27,6 +27,36 @@ export async function selectCodexPolicy(fixture: CodexLaunchPolicy | null, nativ
   return fixture ?? (CODEX_NATIVE_RELEASED ? await native() : null);
 }
 
+// Owns the policy now in force. Preparing happens once; asking again helps
+// only while none is held (a failed first try, typically before a wall was in
+// force). A held policy is kept and never staged twice.
+export class CodexPolicyHolder {
+  private held: CodexLaunchPolicy | null = null;
+  private pending: Promise<CodexLaunchPolicy | null> | null = null;
+  private readonly fixture: CodexLaunchPolicy | null;
+  private readonly native: () => Promise<CodexLaunchPolicy>;
+  private readonly released: boolean;
+  constructor(fixture: CodexLaunchPolicy | null, native: () => Promise<CodexLaunchPolicy>, released: boolean = CODEX_NATIVE_RELEASED) {
+    this.fixture = fixture;
+    this.native = native;
+    this.released = released;
+  }
+  get current(): CodexLaunchPolicy | null { return this.held; }
+  // Rejects when the preparation fails; nothing is then held.
+  prepare(): Promise<CodexLaunchPolicy | null> {
+    if (this.held) return Promise.resolve(this.held);
+    this.pending ??= (this.fixture ? Promise.resolve(this.fixture) : this.released ? this.native() : Promise.resolve(null))
+      .then(policy => { this.held = policy; return policy; })
+      .finally(() => { this.pending = null; });
+    return this.pending;
+  }
+  release(): void {
+    const policy = this.held;
+    this.held = null;
+    policy?.release();
+  }
+}
+
 export function codexOwnerPaths(env: NodeJS.ProcessEnv): string[] {
   const paths = [join(env.HOME || homedir(), '.codex')];
   if (env.CODEX_HOME) paths.push(resolve(env.CODEX_HOME));
