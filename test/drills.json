@@ -455,7 +455,7 @@
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
       "text": "scenarios: [slow] }, rules(), [...SETTINGS, '--call-timeout', '3']",
-      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s); the drill shortens it with the test time call_limit_ms (0.5 s or 2 s), and that shorter limit is what the test waits for"
     },
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
@@ -465,7 +465,7 @@
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
       "text": "judging([slow], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']",
-      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s); the drill shortens it with the test time call_limit_ms (0.5 s or 2 s), and that shorter limit is what the test waits for"
     },
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
@@ -480,12 +480,12 @@
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
       "text": "judging([slowFirst, noFirst, slowSecond, noSecond]",
-      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s); the drill shortens it with the test time call_limit_ms (2 s), and that shorter limit is what the test waits for"
     },
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
       "text": "judging([judged('Judge flow')], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']",
-      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s); the drill shortens it with the test time call_limit_ms (0.5 s or 2 s), and that shorter limit is what the test waits for"
     },
     {
       "file": "test/integration/drill-claude-code-roles.test.ts",
@@ -505,27 +505,27 @@
     {
       "file": "test/integration/drill-claude-code.test.ts",
       "text": "settings: ['--call-timeout', '3']",
-      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s)"
+      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (3 s); the drill shortens it with the test time call_limit_ms (0.5 s or 2 s), and that shorter limit is what the test waits for"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
-      "text": "delayMs: 2500",
-      "reason": "a real run of the stand-in that takes 2.5 s while a start and a look are held; the test waits for it, so this is a real wait (the exchange has to outlast it, and the held calls must not be ended by their own limit)"
+      "text": "delayMs: 1500",
+      "reason": "a real run of the stand-in that takes 1.5 s while a start and a look are held; the test waits for it, so this is a real wait (the exchange has to outlast it, and the held calls must not be ended by their own limit, 2.5 s with call_limit_ms)"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
-      "text": "settings: ['--call-timeout', '4'] });",
-      "reason": "the time limit of a call (4 s), above the 2.5 s run and below the time held plus the run: the test shows that a held call is not ended by its own limit. The first call (`wait: true`) is ended by this limit and the test waits for that, so 4 s are waited out in real time (corrected in slice 5; it said no wait was spent)"
+      "text": "settings: ['--call-timeout', '4'], env: { VIGIVELA_TEST_TIMES: 'call_limit_ms=2500' }",
+      "reason": "the executor's call limit as the owner sets it (4 s); the drill shortens it to 2.5 s with call_limit_ms, above the 1.5 s run and below the time held plus the run, so a held call is shown not to be ended by its own limit. The first call (`wait: true`) is ended by the 2.5 s limit and the test waits for that"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
       "text": "'--billing', BILLING, '--call-timeout', '4'",
-      "reason": "the call limit given when the executor is chosen (4 s), as in the exchange test above; the first call (`wait: true`) is ended by it and the logout waits for that, so 4 s are waited out in real time (corrected in slice 5; it said no call ran out to it)"
+      "reason": "the call limit given when the executor is chosen (4 s); the drill shortens it to 2.5 s with call_limit_ms, the first call (`wait: true`) is ended by that and the logout waits for it"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
-      "text": "delayMs: 4000",
-      "reason": "a real run of the stand-in that takes 4 s; the call limit is 9 s, so the run ends by itself, and the test waits for it ('the work of A to end'): a real wait"
+      "text": "delayMs: 2000",
+      "reason": "a real run of the stand-in that takes 2 s; the call limit is 5 s (the executor's 9 s, shortened with call_limit_ms), so the run ends by itself, and the test waits for it ('the work of A to end'): a real wait"
     },
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
@@ -535,7 +535,7 @@
     {
       "file": "test/integration/drill-claude-login-exchange.test.ts",
       "text": "'--call-timeout', '9'",
-      "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (9 s); B ends by it, and the test waits for that"
+      "reason": "the executor's call limit as the owner sets it (9 s); the drill shortens it to 5 s with call_limit_ms so that a held call is stopped by it; the held call is never waited out in full, B ends by the limit, and the test waits for that"
     },
     {
       "file": "test/integration/drill-claude-login-renewal.test.ts",

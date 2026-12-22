@@ -365,9 +365,11 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 test.skipIf(!canTalk)('(16) the exchange waits for a running call while a start and a look are held, none of the held is ended by its own time limit, and they go on with the new login', async () => {
   const hold = { match: 'alpha file', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] };
-  // The held call runs 2.5 s, the limit of a call is 4 s, and it is held for more than 1.5 s: held and run together are over the limit.
-  const next = { match: 'beta file', intake: [{ answer: proposalAnswer(), delayMs: 2500 }], execute: [] };
-  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [hold, next] }), {}, { settings: ['--call-timeout', '4'] });
+  // The held call runs 1.5 s, the limit of a call is 2.5 s (the executor is set with 4 s; the drill shortens it, `call_limit_ms`),
+  // and it is held for more than 1 s: held and run together are over the limit. It is held until the running call ends by
+  // the limit, 2.5 s after it began, less the time the login command and the second order took to come (a fraction of a second).
+  const next = { match: 'beta file', intake: [{ answer: proposalAnswer(), delayMs: 1500 }], execute: [] };
+  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [hold, next] }), {}, { settings: ['--call-timeout', '4'], env: { VIGIVELA_TEST_TIMES: 'call_limit_ms=2500' } });
   putFormer(d.sb);
   const before = snapshot(loginDirOf(d.sb));
   const orderId = await submit(d, 'Write the alpha file');
@@ -410,7 +412,8 @@ test.skipIf(!canTalk)('(16) the exchange waits for a running call while a start 
 test.skipIf(!canTalk)('(16) logout waits for a running call while a start and a look are held, then signs out; what was held goes on and finds no login', async () => {
   const hold = { match: 'alpha file', intake: [{ answer: proposalAnswer() }], execute: [{ wait: true }] };
   const next = { match: 'beta file', intake: [{ answer: proposalAnswer() }], execute: [] };
-  const d: ClaudeDrill = await setupClaude(base({ tokens: TOKENS, scenarios: [hold, next] }), {}, { choose: false });
+  // The executor is set with 4 s; the drill shortens the limit the service applies to 2.5 s (`call_limit_ms`).
+  const d: ClaudeDrill = await setupClaude(base({ tokens: TOKENS, scenarios: [hold, next] }), {}, { choose: false, env: { VIGIVELA_TEST_TIMES: 'call_limit_ms=2500' } });
   putFormer(d.sb);
   assert.equal((await choose(d, 'claude-code', ['--billing', BILLING, '--call-timeout', '4'])).code, 0);
   const orderId = await submit(d, 'Write the alpha file');
@@ -488,7 +491,9 @@ test.skipIf(!canTalk)('(16) breaking the command off while the exchange waits le
 });
 
 test.skipIf(!canTalk)('(16) an order a person cancels while the evaluator\'s start is held runs no evaluator once the exchange is made', async () => {
-  // The order A reaches judgment with the evaluator asked; B holds a long call that its own limit ends.
+  // The order A reaches judgment with the evaluator asked; B holds a long call that its own limit ends. A's work runs 2 s
+  // (and about a second more behind the wall), within the limit of a call, 5 s (the executor is set with 9; the drill
+  // shortens it, `call_limit_ms`), and it ends well before B's limit does, so the exchange is still waited for then.
   const criteria = [
     { id: 'A', expected: 'result.txt says alpha', check: 'text_contains', path: 'result.txt', text: 'alpha' },
     { id: 'H', expected: 'result.txt reads kindly', check: 'human', instructions: 'Look at it.' },
@@ -497,7 +502,7 @@ test.skipIf(!canTalk)('(16) an order a person cancels while the evaluator\'s sta
     match: 'alpha file',
     intake: [{ answer: proposalAnswer({ goal: 'Write the result.', deliverables: [{ path: 'result.txt', description: 'The result.' }], criteria }) }],
     negotiate: [{ answer: { kind: 'agree', procedures: [{ criterionId: 'H', procedure: 'Print result.txt and see that it reads kindly.' }], needsPerson: [] } }],
-    execute: [{ answer: doneAnswer(), edits: [{ path: 'result.txt', content: 'alpha\n' }], delayMs: 4000 }],
+    execute: [{ answer: doneAnswer(), edits: [{ path: 'result.txt', content: 'alpha\n' }], delayMs: 2000 }],
     commands: [{ answer: { kind: 'commands', commands: [{ criterionId: 'H', argv: ['cat', 'result.txt'] }] } }],
     judge: [{ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: ['{{run:1}}'], note: 'Kind.' }] } }],
   };
@@ -505,7 +510,7 @@ test.skipIf(!canTalk)('(16) an order a person cancels while the evaluator\'s sta
   // The turns the service held, one snapshot per change (VIGIVELA_TEST_TURNS_FILE, a test-only view).
   const turnsFile = join(tmpdir(), `vigivela-turns-${process.pid}-judge-held`);
   rmSync(turnsFile, { force: true });
-  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [judged, long] }), {}, { env: { VIGIVELA_TEST_TURNS_FILE: turnsFile }, settings: ['--max-attempts', '6', '--max-tokens', '150000', '--call-timeout', '9'], wall: 'srt' });
+  const d: ClaudeDrill = await setupClaude(base({ authLogin: { marker: NEW_WORD, auth: SUBSCRIPTION }, scenarios: [judged, long] }), {}, { env: { VIGIVELA_TEST_TURNS_FILE: turnsFile, VIGIVELA_TEST_TIMES: 'call_limit_ms=5000' }, settings: ['--max-attempts', '6', '--max-tokens', '150000', '--call-timeout', '9'], wall: 'srt' });
   await acceptPolicy(d, {
     gates: { start: 'auto', change: 'auto', unblock: 'auto', accept: 'shadow' },
     acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },

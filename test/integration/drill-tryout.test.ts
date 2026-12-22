@@ -288,14 +288,15 @@ test('a request that is not a choice at all is refused as a request, and records
 });
 
 test('the time limit passes: the process is stopped and recorded as ended, and the try-out fails as timeout', async () => {
-  const m = await machine({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ wait: true }] }] });
+  // The candidate is set with 2 seconds; the drill shortens the limit the service applies to 0.5 (the test time `call_limit_ms`).
+  const m = await machine({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [{ wait: true }] }] }, { env: { VIGIVELA_TEST_TIMES: 'call_limit_ms=500' } });
   await change(m.sb, { defaultExecutor: CLAUDE });
   const before = await show(m.sb);
   const started = Date.now();
   const failed = await tryout(m.sb, { ...CLAUDE, callTimeoutSeconds: 2 }, true);
   assert.equal(failed.body.outcome, 'failed', JSON.stringify(failed.body));
   assert.equal(failed.body.failure?.kind, 'timeout');
-  assert.match(failed.body.failure?.reason ?? '', /2 second/);
+  assert.match(failed.body.failure?.reason ?? '', /0\.5 second/);
   assert.ok(Date.now() - started < 15_000);
   const pid = Number(readFileSync(join(m.fake.dir, 'waiting'), 'utf8'));
   await waitFor('the program to have ended', async () => (isAlive(pid) ? undefined : true));

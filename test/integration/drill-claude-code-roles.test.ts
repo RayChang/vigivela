@@ -109,6 +109,14 @@ const worker = (w: Words, match: string): NonNullable<FakeScript['scenarios']>[n
 
 const FILES = { 'README.md': 'A project.\n' };
 
+// The drills that show the time limit of a call of Claude Code give the service a shorter one (the test time
+// `call_limit_ms`, src/core/test-times.ts) and still set the executor with `--call-timeout 3`: the record shows what the
+// owner set, the service stops a call at the smaller. A judgment call holds two runs of the stand-in, which with the wall
+// take close to a second each (a limit of 1 second stopped the first run of the call), so its limit leaves them room: 2
+// seconds, against a stand-in that is held a minute.
+const SHORT_LIMIT = { VIGIVELA_TEST_TIMES: 'call_limit_ms=500' };
+const JUDGE_LIMIT = { VIGIVELA_TEST_TIMES: 'call_limit_ms=2000' };
+
 // What the worker says in its messages: a word, and a key of a known shape.
 const SAID = 'MARK-SAID';
 const SAID_KEY = 'sk-markedsaidkey0123456789';
@@ -124,8 +132,8 @@ function keptRuns(d: Pick<ClaudeDrill, 'sb'>, kind: CallKind): (StoredRun & { ru
   }
 }
 
-async function drill(script: FakeScript, policy: Record<string, unknown> = rules(), settings: string[] = SETTINGS): Promise<ClaudeDrill> {
-  const d = await setupClaude(script, FILES, { wall: 'srt', settings });
+async function drill(script: FakeScript, policy: Record<string, unknown> = rules(), settings: string[] = SETTINGS, env: Record<string, string> = {}): Promise<ClaudeDrill> {
+  const d = await setupClaude(script, FILES, { wall: 'srt', settings, env });
   await acceptPolicy(d, policy);
   return d;
 }
@@ -315,55 +323,66 @@ async function changeBillingAt(d: ClaudeDrill, script: FakeScript, probes: numbe
 
 const plainDraft = (w: Words = PLAIN): { answer: Record<string, unknown>; until: string } => ({ answer: draft(w), until: RELEASE });
 
-for (const [role, label] of [
-  ['negotiate', 'the evaluator at negotiation'],
-  ['arbitrate', 'the arbiter'],
-  ['resolve', 'the resolver'],
-] as const) {
-  test(`the billing source changed after the executor was chosen: ${label} is not started, and the call is unavailable (billing)`, async () => {
-    const base = worker(PLAIN, 'Billing flow');
-    // The work call just before the role call is the one the change falls in: it is kept running while the source changes.
-    const scenario = {
+// One service for the three roles: each case is an order of its own (its words pick its scenario), the source is set back
+// to the subscription and the release removed before it, and the order of the case before is left where it stopped.
+test('the billing source changed after the executor was chosen: the evaluator at negotiation, the arbiter and the resolver are not started, and the call is unavailable (billing)', async () => {
+  const cases = [
+    { role: 'negotiate', label: 'the evaluator at negotiation', match: 'Billing negotiate flow' },
+    { role: 'arbitrate', label: 'the arbiter', match: 'Billing arbitrate flow' },
+    { role: 'resolve', label: 'the resolver', match: 'Billing resolve flow' },
+  ] as const;
+  // The work call just before the role call is the one the change falls in: it is kept running while the source changes.
+  const scenarioOf = (role: (typeof cases)[number]['role'], match: string): NonNullable<FakeScript['scenarios']>[number] => {
+    const base = worker(PLAIN, match);
+    return {
       negotiate: { ...base, intake: [plainDraft()] },
       arbitrate: { ...base, execute: [{ answer: widening(PLAIN), until: RELEASE }] },
       resolve: { ...base, execute: [{ when: { promptHas: ['Why the previous result was sent back'] }, answer: doneAnswer(), edits: writing('two\n'), until: RELEASE }, { answer: doneAnswer(), edits: writing('one\n') }] },
     }[role];
-    const script: FakeScript = { auth: SUBSCRIPTION, scenarios: [scenario] };
-    const policy = role === 'negotiate' ? rules() : rules({ limits: { negotiationRounds: 0, resolutionRuns: 2 } });
-    const d = await drill(script, policy);
+  };
+  const script: FakeScript = { auth: SUBSCRIPTION, scenarios: cases.map((c) => scenarioOf(c.role, c.match)) };
+  const d = await drill(script, rules());
+  for (const { role, label, match } of cases) {
+    const said = `${role} (${label})`;
+    rmSync(join(d.fake.dir, RELEASE), { force: true });
+    await d.fake.set(script);
+    await acceptPolicy(d, role === 'negotiate' ? rules() : rules({ limits: { negotiationRounds: 0, resolutionRuns: 2 } }));
     const before = d.fake.calls().filter((c) => c.kind === 'auth').length;
-    const orderId = await submit(d, 'Billing flow: write the result');
+    const orderId = await submit(d, `${match}: write the result`);
     // Each call of the program asks who pays first: one for the intake call, one for each work call after it.
     await changeBillingAt(d, script, before + { negotiate: 1, arbitrate: 2, resolve: 3 }[role]);
     const call = await waitFor(`the ${role} call to be answered`, async () =>
       queryDb<{ purpose: string; outcome: string | null; response: string | null; process: string | null }>(d.sb, 'SELECT purpose, outcome, response, process FROM role_calls WHERE order_id = ? AND purpose = ? AND outcome IS NOT NULL', orderId, role)[0],
     );
-    assert.equal(call.outcome, 'unavailable');
-    assert.match(call.response ?? '', /"reason":"billing"/);
-    assert.match(call.response ?? '', /would now be paid for by api_key:ANTHROPIC_API_KEY; this project's executor was chosen with subscription:max\. The agent was not started\./);
-    assert.equal(call.process, null, 'no process was started for the call');
-    assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE role_call_id IS NOT NULL')[0]?.n, 0);
-  });
-}
+    assert.equal(call.outcome, 'unavailable', said);
+    assert.match(call.response ?? '', /"reason":"billing"/, said);
+    assert.match(call.response ?? '', /would now be paid for by api_key:ANTHROPIC_API_KEY; this project's executor was chosen with subscription:max\. The agent was not started\./, said);
+    assert.equal(call.process, null, `${said}: no process was started for the call`);
+    assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE role_call_id IS NOT NULL')[0]?.n, 0, said);
+  }
+});
 
 // --- Criterion 10 ------------------------------------------------------------------------------------
 
-for (const kind of ['unavailable', 'error'] as const) {
-  test(`an answer whose kind is "${kind}" is out of shape: the evaluator is not taken to have failed for a reason it never met, and a person decides`, async () => {
-    const said = kind === 'unavailable' ? { kind, reason: 'quota', detail: 'The model says its quota is out.' } : { kind, message: 'The model says it failed.', retryable: true };
-    const d = await drill({ auth: SUBSCRIPTION, scenarios: [{ ...worker(PLAIN, 'Out of shape'), negotiate: [{ answer: said }] }] });
-    const orderId = await submit(d, 'Out of shape: write the result');
+// One service for both kinds: each is an order of its own, picked by its words.
+test('an answer whose kind is "unavailable" or "error" is out of shape: the evaluator is not taken to have failed for a reason it never met, and a person decides', async () => {
+  const kinds = ['unavailable', 'error'] as const;
+  const saidOf = (kind: (typeof kinds)[number]): Record<string, unknown> =>
+    kind === 'unavailable' ? { kind, reason: 'quota', detail: 'The model says its quota is out.' } : { kind, message: 'The model says it failed.', retryable: true };
+  const d = await drill({ auth: SUBSCRIPTION, scenarios: kinds.map((kind) => ({ ...worker(PLAIN, `Out of shape ${kind}`), negotiate: [{ answer: saidOf(kind) }] })) });
+  for (const kind of kinds) {
+    const orderId = await submit(d, `Out of shape ${kind}: write the result`);
     // Without an agreement the system starts nothing by itself: the draft waits for a person.
-    const waiting = await until(d, orderId, 'the draft for a person', pendingKind('approve_revision'));
-    assert.notEqual(waiting.state, 'waiting_for_executor');
+    const waiting = await until(d, orderId, `the draft for a person (${kind})`, pendingKind('approve_revision'));
+    assert.notEqual(waiting.state, 'waiting_for_executor', kind);
     const [call] = queryDb<{ purpose: string; outcome: string | null; response: string | null }>(d.sb, 'SELECT purpose, outcome, response FROM role_calls WHERE order_id = ? ORDER BY rowid', orderId);
-    assert.equal(call?.purpose, 'negotiate');
-    assert.equal(call?.outcome, 'error', 'the answer is no failure of the executor');
-    assert.match(call?.response ?? '', /Claude Code's answer names a kind only the service gives: /);
+    assert.equal(call?.purpose, 'negotiate', kind);
+    assert.equal(call?.outcome, 'error', `${kind}: the answer is no failure of the executor`);
+    assert.match(call?.response ?? '', /Claude Code's answer names a kind only the service gives: /, kind);
     const events = queryDb<{ kind: string }>(d.sb, 'SELECT kind FROM order_events WHERE order_id = ? ORDER BY event_id', orderId).map((e) => e.kind);
-    assert.equal(events.includes('admitted'), false, 'nothing was started by the rules');
-  });
-}
+    assert.equal(events.includes('admitted'), false, `${kind}: nothing was started by the rules`);
+  }
+});
 
 // --- A resolver's change -----------------------------------------------------------------------------
 
@@ -420,12 +439,13 @@ test('a change the resolver proposes is completed with the limits of the agreeme
 
 test('the time limit of the executor covers a role call: a run that outlasts it is stopped, the call fails, and a person decides', async () => {
   const slow = { ...worker(PLAIN, 'Slow role'), negotiate: [{ ...AGREE, delayMs: 60_000 }] };
-  const d = await drill({ auth: SUBSCRIPTION, scenarios: [slow] }, rules(), [...SETTINGS, '--call-timeout', '3']);
+  // The executor is set with 3 seconds, as an owner would; the drill shortens the limit the service applies to 0.5.
+  const d = await drill({ auth: SUBSCRIPTION, scenarios: [slow] }, rules(), [...SETTINGS, '--call-timeout', '3'], SHORT_LIMIT);
   const orderId = await submit(d, 'Slow role: write the result');
   await until(d, orderId, 'the draft for a person', pendingKind('approve_revision'));
   const [call] = queryDb<{ outcome: string | null; response: string | null; process: string | null; process_ended_at: string | null }>(d.sb, 'SELECT outcome, response, process, process_ended_at FROM role_calls WHERE order_id = ? ORDER BY rowid', orderId);
   assert.equal(call?.outcome, 'error');
-  assert.match(call?.response ?? '', /Claude Code did not finish within 3 second\(s\) and was stopped\./);
+  assert.match(call?.response ?? '', /Claude Code did not finish within 0\.5 second\(s\) and was stopped\./);
   assert.ok(call?.process !== null && call?.process_ended_at !== null, 'the process was started, and is recorded as ended');
   // The run was started and stopped: it is on record, of unknown size, and the order's total is unknown with the known part kept.
   const [role] = queryDb<{ call_id: string }>(d.sb, 'SELECT call_id FROM role_calls WHERE order_id = ?', orderId);
@@ -496,8 +516,8 @@ const seeded: NonNullable<FakeScript['scenarios']>[number] = {
   judge: [{ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'K', verdict: 'fail', runs: ['{{run:1}}'], note: 'The seed is not kind.' }] } }],
 };
 
-async function judging(scenarios: NonNullable<FakeScript['scenarios']>, policy: Record<string, unknown>, settings: string[] = JUDGE_SETTINGS): Promise<ClaudeDrill> {
-  return drill({ auth: SUBSCRIPTION, scenarios: [...scenarios, seeded] }, policy, settings);
+async function judging(scenarios: NonNullable<FakeScript['scenarios']>, policy: Record<string, unknown>, settings: string[] = JUDGE_SETTINGS, env: Record<string, string> = {}): Promise<ClaudeDrill> {
+  return drill({ auth: SUBSCRIPTION, scenarios: [...scenarios, seeded] }, policy, settings, env);
 }
 
 interface CheckRunRow {
@@ -646,39 +666,44 @@ test('judgment (criterion 6): where the owner\'s rules let the evaluator run no 
   assert.match(conclusion?.reason ?? '', /A person must judge H: the pass cites no run the service recorded/);
 });
 
-for (const [label, answer, said] of [
-  ['names more than 20 commands', { kind: 'commands', commands: Array.from({ length: 21 }, (_, i) => ({ criterionId: 'H', argv: ['echo', String(i)] })) }, /at most 20 commands, not 21/],
-  ['gives a kind only the service gives', { kind: 'error', message: 'The model says it failed.', retryable: true }, /names a kind only the service gives: error/],
-  ['names a criterion it was not asked about', { kind: 'commands', commands: [{ criterionId: 'Z', argv: ['echo', 'x'] }] }, /is not a criterion of the request/],
-] as const) {
-  test(`judgment: a first step that ${label} fails the call, and no command is run`, async () => {
-    const d = await judging([judged('Judge bad', { commands: [{ answer }] })], judgingRules('shadow'));
-    const orderId = await submit(d, 'Judge bad: write the result');
-    await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
+// One service for the three cases: each is an order of its own, picked by its words.
+test('judgment: a first step that names more than 20 commands, gives a kind only the service gives, or names a criterion it was not asked about fails the call, and no command is run', async () => {
+  const cases = [
+    { label: 'names more than 20 commands', match: 'Judge bad many', answer: { kind: 'commands', commands: Array.from({ length: 21 }, (_, i) => ({ criterionId: 'H', argv: ['echo', String(i)] })) }, said: /at most 20 commands, not 21/ },
+    { label: 'gives a kind only the service gives', match: 'Judge bad kind', answer: { kind: 'error', message: 'The model says it failed.', retryable: true }, said: /names a kind only the service gives: error/ },
+    { label: 'names a criterion it was not asked about', match: 'Judge bad criterion', answer: { kind: 'commands', commands: [{ criterionId: 'Z', argv: ['echo', 'x'] }] }, said: /is not a criterion of the request/ },
+  ];
+  const d = await judging(cases.map((c) => judged(c.match, { commands: [{ answer: c.answer }] })), judgingRules('shadow'));
+  for (const { label, match, said } of cases) {
+    // What an earlier order of the drill delivered would make the criterion pass before any work.
+    rmSync(join(d.project, 'result.txt'), { force: true });
+    const orderId = await submit(d, `${match}: write the result`);
+    await until(d, orderId, `the judgment of the criterion (a first step that ${label})`, pendingKind('judge_criteria'));
     const [call] = queryDb<{ outcome: string | null; response: string | null }>(d.sb, "SELECT outcome, response FROM role_calls WHERE order_id = ? AND purpose = 'judge'", orderId);
-    assert.equal(call?.outcome, 'error');
-    assert.match(call?.response ?? '', said);
-    assert.deepEqual(commandRuns(d, orderId), [], 'nothing was run');
+    assert.equal(call?.outcome, 'error', label);
+    assert.match(call?.response ?? '', said, label);
+    assert.deepEqual(commandRuns(d, orderId), [], `${label}: nothing was run`);
     // The one run that was made is counted; the second step did not start.
     const ids = queryDb<{ call_id: string }>(d.sb, "SELECT call_id FROM usage_records WHERE order_id = ? AND call_id LIKE 'claude-code:judge:%'", orderId).map((u) => u.call_id);
-    assert.equal(ids.length, 1, ids.join(','));
-    assert.match(ids[0] ?? '', /:1$/);
-    assert.match(accepted(d, orderId)[0]?.reason ?? '', /The evaluator gave no usable answer/);
-  });
-}
+    assert.equal(ids.length, 1, `${label}: ${ids.join(',')}`);
+    assert.match(ids[0] ?? '', /:1$/, label);
+    assert.match(accepted(d, orderId)[0]?.reason ?? '', /The evaluator gave no usable answer/, label);
+  }
+});
 
 test('judgment: the time limit of the executor covers both runs and the commands between them: a command that would outlast it is stopped and the call fails', async () => {
-  // The command asks for a minute; the second step would take a minute too. Neither may run past the limit of three seconds.
+  // The command asks for a minute; the second step would take a minute too. Neither may run past the limit of two seconds
+  // (the executor is set with three; the drill shortens it).
   const slow = judged('Judge slow', {
     commands: [{ answer: { kind: 'commands', commands: [{ criterionId: 'H', argv: ['sh', '-c', 'sleep 60'], timeoutSeconds: 60 }] } }],
     judge: [{ ...passing(['{{run:1}}']), delayMs: 60_000 }],
   });
-  const d = await judging([slow], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']);
+  const d = await judging([slow], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3'], JUDGE_LIMIT);
   const orderId = await submit(d, 'Judge slow: write the result');
   await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
   const [call] = queryDb<{ outcome: string | null; response: string | null }>(d.sb, "SELECT outcome, response FROM role_calls WHERE order_id = ? AND purpose = 'judge'", orderId);
   assert.equal(call?.outcome, 'error');
-  assert.match(call?.response ?? '', /Claude Code did not finish within 3 second\(s\) and was stopped\./);
+  assert.match(call?.response ?? '', /Claude Code did not finish within 2 second\(s\) and was stopped\./);
   // The command was stopped by the limit, not left to its minute.
   assert.deepEqual(commandRuns(d, orderId).map((r) => r.outcome), ['timed_out']);
 });
@@ -688,7 +713,7 @@ test('judgment: a run of the program that was started and stopped at the time li
   const noFirst = judged('Judge first none', { commands: [{ raw: 'garbage\n', exit: 1 }] });
   const slowSecond = judged('Judge second slow', { judge: [{ ...passing(['{{run:1}}']), delayMs: 60_000 }] });
   const noSecond = judged('Judge second none', { judge: [{ raw: 'garbage\n', exit: 1 }] });
-  const d = await judging([slowFirst, noFirst, slowSecond, noSecond], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']);
+  const d = await judging([slowFirst, noFirst, slowSecond, noSecond], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3'], JUDGE_LIMIT);
   const cases: Array<[string, string[]]> = [
     ['Judge first slow', ['1:timed_out']],
     ['Judge first none', ['1:no_result']],
@@ -715,7 +740,7 @@ test('judgment: a run of the program that was started and stopped at the time li
 });
 
 test('a canary run whose evaluator timed out counts one more unknown call for each variant, and keeps the tokens of what had a result', async () => {
-  const d = await judging([judged('Judge flow')], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3']);
+  const d = await judging([judged('Judge flow')], judgingRules('shadow'), [...JUDGE_SETTINGS, '--call-timeout', '3'], JUDGE_LIMIT);
   await keepSeedCase(d);
   // From here the evaluator's second run outlasts the executor's time limit, in the replay.
   await d.fake.set({ auth: SUBSCRIPTION, scenarios: [judged('Judge flow'), { ...seeded, judge: [{ ...(seeded.judge?.[0] as object), delayMs: 60_000 }] }] });

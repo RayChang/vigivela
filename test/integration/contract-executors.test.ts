@@ -48,7 +48,8 @@ type TryStep = { say: string } | { quota: string } | { hang: true };
 interface Kit<D extends Drill = Drill> {
   name: string;
   // A machine to try the executor out on: no project is chosen for, and the stand-in plays `step` for every try-out.
-  trySetup(step: TryStep): Promise<D>;
+  // `env` is the service's environment: a drill may give it test times (src/core/test-times.ts); a kit whose executor they do not reach leaves it out.
+  trySetup(step: TryStep, env?: Record<string, string>): Promise<D>;
   // The candidate default executor, as the owner agrees to it.
   candidate(d: D): Record<string, unknown>;
   // The billing source the owner agreed to.
@@ -68,10 +69,10 @@ const PROPOSAL = proposalAnswer();
 const claudeKit: Kit<ClaudeDrill> = {
   name: 'claude-code',
   billing: () => BILLING,
-  trySetup: (step) => {
+  trySetup: (step, env) => {
     const usage = { input_tokens: COUNTS.input, cache_creation_input_tokens: COUNTS.cacheWrite, cache_read_input_tokens: COUNTS.cacheRead, output_tokens: COUNTS.output };
     const played = 'say' in step ? { text: step.say, usage } : 'quota' in step ? { failure: { status: 429, text: step.quota } } : { wait: true };
-    return setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [played] }] }, {}, { choose: false });
+    return setupClaude({ auth: SUBSCRIPTION, scenarios: [{ match: 'single word', tryout: [played] }] }, {}, { choose: false, env });
   },
   candidate: () => ({ executor: 'claude-code', billing: BILLING }),
   setup: (plays, settings) => {
@@ -279,7 +280,9 @@ function contract<D extends Drill>(kit: Kit<D>): void {
     });
 
     test('a try-out that does not answer within its limit is ended, and fails as a timeout', async () => {
-      const d = await kit.trySetup({ hang: true });
+      // The candidate is set with 2 seconds. The drill shortens the limit of Claude Code's try-out to 0.5 (`call_limit_ms`); the
+      // model API's try-out is not served by that test time and sits out its 2 seconds.
+      const d = await kit.trySetup({ hang: true }, { VIGIVELA_TEST_TIMES: 'call_limit_ms=500' });
       const asked = await serviceRpc<TryoutResult & ErrorRecord>(d.sb, 'tryout.run', { requester: 'ann', defaultExecutor: { ...kit.candidate(d), callTimeoutSeconds: 2 }, saveAsDefault: true });
       assert.equal(asked.body.outcome, 'failed', JSON.stringify(asked.body));
       assert.equal(asked.body.failure?.kind, 'timeout');

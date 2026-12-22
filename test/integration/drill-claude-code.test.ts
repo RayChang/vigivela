@@ -938,7 +938,9 @@ test('a run that was started and was stopped at the time limit or gave no result
       ],
     },
     {},
-    { settings: ['--call-timeout', '3'] },
+    // The executor is set with 3 seconds, as an owner would; the drill shortens the limit the service applies to 0.5 (a run of the
+    // stand-in without the wall takes a fraction of it).
+    { settings: ['--call-timeout', '3'], env: { VIGIVELA_TEST_TIMES: 'call_limit_ms=500' } },
   );
   const cases: Array<[string, string, string[][]]> = [
     ['times out at work', 'timed_out', [['claude-code:intake:r1:1', 'success'], ['claude-code:execute:r1:1', 'timed_out']]],
