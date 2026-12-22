@@ -100,7 +100,7 @@ systemctl --user daemon-reload && systemctl --user enable --now vigivela.service
 
 ## Project status
 
-Vigivela is at 0.x: its commands and records may still change between versions. The records an order produces carry a `schemaVersion` and change only by adding to them.
+Vigivela is at 0.x: its commands and records may still change between versions. The records an order produces carry a `schemaVersion`: they change by adding to them, or with a new schema version.
 
 Not in this version, and planned:
 
