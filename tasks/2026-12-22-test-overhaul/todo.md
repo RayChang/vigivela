@@ -169,3 +169,13 @@ Every run's conformance step: same results as MemorySaver.
 - 3c dropped (no saving, measured); 3d not done (the owner's word is needed, and the slice met its aim without it).
 - Open: Bun 1.5.0 trial, Mac first (decision above); the engines range has no upper bound, so 1.5.0 is accepted today without having been run.
 
+### Bun 1.5.0 trial (2026-12-23, `af98a9d`)
+
+The official builds, checked against the release's `SHASUMS256.txt`, were run from a scratch directory put first on `PATH`; the installed Bun 1.4.5 was left in place on both machines, and both `dist/vigivela` were rebuilt with 1.4.5 afterwards.
+
+- `bun install --frozen-lockfile`: no changes on either machine.
+- One whole run each with `bun run test`: the Mac 173 s, 1464 pass, 51 skip, 3 fail; Linux 270 s (1.4.5: 285 s median), 1490 pass, 25 skip, 3 fail. The same three tests failed on both machines:
+  - `live-roles-dry.test.ts`, "the account is replaced only where its name ends", two cases. The test plays another account by setting `USER` and `LOGNAME` for the live script, which takes its account from `os.userInfo().username`. Bun 1.4.5 answers from `USER` (checked: `vgv-tester`); 1.5.0 asks the system as Node does (checked: the real account). The masking itself still works on the real account; the test's way of playing another account no longer does.
+  - `drill-walls` "behind the wall (sandbox runtime) an executor process works in its copy...": the CLI inside the wall answers `internal` "Failed to connect" where a code of `service_unavailable` (or `project_not_registered` on Linux) is expected. The client maps only `FailedToOpenSocket`, `ENOENT`, `ECONNREFUSED` and `ConnectionRefused` to "unreachable" (`src/client/client.ts:35`). A plain missing socket and a denied directory give the same codes on 1.4.5 and 1.5.0 on the Mac (checked), so the difference is the wall's refusal. Hypothesis, not checked: 1.5.0 reports the wall's refusal with its own errno (such as EPERM or EACCES) where 1.4.5 said ENOENT (the comment above the set), so it is not taken for "unreachable". Check: print `error.code` of the walled CLI's connect on 1.5.0 on Linux.
+- Not adopted. Moving to 1.5 needs both fixed: the test's account (or the script's way of finding it), and the client's mapping of the wall's refusal. The engines range (`>=1.3.14 <1.4.0 || >=1.4.1`) has no upper bound, so 1.5.0 is accepted today though it fails these three.
+
