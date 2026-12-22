@@ -221,3 +221,10 @@ The official builds, checked against the release's `SHASUMS256.txt`, were run fr
   - `giveUpOnce` (src/cli/login.ts), used by login and logout: a reservation is given up once, and whoever asks second waits for that request to be answered before saying anything or exiting. Unit test in `test/unit/login-exchange.test.ts`, red on the old semantics.
   - A sign-in ended by SIGINT is the break-off, whichever the command sees first (`runSignIn` returns 'interrupted'; `brokenSeen` keeps the late signal from acting twice). The stand-in gained `authLogin.interrupted` (it sends SIGINT to itself alone: the extreme of the race, deterministic), and test (14) a sixth variant, red with the old command ("problem  The sign-in did not finish").
   - Cost: a second Ctrl-C while the first one's cancel request waits on a service that does not answer now waits for that request (up to the 30 s of a request) instead of leaving at once.
+
+### Final runs of slices 4 and 5 (2026-12-23, at 347a78c: the fix and the new budget)
+
+- Linux, one run of `bun run test`: 1475 pass, 25 skip, 0 fail; 279 s by the wall clock; budget green (275.1 s against 350.7 s).
+- Mac, one run: 1450 pass, 50 skip, 0 fail; 126 s; budget green (124.2 s against 156.3 s); no second look.
+- Slices 4 and 5 done. Against `2cc6353`: the Mac's whole run 157 s to 125 s, Linux 285 s to 281 s (four files side by side hide most of the serial saving there).
+- Follow-ups, not done: drill-notify "an order nobody can work on" (the test-times gate shuts once the scripted executor is gone; needs a `src/` change); the model API's call limit (its own gate); a check-limit test time; `live-roles-dry` intervals; `drill-role-process` sleep 4; folds across files and moves to unit tests; the margin of `drill-command-check` on the Mac; a sign-in program that traps SIGINT and exits with 130 is still taken as failed in the race above; the thin margin of the judgment drills' 2 s limit (watched: no failure in four whole runs on each machine).
