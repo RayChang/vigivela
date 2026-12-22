@@ -140,8 +140,10 @@ export async function useFakeClaude(sb: Sandbox, script: FakeScript): Promise<Fa
       await chmod(program, 0o644);
     },
     install: async () => {
-      // The program names its own directory: behind a wall no variable of the service reaches it.
-      await writeFile(program, `#!/bin/sh\nprintf '%s\\n' "\${CLAUDE_CONFIG_DIR-(unset)}" >> "${dir}/config-dirs.log" 2>/dev/null\nFAKE_CLAUDE_DIR="${dir}" exec "${process.execPath}" "${STAND_IN}" "$@"\n`);
+      // The program names its own directory: behind a wall no variable of the service reaches it. Bun's runtime
+      // transpiler cache is off: Bun 1.4 writes it under the home (~/.bun/install/cache on Linux), which the real Claude
+      // Code, a compiled executable, never does, and the walls' drills check that the home holds nothing of the user's.
+      await writeFile(program, `#!/bin/sh\nprintf '%s\\n' "\${CLAUDE_CONFIG_DIR-(unset)}" >> "${dir}/config-dirs.log" 2>/dev/null\nFAKE_CLAUDE_DIR="${dir}" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "${process.execPath}" "${STAND_IN}" "$@"\n`);
       await chmod(program, 0o755);
     },
   };
