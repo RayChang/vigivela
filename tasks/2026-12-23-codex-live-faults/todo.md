@@ -25,8 +25,8 @@ Owner's word (2026-12-23): "好，開分支修，照分工表派工". Branch `bu
 - [x] T2 notifications of 0.179.0 and kept failure reasons (red first)
 - [x] T3 the service prepares Codex again after the wall is looked for again (red first)
 - [x] Lessons captured in the KB (`kb/wiki/lessons/real-executors.md`, four entries)
-- [ ] Whole suite on Linux and on the Mac, budget green on both
-- [ ] Day 0 resumed on Linux with a copy of this branch: one small order, stale token, logout
+- [x] Whole suite on Linux and on the Mac, budget green on both (at `25c0d01`: Linux 1483 pass 0 fail, 282 s, budget 278.6 s of 350.7 s; Mac 1458 pass 0 fail, 132 s, budget 129.9 s of 156.3 s)
+- [x] Day 0 resumed on Linux with a copy of this branch: one small order, stale token, logout (all passed; `tasks/2026-12-23-codex-live-qualification/todo.md`)
 - [ ] The same on the Mac
 
 ## Acceptance
