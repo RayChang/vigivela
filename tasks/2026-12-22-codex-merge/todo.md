@@ -10,8 +10,8 @@ Branch `feature/merge-codex-executor`, from `develop` at `96b8ea9` (the record o
 - [x] A fresh read-only verifier over the move (first branch, `26a5be1`).
 - [x] Whole suites of the first branch on both machines → failures in `service stop` (below).
 - [x] Cause found by bisection and an experiment; fixed; the failing files green on both machines.
-- [ ] Whole suites of this branch on both machines.
-- [ ] The owner's word on the push to `develop`, and on moving `main` to the documentation commits only.
+- [x] Whole suites of this branch on both machines.
+- [x] The owner's word on the push to `develop`, and on moving `main` to the documentation commits only (2026-12-22: "好，測試通過就推送並移動 main").
 
 ## Working notes
 
@@ -32,3 +32,17 @@ Branch `feature/merge-codex-executor`, from `develop` at `96b8ea9` (the record o
 **The fix.** The change of the experiment, with a comment saying why nothing is awaited there. Red: the five files that held the six failures, on the Mac at `26a5be1`, failed (`service.test.ts` alone: 4 pass, 2 fail, twice). Green with the fix: on the Mac, `drill-control-token`, `drill-journal`, `drill-sandbox-runtime`, `drill-stop` and `service.test.ts` → 26 pass, 2 skip, 0 fail. On Linux, the same five files → 28 pass, 0 fail. The Codex branch itself carries the same fault; Codex is told.
 
 ## Results
+
+Started from `develop` at `96b8ea9`. The branch, in order: `eae1989` and `060f151` (README), `766954d` (specification, item 34), the twelve Codex commits (`efbbd59` .. `56dd83f`), `a4f4930` (the shutdown fix), and this record.
+
+| Check | Machine | Result |
+|---|---|---|
+| `bun run build`, `bun run typecheck` at `a4f4930` | Linux | ok |
+| `bun run test` at `a4f4930` (build, whole suite, checkpointer conformance) | Linux, Bun 1.3.14 | 1443 pass, 25 skip, 0 fail, 1468 tests, 2485.7 s; conformance same as MemorySaver; exit 0 |
+| `bun run test` at `a4f4930` | Mac, Bun 1.4.5 | 1417 pass, 51 skip, 0 fail, 1468 tests, 1269.4 s; conformance same as MemorySaver; exit 0 |
+| The five files that failed, with the fix | Linux / Mac | 28 pass, 0 fail / 26 pass, 2 skip, 0 fail |
+| Whole suites of the first branch `26a5be1`, before the fix | Linux / Mac | 1 fail / 5 fail, all `service stop` exiting 5 (above) |
+
+Not done here, each waiting for the owner's word: a real order on Codex (spends the ChatGPT quota), the token refresh after a natural expiry, Codex's logout, and the native launch itself. Codex's own branch `feature/codex-executor-login` still carries the shutdown fault; it lands through this branch, and Codex was told on 2026-12-22.
+
+Two Mac branches, `test/accept-new-basic-policy` (`a84f521`) and `test/shorter-drill-waits-2` (`f397d8d`), each hold one task record that `git cherry` lists as missing from `develop`. Both were checked: their records are on `develop` as `da341f7` and `4ab5e81`, taken in with `chore/release-prep`, and the copies on `develop` are the newer wording; nothing of them is brought in.
