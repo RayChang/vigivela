@@ -496,4 +496,9 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - `markEventsInterface` was removed. `writingFor` takes `via: null`.
     - A refused `login.replace` leaves two entries: the act's, then the refusal naming it.
     - `src/cli/logout.ts`, `src/engine/transitions.ts` and `src/executor/claude-code.ts` needed no change. No contract test lists the login params.
+  - **Whole suites at `c3a0c85` (2026-12-22).**
+    - Linux, Bun 1.3.14: 1459 pass, 25 skip, 0 fail, 1484 tests, 2538 s. Conformance same as MemorySaver.
+    - Mac, Bun 1.4.5 (Herdr workspace "vigivela tests", `/tmp/vigivela-slice4L.log` on the Mac): 1433 pass, 51 skip, 0 fail, 1484 tests, 1261 s. Conformance same as MemorySaver.
+    - A first Mac run started at `b7fcc47` by mistake: the bundle did not apply, because the Mac lacked three commits. It was stopped by its process IDs and not counted. The run above started after the Mac's HEAD was checked to be `c3a0c85`.
+  - **The owner's word, 2026-12-22 ("好，測試通過就推送").** Pushed to `develop`. With this, every slice of item 24 is on `develop`.
 
