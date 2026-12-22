@@ -573,6 +573,13 @@ export interface LoginReplaceParams extends LoginReservationParams, LoginRequest
   payer: string;
 }
 
+// Why a command gives its sign-in up, as login.cancel may say (an optional, additive param; the audit trail keeps it).
+export const LOGIN_ENDINGS = ['broken_off', 'sign_in_failed', 'check_failed', 'declined', 'replace_failed', 'no_program'] as const;
+export type LoginEnding = (typeof LOGIN_ENDINGS)[number];
+export interface LoginCancelParams extends LoginReservationParams {
+  ending?: LoginEnding;
+}
+
 function loginRequester(obj: Record<string, unknown>): string | null {
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
@@ -600,6 +607,14 @@ export function parseLoginReservationParams(raw: unknown): LoginReservationParam
   const reservation = str(obj, 'reservation');
   if (!/^[A-Za-z0-9_]{1,64}$/.test(reservation)) throw invalid('"reservation" is the ID login.prepare gave.');
   return { ...loginAgent(obj), reservation };
+}
+
+export function parseLoginCancelParams(raw: unknown): LoginCancelParams {
+  const obj = asObject(raw);
+  const base = parseLoginReservationParams(raw);
+  if (obj.ending === undefined) return base;
+  if (typeof obj.ending !== 'string' || !(LOGIN_ENDINGS as readonly string[]).includes(obj.ending)) throw invalid(`"ending" must be one of ${LOGIN_ENDINGS.join(', ')}.`);
+  return { ...base, ending: obj.ending as LoginEnding };
 }
 
 export function parseLoginReplaceParams(raw: unknown): LoginReplaceParams {

@@ -1237,6 +1237,23 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE canary_runs ADD COLUMN sent_digests TEXT;
     `,
   },
+  {
+    // The audit trail, slice 4, the login part: what an exchange of Vigivela's own login did, written with its row (a
+    // finished row cannot change, so every fact is written when the row is made). act_id is the journal entry of the
+    // `login.replace` act that wanted it, whose caller is that entry's. payer_before is the plan of the login in force
+    // before, as a billing-source label (the plan after is `payer`); fingerprint_before and fingerprint_after are keyed
+    // fingerprints of the account (never its name, address or organization); waited is JSON, {"calls":[...],"ms":N}, the
+    // calls the exchange waited for and for how long. Each is NULL where it was not known. Additive: every earlier row
+    // reads NULL, and nothing is backfilled.
+    version: 30,
+    sql: `
+      ALTER TABLE login_exchanges ADD COLUMN act_id TEXT REFERENCES journal (entry_id);
+      ALTER TABLE login_exchanges ADD COLUMN payer_before TEXT;
+      ALTER TABLE login_exchanges ADD COLUMN fingerprint_before TEXT;
+      ALTER TABLE login_exchanges ADD COLUMN fingerprint_after TEXT;
+      ALTER TABLE login_exchanges ADD COLUMN waited TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

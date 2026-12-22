@@ -1,4 +1,5 @@
 import { afterEach, test } from 'bun:test';
+import { accountFingerprint } from '../../src/core/paths.ts';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -85,6 +86,19 @@ test.skipIf(!canTalk)('Codex login, quota wait, replacement and logout use only 
     { agent: 'codex-cli', state: 'done', payer: 'subscription:plus' },
     { agent: 'codex-cli', state: 'done', payer: 'subscription:plus' },
   ]);
+  // The plans and the keyed fingerprints of the accounts, and the act of each exchange. The first had no login before; the
+  // second found the same account, so its fingerprint is the same before and after. The orders that waited were let go on by
+  // the entry of the second replace.
+  const facts = queryDb<{ act_id: string | null; payer_before: string | null; fingerprint_before: string | null; fingerprint_after: string | null; waited: string | null }>(d.sb, 'SELECT act_id, payer_before, fingerprint_before, fingerprint_after, waited FROM login_exchanges ORDER BY rowid');
+  const replaces = queryDb<{ entry_id: string }>(d.sb, "SELECT entry_id FROM journal WHERE kind = 'login.replace' ORDER BY rowid").map(entry => entry.entry_id);
+  const account = accountFingerprint('codex-fixture@example.invalid', join(d.sb.stateDir, 'account-key'));
+  assert.match(account ?? '', /^[0-9a-f]{64}$/);
+  assert.deepEqual(facts.map(f => [f.act_id, f.payer_before, f.fingerprint_before, f.fingerprint_after]), [
+    [replaces[0], null, null, account],
+    [replaces[1], 'subscription:plus', account, account],
+  ]);
+  assert.ok(facts.every(f => (JSON.parse(f.waited ?? 'null') as { ms: number }).ms === 0));
+  assert.deepEqual(queryDb<{ act_id: string | null }>(d.sb, "SELECT act_id FROM order_events WHERE order_id = ? AND kind = 'retry' AND actor LIKE 'person:%' ORDER BY event_id DESC LIMIT 1", orderId), [{ act_id: replaces[1] }]);
   const logout = openTerminal(d.sb, d.project, ['logout']);
   await logout.waitFor('Choose (no default): ');
   logout.send('2\n');
@@ -102,6 +116,9 @@ test.skipIf(!canTalk)('Codex login, quota wait, replacement and logout use only 
   const journal = queryDb<{ kind: string; payload: string }>(d.sb, "SELECT kind, payload FROM journal WHERE outcome = 'done' AND (kind LIKE 'login.%' OR kind LIKE 'logout.%')");
   assert.ok(journal.some(entry => entry.kind === 'login.replace'));
   assert.ok(journal.some(entry => entry.kind === 'logout.run'));
+  // The sign-out's `done` carries the plan and the keyed fingerprint of the login it removed.
+  const removed = queryDb<{ payload: string }>(d.sb, "SELECT payload FROM journal WHERE kind = 'logout.state' ORDER BY rowid").map(entry => JSON.parse(entry.payload) as Record<string, unknown>).find(payload => payload.state === 'done');
+  assert.deepEqual([removed?.payerBefore, removed?.fingerprintBefore], ['subscription:plus', account]);
   assert.ok(journal.every(entry => JSON.parse(entry.payload).agent === 'codex-cli'));
   assert.ok(journal.every(entry => !entry.payload.includes('codex-fixture@example.invalid')));
 });

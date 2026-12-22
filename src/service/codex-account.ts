@@ -123,6 +123,11 @@ export class CodexAccount {
     return this.fingerprints.get(found) ?? null;
   }
 
+  // The keyed fingerprint of the account a probe found ready (never its name), for the records of a sign-in and a sign-out.
+  fingerprintOf(host: ClaudeCodeHost): string | null {
+    return this.fingerprints.get(host) ?? null;
+  }
+
   async launch(): Promise<CodexLaunch> {
     const home = this.home();
     if (!this.enabled || !home.ok || !this.program) throw new CodexFailure('confinement', this.show().reason ?? CODEX_LOGIN_PENDING);

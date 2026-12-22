@@ -12,7 +12,7 @@ import { connect, readControlToken, rpc } from '../client/client.ts';
 import type { LoginCancelResult, LoginCheckResult, LoginExchangeState, LoginPrepareResult, LoginReplaceResult } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
-import type { LoginAgent, LoginShowResult, RpcMethod } from '../core/protocol.ts';
+import type { LoginAgent, LoginEnding, LoginShowResult, RpcMethod } from '../core/protocol.ts';
 import { runCodexDeviceLogin } from '../executor/codex-launch.ts';
 import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { keychainClosedProfile, signInCommand } from './format.ts';
@@ -95,11 +95,12 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
   let broken = false;
   let signingIn = false;
   let phase: InterruptPhase = 'preparing';
-  const cancel = async (): Promise<void> => {
+  // Gives the reservation up, and says why (the journal keeps it with the facts the service holds of the sign-in).
+  const cancel = async (ending: LoginEnding): Promise<void> => {
     if (reservation === null) return;
     const id = reservation;
     reservation = null;
-    await call<LoginCancelResult>('login.cancel', { reservation: id, agent }).catch(() => undefined);
+    await call<LoginCancelResult>('login.cancel', { reservation: id, agent, ending }).catch(() => undefined);
   };
   // Ctrl-C: the reservation is given up. The program's own sign-in gets the same signal from the terminal.
   const onInterrupt = (): void => {
@@ -115,9 +116,9 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
       if (phase === 'waiting' && reservation !== null) {
         const id = reservation;
         reservation = null;
-        const result = await call<LoginCancelResult>('login.cancel', { reservation: id, agent }).catch(() => undefined);
+        const result = await call<LoginCancelResult>('login.cancel', { reservation: id, agent, ending: 'broken_off' }).catch(() => undefined);
         said = result?.cancelled === true ? 'waiting' : 'exchanging';
-      } else if (phase !== 'exchanging') await cancel();
+      } else if (phase !== 'exchanging') await cancel('broken_off');
       out();
       out(`  ${interruptWords(said)}`);
       process.exit(EXIT.failure);
@@ -138,7 +139,7 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
     phase = 'held';
     if (prepared.program === null) {
       out(`  ${label} is not installed for the service, so it cannot be signed in.`);
-      await cancel();
+      await cancel('no_program');
       return 'failed';
     }
     // From here the service is asked about the reservation every few seconds, also while the owner signs in and answers.
@@ -152,13 +153,13 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
       signingIn = false;
     });
     if (broken) {
-      await cancel();
+      await cancel('broken_off');
       out('  Broken off. Nothing was changed.');
       return 'cancelled';
     }
     if (!ended) {
       out('  problem  The sign-in did not finish, so nothing was changed.');
-      await cancel();
+      await cancel('sign_in_failed');
       return 'failed';
     }
     let checked: LoginCheckResult;
@@ -167,7 +168,7 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  The sign-in did not finish, so nothing was changed. ${error.message}`);
-      await cancel();
+      await cancel('check_failed');
       return 'failed';
     }
     if (checked.differing.length > 0) {
@@ -176,7 +177,7 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
       out(`  Their orders will wait for billing until each is chosen again with "vigivela config executor ${agent} --billing <payer>".`);
       const yes = await yesNo('  Exchange the login anyway? [y/N] ', false);
       if (yes !== true || broken) {
-        await cancel();
+        await cancel(broken ? 'broken_off' : 'declined');
         out('  Nothing was changed: the former login is in force.');
         return 'cancelled';
       }
@@ -188,7 +189,7 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
     } catch (error) {
       if (!(error instanceof VigivelaError)) throw error;
       out(`  problem  ${error.message}`);
-      await cancel();
+      await cancel('replace_failed');
       return 'failed';
     }
     let finished: Extract<LoginExchangeState, { state: 'done' }> | null = null;

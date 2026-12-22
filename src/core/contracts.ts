@@ -1492,7 +1492,8 @@ export interface LoginRetryFailed extends LoginRetried {
   reason: string;
 }
 
-// login.cancel { reservation }: nothing changes, and the new place is cleared.
+// login.cancel { reservation, ending? }: nothing changes, and the new place is cleared. `ending` (optional) says why the command
+// gives the sign-in up: broken_off, sign_in_failed, check_failed, declined, replace_failed or no_program; the journal keeps it.
 export interface LoginCancelResult {
   schemaVersion: typeof SCHEMA_VERSION;
   cancelled: boolean;

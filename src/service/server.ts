@@ -24,6 +24,7 @@ import {
   parseLoginPrepareParams,
   parseLoginShowParams,
   parseLoginReplaceParams,
+  parseLoginCancelParams,
   parseLoginReservationParams,
   parseListParams,
   parseMachineChangeParams,
@@ -48,7 +49,7 @@ import type { RulesSource } from '../engine/ladder.ts';
 import { detectWall, findProgram, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
 import { Turns } from '../engine/turns.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
+import { accountFingerprintOf, CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, type ClaudeCodeHost, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
 import { checkClaudeLogin, claudeLoginDir, NO_OWN_LOGIN } from '../executor/claude-login.ts';
 import { MODEL_API, ModelApiExecutor } from '../executor/model-api.ts';
 import { credentialReader } from '../executor/credentials.ts';
@@ -108,7 +109,7 @@ import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { acquireServiceLock } from './lock.ts';
-import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, LogoutRunner, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
+import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, LogoutRunner, cancelFacts, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
 export type Logger = (message: string) => void;
 
@@ -300,6 +301,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     // Record the selected agent with the reservation, keeping account data out of the journal.
     case 'login.prepare': {
       const { agent = CLAUDE_CODE } = parseLoginPrepareParams(body);
+      // A refusal (another file system, another sign-in holding the place) names the agent too: every act does.
+      if (act) act.refusedWith = { agent };
       const exchanger = loginFor(ctx, agent);
       const grant = agent === CODEX_CLI ? ctx.codex!.account.signInGrant(ctx.wall.builtFrom().directories) : undefined;
       return answered(keeper, act, exchanger.prepare().then(result => grant ? { ...result, codex: grant } : result), (r) => ({ agent, reservation: r.reservation }));
@@ -310,15 +313,23 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     }
     case 'login.replace': {
       const { reservation, payer, requester, agent = CLAUDE_CODE } = parseLoginReplaceParams(body);
-      return answered(keeper, act, loginFor(ctx, agent).replace(reservation, payer, requester, via), (r) => ({ agent, reservation, payer, state: r.state }));
+      const exchanger = loginFor(ctx, agent);
+      // The act is written first, in a transaction of its own and before the exchange is made, so that the exchange's row
+      // and the retries it lets go on always name an entry that stands. Its payload holds no state: the answer is not known yet,
+      // and the polls of login.exchange record each state. A refusal after this is a second entry that names this one.
+      if (act) keeper.done(act, { agent, reservation, payer });
+      return exchanger.replace(reservation, payer, requester, { actId: act?.entryId ?? null, via });
     }
     case 'login.exchange': {
       const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
-      return polled(keeper, act, agent, reservation, loginFor(ctx, agent).exchange(reservation));
+      const exchanger = loginFor(ctx, agent);
+      return polled(keeper, act, agent, reservation, exchanger.exchange(reservation), () => exchanger.takeFacts(reservation, 'poll'));
     }
     case 'login.cancel': {
-      const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
-      return answered(keeper, act, loginFor(ctx, agent).cancel(reservation), (r) => ({ agent, reservation, cancelled: r.cancelled }));
+      const { reservation, agent = CLAUDE_CODE, ending } = parseLoginCancelParams(body);
+      const exchanger = loginFor(ctx, agent);
+      // Why the command gave the sign-in up, as the CLI says (null from an older one), and the facts the reservation kept.
+      return answered(keeper, act, exchanger.cancel(reservation), (r) => ({ agent, reservation, cancelled: r.cancelled, ...cancelFacts(ending ?? null, exchanger.takeFacts(reservation, 'cancel')) }));
     }
     case 'logout.prepare': {
       const { agent = CLAUDE_CODE } = parseLoginPrepareParams(body);
@@ -330,11 +341,13 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     }
     case 'logout.state': {
       const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
-      return polled(keeper, act, agent, reservation, logoutFor(ctx, agent).state(reservation));
+      const runner = logoutFor(ctx, agent);
+      return polled(keeper, act, agent, reservation, runner.state(reservation), () => runner.takeFacts(reservation, 'poll'));
     }
     case 'logout.cancel': {
       const { reservation, agent = CLAUDE_CODE } = parseLoginReservationParams(body);
-      return answered(keeper, act, logoutFor(ctx, agent).cancel(reservation), (r) => ({ agent, reservation, cancelled: r.cancelled }));
+      const runner = logoutFor(ctx, agent);
+      return answered(keeper, act, runner.cancel(reservation), (r) => ({ agent, reservation, cancelled: r.cancelled, ...runner.takeFacts(reservation, 'cancel') }));
     }
     case 'tryout.run':
       return handleTryoutRun(ctx, parseTryoutRunParams(body), act);
@@ -377,7 +390,9 @@ function answered<T>(keeper: JournalKeeper, act: Act | null, answer: T | Promise
 // the latest reservation independently for each kind and agent. A new reservation replaces the former state. The memory belongs to the service's journal keeper, never to the process.
 const lastPolled = new WeakMap<JournalKeeper, Map<string, { reservation: string; said: string }>>();
 
-function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | null, agent: string, reservation: string, answer: T): T {
+// `facts` is asked only when the entry is written, since taking them marks them as told: what the reservation kept of the sign-in
+// or sign-out once it has ended (src/service/login.ts, takeFacts).
+function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | null, agent: string, reservation: string, answer: T, facts: () => Record<string, unknown> = () => ({})): T {
   if (!act) return answer;
   const said = answer.state === 'waits' ? `waits:${JSON.stringify((answer as { running?: unknown }).running ?? [])}` : answer.state;
   let kinds = lastPolled.get(keeper);
@@ -386,7 +401,8 @@ function polled<T extends { state: string }>(keeper: JournalKeeper, act: Act | n
   const last = kinds.get(key);
   if (last?.reservation !== reservation || last.said !== said) {
     const { schemaVersion: _version, ...rest } = answer as T & { schemaVersion?: unknown };
-    keeper.done(act, { agent, reservation, ...rest });
+    const ended = answer.state === 'done' || answer.state === 'ended';
+    keeper.done(act, { agent, reservation, ...rest, ...(ended ? facts() : {}) });
     kinds.set(key, { reservation, said });
   }
   if (answer.state === 'done' || answer.state === 'ended') kinds.delete(key);
@@ -795,6 +811,11 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const exchangeFaults = loadExchangeFaults(log);
   const reservationSeconds = Number(process.env.VIGIVELA_LOGIN_RESERVATION_SECONDS);
   let logout: LogoutRunner | undefined;
+  // A look at a login of Claude Code in a directory (the program's own `--version` and `auth status --json`; it spends no quota).
+  const lookAtLogin = (dir: string): Promise<ClaudeCodeHost> =>
+    engine.turns.counted('look', () =>
+      probeClaudeCode({ ...process.env, CLAUDE_CONFIG_DIR: dir }, { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir }, { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
+    );
   const exchanger = new LoginExchanger({
     otherHeld: () => logout?.isHeld() === true,
     db,
@@ -804,10 +825,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     refused: login.ok ? null : login.reason,
     turns: engine.turns,
     program: async () => (await executors.connections(null)).claudeCode.program,
-    probe: (dir) =>
-      engine.turns.counted('look', () =>
-        probeClaudeCode({ ...process.env, CLAUDE_CONFIG_DIR: dir }, { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir }, { loginAsFile: process.platform === 'darwin' && wall.containment.mode === 'srt' }),
-      ),
+    probe: lookAtLogin,
+    fingerprintOf: accountFingerprintOf,
     kick: (orderId) => engine.kick(orderId),
     boundMs: () => longestCallSeconds(db) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
@@ -827,6 +846,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     refused: login.ok ? null : login.reason,
     turns: engine.turns,
     program: async () => (await executors.connections(null)).claudeCode.program,
+    now,
+    probe: lookAtLogin,
+    fingerprintOf: accountFingerprintOf,
     signOut: (program, dir) =>
       new Promise<boolean>((done) => {
         const env = { ...wall.environment(process.env, { hosts: [], inherit: CLAUDE_CODE_INHERIT }), CLAUDE_CONFIG_DIR: dir };
@@ -851,7 +873,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     agent: CODEX_CLI, db, now, log, loginDir: codexDir,
     refused: codexHome.ok ? null : codexHome.reason, turns: codexTurns,
     otherHeld: () => codexLogout.isHeld(),
-    program: async () => codexAccount.program, probe: dir => codexAccount.probe(dir),
+    program: async () => codexAccount.program, probe: dir => codexAccount.probe(dir), fingerprintOf: host => codexAccount.fingerprintOf(host),
     kick: orderId => engine.kick(orderId), boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
@@ -860,6 +882,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     refused: codexHome.ok ? null : codexHome.reason, turns: codexTurns,
     otherHeld: () => codexExchanger.isHeld(),
     program: async () => codexAccount.program, signOut: (program, dir) => codexAccount.signOut(program, dir),
+    now, probe: dir => codexAccount.probe(dir), fingerprintOf: host => codexAccount.fingerprintOf(host),
     boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
@@ -1126,7 +1149,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // An exchange the repair found made, with its orders not yet retried: they go on now that the engine is running, and the
   // record is closed in the same transaction as the retries, so that a later start retries nothing again.
   try {
-    const closed = finishExchange(db, now, log, { onlyRenamed: true });
+    const closed = finishExchange(db, now, log, { onlyRenamed: true, repair: true });
     if (closed !== null) {
       log(`claude login: the exchange left open went on after the start: ${closed.went.length} order(s) retried, ${closed.failed.length} not`);
       for (const o of closed.went) engine.kick(o.orderId);
@@ -1136,7 +1159,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   }
   if (codexAccount.enabled) {
     try {
-      const closed = finishExchange(db, now, log, { onlyRenamed: true, agent: CODEX_CLI });
+      const closed = finishExchange(db, now, log, { onlyRenamed: true, repair: true, agent: CODEX_CLI });
       if (closed) for (const order of closed.went) engine.kick(order.orderId);
     } catch {
       log('codex login: the orders that waited could not be retried at the start');

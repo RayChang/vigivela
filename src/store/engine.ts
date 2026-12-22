@@ -41,11 +41,11 @@ export interface OrderEvent {
 
 // The act of a person whose transaction is writing events now: every event it writes names its entry and the interface
 // it came through. Set only by writingFor, for the length of one synchronous call inside the act's transaction.
-const actsWriting = new WeakMap<Database, { actId: string | null; via: string }>();
+const actsWriting = new WeakMap<Database, { actId: string | null; via: string | null }>();
 
 // Run `write` (inside the act's transaction) so that each event it writes names the act and the interface. The act's
 // entry is written first: the events refer to it.
-export function writingFor<T>(db: Database, act: { actId: string | null; via: string }, write: () => T): T {
+export function writingFor<T>(db: Database, act: { actId: string | null; via: string | null }, write: () => T): T {
   actsWriting.set(db, act);
   try {
     return write();
@@ -115,14 +115,6 @@ export function listEvents(db: Database, orderId: string): OrderEvent[] {
 
 export function lastEventId(db: Database, orderId: string): number {
   return db.query<{ id: number | null }, [string]>('SELECT max(event_id) AS id FROM order_events WHERE order_id = ?').get(orderId)?.id ?? 0;
-}
-
-// Mark the events a person's decision wrote with the interface it came
-// through. Call inside the decision's transaction with the last event ID
-// from before it, so that exactly its events are marked. An event's interface
-// is filled in once, from nothing (a trigger of migration 26 refuses any other change).
-export function markEventsInterface(db: Database, orderId: string, afterEventId: number, via: string): void {
-  db.query('UPDATE order_events SET interface = ? WHERE order_id = ? AND event_id > ? AND interface IS NULL').run(via, orderId, afterEventId);
 }
 
 // --- Questions ------------------------------------------------------------------

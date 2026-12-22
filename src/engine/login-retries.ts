@@ -10,7 +10,7 @@ import type { Database } from '../store/database.ts';
 import { listOpenBlocks } from '../store/blocks.ts';
 import { latestChoicesOfProjects } from '../store/executors.ts';
 import { activeHold, liftHold } from '../store/login-holds.ts';
-import { lastEventId, markEventsInterface } from '../store/engine.ts';
+import { writingFor } from '../store/engine.ts';
 import { getOrderById, listOpenOrderIds } from '../store/orders.ts';
 import { recordSignInDecision } from '../store/policy.ts';
 import { endBlocks, isWorkLoop } from './blocks.ts';
@@ -43,6 +43,13 @@ export function ordersWaitingForLogin(db: Database, agent: LoginAgent = CLAUDE_C
   return found;
 }
 
+// The act the retries of a sign-in come from (the audit trail, slice 4): the journal entry of the act that let the orders go
+// on, and the interface its request came through (null where none did). Each `retry` event the sign-in writes names both.
+export interface ExchangeAct {
+  actId: string | null;
+  via: string | null;
+}
+
 export interface SignInRetries {
   went: LoginRetried[];
   failed: LoginRetryFailed[];
@@ -51,9 +58,10 @@ export interface SignInRetries {
 // Lifts the hold, then retries each waiting order in the name of `person` (for example `person:ray`). Call inside a
 // transaction. An order that cannot be retried is given back as failed with its reason and leaves the others as they are:
 // each is made under a savepoint, so that what a failed one wrote is taken back. The reason names nothing of a login.
-// `via` is the interface of the `login.replace` request the retries come from; their events are marked with it, as a
-// person's decision is. At a start (the repair) there is no request, so `via` is null and the events stay unmarked.
-export function retryBySignIn(db: Database, person: string, now: string, log: (message: string) => void = () => {}, via: string | null = null, agent: LoginAgent = CLAUDE_CODE): SignInRetries {
+// `act` is the act the retries come from: for an exchange a person made, the entry of the `login.replace` act and the
+// interface of its request; their events name both, as a person's decision's do (`writingFor`). For the exchange that a
+// start finishes there is no request: the act is the service's own entry `login.repaired`, and the interface is null.
+export function retryBySignIn(db: Database, person: string, now: string, log: (message: string) => void = () => {}, act: ExchangeAct = { actId: null, via: null }, agent: LoginAgent = CLAUDE_CODE): SignInRetries {
   if (!db.inTransaction) throw new Error('The retries of a sign-in are made inside one transaction.');
   const waiting = ordersWaitingForLogin(db, agent);
   if (agent === CLAUDE_CODE && activeHold(db) !== null) liftHold(db, { person, orderId: null, tryoutId: null }, now);
@@ -64,16 +72,16 @@ export function retryBySignIn(db: Database, person: string, now: string, log: (m
       const row = getOrderById(db, order.orderId);
       if (row === undefined || row.state === 'closed') throw new Error('The order is not open any more.');
       if (row.pendingDecision?.commands.includes('retry') !== true) throw new Error('The order does not wait for a retry.');
-      const before = lastEventId(db, row.orderId);
-      // As the retry of a person: its blocks end by that person, the last rung.
-      endBlocks(db, row.orderId, (block) => !isWorkLoop(block), { ending: 'person', by: person, command: 'retry', what: 'A person chose retry, by signing in again.' }, now);
-      recordSignInDecision(db, row.orderId, row.stateVersion, person, now);
-      transition(
-        db,
-        { orderId: row.orderId, expectedVersion: row.stateVersion, from: [row.state], to: goingOnFrom(row.step), kind: 'retry', actor: person, reason: row.waiting?.detail ?? null, step: row.step },
-        now,
-      );
-      if (via !== null) markEventsInterface(db, row.orderId, before, via);
+      writingFor(db, act, () => {
+        // As the retry of a person: its blocks end by that person, the last rung.
+        endBlocks(db, row.orderId, (block) => !isWorkLoop(block), { ending: 'person', by: person, command: 'retry', what: 'A person chose retry, by signing in again.' }, now);
+        recordSignInDecision(db, row.orderId, row.stateVersion, person, now);
+        transition(
+          db,
+          { orderId: row.orderId, expectedVersion: row.stateVersion, from: [row.state], to: goingOnFrom(row.step), kind: 'retry', actor: person, reason: row.waiting?.detail ?? null, step: row.step },
+          now,
+        );
+      });
       db.run('RELEASE sign_in_retry');
       result.went.push(order);
     } catch (error) {

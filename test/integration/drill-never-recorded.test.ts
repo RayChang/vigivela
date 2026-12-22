@@ -8,7 +8,9 @@
 // Code's status names, which the service reads only to make a keyed fingerprint of it. Slice 3: a word in a project
 // document given to the agent as context and a word in a file the agent reads (what its tool returned), which no file,
 // log or record may hold, not even the store of what calls sent and did, read through its reader; and a word and a key
-// of a known shape in what the agent says, which are kept in the way of its call only, the key masked.
+// of a known shape in what the agent says, which are kept in the way of its call only, the key masked. The words of a login
+// (its file's marker, the address of the account it is signed in to, and its keyed fingerprint) are watched in
+// drill-claude-login-exchange, where the exchanges and sign-outs are driven.
 import { afterEach, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';

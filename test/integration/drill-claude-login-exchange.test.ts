@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Database as ReadDatabase } from 'bun:sqlite';
 import { LOGGED_OUT_WORDS } from '../../src/cli/logout.ts';
+import { accountFingerprint } from '../../src/core/paths.ts';
+import { readOrderCalls } from '../../src/store/calls.ts';
 import { EXCHANGE_POINTS } from '../../src/service/login.ts';
 import { BILLING, choose, config, doneAnswer, markerId, proposalAnswer, setupClaude, SUBSCRIPTION, standInPaths, type ClaudeDrill, type FakeScript } from '../helpers/claude.ts';
 import { canTalk, cleanup, makeProject, openTerminal, queryDb, runCli, startService, waitFor, type Sandbox, type TerminalSession } from '../helpers/harness.ts';
@@ -18,6 +21,8 @@ afterEach(cleanup);
 
 const FORMER_WORD = 'planted-word-of-the-former-login';
 const NEW_WORD = 'planted-word-of-the-new-login';
+// The address the new login is signed in to in the drill that watches the login's words: only its keyed fingerprint may be kept.
+const NEW_ADDRESS = 'planted-new-account@example.invalid';
 const PRO = { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'pro' };
 const TOKENS = { lifetimeMs: 3_600_000 };
 const formerText = (word = FORMER_WORD): string => `{"fake":true,"marker":"${word}","freshUntil":null,"ended":false,"auth":${JSON.stringify(SUBSCRIPTION)}}\n`;
@@ -44,6 +49,51 @@ const exchanges = (sb: Sandbox): { state: string; who: string; payer: string }[]
 function databaseText(sb: Sandbox): string {
   const tables = queryDb<{ name: string }>(sb, "SELECT name FROM sqlite_master WHERE type = 'table'");
   return tables.map((t) => JSON.stringify(queryDb(sb, `SELECT * FROM ${t.name}`))).join('\n');
+}
+
+// The entries of one kind in the order they were written, with their payload read.
+interface Entry {
+  entryId: string;
+  actor: string;
+  outcome: string;
+  caller: { reported?: { program?: string } | null } | null;
+  payload: Record<string, unknown> | null;
+}
+function entriesOf(sb: Sandbox, kind: string): Entry[] {
+  return queryDb<{ entry_id: string; actor: string; outcome: string; caller: string | null; payload: string | null }>(sb, 'SELECT entry_id, actor, outcome, caller, payload FROM journal WHERE kind = ? ORDER BY rowid', kind).map((r) => ({
+    entryId: r.entry_id,
+    actor: r.actor,
+    outcome: r.outcome,
+    caller: r.caller === null ? null : (JSON.parse(r.caller) as Entry['caller']),
+    payload: r.payload === null ? null : (JSON.parse(r.payload) as Record<string, unknown>),
+  }));
+}
+// The facts of an exchange as its row holds them.
+interface Row {
+  exchange_id: string;
+  act_id: string | null;
+  payer: string;
+  payer_before: string | null;
+  fingerprint_before: string | null;
+  fingerprint_after: string | null;
+  waited: string | null;
+  state: string;
+}
+const rowsOf = (sb: Sandbox): Row[] => queryDb<Row>(sb, 'SELECT exchange_id, act_id, payer, payer_before, fingerprint_before, fingerprint_after, waited, state FROM login_exchanges ORDER BY rowid');
+// The stand-in names this address for every login unless a script says another; no record may hold it, only its keyed fingerprint.
+const STAND_IN_ADDRESS = 'someone@example.invalid';
+const fingerprintOf = (sb: Sandbox, address: string): string | null => accountFingerprint(address, join(sb.stateDir, 'account-key'));
+
+// Every regular file under a directory, as text (the database, its write-ahead log, the log).
+function filesUnder(dir: string): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const stat = statSync(path);
+    if (stat.isDirectory()) out.push(...filesUnder(path));
+    else if (stat.isFile()) out.push({ path, text: readFileSync(path, 'latin1') });
+  }
+  return out;
 }
 
 // `vigivela login`, the agent chosen and the sign-in started.
@@ -100,6 +150,27 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
   }
   assert.equal(d.fake.logins().length, 5);
   assert.deepEqual(exchanges(d.sb), [], 'no exchange was wanted');
+  // Each ending is in its cancel's payload, with what the service knew of the sign-in: the plan in force before, the keyed
+  // fingerprint of its account, and (where the check ran) that of the new one. Nothing of a login is in them.
+  const cancels = entriesOf(d.sb, 'login.cancel');
+  assert.deepEqual(
+    cancels.map((e) => e.payload?.ending),
+    ['broken_off', 'sign_in_failed', 'check_failed', 'check_failed', cancels[4]?.payload?.ending],
+    'each variant says why it ended',
+  );
+  assert.ok(['declined', 'broken_off'].includes(String(cancels[4]?.payload?.ending)), 'a Ctrl-C at the question is a no or a break-off, as the terminal delivered it');
+  const former = fingerprintOf(d.sb, STAND_IN_ADDRESS);
+  assert.notEqual(former, null);
+  // The login in force is looked at when the check begins: a sign-in given up before it knows nothing of it.
+  const checkRan = [false, false, true, true, true];
+  cancels.forEach((e, i) => {
+    assert.deepEqual([e.payload?.cancelled, e.payload?.agent, e.payload?.waited], [true, 'claude-code', null], JSON.stringify(e.payload));
+    assert.deepEqual([e.payload?.payerBefore, e.payload?.fingerprintBefore], checkRan[i] ? [BILLING, former] : [null, null], `variant ${i}: ${JSON.stringify(e.payload)}`);
+    assert.equal(e.actor.startsWith('person:'), true);
+    assert.equal(e.caller !== null, true, 'the act names its caller');
+  });
+  // Only the check that passed knows the new account: the stand-in names one address for both logins, so it is the same.
+  assert.deepEqual(cancels.map((e) => e.payload?.fingerprintAfter ?? null), [null, null, null, null, former]);
   assert.ok(![...seen, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)), 'no login word is printed, logged or recorded');
 });
 
@@ -145,11 +216,25 @@ test.skipIf(!canTalk)('(15) a service ended between each two steps of the exchan
     assert.deepEqual([shown.ok, shown.present], [true, true], `${point}: the check of the place passes`);
     assert.equal(exchanges(d.sb).length, n);
     assert.equal(exchanges(d.sb).at(-1)?.state, want.state, point);
+    // The exchange names the act that wanted it, which was written before anything changed and so stands whatever the point.
+    const replace = entriesOf(d.sb, 'login.replace').at(-1);
+    assert.equal(rowsOf(d.sb).at(-1)?.act_id, replace?.entryId, `${point}: the row names the entry of its replace`);
+    assert.deepEqual(Object.keys(replace?.payload ?? {}).sort(), ['agent', 'payer', 'reservation'], `${point}: the act's payload holds no state: it was written before the exchange`);
     // The order that waited was retried once by the start's repair (where the exchange counts as made), and a second start
     // does not retry it again: the record was closed with the retry. Where the exchange failed, nobody retried it.
     await waitFor(`${point}: the retries of the start`, async () => (retries() >= want.retried ? true : undefined));
     await until(d, waiting, `${point}: refused again`, inState('waiting_for_executor'));
     assert.equal(retries(), want.retried, point);
+    // A start that finishes an exchange writes one `login.repaired` entry of the service, naming it, and the retries it makes
+    // carry that entry as their act (not the person's: that one is one step away through the row).
+    const repairs = entriesOf(d.sb, 'login.repaired');
+    const finishing = want.retried > 0 && point === 'after_second_rename' ? 1 : point === 'after_delete' ? 2 : 0;
+    assert.equal(repairs.length, finishing, `${point}: ${finishing} repair entries so far`);
+    if (want.retried > 0) {
+      const latest = repairs.at(-1);
+      assert.deepEqual([latest?.actor, latest?.payload], ['service', { agent: 'claude-code', exchangeId: rowsOf(d.sb).at(-1)?.exchange_id }], point);
+      assert.equal(queryDb<{ act_id: string | null }>(d.sb, "SELECT act_id FROM order_events WHERE order_id = ? AND kind = 'retry' AND actor LIKE 'person:%' ORDER BY event_id DESC LIMIT 1", waiting)[0]?.act_id, latest?.entryId, `${point}: the retries name the repair`);
+    }
     await d.service.stop();
     d.service = await startService(d.sb);
     logs.push(d.service.log());
@@ -163,7 +248,7 @@ test.skipIf(!canTalk)('(17, 18) with another plan the owner is asked first and a
   const script = (sb: Sandbox): FakeScript => ({
     auth: SUBSCRIPTION,
     tokens: TOKENS,
-    authLogin: { marker: NEW_WORD, auth: PRO },
+    authLogin: { marker: NEW_WORD, auth: { ...PRO, email: NEW_ADDRESS } },
     scenarios: [
       {
         match: 'greeting',
@@ -211,6 +296,25 @@ test.skipIf(!canTalk)('(17, 18) with another plan the owner is asked first and a
   assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'a no leaves the former login byte for byte');
   assert.equal(existsSync(newPlaceOf(d.sb)), false);
   assert.deepEqual(exchanges(d.sb), []);
+  // A declined plan: the check's entry holds the plan offered, and the cancel's the plan before, with the ending and the
+  // keyed fingerprints of the two accounts (which differ).
+  const [check] = entriesOf(d.sb, 'login.check');
+  assert.deepEqual([check?.payload?.payer, check?.payload?.differing], ['subscription:pro', 1]);
+  const [declined] = entriesOf(d.sb, 'login.cancel');
+  assert.deepEqual(
+    [declined?.payload?.ending, declined?.payload?.cancelled, declined?.payload?.payerBefore, declined?.payload?.fingerprintBefore, declined?.payload?.fingerprintAfter, declined?.payload?.waited],
+    ['declined', true, BILLING, fingerprintOf(d.sb, STAND_IN_ADDRESS), fingerprintOf(d.sb, NEW_ADDRESS), null],
+  );
+  assert.notEqual(declined?.payload?.fingerprintBefore, declined?.payload?.fingerprintAfter, 'another account gives another fingerprint');
+  // A second prepare while the place is held is refused, and the refusal names the coding agent like every act.
+  const holder = await startLogin(d.sb);
+  await holder.waitFor('Exchange the login anyway? [y/N] ', 30_000);
+  const refusedPrepare = await serviceRpc<{ error: { code: string } }>(d.sb, 'login.prepare', { requester: 'ray' });
+  assert.equal(refusedPrepare.body.error.code, 'claim_conflict');
+  assert.deepEqual(entriesOf(d.sb, 'login.prepare').filter((e) => e.outcome === 'refused').map((e) => e.payload), [{ agent: 'claude-code' }]);
+  holder.send('n\n');
+  await holder.waitFor('Nothing was changed: the former login is in force.');
+  await holder.end();
 
   // A yes makes the exchange; the project's orders then wait for billing, as today.
   const again = await startLogin(d.sb);
@@ -223,9 +327,38 @@ test.skipIf(!canTalk)('(17, 18) with another plan the owner is asked first and a
   assert.ok(credentials(loginDirOf(d.sb))?.includes(NEW_WORD), 'the new login is in force');
   // Who signed in is the person's name the CLI gives, as the other records of a person's act hold it.
   assert.deepEqual(exchanges(d.sb).map((e) => [e.state, e.payer, e.who.startsWith('person:')]), [['done', 'subscription:pro', true]]);
+  // The exchange names the act that wanted it, and the plans and the keyed fingerprints of the accounts before and after.
+  const [made] = rowsOf(d.sb);
+  assert.equal(made?.act_id, entriesOf(d.sb, 'login.replace').at(-1)?.entryId, 'the row names the entry of its replace');
+  assert.deepEqual([made?.payer_before, made?.payer], [BILLING, 'subscription:pro']);
+  assert.equal(made?.fingerprint_before, fingerprintOf(d.sb, STAND_IN_ADDRESS), 'the fingerprint recorded is the keyed one of the former account, made with the state directory\'s key');
+  assert.equal(made?.fingerprint_after, fingerprintOf(d.sb, NEW_ADDRESS), 'and of the new one');
+  assert.match(made?.fingerprint_before ?? '', /^[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(made?.waited ?? 'null'), { calls: [], ms: 0 }, 'it was made at once');
+  const replaced = entriesOf(d.sb, 'login.replace').at(-1);
+  assert.equal(replaced?.outcome, 'done');
+  assert.equal(replaced?.payload?.payer, 'subscription:pro');
+  assert.equal(replaced?.payload?.state, undefined, 'the entry was written before the exchange, so it holds no state');
+  assert.ok(entriesOf(d.sb, 'login.exchange').every((e) => e.payload?.state !== 'done' || e.payload?.exchangeId === made?.exchange_id), 'the entry that says it was made names the row');
+  assert.ok(entriesOf(d.sb, 'login.exchange').some((e) => e.payload?.state === 'done'));
 
   const text = [...transcripts, d.service.log(), databaseText(d.sb)].join('\n');
   assert.ok(!text.includes(NEW_WORD) && !text.includes(FORMER_WORD), 'no word of a login is printed, logged or recorded');
+  // The account's address is read only to make its fingerprint: it is in no file of the state directory (the database, its
+  // write-ahead log, the log and its older files), nor in the service's log as the drill reads it, nor in the store of calls.
+  assert.equal(await d.service.stop(), 0);
+  for (const address of [STAND_IN_ADDRESS, NEW_ADDRESS]) {
+    assert.deepEqual(filesUnder(d.sb.stateDir).filter((f) => f.text.includes(address)).map((f) => f.path), [], `${address} is in no file of the state directory`);
+    assert.equal(d.service.log().includes(address), false, `${address} is not in the service's log`);
+    assert.ok(![...transcripts].some((t) => t.includes(address)), `${address} is not printed`);
+  }
+  const store = new ReadDatabase(d.sb.dbPath, { readonly: true });
+  try {
+    const kept = JSON.stringify(readOrderCalls(store, orderId));
+    for (const address of [STAND_IN_ADDRESS, NEW_ADDRESS]) assert.equal(kept.includes(address), false, `${address} is not in the store of calls`);
+  } finally {
+    store.close();
+  }
 });
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -262,6 +395,10 @@ test.skipIf(!canTalk)('(16) the exchange waits for a running call while a start 
   const done = await t.end();
   assert.equal(done.code, 0, done.stdout);
   assert.deepEqual(exchanges(d.sb).map((e) => e.state), ['done']);
+  // The row says what it waited for (the call, as the wait named it to the person) and for how long, in milliseconds.
+  const waitedFor = JSON.parse(rowsOf(d.sb)[0]?.waited ?? 'null') as { calls: string[]; ms: number };
+  assert.deepEqual(waitedFor.calls, [`attempt of order ${orderId}`]);
+  assert.ok(Number.isInteger(waitedFor.ms) && waitedFor.ms > 0, `waited ${waitedFor.ms} ms`);
   assert.ok(credentials(loginDirOf(d.sb))?.includes(NEW_WORD), 'the new login is in force');
   const shown = await looking;
   assert.equal(shown.connections[0]?.status, 'ready', 'a look during the exchange never says that no login is there');
@@ -301,6 +438,13 @@ test.skipIf(!canTalk)('(16) logout waits for a running call while a start and a 
   await t.waitFor(`ok    ${LOGGED_OUT_WORDS}`, 30_000);
   assert.equal((await t.end()).code, 0);
   assert.equal(credentials(loginDirOf(d.sb)), null, 'the login is cleared');
+  // The poll that answered `done` carries what the sign-out removed (the plan, the keyed fingerprint) and what it waited for, once.
+  const settled = entriesOf(d.sb, 'logout.state').filter((e) => e.payload?.state === 'done');
+  assert.equal(settled.length, 1);
+  const outWaited = settled[0]?.payload?.waited as { calls: string[]; ms: number };
+  assert.deepEqual([settled[0]?.payload?.payerBefore, settled[0]?.payload?.fingerprintBefore, outWaited.calls], [BILLING, fingerprintOf(d.sb, STAND_IN_ADDRESS), [`attempt of order ${orderId}`]]);
+  assert.ok(outWaited.ms > 0);
+  assert.equal(entriesOf(d.sb, 'logout.state').filter((e) => e.payload?.waited !== undefined).length, 1, 'told once');
   assert.equal((await looking).connections[0]?.status, 'login_required', 'the held look says that there is no login');
   await until(d, second, 'the wait for a login', inState('waiting_for_executor'));
   assert.equal(d.fake.prints().filter((c) => c.purpose === 'intake').length, 1, 'the held start ran no program: there was no login');
@@ -326,6 +470,14 @@ test.skipIf(!canTalk)('(16) breaking the command off while the exchange waits le
   await t.waitFor('Broken off. Nothing was changed.');
   const ended = await t.end();
   assert.notEqual(ended.code, 0);
+  // Broken off while it waited: the cancel's entry says so, with the calls it waited for and for how long, the plan before and
+  // the keyed fingerprint of the account, once.
+  const [cancel, ...more] = entriesOf(d.sb, 'login.cancel');
+  assert.equal(more.length, 0);
+  const waitedCancel = cancel?.payload?.waited as { calls: string[]; ms: number } | null;
+  assert.deepEqual([cancel?.payload?.ending, cancel?.payload?.payerBefore, waitedCancel?.calls], ['broken_off', BILLING, [`attempt of order ${orderId}`]]);
+  assert.ok((waitedCancel?.ms ?? 0) > 0);
+  assert.equal(cancel?.payload?.fingerprintBefore, fingerprintOf(d.sb, STAND_IN_ADDRESS));
   await until(d, second, 'the proposal', pendingKind('approve_revision'));
   assert.equal(d.fake.prints().filter((c) => c.purpose === 'intake').at(-1)?.marker, markerId(FORMER_WORD), 'the held call ran on the former login');
   assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'the former login is as it was');
@@ -454,6 +606,8 @@ test.skipIf(!canTalk)('(19) logout: a no changes nothing; a yes clears Vigivela\
   assert.notEqual(refused.code, 0);
   assert.deepEqual(snapshot(loginDirOf(d.sb)), before, 'a no leaves the login byte for byte');
   assert.equal(signOuts(d).length, 0, 'no sign-out was started');
+  const [declinedOut] = entriesOf(d.sb, 'logout.cancel');
+  assert.deepEqual([declinedOut?.payload?.cancelled, declinedOut?.payload?.payerBefore, declinedOut?.payload?.fingerprintBefore, declinedOut?.payload?.waited], [true, BILLING, fingerprintOf(d.sb, STAND_IN_ADDRESS), { calls: [], ms: 0 }]);
 
   // A yes clears Vigivela's login only.
   const yes = await startLogout(d.sb);
@@ -578,5 +732,14 @@ test.skipIf(!canTalk)('(13) after login the orders that waited for the limit or 
   const decisions = queryDb<{ gate: string; mode: string; person_command: string | null; agreed: number | null; by_sign_in: number | null }>(d.sb, 'SELECT gate, mode, person_command, agreed, by_sign_in FROM system_decisions WHERE order_id = ?', bravo);
   assert.deepEqual(decisions.map((x) => [x.gate, x.mode, x.person_command, x.agreed, x.by_sign_in]), [['resume', 'shadow', 'retry', null, 1]]);
   assert.deepEqual(exchanges(d.sb).map((e) => e.state), ['done']);
+  // Each order let go on has a `retry` event whose act is the entry of the replace, with the interface it came through; the
+  // exchange's row names the same entry.
+  const replace = entriesOf(d.sb, 'login.replace').at(-1);
+  assert.equal(rowsOf(d.sb)[0]?.act_id, replace?.entryId);
+  for (const id of waiting) {
+    const events = queryDb<{ act_id: string | null; interface: string | null }>(d.sb, "SELECT act_id, interface FROM order_events WHERE order_id = ? AND kind = 'retry' AND actor LIKE 'person:%' ORDER BY event_id DESC LIMIT 1", id);
+    assert.deepEqual([events[0]?.act_id, events[0]?.interface], [replace?.entryId, 'cli'], `${id}: its retry names the replace`);
+  }
+  for (const id of staying) assert.equal(queryDb(d.sb, "SELECT 1 FROM order_events WHERE order_id = ? AND act_id = ?", id, replace?.entryId ?? '').length, 0, `${id}: nothing of the exchange is on an order it did not let go on`);
   assert.ok(![done.stdout, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)));
 });

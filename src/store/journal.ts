@@ -173,6 +173,8 @@ export class Act {
   requester: string | null = null;
   projectId: string | null = null;
   orderId: string | null = null;
+  // What a refusal of this act carries in its payload, where the handler knows it before it can refuse (the coding agent).
+  refusedWith: Record<string, unknown> | null = null;
 
   readonly kind: ActKind;
   readonly caller: JournalCaller | null;
@@ -455,6 +457,9 @@ export const SERVICE_KINDS = [
   'service.program',
   // The wall changed: at a start, from the wall of the last start; at a person's look, from the wall before it.
   'service.wall',
+  // A start that finished an exchange of Vigivela's own login which a service that ended left made: the coding agent and
+  // the exchange's ID. The orders it let go on carry this entry as their act; the person's act is the exchange's own.
+  'login.repaired',
   // A renewal of a login for a try-out or a canary run, which has no order to record it on.
   'service.renewal',
   // The bound of the store of what calls sent and did removed the texts and ways of the oldest closed work: the IDs of
@@ -895,7 +900,7 @@ export class JournalKeeper implements ServiceSink {
           outcome: known ? 'refused' : 'failed',
           code,
           message,
-          payload: stands ? { act: act.entryId } : null,
+          payload: stands ? { act: act.entryId, ...act.refusedWith } : act.refusedWith,
         });
       });
     } catch (failure) {

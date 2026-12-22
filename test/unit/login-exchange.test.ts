@@ -8,10 +8,15 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSyn
 import { join } from 'node:path';
 import { interruptWords, wentOnWords } from '../../src/cli/login.ts';
 import { LOGGED_OUT_WORDS, LOGOUT_ASK, logoutInterruptWords, ordersWaitWords } from '../../src/cli/logout.ts';
+import { LOGIN_ENDINGS, parseLoginCancelParams } from '../../src/core/protocol.ts';
+import { accountFingerprint } from '../../src/core/paths.ts';
+import { retryBySignIn } from '../../src/engine/login-retries.ts';
 import { Turns } from '../../src/engine/turns.ts';
 import type { ClaudeCodeHost } from '../../src/executor/claude-code.ts';
-import { LoginExchanger, LogoutRunner, checkNewLogin, finishExchange, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
-import { openDatabase, type Database } from '../../src/store/database.ts';
+import { LoginExchanger, LogoutRunner, cancelFacts, checkNewLogin, finishExchange, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
+import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
+import { listEvents } from '../../src/store/engine.ts';
+import { insertEntry, listEntries } from '../../src/store/journal.ts';
 import { insertWanted, listExchanges, markRenamed, openExchange } from '../../src/store/login-exchanges.ts';
 import { getOrderById } from '../../src/store/orders.ts';
 import { seedOrder, seedProject } from '../helpers/waiting-orders.ts';
@@ -199,20 +204,37 @@ interface Rig {
   points: ExchangePoint[];
   probed: string[];
   kicked: string[];
+  keyPath: string;
+  // The fake clock goes on by this many milliseconds.
+  tick: (ms: number) => void;
 }
 
 const BOUND_MS = 7_000;
 
-async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: ExchangePoint) => void): Promise<Rig> {
+// The accounts the stand-in program is signed in to, named by an address that no record may hold; the fake clock the
+// exchanger's times come from (the exchange's wait is counted in it).
+interface Accounts {
+  // The address the login in force is signed in to, and the plan it pays by.
+  inForce?: { address: string; plan: string };
+  // The address the new login is signed in to.
+  fresh?: string;
+}
+const ADDRESS_A = 'former-person@example.invalid';
+const ADDRESS_B = 'other-person@example.invalid';
+
+async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: ExchangePoint) => void, accounts: Accounts = {}): Promise<Rig> {
   const p = await place();
   const turns = new Turns();
+  const keyPath = join(p.base, 'account-key');
+  const addresses = new WeakMap<ClaudeCodeHost, string>();
+  let clock = Date.parse('2026-12-21T10:00:00.000Z');
   const timers: { fn: () => void; ms: number }[] = [];
   const points: ExchangePoint[] = [];
   const probed: string[] = [];
   const kicked: string[] = [];
   const exchanger = new LoginExchanger({
     db: p.db,
-    now,
+    now: () => new Date(clock).toISOString(),
     log: () => {},
     loginDir: p.loginDir,
     refused: null,
@@ -220,7 +242,15 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
     program: async () => '/bin/claude',
     probe: async (dir) => {
       probed.push(dir);
-      return { status: 'ready', program: '/bin/claude', version: '9.9.9', billingSource: 'subscription:max', detail: null, ...probe };
+      const inForce = dir === p.loginDir;
+      const host: ClaudeCodeHost = { status: 'ready', program: '/bin/claude', version: '9.9.9', billingSource: inForce && accounts.inForce !== undefined ? accounts.inForce.plan : 'subscription:max', detail: null, ...probe };
+      const address = inForce ? accounts.inForce?.address : accounts.fresh;
+      if (address !== undefined) addresses.set(host, address);
+      return host;
+    },
+    fingerprintOf: (host) => {
+      const address = addresses.get(host);
+      return address === undefined ? null : accountFingerprint(address, keyPath);
     },
     kick: (id) => kicked.push(id),
     lapseMs: 60_000,
@@ -238,7 +268,7 @@ async function rig(probe: Partial<ClaudeCodeHost> = {}, failAt?: (point: Exchang
       failAt?.(point);
     },
   });
-  return { p, exchanger, turns, fire: () => timers.find((t) => t.ms === 60_000)?.fn(), fireBound: () => timers.find((t) => t.ms === BOUND_MS)?.fn(), points, probed, kicked };
+  return { p, exchanger, turns, fire: () => timers.find((t) => t.ms === 60_000)?.fn(), fireBound: () => timers.find((t) => t.ms === BOUND_MS)?.fn(), points, probed, kicked, keyPath, tick: (ms) => void (clock += ms) };
 }
 
 const signedIn = (_r: Rig, dir: string): void => writeLoginAt(dir, FRESH);
@@ -275,7 +305,7 @@ test('the exchange waits while any Claude Code program runs, is made in the step
   const held = await r.exchanger.prepare();
   signedIn(r, held.dir);
   const checked = await r.exchanger.check(held.reservation);
-  assert.deepEqual([checked.payer, checked.first, r.probed], ['subscription:max', false, [held.dir]]);
+  assert.deepEqual([checked.payer, checked.first, r.probed], ['subscription:max', false, [r.p.loginDir, held.dir]], 'the login in force is looked at once for the record, and the new place for the check');
   const turn = await r.turns.begin('attempt', 'ord_1', 'ord_1');
   assert.deepEqual(r.exchanger.replace(held.reservation, checked.payer, 'ray'), { schemaVersion: 1, state: 'wanted' });
   assert.deepEqual(r.exchanger.exchange(held.reservation), { schemaVersion: 1, state: 'waits', running: ['attempt of order ord_1'] });
@@ -603,4 +633,205 @@ test('an interrupted Codex exchange repairs and retries only its own agent even 
   assert.equal(openExchange(p.db)?.exchangeId, claude);
   assert.equal(openExchange(p.db, 'codex-cli'), undefined);
   assert.equal(existsSync(codexNew), false);
+});
+
+// --- The audit trail, slice 4: what an exchange, a broken-off sign-in and a sign-out leave ------------------------
+
+// The entry of the act that wanted an exchange, as the service writes it before the exchange is made.
+function writeAct(db: Database, kind = 'login.replace'): string {
+  const entryId = `jnl_act_${kind.replace('.', '_')}_${Math.random().toString(36).slice(2, 8)}`;
+  transaction(db, () => insertEntry(db, { entryId, at: now(), kind, actor: 'person:ray', caller: null, projectId: null, orderId: null, outcome: 'done', code: null, message: null, payload: { agent: 'claude-code' } }));
+  return entryId;
+}
+
+test('an exchange keeps its act, the plans before and after and the keyed fingerprints with its row, and what it waited for; no address is in it', async () => {
+  const r = await rig({}, undefined, { inForce: { address: ADDRESS_A, plan: 'subscription:pro' }, fresh: ADDRESS_B });
+  writeLoginAt(r.p.loginDir, FORMER);
+  const act = writeAct(r.p.db);
+  const held = await r.exchanger.prepare();
+  signedIn(r, held.dir);
+  const checked = await r.exchanger.check(held.reservation);
+  const turn = await r.turns.begin('attempt', 'ord_1', 'ord_1');
+  r.exchanger.replace(held.reservation, checked.payer, 'ray', { actId: act, via: 'cli' });
+  r.tick(1500);
+  turn.end();
+  const [row] = listExchanges(r.p.db);
+  assert.deepEqual([row?.actId, row?.payerBefore, row?.payer, row?.state], [act, 'subscription:pro', 'subscription:max', 'done']);
+  assert.equal(row?.fingerprintBefore, accountFingerprint(ADDRESS_A, r.keyPath));
+  assert.equal(row?.fingerprintAfter, accountFingerprint(ADDRESS_B, r.keyPath));
+  assert.notEqual(row?.fingerprintBefore, row?.fingerprintAfter, 'another account gives another fingerprint');
+  assert.deepEqual(row?.waited, { calls: ['attempt of order ord_1'], ms: 1500 }, 'the calls waited for, and for how long, in the fake clock');
+  assert.deepEqual(r.exchanger.takeFacts(held.reservation, 'poll'), { exchangeId: row?.exchangeId }, 'its entries name the row and nothing else');
+  const stored = JSON.stringify(r.p.db.query('SELECT * FROM login_exchanges').all());
+  assert.ok(!stored.includes(ADDRESS_A) && !stored.includes(ADDRESS_B) && !stored.includes(PLANTED), 'no address and no word of a login is in the row');
+});
+
+test('one account gives one fingerprint before and after; an exchange made at once did not wait; a login in force that cannot be looked at leaves the facts before empty', async () => {
+  const same = await rig({}, undefined, { inForce: { address: ADDRESS_A, plan: 'subscription:max' }, fresh: ADDRESS_A });
+  writeLoginAt(same.p.loginDir, FORMER);
+  const held = await same.exchanger.prepare();
+  signedIn(same, held.dir);
+  same.exchanger.replace(held.reservation, (await same.exchanger.check(held.reservation)).payer, 'ray');
+  const [row] = listExchanges(same.p.db);
+  assert.equal(row?.fingerprintBefore, row?.fingerprintAfter);
+  assert.notEqual(row?.fingerprintBefore, null);
+  assert.deepEqual(row?.waited, { calls: [], ms: 0 });
+  // No login in force (a first sign-in): nothing is looked at, and nothing is known before.
+  const first = await rig({}, undefined, { fresh: ADDRESS_B });
+  const heldFirst = await first.exchanger.prepare();
+  signedIn(first, heldFirst.dir);
+  first.exchanger.replace(heldFirst.reservation, (await first.exchanger.check(heldFirst.reservation)).payer, 'ray');
+  assert.deepEqual(first.probed, [heldFirst.dir], 'only the new place was looked at');
+  const [firstRow] = listExchanges(first.p.db);
+  assert.deepEqual([firstRow?.payerBefore, firstRow?.fingerprintBefore, firstRow?.actId], [null, null, null]);
+  assert.equal(firstRow?.fingerprintAfter, accountFingerprint(ADDRESS_B, first.keyPath));
+});
+
+test('login.cancel takes an ending of its own list and no other, and an old client that sends none is still taken', () => {
+  for (const ending of LOGIN_ENDINGS) assert.equal(parseLoginCancelParams({ reservation: 'lgr_1', ending }).ending, ending);
+  assert.deepEqual([...LOGIN_ENDINGS], ['broken_off', 'sign_in_failed', 'check_failed', 'declined', 'replace_failed', 'no_program']);
+  assert.equal(parseLoginCancelParams({ reservation: 'lgr_1', agent: 'codex-cli' }).ending, undefined);
+  for (const bad of ['gave_up', '', 7, null]) assert.throws(() => parseLoginCancelParams({ reservation: 'lgr_1', ending: bad }), (e: { code?: string }) => e.code === 'invalid_request');
+});
+
+test('a cancel keeps the command\'s word as its ending, and the service\'s own ending beside it where the service ended the sign-in first', () => {
+  const facts = { payerBefore: 'subscription:max', fingerprintBefore: null, fingerprintAfter: null, waited: { calls: [], ms: 5 } };
+  assert.deepEqual(cancelFacts('broken_off', facts), { ending: 'broken_off', ...facts }, 'a cancel the service had not ended');
+  assert.deepEqual(cancelFacts('broken_off', { ...facts, ending: 'lapsed' }), { ending: 'broken_off', ...facts, serviceEnding: 'lapsed' }, 'neither word is lost');
+  assert.deepEqual(cancelFacts(null, {}), { ending: null }, 'an older command, facts already reported');
+});
+
+test('a sign-in that ends without a row hands its facts to the act that ends it, once: the cancel, or the poll where the service ended it itself', async () => {
+  const accounts: Accounts = { inForce: { address: ADDRESS_A, plan: 'subscription:pro' }, fresh: ADDRESS_B };
+  // Declined after the check: the facts stand on the reservation, and the cancel takes them.
+  const declined = await rig({}, undefined, accounts);
+  writeLoginAt(declined.p.loginDir, FORMER);
+  const held = await declined.exchanger.prepare();
+  signedIn(declined, held.dir);
+  await declined.exchanger.check(held.reservation);
+  assert.equal(declined.exchanger.cancel(held.reservation).cancelled, true);
+  const facts = declined.exchanger.takeFacts(held.reservation, 'cancel');
+  assert.deepEqual(facts, { payerBefore: 'subscription:pro', fingerprintBefore: accountFingerprint(ADDRESS_A, declined.keyPath), fingerprintAfter: accountFingerprint(ADDRESS_B, declined.keyPath), waited: null });
+  assert.deepEqual(declined.exchanger.takeFacts(held.reservation, 'cancel'), {}, 'once only');
+  // A heartbeat poll that answers `ended` after the cancel carries none.
+  assert.deepEqual(declined.exchanger.takeFacts(held.reservation, 'poll'), {});
+
+  // Broken off before any check: only what was known, nothing invented.
+  const early = await rig({}, undefined, accounts);
+  const heldEarly = await early.exchanger.prepare();
+  early.exchanger.cancel(heldEarly.reservation);
+  assert.deepEqual(early.exchanger.takeFacts(heldEarly.reservation, 'cancel'), { payerBefore: null, fingerprintBefore: null, fingerprintAfter: null, waited: null });
+
+  // Broken off while the exchange waits: the calls waited for and how long.
+  const waiting = await rig({}, undefined, accounts);
+  writeLoginAt(waiting.p.loginDir, FORMER);
+  const heldWait = await waiting.exchanger.prepare();
+  signedIn(waiting, heldWait.dir);
+  const checked = await waiting.exchanger.check(heldWait.reservation);
+  const turn = await waiting.turns.begin('role call', 'ord_1', 'ord_1');
+  waiting.exchanger.replace(heldWait.reservation, checked.payer, 'ray');
+  waiting.tick(2500);
+  assert.equal(waiting.exchanger.cancel(heldWait.reservation).cancelled, true);
+  assert.deepEqual((waiting.exchanger.takeFacts(heldWait.reservation, 'cancel') as { waited: unknown }).waited, { calls: ['role call of order ord_1'], ms: 2500 });
+  turn.end();
+
+  // The bound and the lapse end it through the service's own `ended`: the poll carries the facts and says which.
+  for (const [how, ending] of [['bound', 'wait_bound'], ['lapse', 'lapsed']] as const) {
+    const r = await rig({}, undefined, accounts);
+    writeLoginAt(r.p.loginDir, FORMER);
+    const h = await r.exchanger.prepare();
+    signedIn(r, h.dir);
+    const c = await r.exchanger.check(h.reservation);
+    const t = await r.turns.begin('role call', 'ord_1', 'ord_1');
+    if (how === 'bound') r.exchanger.replace(h.reservation, c.payer, 'ray');
+    r.tick(7000);
+    if (how === 'bound') r.fireBound();
+    else r.fire();
+    const polled = r.exchanger.takeFacts(h.reservation, 'poll') as Record<string, unknown>;
+    assert.equal(polled.ending, ending, how);
+    assert.equal(polled.payerBefore, 'subscription:pro', how);
+    assert.equal(polled.fingerprintAfter, accountFingerprint(ADDRESS_B, r.keyPath), how);
+    assert.deepEqual(polled.waited, how === 'bound' ? { calls: ['role call of order ord_1'], ms: 7000 } : null, how);
+    assert.deepEqual(r.exchanger.takeFacts(h.reservation, 'poll'), {}, `${how}: once only`);
+    t.end();
+  }
+});
+
+test('the retries of a sign-in carry the act that let them go on and its interface; the start that finishes an interrupted exchange writes login.repaired first, and its retries name it', async () => {
+  const p = await place();
+  const project = seedProject(p.db, '/tmp/p', 'claude-code', 'subscription:max');
+  const first = seedOrder(p.db, project, { cause: 'login' });
+  const act = writeAct(p.db);
+  const went = transaction(p.db, () => retryBySignIn(p.db, 'person:ray', now(), () => {}, { actId: act, via: 'cli' }));
+  assert.deepEqual(went.went.map((o) => o.orderId), [first]);
+  const retried = listEvents(p.db, first).find((e) => e.kind === 'retry');
+  assert.deepEqual([retried?.actId, retried?.interface], [act, 'cli'], 'the act is the entry of the replace');
+
+  // The start: an exchange left made, finished by the service, with no person's request.
+  const q = await place();
+  const projectQ = seedProject(q.db, '/tmp/q', 'claude-code', 'subscription:max');
+  const orderQ = seedOrder(q.db, projectQ, { cause: 'login' });
+  const person = writeAct(q.db);
+  const id = insertWanted(q.db, { who: 'person:ray', payer: 'subscription:max', at: now(), actId: person });
+  markRenamed(q.db, id);
+  const closed = finishExchange(q.db, now, () => {}, { onlyRenamed: true, repair: true });
+  assert.equal(closed?.exchangeId, id);
+  const repaired = listEntries(q.db).filter((e) => e.kind === 'login.repaired');
+  assert.equal(repaired.length, 1);
+  assert.deepEqual([repaired[0]?.actor, repaired[0]?.outcome, repaired[0]?.payload], ['service', 'done', { agent: 'claude-code', exchangeId: id }]);
+  const retry = listEvents(q.db, orderQ).find((e) => e.kind === 'retry');
+  assert.equal(retry?.actId, repaired[0]?.entryId, 'the retries name the repair, and the person is one step away through the row');
+  assert.equal(listExchanges(q.db)[0]?.actId, person);
+  // Nothing to finish: no entry.
+  assert.equal(finishExchange(q.db, now, () => {}, { onlyRenamed: true, repair: true }), null);
+  assert.equal(listEntries(q.db).filter((e) => e.kind === 'login.repaired').length, 1);
+});
+
+test('a sign-out keeps the plan and the fingerprint of the login it removes and what it waited for, and hands them to the act that ends it, once', async () => {
+  const mk = async (): Promise<{ r: LogoutRig; keyPath: string }> => {
+    const p = await place();
+    const turns = new Turns();
+    const keyPath = join(p.base, 'account-key');
+    const timers: { fn: () => void; ms: number }[] = [];
+    const hosts = new WeakMap<ClaudeCodeHost, string>();
+    let clock = Date.parse('2026-12-21T10:00:00.000Z');
+    let finish: (ok: boolean) => void = () => {};
+    const runner = new LogoutRunner({
+      db: p.db, log: () => {}, loginDir: p.loginDir, refused: null, turns, program: async () => '/bin/claude',
+      now: () => new Date(clock).toISOString(),
+      probe: async () => {
+        const host: ClaudeCodeHost = { status: 'ready', program: '/bin/claude', version: '9.9.9', billingSource: 'subscription:pro', detail: null };
+        hosts.set(host, ADDRESS_A);
+        return host;
+      },
+      fingerprintOf: (host) => (hosts.has(host) ? accountFingerprint(ADDRESS_A, keyPath) : null),
+      signOut: () => new Promise<boolean>((done) => { finish = done; }),
+      lapseMs: 60_000, boundMs: () => BOUND_MS,
+      schedule: (fn, ms) => { const t = { fn, ms }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; },
+    });
+    writeLoginAt(p.loginDir, FORMER);
+    const r: LogoutRig = { p, runner, turns, fire: () => timers.find((t) => t.ms === 60_000)?.fn(), fireBound: () => timers.find((t) => t.ms === BOUND_MS)?.fn(), signed: [], finish: async (ok) => { finish(ok); await Promise.resolve(); await Promise.resolve(); } };
+    (r as LogoutRig & { tick: (ms: number) => void }).tick = (ms) => void (clock += ms);
+    return { r, keyPath };
+  };
+  // Broken off while it waits.
+  const a = await mk();
+  const heldA = await a.r.runner.prepare();
+  const turn = await a.r.turns.begin('attempt', 'ord_1', 'ord_1');
+  a.r.runner.run(heldA.reservation);
+  (a.r as LogoutRig & { tick: (ms: number) => void }).tick(900);
+  assert.equal(a.r.runner.cancel(heldA.reservation).cancelled, true);
+  assert.deepEqual(a.r.runner.takeFacts(heldA.reservation, 'cancel'), { payerBefore: 'subscription:pro', fingerprintBefore: accountFingerprint(ADDRESS_A, a.keyPath), waited: { calls: ['attempt of order ord_1'], ms: 900 } });
+  assert.deepEqual(a.r.runner.takeFacts(heldA.reservation, 'poll'), {}, 'a poll after the cancel carries none');
+  turn.end();
+  // Made: the poll that answers `done` carries them, once.
+  const b = await mk();
+  const heldB = await b.r.runner.prepare();
+  b.r.runner.run(heldB.reservation);
+  await b.r.finish(true);
+  assert.equal(b.r.runner.state(heldB.reservation).state, 'done');
+  const facts = b.r.runner.takeFacts(heldB.reservation, 'poll') as Record<string, unknown>;
+  assert.deepEqual([facts.payerBefore, facts.fingerprintBefore, facts.waited], ['subscription:pro', accountFingerprint(ADDRESS_A, b.keyPath), { calls: [], ms: 0 }]);
+  assert.deepEqual(b.r.runner.takeFacts(heldB.reservation, 'poll'), {});
+  assert.ok(!JSON.stringify(facts).includes(ADDRESS_A));
 });
