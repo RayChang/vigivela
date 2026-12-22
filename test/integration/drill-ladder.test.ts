@@ -427,9 +427,9 @@ test('a person who decides during the wait is not overtaken by the retry', async
 });
 
 test('a retry that comes due after a person decided does nothing', async () => {
-  // Here the timer must fire while the service runs, after the decision: a wait of three seconds,
-  // many times what the decision takes.
-  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 3, resumeMaxWaitHours: 1 } }));
+  // Here the timer must fire while the service runs, after the decision: a wait of a second and a half, many times
+  // what the decision takes.
+  const d = await setup(script([flaky('flaky', [RETRYABLE, OK])]), {}, 'project', rules({ gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 1.5, resumeMaxWaitHours: 1 } }));
   const orderId = await approved(d, 'Do the flaky work');
   const waiting = await until(d, orderId, 'the wait', inState('waiting_for_retry'));
   const due = Date.parse(openBlocks(waiting)[0]?.resumeAt ?? '');

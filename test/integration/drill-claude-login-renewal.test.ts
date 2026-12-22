@@ -270,6 +270,12 @@ test('a renewal that finds the login current between the failures, or a change o
 
 const REACHED = { reached: true as const };
 
+// Waits until `ms` have passed from now: the moment by which something the service would do by itself is due has gone.
+const passed = async (ms: number): Promise<void> => {
+  const until = Date.now() + ms;
+  await waitFor('the time to pass', async () => (Date.now() >= until ? true : undefined));
+};
+
 test('a renewal that reached a model: no run is made, the usage is on the order under the phase renewal, and the order waits as billing; the service does not retry it', async () => {
   const d = await renewing({ renewal: [REACHED], scenarios: [GREETING] }, { policy: true });
   const orderId = await submit(d, 'Write a greeting file');
@@ -287,7 +293,8 @@ test('a renewal that reached a model: no run is made, the usage is on the order 
   assert.match(brief?.why ?? '', /one more renewal/);
   assert.match(brief?.why ?? '', /needs a changed Vigivela/);
   // With resume in auto the service still retries nothing, and the wait does not count against its attempts.
-  await Bun.sleep(1500);
+  // The retry would come due 50 ms after the block (FAST): the look is made once ten times that has passed.
+  await passed(500);
   const after = await status(d, orderId);
   assert.equal(after.state, 'waiting_for_executor');
   assert.ok(!eventKinds(d, orderId).includes('resumed'));
@@ -314,7 +321,7 @@ test('a second order started while the hold stands makes no renewal and waits as
 });
 
 test('two orders whose renewals join the queue before either starts spend once between them', async () => {
-  const d = await renewing({ renewal: [{ reached: true, delayMs: 1000 }], scenarios: [named('alpha'), named('beta')] });
+  const d = await renewing({ renewal: [{ reached: true, delayMs: 400 }], scenarios: [named('alpha'), named('beta')] });
   const [first, second] = await Promise.all([submit(d, 'Write the alpha file'), submit(d, 'Write the beta file')]);
   await until(d, first, 'the first wait', waitingOn('executor_billing'));
   await until(d, second, 'the second wait', waitingOn('executor_billing'));
@@ -404,8 +411,8 @@ test('another error, or a first authentication failure while the status says log
 });
 
 // The product's limit of a renewal is 60 s (RENEWAL_LIMIT_SECONDS, src/executor/claude-code.ts); the drill shortens it to
-// 2 s with a test time, which the service honors because the program it runs is the stand-in.
-const RENEWAL_LIMIT_MS = 2_000;
+// 1 s with a test time, which the service honors because the program it runs is the stand-in.
+const RENEWAL_LIMIT_MS = 1_000;
 
 test('a renewal that outlasts its limit is stopped, recorded as failed, and the run is still made', async () => {
   const d = await renewing({ renewal: [{ delayMs: 120_000 }], scenarios: [GREETING] }, { login: fresh(), env: { VIGIVELA_TEST_TIMES: `renewal_limit_ms=${RENEWAL_LIMIT_MS}` } });
@@ -539,7 +546,7 @@ test('role calls are renewed before: one renewal before the evaluator\'s review 
 test('a hold met in the evaluator\'s review of the draft leaves the order waiting as billing_hold; a person\'s retry lifts the hold, the review is made again and the order goes on', async () => {
   // The renewals: intake (1st), then the review of the draft (2nd) reaches a model.
   const d = await renewing({ renewal: [{}, REACHED], scenarios: [rolesFlow('Roles flow')] }, withFiles);
-  await acceptPolicy(d, roleRules('shadow'));
+  await acceptPolicy(d, { ...roleRules('shadow'), gates: { ...(roleRules('shadow').gates as object), resume: 'auto' }, limits: { negotiationRounds: 1, resolutionRuns: 2, ...FAST.limits } });
   const orderId = await submit(d, 'Roles flow: write the result');
   const waiting = await until(d, orderId, 'the hold', waitingOn('executor_billing'));
   assert.equal(waiting.blocks[0]?.facts.cause, 'billing_hold');
@@ -547,8 +554,8 @@ test('a hold met in the evaluator\'s review of the draft leaves the order waitin
   assert.deepEqual(holdKinds(d.sb), ['set']);
   assert.deepEqual(phases(d, orderId), ['intake', 'renewal']);
   assert.equal((waiting.pendingDecision as { commands: string[] }).commands.includes('retry'), true);
-  // The service retries nothing by itself.
-  await Bun.sleep(800);
+  // The service retries nothing by itself, though a retry would come due 50 ms after the block (the rules set here).
+  await passed(500);
   assert.equal((await status(d, orderId)).stateVersion, waiting.stateVersion);
   await decideOk(d, 'retry', orderId, waiting.stateVersion);
   const proposed = await until(d, orderId, 'the draft again', (s) => pendingKind('approve_revision')(s) || pendingKind('judge_criteria')(s));

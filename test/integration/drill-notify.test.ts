@@ -269,8 +269,9 @@ test('an order nobody can work on is told, also where the wait begins without a 
 }, 120_000);
 
 test('a program that fails, hangs with a child, or is gone changes nothing in the order, leaves no process, and doctor says so', async () => {
-  // The program that hangs is stopped at 4 seconds, which leaves time to decide its order while it runs.
-  const d = await notified([{ match: 'wait', intake: [DRAFTS] }], {}, `${LOOKS},notice_limit_ms=4000`);
+  // The program that hangs is stopped at 3 seconds, which leaves time to decide its order while it runs, also on a busy
+  // machine (2 seconds left about 1.5 to decide, too little beside the other files).
+  const d = await notified([{ match: 'wait', intake: [DRAFTS] }], {}, `${LOOKS},notice_limit_ms=3000`);
   program(d, 'me');
   assert.equal((await notify(d, 'me')).code, EXIT.ok);
   const none = await doctorSays(d);
@@ -349,8 +350,8 @@ test('a service that stops or dies while the program runs leaves no process, and
 }, 120_000);
 
 test('a program that is missing, fails or hangs is not saved, and neither is one named without the control token or by a project', async () => {
-  // The trial that hangs is stopped at 2 seconds, and says so: the 15 seconds of the product are in test/unit/test-times.test.ts.
-  const d = await notified([], {}, `${LOOKS},notice_limit_ms=2000`);
+  // The trial that hangs is stopped at 1 second, and says so: the 15 seconds of the product are in test/unit/test-times.test.ts.
+  const d = await notified([], {}, `${LOOKS},notice_limit_ms=1000`);
   const rows = (): unknown[] => queryDb(d.sb, 'SELECT * FROM machine_settings');
   const missing = await notify(d, 'me', ['--json']);
   assert.equal(missing.code, EXIT.failure);
@@ -364,7 +365,7 @@ test('a program that is missing, fails or hangs is not saved, and neither is one
   program(d, 'me', 'sleep 600 &');
   const hangs = await notify(d, 'me');
   assert.equal(hangs.code, EXIT.failure);
-  assert.match(hangs.stderr, /"vigivela-notify-me", or a process it started, was still running after 2 seconds/);
+  assert.match(hangs.stderr, /"vigivela-notify-me", or a process it started, was still running after 1 seconds/);
   assert.deepEqual(rows(), []);
 
   // A failed trial leaves the rest of the command undone, and the program of before in place.

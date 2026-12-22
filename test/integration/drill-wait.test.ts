@@ -320,8 +320,8 @@ test('a service that stays stopped ends the wait with exit 5 and is not started 
   const d = await setup(script([{ match: 'held', intake: [{ respond: 'wait' }] }]));
   const orderId = await submit(d, 'held');
   await until(d, orderId, 'the draft', inState('draft'));
-  // It gives up after 2 seconds here; the product's 30, which let a restart finish, are in test/unit/test-times.test.ts.
-  const GONE = 2_000;
+  // It gives up after 1 second here; the product's 30, which let a restart finish, are in test/unit/test-times.test.ts.
+  const GONE = 1_000;
   const w = await watched(d, [], { autostart: true, gone: GONE });
   await goesOn(w, 'the draft is being written');
   const stopped = Date.now();
@@ -333,7 +333,7 @@ test('a service that stays stopped ends the wait with exit 5 and is not started 
   assert.ok(after >= GONE - 500, `gave up ${after} ms after the stop`);
   const gone = await w.result;
   assert.equal(gone.code, EXIT.serviceUnavailable);
-  assert.match(gone.stderr, /has not answered for 2 seconds/);
+  assert.match(gone.stderr, /has not answered for 1 seconds/);
   for (const sb of [d.sb, w.sb]) assert.equal((await runCli(sb, d.project, ['service', 'status'])).code, EXIT.serviceUnavailable, 'no service was started');
 }, 90_000);
 

@@ -304,7 +304,7 @@
     "test/integration/drill-service-error.test.ts": {
       "covers": "An error inside the service stops an order's step twice, then the order waits for its owner with a `wait` entry and goes on after `retry`, with no call left open, as status, wait and report show.",
       "whyNotUnit": "It needs a fault switched on by the environment, a settable time before the second try, service kills and restarts, and the journal and attempts on disk.",
-      "services": 10,
+      "services": 9,
       "raisedLimits": []
     },
     "test/integration/drill-stale-acceptance.test.ts": {
@@ -536,16 +536,6 @@
       "file": "test/integration/drill-claude-login-exchange.test.ts",
       "text": "'--call-timeout', '9'",
       "reason": "the time limit of a call that the test sets so that a held call is stopped by it; the limit is the thing checked, and the held call is never waited out in full (9 s); B ends by it, and the test waits for that"
-    },
-    {
-      "file": "test/integration/drill-claude-login-renewal.test.ts",
-      "text": "Bun.sleep(1500)",
-      "reason": "a real wait: it gives the service time to retry, so that the test can see that it retried nothing while a renewal is held; no condition shows an absence"
-    },
-    {
-      "file": "test/integration/drill-claude-login-renewal.test.ts",
-      "text": "delayMs: 1000 }]",
-      "reason": "a real delay of the stand-in's renewal (1 s) so that two renewals join the queue before the first one starts; the test waits for the outcome"
     },
     {
       "file": "test/integration/drill-claude-login-renewal.test.ts",

@@ -186,28 +186,29 @@ test('a service stopped before the second try stops at once, and the order goes 
 });
 
 const FLAKY = { ...WORK, execute: [{ respond: 'error', message: 'busy', retryable: true }, WRITES, WRITES] };
-const RETRIES = { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 1, resumeMaxWaitHours: 1 } };
+const RETRIES = { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 0.05, resumeMaxWaitHours: 1 } };
 
-test('a retry the service owes and cannot start is tried once more, and is then the owner\'s', async () => {
-  const d = await setup(script([FLAKY]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: 'resume_error' });
-  await acceptPolicy(d, RETRIES);
-  const orderId = await approved(d);
-  const s = await until(d, orderId, 'the hand-over', (o) => o.state === 'waiting_for_retry' && o.nextAction.actor === 'person');
-  const block = s.blocks.find((b) => b.endedAt === null);
-  assert.equal(block?.resumeAt, null);
-  assert.match(block?.steps.at(-1)?.what ?? '', /The service could not start the retry because of an error of its own\. A person decides\./);
-  assert.equal(d.service.log().split('the retry could not be started').length - 1, 2);
-  assert.equal((await runCli(d.sb, d.project, ['wait', orderId])).code, EXIT.ok);
-  await decideOk(d, 'retry', orderId, s.stateVersion);
-  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
-});
-
-test('a retry whose start fails once is made at the second try', async () => {
-  const d = await setup(script([FLAKY]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: 'resume_error,errors_once' });
-  await acceptPolicy(d, RETRIES);
-  const orderId = await approved(d);
-  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
-  assert.equal(d.service.log().split('the retry could not be started').length - 1, 1);
+// The same order, with a start that fails every time and with a start that fails once. The case's name is in every message.
+test('a retry the service owes and cannot start is tried once more, and is then the owner\'s; one that fails once is made at the second try', async () => {
+  for (const c of [
+    { name: 'a start that fails every time', fault: 'resume_error', tries: 2, handedOver: true },
+    { name: 'a start that fails once', fault: 'resume_error,errors_once', tries: 1, handedOver: false },
+  ]) {
+    const d = await setup(script([FLAKY]), {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: c.fault });
+    await acceptPolicy(d, RETRIES);
+    const orderId = await approved(d);
+    if (c.handedOver) {
+      const s = await until(d, orderId, 'the hand-over', (o) => o.state === 'waiting_for_retry' && o.nextAction.actor === 'person');
+      const block = s.blocks.find((b) => b.endedAt === null);
+      assert.equal(block?.resumeAt, null, c.name);
+      assert.match(block?.steps.at(-1)?.what ?? '', /The service could not start the retry because of an error of its own\. A person decides\./, c.name);
+      assert.equal(d.service.log().split('the retry could not be started').length - 1, c.tries, c.name);
+      assert.equal((await runCli(d.sb, d.project, ['wait', orderId])).code, EXIT.ok, c.name);
+      await decideOk(d, 'retry', orderId, s.stateVersion);
+    }
+    assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded', c.name);
+    assert.equal(d.service.log().split('the retry could not be started').length - 1, c.tries, c.name);
+  }
 });
 
 test('an order under way whose executor was taken away says so after a restart, and does not claim that somebody works on it', async () => {
