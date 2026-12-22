@@ -562,6 +562,13 @@
       },
       "tests": [
         {
+          "file": "test/integration/drill-claude-code-roles.test.ts",
+          "name": "judgment: a run of the program that was started and stopped at the time limit, or gave no result, leaves an entry of unknown size under its own run number; the first run's entry stays beside the second's",
+          "measured": 12.82,
+          "ceiling": 19.3,
+          "reason": "four orders in a row, each with a judge call that waits for the 3 s call limit or ends with no result"
+        },
+        {
           "file": "test/integration/live-roles-dry.test.ts",
           "name": "claude-code with the basic policy, every scenario and the canary run: status 0, every role is called by claude-code, the evaluator's pass cites a recorded run, `fail` is denied, returned and then allowed, the canary run is clean with the steering variant caught, each run follows a renewal, and no hold stands",
           "measured": 16.1,
@@ -1132,6 +1139,13 @@
       "tests": [
         {
           "file": "test/integration/drill-claude-code-roles.test.ts",
+          "name": "a canary run whose evaluator timed out counts one more unknown call for each variant, and keeps the tokens of what had a result",
+          "measured": 9.9,
+          "ceiling": 14.9,
+          "reason": "starts a canary run whose evaluator call waits for the 3 s call limit, in the replay of each of the two variants"
+        },
+        {
+          "file": "test/integration/drill-claude-code-roles.test.ts",
           "name": "judgment: a run of the program that was started and stopped at the time limit, or gave no result, leaves an entry of unknown size under its own run number; the first run's entry stays beside the second's",
           "measured": 12.16,
           "ceiling": 18.3,
@@ -1150,6 +1164,13 @@
           "measured": 11.6,
           "ceiling": 17.4,
           "reason": "three machines in a row (a current login between failures, a changed login file, a restart of the service), each tried several times through the built program"
+        },
+        {
+          "file": "test/integration/drill-notify.test.ts",
+          "name": "a program that fails, hangs with a child, or is gone changes nothing in the order, leaves no process, and doctor says so",
+          "measured": 8.88,
+          "ceiling": 13.9,
+          "reason": "waits for the notice program to fail, to hang and to be stopped at its 4 s notice limit, with a second order decided while it hangs"
         },
         {
           "file": "test/integration/live-roles-dry.test.ts",

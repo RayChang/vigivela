@@ -374,6 +374,9 @@ function collect(entries: [string, number][]): Map<string, number[]> {
   return by;
 }
 
+/** How near the single-test limit a measured test may come before it gets an exception of its own. */
+export const NEAR_LIMIT = 0.8;
+
 /** A machine's entry from several reports: medians, ceilings by the formulas, an exception for each slow test. */
 export function propose(machine: string, reports: Report[], singleTest: number): MachineBudget {
   void machine;
@@ -385,8 +388,9 @@ export function propose(machine: string, reports: Report[], singleTest: number):
     const measured = round2(median(byFile.get(file) ?? []));
     files[file] = { measured, ceiling: fileCeiling(measured) };
   }
-  // Per report, one time for each test (the longest, if a name repeats in a file); a test is an exception when it was
-  // over the limit in any report, so that one near the limit does not go red by chance.
+  // Per report, one time for each test (the longest, if a name repeats in a file); a test is an exception when it came
+  // past four fifths of the limit in any report, so that one near the limit does not go red by chance. (Over the limit
+  // alone was too tight: a test measured at 9.99 s against 10 s was left out and went red on the next run.)
   const perReport = reports.map((report) => {
     const times = new Map<string, number>();
     for (const test of report.tests) {
@@ -398,7 +402,7 @@ export function propose(machine: string, reports: Report[], singleTest: number):
   const byTest = collect(perReport.flatMap((times) => [...times.entries()]));
   const tests: TestException[] = [];
   for (const [key, times] of byTest) {
-    if (!times.some((seconds) => seconds > singleTest)) continue;
+    if (!times.some((seconds) => seconds > singleTest * NEAR_LIMIT)) continue;
     const [file = '', name = ''] = key.split('\n');
     const measured = round2(median(times));
     tests.push({ file, name, measured, ceiling: fileCeiling(measured), reason: 'TODO' });

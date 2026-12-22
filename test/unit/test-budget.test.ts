@@ -208,7 +208,7 @@ test('the whole run: over its ceiling once is a warning, twice in a row red, far
   assert.equal(verdictOf(report(150, fine)).run.state, 'warning');
 });
 
-test('an entry from measured runs: medians, ceilings by the formulas, an exception for every test over the limit in any run', () => {
+test('an entry from measured runs: medians, ceilings by the formulas, an exception for every test past four fifths of the limit in any run', () => {
   const run = (total: number, a: number, b: number, slow: number): Report =>
     report(total, { 'test/a.test.ts': a, 'test/b.test.ts': b }, [
       { file: 'test/a.test.ts', name: 'slow', seconds: slow },
@@ -225,6 +225,10 @@ test('an entry from measured runs: medians, ceilings by the formulas, an excepti
   assert.deepEqual(entry.tests, [{ file: 'test/a.test.ts', name: 'slow', measured: 15, ceiling: 22.5, reason: 'TODO' }]);
   assert.match(checkBudgetFile(budgetOf(entry)).join(), /exception for "slow".*no reason/);
   assert.deepEqual(propose(LINUX, [run(800, 10, 2, 9)], 15).tests, []);
+  // A test that came near the limit (past four fifths of it) in a run is an exception too, so that the next run's
+  // ordinary spread does not put it over: 12.5 s against 15 s is one, 11.9 s is not.
+  assert.deepEqual(propose(LINUX, [run(800, 10, 2, 12.5)], 15).tests, [{ file: 'test/a.test.ts', name: 'slow', measured: 12.5, ceiling: 18.8, reason: 'TODO' }]);
+  assert.deepEqual(propose(LINUX, [run(800, 10, 2, 11.9)], 15).tests, []);
   assert.deepEqual(propose(LINUX, [run(10, 1, 1, 1), run(11, 1, 1, 1)], 15).run, { measured: 10.5, ceiling: 13.2 });
   expect(() => propose(LINUX, [], 15)).toThrow('at least one report');
 });
