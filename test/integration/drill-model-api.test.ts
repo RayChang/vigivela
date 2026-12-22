@@ -8,7 +8,9 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'bun:test';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
-import type { ConfigView, ErrorRecord } from '../../src/core/contracts.ts';
+import type { ConfigView, ErrorRecord, OrderCallsView } from '../../src/core/contracts.ts';
+import { masked } from '../../src/executor/masking.ts';
+import { sentText } from '../../src/executor/model-api.ts';
 import { cleanup, queryDb, runCli, startService, waitFor, type Sandbox } from '../helpers/harness.ts';
 import { chooseModel, CREDENTIAL, filesHolding, scripted, setupModel, startFakeModel, STORED_KEY, told, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
 import { decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
@@ -97,6 +99,21 @@ test('scenario A: in a directory without Git, an order is worked through the mod
     assert.equal(JSON.stringify(seen.body).includes(STORED_KEY), false);
     assert.equal(seen.path, '/v1/messages');
   }
+  // What each call sent and what the model did on the way (the audit trail, slice 3): the instructions and the first
+  // message as the model service got them, never the key, and each turn's messages, tool calls and the size of each result.
+  const shown = await runCli(d.sb, d.project, ['report', orderId, '--calls', '--json']);
+  assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+  const calls = shown.json<OrderCallsView>();
+  const [asked, , , worked] = d.model.requests;
+  assert.deepEqual(calls.runs.map((c) => [c.purpose, c.run, c.text]), [
+    ['intake', 1, masked(sentText(asked?.system ?? '', asked?.brief ?? ''))],
+    ['execute', 1, masked(sentText(worked?.system ?? '', worked?.brief ?? ''))],
+  ]);
+  assert.equal(JSON.stringify(calls).includes(STORED_KEY), false);
+  const steps = (way: OrderCallsView['runs'][number]['way']): string[] => (way ?? []).map((w) => (w.kind === 'tool_call' ? `call ${w.name} ${w.input}` : w.kind === 'tool_result' ? `result ${w.bytes}${w.failed ? ' failed' : ''}` : 'message'));
+  assert.deepEqual(steps(calls.runs[0]?.way ?? null), ['call list_files {"path":"."}', `result ${Buffer.byteLength('.vigivela/\nnew.txt\nold.txt')}`, 'call read_file {"path":"old.txt"}', `result ${Buffer.byteLength(OLD)}`, 'message']);
+  assert.deepEqual(steps(calls.runs[1]?.way ?? null).map((w) => w.replace(/^result \d+$/, 'result')), ['call compare_files {"first":"old.txt","second":"new.txt","output":"out/changes.diff"}', 'result', 'message']);
+
   // What each request used, as it came back: one record a request, input with what the cache held.
   const source = `model-api:api_key:${CREDENTIAL}@${d.model.host}`;
   assert.deepEqual(r?.usage.sources, [source]);

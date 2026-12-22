@@ -457,6 +457,9 @@ export const SERVICE_KINDS = [
   'service.wall',
   // A renewal of a login for a try-out or a canary run, which has no order to record it on.
   'service.renewal',
+  // The bound of the store of what calls sent and did removed the texts and ways of the oldest closed work: the IDs of
+  // the orders, try-outs and canary runs, the number of runs and the bytes freed, never a word of a text (src/store/calls.ts).
+  'calls.removed',
 ] as const;
 export type ServiceKind = (typeof SERVICE_KINDS)[number];
 

@@ -2,8 +2,8 @@
 // broker, and the official client's startup is provided by trusted service code.
 import type { Budget, UsageEntry, UsagePhase } from '../core/contracts.ts';
 import type { AgentChild, AgentSpawnOptions, AgentTools } from './agent-tools.ts';
-import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTools } from './adapter.ts';
-import { INTAKE_SCHEMA, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
+import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTools } from './adapter.ts';
+import { INTAKE_SCHEMA, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
 import { CODEX_VERSION, CodexFailure, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
 import { PHASE_OF, type ArbiterTools, type ArbitrateRequest, type ArbitrateResponse, type JudgeRequest, type JudgeResponse, type JudgeTools, type NegotiateRequest, type NegotiateResponse, type ResolveRequest, type ResolveResponse, type RoleRequest, type RoleResponse, type RoleTools } from './roles.ts';
@@ -72,7 +72,10 @@ export class CodexExecutor implements ExecutorAdapter {
     if (this.look) this.fingerprint = await this.look();
   }
 
-  private async call(agent: AgentTools | undefined, input: { instructions: string; brief: string; schema: object }, signal: AbortSignal, seconds = this.settings.callTimeoutSeconds): Promise<CallResult> {
+  // `kept` is the copy of the first turn's input the service keeps (each document given as context in place of its path
+  // and digest), told to `record` once the client started; the agent's own messages follow as the way of the call, and
+  // the broker tells it of each callback (the audit trail, slice 3).
+  private async call(agent: AgentTools | undefined, input: { instructions: string; brief: string; schema: object }, kept: { text: string; record: CallRecorder | undefined }, signal: AbortSignal, seconds = this.settings.callTimeoutSeconds): Promise<CallResult> {
     const seen = emptyObservation();
     let child: AgentChild | null = null;
     let release: (() => void) | undefined;
@@ -92,6 +95,7 @@ export class CodexExecutor implements ExecutorAdapter {
       this.fingerprint = launch.accountFingerprint ?? null;
       if (signal.aborted || timedOut) throw new Error('stopped');
       child = await agent.start(launch.argv, launch.options);
+      kept.record?.sent(kept.text);
       if (signal.aborted || timedOut) throw new Error('stopped');
       const active = child;
       // A model callback may be waiting for a separate evaluator command.
@@ -105,7 +109,8 @@ export class CodexExecutor implements ExecutorAdapter {
         await protocol.initialize();
         await checkAccount(protocol, this.settings.billingSource);
         if (cancellation.signal.aborted) throw new Error('stopped');
-        const answer = await runTurn(protocol, agent, { ...input, model: this.settings.model, payer: this.settings.billingSource }, seen, cancellation.signal);
+        const said = kept.record === undefined ? undefined : (text: string): void => kept.record?.step({ kind: 'message', text });
+        const answer = await runTurn(protocol, agent, { ...input, model: this.settings.model, payer: this.settings.billingSource }, seen, cancellation.signal, said);
         active.channel.closeInput();
         const exit = await active.exited;
         if (exit.code !== 0 || cancellation.signal.aborted) throw new Error('An incomplete Codex process.');
@@ -140,7 +145,8 @@ export class CodexExecutor implements ExecutorAdapter {
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
     const intake = request.purpose === 'intake';
-    const result = await this.call(tools.agent, { instructions: intake ? INTAKE : WORK, brief: intake ? intakeBrief(request) : workBrief(request), schema: intake ? INTAKE_SCHEMA : WORK_SCHEMA }, signal);
+    const brief = intake ? intakeBrief : workBrief;
+    const result = await this.call(tools.agent, { instructions: intake ? INTAKE : WORK, brief: brief(request), schema: intake ? INTAKE_SCHEMA : WORK_SCHEMA }, { text: brief(keptRequest(request)), record: tools.record }, signal);
     const usage = this.usage(result.seen, CODEX_CLI + ':' + request.purpose + ':r' + request.revision + ':' + request.attempt, intake ? 'intake' : request.priorReview === null ? 'execution' : 'retry');
     if ('failure' in result) return { ...result.failure, usage };
     try {
@@ -151,7 +157,7 @@ export class CodexExecutor implements ExecutorAdapter {
   }
 
   private async role(request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal): Promise<RoleResponse> {
-    const result = await this.call(tools.agent, { instructions: roleSystem(request, roleWords), brief: roleBrief(request, roleWords), schema: ROLE_SCHEMAS[request.purpose] }, signal);
+    const result = await this.call(tools.agent, { instructions: roleSystem(request, roleWords), brief: roleBrief(request, roleWords), schema: ROLE_SCHEMAS[request.purpose] }, { text: roleBrief(keptRequest(request), roleWords), record: tools.record }, signal);
     const usage = this.usage(result.seen, CODEX_CLI + ':' + request.purpose + ':' + request.roleCallId, PHASE_OF[request.purpose]);
     if ('failure' in result) return { ...result.failure, usage };
     if (failureKindIn(result.answer)) return { kind: 'error', message: 'Codex returned an invalid role answer.', retryable: false, usage };
@@ -172,7 +178,7 @@ export class CodexExecutor implements ExecutorAdapter {
   }
 
   async tryout(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {
-    const result = await this.call(tools.agent, { instructions: 'Return a JSON object whose answer is ready.', brief: 'Reply with ready.', schema: { type: 'object', properties: { answer: { type: 'string', enum: ['ready'] } }, required: ['answer'], additionalProperties: false } }, signal, limitSeconds);
+    const result = await this.call(tools.agent, { instructions: 'Return a JSON object whose answer is ready.', brief: 'Reply with ready.', schema: { type: 'object', properties: { answer: { type: 'string', enum: ['ready'] } }, required: ['answer'], additionalProperties: false } }, { text: 'Reply with ready.', record: tools.record }, signal, limitSeconds);
     const { inputTokens, outputTokens, totalTokens } = result.seen.usage;
     const tokens = { inputTokens, outputTokens, totalTokens };
     if ('failure' in result) return { kind: 'failed', failure: result.seen.end === 'timed_out' ? 'timeout' : result.failure.kind === 'error' ? 'error' : result.failure.reason, detail: result.failure.kind === 'error' ? result.failure.message : result.failure.detail, tokens: result.seen.began ? tokens : null };

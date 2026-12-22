@@ -21,8 +21,14 @@
 // one JSON object per line, as the real program writes it with --verbose: a system/init line, an assistant line, a user
 // line holding a tool result, then the result line the stand-in always wrote. Without --verbose a stream call fails as
 // the real program does: exit 1 and "Error: When using --print, --output-format=stream-json requires --verbose" on
-// standard error. The script's optional top-level "planted" is a word that is written into the init, assistant and
-// tool-result lines (default "planted-word-default"): a test looks for it where nothing of the stream may reach.
+// standard error. The script's optional top-level "planted" is a word that is written into the init line, the assistant
+// line's thinking and the tool-result line (default "planted-word-default"): a test looks for it where nothing of the
+// stream may reach. What the agent says in the assistant line's text is "I will read the file. " and the script's optional
+// top-level "said" (default "said-word-default"): the service keeps that message in the way of the call (the audit
+// trail, slice 3), so a drill plants in it a word, or a key, that may be kept there and nowhere else.
+// Each run of -p keeps its whole standard input in stdin-<pid>.txt of the stand-in's directory (where it can write: not
+// behind a wall), and the text of {{seen}} holds "stdinDigest", the SHA-256 (hex) of the whole input, also where the
+// input itself is cut.
 // A step of a stream call may also hold, with an answer or a "failure":
 //   { "limitEvent": { ...rate_limit_info } }              writes { "type": "rate_limit_event", "rate_limit_info": {...} } before the result
 //   { "limitEvent": "odd" }                               an event of a wrong shape (rate_limit_info is a number)
@@ -142,6 +148,8 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
   // A word written into the lines of a stream that are not the result.
   planted?: string;
+  // What the agent says in its message, after "I will read the file. ".
+  said?: string;
 };
 
 function note(record: Record<string, unknown>): void {
@@ -396,8 +404,15 @@ if (streaming && !args.includes('--verbose')) {
   process.exit(1);
 }
 const planted = script.planted ?? 'planted-word-default';
+const said = script.said ?? 'said-word-default';
 
 const prompt = readFileSync(0, 'utf8');
+// The whole input of this run, in a file of its own (not behind a wall, which leaves the directory read-only).
+try {
+  writeFileSync(join(dir, `stdin-${process.pid}.txt`), prompt);
+} catch {
+  // Read-only behind a wall.
+}
 const tools = args[args.indexOf('--tools') + 1] ?? '';
 // A judging role is told by the schema of its answer: the kinds it may give.
 const kindsOf = (): string[] => {
@@ -510,7 +525,7 @@ const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_i
 function streamBefore(): void {
   const lines: unknown[] = [
     { type: 'system', subtype: 'init', session_id: 'fake-session', cwd: process.cwd(), tools: [], note: planted },
-    { type: 'assistant', session_id: 'fake-session', message: { role: 'assistant', content: [{ type: 'text', text: `I will read the file. ${planted}` }, { type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'x' } }] } },
+    { type: 'assistant', session_id: 'fake-session', message: { role: 'assistant', content: [{ type: 'thinking', thinking: `Thinking of ${planted}`, signature: 'fake' }, { type: 'text', text: `I will read the file. ${said}` }, { type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'x' } }] } },
     { type: 'user', session_id: 'fake-session', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: `file says ${planted}` }] } },
   ];
   const event = step?.limitEvent;
@@ -669,6 +684,7 @@ function seenBy(): Record<string, unknown> {
     writeError,
     env: Object.keys(process.env).sort(),
     stdinLength: prompt.length,
+    stdinDigest: createHash('sha256').update(prompt).digest('hex'),
     markersFound: (script.markers ?? []).filter((m) => prompt.includes(m) || args.some((a) => a.includes(m)) || Object.values(process.env).some((v) => v?.includes(m))),
     stdin: prompt,
   };

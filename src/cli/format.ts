@@ -17,6 +17,7 @@ import type {
   JournalEntry,
   JournalView,
   LeftOutChange,
+  OrderCallsView,
   OrderList,
   OrderStatus,
   PolicyRules,
@@ -579,6 +580,33 @@ function journalWho(e: JournalEntry): string {
     r.ssh === null ? 'SSH unknown' : r.ssh ? 'over SSH' : 'not over SSH',
   ];
   return `${e.actor} (${parts.join(', ')})`;
+}
+
+// What each call of an order was sent and what the agent did on the way, run by run.
+export function callsView(v: OrderCallsView): string {
+  if (v.runs.length === 0) return `No call of order ${v.orderId} was kept.`;
+  return v.runs
+    .map((r) => {
+      const head = `${r.startedAt}  ${r.kind === 'attempt' ? 'attempt' : 'role call'} ${r.callId} (${r.purpose}, ${r.role}), run ${r.run}${r.endedAt === null ? ', did not end' : ''}`;
+      const lines = [head, `  sent ${r.sentDigest}`];
+      if (r.removed !== null) {
+        lines.push(`  removed at ${r.removed.at} (journal entry ${r.removed.entryId})`);
+        return lines.join('\n');
+      }
+      if (r.text !== null) lines.push(...r.text.split('\n').map((l) => `    ${l}`));
+      if (r.way === null) lines.push('  the way was not kept: the call did not settle');
+      else {
+        lines.push(`  the way (${r.way.length} step${r.way.length === 1 ? '' : 's'}):`);
+        for (const step of r.way) {
+          if (step.kind === 'message') lines.push(...step.text.split('\n').map((l, i) => `    ${i === 0 ? 'said: ' : '      '}${l}`));
+          else if (step.kind === 'tool_call') lines.push(`    ${step.name} ${step.input}`);
+          else lines.push(`    tool result ${step.bytes} bytes${step.failed ? ', failed' : ''}`);
+        }
+      }
+      if ((r.stepsNotKept ?? 0) > 0) lines.push(`  ${r.stepsNotKept} step(s) past the call's bound were counted and not kept`);
+      return lines.join('\n');
+    })
+    .join('\n\n');
 }
 
 export function journalView(v: JournalView): string {

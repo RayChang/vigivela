@@ -17,6 +17,7 @@ import {
   type DecisionResult,
   type ErrorRecord,
   type ReportView,
+  type OrderCallsView,
   type InitPreview,
   type InitResult,
   type JournalView,
@@ -189,6 +190,11 @@ Usage:
       Close blocked work as failed, with a report.
   vigivela report <orderId> [--json]
       Show the closure report, or what remains before an open order closes.
+  vigivela report <orderId> --calls [--json]
+      Show what each call of the order was sent and what the agent did on
+      the way: its messages, the tools it called, and of each result only
+      its size. Texts are masked; the oldest closed orders' go first when the
+      store is full.
   vigivela journal [--project <id|path>] [--order <id>] [--since <time>] [--json]
       Show the acts of people on this machine, newest first: who acted (with
       what their client said of itself: the interface, whether it ran in a
@@ -642,10 +648,15 @@ async function cmdDecision(command: DecisionCommand, args: string[]): Promise<nu
 
 async function cmdReport(args: string[]): Promise<number> {
   const { values, positionals } = parse(() =>
-    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } }),
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, calls: { type: 'boolean' } } }),
   );
   const orderId = positionals[0];
-  if (positionals.length !== 1 || orderId === undefined) throw new VigivelaError('usage', 'Usage: vigivela report <orderId>.');
+  if (positionals.length !== 1 || orderId === undefined) throw new VigivelaError('usage', 'Usage: vigivela report <orderId> [--calls].');
+  if (values.calls === true) {
+    const calls = await call<OrderCallsView>('order.calls', { cwd: process.cwd(), orderId });
+    emit(values.json ?? false, calls, () => format.callsView(calls));
+    return EXIT.ok;
+  }
   const result = await call<ReportView>('order.report', { cwd: process.cwd(), orderId });
   emit(values.json ?? false, result, () => format.reportView(result));
   return EXIT.ok;

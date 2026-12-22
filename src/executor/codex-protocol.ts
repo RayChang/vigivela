@@ -202,7 +202,8 @@ const turnNotifications = new Set([
 ]);
 
 // Fresh isolated thread, acknowledged before any order data is sent.
-export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input: TurnInput, seen: TurnObservation, signal?: AbortSignal): Promise<ObjectValue> {
+// `said` is told each message of the agent's own as it completes, for the way of the call (the audit trail, slice 3).
+export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input: TurnInput, seen: TurnObservation, signal?: AbortSignal, said?: (text: string) => void): Promise<ObjectValue> {
   const started = await protocol.request('thread/start', {
     ...(input.model === null ? {} : { model: input.model }),
     modelProvider: 'openai', approvalPolicy: 'never', sandbox: 'read-only',
@@ -285,6 +286,7 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
       if (typeof item.type !== 'string' || !allowedItems.has(item.type)) throw new CodexFailure('confinement', 'Codex reported an undeclared tool or activity.');
       if (method === 'item/completed' && item.type === 'agentMessage') {
         if (typeof item.text !== 'string' || Buffer.byteLength(item.text) > MAX_LINE_BYTES / 2) invalid();
+        said?.(item.text);
         if (item.phase === 'final_answer') { if (final !== null) invalid(); final = item.text; }
         else if (item.phase === null || item.phase === undefined) fallback = item.text;
       }

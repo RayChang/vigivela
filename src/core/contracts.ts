@@ -1609,3 +1609,47 @@ export interface JournalView {
   schemaVersion: typeof SCHEMA_VERSION;
   entries: JournalEntry[];
 }
+
+// --- What each call was sent and what the agent did on the way (the audit trail, slice 3) -----------
+
+// One thing an agent did in a run of a call: a message of its own, a tool call with its name and its input as the agent
+// gave it (JSON text), and of each tool's result only its size in bytes and whether it failed, never its content. The
+// texts and the input are masked as kept.
+export type CallStep =
+  | { kind: 'message'; text: string }
+  | { kind: 'tool_call'; id: string; name: string; input: string }
+  | { kind: 'tool_result'; id: string; bytes: number; failed: boolean };
+
+// One run of a call of an order, as `vigivela report <order> --calls` shows it.
+export interface CallRunView {
+  // The call: an attempt of the worker, or a call of a judging role.
+  kind: 'attempt' | 'role_call';
+  callId: string;
+  // The attempt's purpose (intake, execute) or the role call's (negotiate, judge, arbitrate, resolve).
+  purpose: string;
+  role: 'worker' | 'evaluator' | 'arbiter' | 'resolver';
+  // The run's place among the runs of its call, from 1 (a correction run, the second run of a judgment).
+  run: number;
+  startedAt: string;
+  // Null while the call runs, and where the service ended in the call.
+  endedAt: string | null;
+  // The digest of the text as kept.
+  sentDigest: string;
+  // The text the run was sent, masked, each document given as context in place of its path and digest; null once removed.
+  text: string | null;
+  // Where the bound of the store removed the text and the way: when, and the journal entry that says so.
+  removed: { at: string; entryId: string } | null;
+  // What the agent did, in order; null once removed, or where the call never settled.
+  way: CallStep[] | null;
+  // The size of the way as kept, in bytes, and the steps past the call's bound, which were counted and not kept.
+  wayBytes: number | null;
+  stepsNotKept: number | null;
+}
+
+// What `order.calls` answers: each run of the order's calls (its attempts and its role calls), in time order.
+export interface OrderCallsView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  orderId: OrderId;
+  runs: CallRunView[];
+}

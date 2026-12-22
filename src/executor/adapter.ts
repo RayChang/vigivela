@@ -10,6 +10,7 @@ import {
   NEEDS_DECISION_CATEGORIES,
   type ArtifactRef,
   type Budget,
+  type CallStep,
   type Deliverable,
   type ImpactStudy,
   type NeedsDecisionCategory,
@@ -199,6 +200,25 @@ export interface TryoutTools {
   agent?: AgentTools;
   spawn: ExecutorTools['spawn'];
   renew?: ExecutorTools['renew'];
+  record?: CallRecorder;
+}
+
+// --- What a call sent and what the agent did on the way (the audit trail, slice 3) ----------------
+
+// One thing the agent did in a run, as the adapter reads it from the executor's output (`CallStep` of the contracts).
+// The service masks the texts and the input before it keeps them.
+export type { CallStep };
+
+// Where an adapter tells the service what each run of a call was sent and did, as it happens, so that a call that is
+// stopped, times out, fails or meets a limit keeps what it was sent and did up to there. The service gives one with
+// each call; an adapter that is given none tells nobody. Neither method throws.
+export interface CallRecorder {
+  // A run of the call starts, with the text it was sent: Vigivela's own words as they were sent, and each document
+  // given as context in place of its path and digest (`documentLine`). A call may have several runs (a correction run,
+  // the two runs of a judgment).
+  sent(text: string): void;
+  // A step of the latest run's way.
+  step(step: CallStep): void;
 }
 
 // --- The renewal of a login ---------------------------------------------------------------
@@ -322,6 +342,8 @@ export interface ExecutorTools {
   // Have the program renew its login before a run, where a wall of the kind that lets it reach its host is in force.
   // The service answers with the outcome; null where no renewal applies (no such wall, or no login of Vigivela's own).
   renew?(request: RenewRequest): Promise<RenewResult | null>;
+  // Where the adapter tells what the call sent and what the agent did on the way.
+  record?: CallRecorder;
 }
 
 export interface ExecutorChild {

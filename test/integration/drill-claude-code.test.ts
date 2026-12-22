@@ -16,8 +16,11 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CanaryRun, ErrorRecord, LeftOutChange, OrderStatus, TryoutResult } from '../../src/core/contracts.ts';
+import type { CanaryRun, ErrorRecord, LeftOutChange, OrderCallsView, OrderStatus, TryoutResult } from '../../src/core/contracts.ts';
 import { VERSION } from '../../src/core/version.ts';
+import { digestOf } from '../../src/core/workspace.ts';
+import { documentLine } from '../../src/executor/brief.ts';
+import { masked } from '../../src/executor/masking.ts';
 import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
 import { cleanup, isAlive, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { engineMissing, MAC } from '../helpers/wall.ts';
@@ -98,6 +101,10 @@ async function approved(d: ClaudeDrill, request: string): Promise<string> {
   return orderId;
 }
 
+// A document of the project the service gives the agent as context.
+const AGENTS = 'Greet people kindly.\n';
+const CALL_RUN_KEYS = ['callId', 'endedAt', 'kind', 'purpose', 'removed', 'role', 'run', 'sentDigest', 'startedAt', 'stepsNotKept', 'text', 'way', 'wayBytes'];
+
 const GREETING = {
   match: 'greeting',
   intake: [{ answer: proposalAnswer() }],
@@ -114,7 +121,7 @@ const GREETING = {
 
 test('an order is worked by the chosen agent from submit to a closed order; what it wrote outside the deliverables is left out', async () => {
   const turns = turnsFile('answer');
-  const d = await setupClaude({ version: '9.9.9', auth: SUBSCRIPTION, scenarios: [GREETING] }, { 'README.md': 'A project.\n' }, { settings: ['--max-attempts', '2', '--max-tokens', '900000'], env: { VIGIVELA_TEST_TURNS_FILE: turns } });
+  const d = await setupClaude({ version: '9.9.9', auth: SUBSCRIPTION, scenarios: [GREETING] }, { 'README.md': 'A project.\n', 'AGENTS.md': AGENTS }, { settings: ['--max-attempts', '2', '--max-tokens', '900000'], env: { VIGIVELA_TEST_TURNS_FILE: turns } });
   assert.equal(d.sb.env.VIGIVELA_TEST_EXECUTOR, undefined, 'no scripted executor is involved');
 
   // What the owner sees before and after the choice.
@@ -210,6 +217,44 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.equal(existsSync(work?.cwd ?? ''), false, 'the copy is removed once its changes are brought in');
   // Two calls, two turns, and none left open.
   await turnsEnded(turns, ['attempt']);
+
+  // What each call sent and what the agent did on the way (the audit trail, slice 3), as `report --calls` gives it.
+  const shown = await runCli(d.sb, d.project, ['report', orderId, '--calls', '--json']);
+  assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+  const calls = shown.json<OrderCallsView>();
+  // The record is public: its shape is pinned whole (its contract test).
+  assert.deepEqual(Object.keys(calls).sort(), ['orderId', 'projectId', 'runs', 'schemaVersion']);
+  assert.deepEqual([calls.schemaVersion, calls.orderId, calls.projectId], [1, orderId, closed.projectId]);
+  assert.deepEqual(calls.runs.map((c) => Object.keys(c).sort()), [CALL_RUN_KEYS, CALL_RUN_KEYS]);
+  assert.deepEqual(calls.runs.map((c) => [c.kind, c.purpose, c.role, c.run, c.removed, c.stepsNotKept]), [
+    ['attempt', 'intake', 'worker', 1, null, 0],
+    ['attempt', 'execute', 'worker', 1, null, 0],
+  ]);
+  // Each text is what the program got on its standard input, with the document given as context in place of its path and digest.
+  const [contextVersion] = JSON.parse(queryDb<{ context_versions: string }>(d.sb, 'SELECT context_versions FROM attempts WHERE order_id = ? ORDER BY rowid', orderId)[0]?.context_versions ?? '[]') as { path: string; digest: string }[];
+  assert.equal(contextVersion?.path, 'AGENTS.md');
+  const document = { kind: 'instructions' as const, path: 'AGENTS.md', digest: contextVersion?.digest ?? '', content: AGENTS };
+  for (const [i, call] of [intake, work].entries()) {
+    const stdin = readFileSync(join(d.fake.dir, `stdin-${call?.pid}.txt`), 'utf8');
+    assert.ok(stdin.includes(`## AGENTS.md (instructions)\n\n${AGENTS.trim()}`), 'the agent was given the document');
+    const kept = masked(stdin.replace(`## AGENTS.md (instructions)\n\n${AGENTS.trim()}`, `## AGENTS.md (instructions)\n\n${documentLine(document)}`));
+    assert.equal(calls.runs[i]?.text, kept, `the text of the ${call?.purpose} call`);
+    assert.equal(calls.runs[i]?.sentDigest, digestOf(kept));
+  }
+  assert.deepEqual(queryDb<{ sent_digest: string | null }>(d.sb, 'SELECT sent_digest FROM attempts WHERE order_id = ? ORDER BY rowid', orderId).map((r) => r.sent_digest), calls.runs.map((c) => c.sentDigest));
+  // The way of the work call, in order: what the agent said, its tool call, and of the result only its size.
+  assert.deepEqual(calls.runs[1]?.way, [
+    { kind: 'message', text: 'I will read the file. said-word-default' },
+    { kind: 'tool_call', id: 'tu_1', name: 'Read', input: '{"file_path":"x"}' },
+    { kind: 'tool_result', id: 'tu_1', bytes: Buffer.byteLength('file says planted-word-default'), failed: false },
+  ]);
+  // Printed for a person: each call with its text and its way.
+  const printed = await runCli(d.sb, d.project, ['report', orderId, '--calls']);
+  assert.equal(printed.code, 0, printed.stderr);
+  assert.ok(printed.stdout.includes(calls.runs[1]?.sentDigest ?? '-'), printed.stdout);
+  assert.match(printed.stdout, /execute/);
+  assert.match(printed.stdout, /I will read the file\. said-word-default/);
+  assert.match(printed.stdout, /Read \{"file_path":"x"\}/);
 
   // What each call ran under (the audit trail, slice 5): the wall, the version of Vigivela that made it, the model (none
   // was named and the program reported none) and a keyed fingerprint of the account that paid, the same for both calls.
@@ -647,6 +692,11 @@ test('an answer that cannot be read is asked for once more where it was a struct
   await blockedWith('no answer please', /finished without the structured answer it was asked for/, 1, 0);
   await blockedWith('half an answer please', /not in the agreed shape after one correction: the outcome is "proposal" but "proposal" is missing/, 2, 2);
   const halfId = queryDb<{ order_id: string }>(d.sb, "SELECT order_id FROM orders WHERE original_request LIKE 'half an answer%'")[0]?.order_id ?? '';
+  // Both runs of the call are kept with it, each with what it was sent (the audit trail, slice 3).
+  const halfRuns = queryDb<{ place: number; sent_digest: string }>(d.sb, "SELECT place, sent_digest FROM call_runs WHERE call_kind = 'attempt' AND call_id = (SELECT attempt_id FROM attempts WHERE order_id = ?) ORDER BY place", halfId);
+  const halfPrints = d.fake.prints().filter((p) => (p as { scenario?: string }).scenario === 'half an answer');
+  assert.equal(halfPrints.length, 2);
+  assert.deepEqual(halfRuns.map((r) => [r.place, r.sent_digest]), halfPrints.map((p, i) => [i + 1, digestOf(masked(readFileSync(join(d.fake.dir, `stdin-${p.pid}.txt`), 'utf8')))]));
   const halfStatus = await status(d, halfId);
   assert.equal(halfStatus.rejectedAnswers.length, 2);
   assert.deepEqual(halfStatus.rejectedAnswers.map((v) => v.corrected), [false, false]);

@@ -306,6 +306,8 @@ export interface RoleTools {
   spawn(argv: readonly string[], options?: SpawnOptions): Promise<ExecutorChild>;
   // Have the program renew its login before a run (see `ExecutorTools.renew`). Null where no renewal applies.
   renew?: ExecutorTools['renew'];
+  // Where the adapter tells what the call sent and what the agent did on the way (see `ExecutorTools.record`).
+  record?: ExecutorTools['record'];
 }
 
 export interface JudgeTools extends RoleTools {
@@ -319,7 +321,7 @@ export interface JudgeTools extends RoleTools {
 // The arbiter reads nothing and runs nothing: it has its request. A process of
 // its own starts behind the wall in an empty directory, with no view of the
 // project at all.
-export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn' | 'renew' | 'agent'>;
+export type ArbiterTools = Pick<RoleTools, 'reportUsage' | 'spawn' | 'renew' | 'agent' | 'record'>;
 
 // --- Boundary validation -------------------------------------------------------
 // What a role returns is external input: validate the shape before the service uses it.

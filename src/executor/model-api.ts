@@ -13,7 +13,7 @@
 // in gets the wall's own short list of variables and no network.
 import Anthropic from '@anthropic-ai/sdk';
 import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
-import type { Budget, ModelUsage, UsageEnd, UsageEntry } from '../core/contracts.ts';
+import type { Budget, CallStep, ModelUsage, UsageEnd, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
@@ -21,7 +21,7 @@ import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { rejectedAnswer } from './adapter.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
-import type { ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
   checksSection,
@@ -29,6 +29,7 @@ import {
   INTAKE_SCHEMA,
   failureKindIn,
   isRecord,
+  keptRequest,
   limitsSection,
   objectionsSection,
   orderSection,
@@ -92,6 +93,12 @@ export const MAX_ROLE_REQUESTS = 12;
 // What a try-out says to the model, and the most it may write: one fixed word and nothing else, as the coding
 // agent's is (see TRYOUT_PROMPT in claude-code.ts: the same text, kept here so that the adapters do not import each other).
 export const MODEL_API_TRYOUT_PROMPT = 'Reply with the single word: ready';
+
+// The text a call of the model API keeps of what it sent (the audit trail, slice 3): the instructions (the system text,
+// where the call has one) and the first message. Never a key or a header, which are not part of either.
+export function sentText(system: string | null, first: string): string {
+  return `${system === null ? '' : `# Instructions\n\n${system}\n\n`}# First message\n\n${first}`;
+}
 const TRYOUT_MAX_TOKENS = 64;
 
 const CAPABILITIES = ['workspace.write'] as const;
@@ -194,6 +201,10 @@ interface Plan<R> {
   act: (call: ToolCall, sent: string | undefined) => Promise<Acted>;
   // The final text of the model, read.
   answer: (said: string, usage: UsageEntry[]) => R | Failed;
+  // The text the service keeps of what the call sent (`sentText`, each document given as context in place of its path
+  // and digest), and where the call is told: the text when the conversation starts, then each turn's steps.
+  kept: string;
+  record: CallRecorder | undefined;
 }
 
 // What a tool call came to: something to tell the model, or the end of the call.
@@ -240,10 +251,14 @@ export class ModelApiExecutor implements ExecutorAdapter {
       const intake = request.purpose === 'intake';
       const written: string[] = [];
       const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : MODEL_API_TOOLS.execute;
+      const params = requestFor(this.model, intake ? 'intake' : 'execute', c.own);
+      const brief = intake ? intakeBrief : workBrief;
       const plan: Plan<ExecutorResponse> = {
         counted: request,
-        params: requestFor(this.model, intake ? 'intake' : 'execute', c.own),
-        first: intake ? intakeBrief(request) : workBrief(request),
+        params,
+        first: brief(request),
+        kept: sentText(systemText(params.system), brief(keptRequest(request))),
+        record: tools.record,
         maxRequests: MAX_REQUESTS,
         tokensLeft: (intake ? tools.tokensLeft : request.remainingLimits?.tokens) ?? null,
         report: (entry) => tools.reportUsage(entry),
@@ -290,12 +305,13 @@ export class ModelApiExecutor implements ExecutorAdapter {
   // route as a work call (who pays is checked, the key is read at the moment of use from its reference, and
   // dropped after), with the same short prompt as the coding agent's and a small output limit. No tool, no
   // thinking, no schema: a plain answer. It runs no process.
-  async tryout(limitSeconds: number, _tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {
+  async tryout(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {
     const made = await this.call<TryoutResponse>(
       this.projectRoot,
       signal,
       async (c) => {
         let message: Message;
+        tools.record?.sent(sentText(null, MODEL_API_TRYOUT_PROMPT));
         try {
           message = await c.client.beta.messages.stream({ model: this.model, max_tokens: TRYOUT_MAX_TOKENS, messages: [{ role: 'user', content: MODEL_API_TRYOUT_PROMPT }] }, { signal: c.signal }).finalMessage();
         } catch (error) {
@@ -309,6 +325,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
           return tryoutFailed('error', `The model service's answer could not be read (${short(c.mask(error instanceof Error ? error.message : String(error)))}).`);
         }
         const tokens = tokenCountsOf(message);
+        if (tools.record !== undefined) for (const step of stepsOfTurn(message.content, new Map(), c.mask)) tools.record.step(step);
         if (message.stop_reason === 'refusal') return tryoutFailed('error', 'The model declined the request.', tokens);
         const said = c.mask(afterFallback(message.content).text.trim());
         if (said === '') return tryoutFailed('error', 'The model gave no answer: its reply was empty.', tokens);
@@ -327,10 +344,13 @@ export class ModelApiExecutor implements ExecutorAdapter {
   private play(request: RoleRequest, tools: RoleTools | JudgeTools | ArbiterTools, signal: AbortSignal, maxRequests: number, tokensLeft: number | null): Promise<RoleResponse> {
     return this.call(this.projectRoot, signal, (c) => {
       const offered = roleToolNames(request);
+      const params = roleRequestFor(this.model, request, c.own);
       const plan: Plan<RoleResponse> = {
         counted: request,
-        params: roleRequestFor(this.model, request, c.own),
+        params,
         first: roleBrief(request),
+        kept: sentText(systemText(params.system), roleBrief(keptRequest(request))),
+        record: tools.record,
         maxRequests,
         tokensLeft,
         report: (entry) => tools.reportUsage(entry),
@@ -416,6 +436,8 @@ export class ModelApiExecutor implements ExecutorAdapter {
     const failed = (message: string, retryable = false): Failed => ({ kind: 'error', message, retryable, usage });
     const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: 'user', content: plan.first }];
     const left = plan.tokensLeft;
+    // The conversation starts: what it sends first is kept from here, whatever comes of it (the audit trail, slice 3).
+    plan.record?.sent(mask(plan.kept));
     let spent = 0;
     // The requests that count against the most the call may make, and how often the turn at hand was sent.
     let counted = 0;
@@ -470,6 +492,8 @@ export class ModelApiExecutor implements ExecutorAdapter {
       plan.report(entry);
       usage.push(entry);
       spent += entry.totalTokens ?? 0;
+      // What the model said and asked for in this turn, for the way of the call.
+      if (plan.record !== undefined) for (const step of stepsOfTurn(message.content, sent, mask)) plan.record.step(step);
 
       // Why the model stopped, before anything of the turn is read or run: a
       // declined or cut-off turn can end in the middle of a tool's input.
@@ -493,6 +517,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         const why = ended();
         if (why !== null) return failed(why);
         if ('end' in acted) return { ...acted.end, usage };
+        plan.record?.step({ kind: 'tool_result', id: call.id, bytes: Buffer.byteLength(acted.content), failed: acted.isError });
         results.push({ type: 'tool_result', tool_use_id: call.id, content: acted.content, ...(acted.isError ? { is_error: true } : {}) });
       }
       messages.push({ role: 'assistant', content: turn.echo }, { role: 'user', content: results });
@@ -789,6 +814,25 @@ function refusal(error: unknown): Acted {
 // The part of a turn that counts. Where a fallback model took a turn over,
 // what the declined model had begun lies before the last "fallback" block:
 // none of the tool calls there is run, and of it only text is sent back.
+// What one turn of the model did, for the way of its call (the audit trail, slice 3): each text it counts (after the
+// last fallback, as `afterFallback` reads a turn) is a message, each tool_use a tool call with its input as the model
+// service sent it. Its thinking is not kept. The words are masked of the key here; the service masks them again.
+export function stepsOfTurn(content: readonly ContentBlock[], sent: ReadonlyMap<string, string>, mask: (words: string) => string): CallStep[] {
+  const counted = content.slice(content.findLastIndex((b) => b.type === 'fallback') + 1);
+  const steps: CallStep[] = [];
+  for (const block of counted) {
+    if (block.type === 'text') steps.push({ kind: 'message', text: mask(block.text) });
+    else if (block.type === 'tool_use') steps.push({ kind: 'tool_call', id: block.id, name: block.name, input: mask(sent.get(block.id) ?? JSON.stringify(block.input ?? null)) });
+  }
+  return steps;
+}
+
+// The system text of a request, as text.
+function systemText(system: Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'>['system']): string | null {
+  if (system === undefined) return null;
+  return typeof system === 'string' ? system : system.map((b) => b.text).join('\n\n');
+}
+
 export function afterFallback(content: readonly ContentBlock[]): { echo: ContentBlock[]; calls: ToolCall[]; text: string } {
   const last = content.findLastIndex((b) => b.type === 'fallback');
   const echo = content.filter((b, i) => i >= last || b.type === 'text' || b.type === 'fallback');

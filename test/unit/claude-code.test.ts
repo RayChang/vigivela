@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { WorkOrder } from '../../src/core/contracts.ts';
 import { checkClaudeLogin, claudeLoginDir } from '../../src/executor/claude-login.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
-import { objectionsSection, returnedSection } from '../../src/executor/brief.ts';
+import { documentLine, objectionsSection, returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type RenewalAnswer, type RenewRequest, type RenewResult, type SpawnOptions } from '../../src/executor/adapter.ts';
 import { parseNegotiateResponse, type RoleRequest } from '../../src/executor/roles.ts';
 import {
@@ -562,6 +562,54 @@ test('one call starts the program once, with the request on its input, its own c
   assert.equal(probes, 2);
   assert.equal(flag(started[1]?.argv ?? [], '--tools'), 'Read,Glob,Grep,Edit,Write');
   assert.deepEqual(JSON.parse(flag(started[1]?.argv ?? [], '--json-schema') ?? ''), WORK_SCHEMA);
+});
+
+// --- What a call sent and what the agent did on the way (the audit trail, slice 3) ---
+
+test('each run of a call keeps what it was sent, with each context document in place of its path and digest, and the way from the program\'s lines: its messages, its tool calls, and of a result only its size and whether it failed', async () => {
+  const doc = { kind: 'instructions' as const, path: 'AGENTS.md', digest: 'sha256:abc123', content: '  Never use tabs. DOCWORD-71\n' };
+  const lines = (outcome: Record<string, unknown>): string =>
+    [
+      { type: 'system', subtype: 'init', note: 'INITWORD-1' },
+      { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'THINKWORD-2' }, { type: 'text', text: 'I will read the file.' }, { type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'a.txt' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'file says ÄÖ' }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_2', name: 'Grep', input: { pattern: 'x' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu_2', content: [{ type: 'text', text: 'no such file' }], is_error: true }] } },
+      JSON.parse(result({ structured_output: outcome }).stdout),
+    ]
+      .map((l) => JSON.stringify(l))
+      .join('\n');
+  const answers = [{ outcome: 'proposal' }, { outcome: 'proposal', proposal: PROPOSAL }];
+  const { tools, started } = fakeTools(async () => ({ ...result({}), stdout: lines(answers.shift() ?? {}) }));
+  const sent: string[] = [];
+  const steps: unknown[][] = [];
+  const record = { sent: (text: string) => void (sent.push(text), steps.push([])), step: (step: unknown) => void steps.at(-1)?.push(step) };
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request({ context: [doc] }), { ...tools, record } as ExecutorTools, new AbortController().signal);
+  assert.equal(response.kind, 'result', JSON.stringify(response));
+  // Two runs: the first answer was not in the shape, and the correction run is the call's second run.
+  assert.equal(started.length, 2);
+  assert.equal(sent.length, 2);
+  const stdin = String(started[0]?.options?.stdin);
+  assert.ok(stdin.includes('DOCWORD-71'), 'the agent was given the document');
+  assert.equal(sent[0], stdin.replace('## AGENTS.md (instructions)\n\nNever use tabs. DOCWORD-71', `## AGENTS.md (instructions)\n\n${documentLine(doc)}`));
+  assert.match(documentLine(doc), /AGENTS\.md/);
+  assert.match(documentLine(doc), /sha256:abc123/);
+  assert.equal(sent[1], started[1]?.options?.stdin, 'the correction run is kept as it was sent');
+  const way = [
+    { kind: 'message', text: 'I will read the file.' },
+    { kind: 'tool_call', id: 'tu_1', name: 'Read', input: '{"file_path":"a.txt"}' },
+    { kind: 'tool_result', id: 'tu_1', bytes: Buffer.byteLength('file says ÄÖ'), failed: false },
+    { kind: 'tool_call', id: 'tu_2', name: 'Grep', input: '{"pattern":"x"}' },
+    { kind: 'tool_result', id: 'tu_2', bytes: Buffer.byteLength(JSON.stringify([{ type: 'text', text: 'no such file' }])), failed: true },
+  ];
+  assert.deepEqual(steps, [way, way]);
+  assert.equal(JSON.stringify(steps).includes('THINKWORD') || JSON.stringify(steps).includes('INITWORD'), false, 'neither its thinking nor the session is kept');
+
+  // A run the wall refused was never sent: no run is kept.
+  const walled = fakeTools(never, new WallRefusal('the wall gives no network'));
+  const none: string[] = [];
+  await new ClaudeCodeExecutor(SETTINGS, async () => READY).run(request(), { ...walled.tools, record: { sent: (t: string) => void none.push(t), step: () => {} } } as ExecutorTools, new AbortController().signal);
+  assert.deepEqual(none, []);
 });
 
 test('what the agent needs behind a wall is named by path: its program where it really is, and its login where the program keeps it', async () => {

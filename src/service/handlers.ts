@@ -22,6 +22,7 @@ import {
   type NextAction,
   type Observation,
   type ReportView,
+  type OrderCallsView,
   type OrderList,
   type OrderStatus,
   type RejectedAnswerView,
@@ -82,6 +83,7 @@ import { MODEL_API, MODEL_API_DEFAULT_MODEL, modelBillingSource, modelEndpoint }
 import { insertExecutorChoice, latestChoicesOfProjects, latestExecutorChoice, type ChoiceSettings } from '../store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings, type MachinePart } from '../store/machine.ts';
 import { getTryout } from '../store/tryouts.ts';
+import { readOrderCalls } from '../store/calls.ts';
 import { listEntries, sameWall, type Act, type ServiceSink } from '../store/journal.ts';
 import type { Interface } from '../core/protocol.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
@@ -738,6 +740,14 @@ export function handleReport(ctx: ServiceContext, params: StatusParams): ReportV
     nextAction: describeState(ctx, row).nextAction,
     observations: listObservations(ctx.db, row.orderId),
   };
+}
+
+// What each call of an order was sent and what the agent did on the way: each run of its attempts and role calls, in
+// time order, with the text it was sent (masked, each context document in place of its path and digest) or where the
+// bound of the store removed it, its way, and the steps past the call's bound. A read: no token, no journal entry.
+export function handleCalls(ctx: ServiceContext, params: StatusParams): OrderCallsView {
+  const row = requireOrder(ctx, params.cwd, params.orderId);
+  return { schemaVersion: SCHEMA_VERSION, projectId: row.projectId, orderId: row.orderId, runs: readOrderCalls(ctx.db, row.orderId) };
 }
 
 // Evidence found later: a defect a passing review missed, a result a failing

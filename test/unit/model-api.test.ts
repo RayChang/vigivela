@@ -7,12 +7,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorAdapter, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { ClaudeCodeExecutor } from '../../src/executor/claude-code.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
-import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, roleBrief, workBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
+import { afterFallback, failureOf, inputOf, intakeBrief, masked, MAX_ROLE_REQUESTS, MODEL_API_DEFAULT_MODEL, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint, roleBrief, sentText, workBrief, requestFor, roleRequestFor, usageOf, type ModelApiSettings } from '../../src/executor/model-api.ts';
 import { parseArbitrateResponse, parseJudgeResponse, parseNegotiateResponse, parseResolveResponse, type ArbitrateRequest, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun, type RoleTools, type JudgeTools } from '../../src/executor/roles.ts';
 import type { Criterion, UsageEntry, WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
@@ -1229,6 +1229,63 @@ test('an answer the adapter cannot convert is kept with the reason, masked and c
     },
   );
 });
+
+// --- What a call sent and what the model did on the way (the audit trail, slice 3) ---------------
+
+test('a call keeps the instructions and the first message it sent, with each context document in place of its path and digest and never the key, and its turns split into messages, tool calls and the size of each result', async () => {
+  const doc = { kind: 'instructions' as const, path: 'AGENTS.md', digest: 'sha256:abc123', content: 'Never use tabs. DOCWORD-71\n' };
+  await withRig(
+    (seen) => (seen.turn === 0 ? { calls: [{ name: 'list_files', input: { path: '.' } }], say: `Looking around. ${STORED_KEY}` } : finish({ outcome: 'proposal', proposal: PROPOSAL_FOR_RECORD })),
+    async ({ model, executor, tools }) => {
+      const sent: string[] = [];
+      const steps: unknown[] = [];
+      const record = { sent: (t: string) => void sent.push(t), step: (s: unknown) => void steps.push(s) };
+      const response = await executor.run({ ...intakeRequest([]), context: [doc] }, { ...tools, record } as never, noSignal);
+      assert.equal(response.kind, 'result', JSON.stringify(response));
+      const [first] = model.requests;
+      assert.ok(first?.brief.includes('DOCWORD-71'), 'the model was given the document');
+      const brief = (first?.brief ?? '').replace('## AGENTS.md (instructions)\n\nNever use tabs. DOCWORD-71', `## AGENTS.md (instructions)\n\n${documentLine(doc)}`);
+      assert.deepEqual(sent, [sentText(first?.system ?? '', brief)]);
+      assert.match(sent[0] ?? '', /^# Instructions\n\n/);
+      assert.equal(sent[0]?.includes(STORED_KEY), false);
+      assert.deepEqual(steps, [
+        { kind: 'message', text: 'Looking around. <key>' },
+        { kind: 'tool_call', id: 'toolu_1_0', name: 'list_files', input: '{"path":"."}' },
+        { kind: 'tool_result', id: 'toolu_1_0', bytes: Buffer.byteLength('docs/\na.txt'), failed: false },
+        { kind: 'message', text: JSON.stringify({ outcome: 'proposal', proposal: PROPOSAL_FOR_RECORD }) },
+      ]);
+    },
+  );
+  // A role's call and a try-out keep theirs the same way.
+  await withRig(
+    () => finish(AGREE),
+    async ({ model, executor, tools }) => {
+      const sent: string[] = [];
+      await executor.negotiate(negotiateRequest(), { ...tools, record: { sent: (t: string) => void sent.push(t), step: () => {} } } as never, noSignal);
+      const [first] = model.requests;
+      assert.ok(first?.brief.includes('## AGENTS.md (instructions)\n\nBe brief.'));
+      assert.deepEqual(sent, [sentText(first?.system ?? '', (first?.brief ?? '').replace('## AGENTS.md (instructions)\n\nBe brief.', `## AGENTS.md (instructions)\n\n${documentLine(CONTEXT[0] as ContextDocument)}`))]);
+    },
+  );
+  await withRig(
+    () => ({ say: 'ready' }),
+    async ({ executor }) => {
+      const sent: string[] = [];
+      await executor.tryout(5, { spawn: async () => { throw new Error('not used'); }, record: { sent: (t: string) => void sent.push(t), step: () => {} } } as never, noSignal);
+      assert.equal(sent.length, 1);
+      assert.match(sent[0] ?? '', /# First message\n\nReply with the single word: ready$/);
+    },
+  );
+});
+
+const PROPOSAL_FOR_RECORD = {
+  goal: 'The changelog names the fix.',
+  scope: null,
+  constraints: [],
+  deliverables: [{ path: 'CHANGELOG.md', description: 'The changelog.' }],
+  criteria: [{ id: 'A', expected: 'The entry is there', check: 'text_contains', path: 'CHANGELOG.md', text: 'Fixed the parser' }],
+  stopConditions: [],
+};
 
 // --- The four observations of an entry (the usage record) ---------------------------------------
 

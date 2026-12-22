@@ -41,6 +41,8 @@ test('a new database is migrated to the latest version, and reopening changes no
       'audits',
       'authorizations',
       'blocks',
+      'call_runs',
+      'call_texts',
       'canary_cases',
       'canary_runs',
       'check_runs',

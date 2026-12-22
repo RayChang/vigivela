@@ -16,13 +16,13 @@ import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:
 import { homedir, tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join } from 'node:path';
-import type { Budget, UsageEnd, UsageEntry } from '../core/contracts.ts';
+import type { Budget, CallStep, UsageEnd, UsageEntry } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { accountFingerprint, accountKeyPathOf, stateDirOf } from '../core/paths.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
-import type { RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
 import { masked } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
@@ -34,6 +34,7 @@ import {
   commandsSystem,
   contextSection,
   failureKindIn,
+  keptRequest,
   INTAKE_SCHEMA,
   isRecord,
   JUDGE_COMMANDS_SCHEMA,
@@ -623,20 +624,36 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   // Start the program once with `prompt` as its input and wait for it, in the time one call may take.
   // `stopped` says why there is no output to read: the service stopped the call, or it ran out of time.
+  //
+  // `input` is the text the program is given on its standard input and the copy the service keeps of it (each document
+  // given as context in place of its path and digest), with the call's recorder: the run is told to it once the program
+  // started, and so is what the agent did, line by line (the audit trail, slice 3).
   private async start(
     spawn: ExecutorTools['spawn'],
     argv: string[],
-    prompt: string,
+    input: Input,
     program: string,
     signal: AbortSignal,
     limitMs: number = this.settings.callTimeoutSeconds * 1000,
   ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }>; late: boolean } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
-    // Standard output arrives line by line and is not kept: of a stream only the last result and the last refusing
-    // limit event are, since what the agent read and wrote belongs to no log, record or message.
+    // Standard output arrives line by line and is not kept as it came: of a stream only the last result and the last
+    // refusing limit event are, and the steps of the agent are told to the call's recorder (what it said, the tools it
+    // called, and of what a tool returned only its size): what the agent read belongs to no log, record or message.
     let resultLine: string | null = null;
     let eventLine: string | null = null;
+    const { record } = input;
+    // Steps that came before the run was told (the program writes as soon as it starts).
+    const early: CallStep[] = [];
+    let told = false;
+    const tell = (step: CallStep): void => {
+      if (record === undefined) return;
+      if (told) record.step(step);
+      else early.push(step);
+    };
     const onLine = (text: string): void => {
-      if (!text.includes('"result"') && !text.includes('rate_limit_event')) return;
+      const wanted = text.includes('"result"') || text.includes('rate_limit_event');
+      const did = record !== undefined && (text.includes('"assistant"') || text.includes('"user"'));
+      if (!wanted && !did) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
@@ -644,15 +661,22 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
         return;
       }
       if (!isRecord(parsed)) return;
+      if (did) for (const step of stepsOfLine(parsed)) tell(step);
       if (parsed.type === 'result') resultLine = text;
       else if (isRefusingEvent(parsed)) eventLine = text;
     };
     let child: ExecutorChild;
     try {
-      child = await spawn(argv, { stdin: prompt, onLine, ...claudeCodeNeeds(this.env, program) });
+      child = await spawn(argv, { stdin: input.text, onLine, ...claudeCodeNeeds(this.env, program) });
     } catch (error) {
       if (error instanceof WallRefusal) return { refused: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
       throw error;
+    }
+    // The program has its input: the run is kept from here, whatever comes of it.
+    if (record !== undefined) {
+      record.sent(input.kept);
+      told = true;
+      for (const step of early.splice(0)) record.step(step);
     }
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -665,6 +689,18 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       exit = await child.exited;
     } finally {
       clearTimeout(timer);
+    }
+    // What a spawn that does not split its output handed over whole.
+    if (record !== undefined && exit.stdout !== '') {
+      for (const line of exit.stdout.split('\n')) {
+        if (!line.includes('"assistant"') && !line.includes('"user"')) continue;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (isRecord(parsed)) for (const step of stepsOfLine(parsed)) tell(step);
+        } catch {
+          // Not a line of the stream.
+        }
+      }
     }
     if (signal.aborted) return { stopped: { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] }, late: false };
     if (timedOut) {
@@ -686,7 +722,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, schema);
     // One deadline for the whole call, from the start of its first run.
     const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, intake ? intakePrompt(request) : workPrompt(request), ready.program, signal);
+    const prompt = intake ? intakePrompt : workPrompt;
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: prompt(request), kept: prompt(keptRequest(request)), record: tools.record }, ready.program, signal);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(usageOf({}, request, ready.source), endOfStop(started)));
     const refusal = shapeRefusal(started.exit, request, ready.source, this.settings.budget);
@@ -725,7 +762,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return withFirst({ kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) });
     const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, correctionPrompt(request, refusal.answer, refusal.reason), ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left));
+    const input = { text: correctionPrompt(request, refusal.answer, refusal.reason), kept: correctionPrompt(keptRequest(request), refusal.answer, refusal.reason), record: tools.record };
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, input, ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left));
     const correctionId = `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}:correction`;
     if ('refused' in started) return withFirst(started.refused);
     if ('stopped' in started) return withFirst(withEntry(started.stopped, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, endOfStop(started))));
@@ -768,7 +806,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return failedTryout(stop.reason, stop.detail, null, stop.usage);
     const argv = this.argvFor(ready.program, [], null, roleOptions(CLAUDE_CODE_TRYOUT_TURNS));
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, TRYOUT_PROMPT, ready.program, signal, limitSeconds * 1000);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: TRYOUT_PROMPT, kept: TRYOUT_PROMPT, record: tools.record }, ready.program, signal, limitSeconds * 1000);
     if ('refused' in started) return failedTryout('confinement', started.refused.detail);
     if ('stopped' in started) {
       return started.late
@@ -828,7 +866,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       const stopFirst = await this.renewBefore(renew, first);
       if (stopFirst !== null) return { kind: 'unavailable', reason: stopFirst.reason, detail: stopFirst.detail, usage: [], ...(stopFirst.hold ? { hold: true as const } : {}) };
       const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_JUDGE_TURNS));
-      const started = await this.start(spawn, argv, commandsPrompt(request), first.program, signal, left());
+      const started = await this.start(spawn, argv, { text: commandsPrompt(request), kept: commandsPrompt(keptRequest(request)), record: tools.record }, first.program, signal, left());
       if ('refused' in started) return started.refused;
       if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, first.source, run), endOfStop(started)));
       const named = readCommandsAnswer(started.exit, request, first.source, run, report);
@@ -860,7 +898,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if (stopSecond !== null) return { kind: 'unavailable', reason: stopSecond.reason, detail: stopSecond.detail, usage: [...usage], ...(stopSecond.hold ? { hold: true as const } : {}) };
     const turns = request.mayRun ? CLAUDE_CODE_JUDGE_TURNS : CLAUDE_CODE_ROLE_TURNS;
     const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, roleOptions(turns));
-    const started = await this.start(spawn, argv, judgePrompt(request, outcomes), second.program, signal, left());
+    const started = await this.start(spawn, argv, { text: judgePrompt(request, outcomes), kept: judgePrompt(keptRequest(request), outcomes), record: tools.record }, second.program, signal, left());
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
     // The first run's entry stays: the stopped run's is added to it, not put in its place.
     if ('stopped' in started) return { ...started.stopped, usage: [...usage, unfinished(roleUsageOf({}, request, second.source, run), endOfStop(started))] };
@@ -880,13 +918,45 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) };
     const argv = this.argvFor(ready.program, toolNames, ROLE_SCHEMAS[request.purpose], ROLE_OPTIONS);
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, rolePrompt(request), ready.program, signal);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: rolePrompt(request), kept: rolePrompt(keptRequest(request)), record: tools.record }, ready.program, signal);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)));
     const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as RoleResponse;
     return answered;
   }
+}
+
+// --- What the agent did on the way (the audit trail, slice 3) --------------------------------------
+
+// The input of one run: the text the program is given, the copy the service keeps, and where the run is told.
+interface Input {
+  text: string;
+  kept: string;
+  record: CallRecorder | undefined;
+}
+
+// What one line of the program's stream says the agent did: each text of an assistant line is a message of its own, each
+// tool_use a tool call with its input as the agent gave it, and each tool_result of a user line the size of what came back
+// (its text, or the JSON of its blocks) and whether it failed. Its thinking is not kept, nor the session's line.
+export function stepsOfLine(line: Record<string, unknown>): CallStep[] {
+  if (line.type !== 'assistant' && line.type !== 'user') return [];
+  const message = line.message;
+  if (!isRecord(message) || !Array.isArray(message.content)) return [];
+  const steps: CallStep[] = [];
+  for (const block of message.content as unknown[]) {
+    if (!isRecord(block)) continue;
+    const id = typeof block.id === 'string' ? block.id : typeof block.tool_use_id === 'string' ? block.tool_use_id : '';
+    if (line.type === 'assistant' && block.type === 'text' && typeof block.text === 'string') steps.push({ kind: 'message', text: block.text });
+    else if (line.type === 'assistant' && block.type === 'tool_use') {
+      steps.push({ kind: 'tool_call', id, name: typeof block.name === 'string' ? block.name : '', input: JSON.stringify(block.input ?? null) });
+    } else if (line.type === 'user' && block.type === 'tool_result') {
+      const content = block.content;
+      const bytes = content === undefined ? 0 : Buffer.byteLength(typeof content === 'string' ? content : JSON.stringify(content));
+      steps.push({ kind: 'tool_result', id, bytes, failed: block.is_error === true });
+    }
+  }
+  return steps;
 }
 
 // --- The agent's answer ---------------------------------------------------------------

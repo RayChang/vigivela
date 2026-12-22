@@ -153,6 +153,7 @@ import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectToken
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
 import { masked, short } from '../executor/claude-code.ts';
 import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
+import { callBounds, openCall, type CallBounds, type CallOwner, type OpenCall } from '../store/calls.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutAccount, recordTryoutProcess, recordTryoutWalls, tryoutProcessOpen } from '../store/tryouts.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
@@ -473,6 +474,8 @@ export class Engine {
   // Which Claude Code programs run, and on whose behalf: the turns of the calls, and the renewals and looks outside any.
   readonly turns = new Turns();
   readonly codexTurns: Turns;
+  // How much of what calls sent and did is kept: per call, and on the machine (src/store/calls.ts).
+  private readonly callBounds: CallBounds = callBounds(process.env);
 
   turnsFor(executor: string): Turns { return executor === 'codex-cli' ? this.codexTurns : this.turns; }
 
@@ -973,8 +976,9 @@ export class Engine {
     // The wall the call runs behind, as it starts; the account the program was logged in to, as the call found it.
     transaction(this.db, () => recordTryoutWalls(this.db, tryoutId, this.walls()));
     let agent: AgentBroker | null = null;
+    const call = this.recordCall({ kind: 'tryout', id: tryoutId, orderId: null });
     try {
-      const tools = { spawn: spawned.spawn, renew: spawned.renew };
+      const tools = { spawn: spawned.spawn, renew: spawned.renew, record: call.record };
       if (adapter.agentTools) {
         agent = new AgentBroker({}, () => {
           if (!this.wallInForce() || controller.signal.aborted || !this.tryouts.has(tryoutId)) throw new VigivelaError('not_authorized', CALL_ENDED_START);
@@ -982,12 +986,13 @@ export class Engine {
           const child = await spawned.spawn(argv, { ...options, duplex: true });
           if (!child.channel) throw new Error('The agent did not get a duplex channel.');
           return { ...child, channel: child.channel };
-        });
+        }, call.record);
       }
       return await adapter.tryout(limitSeconds, agent ? brokeredTools(tools, agent) : tools, controller.signal);
     } catch (error) {
       return { kind: 'failed', failure: 'error', detail: (error as Error).message, tokens: null };
     } finally {
+      call.settle();
       transaction(this.db, () => recordTryoutAccount(this.db, tryoutId, accountOf(adapter)));
       if (agent) { controller.abort(); await agent.close(); }
       // Nothing the try-out started may keep running, and its directory goes only once that is so.
@@ -1290,10 +1295,22 @@ export class Engine {
     };
   }
 
+  // The record of one call (the audit trail, slice 3): the text each run was sent, kept when it starts, and the way of
+  // each, kept when the call settles. A write that fails is logged by the call's ID and the database's message, never a
+  // word of the call, and the call goes on.
+  private recordCall(owner: CallOwner): OpenCall {
+    return openCall(this.db, owner, {
+      bounds: this.callBounds,
+      now: this.now,
+      failed: (error) => this.log(`${owner.kind} ${owner.id}: what the call sent or did could not be kept: ${error instanceof Error ? error.message : 'unknown error'}`),
+    });
+  }
+
   // A brokered agent gets an empty view and a tracked primary process. Its
   // file actions are service-owned; authorized evaluator commands retain their
   // separate check-run records and cancellation. No control socket is exposed.
-  private agentBinding(home: ProcessHome, live: () => void, actions: AgentActions): { broker: AgentBroker; dispose: () => Promise<void> } {
+  // `record` is told each callback of the agent, for the way of its call.
+  private agentBinding(home: ProcessHome, live: () => void, actions: AgentActions, record?: OpenCall['record']): { broker: AgentBroker; dispose: () => Promise<void> } {
     let empty: WorkCopy | null = null;
     const check = (): void => {
       if (!this.wallInForce()) throw new VigivelaError('not_authorized', 'The agent tool interface requires a wall.');
@@ -1314,7 +1331,7 @@ export class Engine {
       const child = await this.startIn(home, this.view(empty.tree, empty.tree, false), argv, { ...options, duplex: true });
       if (!child.channel) throw new Error('The agent did not get a duplex channel.');
       return { ...child, channel: child.channel };
-    });
+    }, record);
     return {
       broker,
       dispose: async () => {
@@ -4187,8 +4204,9 @@ export class Engine {
     let outcome = 'error';
     let held: { dispose?: () => void | Promise<void> } | null = null;
     let agent: ReturnType<Engine['agentBinding']> | null = null;
+    const call = this.recordCall({ kind: 'role_call', id: callId, orderId: row.orderId });
     try {
-      const tools = input.tools(callId, controller.signal);
+      const tools = { ...input.tools(callId, controller.signal), record: call.record };
       held = tools;
       this.liftIfRetried(row.orderId);
       if (executor.agentTools) {
@@ -4197,7 +4215,7 @@ export class Engine {
           const current = getOrderById(this.db, row.orderId);
           if (ended() || !current || current.state === 'closed' || current.revision !== row.revision || current.stateVersion !== row.stateVersion) throw new VigivelaError('not_authorized', CALL_ENDED_START);
         };
-        agent = this.agentBinding(this.roleHome(row.orderId, callId, { signal: controller.signal, ended }), live, this.roleActions(request, tools));
+        agent = this.agentBinding(this.roleHome(row.orderId, callId, { signal: controller.signal, ended }), live, this.roleActions(request, tools), call.record);
       }
       const raw = await input.invoke(request, agent ? brokeredTools(tools, agent.broker) : tools, controller.signal);
       try {
@@ -4212,6 +4230,7 @@ export class Engine {
       response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
       outcome = 'error';
     } finally {
+      call.settle();
       this.calls.delete(row.orderId);
       if (agent) { controller.abort(); await agent.dispose(); }
       // What the role started is stopped, and what was made for it removed, before the call returns.
@@ -5162,17 +5181,21 @@ export class Engine {
       let response: JudgeResponse;
       let agent: ReturnType<Engine['agentBinding']> | null = null;
       let caseEnded = false;
+      // The judge's runs are kept on the canary run, numbered on from those of the cases before.
+      const call = this.recordCall({ kind: 'canary', id: run.runId, orderId: null });
       try {
+        const recorded = { ...tools, record: call.record };
         if (run.executor.agentTools) {
           const ended = (): boolean => caseEnded || signal.aborted;
           agent = this.agentBinding(this.canaryHome(run.runId, { signal, ended }), () => {
             if (ended()) throw new VigivelaError('not_authorized', CALL_ENDED_START);
-          }, this.roleActions(request, tools));
+          }, this.roleActions(request, tools), call.record);
         }
-        response = parseJudgeResponse(await run.executor.judge(request, agent ? brokeredTools(tools, agent.broker) : tools, signal), askedIds, true);
+        response = parseJudgeResponse(await run.executor.judge(request, agent ? brokeredTools(recorded, agent.broker) : recorded, signal), askedIds, true);
       } catch (error) {
         response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
       } finally {
+        call.settle();
         caseEnded = true;
         // The judge owns the secondary check processes; disposing its tools
         // cancels them before the broker waits for pending callbacks.
@@ -5323,13 +5346,15 @@ export class Engine {
     return attempt;
   }
 
-  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, tools: ExecutorTools): Promise<AttemptRow> {
+  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools): Promise<AttemptRow> {
     const executor = this.requireExecutor(request.projectId);
     const controller = new AbortController();
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
     let returned: unknown;
     let agent: ReturnType<Engine['agentBinding']> | null = null;
+    const call = this.recordCall({ kind: 'attempt', id: attemptId, orderId });
+    const tools: ExecutorTools = { ...given, record: call.record };
     try {
       // A person's retry of a block the hold caused lifts the hold, before the adapter is called again.
       this.liftIfRetried(orderId);
@@ -5368,7 +5393,7 @@ export class Engine {
             return result;
           };
         }
-        agent = this.agentBinding({ ...this.attemptHome(orderId, attemptId), call: { signal: controller.signal, ended: () => this.calls.get(orderId) !== controller } }, live, actions);
+        agent = this.agentBinding({ ...this.attemptHome(orderId, attemptId), call: { signal: controller.signal, ended: () => this.calls.get(orderId) !== controller } }, live, actions, call.record);
       }
       returned = await executor.run(request, agent ? brokeredTools(tools, agent.broker) : tools, controller.signal);
       response = parseExecutorResponse(returned);
@@ -5391,6 +5416,7 @@ export class Engine {
         }
       }
     } finally {
+      call.settle();
       this.calls.delete(orderId);
       if (agent) { controller.abort(); await agent.dispose(); }
       else await this.settleChild(this.attemptHome(orderId, attemptId));

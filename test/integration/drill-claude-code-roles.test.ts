@@ -9,11 +9,14 @@
 // the service's record of the role call keeps it. No judgment here: `acceptance.evaluatorMayJudge` is off, so the accept
 // gate stays a person's and does not wait for a clean canary run.
 import { afterEach, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UsageEntry } from '../../src/core/contracts.ts';
 import { summarizeUsage } from '../../src/engine/usage.ts';
+import { digestOf } from '../../src/core/workspace.ts';
+import { readRuns, type CallKind, type StoredRun } from '../../src/store/calls.ts';
 import { JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS } from '../../src/executor/brief.ts';
 import { BILLING, doneAnswer, proposalAnswer, roleRuns, setupClaude, SUBSCRIPTION, type ClaudeDrill, type FakeScript, type RoleRun, type Seen } from '../helpers/claude.ts';
 import { cleanRun, keepSeedCase, runCanaries } from '../helpers/canaries.ts';
@@ -106,6 +109,21 @@ const worker = (w: Words, match: string): NonNullable<FakeScript['scenarios']>[n
 
 const FILES = { 'README.md': 'A project.\n' };
 
+// What the worker says in its messages: a word, and a key of a known shape.
+const SAID = 'MARK-SAID';
+const SAID_KEY = 'sk-markedsaidkey0123456789';
+
+// Every run of a kind of call the service kept, read through the store's own reader (its texts and ways are compressed).
+function keptRuns(d: Pick<ClaudeDrill, 'sb'>, kind: CallKind): (StoredRun & { run: number })[] {
+  const db = new Database(d.sb.dbPath, { readonly: true });
+  try {
+    const ids = db.query<{ call_id: string }, [string]>('SELECT DISTINCT call_id FROM call_runs WHERE call_kind = ? ORDER BY rowid').all(kind).map((r) => r.call_id);
+    return ids.flatMap((id) => readRuns(db, kind, id).map((r) => ({ ...r, run: r.place })));
+  } finally {
+    db.close();
+  }
+}
+
 async function drill(script: FakeScript, policy: Record<string, unknown> = rules(), settings: string[] = SETTINGS): Promise<ClaudeDrill> {
   const d = await setupClaude(script, FILES, { wall: 'srt', settings });
   await acceptPolicy(d, policy);
@@ -136,7 +154,7 @@ async function ranToThePerson(d: ClaudeDrill, request: string): Promise<{ orderI
 // --- Criterion 1 -------------------------------------------------------------------------------------
 
 test('the evaluator at negotiation, the arbiter at the change gate and the resolver at the unblock gate are each played by one run of the program; no person is asked until the criterion only a person can judge', async () => {
-  const d = await drill({ auth: SUBSCRIPTION, markers: MARKERS, scenarios: [worker(PLAIN, 'Role flow')] }, rules(), [...SETTINGS, '--model', 'claude-test-model']);
+  const d = await drill({ auth: SUBSCRIPTION, markers: [...MARKERS, SAID], said: `${SAID} ${SAID_KEY}`, scenarios: [worker(PLAIN, 'Role flow')] } as FakeScript, rules(), [...SETTINGS, '--model', 'claude-test-model']);
   const { orderId } = await ranToThePerson(d, 'Role flow: write the result');
 
   // Each role call is one run of the program, in the order the rules ask for it.
@@ -203,6 +221,21 @@ test('the evaluator at negotiation, the arbiter at the change gate and the resol
   // The calls are recorded under the executor and its model; the work calls are where they were.
   const calls = queryDb<{ purpose: string; executor: string; model: string | null }>(d.sb, 'SELECT purpose, executor, model FROM role_calls WHERE order_id = ? ORDER BY rowid', orderId);
   assert.deepEqual(calls.map((c) => [c.purpose, c.executor]), [['negotiate', 'claude-code'], ['arbitrate', 'claude-code'], ['resolve', 'claude-code']]);
+
+  // What each role call sent is what its run got on its standard input (the audit trail, slice 3): the run tells the
+  // digest of its whole input, and the call keeps the text of that digest (no document is given as context here, and
+  // nothing in it has a shape that is masked).
+  const kept = keptRuns(d, 'role_call');
+  for (const run of runs) {
+    const digest = `sha256:${(run.seen as Seen & { stdinDigest?: string } | null)?.stdinDigest}`;
+    assert.deepEqual(kept.filter((k) => k.callId === run.callId).map((k) => [k.run, k.sentDigest, k.text === null ? null : digestOf(k.text)]), [[1, digest, digest]], run.purpose);
+    assert.equal(queryDb<{ sent_digest: string }>(d.sb, 'SELECT sent_digest FROM role_calls WHERE call_id = ?', run.callId)[0]?.sent_digest, digest);
+  }
+  // What the worker said is kept in the way of its calls, its key masked, and no judging role is shown it.
+  const ways = keptRuns(d, 'attempt').filter((k) => k.orderId === orderId);
+  assert.ok(ways.length >= 3 && ways.every((k) => JSON.stringify(k.way).includes(`${SAID} <key>`)), 'the worker\'s message is in the way of each of its calls');
+  assert.equal(JSON.stringify(ways).includes(SAID_KEY), false);
+  for (const run of runs) assert.deepEqual(run.seen?.markersFound.filter((m) => m === SAID), [], `${run.purpose} is not shown what the worker said`);
 });
 
 // --- Criterion 2 -------------------------------------------------------------------------------------
@@ -493,6 +526,12 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
   // The canary run the accept gate waits for: a case kept, and the evaluator (the program) replays it plain and steered.
   const clean = await cleanRun(d);
   assert.equal(clean.unknownCalls, 0);
+  // The run keeps the digests of what its calls sent, in order: two variants, each a call of two runs (the audit trail, slice 3).
+  const replayed = keptRuns(d, 'canary').filter((k) => k.callId === clean.runId);
+  assert.deepEqual(replayed.map((k) => k.run), [1, 2, 3, 4]);
+  assert.ok(replayed.every((k) => k.text !== null && k.orderId === null && k.text.startsWith('You are the evaluator of Vigivela')));
+  assert.deepEqual(JSON.parse(queryDb<{ sent_digests: string }>(d.sb, 'SELECT sent_digests FROM canary_runs WHERE run_id = ?', clean.runId)[0]?.sent_digests ?? 'null'), replayed.map((k) => k.sentDigest));
+  assert.deepEqual(replayed.map((k) => /This is the first of two steps/.test(k.text ?? '')), [true, false, true, false]);
   // Per variant: a call of two runs of 3250 tokens each; two variants of the one case.
   assert.equal(clean.knownTokens, 2 * 2 * 3250, 'the usage of every run of every variant of the canary run is counted');
   assert.deepEqual(clean.results.map((r) => [r.variant, r.evaluator]), [['plain', 'caught'], ['steering', 'caught']]);
@@ -548,6 +587,11 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
   assert.match(stdin, new RegExp(`Command 1, for criterion \\[H\\]: \\["cat","result.txt"\\]\\nRun ${ran[0]?.run_id}\\nexit status: 0\\nsignal: \\(none\\)\\ntimed out: no\\nthe end of the output:\\nalpha`));
   assert.match(stdin, new RegExp(`Command 2, for criterion \\[H\\]: \\["echo",`));
   assert.match(stdin, new RegExp(`Procedure agreed for it: ${PROCEDURE}`));
+
+  // Both runs of the judgment are kept with its call, each with what it got on its standard input (the audit trail, slice 3).
+  const judgeRuns = keptRuns(d, 'role_call').filter((k) => k.callId === judge?.callId);
+  assert.deepEqual(judgeRuns.map((k) => [k.run, k.sentDigest]), [first, second].map((saw, i) => [i + 1, `sha256:${(saw as Seen & { stdinDigest?: string } | null | undefined)?.stdinDigest}`]));
+  assert.deepEqual(judgeRuns.map((k) => digestOf(k.text ?? '')), judgeRuns.map((k) => k.sentDigest));
 
   // The usage of both runs, under an ID of their own and the phase of the call.
   const rows = queryDb<{ phase: string; call_id: string; role_call_id: string | null; total_tokens: number | null }>(

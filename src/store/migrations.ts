@@ -1149,6 +1149,94 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // What each call of an executor was sent and what the agent did on the way (the audit trail, slice 3), written and
+    // read through src/store/calls.ts only. Additive: two new tables and a column on each kind of call; every row
+    // written before this migration reads NULL in the new columns, and nothing is filled in after the fact.
+    //
+    // call_texts: one row per text, by the digest (`sha256:<hex>`) of the text as kept: masked, and with each document
+    // given as context in place of its path and digest. text is its gzip; bytes its size before, stored_bytes after.
+    //
+    // call_runs: one row per run of a call. call_kind and call_id name the call: an attempt, a role call, a try-out, or a
+    // canary run (whose judge calls have no row of their own: their runs are numbered on the run, in order). order_id is
+    // the order of an attempt or a role call, NULL for the others. place is the run's place among the call's runs, from
+    // 1. sent_digest names its text. way is the gzip of its steps as JSON lines, written once when the call settles,
+    // however it ended (a service that died in a call keeps the text of the run and not its way); way_bytes and
+    // way_stored_bytes are its size before and after; steps_dropped counts the steps past the call's bound, which are
+    // counted and not kept. A run is never deleted. The bound of the store removes a run's way and marks the run once
+    // (removed_at, and removed_entry, the journal entry that says so), and deletes each text no unremoved run names.
+    //
+    // attempts.sent_digest, role_calls.sent_digest, tryouts.sent_digest: the digest of the text of the call's first run.
+    // canary_runs.sent_digests: the digests of the texts of the run's calls, every run of each, in order (JSON).
+    version: 29,
+    sql: `
+      CREATE TABLE call_texts (
+        digest TEXT PRIMARY KEY CHECK (digest LIKE 'sha256:%'),
+        text BLOB NOT NULL,
+        bytes INTEGER NOT NULL CHECK (bytes >= 0),
+        stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0)
+      );
+
+      CREATE TABLE call_runs (
+        run_id TEXT PRIMARY KEY,
+        call_kind TEXT NOT NULL CHECK (call_kind IN ('attempt', 'role_call', 'tryout', 'canary')),
+        call_id TEXT NOT NULL,
+        order_id TEXT,
+        place INTEGER NOT NULL CHECK (place >= 1),
+        sent_digest TEXT NOT NULL,
+        way BLOB,
+        way_bytes INTEGER CHECK (way_bytes >= 0),
+        way_stored_bytes INTEGER CHECK (way_stored_bytes >= 0),
+        steps_dropped INTEGER CHECK (steps_dropped >= 0),
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        removed_at TEXT,
+        removed_entry TEXT REFERENCES journal (entry_id),
+        UNIQUE (call_kind, call_id, place),
+        CHECK ((removed_at IS NULL) = (removed_entry IS NULL)),
+        CHECK (removed_at IS NULL OR way IS NULL)
+      );
+      CREATE INDEX call_runs_by_order ON call_runs (order_id, started_at);
+      CREATE INDEX call_runs_by_text ON call_runs (sent_digest);
+
+      CREATE TRIGGER call_runs_are_not_deleted
+      BEFORE DELETE ON call_runs
+      BEGIN
+        SELECT RAISE(ABORT, 'a run of a call is kept: its way may be removed, the run is not deleted');
+      END;
+
+      -- A run changes twice at most: once when its call settles (its way and its end), once when the bound removes its way.
+      CREATE TRIGGER call_runs_change_once
+      BEFORE UPDATE ON call_runs
+      WHEN NEW.run_id IS NOT OLD.run_id OR NEW.call_kind IS NOT OLD.call_kind OR NEW.call_id IS NOT OLD.call_id
+        OR NEW.order_id IS NOT OLD.order_id OR NEW.place IS NOT OLD.place OR NEW.sent_digest IS NOT OLD.sent_digest
+        OR NEW.started_at IS NOT OLD.started_at
+        OR (OLD.removed_at IS NOT NULL)
+        OR (OLD.ended_at IS NOT NULL AND NEW.removed_at IS NULL)
+        OR (NEW.removed_at IS NOT NULL AND (NEW.way IS NOT NULL OR NEW.way_bytes IS NOT OLD.way_bytes OR NEW.steps_dropped IS NOT OLD.steps_dropped OR NEW.ended_at IS NOT OLD.ended_at))
+      BEGIN
+        SELECT RAISE(ABORT, 'a run of a call is settled once and removed once, and is otherwise kept as it was');
+      END;
+
+      CREATE TRIGGER call_texts_are_not_changed
+      BEFORE UPDATE ON call_texts
+      BEGIN
+        SELECT RAISE(ABORT, 'a text of a call is kept as it was sent');
+      END;
+
+      CREATE TRIGGER call_texts_named_are_kept
+      BEFORE DELETE ON call_texts
+      WHEN EXISTS (SELECT 1 FROM call_runs WHERE sent_digest = OLD.digest AND removed_at IS NULL)
+      BEGIN
+        SELECT RAISE(ABORT, 'a text that a run still names is kept');
+      END;
+
+      ALTER TABLE attempts ADD COLUMN sent_digest TEXT;
+      ALTER TABLE role_calls ADD COLUMN sent_digest TEXT;
+      ALTER TABLE tryouts ADD COLUMN sent_digest TEXT;
+      ALTER TABLE canary_runs ADD COLUMN sent_digests TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

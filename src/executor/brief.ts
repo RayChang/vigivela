@@ -4,7 +4,7 @@
 // reached, and what it is told about its tools, is each adapter's own.
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
-import type { ExecutorRequest, ExecutorResponse } from './adapter.ts';
+import type { ContextDocument, ExecutorRequest, ExecutorResponse } from './adapter.ts';
 import { ARBITER_VERDICTS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -352,6 +352,20 @@ export function contextSection(request: Pick<ExecutorRequest, 'context'>): strin
   if (request.context.length === 0) return [];
   const documents = request.context.map((d) => `## ${d.path} (${d.kind})\n\n${d.content.trim()}`).join('\n\n');
   return [section('Project documents the service selected for this order', documents)];
+}
+
+// What the kept copy of a call's text holds in place of a document given as context (the audit trail, slice 3): its
+// path and digest, never its content, which is the project's (the attempt records both in `context_versions`).
+export function documentLine(d: Pick<ContextDocument, 'path' | 'digest'>): string {
+  return `[The content of ${d.path} is not kept here; it was the file with digest ${d.digest}.]`;
+}
+
+// The request as the kept copy of a call's text renders it: each document's content in place of its line. An adapter
+// renders the text it keeps with the same code that rendered the text it sent, from this request.
+export function keptRequest<T extends object>(request: T): T {
+  const context = (request as { context?: unknown }).context;
+  if (!Array.isArray(context) || context.length === 0) return request;
+  return { ...request, context: (context as ContextDocument[]).map((d) => ({ ...d, content: documentLine(d) })) };
 }
 
 export const PROPOSAL_RULES = `A proposal holds:

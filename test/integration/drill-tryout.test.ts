@@ -5,11 +5,14 @@
 // The programs and the model service are stand-ins (test/helpers/fake-claude.ts, test/helpers/model.ts); every key
 // is made up; nothing here uses the network, a login or a real model.
 import { afterEach, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ErrorRecord, MachineSettingsView, TryoutResult, WallLookResult } from '../../src/core/contracts.ts';
+import { digestOf } from '../../src/core/workspace.ts';
+import { readRuns } from '../../src/store/calls.ts';
 import { BILLING, SUBSCRIPTION, useFakeClaude, standInPaths, type FakeClaude, type FakeScript, type Seen } from '../helpers/claude.ts';
 import { cleanup, isAlive, makeSandbox, queryDb, startService, waitFor, type Sandbox, type ServiceHandle } from '../helpers/harness.ts';
 import { filesHolding, setupModel, type ModelDrill } from '../helpers/model.ts';
@@ -144,6 +147,18 @@ test('Claude Code answers: the outcome has the time and the tokens, and the prog
   assert.equal(row?.total_tokens, 3250);
   assert.equal(JSON.parse(row?.candidate ?? '{}').executor, 'claude-code');
   assert.equal(queryDb<{ n: number }>(m.sb, 'SELECT count(*) AS n FROM usage_records')[0]?.n, 0, 'counted against no order');
+  // What the try-out sent, and what the program did on the way, read through the store's own reader (the audit trail,
+  // slice 3): the text is the prompt the program got, by the digest of its whole input, which the program told.
+  assert.equal(`sha256:${(seen as Seen & { stdinDigest?: string }).stdinDigest}`, digestOf(PROMPT));
+  const store = new Database(m.sb.dbPath, { readonly: true });
+  try {
+    const kept = readRuns(store, 'tryout', r.tryoutId);
+    assert.deepEqual(kept.map((k) => [k.place, k.text, k.sentDigest, k.orderId]), [[1, PROMPT, digestOf(PROMPT), null]]);
+    assert.deepEqual(kept[0]?.way?.map((s) => s.kind), ['message', 'tool_call', 'tool_result']);
+  } finally {
+    store.close();
+  }
+  assert.equal(queryDb<{ sent_digest: string | null }>(m.sb, 'SELECT sent_digest FROM tryouts WHERE tryout_id = ?', r.tryoutId)[0]?.sent_digest, digestOf(PROMPT));
 
   // Saved: the machine's default is the candidate, and the show says it was tried.
   const rows = settings(m.sb);

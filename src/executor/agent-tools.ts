@@ -3,7 +3,7 @@
 // empty directory and this interface, never the ordinary control socket.
 import { digestOf } from '../core/workspace.ts';
 import { VIEW_MAX_FILE_BYTES, ViewRefusal, type ViewListing } from '../engine/projectview.ts';
-import type { ExecutorChild, SpawnOptions } from './adapter.ts';
+import type { CallRecorder, ExecutorChild, SpawnOptions } from './adapter.ts';
 import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { RoleRun } from './roles.ts';
 
@@ -94,10 +94,14 @@ export class AgentBroker implements AgentTools {
 
   private readonly live: () => void;
   private readonly launch: (argv: readonly string[], options?: AgentSpawnOptions) => Promise<AgentChild>;
+  private readonly record: Pick<CallRecorder, 'step'> | undefined;
 
-  constructor(actions: AgentActions, live: () => void, launch: (argv: readonly string[], options?: AgentSpawnOptions) => Promise<AgentChild>) {
+  // `record` is told each callback as a tool call of the call's way, and of its result only the size and whether it
+  // failed (the audit trail, slice 3). The broker itself keeps its calls in memory only.
+  constructor(actions: AgentActions, live: () => void, launch: (argv: readonly string[], options?: AgentSpawnOptions) => Promise<AgentChild>, record?: Pick<CallRecorder, 'step'>) {
     this.live = live;
     this.launch = launch;
+    this.record = record;
     this.actions = makeActions(actions);
     this.functions = [...this.actions.values()].map(action => action.definition);
   }
@@ -123,6 +127,17 @@ export class AgentBroker implements AgentTools {
   }
 
   async call(raw: unknown): Promise<AgentToolResult> {
+    if (this.record === undefined) return this.dispatch(raw);
+    const given = object(raw) ? raw : {};
+    const id = typeof given.id === 'string' ? given.id : '';
+    this.record.step({ kind: 'tool_call', id, name: typeof given.name === 'string' ? given.name : '', input: JSON.stringify(object(raw) ? given.arguments ?? null : raw ?? null) ?? 'null' });
+    const result = await this.dispatch(raw);
+    const told = result.ok ? JSON.stringify(result.value ?? null) ?? 'null' : result.error;
+    this.record.step({ kind: 'tool_result', id, bytes: Buffer.byteLength(told), failed: !result.ok });
+    return result;
+  }
+
+  private async dispatch(raw: unknown): Promise<AgentToolResult> {
     try {
       this.checkLive();
       if (!this.started || this.transportEnded) throw new ToolRefusal('The agent transport is not active.');

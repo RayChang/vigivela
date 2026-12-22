@@ -1,6 +1,6 @@
 // Times a drill may shorten, so that it waits for what it checks and not for an interval or a limit of the product.
 //
-// `VIGIVELA_TEST_TIMES` is a comma list of `<name>=<number>` (milliseconds, but for `log_cut_bytes`, bytes), such as "notice_look_ms=100,wait_gone_ms=2000". As the
+// `VIGIVELA_TEST_TIMES` is a comma list of `<name>=<number>` (milliseconds, but for the sizes whose names end in `_bytes`, bytes), such as "notice_look_ms=100,wait_gone_ms=2000". As the
 // test faults are, it is honored only together with the scripted test executor (VIGIVELA_TEST_EXECUTOR) or the test
 // stand-in of Claude Code (`isStandIn`): a service or a command of an owner keeps the product's times, whatever else its
 // environment holds.
@@ -25,6 +25,12 @@ export const TEST_TIMES = [
   'idle_close_ms',
   // How long a renewal of Claude Code's login may run before the service stops it, if shorter than the adapter asks.
   'renewal_limit_ms',
+  // The size, in bytes, of the way a call keeps across its runs, past which its steps are counted and not kept (4 MiB;
+  // src/store/calls.ts).
+  'call_way_bytes',
+  // The size, in bytes, the store of what calls sent and did keeps on a machine, past which the oldest closed work is
+  // removed (2 GiB; src/store/calls.ts).
+  'call_store_bytes',
 ] as const;
 export type TestTime = (typeof TEST_TIMES)[number];
 

@@ -94,6 +94,7 @@ import {
   handleWallLook,
   handleObserve,
   handleReport,
+  handleCalls,
   handleStatus,
   handleSubmit,
   wallInputsNow,
@@ -345,6 +346,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleStatus(ctx, parseStatusParams(body));
     case 'order.report':
       return handleReport(ctx, parseStatusParams(body));
+    case 'order.calls':
+      return handleCalls(ctx, parseStatusParams(body));
     case 'order.observe':
       return handleObserve(ctx, parseObserveParams(body), act);
     case 'journal.show':

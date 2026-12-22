@@ -10,7 +10,12 @@ import { openCodexControls, recordCodexControl } from '../../src/store/login-exc
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
 import { CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
-import type { AgentTools } from '../../src/executor/agent-tools.ts';
+import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
+import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
+import { documentLine } from '../../src/executor/brief.ts';
+import { CodexExecutor } from '../../src/executor/codex.ts';
+import { intakeBrief } from '../../src/executor/model-api.ts';
+import { digestOf } from '../../src/core/workspace.ts';
 
 const now = Date.UTC(2026, 11, 21);
 const payer = 'subscription:plus';
@@ -59,9 +64,13 @@ test('a correlated callback received before the turn reply works and only a comp
   const callback = { id: 'call', method: 'item/tool/call', params: { threadId: 'thread', turnId: 'turn', callId: 'id', tool: 'read_file', arguments: {} } };
   const event = (method: string, extra: unknown) => ({ method, params: { threadId: 'thread', turnId: 'turn', ...(extra as object) } });
   const answer = event('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '{"outcome":"done"}' } });
-  const mockTurn = mock([start, callback, turn, answer, event('turn/completed', { turn: { id: 'turn', status: 'completed' } })]);
-  assert.deepEqual(await runTurn(mockTurn.protocol, mockTurn.tools, input, emptyObservation()), { outcome: 'done' });
+  const note = event('item/completed', { item: { type: 'agentMessage', phase: null, text: 'I will read the file.' } });
+  const mockTurn = mock([start, callback, turn, note, answer, event('turn/completed', { turn: { id: 'turn', status: 'completed' } })]);
+  // The agent's own messages are told as they come, for the way of the call (the audit trail, slice 3).
+  const said: string[] = [];
+  assert.deepEqual(await runTurn(mockTurn.protocol, mockTurn.tools, input, emptyObservation(), undefined, (text) => void said.push(text)), { outcome: 'done' });
   assert.equal(mockTurn.calls(), 1);
+  assert.deepEqual(said, ['I will read the file.', '{"outcome":"done"}']);
   const interrupted = mock([start, turn, answer, event('turn/completed', { turn: { id: 'turn', status: 'failed' } })]);
   await assert.rejects(runTurn(interrupted.protocol, interrupted.tools, input, emptyObservation()), /did not complete/);
   const unexpected = mock([start, turn, { id: 4, method: 'item/commandExecution/requestApproval', params: {} }]);
@@ -135,4 +144,26 @@ test('native startup accepts skill changes and only disabled remote control', as
   const active = mock([{ ...disabled, params: { status: 'connected' } }, start]);
   await assert.rejects(runTurn(active.protocol, active.tools, input, emptyObservation()), /active remote control/);
   assert.equal(active.sent.length, 1);
+});
+
+test('a Codex call keeps the input of its first turn once its client started, each context document in place of its path and digest', async () => {
+  const content = 'Never use tabs. DOCWORD-72\n';
+  const doc: ContextDocument = { kind: 'instructions', path: 'AGENTS.md', digest: digestOf(content), content };
+  const executor = new CodexExecutor({ billingSource: payer, model: null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: 5 }, async () => ({ argv: ['codex', 'app-server'] }));
+  // A client that starts and then closes at once: the conversation fails, and what the call sent is kept all the same.
+  const child: AgentChild = { pid: 0, channel: { send: async () => {}, receive: async () => { throw new Error('closed'); }, closeInput: () => {} }, exited: new Promise(() => {}), stop: async () => {} };
+  const agent: AgentTools = { functions: [], start: async () => child, call: async () => ({ ok: true, value: null }) };
+  const sent: string[] = [];
+  const unused = async (): Promise<never> => { throw new Error('unused'); };
+  const tools: ExecutorTools = { agent, publish: unused, reportUsage: () => {}, spawn: unused, read: unused, list: unused, record: { sent: (text) => void sent.push(text), step: () => {} } };
+  const request: ExecutorRequest = {
+    purpose: 'intake', attempt: 1, projectId: 'prj_1', orderId: 'ord_1', revision: 1, projectRoot: '/p', workspace: '/p', workDir: null,
+    originalRequest: 'Add a changelog entry.', workOrder: null, answers: [], context: [doc], checks: [], claim: null, permittedTools: [],
+    remainingLimits: null, priorReview: null, returnReason: null, priorResolution: null, objections: [], overriddenStopConditions: [],
+  };
+  const answer = await executor.run(request, tools, new AbortController().signal);
+  assert.equal(answer.kind, 'error');
+  assert.ok(intakeBrief(request).includes('DOCWORD-72'), 'the client is given the document');
+  assert.deepEqual(sent, [intakeBrief({ ...request, context: [{ ...doc, content: documentLine(doc) }] })]);
+  assert.equal(sent[0]?.includes('DOCWORD-72'), false);
 });
