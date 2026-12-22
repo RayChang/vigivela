@@ -42,17 +42,35 @@ export async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: nu
   return rpc<T>(paths.socketPath, method, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
 }
 
+// A reservation is given up once, whoever asks first. The main flow and a Ctrl-C can both end a sign-in at the same moment
+// (the terminal sends the signal to the program's own sign-in too, and on a busy machine its end can be seen first): the one
+// that asks second waits for the first one's request to be answered, so that nothing is said and the command does not exit
+// before the service has the cancel. A request that fails is let go: the reservation then lapses by itself.
+export function giveUpOnce<E>(take: () => string | null, send: (id: string, ending: E) => Promise<unknown>): (ending: E) => Promise<void> {
+  let giving: Promise<void> = Promise.resolve();
+  return (ending) => {
+    const id = take();
+    if (id === null) return giving;
+    giving = send(id, ending).then(
+      () => undefined,
+      () => undefined,
+    );
+    return giving;
+  };
+}
+
 // The program's own sign-in, started in the owner's terminal with `dir` as its configuration directory. On a Mac under the
 // profile that closes the keychain, so that the login is kept as a file. While it runs the service is asked about the
-// reservation. True when it ended with 0.
-async function runSignIn(program: string, dir: string, agent: LoginAgent, grant?: LoginPrepareResult['codex']): Promise<boolean> {
+// reservation. 'ok' when it ended with 0; 'interrupted' when a Ctrl-C ended it (the terminal sends it the signal too).
+type SignInEnd = 'ok' | 'failed' | 'interrupted';
+async function runSignIn(program: string, dir: string, agent: LoginAgent, grant?: LoginPrepareResult['codex']): Promise<SignInEnd> {
   mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
   chmodSync(dirname(dir), 0o700);
   const codex = agent === 'codex-cli';
   if (codex) {
     mkdirSync(dir, { mode: 0o700 });
     chmodSync(dir, 0o700);
-    return grant ? runCodexDeviceLogin(program, dir, grant, process.env) : false;
+    return grant && (await runCodexDeviceLogin(program, dir, grant, process.env)) ? 'ok' : 'failed';
   }
   const env = { ...process.env, CLAUDE_CONFIG_DIR: dir };
   let argv = [program, 'auth', 'login'];
@@ -66,10 +84,10 @@ async function runSignIn(program: string, dir: string, agent: LoginAgent, grant?
     };
     argv = ['/usr/bin/sandbox-exec', '-p', keychainClosedProfile([homedir(), real(homedir())], RENEWAL_CLOSE_SERVICES), ...argv];
   }
-  return new Promise<boolean>((done) => {
+  return new Promise<SignInEnd>((done) => {
     const child = spawn(argv[0] ?? program, argv.slice(1), { env, stdio: 'inherit' });
-    child.once('error', () => done(false));
-    child.once('close', (code) => done(code === 0));
+    child.once('error', () => done('failed'));
+    child.once('close', (code, signal) => done(code === 0 ? 'ok' : signal === 'SIGINT' ? 'interrupted' : 'failed'));
   });
 }
 
@@ -94,21 +112,26 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
   let reservation: string | null = null;
   let broken = false;
   let signingIn = false;
+  // The flow took the sign-in's end by a Ctrl-C as the break-off before the signal reached the command (a busy machine sees
+  // the end first): the signal, when it comes, is that same Ctrl-C, and is not acted on again.
+  let brokenSeen = false;
   let phase: InterruptPhase = 'preparing';
   // Gives the reservation up, and says why (the journal keeps it with the facts the service holds of the sign-in).
-  const cancel = async (ending: LoginEnding): Promise<void> => {
-    if (reservation === null) return;
-    const id = reservation;
-    reservation = null;
-    await call<LoginCancelResult>('login.cancel', { reservation: id, agent, ending }).catch(() => undefined);
-  };
+  const cancel = giveUpOnce<LoginEnding>(
+    () => {
+      const id = reservation;
+      reservation = null;
+      return id;
+    },
+    (id, ending) => call<LoginCancelResult>('login.cancel', { reservation: id, agent, ending }),
+  );
   // Ctrl-C: the reservation is given up. The program's own sign-in gets the same signal from the terminal.
   const onInterrupt = (): void => {
     broken = true;
     // While the program's own sign-in runs it gets the signal too, ends, and the flow goes on from there. At any other
     // moment (a question is open, or a request is being made) nothing else would end the command: give the reservation up
     // and end it at once.
-    if (signingIn) return;
+    if (signingIn || brokenSeen) return;
     // Once the exchange is asked for it is made or waits in the service: breaking off asks the service to give it up, and
     // says what is true by its answer (it may have been made in the meantime).
     void (async () => {
@@ -152,12 +175,13 @@ export async function signInAndExchange(own: string, agent: LoginAgent = 'claude
     const ended = await runSignIn(prepared.program, prepared.dir, agent, prepared.codex).finally(() => {
       signingIn = false;
     });
-    if (broken) {
+    if (broken || ended === 'interrupted') {
+      if (!broken) brokenSeen = true;
       await cancel('broken_off');
       out('  Broken off. Nothing was changed.');
       return 'cancelled';
     }
-    if (!ended) {
+    if (ended !== 'ok') {
       out('  problem  The sign-in did not finish, so nothing was changed.');
       await cancel('sign_in_failed');
       return 'failed';

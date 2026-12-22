@@ -70,7 +70,7 @@ export interface FakeScript {
   // `wait`: waits until it is broken off, writing nothing; `nothing`: ends with 0 writing nothing; `half`: writes half a login and
   // ends with 0; `marker` and `auth`: the made-up login's marker (a planted word) and the plan its login file keeps, which `auth
   // status` answers in that login's directory (see the stand-in).
-  authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
+  authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; interrupted?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
 }
 
 export interface FakeCall {

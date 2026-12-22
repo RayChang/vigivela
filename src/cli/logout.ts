@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { LogoutCancelResult, LogoutPrepareResult, LogoutRunResult, LogoutState } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import type { LoginAgent, LoginShowResult } from '../core/protocol.ts';
-import { askEveryMs, call, chooseAgent, currentUser, out } from './login.ts';
+import { askEveryMs, call, chooseAgent, currentUser, giveUpOnce, out } from './login.ts';
 import { yesNo } from './interactive.ts';
 
 export const LOGOUT_ASK = "  Clear Vigivela's login for Claude Code? The owner's own login is not touched. [y/N] ";
@@ -38,12 +38,15 @@ async function signOutSteps(agent: LoginAgent): Promise<SignOutResult> {
   const label = agent === 'claude-code' ? 'Claude Code' : 'Codex CLI';
   let reservation: string | null = null;
   let phase: LogoutPhase = 'preparing';
-  const cancel = async (): Promise<void> => {
-    if (reservation === null) return;
-    const id = reservation;
-    reservation = null;
-    await call<LogoutCancelResult>('logout.cancel', { reservation: id, agent }).catch(() => undefined);
-  };
+  // Given up once: a Ctrl-C that comes while the flow gives it up waits for that request (giveUpOnce).
+  const cancel = giveUpOnce<void>(
+    () => {
+      const id = reservation;
+      reservation = null;
+      return id;
+    },
+    (id) => call<LogoutCancelResult>('logout.cancel', { reservation: id, agent }),
+  );
   const onInterrupt = (): void => {
     void (async () => {
       let said = phase;

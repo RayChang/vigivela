@@ -127,6 +127,8 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
   const seen: string[] = [];
   const variants: [string, FakeScript['authLogin'], RegExp][] = [
     ['broken off', { wait: true, marker: NEW_WORD }, /Broken off\. Nothing was changed\./],
+    // The Ctrl-C ends the sign-in and the command sees that end before its own signal (a busy machine): still a break-off.
+    ['broken off, the end seen first', { interrupted: true, marker: NEW_WORD }, /Broken off\. Nothing was changed\./],
     ['failed', { fail: true, marker: NEW_WORD }, /The sign-in did not finish, so nothing was changed\./],
     ['nothing', { nothing: true, marker: NEW_WORD }, /The sign-in did not finish, so nothing was changed\. The sign-in left no login in the new place\./],
     ['half', { half: true, marker: NEW_WORD }, /The sign-in did not finish, so nothing was changed\. Claude Code says it is not signed in with the new login\./],
@@ -148,21 +150,21 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
     assert.deepEqual(snapshot(loginDirOf(d.sb)), before, `${name}: the former login is as it was, byte for byte`);
     assert.equal(existsSync(newPlaceOf(d.sb)), false, `${name}: the new place is cleared`);
   }
-  assert.equal(d.fake.logins().length, 5);
+  assert.equal(d.fake.logins().length, 6);
   assert.deepEqual(exchanges(d.sb), [], 'no exchange was wanted');
   // Each ending is in its cancel's payload, with what the service knew of the sign-in: the plan in force before, the keyed
   // fingerprint of its account, and (where the check ran) that of the new one. Nothing of a login is in them.
   const cancels = entriesOf(d.sb, 'login.cancel');
   assert.deepEqual(
     cancels.map((e) => e.payload?.ending),
-    ['broken_off', 'sign_in_failed', 'check_failed', 'check_failed', cancels[4]?.payload?.ending],
+    ['broken_off', 'broken_off', 'sign_in_failed', 'check_failed', 'check_failed', cancels[5]?.payload?.ending],
     'each variant says why it ended',
   );
-  assert.ok(['declined', 'broken_off'].includes(String(cancels[4]?.payload?.ending)), 'a Ctrl-C at the question is a no or a break-off, as the terminal delivered it');
+  assert.ok(['declined', 'broken_off'].includes(String(cancels[5]?.payload?.ending)), 'a Ctrl-C at the question is a no or a break-off, as the terminal delivered it');
   const former = fingerprintOf(d.sb, STAND_IN_ADDRESS);
   assert.notEqual(former, null);
   // The login in force is looked at when the check begins: a sign-in given up before it knows nothing of it.
-  const checkRan = [false, false, true, true, true];
+  const checkRan = [false, false, false, true, true, true];
   cancels.forEach((e, i) => {
     assert.deepEqual([e.payload?.cancelled, e.payload?.agent, e.payload?.waited], [true, 'claude-code', null], JSON.stringify(e.payload));
     assert.deepEqual([e.payload?.payerBefore, e.payload?.fingerprintBefore], checkRan[i] ? [BILLING, former] : [null, null], `variant ${i}: ${JSON.stringify(e.payload)}`);
@@ -170,7 +172,7 @@ test.skipIf(!canTalk)('(14) a sign-in that is broken off, one that fails, one th
     assert.equal(e.caller !== null, true, 'the act names its caller');
   });
   // Only the check that passed knows the new account: the stand-in names one address for both logins, so it is the same.
-  assert.deepEqual(cancels.map((e) => e.payload?.fingerprintAfter ?? null), [null, null, null, null, former]);
+  assert.deepEqual(cancels.map((e) => e.payload?.fingerprintAfter ?? null), [null, null, null, null, null, former]);
   assert.ok(![...seen, d.service.log(), databaseText(d.sb)].some((text) => text.includes(NEW_WORD) || text.includes(FORMER_WORD)), 'no login word is printed, logged or recorded');
 });
 

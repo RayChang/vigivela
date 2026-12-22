@@ -118,6 +118,8 @@
 //   "authLogin": { "marker": "<word>", "auth": {...} }    the made-up login's marker (default "made-up-login-marker") and plan
 //   "authLogin": { "wait": true }       the sign-in shows its address, then waits until it is broken off (SIGINT or SIGTERM); it
 //                                       writes nothing, and a break-off ends it with that signal
+//   "authLogin": { "interrupted": true }  the sign-in shows its address, then ends as a Ctrl-C ends it, by SIGINT sent to itself
+//                                       alone: the command sees it end before (here: without) its own signal
 //   "authLogin": { "nothing": true }    the sign-in ends with 0 and writes nothing (signed in to nothing)
 //   "authLogin": { "half": true }       the sign-in writes half a login (a file that cuts off in the middle) and ends with 0
 //   "authLogin": { "fail": true }       the sign-in ends with 1 and writes nothing (as before)
@@ -145,7 +147,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   renewal?: Record<string, unknown>[];
   renewalLockHoldMs?: number;
   renewalProbe?: { write?: string[]; read?: string[]; into: string };
-  authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
+  authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; interrupted?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
   // A word written into the lines of a stream that are not the result.
   planted?: string;
   // What the agent says in its message, after "I will read the file. ".
@@ -236,6 +238,10 @@ if (args[0] === 'auth' && args[1] === 'login') {
   if (options.wait === true) {
     // Until it is broken off: a signal ends it.
     setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (options.interrupted === true) {
+    process.kill(process.pid, 'SIGINT');
     await new Promise(() => {});
   }
   if (options.nothing === true) {

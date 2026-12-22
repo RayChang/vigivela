@@ -6,7 +6,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { interruptWords, wentOnWords } from '../../src/cli/login.ts';
+import { giveUpOnce, interruptWords, wentOnWords } from '../../src/cli/login.ts';
 import { LOGGED_OUT_WORDS, LOGOUT_ASK, logoutInterruptWords, ordersWaitWords } from '../../src/cli/logout.ts';
 import { LOGIN_ENDINGS, parseLoginCancelParams } from '../../src/core/protocol.ts';
 import { accountFingerprint } from '../../src/core/paths.ts';
@@ -432,6 +432,49 @@ test('what a Ctrl-C prints is true of where the command was: a cancel before the
   const after = interruptWords('exchanging');
   assert.doesNotMatch(after, /Nothing was changed/);
   assert.match(after, /goes on in the service/);
+});
+
+test('a reservation is given up once: whoever asks second (a Ctrl-C seen after the sign-in ended) waits for that request to be answered', async () => {
+  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+  let reservation: string | null = 'res_1';
+  const take = (): string | null => {
+    const id = reservation;
+    reservation = null;
+    return id;
+  };
+  const sent: [string, string][] = [];
+  let answer: (() => void) | undefined;
+  const giveUp = giveUpOnce<string>(take, (id, ending) => {
+    sent.push([id, ending]);
+    return new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+  });
+  let firstDone = false;
+  let secondDone = false;
+  const first = giveUp('sign_in_failed').then(() => {
+    firstDone = true;
+  });
+  const second = giveUp('broken_off').then(() => {
+    secondDone = true;
+  });
+  for (let i = 0; i < 5; i += 1) await turn();
+  assert.deepEqual(sent, [['res_1', 'sign_in_failed']], 'one request, from whoever asked first');
+  assert.equal(firstDone, false, 'the first waits for its answer');
+  assert.equal(secondDone, false, 'the second waits for the first one\'s answer too, and says nothing before it');
+  answer?.();
+  await Promise.all([first, second]);
+  assert.equal(secondDone, true);
+  // A request that fails is let go, by both; with nothing held nothing is asked.
+  reservation = 'res_2';
+  const failing = giveUpOnce<string>(take, () => Promise.reject(new Error('the service did not answer')));
+  await Promise.all([failing('broken_off'), failing('broken_off')]);
+  assert.equal(reservation, null);
+  let asked = false;
+  await giveUpOnce<string>(() => null, async () => {
+    asked = true;
+  })('broken_off');
+  assert.equal(asked, false);
 });
 
 test('the ending of the command lists the orders that went on with their projects, those that could not with why, or says that none waited', () => {
