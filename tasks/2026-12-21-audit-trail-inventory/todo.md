@@ -460,4 +460,20 @@ Asked by the home server's session on 2026-12-21: carry item 24 on to the point 
     - `vigivela report <order> --calls` reads a new read method with a new public record; `order.report` and `DeliveryReport` stay as they are.
   - Brief: `brief-3.md` in the job's tmp. A fresh reader read it against this specification: FAIL on the first draft (the stand-in's one planted word was both kept, as the agent's message, and checked to be in no record; and nine smaller points, among them the 4 MiB cap per run where the specification says per call), PASS on the revision.
   - Open for the owner, asked once with the push: the row of the new public record (the calls of an order) in the documents' table of records, since D8 names only the flag.
+  - **Built** by an agent of the main session's tier from `brief-3.md` (2026-12-22). Red first: the store, the adapters' records and `--calls` failed on the code without them (messages in the job's tmp, `red-*.txt`, `red2-*.txt`).
+    - Migration 29: `call_texts` (one row per digest of a kept text, gzip), `call_runs` (one row per run: its call, its place, its text's digest, the gzip of its way, its removal), `sent_digest` on `attempts`, `role_calls` and `tryouts`, `sent_digests` on `canary_runs`. Triggers keep a run from being deleted, and let it settle once and be removed once.
+    - `CallRecorder` (`record?` on the executor's, the roles' and a try-out's tools): Claude Code from its stream (assistant `text` and `tool_use`; a `tool_result` as its size and `is_error`), the model API from its turns, Codex from its messages and `AgentBroker` (its fourth argument). Thinking blocks and the init line are not kept.
+    - The kept text comes from `keptRequest` (`src/executor/brief.ts`), the same rendering with each context document as its path and digest.
+    - `vigivela report <order> --calls [--json]`: read method `order.calls`, record `OrderCallsView` (`schemaVersion` 1).
+    - Test sizes `call_way_bytes` and `call_store_bytes`; acceptance 12 is shown at unit level.
+  - **Builder's checks.** typecheck 0; unit 691 pass, 5 skip, 0 fail; the eight drills 109 pass, 0 fail (390 s; the first run of drill-never-recorded failed on a wrong assumption of the new test, that a drill's service writes `service.log` as a file; its log is read through the drill's helper, and that line was removed); contract 11 pass; an upgrade of a version 28 database with rows in the four tables to 29, old rows unchanged (a scratch test, not in the repo).
+  - **Departures, accepted by the lead.**
+    - `src/service/server.ts` (the dispatch of `order.calls`) and `test/unit/database.test.ts` (the list of tables) changed, outside the brief's list.
+    - The shape of `OrderCallsView` is pinned in drill-claude-code, not in `test/contract`: as `JournalView` is in drill-journal, and it starts no other service.
+    - The canary replay is checked in drill-claude-code-roles, since drill-canaries' scripted executor sends no text. drill-codex is not extended; Codex is covered at unit level.
+    - The bound adds up the store with SUM queries on each write; a running total may be wanted later.
+  - **Fresh verifier: PASS.** All acceptance commands passed again (unit 691/5/0, drills 109 pass, contract 11). Mutations went red: no masking of a step (calls-store), a document's content kept (codex, claude-code and model-api units), a tool result's content kept (claude-code unit). The tree was the same afterwards.
+    - Its should-fix, a contract test under `test/contract`: kept in the drill, for the reason above.
+    - Its should-fix, the outcomes of the evaluator's commands in the judge's kept text: kept. Their output tail is already recorded with each run (`check_runs.result`, the `CommandRun` of the evaluator's command), so the kept text adds no new kind of content; it is masked as every kept text.
+  - **Documents.** D8, D11 and D14 are in `docs/vigivela-implementation-spec.md`; `kb/wiki/decisions/claude-code-executor.md` line 73 changed as D14. The row of `OrderCallsView` in the table of records waits for the owner's word.
 
