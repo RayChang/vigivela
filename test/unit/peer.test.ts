@@ -34,9 +34,12 @@ async function listening(read: (fd: number | undefined) => Peer): Promise<{ path
         const take = waiting.shift();
         if (take) take(peer);
         else seen.push(peer);
+      },
+      // The connection is ended once the other end has written: then it has seen its connection open. Ended at once,
+      // a busy machine could close it before the other end saw it open, and Bun reports that as "Failed to connect".
+      data(socket) {
         socket.end();
       },
-      data() {},
     },
   });
   addCleanup(async () => {
@@ -50,9 +53,9 @@ async function listening(read: (fd: number | undefined) => Peer): Promise<{ path
   return { path, next };
 }
 
-// A process of its own that connects to the socket and ends when the listener closes the connection.
+// A process of its own that connects to the socket, writes one byte and ends when the listener closes the connection.
 function connectFrom(path: string): { pid: number; ended: Promise<number | null> } {
-  const code = `await Bun.connect({ unix: ${JSON.stringify(path)}, socket: { data() {}, close() { process.exit(0); } } }); setTimeout(() => process.exit(3), 10000);`;
+  const code = `await Bun.connect({ unix: ${JSON.stringify(path)}, socket: { open(s) { s.write('x'); }, data() {}, close() { process.exit(0); } } }); setTimeout(() => process.exit(3), 10000);`;
   const child = spawn(process.execPath, ['-e', code], { stdio: 'ignore' });
   addCleanup(async () => void child.kill('SIGKILL'));
   return { pid: child.pid ?? -1, ended: new Promise((resolve) => child.once('exit', (c) => resolve(c))) };
@@ -90,7 +93,7 @@ test.if(supported)('the peer of a connected pair of sockets is the process at th
 
 test.if(supported)('a connection from the reading process itself is that process, and counts as the service', async () => {
   const { path, next } = await listening((fd) => readPeer(fd, { servicePid: process.pid }));
-  const socket = await Bun.connect({ unix: path, socket: { data() {} } });
+  const socket = await Bun.connect({ unix: path, socket: { open: (s) => void s.write('x'), data() {} } });
   const peer = proven(await next());
   socket.end();
   assert.deepEqual([peer.pid, peer.uid, peer.program, peer.parents[0]?.pid, peer.fromService], [process.pid, process.getuid?.(), realpathSync(process.execPath), process.ppid, true]);
@@ -98,7 +101,7 @@ test.if(supported)('a connection from the reading process itself is that process
 
 test('where a native call fails, there is no descriptor or the system is another, the peer is unproven and says why', async () => {
   const { path, next } = await listening((fd) => readPeer(fd, { native: brokenCalls('test: the kernel did not answer') }));
-  const socket = await Bun.connect({ unix: path, socket: { data() {} } });
+  const socket = await Bun.connect({ unix: path, socket: { open: (s) => void s.write('x'), data() {} } });
   const failed = await next();
   socket.end();
   assert.ok('unproven' in failed);
