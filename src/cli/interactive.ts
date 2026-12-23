@@ -31,7 +31,7 @@ function lineReader(rl: Interface): (prompt: string) => Promise<string | null> {
     pending = undefined;
   });
   return (prompt) => {
-    rl.setPrompt(prompt);
+    rl.setPrompt(plain(prompt));
     rl.prompt();
     const next = queue.shift();
     if (next !== undefined) return Promise.resolve(next);

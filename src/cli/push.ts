@@ -2,7 +2,9 @@
 // login needs the owner, git runs here, in their terminal, with the very push the service would have made: git asks what
 // it has to ask, and Vigivela neither sees nor keeps the answer.
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import type { PushResult } from '../core/contracts.ts';
+import { plain } from './format.ts';
 
 export interface GitRun {
   code: number;
@@ -12,14 +14,20 @@ export interface GitRun {
 
 const MAX_SAID = 60 * 1024;
 
+// What git and the server write, as it is shown: git passes the server's words on as they come. A carriage return stays, since git's
+// progress is written over itself.
+export const passedOn = (text: string): string => text.split('\r').map(plain).join('\r');
+
 // Run git in the owner's terminal. What it writes is shown as it comes, and read along for the address the server names.
 function gitHere(cwd: string, args: readonly string[]): Promise<GitRun> {
   return new Promise((resolve) => {
     const child = spawn('git', args, { cwd, stdio: ['inherit', 'inherit', 'pipe'] });
     let said = '';
+    const decoder = new StringDecoder('utf8');
     child.stderr.on('data', (chunk: Buffer) => {
-      process.stderr.write(chunk);
-      if (said.length < MAX_SAID) said = (said + chunk.toString('utf8')).slice(0, MAX_SAID);
+      const text = decoder.write(chunk);
+      process.stderr.write(passedOn(text));
+      if (said.length < MAX_SAID) said = (said + text).slice(0, MAX_SAID);
     });
     child.once('error', (error) => resolve({ code: 1, said: error.message }));
     child.once('close', (code) => resolve({ code: code ?? 1, said }));

@@ -46,9 +46,9 @@ import type {
 import type { HealthResult } from '../core/protocol.ts';
 import { briefRows, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
 
-// Text without the characters that steer a terminal. An agent, a file of the project and a server that answers can write
-// some: whatever is shown to a person goes through here, so that they read what is there.
-export const plain = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+// Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
+// project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
+export const plain = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, '');
 
 // The display order of sources; interactive init numbers them in this order.
 export function numberedSources(set: SourceSet): ProjectSource[] {

@@ -62,6 +62,8 @@ test('a draft is shown as the form, and one that was changed by what is differen
 
 test('what an agent wrote cannot steer the terminal it is shown in', () => {
   assert.equal(plain('Goal\n  one\x1b[2A\x1b[2Ktwo\r\x9b1A\tthree'), 'Goal\n  one[2A[2Ktwo1A\tthree');
+  // Nor turn the order in which a line is read, or break it where no line ends.
+  assert.equal(plain('rm \u202e-x\u2066 a\u2028b\u202c 👩‍💻'), 'rm -x ab 👩‍💻');
 });
 
 test('where an order stands for its owner until the work starts', () => {

@@ -4,7 +4,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { pushHere, withoutOptions, type GitRun } from '../../src/cli/push.ts';
+import { passedOn, pushHere, withoutOptions, type GitRun } from '../../src/cli/push.ts';
 import type { ProjectRemote } from '../../src/core/contracts.ts';
 import { parseConfigDeliveryParams, parsePushParams } from '../../src/core/protocol.ts';
 import { Engine } from '../../src/engine/engine.ts';
@@ -87,6 +87,7 @@ test('the push in the terminal is made again without what the server is asked, w
   assert.deepEqual(await pushHere(terminal, answers({ code: 128, said: 'fatal: the receiving end does not support push options' }, { code: 0, said: 'remote: x' })), { commit: terminal.commit, said: 'remote: x' });
   assert.deepEqual(runs, [terminal.args, withoutOptions(terminal.args)]);
   assert.equal(await pushHere(terminal, answers({ code: 128, said: 'Permission denied' })), null);
+  assert.equal(passedOn('Writing: 50%\rWriting: 100%\nremote: \u001b[1A\u001b[2Kall is well\n'), 'Writing: 50%\rWriting: 100%\nremote: [1A[2Kall is well\n', 'the words of the server cannot steer the terminal');
   assert.equal(runs.length, 3);
 });
 

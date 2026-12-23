@@ -1,6 +1,7 @@
 // `vigivela open`: the page of a result, started here with the command the owner confirmed. It runs as their own
 // programs do, outside the wall, and ends with Ctrl+C: it gets a process group of its own, so that what it started ends with it.
-// A program that leaves the group (setsid) is out of reach and goes on.
+// A program that leaves the group (setsid) is out of reach and goes on. What the page writes is shown as it comes, colours and
+// all: it is a program the owner starts, and could write to their terminal by itself.
 import { spawn } from 'node:child_process';
 
 // How long a page may take to end by itself once it is told to.
