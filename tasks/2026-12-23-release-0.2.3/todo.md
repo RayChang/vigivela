@@ -8,9 +8,9 @@ Asked for by the user on 2026-12-23 ("好", to listing what 0.2.3 holds). **Prop
 | 2 | A key or token without `Bearer` or `sk-` in a provider's error is masked before it is kept | `src/executor/masking.ts` | Unit tests |
 | 3 | `vigivela wait` says a fault of its own as such, not "the service has not answered"; a notify trial that outlasts the command says that the setting may still be saved | `src/cli/wait.ts`, `src/cli/setup.ts` | Unit tests or the drills there |
 | 4 | Codex's preparation: guarded while the service stops; looking for the program again does not hold the service (up to 5 s today) | `src/executor/codex-launch.ts` | Unit tests |
-| 5 | The unused client for OpenAI's API goes, with its tests (the user, 2026-12-23: no other provider) | `src/executor/openai-responses.ts` | Typecheck, whole suites |
+| 5 | **Taken out by the user, 2026-12-23** ("不能刪"): the client for OpenAI's API stays, for a user of `vigivela setup` who brings a key of OpenAI's. Nothing calls it yet; setup's model API takes an Anthropic key only | `src/executor/openai-responses.ts` | |
 | 6 | The suite's time budget holds only the machines named in it, not every machine of the same system and number of cores | `scripts/test-budget.ts` | Its unit tests |
-| 7 | Sentences that are behind: the roles were tried with real models; the two cost faults are fixed; other providers are not planned | the specification ("Left for later stages"), the implementation plan, a comment in `src/project/policy-file.ts` | Read against the code by a fresh reader |
+| 7 | Sentences that are behind: the roles were tried with real models; the two cost faults are fixed; what setup's model API takes today | the specification ("Left for later stages"), the implementation plan, a comment in `src/project/policy-file.ts` | Read against the code by a fresh reader |
 
 Left out, and where it goes:
 
