@@ -137,8 +137,9 @@ export const CLAUDE_CODE_ROLE_TOOLS = {
 // (a worker may have left some in the view), no servers but the service's own (none), and the
 // most turns one role call may take (R10: 12 model requests; the program counts turns).
 export const CLAUDE_CODE_ROLE_TURNS = 12;
-// A judgment is two runs of the program in one call, so each gets half: 6 turns (12 where no command may run and one run judges).
-export const CLAUDE_CODE_JUDGE_TURNS = 6;
+// The first run of a judgment only names commands: 6 turns. The run that judges has a role's 12, since it also looks beyond
+// the criteria: with 6, two of the first eight live judgments ended at the cap with no answer (2026-12-23).
+export const CLAUDE_CODE_COMMANDS_TURNS = 6;
 // A correction run (an answer the service could not read, asked for once more): no tools, so few turns.
 export const CLAUDE_CODE_CORRECTION_TURNS = 4;
 const CORRECTION_LIMIT_MS = 300_000;
@@ -875,7 +876,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       if ('kind' in first) return first;
       const stopFirst = await this.renewBefore(renew, first);
       if (stopFirst !== null) return { kind: 'unavailable', reason: stopFirst.reason, detail: stopFirst.detail, usage: [], ...(stopFirst.hold ? { hold: true as const } : {}) };
-      const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_JUDGE_TURNS));
+      const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_COMMANDS_TURNS));
       const started = await this.start(spawn, argv, { text: commandsPrompt(request), kept: commandsPrompt(keptRequest(request)), record: tools.record }, first.program, signal, left());
       if ('refused' in started) return started.refused;
       if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, first.source, run), endOfStop(started)));
@@ -906,8 +907,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('kind' in second) return { ...second, usage: [...usage, ...second.usage] };
     const stopSecond = await this.renewBefore(renew, second);
     if (stopSecond !== null) return { kind: 'unavailable', reason: stopSecond.reason, detail: stopSecond.detail, usage: [...usage], ...(stopSecond.hold ? { hold: true as const } : {}) };
-    const turns = request.mayRun ? CLAUDE_CODE_JUDGE_TURNS : CLAUDE_CODE_ROLE_TURNS;
-    const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, roleOptions(turns));
+    const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, ROLE_OPTIONS);
     const started = await this.start(spawn, argv, { text: judgePrompt(request, outcomes), kept: judgePrompt(keptRequest(request), outcomes), record: tools.record }, second.program, signal, left());
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
     // The first run's entry stays: the stopped run's is added to it, not put in its place.

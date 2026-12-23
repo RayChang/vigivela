@@ -577,7 +577,7 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
   const verdict = (judge?.response as { verdicts: { runs: string[] }[] }).verdicts[0];
   assert.deepEqual(verdict?.runs, [ran[0]?.run_id]);
 
-  // The first run: its own schema and tools, six turns, the base options; nothing the worker said is in either prompt.
+  // The first run: its own schema and tools, six turns (twelve for the run that judges), the base options; nothing the worker said is in either prompt.
   const first = firstRunSaw(d, orderId);
   assert.ok(first, 'the first run left its record in the command it named');
   const second = judge?.seen;
@@ -586,7 +586,7 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
     assert.equal(argv[0], '-p', name);
     for (const option of ['--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert.ok(argv.includes(option), `${name}: ${option}`);
     assert.equal(flag(argv, '--setting-sources'), 'user', name);
-    assert.equal(flag(argv, '--max-turns'), '6', name);
+    assert.equal(flag(argv, '--max-turns'), name === 'first' ? '6' : '12', name);
     assert.equal(flag(argv, '--tools'), 'Read,Glob,Grep', name);
     assert.equal(flag(argv, '--model'), 'claude-test-model', name);
     assert.ok((saw?.entries as string[]).includes('README.md'), `${name} sees the project`);
