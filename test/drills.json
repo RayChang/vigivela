@@ -112,7 +112,7 @@
     "test/integration/drill-codex.test.ts": {
       "covers": "An owner who signs Codex in, waits out its quota, signs it in again and signs it out sees the order retried once, and only Codex's own login changed. A slow version check of Codex holds up neither the start nor the stop of the service.",
       "whyNotUnit": "It drives `vigivela login` and `logout` in a terminal with a stand-in Codex behind the wall, and reads the login directory, the store and the journal.",
-      "services": 3,
+      "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-command-check.test.ts": {
