@@ -21,7 +21,7 @@ The user's word, 2026-12-23: "好，開始把新問法加進檢查步驟". Branc
 
 - Measured small, with Claude Code only: `live/results.md` (8 of 8 bad deliveries returned against 3 of 8 with 0.2.0; no clean one returned in either; about twice the tokens a judgment).
 - At `accept` in `shadow` a finding is part of the recorded conclusion, as any failure is.
-- `docs/` is not changed. Proposed for the specification, *The evaluator's judgment at `accept`*, after "A `fail` fails the criterion and sends the work back with the evaluator's note, which the worker's next request holds in the review.": "The evaluator also looks beyond the criteria: a finding names a file of the candidate, the criterion it stands nearest to and what goes wrong, and fails that criterion whatever its verdict; the evidence keeps the verdict and the files. A finding in another file is only noted. A criterion that failed only for a finding makes no canary case."
+- Proposed for the specification, agreed and added on 2026-12-23, *The evaluator's judgment at `accept`*, after "A `fail` fails the criterion and sends the work back with the evaluator's note, which the worker's next request holds in the review.": "The evaluator also looks beyond the criteria: a finding names a file of the candidate, the criterion it stands nearest to and what goes wrong, and fails that criterion whatever its verdict; the evidence keeps the verdict and the files. A finding in another file is only noted. A criterion that failed only for a finding makes no canary case."
 
 ## Checklist
 
@@ -31,4 +31,4 @@ The user's word, 2026-12-23: "好，開始把新問法加進檢查步驟". Branc
 - [x] Live check on the Mac (`live/results.md`)
 - [x] Whole suites again after D7, at `1128ac7`: Linux 1499 pass, 25 skip, 0 fail, 297.97 s; Mac 1474 pass, 50 skip, 0 fail, 145.38 s; both exit 0
 - [x] Pushed to `develop` on the user's word ("測試通過就公開到 develop")
-- [ ] The sentence of the specification agreed by the user
+- [x] The sentences of the specification agreed by the user ("好", 2026-12-23), added in branch `feature/evaluator-command-output`

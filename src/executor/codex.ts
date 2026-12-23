@@ -3,7 +3,7 @@
 import type { Budget, UsageEntry, UsagePhase } from '../core/contracts.ts';
 import type { AgentChild, AgentSpawnOptions, AgentTools } from './agent-tools.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTools } from './adapter.ts';
-import { INTAKE_SCHEMA, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
+import { INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { relaxed, strict } from './codex-schema.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
 import { CODEX_VERSION, CodexFailure, CodexFault, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
@@ -16,7 +16,7 @@ const roleWords: RoleToolWords = {
   look: LOOK,
   none: 'You have the evidence in the request and no project tools.',
   judge: {
-    run: LOOK + ' Use run_check with the criterion ID and an argument vector to run a permitted check. The service runs it in a separate offline wall against a read-only candidate and returns its run ID and output.',
+    run: LOOK + ' Use run_check with the criterion ID and an argument vector to run a permitted check. The service runs it in a separate offline wall against a read-only candidate and returns its run ID and output. ' + OUTPUT_SHOWN,
     noRun: LOOK + ' The owner has not authorized commands, so answer fail if reading alone shows failure and cannot_judge otherwise.',
   },
   commands: 'Use run_check for a criterion when needed, and cite only the run IDs you received.',

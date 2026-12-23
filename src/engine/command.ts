@@ -60,6 +60,8 @@ export interface CommandOptions {
   // The command's own program, when argv starts with the wall that carries it.
   label?: string;
   timeoutMs: number;
+  // How much of the end of the output is given back, in characters; OUTPUT_TAIL_CHARS when left out.
+  tailChars?: number;
   signal: AbortSignal;
   startedAt: string;
   // Called as soon as the process exists, before anything is awaited, so the
@@ -73,7 +75,8 @@ export async function runCommand(argv: readonly string[], options: CommandOption
   // The last chunks, enough bytes for the tail whatever the encoding.
   let tail: Buffer[] = [];
   let tailBytes = 0;
-  const keep = OUTPUT_TAIL_CHARS * 4;
+  const tailChars = options.tailChars ?? OUTPUT_TAIL_CHARS;
+  const keep = tailChars * 4;
   const onOutput = (chunk: Buffer): void => {
     hash.update(chunk);
     outputBytes += chunk.length;
@@ -140,7 +143,7 @@ export async function runCommand(argv: readonly string[], options: CommandOption
     durationMs,
     outputBytes,
     outputDigest: `sha256:${hash.digest('hex')}`,
-    outputTail: text.length > OUTPUT_TAIL_CHARS ? text.slice(-OUTPUT_TAIL_CHARS) : text,
+    outputTail: text.length > tailChars ? text.slice(-tailChars) : text,
     groupGone,
     outputOpen: !closed,
   };

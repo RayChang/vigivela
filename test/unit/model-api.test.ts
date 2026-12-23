@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, runResultText, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorAdapter, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { ClaudeCodeExecutor } from '../../src/executor/claude-code.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
@@ -486,6 +486,7 @@ test('each role is a call on the route of a work call: its system text, a first 
       assert.deepEqual(model.requests[0]?.tools, ['list_files', 'read_file', 'run_command']);
       assert.deepEqual(runs, [['cat', 'docs/changelog.md']]);
       assert.equal(told(model.requests[1] as Seen)[0]?.content, 'Run run_01EXAMPLE\nexit status: 0\nsignal: (none)\ntimed out: no\nthe end of the output:\npolite\n');
+      assert.match(runResultText({ runId: 'r', exitCode: 0, signal: null, timedOut: false, outputTail: 'end\n', outputCut: true }), /timed out: no\nthe output is longer than this; its last 4 characters:\nend\n$/);
       const parsed = parseJudgeResponse(answer, new Set(['H']), true);
       assert.deepEqual(parsed.kind === 'verdicts' ? parsed.verdicts[0]?.runs : null, ['run_01EXAMPLE']);
       assert.equal(parsed.usage.every((u) => u.phase === 'evaluation' && u.callId.startsWith('model-api:judge:rcl_1:')), true);

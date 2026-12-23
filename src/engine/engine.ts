@@ -66,6 +66,7 @@ import {
   type WorkOrderProposal,
 } from '../executor/adapter.ts';
 import {
+  EVALUATOR_OUTPUT_CHARS,
   parseArbitrateResponse,
   parseJudgeResponse,
   parseNegotiateResponse,
@@ -171,7 +172,7 @@ import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterReq
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { readChecksFile } from '../project/checks-file.ts';
-import { checkEnvironment, runCommand } from './command.ts';
+import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
@@ -3881,6 +3882,7 @@ export class Engine {
         env: walled.env,
         label: walled.label,
         timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
+        tailChars: EVALUATOR_OUTPUT_CHARS,
         signal: ending.signal,
         startedAt,
         onStart: (record) => {
@@ -3897,7 +3899,8 @@ export class Engine {
         durationMs: result.durationMs,
         outputBytes: result.outputBytes,
         outputDigest: result.outputDigest,
-        outputTail: result.outputTail,
+        // The record keeps of it what it keeps of every command; the evaluator is shown more.
+        outputTail: result.outputTail.slice(-OUTPUT_TAIL_CHARS),
       };
       if (!result.groupGone) {
         // Left recorded as open, so the next start tries again.
@@ -3907,7 +3910,8 @@ export class Engine {
         recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
       }
       if (result.stopped) throw new Error(over ? 'The run was stopped: the call ended while it ran.' : 'The run was stopped: the order was cancelled or the service is stopping.');
-      return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: run.outputTail };
+      const cut = Buffer.byteLength(result.outputTail) < result.outputBytes;
+      return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: result.outputTail, ...(cut ? { outputCut: true } : {}) };
     };
     return {
       // Where the project stood for the call, as a process of it may have named it: links resolved too.

@@ -5,7 +5,7 @@
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorResponse } from './adapter.ts';
-import { ARBITER_VERDICTS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
+import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -503,7 +503,10 @@ export interface RoleToolWords {
   commands: string;
 }
 
-const JUDGE_TOOLS_RUN = `list_files and read_file show the project as it is now, with the result in it. run_command has the service run a command on the result (an argument vector, no shell) with the project read-only and no network, and answers with a run ID, the exit status and the end of the output.`;
+// What the evaluator is told of how much it is shown, wherever it names or runs commands.
+export const OUTPUT_SHOWN = `At most the last ${EVALUATOR_OUTPUT_CHARS} characters of what a command prints are shown to you, and a pass must rest on what is shown: print the lines that matter (with their numbers, from each file that bears on the criterion) and not a whole long file.`;
+
+const JUDGE_TOOLS_RUN = `list_files and read_file show the project as it is now, with the result in it. run_command has the service run a command on the result (an argument vector, no shell) with the project read-only and no network, and answers with a run ID, the exit status and the end of the output. ${OUTPUT_SHOWN}`;
 
 const JUDGE_TOOLS_NO_RUN = `The owner's rules do not let you run commands here, so no pass of yours can count: answer "fail" where reading alone shows the criterion is not met, and "cannot_judge" otherwise.`;
 
@@ -553,7 +556,7 @@ export function commandsSystem(words: RoleToolWords): string {
 
 ${words.look}
 
-This is the first of two steps. You do not judge yet. Name the commands that the service is to run on the result, so that you can judge from what they print in the second step. You cannot run a command yourself, and nothing you name is run by anyone else. Follow the procedure agreed for each criterion: name the commands it says you will run, each with the criterion it serves, the argument vector (the program, then its arguments, no shell) and, if the default of 120 seconds is wrong for it, how many seconds it may run. A command sees the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, with no network. Name at most ${MAX_JUDGE_COMMANDS} commands in all, and none that no procedure needs. You may name none, when reading alone settles every criterion.
+This is the first of two steps. You do not judge yet. Name the commands that the service is to run on the result, so that you can judge from what they print in the second step. You cannot run a command yourself, and nothing you name is run by anyone else. Follow the procedure agreed for each criterion: name the commands it says you will run, each with the criterion it serves, the argument vector (the program, then its arguments, no shell) and, if the default of 120 seconds is wrong for it, how many seconds it may run. A command sees the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, with no network. Name at most ${MAX_JUDGE_COMMANDS} commands in all, and none that no procedure needs. You may name none, when reading alone settles every criterion. ${OUTPUT_SHOWN}
 
 Answer with one JSON object and nothing else: ${json(JUDGE_COMMANDS_EXAMPLE)}. "criterionId" is the ID of a criterion you were given.`;
 }
@@ -732,7 +735,7 @@ export function resolveBrief(request: ResolveRequest): string {
 // What the service did with each command a judgment named, as the judgment is given it: the run, as the model API's
 // `run_command` answers (one text for both), or why no run was made.
 export function runResultText(run: RoleRun): string {
-  return `Run ${run.runId}\nexit status: ${run.exitCode === null ? '(none)' : run.exitCode}\nsignal: ${run.signal ?? '(none)'}\ntimed out: ${run.timedOut ? 'yes' : 'no'}\nthe end of the output:\n${run.outputTail}`;
+  return `Run ${run.runId}\nexit status: ${run.exitCode === null ? '(none)' : run.exitCode}\nsignal: ${run.signal ?? '(none)'}\ntimed out: ${run.timedOut ? 'yes' : 'no'}\n${run.outputCut ? `the output is longer than this; its last ${run.outputTail.length} characters` : 'the end of the output'}:\n${run.outputTail}`;
 }
 
 export function commandOutcomesSection(outcomes: readonly CommandOutcome[]): string {

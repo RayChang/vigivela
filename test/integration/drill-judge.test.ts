@@ -306,8 +306,8 @@ test('with acceptance.evaluatorMayRun off the run tool refuses, nothing is recor
   );
 });
 
-test('the run tool refuses an empty command and a twenty-first run in one call; the twenty runs before it are recorded', async () => {
-  const many = Array.from({ length: 21 }, () => ['cat', 'result.txt']);
+test('the run tool refuses an empty command and a twenty-first run in one call; the twenty runs before it are recorded, with less of a long output than the evaluator is shown', async () => {
+  const many = [['seq', '1', '1000'], ...Array.from({ length: 20 }, () => ['cat', 'result.txt'])];
   const d = await setup(script([scenario('many runs', { judge: [{ respond: 'verdicts', run: [[], ...many], verdicts: verdictsFor(passH()) }] })]), rules());
   const orderId = await until(d, await submit(d, 'many runs'), 'closure', inState('closed')).then((s) => s.orderId);
   const h = (await report(d, orderId)).report?.finalReview?.criteria.find((c) => c.criterionId === 'H');
@@ -316,6 +316,8 @@ test('the run tool refuses an empty command and a twenty-first run in one call; 
   assert.match(h?.evidence?.observed ?? '', /could not run cat result\.txt: The evaluator may run at most 20 commands in one call\./);
   assert.equal(checkRuns(d, orderId).length, 20);
   assert.equal(h?.evidence?.runs?.length, 20);
+  assert.match(h?.evidence?.observed ?? '', /ran seq 1 1000: exit 0: 1\n2\n3\n/);
+  assert.deepEqual([h?.evidence?.runs?.[0]?.outputTail.length, h?.evidence?.runs?.[0]?.outputTail.endsWith('\n1000\n')], [2000, true]);
   assert.match(concluded(d, orderId)[0]?.reason ?? '', /H pass \(20 run\(s\)\)$/);
 });
 
