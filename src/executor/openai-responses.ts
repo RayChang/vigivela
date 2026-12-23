@@ -6,6 +6,7 @@
 // stream of events is all there is to it, and a library takes settings from
 // the environment that the owner did not give to Vigivela.
 import { isRecord } from './brief.ts';
+import { maskedError } from './masking.ts';
 import { masked } from './model-api.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 
@@ -184,7 +185,7 @@ async function problemOf(response: Response): Promise<Problem> {
 // The failures of a request, in words that hold no key.
 function teller(request: ResponsesRequest) {
   const short = (words: string): string => {
-    const clean = masked(words, request.key);
+    const clean = maskedError(masked(words, request.key));
     return clean.length > DETAIL_CHARS ? `${clean.slice(0, DETAIL_CHARS)}…` : clean;
   };
   const failed = (message: string, retryable: boolean, tokens: Used, unread = false): Failure => ({ kind: 'failed', message, retryable, unread, tokens });

@@ -322,6 +322,7 @@ test('what is not the agreed output is a failed call with the reason, and an out
     return response.kind === 'error' ? `${response.retryable ? 'retryable' : 'final'}: ${response.message}` : '';
   };
   assert.match(failed(read({ code: 1, signal: null, stdout: '', stderr: 'boom\n' })), /^final: Claude Code ended with code 1 without the result it was asked for: boom$/);
+  assert.match(failed(read({ code: 1, signal: null, stdout: '', stderr: 'refresh token rt_Zk3vQ9xLm2Tn7Wb4Hs8Yc1Jd6Rf5Pg0Ka was revoked' })), /: refresh token <key> was revoked$/, 'a token that no word names');
   assert.match(failed(read({ code: null, signal: 'SIGKILL', stdout: '{"type":"other"}', stderr: '' })), /^final: Claude Code was ended by SIGKILL without the result/);
   assert.match(failed(read(result({}))), /finished without the structured answer/);
   assert.match(failed(read(result({ structured_output: { outcome: 'done', summary: 'x' } }))), /the outcome "done" is not one of proposal, question/);

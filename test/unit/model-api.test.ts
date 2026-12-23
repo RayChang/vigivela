@@ -267,6 +267,8 @@ test('no words kept of a failure hold the key, wherever the model service or a g
   assert.ok(echoed.kind === 'unavailable');
   assert.equal(echoed.detail.includes(KEY), false);
   assert.match(echoed.detail, /the key <key> is not known/);
+  const another = failureOf(failure(401, 'authentication_error', 'the token rt_Zk3vQ9xLm2Tn7Wb4Hs8Yc1Jd6Rf5Pg0Ka is not known'), 'keychain:team', mask);
+  assert.match(another.kind === 'unavailable' ? another.detail : '', /the token <key> is not known/, 'a token that is not this call\'s key, and that no word names');
 });
 
 test('what a tool call asks for is one whole JSON object, read strictly from the text as it was sent', () => {

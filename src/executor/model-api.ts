@@ -19,6 +19,7 @@ import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { rejectedAnswer } from './adapter.ts';
+import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
@@ -1030,7 +1031,7 @@ const unreadAnswer = (tries: number, said: string): Failed => failure(`The model
 // status and close with the request's id, which is what a person needs to
 // take it up with the provider.
 export function failureOf(error: InstanceType<typeof Anthropic.APIError>, credential: string, mask: (words: string) => string): Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }> {
-  const said = short(mask(error.message));
+  const said = short(maskedError(mask(error.message)));
   const unavailable = (reason: Unavailable['reason'], detail: string): Unavailable => ({ kind: 'unavailable', reason, detail, usage: [] });
   const failed = (message: string, retryable: boolean): Extract<ExecutorResponse, { kind: 'error' }> => ({ kind: 'error', message, retryable, usage: [] });
   const login = (): Unavailable => unavailable('login', `The model service refused the key at ${credential}: ${said}`);

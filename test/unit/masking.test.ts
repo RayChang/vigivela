@@ -2,7 +2,7 @@
 // service does nothing else while it masks, and a program can print a long text with no space in it.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { masked } from '../../src/executor/masking.ts';
+import { masked, maskedError } from '../../src/executor/masking.ts';
 import { masked as maskedWithKey } from '../../src/executor/model-api.ts';
 import { renewalEventPayload } from '../../src/store/login-holds.ts';
 
@@ -20,6 +20,33 @@ test('an address, a bearer token and a key are taken out, also where they stand 
   assert.equal(masked('a@b.com1x@c.com'), '<address><address>', 'the second begins where the first ends');
   assert.equal(masked('no address: a@b, @b.com, a@b.c, 50% off'), 'no address: a@b, @b.com, a@b.c, 50% off');
   assert.equal(masked('Bearer abc.def and sk-abcdef123456'), 'Bearer <key> and <key>');
+});
+
+// Made up, in the shapes the providers' tokens have.
+const JWT = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJtYWRlLXVwIn0.c2lnbmF0dXJlLW1hZGUtdXA';
+const OPAQUE = 'rt_Zk3vQ9xLm2Tn7Wb4Hs8Yc1Jd6Rf5Pg0Ka';
+
+test('a signed token is taken out wherever a text is kept, without "Bearer" before it', () => {
+  assert.equal(masked(`the token ${JWT}, it says, has expired`), 'the token <key>, it says, has expired');
+  assert.equal(masked(`{"access_token":"${JWT}"}`), '{"access_token":"<key>"}');
+  assert.equal(masked('eyJ alone, and keyJar.get(name).value'), 'eyJ alone, and keyJar.get(name).value');
+});
+
+test('a provider\'s error is kept without a key of any shape, and with what a person needs of it', () => {
+  assert.equal(maskedError(`refresh token ${OPAQUE} was revoked`), 'refresh token <key> was revoked');
+  assert.equal(maskedError('Incorrect API key provided: 0a1b2c3d4e5f60718293a4b5c6d7e8f9.'), 'Incorrect API key provided: <key>.');
+  assert.equal(maskedError(`{"refresh_token":"${OPAQUE}","id_token":"${JWT}"}`), '{"refresh_token":"<key>","id_token":"<key>"}');
+  assert.equal(maskedError(`authorization: bearer ${OPAQUE}`), 'authorization: bearer <key>');
+  assert.equal(maskedError('Bearer abc.def, sk-abcdef123456, someone@example.invalid'), 'Bearer <key> <key>, <address>');
+  for (const told of [
+    'request id: 3f2b8c1e-9d47-4a6b-8e21-5c7d9a0b1f34',
+    '(req_0a1b2c3d4e5f60718293a4b5c6d7e8f9)',
+    'the model claude-sonnet-4-5-20250929-with-a-longer-name is not in the plan',
+    'no login at /home/someone/.config/a-directory-with-a-long-name-of-words/auth.json',
+    'https://api.example.invalid/v1/organization/usage?limit=5-hour',
+  ]) assert.equal(maskedError(told), told);
+  // The rule for every text leaves such a run alone: it may be the digest of a file.
+  assert.equal(masked('0a1b2c3d4e5f60718293a4b5c6d7e8f9'), '0a1b2c3d4e5f60718293a4b5c6d7e8f9');
 });
 
 test('the rule for an address takes out exactly what the plain pattern does, for every short text', () => {
@@ -48,7 +75,7 @@ test('the rule for a token in a renewal\'s words takes out exactly what the plai
 test('a long text with no space in it is masked at once, whatever it is made of', () => {
   const LONG = 40_000;
   const shapes: Array<[string, string]> = [
-    ['letters', 'a'], ['letters and dashes', 'a-'], ['letters and dots', 'a.'], ['at signs', 'a@'], ['percent signs', '%'], ['the start of a key', 'sk-'], ['short keys', 'sk-a '], ['bearer', 'Bearer '], ['base64', 'aB3+/'], ['short segments', 'aaaaaaaaaaaaaaaa.b'],
+    ['letters', 'a'], ['letters and dashes', 'a-'], ['letters and dots', 'a.'], ['at signs', 'a@'], ['percent signs', '%'], ['the start of a key', 'sk-'], ['short keys', 'sk-a '], ['bearer', 'Bearer '], ['the start of a signed token', 'eyJ-'], ['signed tokens', 'eyJa.'], ['long runs', `${'a1'.repeat(16)} `], ['base64', 'aB3+/'], ['short segments', 'aaaaaaaaaaaaaaaa.b'],
   ];
   const all: Array<[string, string]> = [
     ...shapes.map(([name, piece]): [string, string] => [name, piece.repeat(Math.ceil(LONG / piece.length))]),
@@ -56,7 +83,7 @@ test('a long text with no space in it is masked at once, whatever it is made of'
     ['spaces after bearer', `Bearer${' '.repeat(LONG)}`],
   ];
   const slow: string[] = [];
-  for (const [rule, run] of [['program', masked], ['model API', (words: string) => maskedWithKey(words, 'KEY')], ['renewal', excerpt]] as const) {
+  for (const [rule, run] of [['program', masked], ['error', maskedError], ['model API', (words: string) => maskedWithKey(words, 'KEY')], ['renewal', excerpt]] as const) {
     for (const [name, words] of all) {
       const at = performance.now();
       run(words);

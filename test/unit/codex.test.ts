@@ -271,6 +271,8 @@ test('a failure keeps its reason, masked and shortened, and never the content of
     assert.ok(error.message.length < 900);
     return true;
   });
+  const told = mock([{ id: 1, error: { message: 'refresh token rt_Zk3vQ9xLm2Tn7Wb4Hs8Yc1Jd6Rf5Pg0Ka was revoked' } }]);
+  await assert.rejects(runTurn(told.protocol, told.tools, input, emptyObservation()), /refresh token <key> was revoked/, 'a token that no word names');
   const refused = mock([{ id: 1, error: { message: 'model not available' } }]);
   await assert.rejects(runTurn(refused.protocol, refused.tools, input, emptyObservation()), /thread\/start.*model not available/);
   const odd = mock([start, turn, { method: 'item/surprise', params: { threadId: 'thread', turnId: 'turn', words: 'MODELWORDS' } }]);

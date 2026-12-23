@@ -1,7 +1,7 @@
 // The pinned, local Codex 0.179.0 app-server stdio protocol. The service
 // never forwards raw provider responses, account identities or error text.
 import { isRecord } from './brief.ts';
-import { masked } from './masking.ts';
+import { maskedError } from './masking.ts';
 import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { AgentTools, AgentToolResult } from './agent-tools.ts';
 import type { Passing, UsageEnd } from '../core/contracts.ts';
@@ -28,7 +28,7 @@ export class CodexFailure extends Error {
 export class CodexFault extends Error {}
 const DETAIL_CHARS = 600;
 const short = (value: string): string => (value.length > DETAIL_CHARS ? `${value.slice(0, DETAIL_CHARS)}…` : value);
-const quoted = (value: unknown): string => short(masked(typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value)));
+const quoted = (value: unknown): string => short(maskedError(typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value)));
 // Names the method a frame carried, never the frame's content: it may hold the model's own words.
 function invalid(method?: unknown): never {
   throw new CodexFault('Codex returned an unexpected protocol message' + (typeof method === 'string' ? ` (${quoted(method)}).` : '.'));

@@ -25,7 +25,7 @@ import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
 import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
-import { masked } from './masking.ts';
+import { masked, maskedError } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
   AnswerError,
@@ -1221,7 +1221,7 @@ function resultOf(exit: Exit): Record<string, unknown> | Failed {
   }
   if (result === null) {
     const ended = exit.code === null ? `was ended by ${exit.signal ?? 'a signal'}` : `ended with code ${exit.code}`;
-    const said = masked(exit.stderr.trim());
+    const said = maskedError(exit.stderr.trim());
     const tail = said.length > DETAIL_CHARS ? `…${said.slice(-DETAIL_CHARS)}` : said;
     return { kind: 'error', message: `Claude Code ${ended} without the result it was asked for${tail ? `: ${tail}` : '.'}`, retryable: false, usage: [] };
   }
@@ -1262,7 +1262,7 @@ function limitPasses(exit: Exit | null): { until: string | null } | null {
 // passes by itself, and the spending limit of a key may need its owner.
 function failedResult(result: Record<string, unknown>, usage: UsageEntry[], source: string | null, exit: Exit | null = null): Failed | null {
   if (result.is_error !== true && result.subtype === 'success') return null;
-  const said = short(masked(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
+  const said = short(maskedError(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
   const status = count(result.api_error_status);
   if (status === 429) {
     const passes = source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? limitPasses(exit) : null;
