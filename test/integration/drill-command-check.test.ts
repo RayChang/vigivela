@@ -680,7 +680,8 @@ test('a check runs in the project root, without a shell, with an environment tha
     script([reportScenario('count report', ['where', 'literal'], ['total: 3\n'])]),
     {
       [CHECKS]: checksFile([
-        { name: 'where', expected: 'Shows where it runs.', run: ['sh', '-c', 'pwd; env'] },
+        // Each line is cut: only the last 2000 characters are kept, and a long PATH pushed the first line out.
+        { name: 'where', expected: 'Shows where it runs.', run: ['sh', '-c', 'pwd; env | cut -c1-200'] },
         // Without a shell these are plain arguments: nothing is expanded or chained.
         { name: 'literal', expected: 'Arguments are literal.', run: ['echo', '$HOME', ';', 'touch', 'chained', '>', 'redirected'] },
       ]),
