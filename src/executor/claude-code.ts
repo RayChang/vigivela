@@ -297,7 +297,7 @@ export async function probeClaudeCode(env: NodeJS.ProcessEnv, asked: NodeJS.Proc
       program,
       version,
       billingSource: null,
-      detail: `Claude Code is logged in, but its login is not a file: it keeps its login in the macOS keychain, which no process behind the wall can reach, so the agent is not started behind it. Use the model API executor with a key (vigivela config executor model-api --credential <store>:<name>), or run the service with VIGIVELA_WALL=off to let the agent use its login without the wall.`,
+      detail: "Claude Code is not logged in with Vigivela's own login: it says it is logged in, but Vigivela has no login file for it, and a login in the macOS keychain cannot be reached behind the wall; run \"vigivela login\" to sign in.",
     };
   }
   const billingSource = billingSourceOf(status);

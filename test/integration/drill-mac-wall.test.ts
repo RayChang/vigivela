@@ -438,9 +438,9 @@ test.skipIf(!MAC)('on a Mac an agent whose login is in the keychain is not start
   const connection = view.connections.find((c) => c.executor === 'claude-code');
   assert.equal(connection?.status, 'login_required');
   const why = connection?.detail ?? '';
-  assert.match(why, /keeps its login in the macOS keychain, which no process behind the wall can reach/);
-  assert.match(why, /VIGIVELA_WALL=off/);
-  assert.match(why, /model-api/);
+  assert.match(why, /a login in the macOS keychain cannot be reached behind the wall/);
+  assert.match(why, /run "vigivela login" to sign in/);
+  assert.doesNotMatch(why, /VIGIVELA_WALL=off|model-api/);
 
   const orderId = await submit(d, 'Write a greeting file');
   const waited = await until(d, orderId, 'the wait', inState('waiting_for_executor'));
