@@ -514,6 +514,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   readonly name = CLAUDE_CODE;
   readonly capabilities: readonly string[] = CAPABILITIES;
   readonly writes = 'work_copy' as const;
+  // Named for a second look alone. Every other call has always been on record as `default`, and a project's canary run speaks for
+  // the evaluator of that name.
+  readonly model?: string;
   private readonly settings: ClaudeCodeSettings;
   private readonly probe: ClaudeCodeProbe;
   private readonly clock: () => number;
@@ -523,6 +526,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   // `env` is the service's environment: it says where the program keeps its login.
   constructor(settings: ClaudeCodeSettings, probe: ClaudeCodeProbe, clock: () => number = Date.now, env: NodeJS.ProcessEnv = process.env) {
     this.settings = settings;
+    if (settings.look !== undefined && settings.model !== null) this.model = settings.model;
     this.probe = probe;
     this.clock = clock;
     this.env = env;

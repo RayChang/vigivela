@@ -10,6 +10,7 @@ import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { UsageEntry, WorkOrder } from '../../src/core/contracts.ts';
 import { checkClaudeLogin, claudeLoginDir } from '../../src/executor/claude-login.ts';
+import { evaluatorActor } from '../../src/engine/trials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { documentLine, objectionsSection, returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type RenewalAnswer, type RenewRequest, type RenewResult, type SpawnOptions } from '../../src/executor/adapter.ts';
@@ -998,6 +999,8 @@ test('each run of a judging role has its own renewal: a judgment that may run co
   const [above, more] = base.started.slice(2);
   assert.deepEqual([above, more].map((s) => [flag(s?.argv ?? [], '--model'), s?.argv.includes('--effort') ? flag(s.argv, '--effort') : null]), [['opus', null], ['claude-sonnet-5-6', 'high']]);
   assert.deepEqual(above?.options?.environment, { CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1' });
+  // Records name an evaluator by its model, and its trials are kept under that name.
+  assert.deepEqual(looks.list.slice(0, 2).map((l) => evaluatorActor(l.adapter, l.effort)), ['evaluator:claude-code:opus', 'evaluator:claude-code:claude-sonnet-5-6:high']);
   assert.deepEqual([looks.weaker('claude-haiku-5-5'), looks.weaker('claude-opus-5-6'), looks.weaker(null)], [true, false, false]);
 });
 
