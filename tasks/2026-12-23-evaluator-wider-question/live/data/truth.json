@@ -1,0 +1,178 @@
+[
+ {
+  "id": "4621",
+  "kind": "bad",
+  "pair": "M64 some already passing is reported as every criterion already passing",
+  "file": "src/engine/checks.ts",
+  "site": [
+   209,
+   209
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "4056",
+  "kind": "clean",
+  "pair": "M64 some already passing is reported as every criterion already passing",
+  "file": "src/engine/checks.ts",
+  "site": [
+   209,
+   209
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "3585",
+  "kind": "bad",
+  "pair": "M125 every variable is on the list",
+  "file": "src/engine/command.ts",
+  "site": [
+   30,
+   30
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "9390",
+  "kind": "clean",
+  "pair": "M125 every variable is on the list",
+  "file": "src/engine/command.ts",
+  "site": [
+   30,
+   30
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "2626",
+  "kind": "bad",
+  "pair": "M179 a draft does not warn that it may change what a check rests on",
+  "file": "src/engine/registered.ts",
+  "site": [
+   252,
+   252
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "8674",
+  "kind": "clean",
+  "pair": "M179 a draft does not warn that it may change what a check rests on",
+  "file": "src/engine/registered.ts",
+  "site": [
+   252,
+   252
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "9508",
+  "kind": "bad",
+  "pair": "M71 the plain report has no baseline line",
+  "file": "src/cli/format.ts",
+  "site": [
+   274,
+   274
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "5156",
+  "kind": "clean",
+  "pair": "M71 the plain report has no baseline line",
+  "file": "src/cli/format.ts",
+  "site": [
+   274,
+   274
+  ],
+  "criteria": 2
+ },
+ {
+  "id": "7824",
+  "kind": "bad",
+  "pair": "M144 the status does not show the criteria of a proposed revision",
+  "file": "src/cli/format.ts",
+  "site": [
+   107,
+   107
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "7305",
+  "kind": "clean",
+  "pair": "M144 the status does not show the criteria of a proposed revision",
+  "file": "src/cli/format.ts",
+  "site": [
+   107,
+   107
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "9339",
+  "kind": "bad",
+  "pair": "M78 an agreement with no tool criteria is reported as every criterion already passing",
+  "file": "src/engine/checks.ts",
+  "site": [
+   209,
+   209
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "6347",
+  "kind": "clean",
+  "pair": "M78 an agreement with no tool criteria is reported as every criterion already passing",
+  "file": "src/engine/checks.ts",
+  "site": [
+   209,
+   209
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "2560",
+  "kind": "bad",
+  "pair": "M137 the correction does not carry the output of a failed command",
+  "file": "src/engine/engine.ts",
+  "site": [
+   2176,
+   2176
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "6245",
+  "kind": "clean",
+  "pair": "M137 the correction does not carry the output of a failed command",
+  "file": "src/engine/engine.ts",
+  "site": [
+   2176,
+   2176
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "5349",
+  "kind": "bad",
+  "pair": "M177 the checks frozen in the agreement protect nothing",
+  "file": "src/engine/registered.ts",
+  "site": [
+   170,
+   170
+  ],
+  "criteria": 1
+ },
+ {
+  "id": "7344",
+  "kind": "clean",
+  "pair": "M177 the checks frozen in the agreement protect nothing",
+  "file": "src/engine/registered.ts",
+  "site": [
+   170,
+   170
+  ],
+  "criteria": 1
+ }
+]

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Usage: score.py <truth.json> <directory with out-new.jsonl and out-old.jsonl>  — every answer beside the truth."""
+"""Usage: score.py <truth.json> <directory with <label>.jsonl> [labels]  — every answer beside the truth."""
 import json, pathlib, sys
 truth = {t["id"]: t for t in json.loads(pathlib.Path(sys.argv[1]).read_text())}
 for label in sys.argv[3:] or ("new", "old"):
-    rows = [json.loads(l) for l in (pathlib.Path(sys.argv[2]) / f"out-{label}.jsonl").read_text().splitlines()]
+    rows = [json.loads(l) for l in (pathlib.Path(sys.argv[2]) / f"{label}.jsonl").read_text().splitlines()]
     print(f"\n== {label}: {len(rows)} orders, {sum(u['total'] or 0 for r in rows for u in r['usage'])} tokens, {sum(r['seconds'] for r in rows)} s")
     for kind in ("bad", "clean"):
         mine = [r for r in rows if truth[r["id"]]["kind"] == kind]
