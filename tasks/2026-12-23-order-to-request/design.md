@@ -71,6 +71,18 @@ vigivela config delivery [git|gh|glab] [--credential <store>:<name>]
 - At the close the directory goes. The branch stays if it was not taken in, and the report names it.
 - git runs with hooks, signing and housekeeping switched off, and only named files are added. Hooks can lie in the project's files (`.husky/`), where the agent may have changed them, and the service runs outside the wall.
 
+**Settled while it was built (slice 1):**
+
+- The setting is `vigivela init --deliver branch [--main-line <branch>]`, and `--deliver directory` goes back. A project that says neither stays as it is. `init` refuses, and saves nothing, where git cannot do it: no repository, no commit, no name and e-mail for commits, submodules, LFS, a sparse checkout.
+- A registered check may ask git, as it can in the project itself: the repository is shown to it, to be read only. The agent and the evaluators still see nothing of git.
+- Only what was accepted is committed. If the commit fails and is made again later, the files are first compared with what was reviewed; changed ones are reviewed again.
+- What somebody changed in the order's directory after the delivery is not taken in. `take` names it, and it is committed on the branch before the directory goes.
+- Files of the result that git ignores cannot be on the branch. When the directory goes they are put beside it, in `orders/<order>/not-in-git` of the state directory, and `status` names the place.
+- `take` is also refused where a file of the owner's that git ignores lies in the way. git by itself would write over it and say nothing.
+- Where the project is itself a second worktree of a repository, a check is now shown that repository's `.git` to read, which it was not before. It holds what the `.git` of any other project shows its checks already.
+- An accepted result that is sent back makes no known-bad case: no criterion is known to have failed. Where no attempt is left, `return` is refused and the order goes on waiting, so that it can still be taken in.
+- An order is counted for the audit when it is taken in, not when it is accepted.
+
 ### 2. Placing an order
 
 - **The form:** goal, context, done looks like, check your work (how each point of the former is checked), avoid; what is unclear is asked first. One sentence is enough; `--file` takes a filled form and `--form` prints an empty one. In the record these are `goal`, a new optional `context`, `criteria`, `constraints` and `openQuestions`. **"Avoid" has two parts:** files not to be touched, a list of paths, where a write is refused; and anything else, in words, which is told to the agent and to both evaluators and which nothing enforces. A path is never guessed out of the words: Vigivela proposes the list when it fills in the form, and the owner sees it before the start. The first part is a new optional field.
@@ -117,7 +129,7 @@ In this order, each act recorded before it is made, so that after a stop nothing
 
 Between the delivery and the merge the order stays open, in the state `waiting_for_person` with a pending decision of a new kind; `return` and `cancel` learn it. This wait is no disturbance and is not counted as one.
 
-The steps of `take` were tried in throwaway repositories with the main line checked out (`experiments/git-steps.sh`): unsaved work was kept in every case. **Not tried yet:** the owner on another branch, and a project that is part of its repository. They are the first drills of slice 1.
+The steps of `take` were tried in throwaway repositories with the main line checked out (`experiments/git-steps.sh`): unsaved work was kept in every case. The owner on another branch, and a project that is part of its repository, were tried with slice 1 (`test/integration/drill-order-branch.test.ts`).
 
 ### 6. Faults found later, and the three numbers
 

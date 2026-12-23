@@ -18,6 +18,5 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 
 - `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
 - Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
-- Not tried: `take` while the owner is on another branch, and a project that is part of its repository (first drills of slice 1).
 - Not measured: making an order's directory on the Mac.
 - Which command is the right one for `open` in a project of several parts (a web page and an API).
