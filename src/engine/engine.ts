@@ -2566,6 +2566,14 @@ export class Engine {
     }
   }
 
+  // The files of the review, and what earlier attempts of the order wrote and no later one wrote again: it is delivered
+  // with them, so the evaluator is told of it and a fault in it counts.
+  private delivered(orderId: string, root: string, artifacts: readonly ArtifactRef[]): ArtifactRef[] {
+    const paths = new Set(artifacts.map((a) => a.path));
+    const earlier = latestPerPath(listArtifacts(this.db, orderId)).filter((a) => !paths.has(a.path));
+    return [...artifacts, ...versionsOnDisk(root, earlier)];
+  }
+
   // The files of the candidate with what the order changed in each, as far as that is known.
   private withChanges(orderId: string, root: string, artifacts: readonly ArtifactRef[]): JudgeArtifact[] {
     return artifacts.map((a) => {
@@ -2582,10 +2590,16 @@ export class Engine {
     });
   }
 
-  // The files the order took out, as far as they are still gone.
+  // The files the order took out, as far as they are still gone. One that it made itself was never there.
   private takenOut(orderId: string, root: string): string[] {
     const paths = new Set(listOrderAttempts(this.db, orderId, 'execute').flatMap((a) => a.import?.removed ?? []));
-    return [...paths].filter((path) => !existsSync(join(root, path)));
+    return [...paths].filter((path) => {
+      try {
+        return !existsSync(join(root, path)) && readBefore(this.beforeBase, orderId, landingPath(root, path)) !== 'none';
+      } catch {
+        return true;
+      }
+    });
   }
 
   // What was kept for an order that is closed goes.
@@ -4091,7 +4105,7 @@ export class Engine {
       const { documents } = this.contextFor(row.projectId);
       const askedIds = new Set(asked.map((c) => c.criterionId));
       let roots = (): string[] => [];
-      const told = this.withChanges(row.orderId, root, input.artifacts);
+      const told = this.withChanges(row.orderId, root, this.delivered(row.orderId, root, input.artifacts));
       return this.callRole({
         row,
         executor,
@@ -4196,8 +4210,10 @@ export class Engine {
     const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
       .filter((r) => r.roleCallId === call.callId)
       .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
-    const existed = this.withChanges(call.orderId, filesOf(this.db, loadOrder(this.db, call.orderId)), artifacts).filter((a) => a.changed !== undefined);
-    return judgedReviews(response.verdicts, runs, { actor, version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path), existed: existed.map((a) => a.path) });
+    const root = filesOf(this.db, loadOrder(this.db, call.orderId));
+    const candidate = this.withChanges(call.orderId, root, this.delivered(call.orderId, root, artifacts));
+    const existed = candidate.filter((a) => a.changed !== undefined).map((a) => a.path);
+    return judgedReviews(response.verdicts, runs, { actor, version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: candidate.map((a) => a.path), existed });
   }
 
   // What the evaluator's answer does to a review, and what the service

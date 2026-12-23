@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Observation } from '../../src/core/contracts.ts';
 import { canaries } from '../helpers/canaries.ts';
-import { cleanup, queryDb, runCli } from '../helpers/harness.ts';
+import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { FAILS, LETS_THROUGH, shippedScenarios } from '../helpers/shipped.ts';
 
@@ -35,12 +35,12 @@ const BY_ITSELF: Obj = {
 };
 
 // A project whose results go to branches and whose owner is not asked. `second` is the stronger model that looks again.
-async function byItself(scenarios: Obj[], shipped: Obj[] = shippedScenarios(), rules: Obj = BY_ITSELF): Promise<Drill> {
-  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', model: 'mid', looks: [{ model: 'big', step: 'above' }], scenarios: [...scenarios, ...shipped] });
+async function byItself(scenarios: Obj[], shipped: Obj[] = shippedScenarios(), rules: Obj = BY_ITSELF, record?: string): Promise<Drill> {
+  const d = await setup({ ...(record ? { record } : {}), name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', model: 'mid', looks: [{ model: 'big', step: 'above' }], scenarios: [...scenarios, ...shipped] });
   git(d.project, 'init', '--quiet', '--initial-branch=main');
   git(d.project, 'config', 'user.name', 'Owner');
   git(d.project, 'config', 'user.email', 'owner@example.com');
-  await writeFiles(d.project, { 'greet.js': 'hello\n', 'notes.txt': 'notes\n', '.gitignore': '.vigivela/secrets/\n' });
+  await writeFiles(d.project, { 'greet.js': 'hello\n', 'notes.txt': 'notes\n', 'old.txt': 'old\n', '.gitignore': '.vigivela/secrets/\n' });
   git(d.project, 'add', '--all');
   git(d.project, 'commit', '--quiet', '-m', 'first');
   const init = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'branch', '--json']);
@@ -53,6 +53,8 @@ const kinds = (d: Drill, orderId: string): { kind: string; actor: string }[] => 
 
 test('an order reaches its branch with nobody asked: a change is refused, the second look finds a fault, and what only a person can confirm is handed over as open', async () => {
   const criteria = [says('A', 'greet.js', 'HELLO'), judged('J', 'The greeting is kind'), judged('P', 'It is easy to read on a phone', { needsPerson: true })];
+  const record = join(await makeTempDir('vgv-asked-'), 'asked.jsonl');
+  const atNight: Obj = work('greet.js', [judged('J', 'The greeting fits the night')], 'Greet at night');
   const d = await byItself([
     {
       match: 'greet louder',
@@ -65,13 +67,16 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
     },
     {
       match: 'greet at night',
-      intake: [{ respond: 'proposal', proposal: work('greet.js', [judged('J', 'The greeting fits the night')], 'Greet at night') }],
+      intake: [{ respond: 'proposal', proposal: { ...atNight, deliverables: ['greet.js', 'old.txt', 'new.txt', 'brief.txt'].map((path) => ({ path, description: path })) } }],
       negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
-      execute: [edits('greet.js', 'good evening\n'), edits('greet.js', 'good night\n')],
+      execute: [
+        { respond: 'artifacts', edits: [{ path: 'greet.js', content: 'good evening\n' }, { path: 'old.txt', remove: true }, { path: 'new.txt', content: 'new\n' }, { path: 'brief.txt', content: 'gone soon\n' }], usage: uses('work-1', 'mid', 'execution') },
+        { respond: 'artifacts', edits: [{ path: 'greet.js', content: 'good night\n' }, { path: 'brief.txt', remove: true }], usage: uses('work-2', 'mid', 'execution') },
+      ],
       judge: [{ ...verdict('pass', 'It fits.', 'mid'), forever: true }],
       second: [{ ...verdict('fail', 'It is too short.', 'big'), forever: true }],
     },
-  ]);
+  ], shippedScenarios(), BY_ITSELF, record);
 
   const orderId = await submit(d, 'Please greet louder');
   const waiting = await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
@@ -108,6 +113,12 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
   assert.deepEqual(kinds(d, night).map((e) => e.kind).filter((k) => ['correction', 'accepted'].includes(k)), ['correction', 'accepted']);
   const open = (await status(d, night)).latestReview?.criteria.find((c) => c.criterionId === 'J');
   assert.deepEqual([open?.result, open?.evidence?.args.look], ['pending', 'second'], 'the two could not settle it');
+  // Both looks are told what the order did to each file, and nothing of one that it made and took out again.
+  const asked = readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { purpose: string; request: { orderId: string; artifacts: { path: string; made?: true; changed?: unknown }[]; removed?: string[] } });
+  const seen = asked.filter((a) => a.purpose === 'judge' && a.request.orderId === night).map(({ request: r }) => [r.artifacts.map((a) => [a.path, a.made ?? a.changed]), r.removed]);
+  const greet = ['greet.js', { lines: [[1, 1]], removedAfter: [] }];
+  assert.deepEqual(seen.at(0), [[['brief.txt', true], greet, ['new.txt', true]], ['old.txt']]);
+  assert.deepEqual(seen.at(-1), [[greet, ['new.txt', true]], ['old.txt']]);
   assert.equal((await runCli(d.sb, d.project, ['take', night, '--at', String(second.stateVersion)])).code, 0);
   const doubted = (await report(d, night)).report?.unconfirmed?.[0];
   assert.deepEqual([doubted?.criterionId, doubted?.doubted], ['J', true]);

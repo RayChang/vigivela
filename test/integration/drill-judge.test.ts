@@ -326,10 +326,12 @@ test('the run tool refuses an empty command and a twenty-first run in one call; 
 test('a fail returns the work with the evaluator\'s note in the worker\'s next request, and so does a finding beside the criteria that pass; one older than the work does not: the candidate passes and the order closes', async () => {
   const { executorScript, requests } = await recording([
     scenario('fail then pass', {
-      execute: [artifacts('older\nalpha rude\n'), artifacts('older\nalpha torn\n'), artifacts('older\nalpha kind\n')],
+      intake: [{ respond: 'proposal', proposal: proposal({ deliverables: ['result.txt', 'beside.txt'].map((path) => ({ path, description: path })), criteria: [contains('A', 'result.txt', 'alpha'), contains('B', 'beside.txt', 'torn'), human('H')], budget }) }],
+      // The file beside comes with the first attempt only: it is delivered all the same, so a fault in it counts later too.
+      execute: [{ ...artifacts('older\nalpha rude\n'), files: [write('result.txt', 'older\nalpha rude\n'), write('beside.txt', 'torn\n')] }, artifacts('older\nalpha torn\n'), artifacts('older\nalpha kind\n')],
       judge: [
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor({ criterionId: 'H', verdict: 'fail', cite: true, note: 'It is rude.' }) },
-        { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'result.txt', what: 'Line 1 breaks off.' }] },
+        { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'beside.txt', what: 'Line 1 breaks off.' }] },
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'result.txt', what: 'Line 1 is misspelt.', before: true }] },
       ],
     }),
@@ -343,7 +345,7 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   const [first, beside, second] = concluded(d, orderId);
   assert.deepEqual([first?.verdict, first?.mode, first?.state_version, first?.decider], ['deny', 'auto', null, 'evaluator:scripted:default']);
   assert.ok(first?.reason.startsWith('The evaluator failed H: It is rude.'), first?.reason);
-  assert.deepEqual([beside?.verdict, beside?.reason], ['deny', 'The evaluator failed H: Broken beside the criterion: result.txt: Line 1 breaks off.']);
+  assert.deepEqual([beside?.verdict, beside?.reason], ['deny', 'The evaluator failed H: Broken beside the criterion: beside.txt: Line 1 breaks off.']);
   assert.deepEqual([second?.verdict, second?.reason], ['allow', 'The evaluator judged every criterion left to a judgment: H pass (1 run(s))']);
   assert.deepEqual(
     judgeCalls(d, orderId).map((c) => [c.number, c.outcome, c.call_id]),
@@ -353,7 +355,7 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   const executes = requests().filter((x) => x.purpose === 'execute');
   assert.equal(executes.length, 3);
   assert.match(String(executes[1]?.request.returnReason), /Failed: H \(It is rude\./);
-  assert.match(String(executes[2]?.request.returnReason), /Failed: H \(Broken beside the criterion: result\.txt: Line 1 breaks off\./);
+  assert.match(String(executes[2]?.request.returnReason), /Failed: H \(Broken beside the criterion: beside\.txt: Line 1 breaks off\./);
   const review = (await report(d, orderId)).report;
   assert.equal(review?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.result, 'pass');
   assert.equal(reviewCount(d, orderId), 3);
@@ -373,7 +375,7 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   // The evaluator is told, in each call, what it is judging now (a new call number).
   assert.deepEqual(judgeRequests(requests).map((r) => r.call), [1, 2, 3]);
   // And what the order changed since it began, not since the candidate before. The person reads of the older fault in the report.
-  assert.deepEqual(judgeRequests(requests).map((r) => (r.artifacts as { changed?: unknown }[]).map((a) => a.changed)), Array(3).fill([{ lines: [[2, 2]], removedAfter: [] }]));
+  assert.deepEqual(judgeRequests(requests).map((r) => (r.artifacts as { changed?: unknown }[]).map((a) => a.changed)), Array(3).fill([{ lines: [[2, 2]], removedAfter: [] }, undefined]));
   assert.match(review?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.evidence?.observed ?? '', /There before this work, and not held against it: result\.txt: Line 1 is misspelt\./);
   // What was kept of the file for that goes with the order.
   assert.deepEqual(readdirSync(join(d.sb.stateDir, 'before')), []);
