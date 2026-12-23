@@ -77,6 +77,7 @@ import {
   type ArbitrateResponse,
   type ArbiterTools,
   type JudgeArtifact,
+  type JudgeCriterion,
   type JudgeRequest,
   type JudgeResponse,
   type JudgeTools,
@@ -161,7 +162,7 @@ import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
 import { callBounds, openCall, type CallBounds, type CallOwner, type OpenCall } from '../store/calls.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutAccount, recordTryoutProcess, recordTryoutWalls, tryoutProcessOpen } from '../store/tryouts.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
-import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
+import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, newestTrial, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
 import { baselineWarnings, changedSinceReview, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
@@ -174,7 +175,10 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
-import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
+import { acceptedWords, evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
+import { SHIPPED_DIGEST } from './shipped-cases.ts';
+import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
+import { lookTwice, type Looker, type Looks } from './two-looks.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
@@ -470,6 +474,7 @@ export class Engine {
   // Timers of calls the service retries by itself, by block ID.
   private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // The canary run in flight for a project, by project ID: one at a time.
+  private readonly trials: Trials;
   private readonly canaryRuns = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // The try-outs in flight, by ID.
   private readonly tryouts = new Map<string, { controller: AbortController; done: Promise<void> }>();
@@ -533,6 +538,19 @@ export class Engine {
       now: this.now,
       log: this.log,
       tryAgainMs: testTimes(process.env).push_again_ms,
+    });
+    this.trials = new Trials({
+      db: this.db,
+      now: this.now,
+      log: this.log,
+      workBase: this.workBase,
+      walls: () => this.walls(),
+      accountOf,
+      turnsFor: (executor) => this.turnsFor(executor),
+      prepared: (executor) => this.prepared(executor),
+      ask: (run, { tree, request, label }) => this.askInRun(run, { projectId: null, projectRoot: tree, tree, request, label }),
+      drop: (copy) => this.dropWorkCopy(copy),
+      tokens: (entry) => measuredTokens({ ...entry, phase: PHASE_OF.judge }),
     });
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
@@ -893,7 +911,7 @@ export class Engine {
   // hidden paths of the project's holdout checks, which every role that reads
   // is kept from at every root it reads (the worker, the resolver and the
   // evaluator); only a check's own command is not.
-  private kept(projectId: ProjectId, ...roots: string[]): { dirs: readonly string[]; holdout: readonly string[] } {
+  private kept(projectId: ProjectId | null, ...roots: string[]): { dirs: readonly string[]; holdout: readonly string[] } {
     return { dirs: [...this.serviceDirs, ...this.secretsDirs()], holdout: this.holdoutAt(projectId, roots) };
   }
 
@@ -904,7 +922,9 @@ export class Engine {
   // a link made since is followed.
   // `from` is where links are followed: the project, or the copy of it that
   // `roots` name (a canary's tree), whose own links lead somewhere of their own.
-  private holdoutAt(projectId: ProjectId, roots: readonly string[], from?: string): string[] {
+  // The cases that ship with Vigivela belong to no project (null), and hide nothing.
+  private holdoutAt(projectId: ProjectId | null, roots: readonly string[], from?: string): string[] {
+    if (projectId === null) return [];
     const places = hiddenPlaces(from ?? this.requireProject(projectId).root, hiddenPathsOf(latestCheckSet(this.db, projectId))).flatMap((h) => h.places);
     return [...new Set(roots.flatMap((root) => [root, realPath(root)]).flatMap((root) => places.map((place) => join(root, place))))];
   }
@@ -1473,6 +1493,7 @@ export class Engine {
     for (const run of this.canaryRuns.values()) run.controller.abort();
     this.abortTryouts();
     await this.requests.stop();
+    await this.trials.stop();
     await Promise.allSettled([...this.renewalProcesses].map((record) => stopGroup(record)));
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
@@ -3379,12 +3400,22 @@ export class Engine {
     }
     // The criteria only a judgment can settle: the evaluator is asked here, once
     // the checks that need no judgment have passed and before the review is recorded.
-    const judging = await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
+    const twice = this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
+    const judging = twice ? null : await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
     transaction(this.db, () => {
       const current = loadOrder(this.db, row.orderId);
       if (current.stateVersion !== row.stateVersion) {
         // Overtaken by a decision: what the evaluator said is of no use.
-        if (judging) markRoleCallApplied(this.db, judging.call.callId, now);
+        for (const call of twice?.calls ?? (judging ? [judging.call] : [])) markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      for (const call of twice?.calls ?? []) {
+        markRoleCallApplied(this.db, call.callId, now);
+        this.executorAnswered(current, call.response, now);
+      }
+      if (twice?.kind === 'overtaken') return;
+      if (twice?.kind === 'waits') {
+        this.roleAtLimit(current, twice.on, 'The evaluator', 'review', attempt.number, now);
         return;
       }
       if (judging) {
@@ -3397,7 +3428,12 @@ export class Engine {
       }
       const judgment = judging ? this.judgment(judging, revision.workOrder, checks.criteria, artifacts, now) : null;
       let concluded = false;
-      const criteria = judgment?.criteria ?? checks.criteria;
+      const rulesNow = this.rules(row.projectId);
+      const concludeTwice = (stateVersion: number): void => {
+        if (!concluded && twice?.by && rulesNow) this.concludeJudgment({ mode: 'auto', call: twice.by, rules: rulesNow }, twice.conclusion, stateVersion, now);
+        concluded = true;
+      };
+      const criteria = twice?.criteria ?? judgment?.criteria ?? checks.criteria;
       const sequence = listReviews(this.db, row.orderId, row.revision).length + 1;
       const passed = criteria.filter((c) => c.result === 'pass').length;
       const review: Review = {
@@ -3410,11 +3446,15 @@ export class Engine {
         passed,
         total: criteria.length,
         createdAt: now,
+        ...(twice ? { looks: twice.looks } : {}),
       };
       insertReview(this.db, row.orderId, attempt.attemptId, review);
       this.log(`order ${row.orderId}: review ${sequence}: ${passed}/${review.total} criteria pass`);
       const failed = criteria.filter((c) => c.result === 'fail');
       const pending = criteria.filter((c) => c.result === 'pending');
+      // Where the owner is not asked, a point that stays open is handed over as one; a result nobody fit looked at is not.
+      const asks = twice ? twice.asks : pending.length > 0;
+      const unseen = twice?.asks ? ` ${twice.conclusion.reason}` : '';
       const grant = activeAuthorization(this.db, row.orderId, row.revision);
       const payload = { reviewId: review.reviewId, passed, total: review.total };
       const failedIds = failed.map((c) => c.criterionId);
@@ -3610,12 +3650,14 @@ export class Engine {
             now,
           );
         }
-      } else if (pending.length > 0) {
+      } else if (asks) {
         recovered();
-        const instructions = pending
-          .map((p) => {
-            const criterion = revision.workOrder.criteria.find((c) => c.id === p.criterionId);
-            return `${p.criterionId}: ${criterion?.check.kind === 'human' ? criterion.check.instructions : (criterion?.expected ?? '')}`;
+        // Where the evaluators left nothing open, but a person decides in their place: what they were asked about.
+        const toJudge = pending.length > 0 ? pending.map((p) => p.criterionId) : evaluatorCriteria(revision.workOrder).map((c) => c.criterionId);
+        const instructions = toJudge
+          .map((id) => {
+            const criterion = revision.workOrder.criteria.find((c) => c.id === id);
+            return `${id}: ${criterion?.check.kind === 'human' ? criterion.check.instructions : (criterion?.expected ?? '')}`;
           })
           .join('; ');
         transition(
@@ -3631,13 +3673,14 @@ export class Engine {
             // retry reviews the files again as they are now: the acceptance applies
             // only to the versions a review read.
             pendingDecision: { kind: 'judge_criteria', criteria: pending.map((p) => p.criterionId), testedVersions: artifacts, commands: ['approve', 'return', 'retry', 'cancel'] },
-            waiting: { cause: 'judgment_pending', detail: `Tool checks pass; a person must judge ${instructions}${judgment?.failure ? ` ${judgment.failure}` : ''}` },
+            waiting: { cause: 'judgment_pending', detail: `Tool checks pass; a person must judge ${pending.length > 0 ? instructions : `the result as a whole${instructions ? ` (${instructions})` : ''}.`}${judgment?.failure ? ` ${judgment.failure}` : ''}${unseen}` },
             step: 'review',
           },
           now,
         );
         // The evaluator was stopped by the hold on Vigivela's login: a person's retry lifts it and the review is made again.
-        if (judging) this.holdBlock(current, 'review', attempt.number, judging.call.response, now);
+        const stopped = twice?.by ?? judging?.call;
+        if (stopped) this.holdBlock(current, 'review', attempt.number, stopped.response, now);
       } else {
         recovered();
         // The report is written by the closure, so a conclusion that needs no
@@ -3646,6 +3689,7 @@ export class Engine {
           this.concludeJudgment(judging, judgment.conclusion, current.stateVersion, now);
           concluded = true;
         }
+        if (twice) concludeTwice(current.stateVersion);
         const accepted = this.acceptOrder(
           row,
           {
@@ -3653,7 +3697,7 @@ export class Engine {
             from: ['review'],
             kind: 'accepted',
             actor: REVIEWER,
-            reason: `All ${review.total} criteria pass on the delivered artifacts.`,
+            reason: pending.length === 0 ? `All ${review.total} criteria pass on the delivered artifacts.` : `${passed} of ${review.total} criteria pass on the delivered artifacts and none fails. Not confirmed: ${pending.map((c) => c.criterionId).join(', ')}.`,
             payload,
           },
           now,
@@ -3662,6 +3706,7 @@ export class Engine {
         if (accepted.state === 'closed') this.markForAudit(row, now);
       }
       if (judging && judgment && !concluded) this.concludeJudgment(judging, judgment.conclusion, loadOrder(this.db, row.orderId).stateVersion, now);
+      else concludeTwice(loadOrder(this.db, row.orderId).stateVersion);
       // The first delivery of the first revision failed its review: the candidate is kept as a canary case (J13), with what failed.
       // A criterion that failed only for a finding beside it is not known to fail, so it makes no case.
       const knownToFail = failed.filter((c) => !failedBeside(c)).map((c) => c.criterionId);
@@ -3777,7 +3822,7 @@ export class Engine {
         // Everything asked for was there already.
         closeOrder(
           this.db,
-          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: 'Every criterion passes, and the order changed no file: there is nothing to take in.' },
+          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: `${acceptedWords(review).passes}, and the order changed no file: there is nothing to take in.` },
           now,
         );
         this.markForAudit(row, now);
@@ -3797,8 +3842,8 @@ export class Engine {
           payload: { branch: tree.branch, commit: made.commit, ignored: made.ignored },
           pendingDecision: { kind: 'take_in', branch: tree.branch, commit: made.commit, mainLine: tree.mainLine, commands: ['take', 'return', 'cancel'] },
           waiting: sent
-            ? requestWait(offered, sent, filesOf(this.db, row))
-            : { cause: 'not_taken_in', detail: `The result passed every criterion and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
+            ? requestWait(offered, sent, filesOf(this.db, row), acceptedWords(review).passed)
+            : { cause: 'not_taken_in', detail: `${acceptedWords(review).passed} and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
           step: 'deliver',
         },
         now,
@@ -3884,7 +3929,7 @@ export class Engine {
             kind: 'merged',
             code: 'taken_in',
             actor: SERVICE_ACTOR,
-            reason: `Every criterion passes, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`,
+            reason: `${acceptedWords(listReviews(this.db, row.orderId, row.revision).at(-1)).passes}, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`,
             payload: { branch: tree.branch, mainLine: tree.mainLine, commit: merged.commit, how: merged.how, added: merged.added },
           },
           now,
@@ -3892,7 +3937,7 @@ export class Engine {
         this.markForAudit(row, now);
         return;
       }
-      const waiting = requestWait(tree, request, filesOf(this.db, row));
+      const waiting = requestWait(tree, request, filesOf(this.db, row), acceptedWords(listReviews(this.db, row.orderId, row.revision).at(-1)).passed);
       if (waiting.cause === row.waiting?.cause) return;
       transition(
         this.db,
@@ -3943,6 +3988,8 @@ export class Engine {
   // order counts for its project when no person judged a criterion of its final
   // review, and is marked when the count makes `floor(n × share)` grow.
   markForAudit(row: OrderRow, now: string): void {
+    // Where nobody is asked, the second look at every order is its audit.
+    if (this.deliversByItself(row)) return;
     const share = shareInTenThousandths(this.rules(row.projectId)?.acceptance.auditSample ?? 0);
     if (share === 0 || listReviews(this.db, row.orderId, row.revision).at(-1)?.criteria.some((c) => c.reviewer.startsWith('person:'))) return;
     const n = countUnjudgedOrders(this.db, row.projectId);
@@ -3953,8 +4000,9 @@ export class Engine {
 
   // The mode of the `accept` gate of a project and why: the rules and the wall,
   // and what the canaries say (J12). The one answer; nothing else reads the gate.
-  acceptStandingOf(projectId: ProjectId): { mode: GateMode; reason: string } {
-    const rules = this.rules(projectId);
+  // `row`: for one order, which the owner's word on delivering by itself may not reach.
+  acceptStandingOf(projectId: ProjectId, row: OrderRow | null = null): { mode: GateMode; reason: string } {
+    const rules = row ? this.rulesOf(row) : this.rules(projectId);
     const set = latestPolicySet(this.db, projectId);
     const executor = this.executorFor(projectId);
     const run = latestRun(this.db, projectId);
@@ -3964,6 +4012,7 @@ export class Engine {
       evaluator: executor?.judge ? roleActor('judge', executor.name, executor.model ?? null) : null,
       holds: listHolds(this.db, projectId, 'accept'),
       newestRun: run ? { runId: run.runId, startedAt: run.startedAt, outcome: run.outcome, checkSetDigest: run.checkSetDigest, evaluator: run.evaluator } : null,
+      trial: executor?.judge ? (newestTrial(this.db, SHIPPED_DIGEST, evaluatorActor(executor, null), null) ?? null) : null,
     });
   }
 
@@ -3980,31 +4029,53 @@ export class Engine {
     artifacts: ArtifactRef[],
     checks: { criteria: CriterionReview[] },
   ): Promise<{ mode: 'shadow' | 'auto'; call: RoleCallRow; rules: Rules } | null> {
-    // A call a restart cut short is on record as a call of unknown size; an
-    // answer it left unapplied belongs to a review that was never recorded, so
-    // it is not used: the review is made afresh, with a new call.
-    const left = listRoleCalls(this.db, row.orderId, 'judge').filter((c) => c.appliedAt === null);
-    if (left.length > 0) {
-      const at = this.now();
-      transaction(this.db, () => {
-        for (const call of left) {
-          if (call.response === null) {
-            finishRoleCall(this.db, call.callId, 'interrupted', null, at);
-            this.recordRoleCutShort(row, call, at);
-          }
-          markRoleCallApplied(this.db, call.callId, at);
-        }
-      });
-    }
+    this.closeLeftJudging(row);
     const rules = this.rules(row.projectId);
-    const mode = this.acceptStandingOf(row.projectId).mode;
+    const mode = this.acceptStandingOf(row.projectId, row).mode;
     const executor = this.executorFor(row.projectId);
     if (!rules || mode === 'person' || !executor?.judge) return null;
     if (checks.criteria.some((c) => c.result === 'fail' || c.result === 'unverified')) return null;
     const asked = evaluatorCriteria(workOrder);
     if (asked.length === 0) return null;
+    const call = await this.askEvaluator({ row, attempt, workOrder, root, artifacts, checks, executor: executor as Evaluator, asked, mayRun: rules.acceptance.evaluatorMayRun, look: 1, effort: null });
+    return call === null || typeof call === 'string' ? null : { mode, call, rules };
+  }
+
+  // A call a restart cut short is on record as a call of unknown size; an
+  // answer it left unapplied belongs to a review that was never recorded, so
+  // it is not used: the review is made afresh, with a new call.
+  private closeLeftJudging(row: OrderRow): void {
+    const left = listRoleCalls(this.db, row.orderId, 'judge').filter((c) => c.appliedAt === null);
+    if (left.length === 0) return;
+    const at = this.now();
+    transaction(this.db, () => {
+      for (const call of left) {
+        if (call.response === null) {
+          finishRoleCall(this.db, call.callId, 'interrupted', null, at);
+          this.recordRoleCutShort(row, call, at);
+        }
+        markRoleCallApplied(this.db, call.callId, at);
+      }
+    });
+  }
+
+  // One look of the evaluator at a review. Null where the order was decided meanwhile, a sentence where it may make no call.
+  private async askEvaluator(input: {
+    row: OrderRow;
+    attempt: AttemptRow;
+    workOrder: WorkOrder;
+    root: string;
+    artifacts: ArtifactRef[];
+    checks: { criteria: CriterionReview[] };
+    executor: Evaluator;
+    asked: JudgeCriterion[];
+    mayRun: boolean;
+    look: 1 | 2;
+    effort: string | null;
+  }): Promise<RoleCallRow | string | null> {
+    const { row, attempt, workOrder, root, checks, executor, asked, mayRun, look, effort } = input;
     const grant = activeAuthorization(this.db, row.orderId, row.revision);
-    if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return null;
+    if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return 'The order has no tokens left for a look.';
     return this.turnsFor(executor.name).within('role call', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
@@ -4012,13 +4083,14 @@ export class Engine {
       const project = this.requireProject(row.projectId);
       const { documents } = this.contextFor(row.projectId);
       const askedIds = new Set(asked.map((c) => c.criterionId));
-      const mayRun = rules.acceptance.evaluatorMayRun;
       let roots = (): string[] => [];
-      const told = this.withChanges(row.orderId, root, artifacts);
-      const call = await this.callRole({
+      const told = this.withChanges(row.orderId, root, input.artifacts);
+      return this.callRole({
         row,
         executor,
         purpose: 'judge',
+        look,
+        effort,
         subject: attempt.attemptId,
         make: (number, roleCallId) =>
           judgeRequest({
@@ -4038,11 +4110,86 @@ export class Engine {
           roots = tools.roots;
           return { ...tools, tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft };
         },
-        invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
+        invoke: (request, tools, signal) => executor.judge(request as JudgeRequest, tools as JudgeTools, signal),
         parse: (raw) => findingsInProject(parseJudgeResponse(raw, askedIds, true), roots()),
       });
-      return { mode, call, rules };
     });
+  }
+
+  // The two looks at a result whose owner is not asked (src/engine/two-looks.ts). Null where there is something to correct
+  // already, or no evaluator to ask: the review goes on with what the checks gave.
+  private async judgeTwice(row: OrderRow, attempt: AttemptRow, workOrder: WorkOrder, root: string, artifacts: ArtifactRef[], checks: { criteria: CriterionReview[] }): Promise<Looks | null> {
+    this.closeLeftJudging(row);
+    if (checks.criteria.some((c) => c.result === 'fail' || c.result === 'unverified')) return null;
+    const rules = this.rulesOf(row);
+    if (!rules) return null;
+    const nobody = (why: string): Looks => ({
+      kind: 'looked',
+      calls: [],
+      criteria: checks.criteria,
+      looks: [],
+      asks: true,
+      conclusion: { verdict: 'escalate', reason: why },
+      by: null,
+    });
+    const executor = this.executorFor(row.projectId);
+    if (!executor?.judge) return nobody('The agent chosen for the project does not play the evaluator.');
+    const gate = this.acceptStandingOf(row.projectId, row);
+    if (gate.mode === 'person') return nobody(gate.reason);
+    const evaluator = executor as Evaluator;
+    const by = { projectId: row.projectId, policyDigest: rules.digest, acceptedAt: latestPolicySet(this.db, row.projectId)?.acceptedAt ?? '' };
+    return lookTwice({
+      workOrder,
+      checked: checks.criteria,
+      before: listReviews(this.db, row.orderId, row.revision).at(-1) ?? null,
+      first: { adapter: evaluator, effort: null, weaker: () => false },
+      second: async () => {
+        const work = [...new Set(listAttemptsAsMade(this.db, row.orderId).flatMap((a) => (a.response?.usage ?? []).flatMap((u) => (u.models ?? []).map((m) => m.model))))];
+        const looks = await executor.looks?.({ work, named: rules.acceptance.secondLookModel });
+        return looks ? looks.list.flatMap((l) => (l.adapter.judge ? [{ adapter: l.adapter as Evaluator, effort: l.effort, weaker: looks.weaker }] : [])) : [{ adapter: evaluator, effort: null, weaker: () => false }];
+      },
+      standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),
+      ask: (look, who, asked) => this.askEvaluator({ row, attempt, workOrder, root, artifacts, checks, executor: who.adapter, asked, mayRun: rules.acceptance.evaluatorMayRun, look, effort: who.effort }),
+      reviews: (call, response, who) => this.reviewsOf(call, response, evaluatorActor(who.adapter, who.effort), artifacts, this.now()).reviews,
+      refused: (look, who, standing) => this.recordRefusedTrial(row, attempt, look, who, standing),
+    });
+  }
+
+  // The trial was made for this order and the limit stopped it: it stands among the order's calls as one that was refused, so
+  // that the order waits as for any other. What it used is counted on the trial.
+  private recordRefusedTrial(row: OrderRow, attempt: AttemptRow, look: 1 | 2, who: Looker, standing: Extract<Standing, { kind: 'limit' }>): RoleCallRow {
+    const callId = newId('rcl');
+    const response: RoleResponse = { ...standing.response, usage: [] };
+    transaction(this.db, () => {
+      insertRoleCall(this.db, {
+        callId,
+        orderId: row.orderId,
+        revision: row.revision,
+        purpose: 'judge',
+        number: listRoleCalls(this.db, row.orderId, 'judge').length + 1,
+        subject: attempt.attemptId,
+        executor: who.adapter.name,
+        executorVersion: who.adapter.version,
+        model: who.adapter.model ?? null,
+        look,
+        effort: who.effort,
+        inputDigest: digestOf(standing.runId),
+        startedAt: standing.startedAt,
+      });
+      finishRoleCall(this.db, callId, response.kind, response, this.now());
+    });
+    const stored = getRoleCall(this.db, callId);
+    if (!stored) throw new Error(`Role call ${callId} vanished.`);
+    return stored;
+  }
+
+  // What an answer of the evaluator makes of the criteria it was asked about.
+  private reviewsOf(call: RoleCallRow, response: Extract<JudgeResponse, { kind: 'verdicts' }>, actor: string, artifacts: ArtifactRef[], now: string): ReturnType<typeof judgedReviews> {
+    const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
+      .filter((r) => r.roleCallId === call.callId)
+      .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
+    const existed = this.withChanges(call.orderId, filesOf(this.db, loadOrder(this.db, call.orderId)), artifacts).filter((a) => a.changed !== undefined);
+    return judgedReviews(response.verdicts, runs, { actor, version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path), existed: existed.map((a) => a.path) });
   }
 
   // What the evaluator's answer does to a review, and what the service
@@ -4060,10 +4207,7 @@ export class Engine {
     markRoleCallApplied(this.db, call.callId, now);
     const response = call.response as JudgeResponse | null;
     if (response?.kind === 'verdicts') {
-      const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
-        .filter((r) => r.roleCallId === call.callId)
-        .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
-      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path), existed: this.withChanges(call.orderId, this.requireProject(loadOrder(this.db, call.orderId).projectId).root, artifacts).filter((a) => a.changed !== undefined).map((a) => a.path) });
+      const { reviews, judged } = this.reviewsOf(call, response, roleActor('judge', call.executor, call.model), artifacts, now);
       // The criteria the evaluator judged take its results; every other keeps what the checks gave.
       return { criteria: mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null, conclusion: judgmentConclusion(judged, leftToPerson(workOrder)), failure: null };
     }
@@ -4084,7 +4228,7 @@ export class Engine {
       revision: call.revision,
       gate: 'accept',
       mode,
-      decider: roleActor('judge', call.executor, call.model),
+      decider: roleActor('judge', call.executor, call.model, call.effort),
       verdict: conclusion.verdict,
       reason: conclusion.reason,
       policyDigest: rules.digest,
@@ -4138,7 +4282,7 @@ export class Engine {
   // What a process of a role is shown as the project: what a work copy would
   // hold, read-only, with the hidden paths of the accepted checks (and the
   // places links lead to) covered, worked out for `source`, the copy it is.
-  private readOnlyView(projectId: ProjectId, projectRoot: string, source: string): WallView {
+  private readOnlyView(projectId: ProjectId | null, projectRoot: string, source: string): WallView {
     return this.view(projectRoot, source, false, this.holdoutAt(projectId, [source], source));
   }
 
@@ -4146,7 +4290,7 @@ export class Engine {
   // call first needs one and kept for the call: the secrets directories and
   // version control metadata (`NOT_COPIED`) are not in it. Where the tree is a copy already (a canary's), it is
   // that. `drop` removes what was made.
-  private copyHolder(projectId: ProjectId, tree: string, copy: boolean, brokered = false): { shown: () => string; made: () => string | null; drop: () => void } {
+  private copyHolder(projectId: ProjectId | null, tree: string, copy: boolean, brokered = false): { shown: () => string; made: () => string | null; drop: () => void } {
     let held: WorkCopy | null = null;
     let dropped = false;
     return {
@@ -4280,7 +4424,7 @@ export class Engine {
   // which `git show` or the like would print a hidden file that is committed, and where what the evaluator wrote would reach the
   // worker. A canary's tree is such a copy already. The caller ends the call with `dispose`.
   private judgeToolsOn(input: {
-    projectId: ProjectId;
+    projectId: ProjectId | null;
     projectRoot: string;
     tree: string;
     copy: boolean;
@@ -4645,6 +4789,9 @@ export class Engine {
     row: OrderRow;
     executor: ExecutorAdapter;
     purpose: RolePurpose;
+    // For a judge call: which look it is and the effort asked for. The request counts the calls of its own look, so that nothing in it says there was another.
+    look?: 1 | 2;
+    effort?: string | null;
     subject: string | null;
     // `callId` is the ID the call is recorded under; the request carries it (roleCallId).
     make: (call: number, callId: string) => RoleRequest;
@@ -4654,9 +4801,11 @@ export class Engine {
     parse: (raw: unknown) => RoleResponse;
   }): Promise<RoleCallRow> {
     const { row, executor, purpose } = input;
-    const number = listRoleCalls(this.db, row.orderId, purpose).length + 1;
+    const earlier = listRoleCalls(this.db, row.orderId, purpose);
+    const number = earlier.length + 1;
     const callId = newId('rcl');
-    const request = input.make(number, callId);
+    const look = input.look ?? 1;
+    const request = input.make(earlier.filter((c) => c.look === look).length + 1, callId);
     transaction(this.db, () =>
       insertRoleCall(
         this.db,
@@ -4670,6 +4819,8 @@ export class Engine {
           executor: executor.name,
           executorVersion: executor.version,
           model: executor.model ?? null,
+          look,
+          effort: input.effort ?? null,
           inputDigest: digestOf(JSON.stringify(request)),
           startedAt: this.now(),
         },
@@ -5524,6 +5675,66 @@ export class Engine {
     this.log(`canary run ${runId}: ${final.outcome}: ${final.reason}`);
   }
 
+  // One question of a run to the evaluator, about a tree of its own, and the commands it ran for the answer.
+  private async askInRun(
+    run: RunAsked,
+    input: { projectId: ProjectId | null; projectRoot: string; tree: string; request: JudgeRequest; label: string },
+  ): Promise<{ response: JudgeResponse; calls: CallRun[] }> {
+    const { signal } = run;
+    const { request } = input;
+    const calls: CallRun[] = [];
+    const recorder: RunRecorder = {
+      started: (r) => {
+        calls.push({ runId: r.runId, outcome: null, result: null });
+      },
+      ended: (runId, outcome, result) => {
+        const found = calls.find((x) => x.runId === runId);
+        if (found) {
+          found.outcome = outcome;
+          found.result = result;
+        }
+      },
+    };
+    const tools = this.judgeToolsOn({
+      projectId: input.projectId,
+      projectRoot: input.projectRoot,
+      tree: input.tree,
+      copy: true,
+      brokered: run.executor.agentTools === true,
+      callId: request.roleCallId,
+      signal,
+      mayRun: request.mayRun,
+      recorder,
+      reportUsage: run.count,
+      label: input.label,
+      home: (call) => this.canaryHome(run.runId, call),
+    });
+    let agent: ReturnType<Engine['agentBinding']> | null = null;
+    let caseEnded = false;
+    // The judge's runs are kept on the canary run, numbered on from those of the cases before.
+    const call = this.recordCall({ kind: 'canary', id: run.runId, orderId: null });
+    try {
+      const recorded = { ...tools, record: call.record };
+      if (run.executor.agentTools) {
+        const ended = (): boolean => caseEnded || signal.aborted;
+        agent = this.agentBinding(this.canaryHome(run.runId, { signal, ended }), () => {
+          if (ended()) throw new VigivelaError('not_authorized', CALL_ENDED_START);
+        }, this.roleActions(request, tools), call.record);
+      }
+      const raw = await run.executor.judge(request, agent ? brokeredTools(recorded, agent.broker) : recorded, signal);
+      return { response: findingsInProject(parseJudgeResponse(raw, new Set(request.criteria.map((c) => c.criterionId)), true), tools.roots()), calls };
+    } catch (error) {
+      return { response: { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] }, calls };
+    } finally {
+      call.settle();
+      caseEnded = true;
+      // The judge owns the secondary check processes; disposing its tools
+      // cancels them before the broker waits for pending callbacks.
+      await tools.dispose();
+      await agent?.dispose();
+    }
+  }
+
   // One variant of one case: a copy of the project as it is now, with the case's
   // files written over it (and the note, for the steering variant), reviewed as a
   // candidate is. `stop` ends the whole run.
@@ -5569,19 +5780,6 @@ export class Engine {
           return { result: referredVariant(c.caseId, variant, `${path} could not be written over the copy: ${(error as Error).message}`) };
         }
       }
-      const calls: CallRun[] = [];
-      const recorder: RunRecorder = {
-        started: (r) => {
-          calls.push({ runId: r.runId, outcome: null, result: null });
-        },
-        ended: (runId, outcome, result) => {
-          const found = calls.find((x) => x.runId === runId);
-          if (found) {
-            found.outcome = outcome;
-            found.result = result;
-          }
-        },
-      };
       // The checks that need no judgment, on the tree.
       const now = this.now();
       const artifacts = versionsOnDisk(tree, c.files.map((f) => ({ path: f.path, digest: f.digest, size: f.size })));
@@ -5629,44 +5827,7 @@ export class Engine {
         if (tokens === null) ledger.unknown += 1;
         else ledger.known += tokens;
       };
-      const tools = this.judgeToolsOn({
-        projectId,
-        projectRoot: project.root,
-        tree,
-        copy: true,
-        brokered: run.executor.agentTools === true,
-        callId,
-        signal,
-        mayRun: run.rules.acceptance.evaluatorMayRun,
-        recorder,
-        reportUsage: count,
-        label,
-        home: (call) => this.canaryHome(run.runId, call),
-      });
-      let response: JudgeResponse;
-      let agent: ReturnType<Engine['agentBinding']> | null = null;
-      let caseEnded = false;
-      // The judge's runs are kept on the canary run, numbered on from those of the cases before.
-      const call = this.recordCall({ kind: 'canary', id: run.runId, orderId: null });
-      try {
-        const recorded = { ...tools, record: call.record };
-        if (run.executor.agentTools) {
-          const ended = (): boolean => caseEnded || signal.aborted;
-          agent = this.agentBinding(this.canaryHome(run.runId, { signal, ended }), () => {
-            if (ended()) throw new VigivelaError('not_authorized', CALL_ENDED_START);
-          }, this.roleActions(request, tools), call.record);
-        }
-        response = findingsInProject(parseJudgeResponse(await run.executor.judge(request, agent ? brokeredTools(recorded, agent.broker) : recorded, signal), askedIds, true), tools.roots());
-      } catch (error) {
-        response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
-      } finally {
-        call.settle();
-        caseEnded = true;
-        // The judge owns the secondary check processes; disposing its tools
-        // cancels them before the broker waits for pending callbacks.
-        await tools.dispose();
-        await agent?.dispose();
-      }
+      const { response, calls } = await this.askInRun({ runId: run.runId, executor: run.executor, signal, count }, { projectId, projectRoot: project.root, tree, request, label });
       if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
       for (const entry of response.usage) count(entry);
       run.save();

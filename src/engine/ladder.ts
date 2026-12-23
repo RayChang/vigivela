@@ -5,7 +5,7 @@
 // The rules in force for a project are its accepted policy
 // (src/project/policy-file.ts). A project whose owner accepted none has no
 // rules: every gate is a person's and no cap applies, as before this module existed.
-import { failedBeside } from './judging.ts';
+import { failureName } from './judging.ts';
 import { BLOCK_KINDS, type BlockKind, type BlockStep, type Brief, type BriefOption, type DecisionCommand, type Gate, type GateMode, type PendingDecision, type PolicyLimits, type PolicyRules, type Review } from '../core/contracts.ts';
 import type { BlockRow } from '../store/blocks.ts';
 
@@ -43,6 +43,8 @@ export interface CanaryFacts {
   holds: readonly { reason: string; heldAt: string }[];
   // The project's newest canary run, open or ended.
   newestRun: { runId: string; startedAt: string; outcome: 'clean' | 'miss' | 'inconclusive' | 'interrupted' | null; checkSetDigest: string | null; evaluator: string } | null;
+  // This evaluator's newest trial with the cases that ship with Vigivela.
+  trial: { runId: string; startedAt: string; outcome: 'clean' | 'miss' | 'inconclusive' | 'interrupted' } | null;
 }
 
 // The mode of the `accept` gate and why. The only place that reads
@@ -53,6 +55,7 @@ export interface CanaryFacts {
 //   - `auto` only when the policy says `auto` and the newest run, started since
 //     the policy was accepted, with the same check set and the same evaluator, is clean;
 //   - `shadow` where the policy says `auto` and there is no such run, and where it says `shadow`.
+// Where orders are delivered without the owner, the evaluator's trial with the shipped cases stands in for that run.
 // Anything else is a person's.
 export function acceptStanding(rules: Rules | null, wallInForce: boolean, canaries: CanaryFacts): { mode: GateMode; reason: string } {
   if (!rules) return { mode: 'person', reason: 'No policy is accepted.' };
@@ -63,6 +66,12 @@ export function acceptStanding(rules: Rules | null, wallInForce: boolean, canari
   const mode = rules.gates.accept;
   if (mode === 'person') return { mode, reason: 'The accepted policy leaves the accept gate to a person.' };
   if (mode === 'shadow') return { mode, reason: 'The accepted policy puts the accept gate in shadow.' };
+  if (rules.deliversByItself) {
+    const { trial } = canaries;
+    if (trial?.outcome === 'clean') return { mode: 'auto', reason: `The policy says auto, and this evaluator failed every known fault of the cases that ship with Vigivela (${trial.runId}, ${trial.startedAt}).` };
+    const until = 'The policy says auto, but the gate acts as shadow until this evaluator has a clean trial with the cases that ship with Vigivela.';
+    return { mode: 'shadow', reason: `${until} ${trial ? `The newest (${trial.runId}) ended as ${trial.outcome}.` : 'It has none yet: one is made when an order is to be judged.'}` };
+  }
   const run = canaries.newestRun;
   const needed = 'The policy says auto, but the gate acts as shadow until a canary run is clean (vigivela canaries run).';
   if (!run || run.startedAt <= canaries.acceptedAt) return { mode: 'shadow', reason: `${needed} No run was made since the policy was accepted.` };
@@ -78,10 +87,7 @@ export function acceptMode(rules: Rules | null, wallInForce: boolean, canaries: 
   return acceptStanding(rules, wallInForce, canaries).mode;
 }
 
-// What a review failed. A criterion that failed only for a finding beside it is told apart by the files at fault: after
-// its own failure, or a finding in another file, that is a new fault and not the same one again.
-const failures = (review: Review): string[] =>
-  review.criteria.filter((c) => c.result === 'fail').map((c) => (failedBeside(c) ? `${c.criterionId} (beside it, in ${c.evidence?.args.beside})` : c.criterionId)).sort();
+const failures = (review: Review): string[] => review.criteria.filter((c) => c.result === 'fail').map(failureName).sort();
 
 // Whether a failed review stops the work loop. `reviews` are the reviews of the
 // order, across its revisions, oldest first, the failed one last. The count is

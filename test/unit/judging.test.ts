@@ -181,8 +181,9 @@ test('a finding still counts when its path is whole, quoted or followed by a lin
     return r.kind === 'verdicts' ? (r.findings ?? []).map((f) => f.path) : [];
   };
   assert.deepEqual(pathsOf('/work/att_1/tree/a.ts', ' `/work/src/a.ts` ', '/worker/a.ts', 'a.ts'), ['a.ts', 'src/a.ts', '/worker/a.ts', 'a.ts']);
-  const none = { kind: 'verdicts' as const, verdicts: [], usage: [] };
-  assert.equal(findingsInProject(none, ['/work']), none);
+  // The words as well: they may be read far from this machine.
+  const said = findingsInProject({ kind: 'verdicts', verdicts: [verdict('P', 'pass', []), { ...verdict('Q', 'fail', []), note: 'cat /work/att_1/tree/a.ts in /work, not /worker/b.ts' }], usage: [] }, ['/work', '/work/att_1/tree']);
+  assert.equal(said.kind === 'verdicts' ? said.verdicts[1]?.note : '', 'cat a.ts in the project, not /worker/b.ts');
   for (const path of ['a.ts', './a.ts', 'a.ts:3', 'a.ts:3-9', 'a.ts:3:14']) {
     const { judged, reviews } = judgedReviews([verdict('P', 'pass', ['run_ok']), verdict('Q', 'pass', ['run_ok'])], [done('run_ok')], { actor: 'e', version: 'v', now: '' }, { findings: answer(path).findings, candidate: ['a.ts'] });
     assert.deepEqual(judged.map((j) => [j.kind, j.note]), [['fail', 'Broken beside the criterion: a.ts: x'], ['pass', 'Q noted']], path);

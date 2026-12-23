@@ -28,6 +28,7 @@ const CLEAN: CanaryFacts = {
   evaluator: 'evaluator:scripted:default',
   holds: [],
   newestRun: { runId: 'cnr_1', startedAt: T(1), outcome: 'clean', checkSetDigest: 'sha256:checks', evaluator: 'evaluator:scripted:default' },
+  trial: null,
 };
 
 test('the accept gate is in the mode of the policy only with rules, a wall and acceptance.evaluatorMayJudge; otherwise a person\'s', () => {

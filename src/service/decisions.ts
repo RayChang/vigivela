@@ -20,6 +20,7 @@ import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
 import { filesOf } from '../engine/ordertree.ts';
 import type { TakeResult } from '../engine/repository.ts';
+import { acceptedWords } from '../engine/judging.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { goingOnFrom, transition } from '../engine/transitions.ts';
@@ -255,7 +256,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
           from: ['waiting_for_person'],
           kind: 'approval',
           actor,
-          reason: `A person accepted ${pending.criteria.join(', ')} on ${tested}; all ${judged.total} criteria pass.`,
+          reason: `A person accepted ${pending.criteria.join(', ') || 'the result'} on ${tested}; all ${judged.total} criteria pass.`,
           payload: { approved: 'criteria', reviewId: review.reviewId, criteria: pending.criteria, replaced },
         },
         now,
@@ -329,7 +330,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     // A person returned a judged candidate: it is kept as a canary case (J13),
     // with the criteria they judged as the ones known to fail.
     const returned = getRevision(ctx.db, row.orderId, row.revision);
-    if (returned) {
+    if (returned && pending.criteria.length > 0) {
       ctx.engine.keepCanary({
         projectId: row.projectId,
         orderId: row.orderId,
@@ -391,7 +392,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
           kind: 'taken_in',
           code: 'taken_in',
           actor,
-          reason: `Every criterion passes, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`,
+          reason: `${acceptedWords(listReviews(ctx.db, row.orderId, row.revision).at(-1)).passes}, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`,
           payload: { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, how: 'said' },
         },
         now,
@@ -412,7 +413,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         kind: 'taken_in',
         code: 'taken_in',
         actor,
-        reason: `Every criterion passes, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
+        reason: `${acceptedWords(listReviews(ctx.db, row.orderId, row.revision).at(-1)).passes}, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
         payload: { branch: tree.branch, mainLine: tree.mainLine, commit: taken.commit, already: taken.already, merged: taken.merged, left: taken.left },
       },
       now,

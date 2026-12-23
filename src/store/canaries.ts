@@ -140,8 +140,10 @@ export function insertRun(
   db: Database,
   run: Pick<CanaryRun, 'runId' | 'projectId' | 'policyDigest' | 'checkSetDigest' | 'evaluator' | 'startedAt'>,
   circumstances: { walls: string | null; accountFingerprint: string | null } | null = null,
+  // The digest of the shipped cases, for a trial with them.
+  casesDigest: string | null = null,
 ): void {
-  db.query('INSERT INTO canary_runs (run_id, project_id, policy_digest, check_set_digest, evaluator, started_at, walls, vigivela_version, account_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+  db.query('INSERT INTO canary_runs (run_id, project_id, policy_digest, check_set_digest, evaluator, started_at, walls, vigivela_version, account_fingerprint, cases_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
     run.runId,
     run.projectId,
     run.policyDigest,
@@ -151,6 +153,7 @@ export function insertRun(
     circumstances?.walls ?? null,
     VERSION,
     circumstances?.accountFingerprint ?? null,
+    casesDigest,
   );
 }
 
@@ -181,10 +184,39 @@ export function getRun(db: Database, runId: string): CanaryRun | undefined {
   return row ? toRun(row) : undefined;
 }
 
-// The project's newest run, open or ended.
+// The project's newest run with its own cases, open or ended.
 export function latestRun(db: Database, projectId: string): CanaryRun | undefined {
-  const row = db.query<RawRun, [string]>('SELECT * FROM canary_runs WHERE project_id = ? ORDER BY rowid DESC LIMIT 1').get(projectId);
+  const row = db.query<RawRun, [string]>('SELECT * FROM canary_runs WHERE project_id = ? AND cases_digest IS NULL ORDER BY rowid DESC LIMIT 1').get(projectId);
   return row ? toRun(row) : undefined;
+}
+
+// A trial of an evaluator with the cases that ship with Vigivela, as it ended.
+export interface Trial {
+  runId: string;
+  startedAt: string;
+  outcome: CanaryOutcome;
+  reason: string;
+  // The model that answered; null where the agent named none.
+  answered: string | null;
+  notOffered: boolean;
+  accountFingerprint: string | null;
+}
+
+// The newest ended trial of the evaluator, made on this machine for whatever project. With `answered`, one in which another model answered is passed over.
+export function newestTrial(db: Database, casesDigest: string, evaluator: string, answered: string | null): Trial | undefined {
+  const row = db
+    .query<{ run_id: string; started_at: string; outcome: string; reason: string | null; answered: string | null; not_offered: number; account_fingerprint: string | null }, [string, string, string | null, string | null]>(
+      `SELECT run_id, started_at, outcome, reason, answered, not_offered, account_fingerprint FROM canary_runs
+       WHERE cases_digest = ? AND evaluator = ? AND ended_at IS NOT NULL AND (? IS NULL OR answered IS NULL OR answered = ?) ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(casesDigest, evaluator, answered, answered);
+  if (!row) return undefined;
+  const outcome = CANARY_OUTCOMES.find((o) => o === row.outcome) ?? 'inconclusive';
+  return { runId: row.run_id, startedAt: row.started_at, outcome, reason: row.reason ?? '', answered: row.answered, notOffered: row.not_offered === 1, accountFingerprint: row.account_fingerprint };
+}
+
+export function markTrial(db: Database, runId: string, found: { answered: string | null; notOffered: boolean }): void {
+  db.query('UPDATE canary_runs SET answered = ?, not_offered = ? WHERE run_id = ?').run(found.answered, found.notOffered ? 1 : 0, runId);
 }
 
 // Runs a restart found open: the service that made them is gone.

@@ -3,7 +3,7 @@
 // later slice can replay a judgment with no order: the request, the verdict
 // mapping and the conclusion are functions of the files to read, the agreement
 // and a recorder of runs.
-import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, WorkOrder } from '../core/contracts.ts';
+import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, Review, WorkOrder } from '../core/contracts.ts';
 import type { ContextDocument } from '../executor/adapter.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import type { CriterionVerdict, JudgeAnswer, JudgeArtifact, JudgeCriterion, JudgeFinding, JudgeRequest, JudgeResponse } from '../executor/roles.ts';
@@ -118,15 +118,25 @@ export function judgeVerdict(verdict: CriterionVerdict, callRuns: readonly CallR
 }
 
 // An agent with file tools of its own sees absolute paths and may answer with one: `roots` are the places
-// the project stood at for the call. The answer is kept with the path in the project.
+// the project stood at for the call. The answer is kept with the path in the project, its words as well: they may be read
+// far from this machine.
 export function findingsInProject(response: JudgeResponse, roots: readonly string[]): JudgeResponse {
-  if (response.kind !== 'verdicts' || !response.findings) return response;
+  if (response.kind !== 'verdicts') return response;
+  const longest = [...roots].sort((a, b) => b.length - a.length);
+  const words = (text: string): string =>
+    longest.reduce((left, root) => {
+      const [head = '', ...rest] = left.split(root);
+      // Only the place itself: "/worker" is not in "/work".
+      return rest.reduce((said, next) => (next.startsWith('/') ? said + next.slice(1) : /^[\w-]/.test(next) ? said + root + next : `${said}the project${next}`), head);
+    }, text);
+  const verdicts = response.verdicts.map((v) => ({ ...v, note: words(v.note) }));
+  if (!response.findings) return { ...response, verdicts };
   const inProject = (raw: string): string => {
     const path = raw.trim().replace(/^`(.*)`$/, '$1');
     const root = roots.find((r) => path.startsWith(`${r}/`));
     return root === undefined ? path : path.slice(root.length + 1);
   };
-  return { ...response, findings: response.findings.map((f) => ({ ...f, path: inProject(f.path) })) };
+  return { ...response, verdicts, findings: response.findings.map((f) => ({ ...f, path: inProject(f.path), what: words(f.what) })) };
 }
 
 // The path of the candidate a finding names, a line number after it left aside; null where it names none.
@@ -158,6 +168,59 @@ const told = (findings: readonly JudgeFinding[]): string => findings.map((f) => 
 
 // Whether a criterion failed only for a finding beside it: its own verdict was not `fail`.
 export const failedBeside = (c: CriterionReview): boolean => c.result === 'fail' && c.evidence?.tool === 'evaluator' && c.evidence.args.verdict !== 'fail';
+
+// What a review says of a criterion that failed, so that two reviews can be compared. A finding beside the criterion is told
+// apart by the files at fault, and what only the second look failed by that: after another failure it is a new fault.
+export const failureName = (c: CriterionReview): string =>
+  `${failedBeside(c) ? `${c.criterionId} (beside it, in ${c.evidence?.args.beside})` : c.criterionId}${bySecondLook(c) ? ' (at the second look)' : ''}`;
+
+export const bySecondLook = (c: CriterionReview): boolean => c.evidence?.tool === 'evaluator' && c.evidence.args.look === 'second';
+
+// The points of an accepted result that nothing confirmed.
+export const openPoints = (review: Pick<Review, 'criteria'> | null | undefined): string[] => (review?.criteria ?? []).filter((c) => c.result !== 'pass').map((c) => c.criterionId);
+
+// How an accepted result is spoken of, in the two forms the sentences take.
+export function acceptedWords(review: Pick<Review, 'criteria'> | null | undefined): { passes: string; passed: string } {
+  const open = openPoints(review);
+  if (open.length === 0) return { passes: 'Every criterion passes', passed: 'The result passed every criterion' };
+  const but = `(not confirmed: ${open.join(', ')})`;
+  return { passes: `Everything that could be checked passes ${but}`, passed: `The result passed everything that could be checked ${but}` };
+}
+
+// What the second look is asked about: the evaluator's criteria, as at the first. Where there is none, what programs
+// checked, with what they found; and where there is none of that either, what is left to a person, of which only a fault counts.
+export function secondLookCriteria(workOrder: WorkOrder, checked: readonly CriterionReview[]): JudgeCriterion[] {
+  const own = evaluatorCriteria(workOrder);
+  if (own.length > 0) return own;
+  const byProgram = workOrder.criteria.filter((c) => !isHuman(c));
+  return (byProgram.length > 0 ? byProgram : workOrder.criteria).map((c) => ({
+    criterionId: c.id,
+    expected: c.expected,
+    procedure: isHuman(c)
+      ? c.check.instructions
+      : `A program checked this and reported: ${checked.find((r) => r.criterionId === c.id)?.evidence?.observed ?? 'it passes'} Find out whether the work does what was expected, and not only what the program looked at.`,
+  }));
+}
+
+// A review's criteria after both looks. `before` is the review before it of the same agreement.
+//   - What the second look fails goes back like any other failure, though the first passed it.
+//   - What it failed in the review before as well, and the first passes, the two cannot settle: with nothing else at fault the
+//     point stays open (`pending`), with what the second saw.
+//   - What the first could not judge takes the second's pass.
+export function afterBothLooks(checked: readonly CriterionReview[], first: readonly CriterionReview[], second: readonly CriterionReview[], agreed: WorkOrder, before: Pick<Review, 'criteria'> | null): CriterionReview[] {
+  const mayPass = new Set(evaluatorCriteria(agreed).map((c) => c.criterionId));
+  const failedBefore = new Set((before?.criteria ?? []).filter((c) => c.result === 'fail' && bySecondLook(c)).map(failureName));
+  const merged = checked.map((own): { review: CriterionReview; again: CriterionReview | null } => {
+    const base = first.find((r) => r.criterionId === own.criterionId) ?? own;
+    const found = second.find((r) => r.criterionId === own.criterionId);
+    if (!found?.evidence || base.result === 'fail') return { review: base, again: null };
+    const said: CriterionReview = { ...found, evidence: { ...found.evidence, args: { ...found.evidence.args, look: 'second' } } };
+    if (said.result === 'fail') return { review: said, again: base.result === 'pass' && failedBefore.has(failureName(said)) ? { ...said, result: 'pending', testedVersion: null, reviewer: 'person' } : null };
+    return { review: said.result === 'pass' && base.result === 'pending' && mayPass.has(own.criterionId) ? said : base, again: null };
+  });
+  const settled = merged.some(({ review, again }) => review.result === 'fail' && again === null);
+  return merged.map(({ review, again }) => (settled ? review : (again ?? review)));
+}
 
 // The review's entries for the criteria the evaluator judged. Each carries
 // evidence of tool `evaluator`; a criterion left pending keeps reviewer `person`.

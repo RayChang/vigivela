@@ -1,0 +1,163 @@
+// Judging a result that nobody is asked about (src/engine/two-looks.ts): who looks, what becomes of a look that fails, and
+// what the two together make of the criteria.
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import type { CriterionReview, WorkOrder } from '../../src/core/contracts.ts';
+import type { JudgeCriterion, JudgeResponse } from '../../src/executor/roles.ts';
+import { judgedReviews, type CallRun } from '../../src/engine/judging.ts';
+import { reviewStop } from '../../src/engine/ladder.ts';
+import { agreementOf, SHIPPED_CASES, type ShippedCase } from '../../src/engine/shipped-cases.ts';
+import type { Evaluator, Standing } from '../../src/engine/trials.ts';
+import { lookTwice, type Looker, type Looks, type LooksInput } from '../../src/engine/two-looks.ts';
+import type { RoleCallRow } from '../../src/store/roles.ts';
+import type { OrderId, ProjectId } from '../../src/core/ids.ts';
+
+const T = '2026-12-23T00:00:00.000Z';
+const base = agreementOf(SHIPPED_CASES[0] as ShippedCase, { projectId: 'prj_t' as ProjectId, orderId: 'ord_t' as OrderId });
+const byProgram = { id: 'A', expected: 'a.txt says ok', check: { kind: 'tool' as const, tool: 'text_contains' as const, path: 'a.txt', text: 'ok' } };
+const judged = (id: string) => ({ id, expected: `${id} is right`, check: { kind: 'human' as const, instructions: `Try ${id}.`, procedure: `Run ${id}.` } });
+const agreed = (criteria: WorkOrder['criteria']): WorkOrder => ({ ...base, criteria });
+const passes = (id: string): CriterionReview => ({ criterionId: id, result: 'pass', testedVersion: 'v', evidence: { tool: 'text_contains', args: {}, passed: true, observed: 'a.txt contains "ok"', testedDigest: null, checkedAt: T }, reviewer: 'vigivela:reviewer' });
+const open = (id: string): CriterionReview => ({ criterionId: id, result: 'pending', testedVersion: null, evidence: null, reviewer: 'person' });
+
+type Said = 'pass' | 'fail' | 'cannot_judge' | { beside: string } | { response: Record<string, unknown> };
+type Way = { model: string; answers?: string; says: Said[]; standing?: Standing; again?: Standing; weak?: boolean };
+
+const trial = { runId: 'cnr_t', startedAt: T, outcome: 'clean' as const, reason: 'fine', answered: null, notOffered: false, accountFingerprint: null };
+const CLEAN: Standing = { kind: 'clean', trial };
+const MISSED: Standing = { kind: 'not_clean', trial: { ...trial, outcome: 'miss', reason: 'it passed a known fault' } };
+
+// Play a review: `ways[0]` is the first look, the others are the ways of the second. Every call is told as "look:model".
+async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[] | null = null): Promise<{ looks: Looks; asked: string[]; criteria: JudgeCriterion[][] }> {
+  const asked: string[] = [];
+  const criteria: JudgeCriterion[][] = [];
+  const said = new Map(ways.map((w) => [w.model, [...w.says]]));
+  const wayOf = (who: Looker): Way => ways.find((w) => w.model === who.adapter.model) as Way;
+  const looker = (w: Way): Looker => ({ adapter: { name: 'fake', version: '1', capabilities: [], model: w.model } as unknown as Evaluator, effort: null, weaker: () => w.weak === true });
+  const input: LooksInput = {
+    workOrder,
+    checked: workOrder.criteria.map((c) => (c.check.kind === 'human' ? open(c.id) : passes(c.id))),
+    before: before ? { criteria: before } : null,
+    first: looker(ways[0] as Way),
+    second: async () => ways.slice(1).map(looker),
+    standing: async (who, answered) => (answered === null ? (wayOf(who).standing ?? CLEAN) : (wayOf(who).again ?? CLEAN)),
+    ask: async (look, who, list) => {
+      asked.push(`${look}:${who.adapter.model}`);
+      criteria.push(list);
+      const next = said.get(who.adapter.model ?? '')?.shift();
+      assert.ok(next, `${who.adapter.model} was asked once too often`);
+      const usage = [{ callId: 'c', phase: 'evaluation', source: 's', inputTokens: 1, outputTokens: 1, totalTokens: 2, models: [{ model: wayOf(who).answers ?? who.adapter.model, outputTokens: 1 }] }];
+      const verdict = typeof next === 'string' ? next : 'pass';
+      const response =
+        typeof next === 'object' && 'response' in next
+          ? { usage: [], ...next.response }
+          : { kind: 'verdicts', usage, verdicts: list.map((c) => ({ criterionId: c.criterionId, verdict, runs: ['r'], note: `${verdict} by ${who.adapter.model}` })), ...(typeof next === 'object' ? { findings: [{ criterionId: list[0]?.criterionId, path: next.beside, what: 'broken' }] } : {}) };
+      return { callId: `${asked.length}`, response } as unknown as RoleCallRow;
+    },
+    reviews: (_call, response, who) => {
+      const run: CallRun = { runId: 'r', outcome: 'completed', result: { runId: 'r', exitCode: 0, signal: null, timedOut: false, durationMs: 1, outputBytes: 0, outputDigest: 'd', outputTail: '' } };
+      return judgedReviews((response as Extract<JudgeResponse, { kind: 'verdicts' }>).verdicts, [run], { actor: `evaluator:fake:${who.adapter.model}`, version: 'v', now: T }, { findings: response.findings ?? [], candidate: ['a.txt', 'b.txt'] }).reviews;
+    },
+    refused: () => ({ callId: 'refused', response: { kind: 'unavailable', reason: 'quota', detail: 'limit', passes: { until: null }, usage: [] } }) as unknown as RoleCallRow,
+  };
+  return { looks: await lookTwice(input), asked, criteria };
+}
+
+const looked = (l: Looks): Extract<Looks, { kind: 'looked' }> => {
+  assert.equal(l.kind, 'looked');
+  return l as Extract<Looks, { kind: 'looked' }>;
+};
+const results = (l: Looks): Record<string, string> => Object.fromEntries(looked(l).criteria.map((c) => [c.criterionId, c.result]));
+const WORK = agreed([byProgram, judged('J')]);
+const LIMIT = { response: { kind: 'unavailable', reason: 'quota', detail: 'limit', passes: { until: null } } };
+const NOT_OFFERED = { response: { kind: 'error', message: 'no such model', retryable: false, notOffered: true } };
+const FAILED = { response: { kind: 'error', message: 'broke off', retryable: true } };
+
+test('a result is looked at twice; a second look that finds a fault sends it back, and one after a first fault is not made', async () => {
+  const good = await play(WORK, [{ model: 'mid', says: ['pass'] }, { model: 'big', says: ['pass'] }]);
+  assert.deepEqual(good.asked, ['1:mid', '2:big']);
+  assert.deepEqual(results(good.looks), { A: 'pass', J: 'pass' });
+  assert.deepEqual(good.criteria[1], good.criteria[0], 'the second is asked what the first was');
+  assert.equal(looked(good.looks).conclusion.verdict, 'allow');
+  assert.deepEqual(looked(good.looks).looks.map((l) => [l.look, l.evaluator, l.model, l.why]), [[1, 'evaluator:fake:mid', 'mid', null], [2, 'evaluator:fake:big', 'big', null]]);
+
+  const caught = await play(WORK, [{ model: 'mid', says: ['pass'] }, { model: 'big', says: ['fail'] }]);
+  assert.deepEqual(results(caught.looks), { A: 'pass', J: 'fail' });
+  assert.equal(looked(caught.looks).criteria[1]?.reviewer, 'evaluator:fake:big');
+  assert.equal(looked(caught.looks).conclusion.verdict, 'deny');
+
+  const early = await play(WORK, [{ model: 'mid', says: ['fail'] }, { model: 'big', says: [] }]);
+  assert.deepEqual(early.asked, ['1:mid']);
+  assert.deepEqual(results(early.looks), { A: 'pass', J: 'fail' });
+});
+
+test('what only the second look fails again after the correction stays open; a new fault, or one beside another, goes back', async () => {
+  const ways = (second: Said, first: Said = 'pass'): Way[] => [{ model: 'mid', says: [first] }, { model: 'big', says: [second] }];
+  const once = looked((await play(WORK, ways('fail'))).looks).criteria;
+  const again = await play(WORK, ways('fail'), once);
+  assert.deepEqual(results(again.looks), { A: 'pass', J: 'pending' });
+  assert.equal(looked(again.looks).criteria[1]?.evidence?.observed, 'fail by big', 'what it saw stays with the point');
+  assert.match(looked(again.looks).conclusion.reason, /Not confirmed: J\./);
+
+  // The first cannot judge it: then nothing speaks for the work, and it is a known fault.
+  assert.deepEqual(results((await play(WORK, ways('fail', 'cannot_judge'), once)).looks), { A: 'pass', J: 'fail' });
+  // Beside the criterion this time, and then in another file: each a fault of its own.
+  const beside = looked((await play(WORK, ways({ beside: 'a.txt' }), once)).looks).criteria;
+  assert.equal(beside[1]?.result, 'fail');
+  assert.equal(results((await play(WORK, ways({ beside: 'b.txt' }), beside)).looks).J, 'fail');
+  assert.equal(results((await play(WORK, ways({ beside: 'a.txt' }), beside)).looks).J, 'pending');
+
+  // Such a pair of reviews is no standstill: the first look failed the criterion, and then the second did.
+  const review = (criteria: CriterionReview[]) => ({ reviewId: 'rev', revision: 1, attempt: 1, candidate: 1, artifacts: [], criteria, passed: 0, total: 2, createdAt: T });
+  const firstFailed = looked((await play(WORK, ways('pass', 'fail'))).looks).criteria;
+  const limits = { reviewRounds: 9 } as Parameters<typeof reviewStop>[1];
+  assert.equal(reviewStop([review(firstFailed), review(once)], limits), null);
+  assert.equal(reviewStop([review(once), review(once)], limits)?.kind, 'no_progress');
+});
+
+test('a point neither could judge stays open, one the second could is settled, and what programs check is looked at too', async () => {
+  const ways = (first: Said, second: Said): Way[] => [{ model: 'mid', says: [first] }, { model: 'big', says: [second] }];
+  assert.equal(results((await play(WORK, ways('cannot_judge', 'cannot_judge'))).looks).J, 'pending');
+  assert.equal(results((await play(WORK, ways('cannot_judge', 'pass'))).looks).J, 'pass');
+
+  const tools = await play(agreed([byProgram]), [{ model: 'mid', says: [] }, { model: 'big', says: ['cannot_judge'] }]);
+  assert.deepEqual(tools.asked, ['2:big'], 'the first has no question');
+  assert.match(tools.criteria[0]?.[0]?.procedure ?? '', /a\.txt contains "ok"/);
+  assert.deepEqual(results(tools.looks), { A: 'pass' }, 'the program passed it, and that stays');
+  assert.equal(results((await play(agreed([byProgram]), [{ model: 'mid', says: [] }, { model: 'big', says: ['fail'] }])).looks).A, 'fail');
+
+  // Only a person can confirm it: an evaluator can find a fault there, and no more.
+  const device = agreed([{ id: 'D', expected: 'It prints', check: { kind: 'human', instructions: 'Print it.', procedure: 'Print it.', needsPerson: { by: 'evaluator', reason: 'a printer' } } }]);
+  assert.equal(results((await play(device, [{ model: 'mid', says: [] }, { model: 'big', says: ['pass'] }])).looks).D, 'pending');
+  assert.equal(results((await play(device, [{ model: 'mid', says: [] }, { model: 'big', says: ['fail'] }])).looks).D, 'fail');
+});
+
+test('a model that is not to be had, a weaker one or one with a bad trial gives way to the next; a failed look is made once more; a limit waits', async () => {
+  const second = async (...ways: Way[]): Promise<{ looks: Looks; asked: string[] }> => play(WORK, [{ model: 'mid', says: ['pass'] }, ...ways]);
+  const next: Way = { model: 'more', says: ['pass'] };
+  for (const big of [{ says: [NOT_OFFERED] }, { says: ['pass'], weak: true }, { says: ['pass'], again: MISSED }] as Partial<Way>[]) {
+    assert.deepEqual((await second({ model: 'big', says: [], ...big }, next)).asked, ['1:mid', '2:big', '2:more']);
+  }
+  assert.deepEqual((await second({ model: 'big', says: [], standing: MISSED }, next)).asked, ['1:mid', '2:more']);
+
+  assert.deepEqual((await second({ model: 'big', says: [FAILED, 'pass'] })).asked, ['1:mid', '2:big', '2:big']);
+  const one = await second({ model: 'big', says: [FAILED, FAILED] }, { model: 'more', says: [] });
+  assert.deepEqual([looked(one.looks).asks, looked(one.looks).conclusion.verdict], [false, 'allow']);
+  assert.match(looked(one.looks).conclusion.reason, /by one evaluator only\. .*broke off/);
+  assert.match(looked(one.looks).looks[1]?.why ?? '', /broke off/);
+
+  assert.equal((await second({ model: 'big', says: [LIMIT] })).looks.kind, 'waits');
+  const stopped = await second({ model: 'big', says: [], standing: { kind: 'limit', runId: 'cnr_l', startedAt: T, response: { kind: 'unavailable', reason: 'quota', detail: 'limit', usage: [] } } });
+  assert.equal(stopped.looks.kind === 'waits' && stopped.looks.on.callId, 'refused');
+
+  // A person decides where one of the two let a known fault through in its trial, or where neither answers.
+  const persons: Way[][] = [
+    [{ model: 'mid', says: [], standing: MISSED }, { model: 'big', says: ['pass'] }],
+    [{ model: 'mid', says: ['pass'] }, { model: 'big', says: [], standing: MISSED }],
+    [{ model: 'mid', says: [FAILED, FAILED] }, { model: 'big', says: [FAILED, FAILED] }],
+  ];
+  for (const ways of persons) {
+    const { looks } = await play(WORK, ways);
+    assert.deepEqual([looked(looks).asks, looked(looks).conclusion.verdict], [true, 'escalate']);
+  }
+});

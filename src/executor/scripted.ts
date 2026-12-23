@@ -108,6 +108,8 @@
 //              { "respond": "wait" }
 //              { "when": { "requestContains": text }, "then": RoleStep, "else": RoleStep }
 //              { "when": { "model": name }, "then": RoleStep, "else": RoleStep }  -- the model it is set to for a look
+//              { "when": { "firstOf": name }, "then": RoleStep, "else": RoleStep }  -- holds once for each name, whatever order
+//                  or trial asks first: a trial has orders of its own, each at call 1
 //              { "when": { "readContains": { "path", "text" } }, "then": RoleStep, "else": RoleStep }
 //                  -- holds when the role's own `read` tool returns a file that contains the text; a file
 //                     it cannot read (missing, kept from it) does not hold
@@ -144,6 +146,7 @@ interface ScriptOptions {
   weaker: readonly string[];
   // Set in the executor of a look.
   look: LookChoice;
+  roleCalls: { made: number; met: Set<string> };
 }
 
 function bad(path: string, message: string): never {
@@ -263,8 +266,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
   private readonly traceTo: string | null;
-  // The role calls this executor has been given.
-  private roleCalls = 0;
+  // The role calls this executor has been given, those of its looks with them.
+  private readonly roleCalls: { made: number; met: Set<string> };
 
   constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[], options: Partial<ScriptOptions> = {}) {
     this.name = name;
@@ -277,10 +280,11 @@ export class ScriptedExecutor implements ExecutorAdapter {
     this.recordTo = options.record ?? null;
     this.traceTo = options.trace ?? null;
     this.look = options.look ?? null;
+    this.roleCalls = options.roleCalls ?? { made: 0, met: new Set() };
     const looks = options.looks ?? [];
     if (looks.length > 0) {
       this.looks = async () => ({
-        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look }) })),
+        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
         weaker: (answered) => answered !== null && (options.weaker ?? []).includes(answered),
       });
     }
@@ -364,6 +368,10 @@ export class ScriptedExecutor implements ExecutorAdapter {
           holds = false;
         }
       }
+      if (holds && typeof when.firstOf === 'string') {
+        holds = !this.roleCalls.met.has(when.firstOf);
+        this.roleCalls.met.add(when.firstOf);
+      }
       step = holds ? step.then : step.else;
     }
     if (!isRecord(step)) return `${request.purpose} step ${request.call} resolves to nothing`;
@@ -436,8 +444,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
   // arbiter has no `read`, and only the judge has `run`.
   private async role(request: RoleRequest, tools: Partial<JudgeTools>, signal: AbortSignal): Promise<unknown> {
     this.record(request.purpose, request);
-    this.roleCalls += 1;
-    const seq = this.roleCalls;
+    this.roleCalls.made += 1;
+    const seq = this.roleCalls.made;
     const step = await this.pickRole(request, tools);
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
     const numbered = (entry: unknown): unknown => (isRecord(entry) && typeof entry.callId === 'string' ? { ...entry, callId: entry.callId.replaceAll('$seq', String(seq)) } : entry);

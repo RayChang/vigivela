@@ -626,6 +626,8 @@ export function reportView(v: ReportView): string {
       const tool = c.evidence?.tool;
       if (tool !== undefined && tool in TOOL_LIMITS) lines.push(`      does not show: ${TOOL_LIMITS[tool as CheckToolName]}`);
     }
+    for (const l of r.finalReview?.looks ?? []) lines.push(`  ${l.look === 1 ? 'first look: ' : 'second look:'}    ${l.why === null ? `${l.evaluator}${l.model ? ` (${l.model} answered)` : ''}` : `not made. ${l.why}`}`);
+    for (const u of r.unconfirmed ?? []) lines.push(`  not confirmed:  ${u.criterionId}: ${u.expected}${u.howToTry ? ` To try it: ${u.howToTry}` : ''}${u.doubted ? ` The second look holds it for a fault: ${u.seen}` : ''}`);
     if (r.baseline) lines.push(`  baseline:       ${baselineLine(r.baseline)}`);
     const i = r.interventions;
     lines.push(

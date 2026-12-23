@@ -523,11 +523,10 @@ export class Requests {
 // --- In words -------------------------------------------------------------------------
 
 // Why an order waits whose result goes to a remote, from what is on record.
-export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: string): WaitingReason {
+export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: string, passed = 'The result passed every criterion'): WaitingReason {
   const { remote } = row;
   const word = requestWord(remote.service);
   const place = placeWord(remote);
-  const passed = 'The result passed every criterion';
   const commit = `(commit ${(tree.delivered ?? '').slice(0, 12)})`;
   const here = `${passed} and is on the branch ${tree.branch} ${commit} on this machine; its files are in ${files}.`;
   const lacks = tree.ignored.length > 0 ? ` Not on the branch, because git ignores them: ${tree.ignored.join(', ')}. When the order closes they are kept on this machine, and its status names the place.` : '';

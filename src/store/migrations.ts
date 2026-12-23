@@ -1275,6 +1275,11 @@ export const MIGRATIONS: readonly Migration[] = [
     // it was last seen at and added how many of its commits are somebody else's; address and opens say where the request
     // is or the page that makes it, and not_opened why gh or glab could not make it. problem_* says why a branch was not sent and when it is tried again. clash (JSON) and
     // gone hold what the last look at the remote showed, and seen how the main line was seen to hold the order.
+    // A run of canary_runs with cases_digest is a trial of an evaluator with the cases that ship with Vigivela: it speaks for
+    // the machine, and project_id names the project whose order it was made for. answered is the model that answered in it,
+    // as the agent reported it, and not_offered marks one that ended because the model asked for is not to be had.
+    // role_calls.look says which of the two looks at a result a call was, and effort what was asked for beside the model.
+    // reviews.looks (JSON) says who looked, where the order is delivered without its owner being asked.
     version: 31,
     sql: `
       CREATE TABLE project_deliveries (
@@ -1367,6 +1372,14 @@ export const MIGRATIONS: readonly Migration[] = [
       BEGIN
         SELECT RAISE(ABORT, 'what became of a request is kept with the order');
       END;
+
+      ALTER TABLE canary_runs ADD COLUMN cases_digest TEXT;
+      ALTER TABLE canary_runs ADD COLUMN answered TEXT;
+      ALTER TABLE canary_runs ADD COLUMN not_offered INTEGER NOT NULL DEFAULT 0 CHECK (not_offered IN (0, 1));
+
+      ALTER TABLE role_calls ADD COLUMN look INTEGER NOT NULL DEFAULT 1 CHECK (look IN (1, 2));
+      ALTER TABLE role_calls ADD COLUMN effort TEXT;
+      ALTER TABLE reviews ADD COLUMN looks TEXT CHECK (looks IS NULL OR json_valid(looks));
     `,
   },
 ];

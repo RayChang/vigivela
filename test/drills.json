@@ -133,6 +133,12 @@
       "services": 9,
       "raisedLimits": []
     },
+    "test/integration/drill-deliver-by-itself.test.ts": {
+      "covers": "Where the owner accepted it once, an order starts, is refused a change, is looked at twice, sent back and handed over with what nothing confirmed, all with nobody asked; an evaluator that lets a known fault through brings the owner back, and the limit of a subscription only makes the order wait.",
+      "whyNotUnit": "It needs the built service that takes one order through every gate, its trials of the evaluator between them, and the CLI that shows what was not confirmed; who looks and what a failed look does are in test/unit/two-looks.test.ts.",
+      "services": 1,
+      "raisedLimits": []
+    },
     "test/integration/drill-executor-process.test.ts": {
       "covers": "An executor process that outlives the service is recorded and stopped at the restart, at a cancel or when its call ends; a second process beside the first is refused, and a clean stop waits for it.",
       "whyNotUnit": "Process groups, start times and a killed service leave real processes behind, so only the built service with live children and /proc shows whether they ended.",

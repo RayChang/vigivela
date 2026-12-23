@@ -20,6 +20,7 @@ import {
   type Review,
   type SystemDecision,
   type Timing,
+  type UnconfirmedPoint,
   type VerifiedBy,
   type WorkOrder,
 } from '../core/contracts.ts';
@@ -31,6 +32,7 @@ import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listI
 import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
 import { REVIEWER } from './checks.ts';
+import { bySecondLook } from './judging.ts';
 import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
@@ -196,13 +198,29 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
       const result = reviewed?.result ?? null;
       let by: VerifiedBy = 'none';
       if (reviewed && (result === 'pass' || result === 'fail')) {
-        if (criterion.check.kind === 'tool') by = 'tool';
+        if (reviewed.reviewer.startsWith('evaluator:')) by = 'evaluator';
+        else if (criterion.check.kind === 'tool') by = 'tool';
         else if (criterion.check.kind === 'command') by = 'command';
         else if (reviewed.reviewer.startsWith('person:')) by = 'person';
       }
       return { criterionId: criterion.id, by, result, ...(criterion.check.kind === 'command' && criterion.check.doesNotCover !== undefined ? { doesNotCover: criterion.check.doesNotCover } : {}) };
     }),
   };
+}
+
+function unconfirmedOf(review: Review, workOrder: WorkOrder | null): UnconfirmedPoint[] {
+  return review.criteria
+    .filter((c) => c.result !== 'pass')
+    .map((c) => {
+      const agreed = workOrder?.criteria.find((x) => x.id === c.criterionId);
+      return {
+        criterionId: c.criterionId,
+        expected: agreed?.expected ?? '',
+        howToTry: agreed?.check.kind === 'human' ? agreed.check.instructions : null,
+        seen: c.evidence?.observed ?? null,
+        doubted: bySecondLook(c),
+      };
+    });
 }
 
 function deliveryFrom(db: Database, orderId: string): ReportedDelivery | null {
@@ -269,6 +287,7 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
     baseline: workOrder?.baseline ?? null,
     closure,
     delivery: deliveryFrom(db, row.orderId),
+    ...(outcome === 'succeeded' && finalReview?.looks ? { unconfirmed: unconfirmedOf(finalReview, workOrder) } : {}),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     closedAt,
   };

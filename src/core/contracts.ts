@@ -1342,6 +1342,18 @@ export interface Review {
   leftOut?: LeftOutChange[];
   // The project paths the candidate removed. Absent like `leftOut`.
   removed?: string[];
+  // Who looked at it, where the order is delivered without its owner being asked. Absent everywhere else.
+  looks?: ReviewLook[];
+}
+
+// One of the two looks at a result: made (`why` is null), or why it was not. A look nothing asked for is not listed.
+export interface ReviewLook {
+  look: 1 | 2;
+  // The evaluator, as records name a role; null where none was asked.
+  evaluator: string | null;
+  // The model that answered, as the agent reported it.
+  model: string | null;
+  why: string | null;
 }
 
 // The first four are the worker's and the service's. The last four are the
@@ -1514,7 +1526,20 @@ export interface DeliveryReport {
   closure: { code: ClosureCode; heldBy: BlockKind[] } | null;
   // Null for an order that worked in the project itself; not there on a report stored before this field.
   delivery?: ReportedDelivery | null;
+  // What the order was handed over with though nothing confirmed it, where its owner is not asked before that; not there on any other report.
+  unconfirmed?: UnconfirmedPoint[];
   closedAt: string;
+}
+
+export interface UnconfirmedPoint {
+  criterionId: string;
+  expected: string;
+  // How a person tries it, as it was agreed; null where the agreement has no words for it.
+  howToTry: string | null;
+  // What the evaluators saw or why they could not tell; null where none was asked about it.
+  seen: string | null;
+  // The second look held it for a fault, and the first did not.
+  doubted: boolean;
 }
 
 export interface EarlierRevision {

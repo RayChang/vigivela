@@ -22,6 +22,9 @@ export interface RoleCallRow {
   executor: string;
   executorVersion: string;
   model: string | null;
+  // Which of the two looks at a result a judge call is: 1 but for a second look, and what was asked for beside the model.
+  look: 1 | 2;
+  effort: string | null;
   // The digest of the request the role was given.
   inputDigest: string;
   startedAt: string;
@@ -46,6 +49,8 @@ interface RawRoleCall {
   executor: string;
   executor_version: string;
   model: string | null;
+  look: number;
+  effort: string | null;
   input_digest: string;
   started_at: string;
   ended_at: string | null;
@@ -67,6 +72,8 @@ function toRoleCall(r: RawRoleCall): RoleCallRow {
     executor: r.executor,
     executorVersion: r.executor_version,
     model: r.model,
+    look: r.look === 2 ? 2 : 1,
+    effort: r.effort,
     inputDigest: r.input_digest,
     startedAt: r.started_at,
     endedAt: r.ended_at,
@@ -86,9 +93,9 @@ export function insertRoleCall(
   circumstances: { walls: string | null; accountFingerprint: string | null } | null = null,
 ): void {
   db.query(
-    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, input_digest, started_at, walls, vigivela_version, account_fingerprint)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(c.callId, c.orderId, c.revision, c.purpose, c.number, c.subject, c.executor, c.executorVersion, c.model, c.inputDigest, c.startedAt, circumstances?.walls ?? null, VERSION, circumstances?.accountFingerprint ?? null);
+    `INSERT INTO role_calls (call_id, order_id, revision, purpose, number, subject, executor, executor_version, model, look, effort, input_digest, started_at, walls, vigivela_version, account_fingerprint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(c.callId, c.orderId, c.revision, c.purpose, c.number, c.subject, c.executor, c.executorVersion, c.model, c.look, c.effort, c.inputDigest, c.startedAt, circumstances?.walls ?? null, VERSION, circumstances?.accountFingerprint ?? null);
 }
 
 export function finishRoleCall(db: Database, callId: string, outcome: string, response: RoleResponse | null, now: string): void {

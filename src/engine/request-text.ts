@@ -19,6 +19,11 @@ export interface TextPart {
 
 const WORDS = {
   en: {
+    stop: '.',
+    note: 'Please note',
+    oneLook: 'Only one AI looked at this result; the second look could not be made.',
+    try: (how: string): string => `To try it: ${how}`,
+    doubt: (seen: string): string => `The second AI that looked holds it for a fault, the first does not: ${seen}`,
     does: 'What this does',
     unconfirmed: 'Not confirmed',
     confirmed: 'Confirmed',
@@ -35,6 +40,11 @@ const WORDS = {
     lookAt: (branch: string): string => `Get the branch \`${branch}\` and start the project as you always do.`,
   },
   zh: {
+    stop: '。',
+    note: '請注意',
+    oneLook: '這份成果只有一個 AI 看過；第二次檢查沒有做成。',
+    try: (how: string): string => `怎麼試：${how}`,
+    doubt: (seen: string): string => `第二個看的 AI 認為這裡有問題，第一個認為沒有：${seen}`,
     does: '這次做了什麼',
     unconfirmed: '還沒確認的',
     confirmed: '確認過的',
@@ -72,13 +82,16 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
     const checked = report.autonomy?.verification.find((v) => v.criterionId === criterion.id);
     const reviewed = report.finalReview?.criteria.find((c) => c.criterionId === criterion.id);
     const limit = criterion.check.kind === 'tool' ? words.limits[criterion.check.tool] : criterion.check.kind === 'command' ? criterion.check.doesNotCover : undefined;
-    return { expected: quiet(criterion.expected).replace(/[.。]$/, ''), result: reviewed?.result ?? null, by: words.by[checked?.by ?? 'none'], limit: limit === undefined ? undefined : quiet(limit) };
+    const point = report.unconfirmed?.find((u) => u.criterionId === criterion.id);
+    const how = [point?.howToTry ? words.try(quiet(point.howToTry)) : '', point?.doubted && point.seen ? words.doubt(quiet(point.seen)) : ''].filter((line) => line !== '');
+    return { how: how.map((line) => (/[.。!?！？]$/.test(line) ? line : line + words.stop)).join(words.stop === '.' ? ' ' : ''), expected: quiet(criterion.expected).replace(/[.。]$/, ''), result: reviewed?.result ?? null, by: words.by[checked?.by ?? 'none'], limit: limit === undefined ? undefined : quiet(limit) };
   });
-  const open = [...criteria.filter((c) => c.result !== 'pass').map((c) => c.expected), ...criteria.flatMap((c) => (c.result === 'pass' && c.limit !== undefined ? [words.limit(c.expected, c.limit)] : []))];
+  const open = [...criteria.filter((c) => c.result !== 'pass').map((c) => (c.how === '' ? c.expected : words.limit(c.expected, c.how))), ...criteria.flatMap((c) => (c.result === 'pass' && c.limit !== undefined ? [words.limit(c.expected, c.limit)] : []))];
   const assumed = (report.autonomy?.assumptions ?? []).map(quiet);
   return {
     title: quiet(titleOf(goal)),
     parts: [
+      { heading: words.note, lines: report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : [] },
       { heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`)] },
       { heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
       { heading: words.confirmed, lines: criteria.filter((c) => c.result === 'pass').map((c) => `${c.expected} (${c.by})`) },

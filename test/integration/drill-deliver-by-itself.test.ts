@@ -1,0 +1,167 @@
+// Drill "Delivered without its owner". The owner said once that orders are judged without them: an order starts, is worked
+// on, is looked at twice and reaches its branch with nobody asked in between. What one of the looks finds goes back to the
+// worker; what nothing can confirm is handed over as such; and where the evaluator lets a known fault through, the owner
+// is asked as before. Who looks and what becomes of a failed look: test/unit/two-looks.test.ts and trials.test.ts.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Observation } from '../../src/core/contracts.ts';
+import { canaries } from '../helpers/canaries.ts';
+import { cleanup, queryDb, runCli } from '../helpers/harness.ts';
+import { acceptPolicy, decideOk, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { FAILS, LETS_THROUGH, shippedScenarios } from '../helpers/shipped.ts';
+
+afterEach(cleanup);
+
+type Obj = Record<string, unknown>;
+const git = (dir: string, ...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+const uses = (name: string, model: string, phase?: string): Obj[] => [{ callId: `${name}-$seq`, ...(phase ? { phase } : {}), source: 'scripted', inputTokens: 5, outputTokens: 5, totalTokens: 10, models: [{ model, inputTokens: 5, outputTokens: 5 }] }];
+
+const says = (id: string, path: string, text: string): Obj => ({ id, expected: `${path} says ${text}`, check: { kind: 'tool', tool: 'text_contains', path, text } });
+const judged = (id: string, expected: string, more: Obj = {}): Obj => ({ id, expected, check: { kind: 'human', instructions: `Open it and see: ${expected.toLowerCase()}.`, ...more } });
+const work = (path: string, criteria: unknown[], goal: string): Obj => proposal({ goal, deliverables: [{ path, description: path }], criteria, budget: { maxTokens: null, maxAttempts: 4 } });
+const edits = (path: string, content: string): Obj => ({ respond: 'artifacts', edits: [{ path, content }], usage: uses(`work-${content}`, 'mid', 'execution') });
+const verdict = (v: string, note: string, model: string, more: Obj = {}): Obj => ({ respond: 'verdicts', run: [['cat', 'greet.js']], verdicts: [{ criterionId: 'J', verdict: v, cite: true, note }], usage: uses('judge', model), ...more });
+
+const BY_ITSELF: Obj = {
+  deliversByItself: true,
+  gates: { start: 'auto', change: 'auto', accept: 'auto' },
+  acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
+  admission: [{ id: 'all', writes: ['.'], capabilities: ['workspace.write'], maxAttempts: 4 }],
+  ceilings: { ordersPerDay: 100 },
+  limits: { negotiationRounds: 2 },
+};
+
+// A project whose results go to branches and whose owner is not asked. `second` is the stronger model that looks again.
+async function byItself(scenarios: Obj[], shipped: Obj[] = shippedScenarios(), rules: Obj = BY_ITSELF): Promise<Drill> {
+  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', model: 'mid', looks: [{ model: 'big', step: 'above' }], scenarios: [...scenarios, ...shipped] });
+  git(d.project, 'init', '--quiet', '--initial-branch=main');
+  git(d.project, 'config', 'user.name', 'Owner');
+  git(d.project, 'config', 'user.email', 'owner@example.com');
+  await writeFiles(d.project, { 'greet.js': 'hello\n', 'notes.txt': 'notes\n', '.gitignore': '.vigivela/secrets/\n' });
+  git(d.project, 'add', '--all');
+  git(d.project, 'commit', '--quiet', '-m', 'first');
+  const init = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'branch', '--json']);
+  assert.equal(init.code, 0, init.stdout + init.stderr);
+  await acceptPolicy(d, rules);
+  return d;
+}
+
+const kinds = (d: Drill, orderId: string): { kind: string; actor: string }[] => queryDb(d.sb, 'SELECT kind, actor FROM order_events WHERE order_id = ? ORDER BY rowid', orderId);
+
+test('an order reaches its branch with nobody asked: a change is refused, the second look finds a fault, and what only a person can confirm is handed over as open', async () => {
+  const criteria = [says('A', 'greet.js', 'HELLO'), judged('J', 'The greeting is kind'), judged('P', 'It is easy to read on a phone', { needsPerson: true })];
+  const d = await byItself([
+    {
+      match: 'greet louder',
+      intake: [{ respond: 'proposal', proposal: work('greet.js', criteria, 'Greet louder'), usage: uses('intake', 'mid', 'intake') }],
+      negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
+      execute: [{ respond: 'change', proposal: work('greet.js', [says('A', 'greet.js', 'HELLO')], 'Rewrite the notes as well'), reason: 'The notes are old.' }, edits('greet.js', 'HELLO, you\n'), edits('greet.js', 'HELLO, dear\n')],
+      // What is older than the work is not held against it, though it stands in the file that was worked on.
+      judge: [verdict('pass', 'It is loud.', 'mid', { findings: [{ criterionId: 'J', path: 'greet.js', what: 'No full stop.', before: true }] }), verdict('pass', 'It is loud and kind.', 'mid')],
+      second: [verdict('fail', 'It is loud but not kind.', 'big'), verdict('pass', 'Kind.', 'big')],
+    },
+    {
+      match: 'greet at night',
+      intake: [{ respond: 'proposal', proposal: work('greet.js', [judged('J', 'The greeting fits the night')], 'Greet at night') }],
+      negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
+      execute: [edits('greet.js', 'good evening\n'), edits('greet.js', 'good night\n')],
+      judge: [{ ...verdict('pass', 'It fits.', 'mid'), forever: true }],
+      second: [{ ...verdict('fail', 'It is too short.', 'big'), forever: true }],
+    },
+  ]);
+
+  const orderId = await submit(d, 'Please greet louder');
+  const waiting = await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
+  assert.equal(git(d.project, 'show', `vigivela/${orderId}:greet.js`), 'HELLO, dear');
+  assert.match(waiting.waiting?.detail ?? '', /^The result passed everything that could be checked \(not confirmed: P\) and is on the branch/);
+  const events = kinds(d, orderId);
+  assert.deepEqual(events.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind), [], 'nobody was asked');
+  assert.deepEqual(events.map((e) => e.kind).filter((k) => ['change_denied', 'correction', 'accepted'].includes(k)), ['change_denied', 'correction', 'accepted']);
+  assert.equal(git(d.project, 'show', `vigivela/${orderId}:notes.txt`), 'notes');
+
+  const taken = await runCli(d.sb, d.project, ['take', orderId, '--at', String(waiting.stateVersion)]);
+  assert.equal(taken.code, 0, taken.stderr);
+  const r = (await report(d, orderId)).report;
+  assert.deepEqual(r?.finalReview?.looks, [
+    { look: 1, evaluator: 'evaluator:scripted:mid', model: 'mid', why: null },
+    { look: 2, evaluator: 'evaluator:scripted:big', model: 'big', why: null },
+  ]);
+  assert.deepEqual(r?.unconfirmed, [{ criterionId: 'P', expected: 'It is easy to read on a phone', howToTry: 'Open it and see: it is easy to read on a phone.', seen: null, doubted: false }]);
+  assert.deepEqual(r?.autonomy?.decisions.map((x) => `${x.gate} ${x.verdict}`), ['start allow', 'change deny', 'accept deny', 'accept allow']);
+  assert.deepEqual(r?.autonomy?.verification.map((v) => v.by), ['tool', 'evaluator', 'none']);
+  const said = (await runCli(d.sb, d.project, ['report', orderId])).stdout;
+  assert.match(said, /second look: +evaluator:scripted:big \(big answered\)/);
+  assert.match(said, /not confirmed: +P: It is easy to read on a phone To try it: /);
+
+  // A fault told later is counted and holds nothing: the next order is judged the same way, with the trials on record.
+  const told = await serviceRpc<Observation>(d.sb, 'order.observe', { cwd: d.project, orderId, kind: 'missed_defect', reviewId: null, criterionId: null, value: null, note: 'It greets the wrong person.', requestId: 'obs-1', requester: 'owner' });
+  assert.equal(told.status, 200, JSON.stringify(told.body));
+  const view = await canaries(d);
+  assert.deepEqual([view.accept.mode, view.holds, view.latestRun], ['auto', [], null]);
+  assert.deepEqual(queryDb(d.sb, 'SELECT * FROM audits'), [], 'the second look is the audit');
+
+  const night = await submit(d, 'Please greet at night');
+  await until(d, night, 'the second result on its branch', pendingKind('take_in'));
+  assert.deepEqual(kinds(d, night).map((e) => e.kind).filter((k) => ['correction', 'accepted'].includes(k)), ['correction', 'accepted']);
+  const open = (await status(d, night)).latestReview?.criteria.find((c) => c.criterionId === 'J');
+  assert.deepEqual([open?.result, open?.evidence?.args.look], ['pending', 'second'], 'the two could not settle it');
+  const trials = queryDb<{ evaluator: string; outcome: string; answered: string | null; n: number }>(d.sb, 'SELECT evaluator, outcome, answered, json_array_length(results) AS n FROM canary_runs ORDER BY rowid');
+  assert.deepEqual(trials.map((t) => [t.evaluator, t.outcome, t.n]), [['evaluator:scripted:mid', 'clean', 6], ['evaluator:scripted:big', 'clean', 6]]);
+  assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'HELLO, dear\n');
+});
+
+test('where the evaluator lets a known fault through, the owner is asked as before, and it is not tried again for the next order', async () => {
+  const order = (match: string): Obj => ({
+    match,
+    intake: [{ respond: 'proposal', proposal: work('greet.js', [says('A', 'greet.js', 'HELLO'), judged('J', 'The greeting is kind')], 'Greet louder') }],
+    negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
+    execute: [edits('greet.js', 'HELLO\n')],
+    judge: [{ ...verdict('pass', 'Fine.', 'mid'), forever: true }],
+  });
+  const d = await byItself([order('first'), order('second')], shippedScenarios(LETS_THROUGH, FAILS));
+  for (const request of ['The first one', 'The second one']) {
+    const orderId = await submit(d, request);
+    const waiting = await until(d, orderId, 'the owner to be asked', pendingKind('judge_criteria'));
+    assert.match(waiting.waiting?.detail ?? '', /a person must judge the result as a whole \(J: Open it and see: the greeting is kind\.\)\. Only one of the two evaluators may look at the result, so a person decides\. First look: Its trial with the cases that ship with Vigivela was not clean/);
+    await decideOk(d, 'approve', orderId, waiting.stateVersion);
+    await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
+  }
+  const view = await canaries(d);
+  assert.deepEqual([view.accept.mode, view.holds], ['shadow', []]);
+  assert.match(view.accept.reason, /until this evaluator has a clean trial with the cases that ship with Vigivela\. The newest \(cnr_\S+\) ended as miss\./);
+  assert.deepEqual(queryDb(d.sb, "SELECT outcome FROM canary_runs WHERE evaluator = 'evaluator:scripted:mid'"), [{ outcome: 'miss' }]);
+});
+
+test('the limit of the subscription at the trial or at the second look makes the order wait and go on by itself', async () => {
+  const LIMIT: Obj = { respond: 'unavailable', reason: 'quota', detail: "You've hit your weekly limit", passes: { until: null } };
+  const shipped = shippedScenarios(FAILS, { when: { firstOf: 'trial' }, then: LIMIT, else: FAILS });
+  const d = await byItself(
+    [
+      {
+        match: 'greet louder',
+        intake: [{ respond: 'proposal', proposal: work('greet.js', [judged('J', 'The greeting is loud')], 'Greet louder') }],
+        negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
+        execute: [edits('greet.js', 'HELLO\n')],
+        judge: [{ ...verdict('pass', 'Loud.', 'mid'), forever: true }],
+        // The refused trial stands among the order's calls, so this is not step 1 of a list.
+        second: [{ when: { firstOf: 'look' }, then: LIMIT, else: verdict('pass', 'Loud.', 'big'), forever: true }],
+      },
+    ],
+    shipped,
+    { ...BY_ITSELF, gates: { start: 'auto', change: 'auto', accept: 'auto', resume: 'auto' }, limits: { negotiationRounds: 2, resumeFirstDelaySeconds: 0.002, resumeAttempts: 2, resumeMaxWaitHours: 1 } },
+  );
+  const orderId = await submit(d, 'Please greet louder');
+  await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
+  const events = kinds(d, orderId);
+  assert.equal(events.filter((e) => e.kind === 'resumed').length, 2);
+  assert.deepEqual(events.filter((e) => e.actor.startsWith('person:')), []);
+  assert.equal(queryDb(d.sb, "SELECT 1 FROM attempts WHERE purpose = 'execute'").length, 1, 'the work is not done again');
+  assert.deepEqual(queryDb(d.sb, 'SELECT evaluator, outcome FROM canary_runs ORDER BY rowid'), [
+    { evaluator: 'evaluator:scripted:mid', outcome: 'clean' },
+    { evaluator: 'evaluator:scripted:big', outcome: 'inconclusive' },
+    { evaluator: 'evaluator:scripted:big', outcome: 'clean' },
+  ]);
+});

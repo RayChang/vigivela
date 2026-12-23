@@ -77,6 +77,7 @@ import { lookAtRepository } from '../engine/repository.ts';
 import { requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
+import { acceptedWords } from '../engine/judging.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision, listOrderAttemptResponses, openAttempt } from '../store/engine.ts';
@@ -563,7 +564,7 @@ function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Judge ${pending.criteria.join(', ')} on the files that were checked: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,
+            description: `Judge ${pending.criteria.join(', ') || 'the result as a whole'} on the files that were checked: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,
           },
         };
       }
@@ -572,7 +573,7 @@ function describeState(
         const tree = orderTreeOf(ctx.db, id);
         if (request && tree) {
           // From what is on record now, which a look at the remote may have changed since the order began to wait.
-          const waiting = requestWait(tree, request, filesOf(ctx.db, row));
+          const waiting = requestWait(tree, request, filesOf(ctx.db, row), acceptedWords(listReviews(ctx.db, row.orderId, row.revision).at(-1)).passed);
           const { requests } = ctx.engine;
           return {
             waiting,
