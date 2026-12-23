@@ -29,5 +29,6 @@ The user's word, 2026-12-23: "好，開始把新問法加進檢查步驟". Branc
 - [x] Verifier (fresh context): FAIL on `9bd28ba` with the two faults of D6; PASS on the fix `d04f84b`. Left as remarks: a project directory that vanishes while its path is resolved loses that judgment (from reading, not reproduced); "src/a.ts (line 3)" and "src/a.ts#L4" are only noted
 - [x] Whole suites at `d04f84b`: Linux 1499 pass, 25 skip, 0 fail, 302.6 s of 350.7 s; Mac 1474 pass, 50 skip, 0 fail, 146.39 s of 156.3 s; both exit 0
 - [x] Live check on the Mac (`live/results.md`)
-- [ ] Whole suites again after D7
-- [ ] The sentence of the specification agreed; push: each on the user's word
+- [x] Whole suites again after D7, at `1128ac7`: Linux 1499 pass, 25 skip, 0 fail, 297.97 s; Mac 1474 pass, 50 skip, 0 fail, 145.38 s; both exit 0
+- [x] Pushed to `develop` on the user's word ("測試通過就公開到 develop")
+- [ ] The sentence of the specification agreed by the user
