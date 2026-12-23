@@ -600,7 +600,8 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
   assert.match(first?.stdin ?? '', /at most 20 commands/);
   assert.match(first?.stdin ?? '', new RegExp(`Procedure agreed for it: ${PROCEDURE}`));
   // The second is given the request again and what came of each command, as the model API's tool answers it.
-  const stdin = second?.stdin ?? '';
+  // Read from the record of the call: the stand-in's own account holds only the start of a long text.
+  const stdin = keptRuns(d, 'role_call').filter((k) => k.callId === judge?.callId)[1]?.text ?? '';
   assert.match(stdin, /^You are the evaluator of Vigivela/);
   assert.match(stdin, /You cannot run a command yourself/);
   assert.match(stdin, /# The commands the service ran for you/);
@@ -612,6 +613,7 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
   const judgeRuns = keptRuns(d, 'role_call').filter((k) => k.callId === judge?.callId);
   assert.deepEqual(judgeRuns.map((k) => [k.run, k.sentDigest]), [first, second].map((saw, i) => [i + 1, `sha256:${(saw as Seen & { stdinDigest?: string } | null | undefined)?.stdinDigest}`]));
   assert.deepEqual(judgeRuns.map((k) => digestOf(k.text ?? '')), judgeRuns.map((k) => k.sentDigest));
+  for (const k of judgeRuns) assert.doesNotMatch(k.text ?? '', /list_files|read_file|run_command|Wrote the file/, `run ${k.run}`);
 
   // The usage of both runs, under an ID of their own and the phase of the call.
   const rows = queryDb<{ phase: string; call_id: string; role_call_id: string | null; total_tokens: number | null }>(
