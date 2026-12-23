@@ -88,7 +88,7 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.equal(read(d.project, 'app.txt'), FILES['app.txt']);
   assert.equal(git(d.project, 'rev-parse', 'main'), before);
   const branch = `vigivela/${orderId}`;
-  assert.deepEqual(waiting.place, { branch, mainLine: 'main', directory: treeOf(d, orderId), commit: git(d.project, 'rev-parse', branch), ignored: ['local.cfg'] });
+  assert.deepEqual(waiting.place, { branch, mainLine: 'main', directory: treeOf(d, orderId), commit: git(d.project, 'rev-parse', branch), ignored: ['local.cfg'], ignoredIn: null, branchKept: null });
   assert.equal(git(d.project, 'diff', '--name-status', 'main', branch), 'M\tapp.txt\nD\told.txt\nA\tsrc/new.txt');
   assert.equal(git(d.project, 'log', '-1', '--format=%s|%an|%(trailers:key=Vigivela-Order,valueonly,separator=)', branch), `Shout the second line|Owner|${orderId}`);
   assert.match(waiting.waiting?.detail ?? '', /because git ignores them: local\.cfg/);
@@ -100,12 +100,17 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.match(ran, /^installed\n/);
   assert.match(ran, /app\.txt\n[\s\S]*first\n$/, 'git answers behind the wall');
 
-  await decideOk(d, 'take', orderId, waiting.stateVersion);
+  const taken = await runCli(d.sb, d.project, ['take', orderId, '--at', String(waiting.stateVersion)]);
+  assert.equal(taken.code, 0, taken.stderr);
+  assert.match(taken.stdout, /is now closed .*\n {2}Every criterion passes, and the owner took the result into main \(commit [0-9a-f]{12}\)\.\n$/);
   assert.equal(read(d.project, 'app.txt'), 'one\nTWO\nthree\n');
   assert.equal(existsSync(join(d.project, 'old.txt')), false);
   assert.equal(git(d.project, 'status', '--porcelain'), 'M notes.txt\n?? draft.txt', "the owner's own work is as they left it");
   await gone(d, orderId);
   assert.deepEqual(branches(d), [], 'the main line holds it, so its branch is not needed');
+  const after = (await status(d, orderId)).place;
+  assert.deepEqual([after?.branchKept, after?.ignored], [false, ['local.cfg']]);
+  assert.equal(read(after?.ignoredIn ?? '', 'local.cfg'), 'x\n', 'what git ignores of the result is kept beside it');
   assert.equal(git(d.project, 'worktree', 'list').split('\n').length, 1);
 
   const r = (await report(d, orderId)).report;
@@ -155,7 +160,7 @@ test('a result sent back is worked on again on its branch; where it and the main
 
 test('an order cancelled in the middle leaves what it had made on its branch, and one that made nothing leaves no branch', async () => {
   const d = await onBranches([
-    { match: 'half', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')])], execute: [edits({ path: 'app.txt', content: 'half\n' }), { respond: 'wait' }] },
+    { match: 'half', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')], undefined, ['local.cfg'])], execute: [edits({ path: 'app.txt', content: 'half\n' }, { path: 'local.cfg', content: 'half\n' }), { respond: 'wait' }] },
     { match: 'nothing', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')])], execute: [] },
   ]);
   const orderId = await approved(d, 'Do it half');
@@ -166,6 +171,8 @@ test('an order cancelled in the middle leaves what it had made on its branch, an
   assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
   assert.equal(git(d.project, 'log', '-1', '--format=%s', `vigivela/${orderId}`), 'Unfinished: Change app.txt');
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:app.txt`), 'half');
+  const left = (await status(d, orderId)).place;
+  assert.deepEqual([left?.branchKept, left?.ignored, read(left?.ignoredIn ?? '', 'local.cfg')], [true, ['local.cfg'], 'half\n']);
 
   const other = await submit(d, 'Do nothing');
   const proposed = await until(d, other, 'the proposal', pendingKind('approve_revision'));

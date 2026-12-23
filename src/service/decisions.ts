@@ -31,6 +31,7 @@ import type { Act } from '../store/journal.ts';
 import {
   activeAuthorization,
   endActiveClaim,
+  getReport,
   insertAuthorization,
   judgeCriterion,
   listReviews,
@@ -569,6 +570,7 @@ function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionPar
       revision: written.revision,
       stateVersion: written.stateVersion,
       state: written.state,
+      ...(method === 'order.take' ? { note: getReport(db, written.orderId)?.reason } : {}),
     };
     recordRequest(db, project.projectId, params.requestId, method, paramsDigest, JSON.stringify(response), now);
     return response;

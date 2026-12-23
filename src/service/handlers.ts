@@ -797,6 +797,7 @@ export function handleReport(ctx: ServiceContext, params: StatusParams): ReportV
     remaining: report ? [] : remainingFor(ctx, row),
     nextAction: describeState(ctx, row).nextAction,
     observations: listObservations(ctx.db, row.orderId),
+    place: placeOf(ctx.db, row.orderId),
   };
 }
 

@@ -7,12 +7,13 @@
 // Every step can be repeated: the service may stop between any two of them,
 // and the next start goes on from what is on record and on disk.
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFile, mkdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { OrderPlace, OrderStart } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { landingPath } from '../core/workspace.ts';
 import type { Database } from '../store/database.ts';
-import { markTreeReady, markTreeRemoved, orderTreeOf, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
+import { markTreeReady, markTreeRemoved, orderTreeOf, recordKept, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
 import { getRevision, listOrderAttempts } from '../store/engine.ts';
 import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
@@ -50,6 +51,8 @@ export function placeOf(db: Database, orderId: string): OrderPlace | null {
     directory: tree.readyAt !== null && tree.removedAt === null ? filesIn(tree) : null,
     commit: tree.delivered,
     ignored: tree.ignored,
+    ignoredIn: tree.keptIn,
+    branchKept: tree.branchKept,
   };
 }
 
@@ -154,20 +157,32 @@ export class OrderTrees {
   }
 
   // The order is closed: what it brought in and never committed goes to its
-  // branch, and after it what anybody else changed there, so that nothing made is lost; then the worktree goes, and the branch
-  // too where it holds nothing the main line lacks.
+  // branch, and after it what anybody else changed there; what git ignores is
+  // put beside it, so that nothing made is lost. Then the worktree goes, and
+  // the branch too where it holds nothing the main line lacks.
   async release(order: OrderRow): Promise<void> {
     const tree = orderTreeOf(this.db, order.orderId);
     if (!tree || tree.removedAt !== null) return;
     const root = projectRoot(this.db, order.projectId);
     const stands = tree.readyAt !== null && existsSync(filesIn(tree));
-    if (stands && tree.takenIn === null) await this.commit(order, true);
+    const ignored = stands && tree.takenIn === null ? (await this.commit(order, true)).ignored : tree.ignored;
+    if (stands && ignored.length > 0) {
+      const beside = join(this.base, order.orderId, 'not-in-git');
+      for (const path of ignored) {
+        const from = join(filesIn(tree), path);
+        if (!existsSync(from)) continue;
+        await mkdir(dirname(join(beside, path)), { recursive: true, mode: 0o700 });
+        await copyFile(from, join(beside, path));
+      }
+      recordKept(this.db, order.orderId, ignored, beside);
+    }
+    let branchKept = true;
     await this.inTurn(tree.gitDir, async () => {
       if (stands) await commitLeft(tree.tree, `Left in the directory of the order when it closed\n\nVigivela-Order: ${order.orderId}\n`);
       if (!(await removeOrderTree(root, tree.tree))) throw new Error(`${tree.tree} could not be removed`);
-      await dropEmptyBranch(root, tree.branch, tree.base, tree.mainLine);
+      branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, tree.mainLine));
     });
-    markTreeRemoved(this.db, order.orderId, this.now());
+    markTreeRemoved(this.db, order.orderId, branchKept, this.now());
   }
 
   // Closed orders whose worktree may still stand: the service stopped before it was removed, or it could not be.

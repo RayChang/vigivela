@@ -1263,7 +1263,8 @@ export const MIGRATIONS: readonly Migration[] = [
     // the order the order goes: ready_at (the worktree stands), removed_at (it is gone). delivered is the commit that was
     // last offered to the owner, ignored (JSON) the paths of the result that git ignores and the branch lacks, taken_in
     // the commit of main_line that holds the order, and merged whether main_line had moved on and was merged first.
-    // An order without a row works in the project itself.
+    // When the worktree goes, kept_in names the directory its ignored files were put into, and branch_kept says whether
+    // the branch stayed. An order without a row works in the project itself.
     version: 31,
     sql: `
       CREATE TABLE project_deliveries (
@@ -1303,6 +1304,8 @@ export const MIGRATIONS: readonly Migration[] = [
         ignored TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ignored)),
         taken_in TEXT,
         merged INTEGER NOT NULL DEFAULT 0 CHECK (merged IN (0, 1)),
+        kept_in TEXT,
+        branch_kept INTEGER CHECK (branch_kept IS NULL OR branch_kept IN (0, 1)),
         removed_at TEXT
       );
 

@@ -155,6 +155,16 @@ test('taking in is refused where the owner has the same file open, and their tex
   assert.deepEqual([read(p.root, 'mine.txt'), owner(p.top, 'rev-parse', 'main')], ['mine\n', main]);
 });
 
+test('taking in is refused where a file of the owner that git ignores lies in the way, and it stays', async () => {
+  const p = await place();
+  await commit(p, { 'settings.local': 'of the order\n' });
+  put(p.root, { 'settings.local': 'mine\n', '.git/info/exclude': 'settings.local\n' });
+  const taken = await takeIn(p.root, p.at, 'main', p.base);
+  assert.equal(taken.kind, 'refused');
+  assert.match(taken.kind === 'refused' ? taken.detail : '', /settings\.local/);
+  assert.deepEqual([read(p.root, 'settings.local'), owner(p.top, 'rev-parse', 'main')], ['mine\n', p.base]);
+});
+
 test('the owner on another branch: the main line moves, and their branch and files stay as they are', async () => {
   const p = await place();
   owner(p.top, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '-b', 'mine');

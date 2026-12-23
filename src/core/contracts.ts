@@ -128,6 +128,10 @@ export interface OrderPlace {
   commit: string | null;
   // Files of the result that git ignores: they are in the directory and not in the branch.
   ignored: string[];
+  // Where those files are once the directory is gone; null before that, and where there are none.
+  ignoredIn: string | null;
+  // Whether the branch stayed when the directory went; null before that.
+  branchKept: boolean | null;
 }
 
 export interface OrderSource {
@@ -154,7 +158,8 @@ export interface PendingQuestion {
 }
 
 // The result of a person's decision: the same shape as a submission.
-export type DecisionResult = SubmissionResult;
+// `note` says what came of a decision where the state alone does not: how a result was taken in.
+export type DecisionResult = SubmissionResult & { note?: string };
 
 export interface OrderView {
   orderId: OrderId;
@@ -219,6 +224,8 @@ export interface ReportView {
   remaining: string[];
   nextAction: NextAction;
   observations: Observation[];
+  // Where the order's own branch and files are now; null for one that works in the project itself.
+  place: OrderPlace | null;
 }
 
 export interface OrderList {

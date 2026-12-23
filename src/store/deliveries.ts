@@ -46,6 +46,9 @@ export interface OrderTreeRow {
   takenIn: string | null;
   // The main line had moved on since the order began, and was merged into it first.
   merged: boolean;
+  // Once the worktree is gone: where the files git ignores were put (null where there were none), and whether the branch was kept.
+  keptIn: string | null;
+  branchKept: boolean | null;
   removedAt: string | null;
 }
 
@@ -63,6 +66,8 @@ interface RawTree {
   ignored: string;
   taken_in: string | null;
   merged: number;
+  kept_in: string | null;
+  branch_kept: number | null;
   removed_at: string | null;
 }
 
@@ -80,6 +85,8 @@ const toTree = (r: RawTree): OrderTreeRow => ({
   ignored: JSON.parse(r.ignored) as string[],
   takenIn: r.taken_in,
   merged: r.merged === 1,
+  keptIn: r.kept_in,
+  branchKept: r.branch_kept === null ? null : r.branch_kept === 1,
   removedAt: r.removed_at,
 });
 
@@ -111,7 +118,12 @@ export function standingTrees(db: Database): OrderTreeRow[] {
 
 export const markTreeReady = (db: Database, orderId: string, now: string): void => void db.query('UPDATE order_trees SET ready_at = ? WHERE order_id = ?').run(now, orderId);
 
-export const markTreeRemoved = (db: Database, orderId: string, now: string): void => void db.query('UPDATE order_trees SET removed_at = ? WHERE order_id = ?').run(now, orderId);
+// The files of the result that git ignores were put into `keptIn`, before the worktree goes.
+export function recordKept(db: Database, orderId: string, ignored: readonly string[], keptIn: string): void {
+  db.query('UPDATE order_trees SET ignored = ?, kept_in = ? WHERE order_id = ?').run(JSON.stringify(ignored), keptIn, orderId);
+}
+
+export const markTreeRemoved = (db: Database, orderId: string, branchKept: boolean, now: string): void => void db.query('UPDATE order_trees SET branch_kept = ?, removed_at = ? WHERE order_id = ?').run(branchKept ? 1 : 0, now, orderId);
 
 export function recordDelivered(db: Database, orderId: string, commit: string, ignored: readonly string[]): void {
   db.query('UPDATE order_trees SET delivered = ?, ignored = ? WHERE order_id = ?').run(commit, JSON.stringify(ignored), orderId);

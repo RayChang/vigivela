@@ -21,6 +21,7 @@ import type {
   LeftOutChange,
   OrderCallsView,
   OrderList,
+  OrderPlace,
   OrderStatus,
   PolicyRules,
   PolicyView,
@@ -165,9 +166,9 @@ export function orderStatus(s: OrderStatus): string {
     // A service of an earlier version reports none.
     ...(s.place
       ? ([
-          ['branch', `${s.place.branch}${s.place.commit ? ` (commit ${s.place.commit.slice(0, 12)})` : ''}, to be taken into ${s.place.mainLine}`],
+          s.place.branchKept === null && s.state !== 'closed' ? ['branch', `${s.place.branch}${s.place.commit ? ` (commit ${s.place.commit.slice(0, 12)})` : ''}, to be taken into ${s.place.mainLine}`] : ['branch', branchNow(s.place)],
           ...(s.place.directory ? [['directory', s.place.directory]] : []),
-          ...(s.place.ignored.length > 0 ? [['not in git', `${s.place.ignored.join(', ')} (git ignores them, so the branch lacks them)`]] : []),
+          ...(s.place.ignored.length > 0 ? [['not in git', ignoredNow(s.place)]] : []),
         ] as [string, string][])
       : []),
     ['next action', `${s.nextAction.actor}: ${s.nextAction.description}`],
@@ -451,7 +452,7 @@ export function serviceStatus(h: HealthResult): string {
 }
 
 export function decision(command: string, r: DecisionResult): string {
-  return `${command}: order ${r.orderId} is now ${r.state} (revision ${r.revision}, state version ${r.stateVersion}).`;
+  return `${command}: order ${r.orderId} is now ${r.state} (revision ${r.revision}, state version ${r.stateVersion}).${r.note ? `\n  ${r.note}` : ''}`;
 }
 
 function impactLine(study: { metric: string; baseline: string | null; window: string }): string {
@@ -525,10 +526,18 @@ const CLOSURE_PHRASE: Record<NonNullable<DeliveryReport['closure']>['code'], str
   taken_in: 'taken in by its owner',
 };
 
-function deliveryLine(d: NonNullable<DeliveryReport['delivery']>, made: boolean): string {
+function deliveryLine(d: NonNullable<DeliveryReport['delivery']>, place: OrderPlace | null): string {
   if (d.takenIn !== null) return `in ${d.mainLine} as commit ${d.takenIn.slice(0, 12)}${d.merged ? ' (joined with what had changed there; the checks were not run on the joined files)' : ''}`;
-  return made ? `not taken in; what it made is on the branch ${d.branch}` : 'nothing was made, and its branch is removed';
+  return `not taken in; ${place ? branchNow(place) : `its branch was ${d.branch}`}`;
 }
+
+// What became of an order's own branch: it is told from how things are now, not from what the report expected.
+function branchNow(p: OrderPlace): string {
+  if (p.branchKept === null) return `what it made is on the branch ${p.branch}${p.directory ? `, and its files are in ${p.directory}` : ''}`;
+  return p.branchKept ? `what ${p.mainLine} lacks of it is on the branch ${p.branch}` : `its branch held nothing that ${p.mainLine} lacks, and is removed`;
+}
+
+const ignoredNow = (p: OrderPlace): string => `${p.ignored.join(', ')} (git ignores them, so the branch lacks them${p.ignoredIn ? `; they are kept in ${p.ignoredIn}` : ''})`;
 
 function closureLine(c: NonNullable<DeliveryReport['closure']>): string {
   return CLOSURE_PHRASE[c.code] + (c.heldBy.length > 0 ? `, held by ${c.heldBy.join(', ')}` : '');
@@ -545,8 +554,8 @@ export function reportView(v: ReportView): string {
     lines.push(
       `  outcome:        ${r.outcome} (${r.reason})`,
       ...(r.closure ? [`  closure:        ${closureLine(r.closure)}`] : []),
-      ...(r.delivery ? [`  delivered:      ${deliveryLine(r.delivery, r.artifacts.length > 0)}`] : []),
-      ...(r.delivery?.ignored.length ? [`  not in git:     ${r.delivery.ignored.join(', ')} (git ignores them, so the branch never had them)`] : []),
+      ...(r.delivery ? [`  delivered:      ${deliveryLine(r.delivery, v.place ?? null)}`] : []),
+      ...(v.place?.ignored.length ? [`  not in git:     ${ignoredNow(v.place)}`] : []),
       `  executor:       ${r.executor ?? 'none'}`,
       `  first delivery: ${r.firstDelivery ? reviewLine(r.firstDelivery) : 'no candidate was reviewed'}`,
       `  final review:   ${r.finalReview ? reviewLine(r.finalReview) : 'none'}`,

@@ -3650,7 +3650,7 @@ export class Engine {
         return;
       }
       recordDelivered(this.db, row.orderId, made.commit, made.ignored);
-      const lacks = made.ignored.length > 0 ? ` Not on the branch, because git ignores them: ${made.ignored.join(', ')}. Copy what you need of them before you take the order in: the directory is removed then.` : '';
+      const lacks = made.ignored.length > 0 ? ` Not on the branch, because git ignores them: ${made.ignored.join(', ')}. When the order closes they are kept on this machine, and its status names the place.` : '';
       if (made.commit === tree.base && lacks === '') {
         // Everything asked for was there already.
         closeOrder(

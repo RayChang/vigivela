@@ -296,7 +296,7 @@ export interface CommitResult {
   commit: string;
   // False when there was nothing new to commit.
   made: boolean;
-  // Paths git ignores, which are therefore not in the branch.
+  // Files among them that git ignores, which are therefore not in the branch.
   ignored: string[];
 }
 
@@ -314,7 +314,7 @@ export async function commitPaths(project: string, paths: readonly string[], mes
   }
   const staged = (await git(project, ['diff', '--cached', '--quiet'])).code !== 0;
   if (staged) await gitOrThrow(project, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
-  return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged, ignored };
+  return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged, ignored: ignored.filter((path) => existsAsEntry(join(project, path))) };
 }
 
 // What was changed in an order's tree and is in no commit: the owner may have
@@ -373,7 +373,8 @@ export async function takeIn(root: string, at: OrderTree, mainLine: string, base
   const merged = await joined(head);
   const checkout = (await worktrees(root)).find((w) => w.branch === branchRef(mainLine) && existsSync(w.path));
   const moved = checkout
-    ? await git(checkout.path, ['merge', '--ff-only', '--quiet', '--no-verify-signatures', head])
+    ? // Without the option git writes over a file of the owner's that it ignores, and says nothing.
+      await git(checkout.path, ['merge', '--ff-only', '--quiet', '--no-verify-signatures', '--no-overwrite-ignore', head])
     : // Only from the commit that was looked at: another move of the main line meanwhile is not lost.
       await git(root, ['update-ref', '-m', `vigivela: take in ${at.branch}`, branchRef(mainLine), head, main]);
   if (moved.code !== 0) return { kind: 'refused', detail: sentence(moved) };

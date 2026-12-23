@@ -116,7 +116,7 @@ const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
 const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total, models: null, turns: null, durationMs: null, end: null });
 
 // `usageField` replaces fields of the summary, to read what an older stored report holds.
-function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null, reviewed: CriterionReview[] | null = null, more: Partial<DeliveryReport> = {}): string[] {
+function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null, reviewed: CriterionReview[] | null = null, more: Partial<DeliveryReport> = {}, place: ReportView['place'] = null): string[] {
   const report: DeliveryReport = {
     schemaVersion: SCHEMA_VERSION,
     orderId: ORDER,
@@ -141,7 +141,7 @@ function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usag
     closedAt: 't',
     ...more,
   };
-  const view: ReportView = { schemaVersion: SCHEMA_VERSION, projectId: PROJECT, orderId: ORDER, revision: 1, stateVersion: 3, state: 'closed', report, remaining: [], nextAction: { actor: 'service', description: 'none' }, observations: [] };
+  const view: ReportView = { schemaVersion: SCHEMA_VERSION, projectId: PROJECT, orderId: ORDER, revision: 1, stateVersion: 3, state: 'closed', report, remaining: [], nextAction: { actor: 'service', description: 'none' }, observations: [], place };
   return reportView(view).split('\n');
 }
 
@@ -328,15 +328,17 @@ test('an order with a branch of its own: what it starts from and lacks, where it
   assert.match(placed({ otherBranch: '' })[1] ?? '', /which is on no branch/);
 
   const base = { branch: 'vigivela/ord_x', mainLine: 'main', commit: 'c'.repeat(40), takenIn: 'd'.repeat(40), merged: false, ignored: [] };
-  const told = (delivery: Partial<NonNullable<DeliveryReport['delivery']>>, artifacts = 1): string[] =>
-    reportWith({}, [], {}, null, null, { delivery: { ...base, ...delivery }, artifacts: Array.from({ length: artifacts }, () => ({ path: 'a.txt', digest: 'sha256:x', size: 1 })) } as Partial<DeliveryReport>).filter((l) => /^ {2}(delivered|not in git):/.test(l));
+  const now = { branch: 'vigivela/ord_x', mainLine: 'main', directory: null, commit: 'c'.repeat(40), ignored: [], ignoredIn: null, branchKept: false };
+  const told = (delivery: Partial<NonNullable<DeliveryReport['delivery']>>, place: Partial<NonNullable<ReportView['place']>> = {}): string[] =>
+    reportWith({}, [], {}, null, null, { delivery: { ...base, ...delivery } }, { ...now, ...place }).filter((l) => /^ {2}(delivered|not in git):/.test(l));
   assert.deepEqual(told({}), ['  delivered:      in main as commit dddddddddddd']);
-  assert.deepEqual(told({ merged: true, ignored: ['.env'] }), [
+  assert.deepEqual(told({ merged: true }, { ignored: ['.env'], ignoredIn: '/s/not-in-git' }), [
     '  delivered:      in main as commit dddddddddddd (joined with what had changed there; the checks were not run on the joined files)',
-    '  not in git:     .env (git ignores them, so the branch never had them)',
+    '  not in git:     .env (git ignores them, so the branch lacks them; they are kept in /s/not-in-git)',
   ]);
-  assert.deepEqual(told({ takenIn: null }), ['  delivered:      not taken in; what it made is on the branch vigivela/ord_x']);
-  assert.deepEqual(told({ takenIn: null }, 0), ['  delivered:      nothing was made, and its branch is removed']);
+  assert.deepEqual(told({ takenIn: null }, { branchKept: true }), ['  delivered:      not taken in; what main lacks of it is on the branch vigivela/ord_x']);
+  assert.deepEqual(told({ takenIn: null }), ['  delivered:      not taken in; its branch held nothing that main lacks, and is removed']);
+  assert.deepEqual(told({ takenIn: null }, { branchKept: null, directory: '/s/tree' }), ['  delivered:      not taken in; what it made is on the branch vigivela/ord_x, and its files are in /s/tree']);
 });
 
 const SENTENCES: Record<string, string> = {
