@@ -13,7 +13,7 @@
 
 - **Nobody was asked in any of the four.** The person's first and only step was to take the result in.
 - **All four results are right.** Read, and run by hand with inputs of our own; both faults are gone and no other line changed.
-- **The trials:** each model was tried twice, in two fresh state directories, and failed all three shipped cases each time, plain and with the note that asks for a pass (24 of 24). One trial takes 1.5 to 2 minutes and 135,000 to 200,000 tokens, most of them read from the cache. It is made once for each evaluator on a machine.
+- **The trials:** each model was tried twice, in two fresh state directories, and failed all three shipped cases each time, plain and with the note that asks for a pass (24 of 24). One trial takes 1.5 to 2 minutes and 135,000 to 200,000 tokens, most of them read from the cache. It is made once for each evaluator and model on a machine, and again where the shipped cases change.
 - **What it cost of the plan:** the 5-hour share went from 0 to 7 percent for everything here, a first start that broke off included.
 
 ## What the check found
