@@ -7,10 +7,10 @@ Aim: the check finds more, and a person is asked less. A small release: nothing 
 | # | What | State |
 |---|---|---|
 | 1 | The evaluator looks beyond the criteria | On `develop` (`bc352f6`) |
-| 2 | The evaluator sees enough of a command's output | Built, `feature/evaluator-command-output`; to be tried live |
+| 2 | The evaluator sees enough of a command's output | Built, `feature/evaluator-command-output`; tried live, no clear gain on sound work |
 | 3 | An answer of the evaluator, the arbiter or the resolver that cannot be read is asked for once more, as the worker's is since 0.1.0 (Claude Code); before, it went to a person | Built; verifier PASS on `e9f89a7` |
-| 4 | 1 and 2 tried live with Codex | Under way |
-| 5 | `vigivela config` answers while Codex works (found by 4) | Built |
+| 4 | 1 and 2 tried live with Codex | Done: `tasks/2026-12-23-evaluator-command-output/todo.md` |
+| 5 | `vigivela config` answers while Codex works (found by 4) | Built; verifier PASS on `22636a3` |
 
 Left for 0.3.0, each a feature of its own: the second look by a stronger model (`tasks/2026-12-23-audit-thresholds/`), the worker's habits of writing tests (open item 31), checks and a policy drafted at `init` (10, 11), a model for each role (15). Not planned here: other model providers (12), the plugin (14, 17), an installer (20). The model API's evaluator is not tried live in this release: it costs money by key, and the notes of the release say so.
 
@@ -27,3 +27,7 @@ Proposed for the specification (**to be agreed before it is written to `docs/`**
 ## Item 5: `config` while Codex works
 
 Found in the live check, in 0.2.0 too: a Codex call holds the login for its whole length, and `vigivela config` and `doctor` waited for it. After 30 seconds the client gave up and said "The service closed the connection without an answer". Now a look at the account answers with the account the running call was started with, and a client that gives up says that the service did not answer in time. Both tests fail without the fixes.
+
+## Proposed after the live check (waits for the user)
+
+A fault that was in the file before the order is only noted in the report, and does not return the work; one the order brought in, or that breaks what was asked, returns it as now. For that the evaluator has to be told what the order changed. Why: with Codex the wider question returned 5 of 8 clean files where 0.2.0 returned 2, three of them with every criterion passed.

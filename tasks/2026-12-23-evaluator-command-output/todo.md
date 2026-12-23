@@ -19,7 +19,7 @@ The user's word, 2026-12-23: "好" to improving that the evaluator sees only the
 - [x] Built, with unit tests and the drill of the run tool extended
 - [x] Verifier (fresh context): FAIL on `b8a182e`: output that is not UTF-8 could be cut without the evaluator being told. Fixed with a test: `runCommand` says itself whether it dropped anything
 - [x] Live: the 16 cases of the wider question again, on the user's word ("好，0.2.1 就照這四項做，用 Mac 的訂閱實測"): below
-- [ ] Whole suites on Linux (`04c4980`: 1503 pass, 25 skip, 0 fail, 278 s, exit 0) and the Mac
+- [x] Whole suites on Linux (`04c4980`: 1503 pass, 25 skip, 0 fail, 278 s, exit 0) and the Mac (`04c4980`: 1478 pass, 50 skip, 0 fail, 148 s, exit 0)
 - [ ] Push, on the user's word
 
 ## Live, 2026-12-23
