@@ -32,15 +32,17 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 
 Started on the user's word of 2026-12-23 ("好"), on `feature/judge-by-itself` from `a0e6fb6`. One chain, so the main session writes it and a fresh `dispatch-verifier` checks it. Built with the scripted executor first; the subscription is not used before the user is asked again.
 
-- [ ] The switch: `deliversByItself` in the policy file, and the orders it counts for
-- [ ] An order starts where the evaluator checks what no program does
-- [ ] A change the rules do not allow is refused and the work goes on
-- [ ] A fault told later is counted and holds nothing
-- [ ] The three cases that ship, their run on this machine (`evaluator_trials`), and the accept gate that rests on it
-- [ ] The second look: which model, the call, and what the two say together
-- [ ] Points that could not be confirmed are delivered, in the report and in the text of the request
-- [ ] Claude Code and Codex: the model and the effort of a look, and one that the plan does not have
+- [x] The switch: `deliversByItself` in the policy file, and the orders it counts for
+- [x] An order starts where the evaluator checks what no program does
+- [x] A change the rules do not allow is refused and the work goes on
+- [x] A fault told later is counted and holds nothing
+- [x] The three cases that ship, their run on this machine (`src/engine/trials.ts`, kept in `canary_runs`), and the accept gate that rests on it
+- [x] The second look: which model, the call, and what the two say together
+- [x] Points that could not be confirmed are delivered, in the report and in the text of the request
+- [x] Claude Code, Codex and the model API: the model and the effort of a look, and one that the plan does not have
+- [x] A fault of slice 1 found on the way: a finding marked as older than the work was held against an order on a branch, because the earlier files were read from the project and not from the order's directory. Put right; the drill goes red with the old line put back
 - [ ] Drills, both suites, a fresh verifier
+- [ ] Tried live on the subscription, on the user's word: do the real models fail the three shipped cases, and what does a second look add
 
 ## The try at GitHub
 

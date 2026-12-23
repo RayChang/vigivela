@@ -61,6 +61,11 @@ test('the accept gate acts in auto only after a clean run since the policy was a
   assert.equal(acceptStanding(rules, true, run({ checkSetDigest: 'sha256:other' })).mode, 'shadow', 'other checks');
   assert.equal(acceptStanding(rules, true, run({ evaluator: 'evaluator:other:default' })).mode, 'shadow', 'another evaluator');
   assert.equal(acceptStanding(rules, true, { ...CLEAN, evaluator: null }).mode, 'shadow', 'the executor no longer plays the evaluator');
+  // Where orders deliver by themselves, the trial with the cases that ship decides, and no run of the project's own is asked for.
+  const alone = { ...rules, deliversByItself: true };
+  const tried = (outcome: 'clean' | 'miss' | 'inconclusive'): CanaryFacts => ({ ...CLEAN, newestRun: null, trial: { runId: 'cnr_t', startedAt: T(0), outcome } });
+  assert.deepEqual([tried('clean'), tried('miss'), tried('inconclusive'), CLEAN].map((facts) => acceptStanding(alone, true, facts).mode), ['auto', 'shadow', 'shadow', 'shadow']);
+  assert.equal(acceptStanding(alone, false, tried('clean')).mode, 'person', 'no wall');
   const held = { ...CLEAN, holds: [{ reason: 'A run accepted case cas_1.', heldAt: T(2) }] };
   assert.equal(acceptStanding(rules, true, held).mode, 'person');
   assert.match(acceptStanding(rules, true, held).reason, /held at person: A run accepted case cas_1\. Accepting a policy again lifts the hold/);

@@ -35,6 +35,7 @@ import {
   workPrompt,
   type ClaudeCodeHost,
   type ClaudeCodeSettings,
+  modelNotOffered,
 } from '../../src/executor/claude-code.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -989,6 +990,20 @@ test('each run of a judging role has its own renewal: a judgment that may run co
   await executor.judge(judgeRequest, tools as unknown as Parameters<ClaudeCodeExecutor['judge']>[1], new AbortController().signal);
   assert.equal(renewals.length, 2, 'one before each of the two runs');
   assert.equal(base.started.length, 2);
+  assert.equal(base.started.some((s) => s.argv.includes('--effort') || s.options?.environment !== undefined), false, 'the first look is a call as any other');
+
+  // A second look: the model above first, taken by the program in place of no other; then the work's own with more effort.
+  const looks = await executor.looks({ work: ['claude-sonnet-5-6'], named: null });
+  for (const { adapter } of looks.list.slice(0, 2)) await adapter.judge?.({ ...judgeRequest, mayRun: false }, tools as unknown as Parameters<ClaudeCodeExecutor['judge']>[1], new AbortController().signal);
+  const [above, more] = base.started.slice(2);
+  assert.deepEqual([above, more].map((s) => [flag(s?.argv ?? [], '--model'), s?.argv.includes('--effort') ? flag(s.argv, '--effort') : null]), [['opus', null], ['claude-sonnet-5-6', 'high']]);
+  assert.deepEqual(above?.options?.environment, { CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1' });
+  assert.deepEqual([looks.weaker('claude-haiku-5-5'), looks.weaker('claude-opus-5-6'), looks.weaker(null)], [true, false, false]);
+});
+
+test('the words of Claude Code for a model that is not to be had are told from those of a limit that holds for all', () => {
+  for (const said of ["There's an issue with the selected model (opus). It may not exist or you may not have access to it.", 'Claude Opus is not available with the Claude Pro plan.', "You've hit your Opus limit · resets 3pm"]) assert.equal(modelNotOffered(said), true, said);
+  for (const said of ["You've hit your weekly limit · resets 1am", 'Overloaded', '']) assert.equal(modelNotOffered(said), false, said);
 });
 
 // --- A correction run ---------------------------------------------------------------------------

@@ -48,6 +48,18 @@ test('an order in Chinese gets its headings in Traditional Chinese; a failed poi
   assert.equal(requestText(report, order('メニューを閉じる'), 'x').parts[0]?.heading, 'What this does');
 });
 
+test('what nothing confirmed comes with how to try it and what the second look saw, and a result only one looked at says so at the top', () => {
+  const open = {
+    ...report,
+    finalReview: { criteria: [{ criterionId: 'A', result: 'pass' }, { criterionId: 'B', result: 'pending' }, { criterionId: 'C', result: 'pass' }], looks: [{ look: 1, evaluator: 'evaluator:a:m', model: null, why: null }, { look: 2, evaluator: null, model: null, why: 'It broke off.' }] },
+    unconfirmed: [{ criterionId: 'B', expected: 'It looks right on a phone', howToTry: 'Open the menu on a phone', seen: 'The last line is cut; see @someone.', doubted: true }],
+  } as unknown as DeliveryReport;
+  const text = asMarkdown(requestText(open, order('Let the menu close.'), 'x'));
+  assert.match(text, /^## Please note\n\nOnly one AI looked at this result; the second look could not be made\.\n\n## What this does/);
+  assert.match(text, /## Not confirmed\n\n- It looks right on a phone: To try it: Open the menu on a phone\. The second AI that looked holds it for a fault, the first does not: The last line is cut; see @\u200bsomeone\.\n/);
+  assert.match(asMarkdown(requestText(open, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n這份成果只有一個 AI 看過[\s\S]*- It looks right on a phone：怎麼試：Open the menu on a phone。第二個看的 AI 認為這裡有問題，第一個認為沒有：/);
+});
+
 test('for a push option it is one line of HTML; nothing in it is read as markup', () => {
   const text = requestText(report, order('Close <b>it</b> & go\non'), 'x');
   const options = gitlabOptions('main', text);

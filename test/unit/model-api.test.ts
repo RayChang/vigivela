@@ -239,6 +239,8 @@ test('a request that got no message is told by the class of the failure: a wait 
   assert.equal(told(new Anthropic.APIConnectionError({ message: 'Connection error.' })), 'retryable');
   assert.equal(told(new Anthropic.APIConnectionTimeoutError()), 'retryable');
   for (const status of [400, 404, 409, 413, 422]) assert.equal(told(failure(status, 'invalid_request_error')), 'failed', String(status));
+  // A model that is not to be had is told apart, so that a second look asks for the next one.
+  assert.deepEqual([404, 400].map((status) => 'notOffered' in failureOf(failure(status, 'not_found_error'), 'keychain:team', mask)), [true, false]);
   // An error that arrives inside a stream has no status: its type says what it is.
   const inStream = (type: string): InstanceType<typeof Anthropic.APIError> => new Anthropic.APIError(undefined, { type: 'error', error: { type, message: 'mid-stream' } }, undefined, new Headers());
   assert.equal(told(inStream('overloaded_error')), 'retryable');
@@ -649,6 +651,7 @@ test('the key is read at the moment of use for every role call and sent in the h
   assert.equal('betas' in judge || 'fallbacks' in judge, false);
   assert.deepEqual(roleRequestFor('m', arbitrateRequest(), true).betas, ['server-side-fallback-2026-07-01']);
   assert.equal('tools' in roleRequestFor('m', arbitrateRequest(), true), false);
+  assert.equal(roleRequestFor('m', judgeRequest(true), false, 'xhigh').output_config?.effort, 'xhigh', 'a second look with more effort');
 });
 
 test('every request of a role carries the schema of that role\'s answers, as a work request does', () => {

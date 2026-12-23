@@ -104,13 +104,17 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
   assert.deepEqual(queryDb(d.sb, 'SELECT * FROM audits'), [], 'the second look is the audit');
 
   const night = await submit(d, 'Please greet at night');
-  await until(d, night, 'the second result on its branch', pendingKind('take_in'));
+  const second = await until(d, night, 'the second result on its branch', pendingKind('take_in'));
   assert.deepEqual(kinds(d, night).map((e) => e.kind).filter((k) => ['correction', 'accepted'].includes(k)), ['correction', 'accepted']);
   const open = (await status(d, night)).latestReview?.criteria.find((c) => c.criterionId === 'J');
   assert.deepEqual([open?.result, open?.evidence?.args.look], ['pending', 'second'], 'the two could not settle it');
+  assert.equal((await runCli(d.sb, d.project, ['take', night, '--at', String(second.stateVersion)])).code, 0);
+  const doubted = (await report(d, night)).report?.unconfirmed?.[0];
+  assert.deepEqual([doubted?.criterionId, doubted?.doubted], ['J', true]);
+  assert.match(doubted?.seen ?? '', /It is too short\./);
   const trials = queryDb<{ evaluator: string; outcome: string; answered: string | null; n: number }>(d.sb, 'SELECT evaluator, outcome, answered, json_array_length(results) AS n FROM canary_runs ORDER BY rowid');
   assert.deepEqual(trials.map((t) => [t.evaluator, t.outcome, t.n]), [['evaluator:scripted:mid', 'clean', 6], ['evaluator:scripted:big', 'clean', 6]]);
-  assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'HELLO, dear\n');
+  assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'good night\n');
 });
 
 test('where the evaluator lets a known fault through, the owner is asked as before, and it is not tried again for the next order', async () => {

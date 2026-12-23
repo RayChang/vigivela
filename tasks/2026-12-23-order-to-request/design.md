@@ -222,9 +222,17 @@ Then ten real orders, and only then what comes next.
 - **The model that answered is read from what the agent reports,** and not taken from what was asked for: Claude Code can switch to another model by itself where one is not available. An answer from a weaker one is not a look.
 - **Codex: Luna, Terra, Sol, Astra,** from OpenAI's documents. The account's own list (`model/list`) says which of them there are.
 - **A call keeps its purpose `judge`** and gets a column that says which look it was: the purposes are fixed by a constraint, and a new one would rebuild the table.
-- **An order that only programs check has no question for the first evaluator.** The second one is asked about each of its criteria, with what the program found, so that every order gets a look.
+- **An order that only programs check has no question for the first evaluator.** The second one is asked about each of its criteria, with what the program found, so that every order gets a look. The first one's trial is not needed then, and not made.
 - **What a change may not touch is still asked:** the checks, the protected places, and the budget. Every other change that the rules do not allow is refused.
 - **Neither evaluator could look:** the order waits for a person, as today. A result that nobody looked at is not offered.
+- **One of the two let a known fault through in its trial:** the order waits for a person too, though the other one looked. That is what "both evaluators need a clean one" means at a single order. A look that broke off twice is something else: the result goes out, and says at the top that only one looked.
+- **The trials are kept in `canary_runs`,** with a digest of the shipped cases, and not in a table of their own: they are runs of cases and are shown and recovered as such. `vigivela canaries` goes on showing the project's own runs only.
+- **A trial is made when an order first needs it,** not at `init`: `init` cannot yet say yes. Slice 4 can make it there, so that the first order does not wait for it.
+- **When a trial is made again:** the shipped cases changed; another model or another effort; the same name, but another model answered. One that let a fault through is not repeated until the owner accepts a policy again, else every order would throw the dice anew. One that came to nothing is made again by the next order. A case that the evaluator could not decide is asked once more within the trial.
+- **A model that the plan does not have is not asked for again for 24 hours** with the same account, and the next way is taken: more effort, then the same again.
+- **A limit that stops a trial makes the order wait as any other call does.** The refused trial is written among the order's calls, since that is what the wait is read from.
+- **What a model wrote names files by their place in the project.** Its words can now reach a request at GitHub or GitLab, so the paths of this machine are taken out of them.
+- **The instructions of a point that a person tries are written for somebody who may not read code** (a sentence in the brief of intake): they are what the owner reads under "Not confirmed".
 
 ## Sentences of `docs/` that change, with the user's agreement when their slice is built
 

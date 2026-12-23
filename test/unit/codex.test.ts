@@ -10,7 +10,7 @@ import { openDatabase } from '../../src/store/database.ts';
 import { openCodexControls, recordCodexControl } from '../../src/store/login-exchanges.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
-import { CODEX_VERSION, CodexFailure, CodexProtocol, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
+import { CODEX_VERSION, CodexFailure, CodexProtocol, modelList, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
 import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
 import { INTAKE_SCHEMA, JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS, WORK_SCHEMA, documentLine } from '../../src/executor/brief.ts';
@@ -257,6 +257,24 @@ test('the informational notifications of Codex 0.179.0 during a turn do not fail
   const seen = emptyObservation();
   await runTurn(open.protocol, open.tools, { ...input, model: null }, seen);
   assert.equal(seen.model, 'other-model');
+});
+
+test('the models of the account are read page by page without the hidden ones, a look is made with one of them and its effort, and one that is not to be had says so', async () => {
+  const entry = (model: string, more: object = {}): object => ({ model, hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'medium', ...more });
+  const lists = mock([{ id: 1, result: { data: [entry('gpt-6.1-terra'), entry('gpt-6-inner', { hidden: true })], nextCursor: 'p2' } }, { id: 2, result: { data: [entry('gpt-6.2-sol')], nextCursor: null } }]);
+  const offered = await modelList(lists.protocol);
+  assert.deepEqual(offered.map((o) => [o.model, o.efforts, o.standard]), [['gpt-6.1-terra', ['medium', 'high'], 'medium'], ['gpt-6.2-sol', ['medium', 'high'], 'medium']]);
+  assert.deepEqual(lists.sent.map((s) => (s as { params: object }).params), [{ limit: 100 }, { limit: 100, cursor: 'p2' }]);
+
+  const executor = new CodexExecutor({ model: null, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, undefined, async () => offered);
+  const looks = await executor.looks({ work: ['gpt-6.1-terra'], named: null });
+  assert.deepEqual(looks.list.map((l) => [l.step, l.adapter.model, l.effort]), [['above', 'gpt-6.2-sol', null], ['more_effort', 'gpt-6.1-terra', 'high'], ['same', 'gpt-6.1-terra', null]]);
+
+  const effort = mock([start, turn, finalAnswer, completed]);
+  await runTurn(effort.protocol, effort.tools, { ...input, effort: 'high' }, emptyObservation());
+  assert.equal((effort.sent[1] as { params: { effort?: string } }).params.effort, 'high');
+  const other = mock([{ ...start, result: { ...start.result, model: 'gpt-other' } }]);
+  await assert.rejects(runTurn(other.protocol, other.tools, input, emptyObservation()), (error) => error instanceof CodexFailure && error.notOffered);
 });
 
 test('a failure keeps its reason, masked and shortened, and never the content of a frame', async () => {
