@@ -20,8 +20,9 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] Secrets looked for before anything leaves, and the text of the request (`secret-search.ts`, `request-text.ts`)
 - [x] An order sent, waited for and closed by itself; `vigivela push`, `vigivela config delivery`, `take --merged`
 - [x] `gh` and `glab` where the owner names them, against stand-ins only
-- [ ] The whole suite on Linux
-- [ ] A fresh verifier
+- [x] A fresh verifier: FAIL, five findings, all answered. The worst: a commit that only spoke of an order ("We spoke of Vigivela-Order: … yesterday") closed it as merged. Now the ID must stand on a line of its own, in a commit that changes every file of the order. The others: the time budget had no entries for the new files; a password with an `@` in it was cut only in part; the same change by somebody else, made before the branch was sent, counted as the merge; the finding of a slow look could close a newer result
+- [ ] Its second look
+- [ ] The whole suite on Linux, on the commit after these corrections (the run before them: 1568 pass, 25 skip, 0 fail, 285.54 s)
 - [ ] The whole suite on the Mac, for slices 1 and 2 together, with its time budget entries
 - [ ] One try at GitHub and one at GitLab, each with a private throwaway project of the user's and their word. Until then both count as not tried
 

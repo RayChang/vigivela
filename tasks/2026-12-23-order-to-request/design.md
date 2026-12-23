@@ -92,6 +92,8 @@ vigivela config delivery [git|gh|glab] [--credential <store>:<name>]
 - **A find that is no secret** can be sent on the owner's word: `vigivela push <order> --anyway`. It counts for that one commit.
 - **A branch the owner pushed by hand** is noticed, without `vigivela push`.
 - **Where neither git nor a program can tell that it was merged** (the branch is gone, the content is another one), the owner says so: `vigivela take <order> --merged`. It is accepted only for an order that was sent, and the report says that it is the owner's word.
+- **What counts as merged is the content.** The main line as it was known before the branch was first sent is kept, and what it held then is no merge of the order. After that, the same change brought in by somebody else counts as the order's: git cannot tell the two apart, and nothing is left to merge.
+- **What a look finds is said of the commit it looked at.** If another result was delivered meanwhile, it is dropped, and the next look decides.
 - **The list of files a service runs by itself** is wider than the design had it: `.github`, `.gitlab-ci.yml`, `.gitlab`, `.circleci`, `.gitea`, `.forgejo`, `.woodpecker`, `.woodpecker.yml`, `bitbucket-pipelines.yml`, `azure-pipelines.yml`, `Jenkinsfile`. An order that may change one of them does not start by itself, and the approval says why.
 - **`gh` and `glab`** make, renew and close the request; the push is git's with them too. `config delivery gh` is refused where the program is missing or not let in. If it fails later, the branch is there, the owner gets the link as with git alone, and the program is asked again at each look.
 - An order whose request was closed there without a merge closes as cancelled. An order cancelled here has its request closed there with `gh` or `glab`; the branch there stays, and the answer says so.
@@ -135,7 +137,7 @@ In this order, each act recorded before it is made, so that after a stop nothing
 | What happens | What Vigivela does |
 |---|---|
 | Merged at the service | Closes the order as succeeded and writes the report, with the time and the commit, and any commit somebody else added before the merge. git shows it in three ways: the main line holds the branch; it holds each of its commits under another ID; or one of its commits makes the whole change (`experiments/merge-seen.sh`: a merge, a rebase and a squash were each seen, also after the main line had moved on) |
-| Merged with other changes made in the same go | **Not seen by its content** (tried). The order's ID in the commit's text shows it where the service kept that text. Else, once the branch is gone from the service, the owner is asked once: was it merged? |
+| Merged with other changes made in the same go | **Not seen by its content** (tried). The order's ID in the commit's text shows it where the service kept that text: on a line of its own, in a commit that changes every file of the order. Else, once the branch is gone from the service, the owner is asked once: was it merged? |
 | The main line there now clashes with the branch | Tells the owner once, and no more: they merge by hand, or cancel and place the order again. git works it out here, from the two |
 | Closed there without a merge | With `gh` or `glab`: closes the order as cancelled, with a report. With git alone it cannot be seen until the branch is gone, and then the same question is asked |
 | `vigivela cancel` | Closes the order as cancelled, with a report, and with `gh` or `glab` the request too; else it says that the request is still open there |
