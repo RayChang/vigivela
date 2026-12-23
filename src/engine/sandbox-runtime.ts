@@ -464,9 +464,10 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
 // leaves open what the Linux wall closes, and this wall closes it, on the
 // profile (`macAdditions`) and around it:
 //   - the keychain, through the system services that hold it;
-//   - what names the machine: its host name, its network interfaces and
-//     routes, its serial number and hardware identity, and the list of every
-//     process on it;
+//   - what names the machine: its network interfaces and routes, its serial
+//     number and hardware identity, and the list of every process on it. Its
+//     host name stays open, by the user's decision of 2026-12-24: Node ends at
+//     once where `uname` is refused it, and npm with it;
 //   - the host's shared memory and semaphores, its notifications, its list of
 //     installed applications, its power management and its sounds;
 //   - the scratch directory every process the runtime confines would share,
@@ -576,7 +577,7 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
     `(deny mach-lookup ${MAC_CLOSED_SERVICES.map((name) => `(global-name ${sbpl(name)})`).join(' ')})`,
     ...(extra.closed === undefined || extra.closed.length === 0 ? [] : [`(deny mach-lookup ${[...new Set(extra.closed)].map(closedService).join(' ')})`]),
     '(deny distributed-notification-post)',
-    '(deny sysctl-read (sysctl-name "kern.hostname") (sysctl-name-prefix "net.routetable.") (sysctl-name-prefix "kern.proc.all") (sysctl-name-prefix "kern.proc.pgrp.") (sysctl-name-prefix "kern.proc.pid."))',
+    '(deny sysctl-read (sysctl-name-prefix "net.routetable.") (sysctl-name-prefix "kern.proc.all") (sysctl-name-prefix "kern.proc.pgrp.") (sysctl-name-prefix "kern.proc.pid."))',
     '(deny iokit-get-properties)',
     '(deny ipc-posix-shm* ipc-posix-sem*)',
     // Nothing outside what is shown is there; of the directories leading to

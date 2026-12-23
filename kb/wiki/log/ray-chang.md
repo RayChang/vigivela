@@ -740,3 +740,5 @@
 - Created the schema, empty index, and overview stub.
 - Registered categories: product, contracts, delivery, integrations, decisions.
 - Registered the KB in AGENTS.md.
+## [2026-12-24] update | A program on a Mac may read the computer's name
+- `decisions/sandbox-runtime-wall.md`: the host name is no longer closed, by the user's decision; Node and npm end at once without it.

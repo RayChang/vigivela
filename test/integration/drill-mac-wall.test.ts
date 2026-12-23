@@ -391,7 +391,7 @@ test.skipIf(!MAC)("on a Mac the runtime's shared scratch directory stays closed,
 
 // --- What names the machine -----------------------------------------------------------
 
-test.skipIf(!MAC)('on a Mac a walled process learns nothing that names the machine: no host name, address, route, hardware identity or process list, no shared memory, and no file of the home through the data volume', async () => {
+test.skipIf(!MAC)('on a Mac a walled process learns the computer\'s name, without which Node ends at once, and nothing else that names the machine: no address, route, hardware identity or process list, no shared memory, and no file of the home through the data volume', async () => {
   // A file of the user's home, and the path that names it through the data volume.
   const d0 = await setup(script([]), {}, 'probe');
   const planted = join(d0.sb.env.HOME ?? '', 'planted.txt');
@@ -419,11 +419,10 @@ test.skipIf(!MAC)('on a Mac a walled process learns nothing that names the machi
   assert.equal(saw.system, 'Darwin', 'the probe ran');
   assert.deepEqual(
     { hostname: saw.hostname ?? '', uname: saw.uname ?? '', addresses: saw.addresses, routes: saw.routes, hardware: saw.hardware, processes: saw.processes, data: saw['data volume'], shm: saw['shared memory'] },
-    { hostname: '', uname: '', addresses: '0', routes: '0', hardware: '0', processes: '0', data: 'No such file or directory', shm: 'refused' },
+    { hostname: hostname(), uname: hostname(), addresses: '0', routes: '0', hardware: '0', processes: '0', data: 'No such file or directory', shm: 'refused' },
   );
   const text = read(d, 'out/seen.txt');
   assert.equal(text.includes(token), false);
-  assert.equal(text.includes(hostname()), false, 'the host name is nowhere in what it saw');
 });
 
 // --- The real agent's login ----------------------------------------------------------

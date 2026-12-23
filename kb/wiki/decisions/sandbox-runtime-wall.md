@@ -4,9 +4,9 @@ summary: The default wall engine, built on Anthropic's sandbox runtime — it hi
 category: decisions
 tags: [decisions, containment, executors, dependencies]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-order-to-request/live/results.md]
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-24
 ---
 
 # The wall with a way out (sandbox runtime)
@@ -50,7 +50,7 @@ The whole agent is behind one wall, so a command it runs finds what the agent fi
 
 The runtime builds a `sandbox-exec` profile instead of a bubblewrap command line. A Mac has no mounts and no namespaces, so the wall does in other ways what Linux does with them (→ `tasks/2026-12-14-mac-wall-engine/todo.md`, Decisions):
 
-- **The profile, extended.** The wall checks the runtime's command word by word and refuses one of another form. It then appends denies, each naming its operations and answering "no such file": the keychain's services and a few others, the host name, routes, process table and hardware identity, everything outside what is shown, the hidden directories inside what is shown, and the runtime's shared scratch directory. The system list is short and found by trial, never `/System` itself.
+- **The profile, extended.** The wall checks the runtime's command word by word and refuses one of another form. It then appends denies, each naming its operations and answering "no such file": the keychain's services and a few others, the routes, process table and hardware identity, everything outside what is shown, the hidden directories inside what is shown, and the runtime's shared scratch directory. The system list is short and found by trial, never `/System` itself. The computer's name was closed as well until 2026-12-24: Node 22 ends at once where it cannot read it, and `npm` with it, so the user opened that one (`tasks/2026-12-23-order-to-request/live/results.md`).
 - **Scratch space of its own.** Each process gets a home and a temporary directory in the service's state directory, shown to it alone and removed when it ends. A link in that home leads to a file its adapter needs (the agent's login).
 - **What it leaves running ends with it.** A supervisor outside the sandbox starts a reaper inside, and the reaper starts the program. In a sandbox `kill -KILL -1` reaches every process of that sandbox and no other, as long as the profile's rule for signals holds; the reaper tries that first and starts nothing where it does not (→ [[lessons/mac-wall]]). The reaper sweeps at the program's end and when it is stopped. Its watcher sweeps when the lifeline ends: a FIFO only the service holds open for writing. A program can end its reaper, because both are in one sandbox. What it left is then ended by the service from outside. The service asks the system which processes are sandboxed and may read the run's scratch directory but not a directory beside it, and ends them when the run is released, and after a restart for every run left on disk.
 - **No bridges.** The runtime's proxies run inside the service's process, so the engine starts no process of its own.
