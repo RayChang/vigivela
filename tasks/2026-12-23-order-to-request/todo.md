@@ -93,7 +93,7 @@ Started on the user's word of 2026-12-24 ("Go", to "the last part of 0.3.0", the
 - [x] A point that is not confirmed is told in words, and not by its letter, where the order waits to be taken in
 - [x] What slice 4 left: an item of several lines that is no longer in a changed draft keeps its indent; the empty directory `orders/<order>` goes with the order
 - [x] README, the help text, and the sentence of `setup` on the model API
-- [ ] PRD and specification: written as `docs-proposal.patch` in this folder and not applied; `docs/` changes only with the user's agreement. Applied with `git apply`, the patch file then goes. The implementation plan names nothing that 0.3.0 changes
+- [x] PRD and specification, on the user's word of 2026-12-24 ("Approve", to the changes told in plain words and to releasing 0.3.0). The implementation plan names nothing that 0.3.0 changes
 - [x] A fresh verifier; both suites, time budget ok on both
 
 Results (2026-12-24): one verifier passed the three commands with four small findings; a second one failed the filter below at first (a question at the prompt, the words of a git server, characters that turn the reading direction) and passed it after the correction. The code is the same since `1d3ce6d`: at `4633fa7` `bun run test` on Linux → exit 0, 1620 pass, 25 skip, 299.82 s, budget ok; on the Mac → exit 0, 1595 pass, 50 skip, 130.77 s, budget ok. No live try of this slice with a real agent, and no real dev server was started by `open` (the drill has a page of its own).
@@ -101,6 +101,13 @@ Results (2026-12-24): one verifier passed the three commands with four small fin
 Added beyond the parts: text of an agent, a project file or a git server cannot steer the terminal on any screen (`plain` in `src/cli/format.ts`). `status`, `list`, `report` and the questions before `checks accept` and `policy accept` had let it through since the first version. What the page of `open` writes itself stays as it comes.
 
 Known and left: a program that detaches itself from the page (`setsid`) goes on after Ctrl+C, and the help says so; zero-width characters are not taken out, since emoji and some scripts need them.
+
+## Release
+
+- [x] Upgrade tried with the program of 0.2.3 itself: one closed order and one that waited for its approval, made by it. Under the new version the report reads the same, but for the added `place`, and the waiting order was approved and closed
+- [x] What goes out was searched for private things. Version and [release notes](release-notes.md) written
+- [ ] Both suites at the commit that is released
+- [ ] `develop`, `main`, the tag `v0.3.0` and the release at GitHub
 
 ## The try at GitHub
 
