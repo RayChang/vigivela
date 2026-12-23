@@ -28,6 +28,6 @@ Proposed for the specification (**to be agreed before it is written to `docs/`**
 
 Found in the live check, in 0.2.0 too: a Codex call holds the login for its whole length, and `vigivela config` and `doctor` waited for it. After 30 seconds the client gave up and said "The service closed the connection without an answer". Now a look at the account answers with the account the running call was started with, and a client that gives up says that the service did not answer in time. Both tests fail without the fixes.
 
-## Proposed after the live check (waits for the user)
+## Proposed after the live check, agreed 2026-12-23 (`tasks/2026-12-23-older-faults/`)
 
 A fault that was in the file before the order is only noted in the report, and does not return the work; one the order brought in, or that breaks what was asked, returns it as now. For that the evaluator has to be told what the order changed. Why: with Codex the wider question returned 5 of 8 clean files where 0.2.0 returned 2, three of them with every criterion passed.

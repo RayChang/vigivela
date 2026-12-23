@@ -33,7 +33,7 @@ for t in truth:
     # A check that fails before the work and passes on both twins: a line of the body that both have.
     before, given = (d / "before").read_text(), (d / "file").read_text()
     text = next(l.strip() for l in lines[body + 1 : end] if len(l.strip()) > 12 and l in given.split("\n") and l.strip() not in before)
-    p["criteria"][0].update(check="file_contains", expected=f"The body of {name} is there", text=text)
+    p["criteria"][0].update(check="text_contains", expected=f"The body of {name} is there", text=text)
     (d / "intake.json").write_text(json.dumps(plan) + "\n")
     t.update(function=name, lines=[body + 2, end])
     print(t["id"], t["kind"], file, name, t["lines"])

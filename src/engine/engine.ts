@@ -2455,7 +2455,9 @@ export class Engine {
   // copy, the evaluator is not told what the order changed there.
   private keepBefore(orderId: string, root: string, rel: string): void {
     try {
-      keepBefore(this.beforeBase, orderId, root, rel);
+      const landing = landingPath(root, rel);
+      const written = listArtifacts(this.db, orderId).some((a) => landingPath(root, a.path) === landing);
+      keepBefore(this.beforeBase, orderId, root, landing, written);
     } catch (error) {
       this.log(`order ${orderId}: ${rel} could not be kept as it was before the work: ${(error as Error).message}`);
     }
@@ -2464,9 +2466,9 @@ export class Engine {
   // The files of the candidate with what the order changed in each, as far as that is known.
   private withChanges(orderId: string, root: string, artifacts: readonly ArtifactRef[]): JudgeArtifact[] {
     return artifacts.map((a) => {
-      const before = readBefore(this.beforeBase, orderId, a.path);
-      if (before === null) return a;
       try {
+        const before = readBefore(this.beforeBase, orderId, landingPath(root, a.path));
+        if (before === null) return a;
         const now = readFileSync(resolveForRead(root, a.path));
         const changed = digestOf(now) === a.digest ? changedLines(before, now) : null;
         return changed === null ? a : { ...a, changed };
@@ -3660,7 +3662,7 @@ export class Engine {
       const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
         .filter((r) => r.roleCallId === call.callId)
         .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
-      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path), existed: artifacts.map((a) => a.path).filter((path) => readBefore(this.beforeBase, call.orderId, path) !== null) });
+      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path), existed: this.withChanges(call.orderId, this.requireProject(loadOrder(this.db, call.orderId).projectId).root, artifacts).filter((a) => a.changed !== undefined).map((a) => a.path) });
       // The criteria the evaluator judged take its results; every other keeps what the checks gave.
       return { criteria: mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null, conclusion: judgmentConclusion(judged, leftToPerson(workOrder)), failure: null };
     }

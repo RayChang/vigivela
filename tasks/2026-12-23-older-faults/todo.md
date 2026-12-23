@@ -14,13 +14,15 @@ The user's word, 2026-12-23: "好，補上舊錯只提醒的規則，用 Mac 重
 - **D2 A verdict `fail` still returns the work.** What was asked for and is not so is the order's to put right, whoever wrote it.
 - **D3 A correction run may not call a finding older** that the first answer did not (`changedByCorrection`).
 - **D4 Canary cases say nothing of what was changed**, so there every finding counts, as before.
-- An order that was open before the update has nothing kept: every finding counts.
+- An order that was open before the update: in a file it had written by then, every finding counts.
+- A file reached by two names (a linked directory) is kept once, by where the write lands. Two names that differ only in case may be one file or two, so of neither anything is taken as older.
 - A change somebody else makes to the file while the order is open is counted as the order's.
 
 ## Checklist
 
 - [x] Built, with unit tests and the drill of a returned work extended
-- [ ] Verifier (fresh context)
+- [x] First verifier round: FAIL, three ways in which a fault of the order could be taken for an older one (two names for one file, text that is not UTF-8, an order open before the update), and "older" was taken without the changed lines having been told. All four closed.
+- [ ] Second verifier round
 - [ ] Live: the 16 cases as orders that change a file (`live/build.py`), Claude Code and Codex
-- [ ] The specification
+- [x] The specification: this rule and the correction run of a role
 - [ ] Whole suites on Linux and the Mac

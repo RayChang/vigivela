@@ -26,6 +26,7 @@ test('the changed lines are those of the file as it is now', () => {
   assert.deepEqual(changedLines(bytes(''), lines(1, 2)), { lines: [[1, 2]], removedAfter: [] });
   assert.deepEqual(changedLines(lines(1, 2), bytes('')), { lines: [], removedAfter: [0] });
   assert.equal(changedLines(new Uint8Array([0]), lines(1)), null);
+  assert.deepEqual(changedLines(new Uint8Array([0xff, 0x41]), new Uint8Array([0xfe, 0x41])), { lines: [[1, 1]], removedAfter: [] }, 'not UTF-8');
 });
 
 test('a file changed all over is told in one piece, and quickly', () => {
@@ -77,6 +78,13 @@ test('a file is kept once, as the order first found it, and goes with the order'
     keep(path);
     assert.equal(kept(path), null, path);
   }
+  // Nor of a file the order wrote before anything was kept, nor of two names that some file systems take for one.
+  keepBefore(base, 'ord_1', root, 'large', true);
+  writeFileSync(join(root, 'written'), 'x');
+  keepBefore(base, 'ord_1', root, 'written', true);
+  assert.equal(kept('written'), null);
+  keep('A');
+  assert.equal(kept('a'), null);
   assert.deepEqual(keptOrders(base), ['ord_1']);
   dropBefore(base, 'ord_1');
   assert.deepEqual(keptOrders(base), []);

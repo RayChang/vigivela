@@ -16,11 +16,16 @@ const MAX_STEPS = 1000;
 const NEAR = 3;
 const MAX_RANGES = 60;
 
-const at = (base: string, orderId: string, path: string): string => join(base, orderId, createHash('sha256').update(path, 'utf8').digest('hex'));
+const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+// Names that some file systems take for one begin alike.
+const alike = (path: string): string => sha(path.normalize('NFC').toLowerCase());
+// `path` is where the write lands (landingPath), so that a file reached through a linked directory has one name.
+const at = (base: string, orderId: string, path: string): string => join(base, orderId, `${alike(path)}.${sha(path)}`);
 
 // Keep the file as it is now, unless the order has it kept already. Called before the order writes or removes it.
-// A file that is not there is noted as such, and so is one that cannot be kept: both are final for the order.
-export function keepBefore(base: string, orderId: string, root: string, path: string): void {
+// A file that is not there is noted as such, and so is one that cannot be kept, or that the order wrote already
+// (`written`): all are final for the order.
+export function keepBefore(base: string, orderId: string, root: string, path: string, written = false): void {
   const kept = at(base, orderId, path);
   if (['file', 'none', 'unknown'].some((end) => existsSync(`${kept}.${end}`))) return;
   let bytes: Uint8Array = new Uint8Array();
@@ -28,7 +33,7 @@ export function keepBefore(base: string, orderId: string, root: string, path: st
   try {
     const file = resolveForRead(root, path);
     const stat = lstatSync(file);
-    if (stat.isFile() && stat.size <= BEFORE_MAX_BYTES) {
+    if (!written && stat.isFile() && stat.size <= BEFORE_MAX_BYTES) {
       bytes = readFileSync(file);
       end = 'file';
     }
@@ -40,10 +45,12 @@ export function keepBefore(base: string, orderId: string, root: string, path: st
   renameSync(`${kept}.part`, `${kept}.${end}`);
 }
 
-// The file as the order found it; null where there was none, or nothing is known of it.
+// The file as the order found it; null where there was none, or nothing is known of it. Two names that may be one file
+// were each kept at their own time, so neither is known.
 export function readBefore(base: string, orderId: string, path: string): Uint8Array | null {
   try {
-    return readFileSync(`${at(base, orderId, path)}.file`);
+    const names = readdirSync(join(base, orderId)).filter((name) => name.startsWith(`${alike(path)}.`) && !name.endsWith('.part'));
+    return names.length > 1 ? null : readFileSync(`${at(base, orderId, path)}.file`);
   } catch {
     return null;
   }
@@ -58,7 +65,8 @@ export const keptOrders = (base: string): string[] => (existsSync(base) ? readdi
 export function changedLines(before: Uint8Array, now: Uint8Array): ChangedLines | null {
   if (before.includes(0) || now.includes(0)) return null;
   const lines = (bytes: Uint8Array): string[] => {
-    const all = new TextDecoder().decode(bytes).split('\n');
+    // Byte for byte: text that is not UTF-8 must not come out alike.
+    const all = Buffer.from(bytes).toString('latin1').split('\n');
     if (all.at(-1) === '') all.pop();
     return all;
   };

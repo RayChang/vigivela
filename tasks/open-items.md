@@ -70,7 +70,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 - Found by the evaluator itself in the live check of 2026-12-23 (`tasks/2026-12-23-release-0.2.1/todo.md`), read in the code of today and not fixed:
   - `writeRefusal` (`src/engine/registered.ts`) compares paths without regard to case where it lets a write through, too. On a file system that tells case apart, an order that lists `test/check.ts` may also write a protected `Test/check.ts`. Comparing so is right for refusing, not for allowing.
   - `takeBaseline` (`src/engine/checks.ts`) leaves out of `uncheckedDeliverables` what a command check applies to; the specification and `src/core/contracts.ts` say "no tool criterion reads". One of the two is to be put right.
-- The evaluator sends work back for a fault that was in the file before the order, too. Nothing tells it which lines the order changed. Whether such a fault should return the work or only be noted is for the user.
+- A canary case does not say what its order changed, so in a replay a fault older than that order still counts against the candidate (`tasks/2026-12-23-older-faults/`, D4).
 
 ## 6. Records that were behind
 
