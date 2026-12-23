@@ -36,7 +36,16 @@ Round 3 (2026-12-23), after the scenes the user asked for:
 14. **One database for the machine, as today**: a project is registered by `vigivela init`, and orders, reports and also lessons and added rules belong to their project in it.
 15. **A dashboard, later**, shows each project's orders, reports, lessons and rules and lets the owner manage them. It is in no version yet; the first version left a web UI out.
 
-Open after round 3: what the form asks and of whom; how the agent's habits give way to the project's; who merges; what the owner reads before the merge; a project without git or without a remote.
+Round 4 (2026-12-23, "剩下的同意", with the change in 16):
+
+16. **Two kinds of rules, sorted out at `vigivela init`** (the time is the user's change). What may not give way is enforced by the program and never rests on a prompt. Habits of work are defaults: the project's first, then the owner's, then Vigivela's own. `init` compares the project's rules with Vigivela's and keeps who decides what. This settles decision 9: Vigivela comes first only in what may not give way.
+17. **`init` also looks for the mechanical rules a project has** (lint, type check, tests, build) **and makes them part of acceptance** (the user).
+18. **The form of an order.** The owner may write one sentence; the agent fills the form and asks for what it cannot fill. Every "done looks like" carries how it is checked. The order starts by itself when each part is filled, each such line can be checked, and no question is open. The order has no field for the background today.
+19. **The owner merges by default, as taking in the goods and not as a review of code**; a project may let an accepted delivery merge by itself.
+20. **A delivery note goes with the request** (what was done, what was not confirmed, how to try it); the `DeliveryReport` is made when the order closes. A change asked for before the merge belongs to the same order. A delivery the owner does not want closes the order too, with a report, as it teaches most.
+21. **A project needs git**; `init` offers to make the repository. Without a remote the result stays on a local branch and a command of Vigivela's takes it in. This goes against the PRD's "Verify the core in an empty directory outside Git".
+
+Open after round 4: a check that already fails at `init`; how the result is used at acceptance; how lessons are kept, limited and retired; several orders at once; the numbers that say whether it gets better.
 
 Fact found: `accept` in `auto` acts only after a clean canary run (`src/engine/ladder.ts`, `acceptStanding`), and a project without a case gets `inconclusive` (`src/engine/canaries.ts`). A new project can therefore not be automatic today, whatever its policy says.
 
