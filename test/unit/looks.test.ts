@@ -1,0 +1,58 @@
+// Which model looks a second time, from what did the work: the tables of the
+// agents and the order in which the looks are tried.
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import type { UsageEntry } from '../../src/core/contracts.ts';
+import { answeredBy, claudeTable, codexTable, lookChoices, weakerThanWork, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
+
+const shown = (wish: Partial<LookWish>, table: ModelTable): string[] => lookChoices({ work: [], named: null, ...wish }, table).map((c) => `${c.step}: ${c.model ?? 'default'}${c.effort ? ` ${c.effort}` : ''}`);
+
+test('Claude: one tier above the work, else the same model with more effort, else the same; Fable only where it costs nothing the owner did not agree to', () => {
+  const plan = claudeTable({ mayFable: false });
+  const key = claudeTable({ mayFable: true });
+  assert.deepEqual(shown({ work: ['claude-haiku-5-5'] }, plan), ['above: sonnet', 'more_effort: claude-haiku-5-5 high', 'same: claude-haiku-5-5']);
+  assert.deepEqual(shown({ work: ['claude-haiku-5-5', 'claude-sonnet-5-6'] }, plan), ['above: opus', 'more_effort: claude-sonnet-5-6 high', 'same: claude-sonnet-5-6'], 'the strongest model that worked counts');
+  assert.deepEqual(shown({ work: ['claude-opus-5-6[1m]'] }, plan), ['more_effort: claude-opus-5-6[1m] high', 'same: claude-opus-5-6[1m]']);
+  assert.deepEqual(shown({ work: ['claude-opus-5-6'] }, key)[0], 'above: fable');
+  assert.deepEqual(shown({ work: ['claude-fable-5-2'] }, key), ['more_effort: claude-fable-5-2 high', 'same: claude-fable-5-2']);
+  // What a model works with by itself, and the step after it.
+  for (const [model, effort] of [['opus', 'high'], ['claude-opus-5-1', 'xhigh'], ['claude-opus-4-7', 'max'], ['claude-opus-4-6', 'max'], ['claude-opus-4-5-20251101', null], ['claude-sonnet-5', 'xhigh'], ['claude-haiku-4-5', null], ['claude-3-5-sonnet-20241022', null], ['another', null]] as const) {
+    assert.equal(plan.moreEffort(model), effort, model);
+  }
+  assert.equal(claudeTable({ mayFable: false, effort: 'high' }).moreEffort('claude-opus-5-5'), 'xhigh', 'where every call is made at one effort');
+});
+
+test('the model the owner names goes first, never one below the work, and at the same tier with more effort', () => {
+  const plan = claudeTable({ mayFable: false });
+  assert.equal(shown({ work: ['claude-opus-5-6'], named: 'fable' }, plan)[0], 'named: fable');
+  assert.equal(shown({ work: ['claude-opus-5-6'], named: 'opus' }, plan)[0], 'named: opus high');
+  assert.equal(shown({ work: ['claude-opus-5-6'], named: 'sonnet' }, plan)[0], 'more_effort: claude-opus-5-6 high', 'a weaker one is left out');
+  assert.deepEqual(shown({ named: 'opus' }, plan), ['named: opus', 'same: default'], 'nothing known of the work');
+  assert.deepEqual(shown({}, plan), ['same: default']);
+});
+
+test('Codex: the tiers are looked up in the list of the account, the newest of a tier is taken', () => {
+  const offered = [
+    { model: 'gpt-6-luna', efforts: ['low', 'medium', 'high'], standard: 'medium' },
+    { model: 'gpt-6.1-terra', efforts: ['low', 'medium', 'high', 'xhigh'], standard: 'medium' },
+    { model: 'gpt-6-astra', efforts: ['low', 'medium', 'high', 'xhigh'], standard: 'high' },
+    { model: 'gpt-6.2-astra', efforts: ['low', 'medium', 'high', 'xhigh'], standard: 'xhigh' },
+    { model: 'gpt-6.2-sol', efforts: ['medium', 'high'], standard: 'medium' },
+  ];
+  assert.deepEqual(shown({ work: ['gpt-6.2-sol'] }, codexTable(offered)), ['above: gpt-6.2-astra', 'more_effort: gpt-6.2-sol high', 'same: gpt-6.2-sol']);
+  assert.deepEqual(shown({ work: ['gpt-6.2-astra'] }, codexTable(offered)), ['same: gpt-6.2-astra'], 'no tier and no effort above');
+  assert.deepEqual(shown({ work: ['gpt-6.1-terra'] }, codexTable(offered.filter((o) => !o.model.includes('sol')))), ['more_effort: gpt-6.1-terra high', 'same: gpt-6.1-terra'], 'the account does not have the tier above');
+  assert.deepEqual(shown({ work: ['gpt-6.1-terra'] }, codexTable([])), ['same: gpt-6.1-terra'], 'no list');
+});
+
+test('the model that answered is the one that wrote most, and a weaker one than the work\'s is no second look', () => {
+  const entry = (...models: [string, number | null][]): UsageEntry => ({ models: models.map(([model, outputTokens]) => ({ model, outputTokens })) }) as unknown as UsageEntry;
+  assert.equal(answeredBy([entry(['claude-haiku-5-5', 40], ['claude-opus-5-6', 900]), entry(['claude-opus-5-6', 100])]), 'claude-opus-5-6');
+  assert.equal(answeredBy([entry(['a', null])]), 'a');
+  assert.equal(answeredBy([{ models: null } as unknown as UsageEntry]), null);
+  const table = claudeTable({ mayFable: false });
+  assert.equal(weakerThanWork('claude-sonnet-5-6', ['claude-opus-5-6'], table), true);
+  assert.equal(weakerThanWork('claude-opus-5-5', ['claude-opus-5-6', 'claude-haiku-5-5'], table), false);
+  assert.equal(weakerThanWork(null, ['claude-opus-5-6'], table), false);
+  assert.equal(weakerThanWork('claude-sonnet-5-6', [], table), false);
+});

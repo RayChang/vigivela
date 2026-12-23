@@ -23,8 +23,9 @@ import { accountFingerprint, accountKeyPathOf, stateDirOf } from '../core/paths.
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
-import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
+import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { masked, maskedError } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
@@ -493,6 +494,8 @@ export interface ClaudeCodeSettings {
   budget: Budget;
   // How long one call may take before the service stops the agent.
   callTimeoutSeconds: number;
+  // Set for a second look: the model above is asked for and no other is taken in its place, with this effort.
+  look?: { effort: string | null };
 }
 
 // The limit of one call in seconds: the executor's own, or a drill's shorter one (the test time `call_limit_ms`, honored
@@ -503,6 +506,9 @@ export function callLimitSeconds(seconds: number, env: NodeJS.ProcessEnv): numbe
   const ms = testTimes(env).call_limit_ms;
   return ms === undefined ? seconds : Math.min(seconds, ms / 1000);
 }
+
+// Without it the program may answer with another model where the one asked for is not to be had.
+const NO_OTHER_MODEL = 'CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK';
 
 export class ClaudeCodeExecutor implements ExecutorAdapter {
   readonly name = CLAUDE_CODE;
@@ -631,6 +637,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       ...(schema === null ? [] : ['--json-schema', JSON.stringify(schema)]),
       '--no-session-persistence',
       ...(this.settings.model === null ? [] : ['--model', this.settings.model]),
+      ...(this.settings.look?.effort ? ['--effort', this.settings.look.effort] : []),
       ...more,
     ];
   }
@@ -680,7 +687,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     };
     let child: ExecutorChild;
     try {
-      child = await spawn(argv, { stdin: input.text, onLine, ...claudeCodeNeeds(this.env, program) });
+      const needs = claudeCodeNeeds(this.env, program);
+      child = await spawn(argv, { stdin: input.text, onLine, ...needs, ...(this.settings.look ? { inherit: [...needs.inherit, NO_OTHER_MODEL], environment: { [NO_OTHER_MODEL]: '1' } } : {}) });
     } catch (error) {
       if (error instanceof WallRefusal) return { refused: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
       throw error;
@@ -931,6 +939,19 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       return { ...after.response, usage: [...usage, ...after.response.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
     }
     return { ...answered, usage: [...usage, ...answered.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
+  }
+
+  // A second look is the same program asked for another model or more effort: an adapter of its own, with nothing else changed.
+  async looks(wish: LookWish): Promise<Looks> {
+    const table = claudeTable({ mayFable: !this.settings.billingSource.startsWith('subscription:') });
+    const work = wish.work.length > 0 || this.settings.model === null ? wish.work : [this.settings.model];
+    return {
+      list: lookChoices({ ...wish, work }, table).map((choice) => ({
+        ...choice,
+        adapter: new ClaudeCodeExecutor({ ...this.settings, model: choice.model, look: { effort: choice.effort } }, this.probe, this.clock, this.env),
+      })),
+      weaker: (answered) => weakerThanWork(answered, work, table),
+    };
   }
 
   // One role call: one run of the program, whose answer is the structured output, read as the model API's is.
@@ -1257,6 +1278,10 @@ function limitPasses(exit: Exit | null): { until: string | null } | null {
   return { until: Number.isNaN(date.getTime()) || date.getUTCFullYear() > 9999 ? null : date.toISOString() };
 }
 
+// The program's own words where the model it was asked for is not to be had: not known to it or the plan, or its own share of the plan used up.
+export const modelNotOffered = (said: string): boolean =>
+  /\bissue with the selected model\b|\bClaude (?:Haiku|Sonnet|Opus|Fable)\b[^.]* not available\b|\bhit your (?:Haiku|Sonnet|Opus|Fable)\b[^.]*\blimit\b/i.test(said);
+
 // The failed call a result that says it failed is, with what the run used; null for a result that succeeded.
 // `source` is who pays, as the usage names it (null for a try-out, which nothing waits on): the limit of a subscription
 // passes by itself, and the spending limit of a key may need its owner.
@@ -1264,13 +1289,14 @@ function failedResult(result: Record<string, unknown>, usage: UsageEntry[], sour
   if (result.is_error !== true && result.subtype === 'success') return null;
   const said = short(maskedError(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
   const status = count(result.api_error_status);
+  const missing = modelNotOffered(said) ? { notOffered: true as const } : {};
   if (status === 429) {
     const passes = source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? limitPasses(exit) : null;
-    return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(passes === null ? {} : { passes }) };
+    return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(passes === null ? {} : { passes }), ...missing };
   }
   if (status === 401 || status === 403) return { kind: 'unavailable', reason: 'login', detail: `Claude Code's login was refused (${status})${said ? `: ${said}` : '.'} Vigivela has the program renew its login before each run behind a wall; a login that is still refused has ended: run "vigivela login" to sign in again.`, usage };
   const what = `Claude Code ended with ${String(result.subtype ?? 'an error')}${status === null ? '' : ` (${status})`}${said ? `: ${said}` : '.'}`;
-  return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage };
+  return { kind: 'error', message: what, retryable: status !== null && status >= 500, usage, ...missing };
 }
 
 // Turn what the program wrote into the adapter's response. Anything that is

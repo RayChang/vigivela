@@ -72,9 +72,9 @@ export const ROLE_OF: Record<RolePurpose, RoleName> = { negotiate: 'evaluator', 
 // what an adapter says the phase is, is not used.
 export const PHASE_OF: Record<RolePurpose, UsagePhase> = { negotiate: 'negotiation', judge: 'evaluation', arbitrate: 'arbitration', resolve: 'resolution' };
 
-// Who decided, as records name a role: `evaluator:claude-code:opus`.
-export function roleActor(purpose: RolePurpose, executor: string, model: string | null): string {
-  return `${ROLE_OF[purpose]}:${executor}:${model ?? 'default'}`;
+// Who decided, as records name a role: `evaluator:claude-code:opus`, and with an effort that was asked for `evaluator:claude-code:opus:high`.
+export function roleActor(purpose: RolePurpose, executor: string, model: string | null, effort: string | null = null): string {
+  return `${ROLE_OF[purpose]}:${executor}:${model ?? 'default'}${effort === null ? '' : `:${effort}`}`;
 }
 
 // What every role's request says about the order it is for.
@@ -291,7 +291,8 @@ export type ResolveResponse =
 // --- Common --------------------------------------------------------------------
 
 // `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model); a person's retry lifts it.
-export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] };
+// `notOffered`: the model that was asked for is not to be had; another may be.
+export type RoleFailure = { kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing; notOffered?: true } | { kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[]; notOffered?: true };
 
 export type RoleRequest = NegotiateRequest | JudgeRequest | ArbitrateRequest | ResolveRequest;
 export type RoleResponse = NegotiateResponse | JudgeResponse | ArbitrateResponse | ResolveResponse;
@@ -399,14 +400,15 @@ export function parseRoleUsage(value: unknown, phase: UsagePhase, field = 'usage
 const UNAVAILABLE_REASONS: ReadonlySet<string> = new Set(UNAVAILABLE_REASON_LIST);
 
 function failure(value: Record<string, unknown>, usage: UsageEntry[]): RoleFailure | null {
+  const missing = value.notOffered === true ? { notOffered: true as const } : {};
   if (value.kind === 'unavailable') {
     const reason = str(value.reason, 'reason');
     if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...passingIn(value, reason) };
+    return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...passingIn(value, reason), ...missing };
   }
   if (value.kind === 'error') {
     if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');
-    return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage };
+    return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage, ...missing };
   }
   return null;
 }

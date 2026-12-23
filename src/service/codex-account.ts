@@ -10,8 +10,9 @@ import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, privateCodexAuth, codexLoginEnvironment, type CodexHome } from '../executor/codex-login.ts';
 import { codexLoginBridgeRead, codexOperationPlan, findCodexProgram, type CodexLaunchPolicy, type CodexOperation } from '../executor/codex-launch.ts';
-import { CODEX_VERSION, CodexFailure, CodexProtocol, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
+import { CODEX_VERSION, CodexFailure, CodexProtocol, modelList, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
 import type { CodexLaunch } from '../executor/codex.ts';
+import type { OfferedModel } from '../executor/looks.ts';
 import { startChild, stopGroup, type StartedChild } from '../executor/process.ts';
 import type { LoginShowResult } from '../core/protocol.ts';
 import { SCHEMA_VERSION, type CodexLoginGrant } from '../core/contracts.ts';
@@ -153,6 +154,30 @@ export class CodexAccount {
   async prepareFingerprint(): Promise<string | null> {
     const found = await this.probe();
     return this.fingerprints.get(found) ?? null;
+  }
+
+  // The models the account can ask for, for a second look; none where they cannot be told now.
+  async models(): Promise<OfferedModel[]> {
+    await this.prepared();
+    const home = this.home();
+    if (!this.enabled || !home.ok || !privateCodexAuth(home.dir)) return [];
+    return this.deps.turns.counted('look', async () => {
+      const release = await this.acquire(home.dir);
+      try {
+        return await this.control(home.dir, [this.program!, ...CODEX_AUTH_ARGS, 'app-server'], true, async child => {
+          const protocol = new CodexProtocol(child.channel!);
+          await protocol.initialize();
+          const found = await modelList(protocol);
+          child.channel!.closeInput();
+          await child.exited;
+          return found;
+        });
+      } catch {
+        return [];
+      } finally {
+        release();
+      }
+    });
   }
 
   // The keyed fingerprint of the account a probe found ready (never its name), for the records of a sign-in and a sign-out.

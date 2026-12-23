@@ -13,10 +13,15 @@
 //                                 JSON object { "purpose", "call", "originalRequest", "seen": [text, ...] } a line
 //     "roles"?: ["judge", ...], -- the judging roles the executor plays; by default those some
 //                                 scenario has steps for
+//     "looks"?: [{ "model"?, "effort"?, "step"? }, ...],
+//                               -- how the executor looks a second time, in the order they are tried;
+//                                  without it, it looks again as it is
+//     "weaker"?: ["<model>", ...], -- the models whose answer is no second look
 //     "scenarios": [ { "match": "<substring of the request>",
 //                      "intake": [Step, ...], "execute": [Step, ...],
 //                      "negotiate"?: [RoleStep, ...], "judge"?: [RoleStep, ...],
-//                      "arbitrate"?: [RoleStep, ...], "resolve"?: [RoleStep, ...] } ] }
+//                      "arbitrate"?: [RoleStep, ...], "resolve"?: [RoleStep, ...],
+//                      "second"?: [RoleStep, ...] } ] }  -- what "judge" does as a second look; without it, as the first
 //
 // The n-th intake (or execute) call for an order revision uses step n. The
 // attempt number comes from the service database, so a restarted service picks
@@ -99,9 +104,10 @@
 //   apart reads what its tools show (readContains), or counts the calls.
 //   any role:  { "respond": "raw", "value": anything }  -- returned as it is: an answer out of shape
 //              { "respond": "throw", "message" }        -- the call raises
-//              { "respond": "unavailable", "reason", "detail" }, { "respond": "error", "message", "retryable" },
+//              { "respond": "unavailable", "reason", "detail", "notOffered"?: true }, { "respond": "error", "message", "retryable" },
 //              { "respond": "wait" }
 //              { "when": { "requestContains": text }, "then": RoleStep, "else": RoleStep }
+//              { "when": { "model": name }, "then": RoleStep, "else": RoleStep }  -- the model it is set to for a look
 //              { "when": { "readContains": { "path", "text" } }, "then": RoleStep, "else": RoleStep }
 //                  -- holds when the role's own `read` tool returns a file that contains the text; a file
 //                     it cannot read (missing, kept from it) does not hold
@@ -113,6 +119,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { resolveForWrite } from '../core/workspace.ts';
 import type { ExecutorAdapter, ExecutorPurpose, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
 import { parseUsageEntry } from './adapter.ts';
+import type { LookChoice } from './looks.ts';
 import { readUsageFacts } from './usage-facts.ts';
 import { ROLE_PURPOSES, type JudgeTools, type RolePurpose, type RoleRequest } from './roles.ts';
 
@@ -122,6 +129,7 @@ interface Scenario extends Record<RolePurpose, Step[]> {
   match: string;
   intake: Step[];
   execute: Step[];
+  second: Step[];
 }
 
 // What the script says beside its scenarios.
@@ -132,6 +140,10 @@ interface ScriptOptions {
   record: string | null;
   trace: string | null;
   roles: readonly RolePurpose[];
+  looks: readonly LookChoice[];
+  weaker: readonly string[];
+  // Set in the executor of a look.
+  look: LookChoice;
 }
 
 function bad(path: string, message: string): never {
@@ -246,6 +258,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly judge?: ExecutorAdapter['judge'];
   readonly arbitrate?: ExecutorAdapter['arbitrate'];
   readonly resolve?: ExecutorAdapter['resolve'];
+  readonly looks?: NonNullable<ExecutorAdapter['looks']>;
+  private readonly look: LookChoice | null;
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
   private readonly traceTo: string | null;
@@ -262,6 +276,14 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (options.model) this.model = options.model;
     this.recordTo = options.record ?? null;
     this.traceTo = options.trace ?? null;
+    this.look = options.look ?? null;
+    const looks = options.looks ?? [];
+    if (looks.length > 0) {
+      this.looks = async () => ({
+        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look }) })),
+        weaker: (answered) => answered !== null && (options.weaker ?? []).includes(answered),
+      });
+    }
     const roles = options.roles ?? ROLE_PURPOSES.filter((purpose) => scenarios.some((s) => s[purpose].length > 0));
     // The service validates what a role returns; the script is test data.
     if (roles.includes('negotiate')) this.negotiate = (request, tools, signal) => this.role(request, tools, signal) as never;
@@ -297,6 +319,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         judge: steps(s.judge, path, `scenarios[${i}].judge`),
         arbitrate: steps(s.arbitrate, path, `scenarios[${i}].arbitrate`),
         resolve: steps(s.resolve, path, `scenarios[${i}].resolve`),
+        second: steps(s.second, path, `scenarios[${i}].second`),
       };
     });
     const roles = parsed.roles;
@@ -310,6 +333,12 @@ export class ScriptedExecutor implements ExecutorAdapter {
       record: typeof parsed.record === 'string' ? parsed.record : null,
       trace: typeof parsed.trace === 'string' ? parsed.trace : null,
       ...(roles === undefined ? {} : { roles }),
+      looks: (Array.isArray(parsed.looks) ? parsed.looks : []).filter(isRecord).map((l) => ({
+        model: typeof l.model === 'string' ? l.model : null,
+        effort: typeof l.effort === 'string' ? l.effort : null,
+        step: (typeof l.step === 'string' ? l.step : 'above') as LookChoice['step'],
+      })),
+      weaker: Array.isArray(parsed.weaker) ? parsed.weaker.map(String) : [],
     });
   }
 
@@ -321,13 +350,13 @@ export class ScriptedExecutor implements ExecutorAdapter {
   private async pickRole(request: RoleRequest, tools: Partial<JudgeTools>): Promise<Step | string> {
     const scenario = this.scenarios.find((s) => request.originalRequest.includes(s.match));
     if (!scenario) return `no scenario matches the request`;
-    const list = scenario[request.purpose];
+    const list = this.look !== null && scenario.second.length > 0 ? scenario.second : scenario[request.purpose];
     const last = list.at(-1);
     let step: unknown = list[request.call - 1] ?? (last?.forever === true ? last : undefined);
     if (step === undefined) return `the scenario "${scenario.match}" has no ${request.purpose} step ${request.call}`;
     while (isRecord(step) && isRecord(step.when)) {
       const when = step.when;
-      let holds = typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains);
+      let holds = (typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains)) && (typeof when.model !== 'string' || this.look?.model === when.model);
       if (holds && isRecord(when.readContains)) {
         try {
           holds = (await (tools.read?.(String(when.readContains.path)) ?? Promise.reject(new Error('this role has no read tool')))).includes(String(when.readContains.text));
@@ -475,7 +504,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         await waitForAbort(signal);
         return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };
       case 'unavailable':
-        return { kind: 'unavailable', reason: String(step.reason), detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes }) };
+        return { kind: 'unavailable', reason: String(step.reason), detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes }), ...(step.notOffered === true ? { notOffered: true } : {}) };
       case 'error':
         return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
       case 'agree':

@@ -19,10 +19,11 @@ import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { rejectedAnswer } from './adapter.ts';
+import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
-import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
   checksSection,
@@ -72,6 +73,10 @@ type ToolCall = Anthropic.Beta.BetaToolUseBlock;
 
 export const MODEL_API = 'model-api';
 export const MODEL_API_DEFAULT_MODEL = 'claude-opus-5-5';
+// The models of a second look, by their full names: the API has no word for the newest of a kind.
+const LOOK_MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6', fable: 'claude-fable-5-2' };
+type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+const DEFAULT_EFFORT: Effort = 'high';
 
 // What the model can ask the service to do at each step.
 export const MODEL_API_TOOLS = {
@@ -163,6 +168,8 @@ export interface ModelApiSettings {
   budget: Budget;
   // How long one call may take before the service ends the request under way.
   callTimeoutSeconds: number;
+  // The effort of a second look; every other call is made at DEFAULT_EFFORT.
+  effort?: Effort;
 }
 
 type Unavailable = Extract<ExecutorResponse, { kind: 'unavailable' }>;
@@ -338,6 +345,19 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return made.kind === 'unavailable' ? tryoutFailed(made.reason, made.detail) : tryoutFailed('error', made.message);
   }
 
+  // A second look is the same key asked for another model or more effort. The owner pays by use here, so the tier above is taken wherever there is one.
+  async looks(wish: LookWish): Promise<Looks> {
+    const table = claudeTable({ mayFable: true, ids: LOOK_MODELS, effort: DEFAULT_EFFORT });
+    const work = wish.work.length > 0 ? wish.work : [this.model];
+    return {
+      list: lookChoices({ ...wish, work }, table).map((choice) => ({
+        ...choice,
+        adapter: new ModelApiExecutor({ ...this.settings, model: choice.model, ...(choice.effort === null ? {} : { effort: choice.effort as Effort }) }, this.projectRoot, this.readCredential, this.env, this.wait),
+      })),
+      weaker: (answered) => weakerThanWork(answered, work, table),
+    };
+  }
+
   // The answer of a role is returned as the model gave it (see parserAnswer), with the usage of
   // the call, and not validated: the engine's parser of the role does that.
   // The `as` of the four methods above says which role was asked; what the
@@ -345,7 +365,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   private play(request: RoleRequest, tools: RoleTools | JudgeTools | ArbiterTools, signal: AbortSignal, maxRequests: number, tokensLeft: number | null): Promise<RoleResponse> {
     return this.call(this.projectRoot, signal, (c) => {
       const offered = roleToolNames(request);
-      const params = roleRequestFor(this.model, request, c.own);
+      const params = roleRequestFor(this.model, request, c.own, this.settings.effort);
       const plan: Plan<RoleResponse> = {
         counted: request,
         params,
@@ -698,7 +718,7 @@ export function requestFor(model: string, purpose: 'intake' | 'execute', own: bo
     model,
     max_tokens: MAX_OUTPUT_TOKENS,
     thinking: { type: 'adaptive' },
-    output_config: { effort: 'high', format: { type: 'json_schema', schema: purpose === 'intake' ? INTAKE_SCHEMA : WORK_SCHEMA } },
+    output_config: { effort: DEFAULT_EFFORT, format: { type: 'json_schema', schema: purpose === 'intake' ? INTAKE_SCHEMA : WORK_SCHEMA } },
     // The conversation so far is the same at every request of a call: it is read from the cache.
     cache_control: { type: 'ephemeral' },
     system: purpose === 'intake' ? INTAKE_SYSTEM : WORK_SYSTEM,
@@ -711,13 +731,13 @@ export function requestFor(model: string, purpose: 'intake' | 'execute', own: bo
 // answer is the model's final text, one JSON object the service reads. No tool
 // is forced and the assistant's turn is not begun for it. A role with no tool
 // is sent none.
-export function roleRequestFor(model: string, request: RoleRequest, own: boolean): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
+export function roleRequestFor(model: string, request: RoleRequest, own: boolean, effort: Effort = DEFAULT_EFFORT): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
   const tools = toolsFor(roleToolNames(request), own);
   return {
     model,
     max_tokens: MAX_OUTPUT_TOKENS,
     thinking: { type: 'adaptive' },
-    output_config: { effort: 'high', format: { type: 'json_schema', schema: ROLE_SCHEMAS[request.purpose] } },
+    output_config: { effort, format: { type: 'json_schema', schema: ROLE_SCHEMAS[request.purpose] } },
     cache_control: { type: 'ephemeral' },
     system: roleSystem(request),
     ...(tools.length > 0 ? { tools } : {}),
@@ -1049,5 +1069,5 @@ export function failureOf(error: InstanceType<typeof Anthropic.APIError>, creden
     if (error.type === 'authentication_error' || error.type === 'permission_error') return login();
     if (error.type === 'overloaded_error' || error.type === 'api_error' || error.type === 'timeout_error') return failed(`The model service failed: ${said}`, true);
   }
-  return failed(`The model service rejected the request: ${said}`, false);
+  return { ...failed(`The model service rejected the request: ${said}`, false), ...(error instanceof Anthropic.NotFoundError ? { notOffered: true as const } : {}) };
 }

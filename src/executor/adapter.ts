@@ -39,6 +39,7 @@ import type {
   ResolveResponse,
   RoleTools,
 } from './roles.ts';
+import type { LookChoice, LookWish } from './looks.ts';
 import { readUsageFacts } from './usage-facts.ts';
 
 export type ExecutorPurpose = 'intake' | 'execute';
@@ -175,8 +176,9 @@ export type ExecutorResponse =
   // `hold`: the cause is the hold on Vigivela's login of Claude Code (a renewal reached a model), which only a
   // person's retry or a try-out lifts. The engine keeps the mark with the block.
   // `passes`: with `quota` alone, where the refusal ends without anybody doing anything (the limit of a subscription).
-  | ({ kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing } & Kept)
-  | ({ kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[] } & Kept);
+  // `notOffered`: it is the model asked for that is not to be had (the plan has none, or none left of it), and not the agent.
+  | ({ kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing; notOffered?: true } & Kept)
+  | ({ kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[]; notOffered?: true } & Kept);
 
 export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASON_LIST)[number];
@@ -355,6 +357,18 @@ export interface ExecutorChild {
   stop(): Promise<void>;
 }
 
+// One way for an agent to look at a result a second time: the agent as it is, set to a model and an effort.
+export interface Look extends LookChoice {
+  adapter: ExecutorAdapter;
+}
+
+export interface Looks {
+  // In the order they are tried.
+  list: Look[];
+  // Whether an answer came from a model weaker than the one that did the work.
+  weaker(answered: string | null): boolean;
+}
+
 export interface ExecutorAdapter {
   readonly name: string;
   readonly version: string;
@@ -389,6 +403,8 @@ export interface ExecutorAdapter {
   // role: where the service would ask it, a person decides.
   negotiate?(request: NegotiateRequest, tools: RoleTools, signal: AbortSignal): Promise<NegotiateResponse>;
   judge?(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse>;
+  // How the agent looks at a result a second time, from the models that did the work. Without it, it looks again as it is.
+  looks?(wish: LookWish): Promise<Looks>;
   arbitrate?(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse>;
   resolve?(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse>;
 }

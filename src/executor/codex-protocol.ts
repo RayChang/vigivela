@@ -6,6 +6,7 @@ import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { AgentTools, AgentToolResult } from './agent-tools.ts';
 import type { Passing, UsageEnd } from '../core/contracts.ts';
 import type { TryoutTokens } from './adapter.ts';
+import type { OfferedModel } from './looks.ts';
 import { VERSION } from '../core/version.ts';
 
 export const CODEX_VERSION = '0.179.0';
@@ -17,6 +18,8 @@ type FailureReason = 'login' | 'billing' | 'quota' | 'confinement' | 'other';
 export class CodexFailure extends Error {
   readonly reason: FailureReason;
   readonly passes?: Passing;
+  // The model asked for is not to be had.
+  notOffered = false;
   constructor(reason: FailureReason, message: string, passes?: Passing) {
     super(message);
     this.reason = reason;
@@ -171,11 +174,30 @@ export async function checkAccount(protocol: CodexProtocol, expectedPayer?: stri
   return payer;
 }
 
+// The models the account can ask for, with the efforts of each, as the client lists them. A page that is not understood ends the list.
+export async function modelList(protocol: CodexProtocol): Promise<OfferedModel[]> {
+  const found: OfferedModel[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const reply = await protocol.request('model/list', { limit: 100, ...(cursor === null ? {} : { cursor }) });
+    for (const entry of Array.isArray(reply.data) ? reply.data : []) {
+      if (!isRecord(entry) || typeof entry.model !== 'string' || entry.hidden === true) continue;
+      const efforts = (Array.isArray(entry.supportedReasoningEfforts) ? entry.supportedReasoningEfforts : []).flatMap((e) => (isRecord(e) && typeof e.reasoningEffort === 'string' ? [e.reasoningEffort] : []));
+      found.push({ model: entry.model, efforts, standard: typeof entry.defaultReasoningEffort === 'string' ? entry.defaultReasoningEffort : null });
+    }
+    if (typeof reply.nextCursor !== 'string' || reply.nextCursor === '') break;
+    cursor = reply.nextCursor;
+  }
+  return found;
+}
+
 export interface TurnInput {
   instructions: string;
   brief: string;
   schema: object;
   model: string | null;
+  // Null or absent leaves the model's own.
+  effort?: string | null;
   payer: string;
 }
 
@@ -235,7 +257,9 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
     throw new CodexFailure('confinement', 'Codex did not acknowledge the required isolated thread.');
   }
   if (typeof started.model !== 'string' || started.model.length === 0 || started.model.length > 200 || (input.model !== null && input.model !== started.model)) {
-    throw new CodexFailure('billing', 'Codex did not confirm the requested model.');
+    const failure = new CodexFailure('billing', 'Codex did not confirm the requested model.');
+    failure.notOffered = input.model !== null;
+    throw failure;
   }
   seen.model = started.model;
   const threadId = identifier(thread.id);
@@ -243,7 +267,7 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
   seen.began = true;
   const reply = await protocol.request('turn/start', {
     threadId, environments: [], input: [{ type: 'text', text: input.brief }], outputSchema: input.schema,
-    approvalPolicy: 'never',
+    approvalPolicy: 'never', ...(input.effort ? { effort: input.effort } : {}),
   }, true);
   const turn = object(reply.turn);
   const turnId = identifier(turn.id);
