@@ -1,6 +1,6 @@
 # Direction: a person places the order and gets the result
 
-A questioning session with the user on 2026-12-23 (`grill-with-docs`), after they put the goal in their own words: Vigivela does not compete with a coding agent; it makes one work better, human-not-in-the-loop, so that a person only places the order and gets the result. **Open: rounds go on until every branch is decided. Nothing is built from this before the user confirms the whole.**
+The words used here are fixed in [glossary.md](glossary.md). A questioning session with the user on 2026-12-23 (`grill-with-docs`), after they put the goal in their own words: Vigivela does not compete with a coding agent; it makes one work better, human-not-in-the-loop, so that a person only places the order and gets the result. **Open: rounds go on until every branch is decided. Nothing is built from this before the user confirms the whole.**
 
 ## The gap found
 
