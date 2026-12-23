@@ -1,0 +1,1 @@
+Ticket 8. Add a function delivery(items) to items.js: delivery costs 250 cents, and nothing from a total of 3000 cents on.

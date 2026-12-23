@@ -1,0 +1,1 @@
+Ticket 7. Add a function spread(numbers) to stats.js that gives the difference between the highest and the lowest number, and null for an empty list. Say so in one line of README.md. Nothing else changes.

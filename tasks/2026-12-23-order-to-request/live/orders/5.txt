@@ -1,0 +1,1 @@
+Ticket 5. Add a function search(items, text) to items.js that gives the items whose name contains the text. Upper and lower case make no difference, and an empty text gives every item.
