@@ -54,6 +54,26 @@ Started on the user's word of 2026-12-23 ("好"), on `feature/judge-by-itself` f
 - [ ] A canary case is kept with the files of the review alone. Where the first review follows an attempt that wrote files and then had its change refused, the case lacks those files (`keepCanary`). Found by reading; deferred as rare
 - [ ] A first order waits for the trials, 1.5 to 2 minutes for each of the two evaluators. Slice 4's `init` can make them beforehand
 
+## Slice 4 in parts
+
+Branch `feature/place-order` in `.worktrees/feature-place-order`, from `d8d6a08`. The parts form one chain through the same files (`contracts.ts`, `engine.ts`, `main.ts`, `format.ts`), so the main session builds them and a fresh `dispatch-verifier` looks at them (the `dispatch` skill, step 3).
+
+- [x] **The form in the record.** `WorkOrder.context` and `WorkOrder.doNotTouch`, both optional. Accepted when: a write under a path of `doNotTouch` is refused by the service for a mediated write and for a change brought in from a work copy; a proposal that delivers such a path is not usable; the agent and both evaluators are told context and list; an older order reads as before; a change that says nothing of the two keeps them
+- [x] **The form as a file.** `vigivela submit --form` prints an empty one, `--file <path>` places a filled one. Accepted when: a form without a goal, or with a heading Vigivela does not know, is refused with a sentence; the paths under "Do not touch" are in the agreement whatever the agent proposes
+- [x] **`submit` stays in a terminal** until the order starts. Accepted when (a drill in a terminal): it shows the question of the draft and takes the answer; shows the form that was filled in before the work starts; asks for the start where the rules leave it to the owner; ends with "Started. You can leave now."; Ctrl-C leaves the order running and says how to come back; outside a terminal the answer is the one of today
+- [x] **The rules for delivering by itself ship with Vigivela.** The basic policy of a project whose orders have branches of their own; the one of today stays for a project whose results go straight into the directory. Accepting rules that deliver by themselves starts the trials of the evaluators in the background, so that the first order does not wait for them. Accepted when: `vigivela policy` shows the right one for each; after an acceptance both evaluators have a trial with no order placed; an order placed meanwhile waits for the same trial and makes none of its own
+- [x] **The questions of `init`.** Where results go (the service, the project and its main line; this machine; the directory); a repository where there is none; the command that starts the page; whether Vigivela may start, check and deliver by itself. Each has an answer proposed and Enter takes it. Flags for a script: those there are, `--make-repository`, `--page`. Accepted when (drills in a terminal): Enter at every question ends with a project that delivers by itself; a project without git gets a repository whose first commit holds no secret and no installed package; a host with a name of its own is asked for; a repository that cannot be used says why and goes on as in 0.2; `init` a second time proposes what was chosen
+- [x] **Public?** Asked of the host without a login, with nothing sent. Accepted when: a repository that anybody can read is told as public, one that asks for a login is not, and one that gives no answer is said to be unknown
+- [x] The help text, "Settled while it was built (slice 4)" in the design, the list of the sentences of `docs/` that change (the sentences themselves with the owner's agreement, in slice 5)
+- [ ] A fresh verifier; `bun run test` on Linux and on the Mac, exit 0 and the time budget ok on both
+- [ ] A small live try on the subscription, on the user's word
+
+Decided while planning, each with its reason:
+
+- **The form is text, and the request is that text.** `--file` sends the filled form as the request, word for word, without its empty parts. The agent and the evaluators read it as the owner wrote it, nothing is added to the records, and an evaluator that compares the draft with "the person's own words" compares it with the form. Only the list under "Do not touch" is read by the program as well, since it is the part that is enforced.
+- **Two basic policies and not one that changed.** The design says "the new basic policy". A project whose results go straight into its directory goes on as in 0.2, where the owner approves, so its basic policy must stay the one with the gates in `shadow`. Which one `--basic` means follows from where the project's results go.
+- **The trials start when such rules are accepted,** not by a command of `init`: a script that accepts them gets the same. Changed while it was built: also when a project with such rules gets a place for its results or an agent, because the rules then begin to count. They are made one after the other, since the second look's model is known only from the model that answered the first.
+
 ## The try at GitHub
 
 | What | Seen |

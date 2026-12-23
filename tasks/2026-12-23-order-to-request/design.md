@@ -239,10 +239,25 @@ Then ten real orders, and only then what comes next.
 - **A look that could settle nothing is told as one.** Where one look passed a point and the other could not judge it, the point counts as confirmed, and the wait, the report and the text of the request say which look settled nothing of it.
 - **A trial speaks for the question it was asked with.** When Vigivela asks its evaluators differently, each is tried again once.
 
+## Settled while it was built (slice 4)
+
+- **The form is text, and the request is that text.** `--file` sends the filled form word for word, without its hints and empty parts. The agent and the evaluators read it as the owner wrote it. Its headings are Goal, Context, Done looks like, Check your work, Do not touch, Avoid. A form without a goal, with a heading that is none of these, or with a line under "Do not touch" that is no path of the project is refused with a sentence.
+- **"Do not touch" is held at three places:** a draft that delivers such a path is not usable, whatever the agent proposes; a write there is refused for the agent and for a change from its copy, by the place a link leads to as well; and the paths the owner wrote themselves stay in the agreement whatever the draft says. A path that the project does not have is told when the order is placed, because it may be misspelled.
+- **A change of the agreement keeps context and "do not touch"** unless it speaks of the list. To take a path off the list is then a change of the agreement as any other.
+- **Everything unclear is asked at once,** numbered, in the language of the request. The owner sits there for one answer and not for five.
+- **`submit` stays in every project,** also where the owner approves the start: there it asks for that yes. It sends the same decisions as `reply` and `approve`, so it can be left at any moment.
+- **Two basic policies.** A project whose results go straight into its directory keeps the one it had, word for word, so an owner who accepted it is not asked again. A project whose orders have a branch is offered one that delivers by itself, and can accept the other instead. Rules that deliver by themselves are never offered to a project that has its results written straight into its directory.
+- **The evaluators are tried as soon as a project comes to deliver by itself:** when the rules are accepted, when results are given a place of their own, or when an agent is chosen. The second follows from the model that answered the first. An order placed meanwhile waits for the same trial. One that came to nothing (the limit of the subscription) is made again when an order needs it.
+- **The repository `init` makes** holds everything that is there except installed packages, `.env` files and Vigivela's own place for keys, which `.gitignore` then leaves out. It is searched for keys first. Where another file holds one, is larger than 100 MB, or is a repository of its own, nothing is made and nothing is changed. A home directory gets none.
+- **A repository that Vigivela cannot work in is told with the reason,** and the results then go straight into the directory as in 0.2.
+- **The command for the page is asked only where orders have a branch.** It is proposed from the scripts of `package.json` (`dev`, `start`, `preview`, `serve`) and the package manager's own file. It is kept with the project and run by nothing before slice 5.
+- **Public or not** is asked of the host over the web, without a login and without the owner's settings. An answer that says neither is told as not known.
+
 ## Sentences of `docs/` that change, with the user's agreement when their slice is built
 
 - PRD, "A person as the last resort": a criterion that needs a person or a device, and other changes of the agreement, no longer always wait for one.
 - PRD, the same paragraph, "An action outside the project that cannot be undone": a request on a branch of Vigivela's own is the class the owner's yes at `init` names.
 - PRD, "Product independence": it stays true, and says that delivery through GitHub or GitLab is a choice beside the one on this machine.
+- Specification, "Project setup and CLI" and "Versioned records": the two new fields of the record, `submit --form` and `--file`, what `submit` does in a terminal, the questions of `init` with `--make-repository` and `--page`, and the second basic policy.
 - PRD R07 and the specification's "One order through the engine": the order closes when the result is taken in, not at acceptance.
 - Specification: "Work copy and import", "Canaries", "The sampled audit", "Acceptance and observation", and the table of commands. In "The evaluator's judgment at `accept`": that the criterion counts where the procedure is mistaken, and that the evaluator is told what the order did to each file. In the section on the wall: that the host name is not shared is said of Linux; on a Mac a process may read the computer's name (decided 2026-12-24).
