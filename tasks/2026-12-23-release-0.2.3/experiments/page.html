@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><title>Trial</title><style>body{font:24px sans-serif;margin:40px}button{font-size:24px}</style>
+<h1>Contact form</h1><input id="name" placeholder="Your name"><button id="send">Send</button><p id="out">Not sent yet</p>
+<script>send.onclick=async()=>{const r=await fetch('/send',{method:'POST',body:document.getElementById('name').value});out.textContent=await r.text()}</script>
