@@ -426,6 +426,7 @@ async function stepWhichAi(view: MachineSettingsView): Promise<Candidate & { kee
     out(`  2  ${offer.lines[0]}`);
     for (const line of offer.lines.slice(1)) out(`                   ${line}`);
     out(`  3  Model API     needs an Anthropic key, the one provider the model API speaks to in this version; paid for by use of that key`);
+    out('                   Results may be poorer than with 1 or 2: no coding agent does the work, and Vigivela gives the model only a few tools.');
     const kept = machineKeyNames();
     if (kept.length > 0) out(`                   Kept in this machine's key file: ${kept.map((n) => `machine:${n}`).join(', ')}`);
     const found = process.env[DEFAULT_KEY_NAME];

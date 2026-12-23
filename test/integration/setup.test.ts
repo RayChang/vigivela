@@ -721,6 +721,7 @@ test.skipIf(!canTalk)('(13) the model API is the third choice: its line names An
   const t = openTerminal(d.sb, d.sb.base, ['setup']);
   const list = await t.waitFor('Choose (no default): ');
   assert.match(list, /3 {2}Model API {5}needs an Anthropic key, the one provider the model API speaks to in this version/);
+  assert.match(list, /Results may be poorer than with 1 or 2/);
   t.send('3\n');
   const told = await t.waitFor('or press Enter to type the key itself: ');
   assert.doesNotMatch(told, /not Claude Code|Who pays for Claude Code/);
