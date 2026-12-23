@@ -150,6 +150,7 @@ import {
   type ClaimRow,
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
+import { orderTreeOf, recordDelivered } from '../store/deliveries.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
@@ -161,7 +162,7 @@ import { latestExecutorChoice } from '../store/executors.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
-import { baselineWarnings, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
+import { baselineWarnings, changedSinceReview, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
@@ -183,7 +184,9 @@ import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } 
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
-import { closeOrder } from './report.ts';
+import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
+import { closeOrder, type CloseInput } from './report.ts';
+import type { CommitResult, TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
 import { measuredTokens, summarizeUsage } from './usage.ts';
@@ -237,6 +240,10 @@ export const FAULTS = [
   'race_second_worker',
   'import_error',
   'crash_after_failed_import',
+  // The steps of an order that works on a branch of its own (ordertree.ts), each just before it is recorded.
+  'crash_with_half_a_tree',
+  'crash_after_order_commit',
+  'crash_after_take',
   'intake_error',
   'intake_apply_error',
   'work_error',
@@ -466,6 +473,10 @@ export class Engine {
   // Where a test fault has raised its error already (errors_once).
   private readonly raised = new Set<string>();
   private stopping = false;
+  // The directories and branches of orders that have their own.
+  readonly trees: OrderTrees;
+  // The orders their owner is taking in at this moment.
+  private readonly takes = new Map<string, Promise<unknown>>();
   private readonly claudeLogin: (() => ClaudeLoginCheck) | undefined;
   private readonly errors: ServiceSink;
   private readonly processes: ProcessControl;
@@ -500,6 +511,7 @@ export class Engine {
     this.wall = options.wall;
     this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
+    this.trees = new OrderTrees({ db: this.db, base: join(dirname(options.workBase), 'orders'), hidden: () => [...this.serviceDirs, ...this.secretsDirs()], now: this.now });
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
   }
@@ -531,7 +543,7 @@ export class Engine {
     if (this.stopping) return;
     // An order whose project has no executor stays as it is: nothing could work it.
     const order = getOrderById(this.db, orderId);
-    if (!order || !this.executorFor(order.projectId)) {
+    if (!order || (order.state !== 'closed' && !this.executorFor(order.projectId))) {
       this.runErrors.delete(orderId);
       return;
     }
@@ -668,7 +680,7 @@ export class Engine {
         }
         markRoleCallApplied(this.db, call.callId, now);
       }
-      blockOrder(this.db, row, { kind: SERVICE_ERROR, reason: serviceErrorReason(step, error), step, commands: ['retry', 'fail', 'cancel'] }, now);
+      blockOrder(this.db, row, { kind: SERVICE_ERROR, reason: serviceErrorReason(step, error), step: row.step === 'deliver' ? 'deliver' : step, commands: ['retry', 'fail', 'cancel'] }, now);
     });
     if (step === 'execute') for (const attempt of attempts) if (!attempt.appliedAt) this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
     this.log(`order ${row.orderId}: blocked after two errors in a row in the same step; a person decides`);
@@ -690,6 +702,8 @@ export class Engine {
     this.recoverCanaries();
     // Each kick also arms the retries the service still owes (see kick).
     for (const orderId of listOpenOrderIds(this.db)) this.kick(orderId);
+    // Closed orders whose directory still stands.
+    for (const order of this.trees.left()) this.kick(order.orderId);
   }
 
   // Why the wall in force would not start `program` with these needs; null when it would.
@@ -842,7 +856,13 @@ export class Engine {
   // by its name and by where it really lies: a walk of the project's files
   // meets it at the second, where a link leads to it.
   private secretsDirs(): string[] {
-    return [...new Set(projectRoots(this.db).flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
+    return [...new Set([...projectRoots(this.db), ...standingFiles(this.db)].flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
+  }
+
+  // What a role that reads the order's files through the service is kept from.
+  private keptOf(row: Pick<OrderRow, 'orderId' | 'projectId'>): { root: string; dirs: readonly string[]; holdout: readonly string[] } {
+    const root = filesOf(this.db, row);
+    return { root, dirs: this.dirsAt(root, root !== this.requireProject(row.projectId).root), holdout: this.holdoutAt(row.projectId, [root], root) };
   }
 
   // What a reader is kept from: `dirs` are what no executor is given,
@@ -868,7 +888,7 @@ export class Engine {
   }
 
   // The directories no reader of `tree` is given. A copy of the project made
-  // under the state directory lies in one of them itself; what it holds is a
+  // under the state directory (an order's worktree is one) lies in one of them itself; what it holds is a
   // copy of the project, so that one is not kept from its own reader.
   private dirsAt(tree: string, copy: boolean): string[] {
     const dirs = [...this.serviceDirs, ...this.secretsDirs()];
@@ -1433,7 +1453,7 @@ export class Engine {
     await Promise.allSettled([...this.renewalProcesses].map((record) => stopGroup(record)));
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
-    await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done), ...[...this.tryouts.values()].map((t) => t.done)]);
+    await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done), ...[...this.tryouts.values()].map((t) => t.done), ...this.takes.values()]);
   }
 
   // Stop the executor call for one order (cancellation, revocation). Its claim
@@ -1442,12 +1462,48 @@ export class Engine {
     this.calls.get(orderId)?.abort();
   }
 
-  private async advance(orderId: string): Promise<void> {
+  // The order as it is now, with its own directory made where it has one; null
+  // for a closed order, whose directory is removed here.
+  private async placed(orderId: string): Promise<OrderRow | null> {
     const row = getOrderById(this.db, orderId);
     if (!row || row.state === 'closed') {
       this.dropStaleBefores();
-      return;
+      if (row) await this.release(row);
+      return null;
     }
+    const closed = (): boolean => getOrderById(this.db, orderId)?.state === 'closed';
+    try {
+      await this.trees.make(row, () => {
+        if (this.stopping) throw new Error('The service is stopping.');
+        if (closed()) throw new Error('The order was closed.');
+        if (this.faults.has('crash_with_half_a_tree')) {
+          this.log('test fault: stopping hard with half a worktree');
+          process.kill(process.pid, 'SIGKILL');
+        }
+      });
+    } catch (error) {
+      // Closed meanwhile: the decision had this run go round once more, and what was made is removed then.
+      if (closed()) return null;
+      throw error;
+    }
+    const now = loadOrder(this.db, orderId);
+    return now.state === 'closed' ? null : now;
+  }
+
+  // Remove the directory of a closed order. What cannot be removed stays on record and is tried again at the next start.
+  private async release(order: OrderRow): Promise<void> {
+    try {
+      await this.trees.release(order);
+    } catch (error) {
+      const what = `the order's own directory was not removed: ${(error as Error).message}`;
+      this.log(`order ${order.orderId}: ${what}`);
+      this.failed({ kind: 'error.leftover', place: `order ${order.orderId}: its directory`, error: what, code: 'leftover', projectId: order.projectId, orderId: order.orderId });
+    }
+  }
+
+  private async advance(orderId: string): Promise<void> {
+    const row = await this.placed(orderId);
+    if (row === null) return;
     const config = { configurable: { thread_id: threadId(row.orderId, row.revision) }, recursionLimit: 200 };
     const saved = await this.saver.getTuple(config);
     if (!saved) {
@@ -1570,7 +1626,7 @@ export class Engine {
         objections: this.objectionsOf(row),
         overriddenStopConditions: [],
       };
-      const intakeKept = this.kept(row.projectId, project.root);
+      const kept = this.keptOf(row);
       const tools: ExecutorTools = {
         tokensLeft: tokens?.left ?? null,
         publish: async () => {
@@ -1579,10 +1635,10 @@ export class Engine {
         reportUsage: (entry) => {
           this.recordUsage(row.orderId, attemptId, entry, this.now());
         },
-        spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, project.root, false, this.holdoutAt(row.projectId, [project.root])), argv, options),
+        spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, kept.root, false, kept.holdout), argv, options),
         renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
-        read: async (path) => readProjectFile(project.root, path, intakeKept.dirs, intakeKept.holdout),
-        list: async (path) => listProjectDir(project.root, path, intakeKept.dirs, intakeKept.holdout),
+        read: async (path) => readProjectFile(kept.root, path, kept.dirs, kept.holdout),
+        list: async (path) => listProjectDir(kept.root, path, kept.dirs, kept.holdout),
       };
       const attempt = await this.invoke(row.orderId, attemptId, request, tools);
       this.applyIntake(attempt);
@@ -1619,7 +1675,7 @@ export class Engine {
   // The draft with its baseline: the tool criteria run on the project as it
   // is now, before any work under this revision.
   private withBaseline(row: OrderRow, workOrder: WorkOrder, now: string): WorkOrder {
-    return { ...workOrder, baseline: takeBaseline(this.requireProject(row.projectId).root, workOrder, now, hiddenPathsOf(latestCheckSet(this.db, row.projectId))) };
+    return { ...workOrder, baseline: takeBaseline(filesOf(this.db, row), workOrder, now, hiddenPathsOf(latestCheckSet(this.db, row.projectId))) };
   }
 
   // Dispatch needs a goal, deliverables, checkable criteria, a budget and
@@ -1663,7 +1719,7 @@ export class Engine {
             break;
           }
           const accepted = latestCheckSet(this.db, row.projectId);
-          const resolved = resolveCriteria(response.proposal.criteria, accepted, response.proposal.deliverables, this.reach(row.projectId, response.proposal.deliverables), this.requireProject(row.projectId).root);
+          const resolved = resolveCriteria(response.proposal.criteria, accepted, response.proposal.deliverables, this.reach(row, response.proposal.deliverables), filesOf(this.db, row));
           const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
@@ -1904,7 +1960,7 @@ export class Engine {
       const project = this.requireProject(row.projectId);
       const { documents } = this.contextFor(row.projectId);
       const base = this.baseRequest(row, project.root, documents);
-      const negotiationKept = this.kept(row.projectId, project.root);
+      const kept = this.keptOf(row);
       const round = this.answeredNegotiations(row).length + 1;
       const call = await this.callRole({
         row,
@@ -1930,9 +1986,9 @@ export class Engine {
             this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.negotiate }, this.now(), callId);
           },
           tokensLeft: limitBeforeApproval(this.db, row, executor.chosenBudget)?.left ?? null,
-          read: async (path) => readProjectFile(project.root, path, negotiationKept.dirs, negotiationKept.holdout, executor.agentTools === true),
-          list: async (path) => listProjectDir(project.root, path, negotiationKept.dirs, negotiationKept.holdout),
-          ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
+          read: async (path) => readProjectFile(kept.root, path, kept.dirs, kept.holdout, executor.agentTools === true),
+          list: async (path) => listProjectDir(kept.root, path, kept.dirs, kept.holdout),
+          ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root, kept.root),
         }),
         invoke: (request, tools, signal) => (executor.negotiate as NonNullable<ExecutorAdapter['negotiate']>)(request as NegotiateRequest, tools as RoleTools, signal),
         parse: (raw) => parseNegotiateResponse(raw, judgmentIds(draft)),
@@ -1951,7 +2007,7 @@ export class Engine {
       .map((a) => a.response)
       .filter((r): r is Extract<ExecutorResponse, { kind: 'result' }> => r?.kind === 'result' && r.proposal !== null)
       .at(-1)?.proposal;
-    return proposal ? resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables), this.requireProject(row.projectId).root).notes : [];
+    return proposal ? resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row, proposal.deliverables), filesOf(this.db, row)).notes : [];
   }
 
   // Act on what the evaluator answered, once. Only an order that is still a
@@ -2033,6 +2089,7 @@ export class Engine {
     else if (row.state === 'running') {
       if (row.step === 'resolve') await this.runResolution(row);
       else if (row.step === 'arbitrate') await this.runArbitration(row);
+      else if (row.step === 'deliver') await this.runDelivery(row);
       else this.recoverExecution(row);
     }
     return {};
@@ -2097,13 +2154,14 @@ export class Engine {
             });
             return;
           }
-          this.finishExecute(await this.runExecute(outcome, project.root, documents));
+          this.finishExecute(await this.runExecute(outcome, project.root, filesOf(this.db, row), documents));
         }),
       );
     });
   }
 
-  private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, documents: ContextDocument[]): Promise<AttemptRow> {
+  // `root` is the project as the executor is told of it, `files` where the order's files are.
+  private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, files: string, documents: ContextDocument[]): Promise<AttemptRow> {
     const { row, claim, attempt, grant, limits } = claimed;
     this.faultAt('work_error', row.orderId);
     const revision = getRevision(this.db, row.orderId, row.revision);
@@ -2123,7 +2181,7 @@ export class Engine {
     if (adapter?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        createWorkCopy(root, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [root])], adapter.agentTools === true);
+        createWorkCopy(files, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [files], files)], adapter.agentTools === true);
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         this.dropWorkCopy(copy);
@@ -2132,8 +2190,8 @@ export class Engine {
       workDir = copy.tree;
       this.log(`order ${row.orderId}: attempt ${attempt.number} works in a copy of the project`);
     }
-    const directory = workDir ?? root;
-    const workKept = { dirs: this.dirsAt(directory, workDir !== null), holdout: this.holdoutAt(row.projectId, [root, directory]) };
+    const directory = workDir ?? files;
+    const workKept = { dirs: this.dirsAt(directory, directory !== root), holdout: this.holdoutAt(row.projectId, [files, directory], files) };
     const request: ExecutorRequest = {
       ...this.baseRequest(row, root, documents),
       workDir,
@@ -2159,7 +2217,7 @@ export class Engine {
       reportUsage: (entry) => {
         this.recordUsage(row.orderId, attempt.attemptId, entry, this.now());
       },
-      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null, this.holdoutAt(row.projectId, [root])), argv, options),
+      spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null, this.holdoutAt(row.projectId, [files], files)), argv, options),
       renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId: attempt.attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
       read: async (path) => readProjectFile(directory, path, workKept.dirs, workKept.holdout),
       list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
@@ -2254,7 +2312,7 @@ export class Engine {
   private reconcileIntents(row: OrderRow): boolean {
     const open = listIntents(this.db, row.orderId, ['intended', 'ambiguous']).filter((i) => i.revision === row.revision);
     if (open.length === 0) return false;
-    const root = this.requireProject(row.projectId).root;
+    const root = filesOf(this.db, row);
     const now = this.now();
     const conflicts: string[] = [];
     transaction(this.db, () => {
@@ -2373,7 +2431,7 @@ export class Engine {
   private publish(order: OrderRow, claim: ClaimRow, attempt: AttemptRow, path: string, content: string | Uint8Array, executable?: boolean): ArtifactRef {
     const rel = normalizeRelativePath(path);
     if (rel === null) throw new WriteRefused({ path, reason: 'out_of_scope', detail: `"${path}" is not a path inside the workspace.` });
-    const root = this.requireProject(order.projectId).root;
+    const root = filesOf(this.db, order);
     const decision = this.writeDecision(order, rel);
     if (!decision.ok) {
       this.log(`order ${order.orderId}: refused a write of ${rel} by attempt ${attempt.number}: ${decision.detail}`);
@@ -2499,7 +2557,7 @@ export class Engine {
   // path under a standing check only when the revision carries that check; and
   // the write lands inside what the work order delivers.
   private writeDecision(order: OrderRow, rel: string): { ok: true } | { ok: false; reason: 'out_of_scope' | 'protected'; detail: string } {
-    const root = this.requireProject(order.projectId).root;
+    const root = filesOf(this.db, order);
     let landing: string;
     try {
       landing = landingPath(root, rel);
@@ -2514,7 +2572,7 @@ export class Engine {
     const deliverables = agreement?.deliverables ?? [];
     const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables }, root);
     if (refusal) return { ok: false, reason: 'protected', detail: refusal };
-    if (!withinDeliverables(landing, this.reach(order.projectId, deliverables))) {
+    if (!withinDeliverables(landing, this.reach(order, deliverables))) {
       const list = deliverables.map((d) => d.path).join(', ') || 'none';
       return {
         ok: false,
@@ -2663,7 +2721,7 @@ export class Engine {
 
   // Fills `record` as it goes, so that what was done is known even when it breaks off.
   private importWorkCopy(row: OrderRow, claim: ClaimRow, attempt: AttemptRow, copy: WorkCopy, manifest: Manifest, record: ImportRecord): void {
-    const root = this.requireProject(row.projectId).root;
+    const root = filesOf(this.db, row);
     const diff = diffWorkCopy(copy, manifest);
     const brokered = attempt.executor === 'codex-cli' || this.executorFor(row.projectId)?.agentTools === true;
     const { imported, removed, leftOut } = record;
@@ -2860,7 +2918,7 @@ export class Engine {
   // differs from the one in force (none: the proposal restates the agreement).
   private readProposal(row: OrderRow, contextVersions: ContextVersion[], proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
-    const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row.projectId, proposal.deliverables), this.requireProject(row.projectId).root);
+    const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row, proposal.deliverables), filesOf(this.db, row));
     // A judgment criterion that did not change keeps its procedure and its mark.
     const proposed = this.workOrderFrom(row, proposal, current ? carryOver(current.criteria, resolved.criteria) : resolved.criteria, contextVersions, row.revision + 1);
     const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
@@ -3080,7 +3138,7 @@ export class Engine {
     const file = readChecksFile(this.requireProject(row.projectId).root);
     return {
       restsOn: restedOn(draft, accepted),
-      problems: draftProblems(draft, accepted, this.reach(row.projectId, draft.deliverables), this.requireProject(row.projectId).root),
+      problems: draftProblems(draft, accepted, this.reach(row, draft.deliverables), filesOf(this.db, row)),
       checksFileDiffers: accepted ? !(file.status === 'ok' && file.digest === accepted.digest) : file.status !== 'missing',
     };
   }
@@ -3193,7 +3251,7 @@ export class Engine {
       );
       return {};
     }
-    const root = this.requireProject(row.projectId).root;
+    const root = filesOf(this.db, row);
     const submitted = latestPerPath(listArtifacts(this.db, row.orderId, attempt.attemptId));
     // Checks that run a command go first, one at a time. They can take minutes,
     // so the order may be cancelled meanwhile: then nothing is recorded.
@@ -3498,13 +3556,11 @@ export class Engine {
           this.concludeJudgment(judging, judgment.conclusion, current.stateVersion, now);
           concluded = true;
         }
-        closeOrder(
-          this.db,
+        const accepted = this.acceptOrder(
+          row,
           {
-            orderId: row.orderId,
             expectedVersion: current.stateVersion,
             from: ['review'],
-            outcome: 'succeeded',
             kind: 'accepted',
             actor: REVIEWER,
             reason: `All ${review.total} criteria pass on the delivered artifacts.`,
@@ -3512,8 +3568,8 @@ export class Engine {
           },
           now,
         );
-        // No person judged a criterion of this review: the order is counted, and marked for an audit when the share says so (J14).
-        this.markForAudit(row, now);
+        // The order is counted, and marked for an audit when the share says so (J14); one that is still to be taken in, when it is.
+        if (accepted.state === 'closed') this.markForAudit(row, now);
       }
       if (judging && judgment && !concluded) this.concludeJudgment(judging, judgment.conclusion, loadOrder(this.db, row.orderId).stateVersion, now);
       // The first delivery of the first revision failed its review: the candidate is kept as a canary case (J13), with what failed.
@@ -3538,12 +3594,123 @@ export class Engine {
     return {};
   }
 
+  // The result passed every criterion. An order that works in the project itself is done and closes. One with a branch
+  // of its own goes on to the commit of its result, which its owner then takes in. Call inside transaction().
+  acceptOrder(row: OrderRow, input: Pick<CloseInput, 'expectedVersion' | 'from' | 'kind' | 'actor' | 'reason' | 'payload'>, now: string): OrderRow {
+    if (!orderTreeOf(this.db, row.orderId)) return closeOrder(this.db, { orderId: row.orderId, outcome: 'succeeded', ...input }, now);
+    return transition(this.db, { orderId: row.orderId, to: 'running', step: 'deliver', ...input }, now);
+  }
+
+  // Commit the accepted result on the order's branch, and have its owner take it in. Made again after a restart, it finds
+  // the commit there and makes no second one.
+  private async runDelivery(row: OrderRow): Promise<void> {
+    const tree = orderTreeOf(this.db, row.orderId);
+    if (!tree) throw new Error(`Order ${row.orderId} has no branch to deliver on.`);
+    // Only what was accepted is committed. A commit that is made again may come long after: its files may have changed since.
+    const review = listReviews(this.db, row.orderId, row.revision).at(-1);
+    const changed = review ? changedSinceReview(filesOf(this.db, row), review) : [];
+    if (changed.length > 0) {
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['running'],
+          to: 'review',
+          kind: 'changed_after_review',
+          actor: SERVICE_ACTOR,
+          reason: `Changed since the result was accepted, so it is checked again: ${[...new Set(changed.map((c) => c.path))].join(', ')}.`,
+          step: 'review',
+        },
+        this.now(),
+      );
+      return;
+    }
+    let made: CommitResult | Error;
+    try {
+      made = await this.trees.commit(row);
+    } catch (error) {
+      made = error as Error;
+    }
+    if (this.faults.has('crash_after_order_commit')) {
+      this.log('test fault: stopping hard after the commit of an order');
+      process.kill(process.pid, 'SIGKILL');
+    }
+    const now = this.now();
+    transaction(this.db, () => {
+      // Cancelled meanwhile: the commit stays on the branch.
+      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+      if (made instanceof Error) {
+        blockOrder(
+          this.db,
+          row,
+          { kind: 'delivery_failed', reason: `The result was accepted, but it could not be committed on ${tree.branch}: ${made.message}. It lies in ${filesOf(this.db, row)}.`, step: 'deliver', commands: ['retry', 'fail', 'cancel'] },
+          now,
+        );
+        return;
+      }
+      recordDelivered(this.db, row.orderId, made.commit, made.ignored);
+      const lacks = made.ignored.length > 0 ? ` Not on the branch, because git ignores them: ${made.ignored.join(', ')}. Copy what you need of them before you take the order in: the directory is removed then.` : '';
+      if (made.commit === tree.base && lacks === '') {
+        // Everything asked for was there already.
+        closeOrder(
+          this.db,
+          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: 'Every criterion passes, and the order changed no file: there is nothing to take in.' },
+          now,
+        );
+        this.markForAudit(row, now);
+        return;
+      }
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['running'],
+          to: 'waiting_for_person',
+          kind: 'delivered',
+          actor: SERVICE_ACTOR,
+          payload: { branch: tree.branch, commit: made.commit, ignored: made.ignored },
+          pendingDecision: { kind: 'take_in', branch: tree.branch, commit: made.commit, mainLine: tree.mainLine, commands: ['take', 'return', 'cancel'] },
+          waiting: { cause: 'not_taken_in', detail: `The result passed every criterion and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
+          step: 'deliver',
+        },
+        now,
+      );
+    });
+  }
+
+  // Have git take the order into the main line, and `then` write down what came of it. One take of an order at a time;
+  // while it goes on, no other decision on the order is made (beingTakenIn).
+  async takeIn<T>(row: OrderRow, then: (result: TakeResult) => T): Promise<T> {
+    if (this.takes.has(row.orderId)) throw new VigivelaError('decision_not_pending', `Order ${row.orderId} is being taken in at this moment.`, { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion });
+    // git itself failed (a branch that is gone): it moves the main line last, so nothing has changed.
+    const tried = this.trees.takeIn(row).catch((error: unknown): TakeResult => ({ kind: 'refused', detail: error instanceof Error ? error.message : String(error) }));
+    const take = tried.then((result) => {
+      if (this.faults.has('crash_after_take')) {
+        this.log('test fault: stopping hard after the main line was moved');
+        process.kill(process.pid, 'SIGKILL');
+      }
+      return then(result);
+    });
+    this.takes.set(row.orderId, take);
+    try {
+      return await take;
+    } finally {
+      this.takes.delete(row.orderId);
+    }
+  }
+
+  beingTakenIn(orderId: string): boolean {
+    return this.takes.has(orderId);
+  }
+
   // The sampled audit (J14), inside the transaction that closed the order: the
-  // order counts for its project (no person judged a criterion of its final
-  // review), and is marked when the count makes `floor(n × share)` grow.
-  private markForAudit(row: OrderRow, now: string): void {
+  // order counts for its project when no person judged a criterion of its final
+  // review, and is marked when the count makes `floor(n × share)` grow.
+  markForAudit(row: OrderRow, now: string): void {
     const share = shareInTenThousandths(this.rules(row.projectId)?.acceptance.auditSample ?? 0);
-    if (share === 0) return;
+    if (share === 0 || listReviews(this.db, row.orderId, row.revision).at(-1)?.criteria.some((c) => c.reviewer.startsWith('person:'))) return;
     const n = countUnjudgedOrders(this.db, row.projectId);
     if (n >= 1 && isMarkedForAudit(n, share)) insertAudit(this.db, { orderId: row.orderId as OrderId, projectId: row.projectId as ProjectId, count: n, markedAt: now });
   }
@@ -3828,8 +3995,8 @@ export class Engine {
   // The tools' `spawn` of a role that reads the project itself (the resolver,
   // the evaluator at negotiation): a read-only view of a copy of the project,
   // made at the first process and removed when the call ends.
-  private projectSpawn(orderId: OrderId, callId: string, signal: AbortSignal, projectId: ProjectId, projectRoot: string): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; dispose: () => Promise<void> } {
-    const holder = this.copyHolder(projectId, projectRoot, false);
+  private projectSpawn(orderId: OrderId, callId: string, signal: AbortSignal, projectId: ProjectId, projectRoot: string, files: string): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; dispose: () => Promise<void> } {
+    const holder = this.copyHolder(projectId, files, false);
     const roles = this.roleSpawn(orderId, callId, signal, () => this.readOnlyView(projectId, projectRoot, holder.shown()));
     return {
       spawn: roles.spawn,
@@ -3908,7 +4075,7 @@ export class Engine {
     const shown = holder.shown;
     const roles = this.homeSpawn(input.home, input.signal, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
     const { projectId, projectRoot, tree, recorder } = input;
-    const dirs = this.dirsAt(tree, input.copy);
+    const dirs = this.dirsAt(tree, tree !== projectRoot);
     const holdout = this.holdoutAt(projectId, [tree], tree);
     // One command of the call. `ending` is the call's own signal and the call's end both: the end stops what is in flight.
     const ran = async (argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun> => {
@@ -4194,7 +4361,7 @@ export class Engine {
       const project = this.requireProject(row.projectId);
       const { documents } = this.contextFor(row.projectId);
       const base = this.baseRequest(row, project.root, documents);
-      const resolverKept = this.kept(row.projectId, project.root);
+      const kept = this.keptOf(row);
       const limits = remainingLimits(this.db, row.orderId, grant);
       const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
       const shareLeft = gate && grant.limits.maxTokens !== null ? Math.max(0, Math.floor(grant.limits.maxTokens * gate.rules.limits.resolutionShare) - used) : null;
@@ -4225,9 +4392,9 @@ export class Engine {
           reportUsage: (entry) => {
             this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.resolve }, this.now(), callId);
           },
-          read: async (path) => readProjectFile(project.root, path, resolverKept.dirs, resolverKept.holdout, executor.agentTools === true),
-          list: async (path) => listProjectDir(project.root, path, resolverKept.dirs, resolverKept.holdout),
-          ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root),
+          read: async (path) => readProjectFile(kept.root, path, kept.dirs, kept.holdout, executor.agentTools === true),
+          list: async (path) => listProjectDir(kept.root, path, kept.dirs, kept.holdout),
+          ...this.projectSpawn(row.orderId, callId, signal, row.projectId, project.root, kept.root),
         }),
         invoke: (request, tools, signal) => (executor.resolve as NonNullable<ExecutorAdapter['resolve']>)(request as ResolveRequest, tools as RoleTools, signal),
         parse: (raw) => parseResolveResponse(raw, clarifying !== null),
@@ -4835,18 +5002,23 @@ export class Engine {
     const controller = new AbortController();
     this.calls.set(row.orderId, controller);
     try {
-      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: root, source: root, criteria, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
+      // A check may ask git, as it can in the project itself: a worktree's own metadata lies in the repository it was made from.
+      const tree = orderTreeOf(this.db, row.orderId);
+      const git = tree?.prefix === '' ? [tree.gitDir] : [];
+      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: this.requireProject(row.projectId).root, source: root, read: git, criteria, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
     } finally {
       this.calls.delete(row.orderId);
     }
   }
 
   // The commands of a set of criteria, run behind the wall with `source` shown
-  // as the project (the project itself, or a copy of it for a canary), read-only.
+  // as the project (the project itself, an order's worktree, or a copy of the
+  // project for a canary), read-only, and `read` beside it.
   private async commandChecksOn(input: {
     projectId: ProjectId;
     projectRoot: string;
     source: string;
+    read?: readonly string[];
     criteria: readonly Criterion[];
     signal: AbortSignal;
     recorder: RunRecorder;
@@ -4887,7 +5059,7 @@ export class Engine {
         // candidate and writes only to its own scratch space.
         let walled;
         try {
-          walled = await this.wall.wrap(check.run, this.view(input.projectRoot, input.source, false), checkEnvironment(process.env));
+          walled = await this.wall.wrap(check.run, this.view(input.projectRoot, input.source, false), checkEnvironment(process.env), { hosts: [], read: input.read ?? [] });
         } catch (error) {
           problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
           break;
@@ -4964,7 +5136,7 @@ export class Engine {
     now: string;
   }): CanaryCase | null {
     const caseId = newId('cas');
-    const kept = keepFiles(this.canaryBase, caseId, this.requireProject(input.projectId).root, input.paths);
+    const kept = keepFiles(this.canaryBase, caseId, filesOf(this.db, { orderId: input.orderId as OrderId, projectId: input.projectId }), input.paths);
     if ('refused' in kept) {
       this.log(`order ${input.orderId}: no canary case was kept: ${kept.refused}`);
       return null;
@@ -5346,9 +5518,9 @@ export class Engine {
   }
 
   // Where the deliverables of a proposal deliver to: their paths and the places links lead to.
-  private reach(projectId: ProjectId, deliverables: readonly { path: string }[]): string[] {
+  private reach(order: Pick<OrderRow, 'orderId' | 'projectId'>, deliverables: readonly { path: string }[]): string[] {
     return reachOf(
-      this.requireProject(projectId).root,
+      filesOf(this.db, order),
       deliverables.map((d) => d.path),
     );
   }

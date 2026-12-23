@@ -74,7 +74,8 @@ Usage:
       login is not touched. Outside a terminal it starts nothing, says what it
       would do, and exits non-zero.
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
-          [--use-default-executor --billing <source>] [--json]
+          [--use-default-executor --billing <source>]
+          [--deliver branch [--main-line <branch>] | --deliver directory] [--json]
       Register the project root (the current directory, the registered project
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
@@ -88,6 +89,12 @@ Usage:
       executor. A project that has another choice is asked once whether to
       change to the default; Enter keeps its own. init accepts no checks and
       no policy.
+      --deliver says where results go from now on. With branch, each order
+      works in a directory and on a git branch of its own, made from your main
+      line (--main-line, or what git calls it), and nothing of yours changes
+      until you take the result in (vigivela take). It needs a git repository.
+      With directory, which is what a project starts with, results are written
+      straight into the project. Orders under way stay as they are.
   vigivela checks [--json]
       Show the checks that run a command: the ones you accepted, and the
       project's checks file (.vigivela/checks.json) as it is now.
@@ -189,6 +196,11 @@ Usage:
       judgment is pending, review the files again as they are now.
   vigivela fail <orderId> "<reason>"
       Close blocked work as failed, with a report.
+  vigivela take <orderId>
+      Take in the accepted result of an order that has a branch of its own:
+      its commit goes into your main line on this machine, and the order
+      closes. Nothing is changed where git finds a conflict, or where it would
+      write over what you have not committed (exit 6).
   vigivela report <orderId> [--json]
       Show the closure report, or what remains before an open order closes.
   vigivela report <orderId> --calls [--json]
@@ -209,7 +221,7 @@ Usage:
         vigivela service unit > ~/.config/systemd/user/vigivela.service
         systemctl --user daemon-reload && systemctl --user enable --now vigivela.service
 
-Decisions (reply, approve, return, cancel, retry, fail) accept
+Decisions (reply, approve, return, cancel, retry, fail, take) accept
 [--at <stateVersion>] [--request-id <id>] [--json]. --at is the state version
 you reviewed (shown by status); a decision made on an older version is refused
 with the latest state (exit 6). In a terminal, leaving out --at shows the
@@ -264,10 +276,17 @@ async function cmdInit(args: string[]): Promise<number> {
         exclude: { type: 'string', multiple: true },
         'use-default-executor': { type: 'boolean' },
         billing: { type: 'string' },
+        deliver: { type: 'string' },
+        'main-line': { type: 'string' },
       },
     }),
   );
   if (positionals.length > 1) throw new VigivelaError('usage', 'vigivela init takes at most one path.');
+  const deliver = values.deliver ?? null;
+  const mainLine = values['main-line'] ?? null;
+  if (deliver !== null && deliver !== 'branch' && deliver !== 'directory') throw new VigivelaError('usage', '--deliver is "branch" or "directory".');
+  if (mainLine !== null && deliver !== 'branch') throw new VigivelaError('usage', '--main-line belongs to --deliver branch.');
+  if (deliver !== null && values.preview) throw new VigivelaError('usage', '--deliver cannot go with --preview: nothing is saved then.');
   if (values.preview && values['accept-discovered']) {
     throw new VigivelaError('usage', 'Use either --preview or --accept-discovered, not both.');
   }
@@ -289,7 +308,7 @@ async function cmdInit(args: string[]): Promise<number> {
   }
   if (useDefault) await checkUseDefault(values.billing);
   if (values['accept-discovered']) {
-    const result = await call<InitResult>('project.init', { ...base, mode: 'accept' });
+    const result = await call<InitResult>('project.init', { ...base, mode: 'accept', deliver, mainLine });
     emit(json, result, () => format.initResult(result));
     await afterInit(result.root, useDefault ? 'flag' : 'quiet', json);
     return EXIT.ok;
@@ -310,6 +329,8 @@ async function cmdInit(args: string[]): Promise<number> {
   const result = await call<InitResult>('project.init', {
     ...base,
     mode: 'accept',
+    deliver,
+    mainLine,
     add: [...base.add, ...choices.add],
     exclude: [...base.exclude, ...choices.exclude],
   });
@@ -598,6 +619,7 @@ const DECISION_COMMANDS = {
   cancel: { method: 'order.cancel', text: 'reason' },
   retry: { method: 'order.retry', text: null },
   fail: { method: 'order.fail', text: 'reason' },
+  take: { method: 'order.take', text: null },
 } as const satisfies Record<string, { method: DecisionMethod; text: string | null }>;
 
 type DecisionCommand = keyof typeof DECISION_COMMANDS;

@@ -16,6 +16,7 @@ import {
   type JournalCaller,
   type OrderState,
   type ReferredDecision,
+  type ReportedDelivery,
   type Review,
   type SystemDecision,
   type Timing,
@@ -34,6 +35,7 @@ import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
+import { orderTreeOf } from '../store/deliveries.ts';
 import { callerOf } from '../store/journal.ts';
 
 // Event kinds that are interventions, and how they count.
@@ -203,6 +205,11 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
   };
 }
 
+function deliveryFrom(db: Database, orderId: string): ReportedDelivery | null {
+  const tree = orderTreeOf(db, orderId);
+  return tree ? { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, takenIn: tree.takenIn, merged: tree.merged, ignored: tree.ignored } : null;
+}
+
 function buildReport(db: Database, row: OrderRow, reason: string, closure: DeliveryReport['closure']): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
   const outcome = row.outcome as ClosureOutcome;
@@ -247,6 +254,7 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
       .map((r) => ({ revision: r.revision, status: r.status as 'approved' | 'superseded', approvedAt: r.approvedAt, reviews: listReviews(db, row.orderId, r.revision) })),
     baseline: workOrder?.baseline ?? null,
     closure,
+    delivery: deliveryFrom(db, row.orderId),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     closedAt,
   };
@@ -275,6 +283,8 @@ export interface CloseInput {
   actor: string;
   reason: string;
   payload?: unknown;
+  // Given where who closed it and the outcome do not say how: the owner took in a result that was accepted before.
+  code?: ClosureCode;
 }
 
 // Close the order and write its report. Cancellation and failure revoke an
@@ -319,6 +329,7 @@ export function closeOrder(db: Database, input: CloseInput, now: string): OrderR
     },
     now,
   );
-  insertReport(db, buildReport(db, row, input.reason, closureOf({ actor: input.actor, outcome: input.outcome, heldBy })));
+  const closure = closureOf({ actor: input.actor, outcome: input.outcome, heldBy });
+  insertReport(db, buildReport(db, row, input.reason, input.code ? { ...closure, code: input.code } : closure));
   return row;
 }

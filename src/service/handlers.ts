@@ -13,6 +13,7 @@ import {
   type CanaryRun,
   type ChecksView,
   type ConfigView,
+  type DeliveryChoice,
   type InitPreview,
   type MachineSettingsView,
   type OrderState,
@@ -24,6 +25,7 @@ import {
   type ReportView,
   type OrderCallsView,
   type OrderList,
+  type OrderStart,
   type OrderStatus,
   type RejectedAnswerView,
   type OrderView,
@@ -39,7 +41,7 @@ import {
   type WallStatus,
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
+import { newId, newOrderId, newProjectId, type OrderId, type ProjectId } from '../core/ids.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { capitalized, executorName, notifyProgram, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
@@ -49,6 +51,7 @@ import { prepareKeyFile } from '../project/secrets.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
+import { deliveryOf, insertDelivery, insertOrderTree, orderTreeOf, type NewOrderTree } from '../store/deliveries.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.ts';
 import { insertHold, latestRun, listCases, listHolds } from '../store/canaries.ts';
@@ -68,6 +71,8 @@ import {
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
+import { placeOf } from '../engine/ordertree.ts';
+import { lookAtRepository } from '../engine/repository.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { briefFor } from '../engine/ladder.ts';
@@ -224,7 +229,7 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
   return policyView(ctx, project);
 }
 
-export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | null = null): InitResult | InitPreview {
+export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | null = null): InitResult | InitPreview | Promise<InitResult> {
   const { db } = ctx;
   const cwd = canonicalDir(params.cwd);
 
@@ -264,8 +269,20 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
     };
   }
 
+  const { deliver } = params;
+  if (deliver === null) return registerProject(ctx, params, act, root, toSave, null);
+  if (deliver === 'directory') return registerProject(ctx, params, act, root, toSave, { way: 'directory' });
+  // Orders on branches need a repository git can do it in: that is looked at before anything is saved.
+  return lookAtRepository(root, params.mainLine).then((look) => {
+    if (!look.ok) throw new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot have a branch of their own. ${look.reason}`, { reason: look.reason });
+    return registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine: look.mainLine });
+  });
+}
+
+function registerProject(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, asked: DeliveryChoice | null): InitResult {
+  const { db } = ctx;
   const now = ctx.now();
-  const registered = transaction(db, () => {
+  return transaction(db, () => {
     const current = findProjectByRoot(db, root);
     const projectId = current?.projectId ?? newProjectId();
     const replaced = current ? getSources(db, projectId) : null;
@@ -276,13 +293,20 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
     const keyFile = prepareKeyFile(root);
     // The sources accepted, with their digests, and the set they replaced, and whether this init made the key file and
     // the line of .gitignore. The act's entry comes first, in the same transaction: the new set names it.
-    act?.record(db, { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced, keyFile }, { projectId });
+    const deliveredBefore = deliveryOf(db, projectId);
+    const delivery = asked ?? deliveredBefore;
+    act?.record(
+      db,
+      { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced, keyFile, ...(asked ? { delivery: asked, deliveryReplaced: deliveredBefore } : {}) },
+      { projectId },
+    );
     replaceSources(db, projectId, toSave, now, act?.entryId ?? null);
+    // Orders that are under way stay where they are: each has its own row.
+    if (JSON.stringify(delivery) !== JSON.stringify(deliveredBefore)) insertDelivery(db, { deliveryId: newId('dlv'), projectId, actId: act?.entryId ?? null, choice: delivery, chosenAt: now });
     const row = findProjectByRoot(db, root);
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
-    return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined, keyFile };
+    return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined, keyFile, delivery };
   });
-  return registered;
 }
 
 export function requireProject(db: Database, cwd: string): ProjectRow {
@@ -360,10 +384,27 @@ export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptPara
 
 // `via` is the interface the submission was admitted through. The act's payload holds the request ID, not the request:
 // its text stays in the order.
-export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Interface | null = null, act: Act | null = null): SubmissionResult {
+export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Interface | null = null, act: Act | null = null): SubmissionResult | Promise<SubmissionResult> {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
   if (act) act.projectId = project.projectId;
+  const delivery = deliveryOf(db, project.projectId);
+  const orderId = newOrderId();
+  // A request that was answered before gets its answer again, whatever became of the repository since.
+  if (delivery.way === 'directory' || findRequest(db, project.projectId, params.requestId)) return placeOrder(ctx, params, via, act, project, orderId, null);
+  return ctx.engine.trees.plan(project.projectId, delivery.mainLine, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+}
+
+function placeOrder(
+  ctx: ServiceContext,
+  params: SubmitParams,
+  via: Interface | null,
+  act: Act | null,
+  project: ProjectRow,
+  orderId: OrderId,
+  plan: { tree: NewOrderTree; start: OrderStart } | null,
+): SubmissionResult {
+  const { db } = ctx;
   const paramsDigest = digest(['order.submit', params.request]);
 
   const result = transaction(db, () => {
@@ -383,7 +424,7 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
 
     const now = ctx.now();
     const order: NewOrder = {
-      orderId: newOrderId(),
+      orderId,
       projectId: project.projectId,
       revision: 1,
       stateVersion: 1,
@@ -396,6 +437,7 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
       updatedAt: now,
     };
     insertOrder(db, order);
+    if (plan) insertOrderTree(db, plan.tree);
     act?.record(db, { requestId: params.requestId }, { orderId: order.orderId });
     const response: SubmissionResult = {
       schemaVersion: SCHEMA_VERSION,
@@ -404,6 +446,7 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
       revision: order.revision,
       stateVersion: order.stateVersion,
       state: order.state,
+      ...(plan ? { startsFrom: plan.start } : {}),
     };
     recordRequest(db, project.projectId, params.requestId, 'order.submit', paramsDigest, JSON.stringify(response), now);
     return response;
@@ -441,6 +484,10 @@ function describeState(
   const pending = row.pendingDecision;
   const cancel = `vigivela cancel ${id} "<reason>" ${at}`;
   const chosenName = (): string => executorName(ctx.engine.executorFor(row.projectId)?.name ?? 'the executor');
+  // The order's own directory is made first; with many installed packages that takes a while.
+  if ((row.state === 'received' || row.state === 'draft') && ctx.engine.executorFor(row.projectId) && orderTreeOf(ctx.db, id)?.readyAt === null) {
+    return { waiting: null, nextAction: { actor: 'service', description: "Make the order's own copy of the project." } };
+  }
   switch (row.state) {
     case 'received':
       if (!ctx.engine.executorFor(row.projectId)) {
@@ -492,6 +539,15 @@ function describeState(
           },
         };
       }
+      if (pending?.kind === 'take_in') {
+        return {
+          waiting: row.waiting,
+          nextAction: {
+            actor: 'person',
+            description: `Look at the result if you like, then vigivela take ${id} ${at} to bring it into ${pending.mainLine} on this machine, vigivela return ${id} "<reason>" ${at} to have it worked on again, or ${cancel}.`,
+          },
+        };
+      }
       return { waiting: row.waiting, nextAction: { actor: 'person', description: 'Decide on the pending item.' } };
     case 'queued': {
       const chosen = ctx.engine.executorFor(row.projectId);
@@ -514,6 +570,7 @@ function describeState(
     case 'running':
       // Taken away while the work was under way: the run goes on to its end, and nothing takes the order further after it.
       if (!ctx.engine.executorFor(row.projectId) && !ctx.engine.atWork(id)) return executorTakenAway('The work goes on');
+      if (row.step === 'deliver') return { waiting: null, nextAction: { actor: 'service', description: "Commit the accepted result on the order's branch." } };
       return {
         waiting: null,
         nextAction: {
@@ -615,7 +672,7 @@ function pendingWithBrief(ctx: ServiceContext, row: OrderRow): PendingDecision |
       .sort((a, b) => latest(a).localeCompare(latest(b)))
       .at(-1) ?? null;
   const takenOver = block ? blocks.filter((b) => b.supersededBy === block.blockId) : [];
-  return { ...pending, brief: briefFor({ orderId: row.orderId, stateVersion: row.stateVersion, step: row.step }, pending, block, takenOver) };
+  return { ...pending, brief: briefFor({ orderId: row.orderId, stateVersion: row.stateVersion, step: row.step, branch: orderTreeOf(ctx.db, row.orderId)?.branch ?? null }, pending, block, takenOver) };
 }
 
 export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
@@ -651,6 +708,7 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     proposedWorkOrder: row.pendingDecision?.kind === 'approve_change' ? (getRevision(ctx.db, row.orderId, row.pendingDecision.revision)?.workOrder ?? null) : null,
     blocks: listBlocks(ctx.db, row.orderId).map(blockRecord),
     rejectedAnswers: rejectedAnswerViews(ctx.db, row.orderId),
+    place: placeOf(ctx.db, row.orderId),
   };
 }
 

@@ -45,6 +45,7 @@ export const ACT_KINDS = [
   'order.cancel',
   'order.retry',
   'order.fail',
+  'order.take',
   'order.revoke',
 ] as const satisfies readonly RpcMethod[];
 export type ActKind = (typeof ACT_KINDS)[number];

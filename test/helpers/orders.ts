@@ -141,7 +141,7 @@ export const inState = (state: string) => (s: OrderStatus): boolean => s.state =
 // A decision through the CLI at the given state version.
 export function decide(
   d: Pick<Drill, 'sb' | 'project'>,
-  command: 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail',
+  command: 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail' | 'take',
   orderId: string,
   at: number,
   text?: string,
@@ -152,7 +152,7 @@ export function decide(
 
 export async function decideOk(
   d: Pick<Drill, 'sb' | 'project'>,
-  command: 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail',
+  command: 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail' | 'take',
   orderId: string,
   at: number,
   text?: string,

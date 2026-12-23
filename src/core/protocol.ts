@@ -3,6 +3,7 @@
 // so that the service can ask the kernel which process opened each connection (src/service/peer.ts). Protocol 1 was
 // JSON over HTTP, one POST /rpc/<method> per call: a request that begins as HTTP gets the health, once, in HTTP.
 // Parameters are validated here, at the service boundary.
+import type { DeliveryChoice } from './contracts.ts';
 import { VigivelaError } from './errors.ts';
 import { isClientIdShape } from './ids.ts';
 import { canonicalDigest } from './workspace.ts';
@@ -15,7 +16,7 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 
 // order.revoke has no CLI command yet (the spec's command table has none); it
 // is a service method so the stop-safely drill can revoke a grant mid-run.
-export const DECISION_METHODS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.revoke'] as const;
+export const DECISION_METHODS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.take', 'order.revoke'] as const;
 export type DecisionMethod = (typeof DECISION_METHODS)[number];
 
 export const RPC_METHODS = [
@@ -154,6 +155,10 @@ export interface InitParams {
   mode: 'preview' | 'accept';
   add: string[];
   exclude: string[];
+  // Where the results of the project's orders are to go from now on; null leaves it as it is.
+  deliver: DeliveryChoice['way'] | null;
+  // The main line of 'branch'; null has it found out.
+  mainLine: string | null;
 }
 
 export interface SubmitParams {
@@ -334,13 +339,26 @@ export function parseInitParams(raw: unknown): InitParams {
   const obj = asObject(raw);
   const mode = obj.mode;
   if (mode !== 'preview' && mode !== 'accept') throw invalid('"mode" must be "preview" or "accept".');
+  if (mode === 'preview' && (obj.deliver ?? null) !== null) throw invalid('"deliver" belongs to the mode "accept": a preview saves nothing.');
   return {
     cwd: absPath(obj, 'cwd'),
     path: optionalStr(obj, 'path'),
     mode,
     add: strList(obj, 'add'),
     exclude: strList(obj, 'exclude'),
+    ...parseDeliver(obj),
   };
+}
+
+// Where results are to go, as an init asks for it. A client that knows nothing of it leaves both out.
+function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine'> {
+  const deliver = obj.deliver ?? null;
+  if (deliver !== null && deliver !== 'branch' && deliver !== 'directory') throw invalid('"deliver" must be "branch", "directory" or null.');
+  const mainLine = optionalStr(obj, 'mainLine');
+  if (mainLine !== null && deliver !== 'branch') throw invalid('"mainLine" belongs to "deliver": "branch".');
+  // A name git would take for an option, or for more than a branch, is no branch.
+  if (mainLine !== null && (!/^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(mainLine) || mainLine.length > 255)) throw invalid('"mainLine" must be the name of a branch.');
+  return { deliver, mainLine };
 }
 
 export function parseSubmitParams(raw: unknown): SubmitParams {
@@ -390,6 +408,7 @@ const TEXT_REQUIRED: Record<DecisionMethod, boolean> = {
   'order.cancel': true,
   'order.retry': false,
   'order.fail': true,
+  'order.take': false,
   'order.revoke': true,
 };
 

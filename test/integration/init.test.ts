@@ -211,13 +211,14 @@ test('init makes the place for the project\'s keys: a closed directory and a key
   assert.equal(first.code, 0, first.stderr);
   // Not under git: no .gitignore is made.
   assert.deepEqual(first.json<InitResult>().keyFile, { path: KEY_FILE, created: true, gitignore: 'not_git', detail: null });
-  // The shape of the record: the project's record, whether this init registered it, and what was done about the key file.
+  // The shape of the record: the project's record, whether this init registered it, what was done about the key file, and where its results go.
   assert.deepEqual(Object.keys(first.json<InitResult>()).sort(), [
     'allowedCapabilities',
     'budget',
     'contextSources',
     'created',
     'createdAt',
+    'delivery',
     'executor',
     'keyFile',
     'projectId',

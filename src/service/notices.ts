@@ -73,6 +73,8 @@ function whyItWaits(state: OrderState, decision: PendingDecision['kind'] | null,
       return 'a change to what was agreed is proposed';
     case 'judge_criteria':
       return 'its result is ready for you to judge';
+    case 'take_in':
+      return 'its result passed and is ready for you to take in';
     case 'resolve_block':
       if (state === 'waiting_for_executor') return 'the AI that works it is not available';
       if (state === 'waiting_for_retry') return 'a call failed, and the next try is up to you';

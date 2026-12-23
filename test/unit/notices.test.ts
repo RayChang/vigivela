@@ -34,6 +34,7 @@ test('each kind of wait has a sentence of its own', () => {
     { ...wait, decision: 'answer_question' },
     { ...wait, decision: 'approve_revision' },
     { ...wait, decision: 'approve_change' },
+    { ...wait, decision: 'take_in' },
     wait,
     { ...wait, state: 'blocked', decision: 'resolve_block' },
     { ...wait, state: 'waiting_for_executor', decision: 'resolve_block' },

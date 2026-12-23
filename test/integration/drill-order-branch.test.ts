@@ -1,0 +1,283 @@
+// Drill "An order on a branch of its own". The owner chose to have results
+// delivered on branches: an order works in a git worktree made from their main
+// line, its accepted result is committed there, and nothing of theirs changes
+// until they take it in. Whatever ends the order, and wherever the service is
+// stopped on the way, their own files stay as they left them and no work is lost.
+// What git does step by step is in test/unit/repository.test.ts.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ErrorRecord, InitResult, SubmissionResult } from '../../src/core/contracts.ts';
+import { EXIT } from '../../src/core/errors.ts';
+import { cleanup, queryDb, runCli, startService } from '../helpers/harness.ts';
+import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+
+afterEach(cleanup);
+
+const git = (dir: string, ...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+const read = (dir: string, path: string): string => readFileSync(join(dir, path), 'utf8');
+const branches = (d: Drill): string[] => git(d.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/vigivela').split('\n').filter((b) => b !== '');
+const treeOf = (d: Drill, orderId: string): string => join(d.sb.stateDir, 'orders', orderId, 'tree');
+
+const contains = (id: string, path: string, text: string): Record<string, unknown> => ({ id, expected: `${path} says ${text}`, check: { kind: 'tool', tool: 'text_contains', path, text } });
+const drafted = (path: string, criteria: unknown[], goal = `Change ${path}`, more: string[] = []): Record<string, unknown> => ({
+  respond: 'proposal',
+  proposal: proposal({ goal, deliverables: [path, ...more].map((p) => ({ path: p, description: p })), criteria }),
+});
+const edits = (...list: unknown[]): Record<string, unknown> => ({ respond: 'artifacts', edits: list });
+const agent = (scenarios: unknown[]): Record<string, unknown> => ({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', scenarios });
+
+const FILES = { 'app.txt': 'one\ntwo\nthree\n', 'old.txt': 'old\n', 'notes.txt': 'notes\n', '.gitignore': 'node_modules/\nlocal.cfg\n.vigivela/secrets/\n' };
+
+// A project under git, its files committed, whose results go to branches.
+async function onBranches(scenarios: unknown[], more: Record<string, string> = {}, prefix = ''): Promise<Drill> {
+  const d = await setup(agent(scenarios), {}, prefix === '' ? 'project' : `repo/${prefix}`);
+  const top = prefix === '' ? d.project : join(d.sb.base, 'repo');
+  git(top, 'init', '--quiet', '--initial-branch=main');
+  git(top, 'config', 'user.name', 'Owner');
+  git(top, 'config', 'user.email', 'owner@example.com');
+  await writeFiles(d.project, { ...FILES, ...more });
+  git(top, 'add', '--all');
+  git(top, 'commit', '--quiet', '-m', 'first');
+  const init = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'branch', '--json']);
+  assert.equal(init.code, 0, init.stdout + init.stderr);
+  assert.deepEqual(init.json<InitResult>().delivery, { way: 'branch', mainLine: 'main' });
+  return d;
+}
+
+async function approved(d: Drill, request: string): Promise<string> {
+  const orderId = await submit(d, request);
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  return orderId;
+}
+
+const gone = (d: Drill, orderId: string): Promise<unknown> => until(d, orderId, 'the directory of the order to be removed', (s) => s.place?.directory === null && !existsSync(treeOf(d, orderId)));
+
+test('the owner goes on in their own files; the accepted result waits on a branch and comes in when they take it', async () => {
+  // The check runs what git ignores (an installed package) and asks git about the tree: both are there as in the project itself.
+  const check = { name: 'works', expected: 'the app runs', run: ['sh', '-c', 'cat node_modules/dep/index.js && git ls-files && git log -1 --format=%s && test ! -e draft.txt'], timeoutSeconds: 20 };
+  const d = await onBranches(
+    [
+      {
+        match: 'two',
+        intake: [drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }], 'Shout the second line', ['src', 'old.txt', 'local.cfg'])],
+        execute: [edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' })],
+      },
+    ],
+    { 'node_modules/dep/index.js': 'installed\n', '.vigivela/checks.json': checksFile([check]) },
+  );
+  await acceptChecks(d);
+  // What the owner has in the works.
+  await writeFiles(d.project, { 'notes.txt': 'notes, changed and not committed\n', 'draft.txt': 'draft\n' });
+  const before = git(d.project, 'rev-parse', 'main');
+
+  const placed = await runCli(d.sb, d.project, ['submit', 'Make the second line two louder']);
+  assert.equal(placed.code, 0, placed.stderr);
+  assert.match(placed.stdout, /works on the branch vigivela\/ord_\S+, from main/);
+  assert.match(placed.stdout, /not in it, because you have not committed them: .*draft\.txt/);
+  assert.match(placed.stdout, /notes\.txt/);
+  const orderId = /Order (\S+) saved/.exec(placed.stdout)?.[1] ?? '';
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const waiting = await until(d, orderId, 'the result to be taken in', pendingKind('take_in'));
+
+  // Nothing of the owner's changed, and the result is on the branch: what the order wrote, and nothing that git ignores.
+  assert.equal(read(d.project, 'app.txt'), FILES['app.txt']);
+  assert.equal(git(d.project, 'rev-parse', 'main'), before);
+  const branch = `vigivela/${orderId}`;
+  assert.deepEqual(waiting.place, { branch, mainLine: 'main', directory: treeOf(d, orderId), commit: git(d.project, 'rev-parse', branch), ignored: ['local.cfg'] });
+  assert.equal(git(d.project, 'diff', '--name-status', 'main', branch), 'M\tapp.txt\nD\told.txt\nA\tsrc/new.txt');
+  assert.equal(git(d.project, 'log', '-1', '--format=%s|%an|%(trailers:key=Vigivela-Order,valueonly,separator=)', branch), `Shout the second line|Owner|${orderId}`);
+  assert.match(waiting.waiting?.detail ?? '', /because git ignores them: local\.cfg/);
+  assert.match(waiting.nextAction.description, new RegExp(`vigivela take ${orderId} --at ${waiting.stateVersion}`));
+  assert.equal(read(treeOf(d, orderId), 'node_modules/dep/index.js'), 'installed\n', 'the owner can start the app in the directory of the order');
+  assert.equal(existsSync(join(d.project, '.vigivela/secrets/keys.env')), true);
+  assert.equal(existsSync(join(treeOf(d, orderId), '.vigivela/secrets')), false, 'the key file is not copied there');
+  const ran = waiting.latestReview?.criteria.find((c) => c.criterionId === 'B')?.evidence?.runs?.[0]?.outputTail ?? '';
+  assert.match(ran, /^installed\n/);
+  assert.match(ran, /app\.txt\n[\s\S]*first\n$/, 'git answers behind the wall');
+
+  await decideOk(d, 'take', orderId, waiting.stateVersion);
+  assert.equal(read(d.project, 'app.txt'), 'one\nTWO\nthree\n');
+  assert.equal(existsSync(join(d.project, 'old.txt')), false);
+  assert.equal(git(d.project, 'status', '--porcelain'), 'M notes.txt\n?? draft.txt', "the owner's own work is as they left it");
+  await gone(d, orderId);
+  assert.deepEqual(branches(d), [], 'the main line holds it, so its branch is not needed');
+  assert.equal(git(d.project, 'worktree', 'list').split('\n').length, 1);
+
+  const r = (await report(d, orderId)).report;
+  assert.equal(r?.outcome, 'succeeded');
+  assert.equal(r?.closure?.code, 'taken_in');
+  assert.deepEqual(r?.delivery, { branch, mainLine: 'main', commit: waiting.place?.commit, takenIn: git(d.project, 'rev-parse', 'main'), merged: false, ignored: ['local.cfg'] });
+  assert.deepEqual(r?.interventions.events.map((i) => i.kind), ['approval'], 'taking a result in is no intervention');
+  // Taken in once: said again it is told that the order is closed.
+  assert.equal((await decide(d, 'take', orderId, waiting.stateVersion)).code, EXIT.conflict);
+});
+
+test('a result sent back is worked on again on its branch; where it and the main line clash nothing is changed; a cancelled order leaves its branch', async () => {
+  const d = await onBranches([
+    {
+      match: 'line',
+      intake: [drafted('app.txt', [contains('A', 'app.txt', 'T')])],
+      execute: [edits({ path: 'app.txt', content: 'one\nTwo\nthree\n' }), edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' })],
+    },
+  ]);
+  const orderId = await approved(d, 'Change the line');
+  const first = await until(d, orderId, 'the result', pendingKind('take_in'));
+  await decideOk(d, 'return', orderId, first.stateVersion, 'Louder, please.');
+  const again = await until(d, orderId, 'the second result', (s) => s.pendingDecision?.kind === 'take_in' && s.stateVersion > first.stateVersion);
+  const branch = `vigivela/${orderId}`;
+  assert.equal(git(d.project, 'rev-list', '--count', `main..${branch}`), '2', 'each accepted result is a commit');
+  assert.equal(git(d.project, 'show', `${branch}:app.txt`), 'one\nTWO\nthree');
+
+  await writeFiles(d.project, { 'app.txt': 'one\nzwei\nthree\n' });
+  git(d.project, 'commit', '--quiet', '--all', '-m', 'mine');
+  const mine = git(d.project, 'rev-parse', 'main');
+  const refused = await decide(d, 'take', orderId, again.stateVersion);
+  assert.equal(refused.code, EXIT.conflict);
+  const { error } = refused.json<ErrorRecord>();
+  assert.equal(error.code, 'not_taken_in');
+  assert.match(error.message, /changed the same place in app\.txt/);
+  assert.deepEqual([git(d.project, 'rev-parse', 'main'), read(d.project, 'app.txt'), git(treeOf(d, orderId), 'status', '--porcelain')], [mine, 'one\nzwei\nthree\n', '']);
+  const still = await status(d, orderId);
+  assert.deepEqual([still.state, still.stateVersion], ['waiting_for_person', again.stateVersion], 'the order goes on waiting');
+
+  await decideOk(d, 'cancel', orderId, again.stateVersion, 'Mine is better.');
+  await gone(d, orderId);
+  assert.deepEqual(branches(d), [branch], 'what it made is kept');
+  const { report: r } = await report(d, orderId);
+  assert.equal(r?.delivery?.takenIn, null);
+  assert.equal(git(d.project, 'rev-parse', 'main'), mine);
+});
+
+test('an order cancelled in the middle leaves what it had made on its branch, and one that made nothing leaves no branch', async () => {
+  const d = await onBranches([
+    { match: 'half', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')])], execute: [edits({ path: 'app.txt', content: 'half\n' }), { respond: 'wait' }] },
+    { match: 'nothing', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')])], execute: [] },
+  ]);
+  const orderId = await approved(d, 'Do it half');
+  // The first try failed its review, and the second is under way.
+  const working = await until(d, orderId, 'the second try', (s) => s.state === 'running' && s.latestReview !== null);
+  await decideOk(d, 'cancel', orderId, working.stateVersion, 'Enough.');
+  await gone(d, orderId);
+  assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
+  assert.equal(git(d.project, 'log', '-1', '--format=%s', `vigivela/${orderId}`), 'Unfinished: Change app.txt');
+  assert.equal(git(d.project, 'show', `vigivela/${orderId}:app.txt`), 'half');
+
+  const other = await submit(d, 'Do nothing');
+  const proposed = await until(d, other, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'cancel', other, proposed.stateVersion, 'No.');
+  await gone(d, other);
+  assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
+  assert.equal(git(d.project, 'status', '--porcelain'), '');
+});
+
+test('two orders at once, for a project in a subdirectory whose owner is on another branch: both come in, one after the other', async () => {
+  const text = (first: string, last: string): string => `${first}\na\nb\nc\nd\n${last}\n`;
+  const d = await onBranches(
+    [
+      { match: 'first', intake: [drafted('app.txt', [contains('A', 'app.txt', 'FIRST')])], execute: [edits({ path: 'app.txt', content: text('FIRST', 'last') })] },
+      { match: 'last', intake: [{ ...drafted('app.txt', [contains('A', 'app.txt', 'LAST')]), read: ['app.txt'], list: ['.'], spawn: ['sh', '-c', 'test -e app.txt && ! test -e mine.txt'] }], execute: [edits({ path: 'app.txt', content: text('first', 'LAST') })] },
+    ],
+    { 'app.txt': text('first', 'last') },
+    'apps/web',
+  );
+  const top = join(d.sb.base, 'repo');
+  git(top, 'switch', '--quiet', '--create', 'mine');
+  // Only the owner's own files have it: the draft is written from the order's.
+  await writeFiles(d.project, { 'mine.txt': 'mine\n' });
+  const one = await approved(d, 'The first line');
+  const oneWaits = await until(d, one, 'the first result', pendingKind('take_in'));
+  const two = await approved(d, 'The last line');
+  const twoWaits = await until(d, two, 'the second result', pendingKind('take_in'));
+  assert.equal(twoWaits.place?.directory, join(treeOf(d, two), 'apps/web'));
+
+  // The owner tried something in the first one's directory.
+  await writeFiles(join(treeOf(d, one), 'apps/web'), { 'notes.txt': 'tried here\n' });
+  await decideOk(d, 'take', one, oneWaits.stateVersion);
+  await decideOk(d, 'take', two, twoWaits.stateVersion);
+  assert.equal(git(top, 'show', 'main:apps/web/app.txt'), text('FIRST', 'LAST').trim());
+  assert.equal(read(d.project, 'app.txt'), text('first', 'last'), 'the owner is on another branch, whose files are as they were');
+  assert.equal(git(top, 'status', '--porcelain'), '?? apps/web/mine.txt');
+  const { report: r } = await report(d, two);
+  assert.equal(r?.delivery?.merged, true);
+  assert.match(r?.reason ?? '', /the checks were not run on the joined files/);
+  await gone(d, one);
+  await gone(d, two);
+  assert.match((await report(d, one)).report?.reason ?? '', /Not taken in, because it was changed in the order's directory after the result was delivered: apps\/web\/notes\.txt\. It is kept on the branch/);
+  assert.deepEqual(branches(d), [`vigivela/${one}`]);
+  assert.equal(git(top, 'show', `vigivela/${one}:apps/web/notes.txt`), 'tried here');
+});
+
+test('a commit that git refuses waits for the owner; what changed there meanwhile is checked again before it is committed', async () => {
+  const d = await onBranches([
+    { match: 'line', intake: [drafted('app.txt', [contains('A', 'app.txt', 'TWO')])], execute: [edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }), edits({ path: 'app.txt', content: 'one\nTWO again\nthree\n' })] },
+  ]);
+  const orderId = await submit(d, 'Change the line');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  git(d.project, 'config', 'user.useConfigOnly', 'true');
+  git(d.project, 'config', '--unset', 'user.email');
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  const blocked = await until(d, orderId, 'the block', pendingKind('resolve_block'));
+  assert.match(blocked.waiting?.detail ?? '', /The result was accepted, but it could not be committed on vigivela\/ord_\S+: .*email/);
+  assert.equal(git(d.project, 'rev-list', '--count', `main..vigivela/${orderId}`), '0');
+
+  await writeFiles(treeOf(d, orderId), { 'app.txt': 'one\ntwo, by hand\nthree\n' });
+  git(d.project, 'config', 'user.email', 'owner@example.com');
+  await decideOk(d, 'retry', orderId, blocked.stateVersion);
+  await until(d, orderId, 'the result', pendingKind('take_in'));
+  assert.equal(git(d.project, 'show', `vigivela/${orderId}:app.txt`), 'one\nTWO again\nthree', 'the change failed the check, and the work was done again');
+  assert.equal(git(d.project, 'rev-list', '--count', `main..vigivela/${orderId}`), '1');
+});
+
+test('stopped hard at each step, an order goes on from there and is neither lost nor doubled', async () => {
+  const d = await onBranches([{ match: 'line', intake: [drafted('app.txt', [contains('A', 'app.txt', 'TWO')])], execute: [edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' })] }]);
+  // The service runs with this fault from now on, and is killed by it; it is started again without it, or with the next.
+  const restart = async (fault: string | null): Promise<void> => {
+    if (fault === null) delete d.sb.env.VIGIVELA_TEST_FAULT;
+    else d.sb.env.VIGIVELA_TEST_FAULT = fault;
+    d.service = await startService(d.sb);
+  };
+  await d.service.stop();
+  await restart('crash_with_half_a_tree');
+  const orderId = await submit(d, 'Change the line');
+  assert.equal(await d.service.exited, null);
+  assert.equal(existsSync(treeOf(d, orderId)), true, 'half of it is there');
+
+  await restart('crash_after_order_commit');
+  const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  assert.equal(await d.service.exited, null);
+  const commit = git(d.project, 'rev-parse', `vigivela/${orderId}`);
+  assert.notEqual(commit, git(d.project, 'rev-parse', 'main'));
+
+  await restart('crash_after_take');
+  const waiting = await until(d, orderId, 'the result', pendingKind('take_in'));
+  assert.equal(waiting.place?.commit, commit, 'no second commit');
+  assert.notEqual((await decide(d, 'take', orderId, waiting.stateVersion)).code, 0);
+  assert.equal(await d.service.exited, null);
+  assert.equal(git(d.project, 'rev-parse', 'main'), commit, 'the main line has it, and the record does not know');
+
+  await restart(null);
+  assert.equal((await status(d, orderId)).state, 'waiting_for_person');
+  await decideOk(d, 'take', orderId, waiting.stateVersion);
+  assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
+  await gone(d, orderId);
+  assert.equal(git(d.project, 'rev-parse', 'main'), commit);
+  assert.deepEqual(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId), [{ n: 1 }]);
+});
+
+test('a project that cannot have it is told why, and nothing is saved; without the choice, results go where they went before', async () => {
+  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], scenarios: [] });
+  const refused = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'branch', '--json']);
+  assert.equal(refused.code, EXIT.usage);
+  assert.match(refused.json<ErrorRecord>().error.message, /^Nothing was saved: .*is not in a git repository/);
+  const again = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--json']);
+  assert.deepEqual(again.json<InitResult>().delivery, { way: 'directory' });
+  assert.equal(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM project_deliveries')[0]?.n, 0);
+  const placed = await runCli(d.sb, d.project, ['submit', 'Anything', '--json']);
+  assert.equal(placed.json<SubmissionResult>().startsFrom, undefined);
+});

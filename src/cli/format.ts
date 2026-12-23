@@ -81,6 +81,7 @@ export function initResult(r: InitResult): string {
   if (k.gitignore === 'added') lines.push('  .gitignore: a line was added that keeps the key file out of git');
   else if (k.gitignore === 'present') lines.push('  .gitignore: already keeps the key file out of git');
   if (k.detail !== null) lines.push(`  ${k.detail}`);
+  lines.push(`  results: ${r.delivery.way === 'branch' ? `each order works on a git branch of its own, and you take it into ${r.delivery.mainLine}` : 'written straight into the project'}`);
   return lines.join('\n');
 }
 
@@ -88,7 +89,20 @@ export function submission(s: SubmissionResult): string {
   return [
     `Order ${s.orderId} saved in project ${s.projectId}.`,
     `  state: ${s.state} (revision ${s.revision}, state version ${s.stateVersion})`,
+    ...(s.startsFrom ? startLines(s.startsFrom) : []),
   ].join('\n');
+}
+
+// What the order starts from, and what of the owner's work it does not see: said when it is placed, while it can still be put right.
+function startLines(s: NonNullable<SubmissionResult['startsFrom']>): string[] {
+  const lines = [`  works on the branch ${s.branch}, from ${s.mainLine} (commit ${s.commit.slice(0, 12)})`];
+  if (s.notCommittedCount > 0) {
+    const more = s.notCommittedCount - s.notCommitted.length;
+    lines.push(`  not in it, because you have not committed them: ${s.notCommitted.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+  }
+  if (s.otherBranch) lines.push(`  not in it: what is on your branch ${s.otherBranch} and not in ${s.mainLine}`);
+  if (s.otherBranch === '') lines.push(`  not in it: what you have checked out now, which is on no branch, as far as ${s.mainLine} lacks it`);
+  return lines;
 }
 
 const NEEDS_YOU = 'needs you';
@@ -148,6 +162,14 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.latestReview ? ([['last review', reviewLine(s.latestReview)]] as [string, string][]) : []),
     ...(s.latestReview?.removed?.length ? ([['removed', s.latestReview.removed.join(', ')]] as [string, string][]) : []),
     ...(s.latestReview?.leftOut?.length ? ([['left out', leftOutLine(s.latestReview.leftOut)]] as [string, string][]) : []),
+    // A service of an earlier version reports none.
+    ...(s.place
+      ? ([
+          ['branch', `${s.place.branch}${s.place.commit ? ` (commit ${s.place.commit.slice(0, 12)})` : ''}, to be taken into ${s.place.mainLine}`],
+          ...(s.place.directory ? [['directory', s.place.directory]] : []),
+          ...(s.place.ignored.length > 0 ? [['not in git', `${s.place.ignored.join(', ')} (git ignores them, so the branch lacks them)`]] : []),
+        ] as [string, string][])
+      : []),
     ['next action', `${s.nextAction.actor}: ${s.nextAction.description}`],
     ['created', s.createdAt],
     ['updated', s.updatedAt],
@@ -500,7 +522,13 @@ const CLOSURE_PHRASE: Record<NonNullable<DeliveryReport['closure']>['code'], str
   approved: 'approved by a person',
   cancelled: 'cancelled by a person',
   failed: 'failed by a person',
+  taken_in: 'taken in by its owner',
 };
+
+function deliveryLine(d: NonNullable<DeliveryReport['delivery']>, made: boolean): string {
+  if (d.takenIn !== null) return `in ${d.mainLine} as commit ${d.takenIn.slice(0, 12)}${d.merged ? ' (joined with what had changed there; the checks were not run on the joined files)' : ''}`;
+  return made ? `not taken in; what it made is on the branch ${d.branch}` : 'nothing was made, and its branch is removed';
+}
 
 function closureLine(c: NonNullable<DeliveryReport['closure']>): string {
   return CLOSURE_PHRASE[c.code] + (c.heldBy.length > 0 ? `, held by ${c.heldBy.join(', ')}` : '');
@@ -517,6 +545,8 @@ export function reportView(v: ReportView): string {
     lines.push(
       `  outcome:        ${r.outcome} (${r.reason})`,
       ...(r.closure ? [`  closure:        ${closureLine(r.closure)}`] : []),
+      ...(r.delivery ? [`  delivered:      ${deliveryLine(r.delivery, r.artifacts.length > 0)}`] : []),
+      ...(r.delivery?.ignored.length ? [`  not in git:     ${r.delivery.ignored.join(', ')} (git ignores them, so the branch never had them)`] : []),
       `  executor:       ${r.executor ?? 'none'}`,
       `  first delivery: ${r.firstDelivery ? reviewLine(r.firstDelivery) : 'no candidate was reviewed'}`,
       `  final review:   ${r.finalReview ? reviewLine(r.finalReview) : 'none'}`,

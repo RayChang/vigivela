@@ -345,6 +345,13 @@ test('a brief says what stopped the order, what was tried, each command, and wha
   assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'review' }, pending, null, []).options[0]?.does, 'Reviews the files again as they are now.');
   assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'intake' }, pending, null, []).options[0]?.does, 'Runs intake again.');
 
+  assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'deliver' }, pending, null, []).options[0]?.does, "Commits the accepted result on the order's branch again.");
+  // An order with a branch of its own brought nothing into the project.
+  assert.deepEqual(
+    briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute', branch: 'vigivela/ord_test' }, pending, null, []).options.slice(1).map((o) => o.does),
+    ['Closes the order as failed. What it made stays on the branch vigivela/ord_test.', 'Closes the order as cancelled. What it made stays on the branch vigivela/ord_test.'],
+  );
+
   // A cause that is not a block kind still gets its commands; nothing is recommended.
   const plain = briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, pending, null, []);
   assert.deepEqual([plain.blockId, plain.kind, plain.summary, plain.recommended, plain.tried.length], [null, null, 'Review 2: 0/1 criteria pass.', null, 0]);

@@ -1,5 +1,5 @@
 // Person decisions on an order: reply, approve, return, cancel, retry, fail,
-// and (service only) revoke. Every interface calls the same handler. In one
+// take, and (service only) revoke. Every interface calls the same handler. In one
 // transaction it replays a repeated request ID, refuses a decision made on an
 // older state version (with the latest state attached), checks that the order
 // is waiting for this decision, applies it and records the response.
@@ -18,10 +18,13 @@ import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/ch
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
 import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
+import { filesOf } from '../engine/ordertree.ts';
+import type { TakeResult } from '../engine/repository.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { goingOnFrom, transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
+import { orderTreeOf, recordTakenIn } from '../store/deliveries.ts';
 import { transaction } from '../store/database.ts';
 import { answerQuestion, approveRevision, getRevision, questionReturnStep, saveDraft, supersedeRevision, writingFor } from '../store/engine.ts';
 import type { Act } from '../store/journal.ts';
@@ -35,11 +38,12 @@ import {
 } from '../store/execution.ts';
 import { getOrder, type OrderRow } from '../store/orders.ts';
 import { latestPolicySet, recordPersonDecision } from '../store/policy.ts';
-import { getProjectById } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { digest, requireProject, statusOf, type ServiceContext } from './handlers.ts';
 
-type Decide = (ctx: ServiceContext, row: OrderRow, params: DecisionParams, actor: string, now: string) => OrderRow;
+type Taken = Extract<TakeResult, { kind: 'taken' }>;
+// `taken` is what git did before a take is written down; null for every other decision.
+type Decide = (ctx: ServiceContext, row: OrderRow, params: DecisionParams, actor: string, now: string, taken: Taken | null) => OrderRow;
 
 const COMMAND: Record<DecisionMethod, DecisionCommand | 'revoke'> = {
   'order.reply': 'reply',
@@ -48,6 +52,7 @@ const COMMAND: Record<DecisionMethod, DecisionCommand | 'revoke'> = {
   'order.cancel': 'cancel',
   'order.retry': 'retry',
   'order.fail': 'fail',
+  'order.take': 'take',
   'order.revoke': 'revoke',
 };
 
@@ -96,8 +101,7 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   // A draft carries the checks that were accepted when it was written. If the
   // owner has changed them since, approving would start work that the review
   // could not check as the owner now requires.
-  const root = getProjectById(ctx.db, row.projectId)?.root;
-  if (!root) throw new Error(`Project ${row.projectId} does not exist.`);
+  const root = filesOf(ctx.db, row);
   const accepted = latestCheckSet(ctx.db, row.projectId);
   const problems = draftProblems(
     revision.workOrder,
@@ -228,9 +232,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     if (pending?.kind === 'judge_criteria') {
       const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
       if (!review) throw notPending(row, 'approve');
-      const root = getProjectById(ctx.db, row.projectId)?.root;
-      if (!root) throw new Error(`Project ${row.projectId} does not exist.`);
-      const changed = changedSinceReview(root, review);
+      const changed = changedSinceReview(filesOf(ctx.db, row), review);
       if (changed.length > 0) throw artifactsChanged(ctx, row, review.attempt, changed);
       const tested = testedVersions(pending.testedVersions);
       // The person's event keeps the pending results their judgment replaced.
@@ -245,13 +247,11 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         );
       }
       if (!judged || judged.passed !== judged.total) throw new Error(`Review ${review.reviewId} still has criteria that do not pass.`);
-      return closeOrder(
-        ctx.db,
+      return ctx.engine.acceptOrder(
+        row,
         {
-          orderId: row.orderId,
           expectedVersion: params.at,
           from: ['waiting_for_person'],
-          outcome: 'succeeded',
           kind: 'approval',
           actor,
           reason: `A person accepted ${pending.criteria.join(', ')} on ${tested}; all ${judged.total} criteria pass.`,
@@ -287,6 +287,34 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
           actor,
           reason,
           payload: { revision: pending.revision, changed: pending.changed },
+          step: 'execute',
+        },
+        now,
+      );
+    }
+    if (pending?.kind === 'take_in') {
+      // The accepted result is worked on again, on the same branch. No criterion is known to have failed, so no canary
+      // case is kept. Where it cannot be worked on again it goes on waiting as it is: it may still be taken in.
+      const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
+      const spent = grant ? remainingLimits(ctx.db, row.orderId, grant).exhausted : 'The grant was revoked.';
+      if (spent) {
+        throw new VigivelaError('not_authorized', `Order ${row.orderId} cannot be worked on again: ${spent} Take it in as it is, or cancel it and place a new order; its commit stays on ${pending.branch}.`, {
+          orderId: row.orderId,
+          state: row.state,
+          stateVersion: row.stateVersion,
+        });
+      }
+      return transition(
+        ctx.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: params.at,
+          from: ['waiting_for_person'],
+          to: 'queued',
+          kind: 'correction',
+          actor,
+          reason: params.text ?? '',
+          payload: { commit: pending.commit, failed: [] },
           step: 'execute',
         },
         now,
@@ -338,6 +366,33 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       },
       now,
     );
+  },
+
+  // The owner took the result into the main line: git has done it (handleTake), and here the order closes.
+  'order.take': (ctx, row, params, actor, now, taken) => {
+    const pending = row.pendingDecision;
+    const tree = orderTreeOf(ctx.db, row.orderId);
+    if (pending?.kind !== 'take_in' || !tree || !taken) throw notPending(row, 'take');
+    recordTakenIn(ctx.db, row.orderId, taken.commit, taken.merged);
+    const how = taken.merged ? ` ${tree.mainLine} had moved on meanwhile: git joined the two without a conflict, and the checks were not run on the joined files.` : '';
+    const left = taken.left.length > 0 ? ` Not taken in, because it was changed in the order's directory after the result was delivered: ${taken.left.slice(0, 10).join(', ')}${taken.left.length > 10 ? ` and ${taken.left.length - 10} more` : ''}. It is kept on the branch ${tree.branch}.` : '';
+    const closed = closeOrder(
+      ctx.db,
+      {
+        orderId: row.orderId,
+        expectedVersion: params.at,
+        from: ['waiting_for_person'],
+        outcome: 'succeeded',
+        kind: 'taken_in',
+        code: 'taken_in',
+        actor,
+        reason: `Every criterion passes, and the owner took the result into ${tree.mainLine} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
+        payload: { branch: tree.branch, mainLine: tree.mainLine, commit: taken.commit, already: taken.already, merged: taken.merged, left: taken.left },
+      },
+      now,
+    );
+    ctx.engine.markForAudit(row, now);
+    return closed;
   },
 
   'order.cancel': (ctx, row, params, actor, now) =>
@@ -407,7 +462,38 @@ function briefShown(ctx: ServiceContext, row: OrderRow): { text: string; digest:
 // before the decision's events, which name it. Its payload is the decision's parameters without its text, which stays
 // where the decision keeps it (the answer, the event's reason), and the brief the person was shown at the state
 // version they decided on. A decision on a stale state version is refused before it, and keeps no brief.
-export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null = null): DecisionResult {
+export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null = null): DecisionResult | Promise<DecisionResult> {
+  return method === 'order.take' ? handleTake(ctx, params, via, act) : decide(ctx, method, params, via, act, null);
+}
+
+// Taking an order in: git first, then the record. When the service stops in
+// between, the main line holds the order and the order still waits; taken in
+// again, git finds it there and the record follows. Where git does not do it,
+// nothing has changed, and the order goes on waiting.
+async function handleTake(ctx: ServiceContext, params: DecisionParams, via: Interface, act: Act | null): Promise<DecisionResult> {
+  const project = requireProject(ctx.db, params.cwd);
+  const row = getOrder(ctx.db, project.projectId, params.orderId);
+  const pending = row?.stateVersion === params.at ? row.pendingDecision : null;
+  // Repeated, seen at an older state, or not waiting for this: answered or refused as every decision is.
+  if (!row || pending?.kind !== 'take_in' || findRequest(ctx.db, project.projectId, params.requestId)) return decide(ctx, 'order.take', params, via, act, null);
+  return ctx.engine.takeIn(row, (result) => {
+    if (result.kind === 'taken') return decide(ctx, 'order.take', params, via, act, result);
+    if (act) Object.assign(act, { projectId: project.projectId, orderId: row.orderId });
+    const { branch, mainLine } = pending;
+    const why =
+      result.kind === 'conflict'
+        ? `${mainLine} has moved on, and it and the order changed the same place in ${result.files.join(', ')}. Bring ${mainLine} into ${branch} yourself in ${filesOf(ctx.db, row)}, commit, and take the order in again`
+        : `git did not do it: ${result.detail.replace(/[.\s]*$/, '')}. Put that right and take the order in again`;
+    throw new VigivelaError('not_taken_in', `Order ${row.orderId} was not taken into ${mainLine}, and nothing was changed. ${why}; or return it, or cancel it. Its commit stays on ${branch} either way.`, {
+      orderId: row.orderId,
+      state: row.state,
+      stateVersion: row.stateVersion,
+      ...(result.kind === 'conflict' ? { conflicts: result.files } : { detail: result.detail }),
+    });
+  });
+}
+
+function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null, taken: Taken | null): DecisionResult {
   const { db } = ctx;
   if (act) act.orderId = params.orderId;
   const project = requireProject(db, params.cwd);
@@ -439,6 +525,9 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
       );
     }
     if (row.state === 'closed') throw notPending(row, COMMAND[method]);
+    if (taken === null && ctx.engine.beingTakenIn(row.orderId)) {
+      throw new VigivelaError('decision_not_pending', `Order ${row.orderId} is being taken in at this moment. Look at it again: vigivela status ${row.orderId}.`, { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion });
+    }
     const now = ctx.now();
     const actor = `person:${params.requester ?? 'unknown'}`;
     // The policy in force when the person decided (the audit trail, slice 5): its digest, or null where none was accepted.
@@ -471,7 +560,7 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
       // written beside its conclusion. First, so that a decision that closes the
       // order is in the report it writes; a refused decision takes it back.
       if (command !== 'revoke') recordPersonDecision(db, row.orderId, row.stateVersion, command, actor, now);
-      return DECISIONS[method](ctx, row, params, actor, now);
+      return DECISIONS[method](ctx, row, params, actor, now, taken);
     });
     const response: DecisionResult = {
       schemaVersion: SCHEMA_VERSION,

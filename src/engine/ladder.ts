@@ -171,7 +171,9 @@ export function isBlockKind(value: string): value is BlockKind {
 
 // --- The brief ------------------------------------------------------------------
 
-function optionFor(command: DecisionCommand, order: { orderId: string; stateVersion: number }, step: string | null): BriefOption {
+// `branch` is the order's own branch, null where it works in the project itself.
+function optionFor(command: DecisionCommand, order: { orderId: string; stateVersion: number; branch?: string | null }, step: string | null): BriefOption {
+  const left = (order.branch ?? null) === null ? 'What was brought into the project stays there.' : `What it made stays on the branch ${order.branch}.`;
   const at = `--at ${order.stateVersion}`;
   const id = order.orderId;
   switch (command) {
@@ -180,17 +182,19 @@ function optionFor(command: DecisionCommand, order: { orderId: string; stateVers
     case 'retry':
       return {
         command,
-        does: step === 'intake' ? 'Runs intake again.' : step === 'review' ? 'Reviews the files again as they are now.' : 'Grants one further round: one attempt and its review. The counters of the order are not reset.',
+        does: step === 'intake' ? 'Runs intake again.' : step === 'deliver' ? "Commits the accepted result on the order's branch again." : step === 'review' ? 'Reviews the files again as they are now.' : 'Grants one further round: one attempt and its review. The counters of the order are not reset.',
         run: `vigivela retry ${id} ${at}`,
       };
     case 'fail':
-      return { command, does: 'Closes the order as failed. What was brought into the project stays there.', run: `vigivela fail ${id} "<reason>" ${at}` };
+      return { command, does: `Closes the order as failed. ${left}`, run: `vigivela fail ${id} "<reason>" ${at}` };
     case 'cancel':
-      return { command, does: 'Closes the order as cancelled. What was brought into the project stays there.', run: `vigivela cancel ${id} "<reason>" ${at}` };
+      return { command, does: `Closes the order as cancelled. ${left}`, run: `vigivela cancel ${id} "<reason>" ${at}` };
     case 'approve':
       return { command, does: 'Accepts what is proposed.', run: `vigivela approve ${id} ${at}` };
     case 'return':
       return { command, does: 'Sends it back with a reason.', run: `vigivela return ${id} "<reason>" ${at}` };
+    case 'take':
+      return { command, does: 'Brings the result into the main line on this machine.', run: `vigivela take ${id} ${at}` };
   }
 }
 
@@ -236,7 +240,7 @@ function recommend(block: BlockRow | null, commands: readonly DecisionCommand[])
 // what was tried (the steps of the block and of the blocks it took over from),
 // each command with what it leads to, and the one the rules recommend.
 export function briefFor(
-  order: { orderId: string; stateVersion: number; step: string | null },
+  order: { orderId: string; stateVersion: number; step: string | null; branch?: string | null },
   pending: Extract<PendingDecision, { kind: 'resolve_block' | 'answer_question' }>,
   block: BlockRow | null,
   takenOver: readonly BlockRow[],

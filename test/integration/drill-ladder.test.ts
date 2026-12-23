@@ -838,7 +838,7 @@ test('status lists the blocks of an order, open and ended', async () => {
     [['unavailable', 'person', 'retry']],
   );
   assert.equal(closed.pendingDecision, null);
-  // The status record, key by key: `blocks` is the one this stage added.
+  // The status record, key by key.
   assert.deepEqual(Object.keys(closed).sort(), [
     'blocks',
     'createdAt',
@@ -849,6 +849,7 @@ test('status lists the blocks of an order, open and ended', async () => {
     'outcome',
     'pendingDecision',
     'pendingQuestion',
+    'place',
     'projectId',
     'proposedWorkOrder',
     'rejectedAnswers',

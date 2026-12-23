@@ -1254,6 +1254,76 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE login_exchanges ADD COLUMN waited TEXT;
     `,
   },
+  {
+    // An order's own directory. project_deliveries keeps each choice of where a project's results go, with the act that
+    // made it: 'directory' (written straight into the project, what a project with no row does) or 'branch' (each order
+    // works in a git worktree on a branch of its own, and the owner takes it into main_line). order_trees is one row for
+    // each order placed while 'branch' was in force, made with the order: top, prefix and git_dir say where the
+    // project lies in its repository, base is the commit the order starts from. The times are filled in once each, in
+    // the order the order goes: ready_at (the worktree stands), removed_at (it is gone). delivered is the commit that was
+    // last offered to the owner, ignored (JSON) the paths of the result that git ignores and the branch lacks, taken_in
+    // the commit of main_line that holds the order, and merged whether main_line had moved on and was merged first.
+    // An order without a row works in the project itself.
+    version: 31,
+    sql: `
+      CREATE TABLE project_deliveries (
+        delivery_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        act_id TEXT REFERENCES journal (entry_id),
+        way TEXT NOT NULL CHECK (way IN ('directory', 'branch')),
+        main_line TEXT,
+        chosen_at TEXT NOT NULL,
+        CHECK ((way = 'branch') = (main_line IS NOT NULL))
+      );
+      CREATE INDEX project_deliveries_by_project ON project_deliveries (project_id);
+
+      CREATE TRIGGER project_deliveries_are_not_updated
+      BEFORE UPDATE ON project_deliveries
+      BEGIN
+        SELECT RAISE(ABORT, 'a choice of where results go is kept as it was: a new choice adds a row');
+      END;
+
+      CREATE TRIGGER project_deliveries_are_not_deleted
+      BEFORE DELETE ON project_deliveries
+      BEGIN
+        SELECT RAISE(ABORT, 'a choice of where results go is kept as it was: a new choice adds a row');
+      END;
+
+      CREATE TABLE order_trees (
+        order_id TEXT PRIMARY KEY REFERENCES orders(order_id),
+        top TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        git_dir TEXT NOT NULL,
+        main_line TEXT NOT NULL,
+        base TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        tree TEXT NOT NULL,
+        ready_at TEXT,
+        delivered TEXT,
+        ignored TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ignored)),
+        taken_in TEXT,
+        merged INTEGER NOT NULL DEFAULT 0 CHECK (merged IN (0, 1)),
+        removed_at TEXT
+      );
+
+      CREATE TRIGGER order_trees_keep_where_they_began
+      BEFORE UPDATE ON order_trees
+      WHEN NEW.order_id IS NOT OLD.order_id OR NEW.top IS NOT OLD.top OR NEW.prefix IS NOT OLD.prefix OR NEW.git_dir IS NOT OLD.git_dir
+        OR NEW.main_line IS NOT OLD.main_line OR NEW.base IS NOT OLD.base OR NEW.branch IS NOT OLD.branch OR NEW.tree IS NOT OLD.tree
+        OR (OLD.ready_at IS NOT NULL AND NEW.ready_at IS NOT OLD.ready_at)
+        OR (OLD.taken_in IS NOT NULL AND NEW.taken_in IS NOT OLD.taken_in)
+        OR (OLD.removed_at IS NOT NULL AND NEW.removed_at IS NOT OLD.removed_at)
+      BEGIN
+        SELECT RAISE(ABORT, 'where an order works is kept as it was when it was placed');
+      END;
+
+      CREATE TRIGGER order_trees_are_not_deleted
+      BEFORE DELETE ON order_trees
+      BEGIN
+        SELECT RAISE(ABORT, 'where an order worked is kept with the order');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

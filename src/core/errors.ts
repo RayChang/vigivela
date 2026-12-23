@@ -30,6 +30,7 @@ export type ErrorCode =
   | 'stale_state'
   | 'decision_not_pending'
   | 'artifacts_changed'
+  | 'not_taken_in'
   | 'checks_changed'
   | 'policy_changed'
   | 'claim_conflict'
@@ -57,6 +58,7 @@ const EXIT_BY_CODE: Record<ErrorCode, number> = {
   stale_state: EXIT.conflict,
   decision_not_pending: EXIT.conflict,
   artifacts_changed: EXIT.conflict,
+  not_taken_in: EXIT.conflict,
   checks_changed: EXIT.conflict,
   policy_changed: EXIT.conflict,
   claim_conflict: EXIT.conflict,
@@ -85,6 +87,7 @@ const HTTP_BY_CODE: Record<ErrorCode, number> = {
   stale_state: 409,
   decision_not_pending: 409,
   artifacts_changed: 409,
+  not_taken_in: 409,
   checks_changed: 409,
   policy_changed: 409,
   claim_conflict: 409,

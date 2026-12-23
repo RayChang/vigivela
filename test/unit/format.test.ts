@@ -17,10 +17,11 @@ import {
   type RejectedAnswerView,
   type ReportView,
   type ResolverAnswer,
+  type SubmissionResult,
   type UsageEntry,
 } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { auditsView, checksView, criterionLine, orderStatus, policyView, reportView } from '../../src/cli/format.ts';
+import { auditsView, checksView, criterionLine, orderStatus, policyView, reportView, submission } from '../../src/cli/format.ts';
 import { summarizeUsage } from '../../src/engine/usage.ts';
 import { BASIC_POLICY } from '../../src/project/policy-file.ts';
 
@@ -115,7 +116,7 @@ const usageOf = (entries: UsageEntry[]) => summarizeUsage(entries);
 const entry = (callId: string, phase: UsageEntry['phase'], total: number | null): UsageEntry => ({ callId, phase, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total, models: null, turns: null, durationMs: null, end: null });
 
 // `usageField` replaces fields of the summary, to read what an older stored report holds.
-function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null, reviewed: CriterionReview[] | null = null): string[] {
+function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usageField: Record<string, unknown> = {}, closure: DeliveryReport['closure'] = null, reviewed: CriterionReview[] | null = null, more: Partial<DeliveryReport> = {}): string[] {
   const report: DeliveryReport = {
     schemaVersion: SCHEMA_VERSION,
     orderId: ORDER,
@@ -138,6 +139,7 @@ function reportWith(autonomy: Partial<AutonomyReport>, usage: UsageEntry[], usag
     closure,
     autonomy: { blocks: [], decisions: [], leftOut: [], refused: [], assumptions: [], resolverAnswers: [], verification: [], ...autonomy },
     closedAt: 't',
+    ...more,
   };
   const view: ReportView = { schemaVersion: SCHEMA_VERSION, projectId: PROJECT, orderId: ORDER, revision: 1, stateVersion: 3, state: 'closed', report, remaining: [], nextAction: { actor: 'service', description: 'none' }, observations: [] };
   return reportView(view).split('\n');
@@ -311,6 +313,30 @@ test('report: the closure line says who closed the order and what held it; a rep
   assert.ok(reportWith({}, [], {}, { code: 'accepted', heldBy: [] }).includes("  closure:        accepted by the service's review"));
   assert.ok(reportWith({}, [], {}, { code: 'cancelled', heldBy: ['unavailable'] }).includes('  closure:        cancelled by a person, held by unavailable'));
   assert.ok(reportWith({}, [], {}, { code: 'failed', heldBy: [] }).includes('  closure:        failed by a person'));
+});
+
+test('an order with a branch of its own: what it starts from and lacks, where its result is, and what became of it', () => {
+  const placed = (more: Partial<NonNullable<SubmissionResult['startsFrom']>>): string[] =>
+    submission({ created: true, projectId: PROJECT, orderId: ORDER, state: 'received', revision: 1, stateVersion: 1, startsFrom: { branch: 'vigivela/ord_x', mainLine: 'main', commit: 'c'.repeat(40), notCommitted: [], notCommittedCount: 0, otherBranch: null, ...more } } as unknown as SubmissionResult)
+      .split('\n')
+      .slice(2);
+  assert.deepEqual(placed({}), ['  works on the branch vigivela/ord_x, from main (commit cccccccccccc)']);
+  assert.deepEqual(placed({ notCommitted: ['a.txt', 'b.txt'], notCommittedCount: 5, otherBranch: 'mine' }).slice(1), [
+    '  not in it, because you have not committed them: a.txt, b.txt and 3 more',
+    '  not in it: what is on your branch mine and not in main',
+  ]);
+  assert.match(placed({ otherBranch: '' })[1] ?? '', /which is on no branch/);
+
+  const base = { branch: 'vigivela/ord_x', mainLine: 'main', commit: 'c'.repeat(40), takenIn: 'd'.repeat(40), merged: false, ignored: [] };
+  const told = (delivery: Partial<NonNullable<DeliveryReport['delivery']>>, artifacts = 1): string[] =>
+    reportWith({}, [], {}, null, null, { delivery: { ...base, ...delivery }, artifacts: Array.from({ length: artifacts }, () => ({ path: 'a.txt', digest: 'sha256:x', size: 1 })) } as Partial<DeliveryReport>).filter((l) => /^ {2}(delivered|not in git):/.test(l));
+  assert.deepEqual(told({}), ['  delivered:      in main as commit dddddddddddd']);
+  assert.deepEqual(told({ merged: true, ignored: ['.env'] }), [
+    '  delivered:      in main as commit dddddddddddd (joined with what had changed there; the checks were not run on the joined files)',
+    '  not in git:     .env (git ignores them, so the branch never had them)',
+  ]);
+  assert.deepEqual(told({ takenIn: null }), ['  delivered:      not taken in; what it made is on the branch vigivela/ord_x']);
+  assert.deepEqual(told({ takenIn: null }, 0), ['  delivered:      nothing was made, and its branch is removed']);
 });
 
 const SENTENCES: Record<string, string> = {

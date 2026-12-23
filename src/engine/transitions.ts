@@ -58,6 +58,7 @@ export function goingOnFrom(step: string | null): OrderState {
       return 'review';
     case 'resolve':
     case 'arbitrate':
+    case 'deliver':
       return 'running';
     default:
       return 'queued';

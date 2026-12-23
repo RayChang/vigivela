@@ -253,6 +253,12 @@
       "services": 6,
       "raisedLimits": []
     },
+    "test/integration/drill-order-branch.test.ts": {
+      "covers": "An order whose owner chose branches works in a git worktree of its own and is taken in, returned, refused on a conflict, cancelled, refused by git at the commit, or stopped hard at each step, with the owner's own files as they left them.",
+      "whyNotUnit": "It needs the built service with its workflow, checks that run git behind the wall, the owner's repository on disk, and a service killed between git's step and the record of it; what git does step by step is in test/unit/repository.test.ts.",
+      "services": 3,
+      "raisedLimits": []
+    },
     "test/integration/drill-policy.test.ts": {
       "covers": "The owner accepts a policy file by its digest; the service then starts, widens or refers an order by itself under the accepted rules, and the report names each decision and its rule.",
       "whyNotUnit": "Each case runs the built CLI against a running service and reads the policy, authorization and decision rows from its database after the decision is made.",

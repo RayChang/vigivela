@@ -75,9 +75,14 @@ export interface KeyFileSetup {
   detail: string | null;
 }
 
+// Where the results of a project's orders go: straight into its directory, or
+// each on a git branch of its own, which the owner takes into the main line.
+export type DeliveryChoice = { way: 'directory' } | { way: 'branch'; mainLine: string };
+
 export interface InitResult extends ProjectRecord {
   created: boolean;
   keyFile: KeyFileSetup;
+  delivery: DeliveryChoice;
 }
 
 export interface InitPreview {
@@ -98,6 +103,31 @@ export interface SubmissionResult {
   revision: number;
   stateVersion: number;
   state: OrderState;
+  // Where the order works on a branch of its own: what it starts from, and what of the owner's work is not in it.
+  startsFrom?: OrderStart;
+}
+
+export interface OrderStart {
+  branch: string;
+  mainLine: string;
+  commit: string;
+  // Files of the project changed or new and not committed: the first of them, and how many there are.
+  notCommitted: string[];
+  notCommittedCount: number;
+  // The branch the owner is on where it is not the main line ('' on none); null on the main line.
+  otherBranch: string | null;
+}
+
+// The branch and the directory of an order that has its own.
+export interface OrderPlace {
+  branch: string;
+  mainLine: string;
+  // The project as the order has it, on this machine; null before it is made and once it is gone.
+  directory: string | null;
+  // The commit offered to the owner; null while there is none.
+  commit: string | null;
+  // Files of the result that git ignores: they are in the directory and not in the branch.
+  ignored: string[];
 }
 
 export interface OrderSource {
@@ -171,6 +201,8 @@ export interface OrderStatus extends OrderView {
   blocks: BlockRecord[];
   // Every answer of the order's calls that the service could not read, oldest attempt first; [] when none.
   rejectedAnswers: RejectedAnswerView[];
+  // Null for an order that works in the project itself.
+  place: OrderPlace | null;
 }
 
 // `vigivela report`: the closure report once closed; for open work, the
@@ -391,7 +423,7 @@ export interface WorkOrder {
   baseline: Baseline | null;
 }
 
-export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail';
+export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail' | 'take';
 
 // The agreement fields a proposed change can alter.
 export const WORK_ORDER_FIELDS = ['goal', 'scope', 'constraints', 'deliverables', 'criteria', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
@@ -407,6 +439,8 @@ export type PendingDecision =
   // the proposed draft, `fromRevision` the agreement still in force.
   | { kind: 'approve_change'; revision: number; fromRevision: number; changed: WorkOrderField[]; reason: string; commands: DecisionCommand[] }
   | { kind: 'judge_criteria'; criteria: string[]; testedVersions: ArtifactRef[]; commands: DecisionCommand[] }
+  // The result is accepted and lies on the order's branch: the owner takes it into the main line.
+  | { kind: 'take_in'; branch: string; commit: string; mainLine: string; commands: DecisionCommand[] }
   | { kind: 'resolve_block'; reason: string; commands: DecisionCommand[]; brief?: Brief };
 
 // --- Blocks, the ladder and the brief -------------------------------------------
@@ -1339,8 +1373,22 @@ export interface Timing {
 
 export type ClosureOutcome = 'succeeded' | 'failed' | 'cancelled';
 
-// Who closed an order: the service's review, or a person.
-export type ClosureCode = 'accepted' | 'approved' | 'cancelled' | 'failed';
+// Who closed an order: the service's review, or a person; or, once its result was accepted, the owner by taking it in.
+export type ClosureCode = 'accepted' | 'approved' | 'cancelled' | 'failed' | 'taken_in';
+
+// Where the result of an order went that worked on a branch of its own.
+export interface ReportedDelivery {
+  branch: string;
+  mainLine: string;
+  // The commit last offered to the owner; null when none was.
+  commit: string | null;
+  // The commit of the main line that holds the order; null when it was not taken in.
+  takenIn: string | null;
+  // The main line had moved on: git joined the two, and the checks did not run on what came of it.
+  merged: boolean;
+  // Files of the result that git ignores, so that the branch lacks them.
+  ignored: string[];
+}
 
 export interface DeliveryReport {
   schemaVersion: typeof SCHEMA_VERSION;
@@ -1369,6 +1417,8 @@ export interface DeliveryReport {
   autonomy: AutonomyReport | null;
   // How the order closed and the kinds of block that held it then; null on a report stored before this field.
   closure: { code: ClosureCode; heldBy: BlockKind[] } | null;
+  // Null for an order that worked in the project itself; not there on a report stored before this field.
+  delivery?: ReportedDelivery | null;
   closedAt: string;
 }
 

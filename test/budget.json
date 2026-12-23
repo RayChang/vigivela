@@ -199,6 +199,10 @@
           "measured": 31.99,
           "ceiling": 48
         },
+        "test/integration/drill-order-branch.test.ts": {
+          "measured": 9.1,
+          "ceiling": 14.1
+        },
         "test/integration/drill-policy.test.ts": {
           "measured": 14.39,
           "ceiling": 21.6
@@ -502,6 +506,10 @@
         "test/unit/protected-paths.test.ts": {
           "measured": 0.03,
           "ceiling": 5.1
+        },
+        "test/unit/repository.test.ts": {
+          "measured": 2.24,
+          "ceiling": 7.3
         },
         "test/unit/resolve.test.ts": {
           "measured": 0.01,
