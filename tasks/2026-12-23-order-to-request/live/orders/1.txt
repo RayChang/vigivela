@@ -1,0 +1,1 @@
+Ticket 1. Add a function median(numbers) to stats.js. For an even count it is the mean of the two in the middle. An empty list gives null, and the list that was passed in stays as it was.

@@ -10,7 +10,7 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] Their second change, the same day: plain `git` commands by default, `gh` or `glab` only where the owner names them; stop and let the owner type a password where one is needed; a token of the project's own named with `vigivela config`. Slice 1 is untouched by it
 - [x] Slice 1: the order's own directory, and `take`. Built on `feature/order-own-directory` (2026-12-23), local. A fresh verifier: FAIL with four findings, three put right and one written down in the design; the second time PASS, with one more small gap, closed after it
 - [x] Slice 2: the service (`git` for all, then `gh` and `glab`). Built and verified on `feature/deliver-with-git` (2026-12-23), local
-- [ ] Slice 3: judging by itself
+- [x] Slice 3: judging by itself
 - [ ] Slice 4: placing
 - [ ] Slice 5: `open`, `fault`, `numbers`, the documents
 
@@ -41,9 +41,11 @@ Started on the user's word of 2026-12-23 ("好"), on `feature/judge-by-itself` f
 - [x] Points that could not be confirmed are delivered, in the report and in the text of the request
 - [x] Claude Code, Codex and the model API: the model and the effort of a look, and one that the plan does not have
 - [x] A fault of slice 1 found on the way: a finding marked as older than the work was held against an order on a branch, because the earlier files were read from the project and not from the order's directory. Put right; the drill goes red with the old line put back
-- [ ] A fresh verifier. First time FAIL, four findings: two old tests that did not know the new fields of a policy (found by the suite as well, put right); the first look could count on the trial of another model than the one that answered (put right, red first); migration 31 was edited in place, which holds only while it is unreleased (it is; no database of the user's is at 31); the report's `evaluator` for every project (meant, now written in the design)
-- [ ] Both suites. The Mac's first run was red: the drill that types a password let git hand it to the Mac's keychain, where a test's home has none, and the system showed its owner a window and waited. No test reaches the machine's keeper of passwords any more (`withoutStoredLogins`)
-- [ ] Tried live on the subscription, on the user's word: do the real models fail the three shipped cases, and what does a second look add
+- [x] A fresh verifier. First time FAIL, four findings: two old tests that did not know the new fields of a policy (found by the suite as well, put right); the first look could count on the trial of another model than the one that answered (put right, red first); migration 31 was edited in place, which holds only while it is unreleased (it is; no database of the user's is at 31); the report's `evaluator` for every project (meant, now written in the design). Second time FAIL, one finding: an agent that uses a small model beside its own had its trial made anew and its owner asked at every order (put right, red first). Third time PASS at `f09b501`
+- [x] Both suites. The Mac's first run was red: the drill that types a password let git hand it to the Mac's keychain, where a test's home has none, and the system showed its owner a window and waited. No test reaches the machine's keeper of passwords any more (`withoutStoredLogins`). At `4c59e40` exit 0, time budget ok on both. Linux: 1590 pass, 25 skip, 0 fail, 290.2 s. Mac: 1565 pass, 50 skip, 0 fail, 122.03 s
+- [x] Tried live on the subscription, on the user's word (2026-12-23, the Mac, four small orders): all four reached their branch with nobody asked, both faults put in were caught and corrected, both models failed every shipped case. `live/results.md`
+- [ ] Two things the live check left open: a slip in the agreed procedure leaves a good result unconfirmed, and a point that the service itself knows (which files changed) is handed to a person. Both in `live/results.md`
+- [ ] A first order waits for the trials, 1.5 to 2 minutes for each of the two evaluators. Slice 4's `init` can make them beforehand
 
 ## The try at GitHub
 

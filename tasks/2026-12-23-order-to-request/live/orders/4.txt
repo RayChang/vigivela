@@ -1,0 +1,1 @@
+Ticket 4. In time.js add a function clock(seconds) that also shows hours: 3661 gives "1:01:01" and 65 gives "1:05". A length below zero gets a minus in front, so -65 gives "-1:05".

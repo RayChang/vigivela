@@ -1,0 +1,1 @@
+Ticket 3. Add a function dearest(items, n) to items.js that gives the n items with the highest price, the dearest first. The list that was passed in stays as it was.
