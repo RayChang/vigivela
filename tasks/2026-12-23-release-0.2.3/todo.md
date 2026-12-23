@@ -1,6 +1,22 @@
-# Release 0.2.3: Codex as steady as Claude Code, and loose ends
+# Release 0.2.3: small faults, two experiments, and a guard
 
-Asked for by the user on 2026-12-23 ("好", to listing what 0.2.3 holds). **Proposed, not agreed yet.** Nothing new to use; each item puts right or completes what exists.
+The scope as agreed on 2026-12-23: items 2 and 3 of the list below, two experiments that change no product, and, added the same day after an experiment did harm, a guard for the wall on a Mac. The other items wait for a version of their own (`tasks/2026-12-23-direction/plan.md`).
+
+## Checklist
+
+- [x] A token that no word names is masked in a provider's error (`164959f`). Verified in a fresh context: PASS.
+- [x] `vigivela wait` tells a fault of its own as one; a trial of the notify program left open says that it may still be set (`c9f6989`). Same verification: PASS.
+- [x] On a Mac nothing is started where a signal leaves the sandbox (`bc2682e`). Verified on Linux with harmless copies: PASS. What only a Mac can show is the next item but one.
+- [x] The two experiments: [experiments/results.md](experiments/results.md).
+- [ ] The whole suite on Linux.
+- [ ] The whole suite on the Mac, **only after the user has looked at it and said yes** (an experiment ended all their programs there on 2026-12-23). It also shows what Linux cannot: that the system answers "not permitted" for the supervisor, so that the wall still starts at all.
+- [ ] The user's word on the release.
+
+Seen and left as it was: an answer cut off in the middle, from a service that dies while it writes, ends `vigivela wait` with "did not answer with a line of JSON" instead of going on. It did so before (`src/client/client.ts`, `rpc`).
+
+## The list first proposed
+
+Asked for by the user ("好", to listing what 0.2.3 holds). Not agreed as a whole; kept for what comes later.
 
 | # | What | Where | How it is shown |
 |---|---|---|---|
