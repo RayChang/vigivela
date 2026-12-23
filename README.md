@@ -106,7 +106,7 @@ Vigivela is at 0.x: its commands and records may still change between versions. 
 
 Not in this version, and planned:
 
-- Other model providers than Anthropic.
+- A model of its own for each role, within one coding agent.
 - The Claude Code plugin, for submitting orders from a Claude Code conversation.
 - An installer and released programs.
 - Learning from closed orders.
