@@ -4,7 +4,7 @@ summary: Pitfalls found while the main session waited on workers, verifiers and 
 category: lessons
 tags: [lessons, delegation, mac, reporting]
 status: seedling
-sources: [tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
+sources: [tasks/2026-12-23-release-codex/todo.md, tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
 created: 2026-12-17
 updated: 2026-12-23
 ---
@@ -61,6 +61,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** A fresh-context verifier passed the first part of a fix and stated that two more places now carried the new reason. It had read one path and assumed the others; on the machine, both still gave the old sentence. Its report also said a test no longer held a phrase that it still held.
 - **Signal.** A live run over ssh after the verdict, and one `grep` of the test file.
 - **Tripwire.** A verifier's brief names each consumer to trace and asks, case by case, what a person sees, with the line quoted or the command run. A claim in a report without a quoted line or a run command is checked before it is relayed.
+
+## A verifier's brief named only the files the change was meant to touch
+
+- **Failure mode.** Opening the Codex gate added Codex CLI to every list of connections the service reports and to `login.show`. The verifier's brief named the Codex test files to run, and the verifier passed. The first whole suite then failed five tests elsewhere, in drills and a contract test that compare the whole list. A change to what the service reports reaches every test that compares that report, wherever it lives.
+- **Signal.** The whole suite on this machine, before any push.
+- **Tripwire.** When a change alters what a record or a list carries, the brief names the field and asks for `grep -rn "<field>" test` and a run of every file that compares it whole (`deepEqual` on the record or the list). The whole suites on both machines stay the gate before a push.
 
 ## See Also
 
