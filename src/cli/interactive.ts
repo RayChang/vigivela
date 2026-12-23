@@ -107,6 +107,26 @@ export async function ask(question: string): Promise<string | null> {
   }
 }
 
+// Several lines after a question, ended by an empty one, so that an answer to more than one point fits. An answer that is
+// empty is asked for again; null when the input ends before there is one.
+export async function askLines(question: string): Promise<string | null> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  rl.on('SIGINT', () => rl.close());
+  const next = lineReader(rl);
+  const lines: string[] = [];
+  try {
+    for (;;) {
+      const line = await next(lines.length === 0 ? question : '');
+      const text = lines.join('\n').trim();
+      if (line === null) return text === '' ? null : text;
+      if (line.trim() === '' && text !== '') return text;
+      if (line.trim() !== '') lines.push(line);
+    }
+  } finally {
+    rl.close();
+  }
+}
+
 // A question with a yes or a no for an answer; Enter takes the default. Null when the input ends.
 export async function yesNo(question: string, defaultYes: boolean): Promise<boolean | null> {
   for (;;) {

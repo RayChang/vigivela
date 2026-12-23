@@ -211,6 +211,10 @@
           "measured": 13.53,
           "ceiling": 20.3
         },
+        "test/integration/drill-place-order.test.ts": {
+          "measured": 1.0,
+          "ceiling": 6.0
+        },
         "test/integration/drill-policy.test.ts": {
           "measured": 14.39,
           "ceiling": 21.6
@@ -501,6 +505,10 @@
         },
         "test/unit/peer.test.ts": {
           "measured": 0.04,
+          "ceiling": 5.1
+        },
+        "test/unit/placing.test.ts": {
+          "measured": 0.05,
           "ceiling": 5.1
         },
         "test/unit/policy.test.ts": {
@@ -832,6 +840,10 @@
           "measured": 21.81,
           "ceiling": 32.8
         },
+        "test/integration/drill-place-order.test.ts": {
+          "measured": 1.0,
+          "ceiling": 6.0
+        },
         "test/integration/drill-policy.test.ts": {
           "measured": 10.73,
           "ceiling": 16.1
@@ -1122,6 +1134,10 @@
         },
         "test/unit/peer.test.ts": {
           "measured": 0.04,
+          "ceiling": 5.1
+        },
+        "test/unit/placing.test.ts": {
+          "measured": 0.05,
           "ceiling": 5.1
         },
         "test/unit/policy.test.ts": {

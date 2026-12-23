@@ -271,6 +271,12 @@
       "services": 3,
       "raisedLimits": []
     },
+    "test/integration/drill-place-order.test.ts": {
+      "covers": "`vigivela submit` in a terminal stays until the work starts: it asks the question of the draft, shows the filled form, takes the yes, and Ctrl+C leaves the order running; a filled form in a file is placed and an empty one refused.",
+      "whyNotUnit": "It needs a pseudo-terminal with a person's keys, the built executable and a service whose order goes on after the terminal is left.",
+      "services": 1,
+      "raisedLimits": []
+    },
     "test/integration/drill-policy.test.ts": {
       "covers": "The owner accepts a policy file by its digest; the service then starts, widens or refers an order by itself under the accepted rules, and the report names each decision and its rule.",
       "whyNotUnit": "Each case runs the built CLI against a running service and reads the policy, authorization and decision rows from its database after the decision is made.",

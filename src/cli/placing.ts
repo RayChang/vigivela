@@ -1,0 +1,108 @@
+// Placing an order in a terminal: `vigivela submit` stays until the work starts. It asks what the one who drafts the
+// order has to know, shows the form as it was filled in, and asks for the start where the owner's rules leave that to
+// them. It only looks at the order and sends decisions: whoever leaves earlier loses nothing.
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DecisionResult, OrderStatus } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
+import { testTimes } from '../core/test-times.ts';
+import * as format from './format.ts';
+import { askLines, yesNo } from './interactive.ts';
+
+const LOOK_EVERY_MS = 1_000;
+
+export type Stage =
+  // The draft is being made or read: nothing is asked of the owner.
+  | { kind: 'busy'; doing: string }
+  | { kind: 'question'; text: string; expected: string }
+  | { kind: 'approve' }
+  | { kind: 'started' }
+  // It waits for something that is not settled here, such as an executor or the end of a limit.
+  | { kind: 'held' }
+  | { kind: 'closed' };
+
+export function stageOf(s: OrderStatus): Stage {
+  if (s.state === 'closed') return { kind: 'closed' };
+  if (s.pendingQuestion) return { kind: 'question', text: s.pendingQuestion.text, expected: s.pendingQuestion.expectedDecision };
+  if (s.pendingDecision?.kind === 'approve_revision') return { kind: 'approve' };
+  if (s.state === 'received' || s.state === 'draft') {
+    // The words of a status say since when; said once and left standing, that would soon be wrong.
+    return s.nextAction.actor === 'person' ? { kind: 'held' } : { kind: 'busy', doing: s.nextAction.description.replace(/ \([^()]*(?:just now|ago)\)/, '') };
+  }
+  // From here on it was started, unless the draft itself is what waits.
+  if (s.state === 'queued') return s.nextAction.actor === 'person' ? { kind: 'held' } : { kind: 'started' };
+  return s.workOrder?.authorization ? { kind: 'started' } : { kind: 'held' };
+}
+
+export interface Placing {
+  cwd: string;
+  requester: string | null;
+  call: <T>(method: RpcMethod, params: unknown) => Promise<T>;
+}
+
+export async function stayUntilStarted(orderId: string, { cwd, requester, call }: Placing): Promise<void> {
+  const say = (text: string): void => void process.stdout.write(`${text}\n`);
+  const everyMs = testTimes(process.env).wait_look_ms ?? LOOK_EVERY_MS;
+  const leaving = new AbortController();
+  const leave = (): void => leaving.abort();
+  // False where it was decided elsewhere meanwhile: the order is looked at again.
+  const decide = async (method: DecisionMethod, at: number, text: string | null): Promise<boolean> => {
+    try {
+      await call<DecisionResult>(method, { cwd, orderId, at, text, requestId: `cli-${randomUUID()}`, requester });
+      return true;
+    } catch (error) {
+      if (!(error instanceof VigivelaError) || (error.code !== 'stale_state' && error.code !== 'decision_not_pending')) throw error;
+      say('That was settled elsewhere meanwhile.');
+      return false;
+    }
+  };
+  const started = (): void => say(`Started. You can leave now. How far it is: vigivela status ${orderId}`);
+  let shown = '';
+  let doing = '';
+  process.on('SIGINT', leave);
+  try {
+    say('Stay for a moment: what is unclear is asked now. (Ctrl+C leaves; the order goes on.)');
+    for (;;) {
+      const status = await call<OrderStatus>('order.status', { cwd, orderId });
+      const stage = stageOf(status);
+      const form = status.workOrder?.goal ? format.filledForm(status.workOrder) : '';
+      if (form !== '' && form !== shown && stage.kind !== 'question' && stage.kind !== 'closed') {
+        say(`\n${shown === '' ? 'This is what will be done' : 'The draft was changed. This is what will be done now'}:\n${form}\n`);
+        shown = form;
+      }
+      switch (stage.kind) {
+        case 'busy':
+          if (stage.doing !== doing) say(stage.doing);
+          doing = stage.doing;
+          break;
+        case 'question': {
+          say(`\n${stage.text}\n  (${stage.expected})`);
+          const answer = await askLines('Your answer, and then an empty line: ');
+          if (answer === null) return say(`\nOrder ${orderId} waits for your answer: vigivela reply ${orderId} "<answer>"`);
+          await decide('order.reply', status.stateVersion, answer);
+          doing = '';
+          continue;
+        }
+        case 'approve': {
+          if (status.waiting) say(status.waiting.detail);
+          const yes = await yesNo('Start the work? [y/N] ', false);
+          if (yes !== true) return say(`Not started. To start it later: vigivela approve ${orderId}. To give it up: vigivela cancel ${orderId} "<reason>".`);
+          if (await decide('order.approve', status.stateVersion, null)) return started();
+          continue;
+        }
+        case 'started':
+          return started();
+        case 'held':
+          return say(`Not started yet. ${status.waiting?.detail ?? ''}\n${status.nextAction.description}`.replace(/ +\n/, '\n'));
+        case 'closed':
+          // An order can be over before it is looked at again.
+          return say(`The order is closed (${status.outcome ?? 'no outcome'}). What came of it: vigivela report ${orderId}`);
+      }
+      await delay(everyMs, undefined, { signal: leaving.signal }).catch(() => {});
+      if (leaving.signal.aborted) return say(`\nOrder ${orderId} goes on without you. What it needs from you: vigivela status ${orderId}`);
+    }
+  } finally {
+    process.off('SIGINT', leave);
+  }
+}

@@ -3,7 +3,8 @@
 // so a crash leaves either the whole change or none of it.
 import type { LoginExchanger, LogoutRunner } from './login.ts';
 import { createHash } from 'node:crypto';
-import { delimiter, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
   type Audit,
@@ -43,6 +44,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type OrderId, type ProjectId } from '../core/ids.ts';
+import { pathsNotToTouch } from '../core/order-form.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
@@ -468,6 +470,7 @@ function placeOrder(
     if (plan) insertOrderTree(db, plan.tree);
     if (plan?.remote) insertOrderRequest(db, orderId, plan.remote);
     act?.record(db, { requestId: params.requestId }, { orderId: order.orderId });
+    const notFound = pathsNotToTouch(params.request).filter((path) => !existsSync(join(project.root, path)));
     const response: SubmissionResult = {
       schemaVersion: SCHEMA_VERSION,
       projectId: order.projectId,
@@ -476,6 +479,7 @@ function placeOrder(
       stateVersion: order.stateVersion,
       state: order.state,
       ...(plan ? { startsFrom: plan.start } : {}),
+      ...(notFound.length > 0 ? { notFound } : {}),
     };
     recordRequest(db, project.projectId, params.requestId, 'order.submit', paramsDigest, JSON.stringify(response), now);
     return response;

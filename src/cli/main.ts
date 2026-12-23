@@ -2,6 +2,7 @@
 // The vigivela CLI. It is a thin client: every command becomes one RPC call to
 // the per-user service, which owns project resolution, validation and storage.
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -29,12 +30,14 @@ import {
   type SubmissionResult,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
+import { EMPTY_FORM, FormError, requestFromForm } from '../core/order-form.ts';
 import { resolvePaths } from '../core/paths.ts';
 import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
+import { stayUntilStarted } from './placing.ts';
 import { pushHere } from './push.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
@@ -187,8 +190,18 @@ Usage:
       project, of that project's orders. Each line is ok, attention or problem,
       with one thing to do. Exit 0 when orders can run, 1 when they cannot.
   vigivela submit "<request>" [--request-id <id>] [--json]
+  vigivela submit --file <path> [--request-id <id>] [--json]
+  vigivela submit --form
       Save a request as a new order in the current project and return its ID.
-      Reusing --request-id with the same request returns the original order.
+      One sentence is enough: the AI fills in the form of an order (goal,
+      context, done looks like and how each is checked, what is not to be
+      touched, what to avoid). --file places a form you filled in yourself, and
+      --form prints an empty one. In a terminal the command stays until the
+      work starts: it asks what is unclear, shows the form, asks for the start
+      where your rules leave it to you, and says when you can leave; Ctrl+C
+      leaves earlier, and the order goes on. Outside a terminal it returns at
+      once. Reusing --request-id with the same request returns the original
+      order.
   vigivela list [--json]
       Show the current project's orders, newest first, and mark the ones that
       need you.
@@ -619,13 +632,18 @@ async function cmdSubmit(args: string[]): Promise<number> {
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' } },
+      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, form: { type: 'boolean' }, file: { type: 'string' } },
     }),
   );
-  const request = positionals[0];
-  if (positionals.length !== 1 || request === undefined) {
-    throw new VigivelaError('usage', 'Pass the request as one quoted argument: vigivela submit "<request>".');
+  if (values.form) {
+    if (positionals.length > 0 || values.file !== undefined || values['request-id'] !== undefined || values.json) throw new VigivelaError('usage', '--form only prints an empty form, and goes with nothing else.');
+    process.stdout.write(EMPTY_FORM);
+    return EXIT.ok;
   }
+  if (values.file === undefined ? positionals.length !== 1 : positionals.length !== 0) {
+    throw new VigivelaError('usage', 'Pass the request as one quoted argument, vigivela submit "<request>", or a filled form, vigivela submit --file <path>.');
+  }
+  const request = values.file === undefined ? (positionals[0] ?? '') : formIn(values.file);
   const result = await call<SubmissionResult>('order.submit', {
     cwd: process.cwd(),
     request,
@@ -633,7 +651,24 @@ async function cmdSubmit(args: string[]): Promise<number> {
     requester: currentUser(),
   });
   emit(values.json ?? false, result, () => format.submission(result));
+  if (!values.json && process.stdin.isTTY && process.stdout.isTTY) await stayUntilStarted(result.orderId, { cwd: process.cwd(), requester: currentUser(), call });
   return EXIT.ok;
+}
+
+// The request a filled form in a file makes.
+function formIn(path: string): string {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    throw new VigivelaError('usage', `The form could not be read: ${(error as Error).message}`);
+  }
+  try {
+    return requestFromForm(text);
+  } catch (error) {
+    if (!(error instanceof FormError)) throw error;
+    throw new VigivelaError('usage', `The form in ${path} cannot be placed. ${error.message}`);
+  }
 }
 
 async function cmdList(args: string[]): Promise<number> {

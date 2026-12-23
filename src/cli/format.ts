@@ -36,6 +36,7 @@ import type {
   UsageSummary,
   SourceSet,
   SubmissionResult,
+  WorkOrder,
 } from '../core/contracts.ts';
 import type { HealthResult } from '../core/protocol.ts';
 import { briefRows, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
@@ -115,7 +116,31 @@ export function submission(s: SubmissionResult): string {
     `Order ${s.orderId} saved in project ${s.projectId}.`,
     `  state: ${s.state} (revision ${s.revision}, state version ${s.stateVersion})`,
     ...(s.startsFrom ? startLines(s.startsFrom) : []),
+    ...(s.notFound ? [`  not to be touched, and not in the project: ${s.notFound.join(', ')}. Is it spelled right?`] : []),
   ].join('\n');
+}
+
+// A draft as the form of an order, for the owner to read before the work starts.
+export function filledForm(w: WorkOrder): string {
+  const part = (name: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`  ${name}`, ...lines.map((line) => `    ${line.replaceAll('\n', '\n    ')}`)]);
+  return [
+    ...part('Goal', w.goal ? [w.goal] : []),
+    ...part('Context', w.context ? [w.context] : []),
+    ...part('Limits', w.scope ? [w.scope] : []),
+    ...part('Done looks like', w.criteria.flatMap((c) => [`- ${c.expected}`, `  ${checkedBy(c)}`])),
+    ...part('May change', w.deliverables.map((d) => `- ${d.path}: ${d.description}`)),
+    ...part('Do not touch', (w.doNotTouch ?? []).map((path) => `- ${path}`)),
+    ...part('Avoid, and taken for granted', w.constraints.map((c) => `- ${c}`)),
+    ...part('Stops if', w.stopConditions.map((c) => `- ${c}`)),
+  ].join('\n');
+}
+
+function checkedBy({ check }: Criterion): string {
+  if (check.kind === 'human') return `${check.needsPerson ? 'for you to try' : 'looked at'}: ${check.instructions}`;
+  if (check.kind === 'command') return `the check ${check.name} runs: ${commandLine(check.run)}`;
+  if (check.tool === 'file_exists') return `a program looks for ${check.path}`;
+  if (check.tool === 'sha256') return `a program compares ${check.path} with a digest`;
+  return `a program looks into ${check.path}: ${check.tool === 'text_contains' ? 'it holds' : 'it does not hold'} ${JSON.stringify(check.text)}`;
 }
 
 // What the order starts from, and what of the owner's work it does not see: said when it is placed, while it can still be put right.
@@ -173,6 +198,8 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.workOrder
       ? ([
           ['goal', s.workOrder.goal ?? '(none yet)'],
+          ...(s.workOrder.context ? [['context', s.workOrder.context]] : []),
+          ...(s.workOrder.doNotTouch?.length ? [['not to touch', s.workOrder.doNotTouch.join(', ')]] : []),
           ['criteria', s.workOrder.criteria.map(criterionLine).join('; ') || 'none'],
           ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),
           // A proposed revision shows its criteria: approving it approves the commands they run.
