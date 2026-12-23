@@ -21,6 +21,16 @@ Round 1 (2026-12-23, "五題都好"):
 5. **Who does what.** The agent keeps its harness. Vigivela has the order, the safe bounds, acceptance and the record. An ability is taken away only for a written reason of safety, and after a way to keep it was looked for.
 6. **Evolution, added by the user as the fifth duty of Vigivela:** the more orders a project has had, the more exactly it is served.
 
+Round 2 (2026-12-23):
+
+7. **What evolution learns from.** What happened on the way (returns, blocks), kept by the service; the owner's own word after they used the result (no command for it exists yet, and it comes first); and, added by the user, **the `DeliveryReport` every order closes with, analysed for what can be done better**.
+8. **The agent may run commands** behind an inner wall: no login in reach, the network closed but for the places packages come from. An experiment shows first that it holds: both programs document a sandbox of their own for commands, and whether it works inside Vigivela's wall was not tried.
+9. **The order of rules, highest first: Vigivela's own, the project's, the owner's (user level).** The user's choice, against the recommendation (Vigivela's own lowest, the project's highest). Not settled yet: what Vigivela's own rules hold, since they now win over the project's.
+
+Asked again with scenes, since the user had none to judge by: whether what was learned takes effect by itself; whether everything is automatic from the first order; when a result enters the project.
+
+Fact found: `accept` in `auto` acts only after a clean canary run (`src/engine/ladder.ts`, `acceptStanding`), and a project without a case gets `inconclusive` (`src/engine/canaries.ts`). A new project can therefore not be automatic today, whatever its policy says.
+
 ## What these decisions run against (documents to change with the user's agreement)
 
 - `docs/vigivela-PRD.md`, "A person as the last resort": a person samples results; a criterion that needs a person or a device, and one that cannot be judged, always wait for one (decision 2 delivers instead).
