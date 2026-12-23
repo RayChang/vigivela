@@ -2,7 +2,7 @@
 // stands for somebody who stays until it starts (src/cli/placing.ts).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { stageOf } from '../../src/cli/placing.ts';
+import { plain, stageOf } from '../../src/cli/placing.ts';
 import type { OrderStatus } from '../../src/core/contracts.ts';
 import { EMPTY_FORM, FormError, pathsNotToTouch, requestFromForm } from '../../src/core/order-form.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';
@@ -43,6 +43,10 @@ test('a proposal says what is not to be touched, and is refused where it deliver
   assert.throws(() => parseProposal(deliver('src/old/a.ts')), /deliverables names src\/old\/a\.ts, and doNotTouch says that src\/old stays as it is/);
   assert.doesNotThrow(() => parseProposal(deliver('src')), 'a directory may hold a place that stays as it is');
   assert.throws(() => parseProposal(proposal({ doNotTouch: ['../x'] })), /doNotTouch\[0\]/);
+});
+
+test('what an agent wrote cannot steer the terminal it is shown in', () => {
+  assert.equal(plain('Goal\n  one\x1b[2A\x1b[2Ktwo\r\x9b1A\tthree'), 'Goal\n  one[2A[2Ktwo1A\tthree');
 });
 
 test('where an order stands for its owner until the work starts', () => {

@@ -154,7 +154,7 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.deepEqual(view.notes, []);
   assert.doesNotMatch(JSON.stringify(view), /example\.invalid|Example Org/, 'the account behind the login is not carried over');
   // The record is public: its shape is pinned whole.
-  assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'delivery', 'executor', 'notes', 'projectId', 'schemaVersion']);
+  assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'delivery', 'executor', 'notes', 'page', 'projectId', 'schemaVersion']);
   assert.equal(view.schemaVersion, 1);
   assert.match(view.projectId, /^prj_/);
   assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'model', 'permissions', 'writes']);
