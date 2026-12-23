@@ -31,3 +31,15 @@ _Avoid_: Passed, done, failed
 **Evolution**:
 A project being served more exactly as more of its orders are done, because what earlier orders taught is used in later ones.
 _Avoid_: Learning, training, improvement
+
+**Delivery**:
+The result of an order, handed over for the owner to take in. It is not yet part of the project.
+_Avoid_: Release, merge
+
+**DeliveryReport**:
+The record an order closes with: what was asked, what was done, what was shown and what was not.
+_Avoid_: Summary, log
+
+**Lesson**:
+What one or more orders taught about a project, kept so that later orders use it.
+_Avoid_: Memory, note, rule (a lesson may become one)

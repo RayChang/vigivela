@@ -27,7 +27,16 @@ Round 2 (2026-12-23):
 8. **The agent may run commands** behind an inner wall: no login in reach, the network closed but for the places packages come from. An experiment shows first that it holds: both programs document a sandbox of their own for commands, and whether it works inside Vigivela's wall was not tried.
 9. **The order of rules, highest first: Vigivela's own, the project's, the owner's (user level).** The user's choice, against the recommendation (Vigivela's own lowest, the project's highest). Not settled yet: what Vigivela's own rules hold, since they now win over the project's.
 
-Asked again with scenes, since the user had none to judge by: whether what was learned takes effect by itself; whether everything is automatic from the first order; when a result enters the project.
+Round 3 (2026-12-23), after the scenes the user asked for:
+
+10. **What was learned takes effect by itself where it makes things stricter or adds knowledge**, and can be looked at and taken back. What loosens a standard, widens a permission or costs more is asked for, without stopping an order: the strict rule holds meanwhile.
+11. **An order starts by itself once it has the agreed form and its open points are cleared.** The user's form: goal, context, done looks like, avoid, check your work, and "ask me first about what is unclear".
+12. **Each order is worked in a git worktree and ends as a commit; then comes a merge request or pull request; the order closes, with its `DeliveryReport`, when that is merged.** A fault found later is another order. The user took this for what exists. **It does not exist**: the service copies the project without `.git`, writes the files into the project directory before the review, makes no commit, branch or request, and closes the order at acceptance (`src/engine/workcopy.ts`, `src/engine/report.ts` `closeOrder`; the one use of git is in `src/project/secrets.ts`). So it is a change to build, and `docs/` says otherwise.
+13. **Every report is counted by the program; an agent analyses only the orders that did not go smoothly** (returned, blocked, a point unconfirmed, a fault told by the owner).
+14. **One database for the machine, as today**: a project is registered by `vigivela init`, and orders, reports and also lessons and added rules belong to their project in it.
+15. **A dashboard, later**, shows each project's orders, reports, lessons and rules and lets the owner manage them. It is in no version yet; the first version left a web UI out.
+
+Open after round 3: what the form asks and of whom; how the agent's habits give way to the project's; who merges; what the owner reads before the merge; a project without git or without a remote.
 
 Fact found: `accept` in `auto` acts only after a clean canary run (`src/engine/ladder.ts`, `acceptStanding`), and a project without a case gets `inconclusive` (`src/engine/canaries.ts`). A new project can therefore not be automatic today, whatever its policy says.
 
