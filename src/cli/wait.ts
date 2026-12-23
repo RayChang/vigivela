@@ -2,7 +2,7 @@
 // (`vigivela wait && <any command>`). It only reads, with the request the list is made from.
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { connect, probe, readControlToken, rpc } from '../client/client.ts';
+import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
 import type { OrderList, OrderStatus } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths, type VigivelaPaths } from '../core/paths.ts';
@@ -26,15 +26,27 @@ export function waitTimes(env: NodeJS.ProcessEnv): WaitTimes {
   return { lookEveryMs: set.wait_look_ms ?? LOOK_EVERY_MS, goneAfterMs: set.wait_gone_ms ?? GONE_AFTER_MS };
 }
 
-// One request, or undefined while no service answers. A service that went away is never started again from here: the
-// owner may have stopped it.
-async function ask<T>(paths: VigivelaPaths, method: RpcMethod, params: unknown): Promise<T | undefined> {
+// What a failed request says of a service that is away: nothing listens, no answer came in time, or the service stopped in
+// the middle of one (the system names the end of a connection by a code such as ECONNRESET). Anything else does not pass
+// by waiting, and ends the wait as what it is: what the service answered, or a fault of this program.
+export function whyAway(error: unknown): string {
+  if (error instanceof ServiceUnreachable) return error.message;
+  if (error instanceof VigivelaError) {
+    if (error.code === 'service_unavailable') return error.message;
+    throw error;
+  }
+  const { code } = (error ?? {}) as { code?: unknown };
+  if (error instanceof Error && typeof code === 'string' && !code.startsWith('ERR_')) return error.message;
+  throw new VigivelaError('internal', `The wait ended by a fault of its own, not of the service: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+// One request, or why no service answers. A service that went away is never started again from here: the owner may have
+// stopped it.
+async function ask<T>(paths: VigivelaPaths, method: RpcMethod, params: unknown): Promise<{ answer: T } | { away: string }> {
   try {
-    return await rpc<T>(paths.socketPath, method, params, undefined, { via: 'cli', token: readControlToken(paths) });
+    return { answer: await rpc<T>(paths.socketPath, method, params, undefined, { via: 'cli', token: readControlToken(paths) }) };
   } catch (error) {
-    if (error instanceof VigivelaError && error.code !== 'service_unavailable') throw error;
-    // Nothing listens, no answer came in time, or the service stopped in the middle of one.
-    return undefined;
+    return { away: whyAway(error) };
   }
 }
 
@@ -43,7 +55,7 @@ async function isBack(paths: VigivelaPaths): Promise<boolean> {
   try {
     return (await probe(paths)) !== undefined;
   } catch (error) {
-    if (error instanceof VigivelaError && error.code !== 'service_unavailable') throw error;
+    whyAway(error);
     return false;
   }
 }
@@ -72,8 +84,9 @@ export async function cmdWait(args: string[]): Promise<number> {
 
   let answeredAt = Date.now();
   for (let first = true; ; ) {
-    const list = await ask<OrderList>(paths, 'order.list', { cwd });
-    if (list) {
+    const asked = await ask<OrderList>(paths, 'order.list', { cwd });
+    if ('answer' in asked) {
+      const list = asked.answer;
       answeredAt = Date.now();
       const result = found(list, orderId);
       if (result) {
@@ -89,7 +102,7 @@ export async function cmdWait(args: string[]): Promise<number> {
     }
     do {
       if (Date.now() - answeredAt >= times.goneAfterMs) {
-        throw new VigivelaError('service_unavailable', `The service has not answered for ${times.goneAfterMs / 1000} seconds, so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
+        throw new VigivelaError('service_unavailable', `The service has not answered for ${times.goneAfterMs / 1000} seconds (${asked.away.replace(/\.$/, '')}), so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
       }
       await delay(500);
     } while (!(await isBack(paths)));

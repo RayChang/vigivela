@@ -46,6 +46,13 @@ const TRYOUT_WAIT_MS = 150_000;
 const NOTIFY_WAIT_MS = 40_000;
 const WONT_RUN = ['a coding agent', 'a check', 'a comparison'];
 
+// The answer to a trial did not come: the service may still finish it and set the program, which the bare words of a
+// request that ran out of time do not say.
+export function trialUnsettled(error: unknown): unknown {
+  if (!(error instanceof VigivelaError) || error.code !== 'service_unavailable') return error;
+  return new VigivelaError(error.code, `${error.message} Whether the program is set now is not known: the service may still finish its trial and set it. The same command again settles it.`);
+}
+
 // What the owner chose or what a script passed: the shape the service takes for an executor.
 interface Candidate {
   executor: string;
@@ -214,7 +221,9 @@ async function scripted(values: ReturnType<typeof setupValues>['values']): Promi
   if (notify !== undefined) {
     // It runs the program once; where that fails, nothing that was passed is changed.
     const hadNone = (view.notify ?? null) === null;
-    view = await call<MachineSettingsView>('machine.change', { notify, requester }, NOTIFY_WAIT_MS);
+    view = await call<MachineSettingsView>('machine.change', { notify, requester }, NOTIFY_WAIT_MS).catch((error: unknown) => {
+      throw notify === 'none' ? error : trialUnsettled(error);
+    });
     const now = view.notify ?? null;
     if (!json) {
       if (now === null) out('No program is named: "vigivela wait" tells you when an order waits for you.\n');

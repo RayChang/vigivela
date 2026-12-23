@@ -333,7 +333,7 @@ test('a service that stays stopped ends the wait with exit 5 and is not started 
   assert.ok(after >= GONE - 500, `gave up ${after} ms after the stop`);
   const gone = await w.result;
   assert.equal(gone.code, EXIT.serviceUnavailable);
-  assert.match(gone.stderr, /has not answered for 1 seconds/);
+  assert.match(gone.stderr, /has not answered for 1 seconds \(No service answers at .+\), so nobody/, 'with what the last try met');
   for (const sb of [d.sb, w.sb]) assert.equal((await runCli(sb, d.project, ['service', 'status'])).code, EXIT.serviceUnavailable, 'no service was started');
 }, 90_000);
 
