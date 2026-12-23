@@ -4210,8 +4210,17 @@ export class Engine {
     const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
       .filter((r) => r.roleCallId === call.callId)
       .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
-    const root = filesOf(this.db, loadOrder(this.db, call.orderId));
-    const candidate = this.withChanges(call.orderId, root, this.delivered(call.orderId, root, artifacts));
+    const order = loadOrder(this.db, call.orderId);
+    const root = filesOf(this.db, order);
+    // A fault counts where the worker may still write: a file that a changed agreement no longer names is only told of.
+    const reach = this.reach(order, getRevision(this.db, call.orderId, call.revision)?.workOrder.deliverables ?? []);
+    const candidate = this.withChanges(call.orderId, root, this.delivered(call.orderId, root, artifacts)).filter((a) => {
+      try {
+        return withinDeliverables(landingPath(root, a.path), reach);
+      } catch {
+        return withinDeliverables(a.path, reach);
+      }
+    });
     const existed = candidate.filter((a) => a.changed !== undefined).map((a) => a.path);
     return judgedReviews(response.verdicts, runs, { actor, version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: candidate.map((a) => a.path), existed });
   }
