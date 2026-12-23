@@ -48,7 +48,7 @@ async function machine(script: FakeScript, options: { wall?: 'off' | 'srt'; env?
 async function review(t: TerminalSession): Promise<void> {
   await t.waitFor('Path of a source to add (Enter to finish): ');
   t.send('\n');
-  await t.waitFor('with these sources? [Y/n] ');
+  await t.waitFor(/Use these sources for the project [^?]*\? \[Y\/n\] /);
   t.send('\n');
 }
 

@@ -57,6 +57,8 @@ export interface ProjectRecord extends SourceSet {
   executor: string | null;
   allowedCapabilities: string[];
   budget: Budget | null;
+  // The command that starts the project's page: '' for a project without one, null where nobody was asked.
+  page?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -110,6 +112,8 @@ export interface RemoteTrial {
   asksAPerson: boolean;
   // What the project tells a service to run: it runs there on the branch of an order too, as soon as that arrives.
   pipelines: string[];
+  // Whether anybody can read the repository there, and so every request; null where that could not be found out.
+  public?: boolean | null;
 }
 
 export interface InitResult extends ProjectRecord {
@@ -118,6 +122,31 @@ export interface InitResult extends ProjectRecord {
   delivery: DeliveryChoice;
   // Only where this init chose 'request'.
   remoteTrial?: RemoteTrial;
+  // Only where this init made a repository or its first commit.
+  repositoryMade?: RepositoryMade;
+}
+
+export interface RepositoryMade {
+  made: 'repository' | 'first_commit';
+  mainLine: string;
+  // How many files the first commit holds, and what .gitignore now leaves out of it.
+  files: number;
+  leftOut: string[];
+}
+
+// The git repository at the root of a project. `none` and `empty` (no commit yet): one can be made there.
+export type RepositoryState = { status: 'ok'; mainLine: string } | { status: 'none' | 'empty' } | { status: 'unusable'; reason: string };
+
+// What there is to choose from at an init, looked up in the project as it is.
+export interface InitOffer {
+  repository: RepositoryState;
+  // The remotes of the repository, the one that is proposed first. `service` is null where the host's name does not say it.
+  remotes: (Pick<ProjectRemote, 'name' | 'host' | 'path'> & { service: HostingService | null })[];
+  // Where results go now; null where nobody chose it.
+  delivery: DeliveryChoice | null;
+  // The command that starts the project's page: the one on record ('' for a project without a page, null where nobody was asked), and the one found in the project.
+  page: string | null;
+  pageFound: string | null;
 }
 
 export interface InitPreview {
@@ -129,6 +158,8 @@ export interface InitPreview {
   skipped: SkippedSource[];
   saved: SourceSet | null;
   toSave: SourceSet;
+  // Absent from a service of an earlier version.
+  offer?: InitOffer;
 }
 
 export interface SubmissionResult {
@@ -836,8 +867,10 @@ export interface PolicyView {
   accepted: PolicySet | null;
   file: PolicyFile;
   basic: { path: string; digest: string; rules: PolicyRules };
+  // Where the basic policy delivers by itself: the one to accept instead by an owner who wants to be asked.
+  asking?: { path: string; digest: string; rules: PolicyRules };
   // True when the accepted policy is the file in the project, or, with no
-  // file, the basic policy of this version, or when there is neither a file
+  // file, a basic policy of this version, or when there is neither a file
   // nor an accepted policy.
   upToDate: boolean;
   // False when the service runs without a wall: every gate is then a person's
@@ -899,6 +932,8 @@ export interface ConfigView {
   executor: ExecutorChoice | null;
   // Where the results of the project's orders go.
   delivery: DeliveryChoice;
+  // The command that starts the project's page: '' for a project without one, null where nobody was asked.
+  page?: string | null;
   // Only in the answer to a change of what requests are made with.
   remoteTrial?: RemoteTrial;
   containment: { mode: 'bwrap' | 'srt' | 'off' | 'unavailable'; detail: string | null };

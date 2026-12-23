@@ -165,6 +165,10 @@ export interface InitParams {
   // For 'request': the remote by its name, and the service it is at; null has each found out.
   remote: string | null;
   service: HostingService | null;
+  // Make a git repository, or its first commit, where there is none: for 'branch'.
+  makeRepository: boolean;
+  // The command that starts the project's page; "none" for a project without one, null leaves it as it is.
+  page: string | null;
 }
 
 // Change what the requests of a project's orders are made with. A part that is null stays as it was; the credential
@@ -378,8 +382,10 @@ export function parseInitParams(raw: unknown): InitParams {
   };
 }
 
+const MAX_PAGE_CHARS = 500;
+
 // Where results are to go, as an init asks for it. A client that knows nothing of it leaves both out.
-function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service'> {
+function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page'> {
   const deliver = obj.deliver ?? null;
   if (deliver !== null && deliver !== 'branch' && deliver !== 'directory' && deliver !== 'request') throw invalid('"deliver" must be "branch", "request", "directory" or null.');
   const mainLine = optionalStr(obj, 'mainLine');
@@ -392,7 +398,12 @@ function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' 
   const service = obj.service ?? null;
   if (service !== null && service !== 'github' && service !== 'gitlab' && service !== 'other') throw invalid('"service" must be "github", "gitlab", "other" or null.');
   if ((remote !== null || service !== null) && deliver !== 'request') throw invalid('"remote" and "service" belong to "deliver": "request".');
-  return { deliver, mainLine, remote, service };
+  const makeRepository = obj.makeRepository ?? false;
+  if (typeof makeRepository !== 'boolean') throw invalid('"makeRepository" must be true or false.');
+  if (makeRepository && deliver !== 'branch') throw invalid('"makeRepository" belongs to "deliver": "branch".');
+  const page = optionalStr(obj, 'page');
+  if (page !== null && (page.trim() === '' || page.length > MAX_PAGE_CHARS || /[\x00-\x1f\x7f]/.test(page))) throw invalid(`"page" must be a command on one line of at most ${MAX_PAGE_CHARS} characters, or "none".`);
+  return { deliver, mainLine, remote, service, makeRepository, page: page === null ? null : page.trim() };
 }
 
 function requesterOf(obj: Record<string, unknown>): string | null {

@@ -15,6 +15,7 @@ import {
   type ChecksView,
   type ConfigView,
   type DeliveryChoice,
+  type InitOffer,
   type InitPreview,
   type MachineSettingsView,
   type OrderState,
@@ -33,6 +34,7 @@ import {
   type PendingDecision,
   type PolicySet,
   type PolicyView,
+  type RepositoryMade,
   type ProjectRecord,
   type ProjectRemote,
   type SourceSet,
@@ -49,12 +51,12 @@ import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcce
 import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
-import { basicPolicyFor, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
+import { basicPoliciesFor, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
 import { prepareKeyFile } from '../project/secrets.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
-import { deliveryOf, insertDelivery, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, type NewOrderTree } from '../store/deliveries.ts';
+import { chosenDelivery, deliveryOf, insertDelivery, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, type NewOrderTree } from '../store/deliveries.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.ts';
 import { insertHold, latestRun, listCases, listHolds } from '../store/canaries.ts';
@@ -68,6 +70,7 @@ import {
   getSources,
   insertProject,
   replaceSources,
+  setPageCommand,
   touchProject,
   type ProjectRow,
 } from '../store/projects.ts';
@@ -75,7 +78,10 @@ import { findRequest, recordRequest } from '../store/requests.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
 import { filesOf, placeOf } from '../engine/ordertree.ts';
-import { lookAtRepository } from '../engine/repository.ts';
+import { makeRepository, NotMade, repositoryAt } from '../engine/new-repository.ts';
+import { lookAtRemote } from '../engine/remote.ts';
+import { gitOrThrow, lookAtRepository } from '../engine/repository.ts';
+import { pageCommandOf } from '../project/page.ts';
 import { requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
@@ -143,6 +149,7 @@ function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): Proje
     executor: choice?.executor ?? null,
     allowedCapabilities: row.allowedCapabilities,
     budget: choice?.budget ?? null,
+    page: row.page,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -155,10 +162,10 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
   // A hold the owner has not lifted by accepting a policy again.
   const holds = listHolds(ctx.db, project.projectId, 'accept').filter((h) => accepted !== null && h.heldAt >= accepted.acceptedAt);
   const file = readPolicyFile(project.root);
-  const basic = basicPolicyFor(deliveryOf(ctx.db, project.projectId).way);
+  const [basic, asking] = basicPoliciesFor(deliveryOf(ctx.db, project.projectId).way);
   let upToDate: boolean;
   if (file.status === 'ok') upToDate = accepted?.source === 'file' && accepted.digest === file.digest;
-  else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && accepted.digest === basic.digest);
+  else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && (accepted.digest === basic.digest || accepted.digest === asking?.digest));
   else upToDate = false;
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -167,6 +174,7 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
     accepted,
     file,
     basic: { path: basic.path, digest: basic.digest, rules: basic.rules },
+    ...(asking ? { asking: { path: asking.path, digest: asking.digest, rules: asking.rules } } : {}),
     upToDate,
     wallInForce: ctx.engine.wallInForce(),
     shadow: shadowCounts(ctx.db, project.projectId),
@@ -183,13 +191,14 @@ export function handlePolicyShow(ctx: ServiceContext, params: ListParams): Polic
 // policy that ships with Vigivela. From then on the service decides at the
 // gates the policy gives it, from its own copy: a later change to the file, or
 // a later version of the basic policy, has no effect until it is accepted too.
-// Nothing else puts a policy in force: not `vigivela init`, and not an upgrade.
+// Nothing else puts a policy in force: not an init by itself (where the owner says yes to its question, the command line sends this
+// request), and not an upgrade.
 export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptParams, act: Act | null = null): PolicyView {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
   if (act) act.projectId = project.projectId;
   const file = readPolicyFile(project.root);
-  const basic = basicPolicyFor(deliveryOf(db, project.projectId).way);
+  const shipped = basicPoliciesFor(deliveryOf(db, project.projectId).way);
   let set: Omit<PolicySet, 'acceptedBy' | 'acceptedAt'>;
   if (params.basic) {
     // Rules the project has take the place of the basic set.
@@ -198,11 +207,12 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
         path: POLICY_FILE,
       });
     }
-    if (params.digest !== basic.digest) {
+    const basic = shipped.find((p) => p.digest === params.digest);
+    if (!basic) {
       throw new VigivelaError(
         'policy_changed',
-        `The basic policy of this version is ${basic.digest}, not ${params.digest}: it is not the one you reviewed. Look at it again (vigivela policy) and accept the digest shown.`,
-        { path: basic.path, reviewed: params.digest, found: basic.digest },
+        `The basic policy of this version is ${shipped[0].digest}, not ${params.digest}: it is not the one you reviewed. Look at it again (vigivela policy) and accept the digest shown.`,
+        { path: shipped[0].path, reviewed: params.digest, found: shipped[0].digest },
       );
     }
     set = { source: 'basic', path: basic.path, digest: basic.digest, rules: basic.rules };
@@ -239,7 +249,7 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
   return policyView(ctx, project);
 }
 
-export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | null = null): InitResult | InitPreview | Promise<InitResult> {
+export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | null = null): InitResult | Promise<InitResult | InitPreview> {
   const { db } = ctx;
   const cwd = canonicalDir(params.cwd);
 
@@ -267,7 +277,7 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
   });
 
   if (params.mode === 'preview') {
-    return {
+    return offerOf(ctx, root, existing).then((offer) => ({
       schemaVersion: SCHEMA_VERSION,
       root,
       registered: existing !== undefined,
@@ -276,18 +286,50 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
       skipped,
       saved,
       toSave,
-    };
+      offer,
+    }));
   }
 
   const { deliver } = params;
   if (deliver === null) return registerProject(ctx, params, act, root, toSave, null);
   if (deliver === 'directory') return registerProject(ctx, params, act, root, toSave, { way: 'directory' });
-  // Orders on branches need a repository git can do it in: that is looked at before anything is saved.
-  return lookAtRepository(root, params.mainLine).then((look) => {
-    if (!look.ok) throw new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot have a branch of their own. ${look.reason}`, { reason: look.reason });
-    if (deliver === 'branch') return registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine: look.mainLine });
-    return registerForRequests(ctx, params, act, root, toSave, look.mainLine, existing);
-  });
+  return registerForBranches(ctx, params, act, root, toSave, deliver, existing);
+}
+
+// Orders on branches need a repository git can do it in: that is looked at, or made, before anything is saved.
+async function registerForBranches(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, deliver: 'branch' | 'request', existing: ProjectRow | undefined): Promise<InitResult> {
+  let made: RepositoryMade | null = null;
+  if (params.makeRepository) {
+    try {
+      made = await makeRepository(root);
+    } catch (error) {
+      if (!(error instanceof NotMade)) throw error;
+      throw new VigivelaError('invalid_request', `Nothing was saved, and no repository was made. ${error.message}`, { reason: error.message });
+    }
+  }
+  const look = await lookAtRepository(root, params.mainLine);
+  if (!look.ok) throw new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot have a branch of their own. ${look.reason}`, { reason: look.reason });
+  if (deliver === 'request') return registerForRequests(ctx, params, act, root, toSave, look.mainLine, existing);
+  return { ...registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine: look.mainLine }, made), ...(made ? { repositoryMade: made } : {}) };
+}
+
+// What the project has to choose from: where its results can go, and the command that starts its page.
+const MAX_REMOTES_OFFERED = 5;
+
+async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow | undefined): Promise<InitOffer> {
+  const delivery = existing ? chosenDelivery(ctx.db, existing.projectId) : null;
+  const chosen = delivery && delivery.way !== 'directory' ? await repositoryAt(root, delivery.mainLine) : null;
+  const repository = chosen?.status === 'ok' ? chosen : await repositoryAt(root);
+  const remotes: InitOffer['remotes'] = [];
+  if (repository.status === 'ok') {
+    const first = await lookAtRemote(root, repository.mainLine);
+    const names = first.ok ? [first.remote.name, ...(await gitOrThrow(root, ['remote'])).split('\n').filter((name) => name !== '' && name !== first.remote.name)] : first.remotes;
+    for (const name of names.slice(0, MAX_REMOTES_OFFERED)) {
+      const look = await lookAtRemote(root, repository.mainLine, name);
+      if (look.ok) remotes.push({ name, host: look.remote.host, path: look.remote.path, service: look.remote.service ?? (look.remote.host === null ? 'other' : null) });
+    }
+  }
+  return { repository, remotes, delivery, page: existing?.page ?? null, pageFound: pageCommandOf(root) };
 }
 
 // The results go to a remote: it is saved once the remote is known, and then tried without sending anything.
@@ -302,9 +344,10 @@ async function registerForRequests(ctx: ServiceContext, params: InitParams, act:
   return { ...result, remoteTrial: trial };
 }
 
-function registerProject(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, asked: DeliveryChoice | null): InitResult {
+function registerProject(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, asked: DeliveryChoice | null, made: RepositoryMade | null = null): InitResult {
   const { db } = ctx;
   const now = ctx.now();
+  const page = params.page === 'none' ? '' : params.page;
   const result = transaction(db, () => {
     const current = findProjectByRoot(db, root);
     const projectId = current?.projectId ?? newProjectId();
@@ -320,10 +363,11 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
     const delivery = asked ?? deliveredBefore;
     act?.record(
       db,
-      { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced, keyFile, ...(asked ? { delivery: asked, deliveryReplaced: deliveredBefore } : {}) },
+      { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced, keyFile, ...(asked ? { delivery: asked, deliveryReplaced: deliveredBefore } : {}), ...(made ? { repositoryMade: made } : {}), ...(page === null ? {} : { page }) },
       { projectId },
     );
     replaceSources(db, projectId, toSave, now, act?.entryId ?? null);
+    if (page !== null) setPageCommand(db, projectId, page);
     // Orders that are under way stay where they are: each has its own row.
     if (JSON.stringify(delivery) !== JSON.stringify(deliveredBefore)) insertDelivery(db, { deliveryId: newId('dlv'), projectId, actId: act?.entryId ?? null, choice: delivery, chosenAt: now });
     const row = findProjectByRoot(db, root);
@@ -1007,7 +1051,7 @@ export function configView(ctx: ServiceContext, project: ProjectRow, connections
   const fixed = ctx.executors.fixed;
   if (fixed) notes.push(`The service runs with the test executor "${fixed.name}", which works the orders of every project; a chosen executor is not used.`);
   notes.push(...choiceProblems(ctx.engine, choice, connections).map((p) => p.note));
-  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, delivery: deliveryOf(ctx.db, project.projectId), containment: ctx.health.containment, notes };
+  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, delivery: deliveryOf(ctx.db, project.projectId), page: project.page, containment: ctx.health.containment, notes };
 }
 
 export async function handleConfigShow(ctx: ServiceContext, params: ListParams): Promise<ConfigView> {
@@ -1042,6 +1086,7 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
   });
   // Orders that waited for an executor to be chosen start now.
   ctx.engine.executorChanged(project.projectId);
+  ctx.engine.tryEvaluators(project.projectId);
   // The model API is asked again: its key was just agreed to and may be the first one it can use.
   return configView(ctx, project, params.executor === MODEL_API ? await ctx.executors.connections(project.projectId) : connections);
 }

@@ -178,6 +178,28 @@ async function talk(root: string, reach: Reach, args: (address: string) => strin
   }
 }
 
+// Whether anybody can read the repository: the host is asked for its branches as somebody without a login would, over the
+// web. Null where it gives no answer that says so.
+export async function readByAnybody(remote: Pick<ProjectRemote, 'web' | 'path' | 'service'>, timeoutMs: number, signal?: AbortSignal): Promise<boolean | null> {
+  const { web, path, service } = remote;
+  if (web === null || path === null || !/^https?:/.test(web)) return null;
+  const env = { GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never', HOME: '/nonexistent', XDG_CONFIG_HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1' };
+  let asked = false;
+  // A server of another kind may know the repository by one of the two names only.
+  for (const address of service === 'other' ? [`${web}/${path}.git`, `${web}/${path}`] : [`${web}/${path}.git`]) {
+    try {
+      // None of the owner's settings: no helper, no header with a token, no address that stands for another.
+      const result = await git('/', ['-c', 'credential.helper=', 'ls-remote', '--quiet', '--heads', '--', address], { env, timeoutMs, ...(signal ? { signal } : {}) });
+      if (result.code === 0) return true;
+      const problem = problemOf(result);
+      asked ||= problem.kind === 'login' && !/not found/i.test(problem.detail);
+    } catch {
+      return null;
+    }
+  }
+  return asked ? false : null;
+}
+
 export const mainThere = (remote: Pick<Remote, 'name'>, mainLine: string): string => `refs/remotes/${remote.name}/${mainLine}`;
 
 // Bring what the remote calls the main line to this machine. Null when it is here; the owner's own branches and files are not touched.

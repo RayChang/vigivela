@@ -680,7 +680,7 @@ const defaultWords = (def: MachineDefaultExecutor): string => `${executorName(de
 
 // What `init` says and asks about the project's executor after the sources are saved, and the commands that are left.
 // `mode`: "ask" in a terminal, "flag" with --use-default-executor, "quiet" for a script that chose nothing.
-export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', json: boolean): Promise<void> {
+export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', json: boolean, asks: boolean): Promise<void> {
   if (json && mode === 'quiet') return;
   const say = (text: string): void => {
     if (!json) out(text);
@@ -719,9 +719,34 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
     }
   }
   if (json) return;
-  const [checks, policy] = await Promise.all([call<ChecksView>('checks.show', { cwd: root }), call<PolicyView>('policy.show', { cwd: root })]);
+  const [checks, shown] = await Promise.all([call<ChecksView>('checks.show', { cwd: root }), call<PolicyView>('policy.show', { cwd: root })]);
+  const policy = asks ? await askByItself(root, config, shown) : shown;
+  if (config.delivery.way === 'directory' && policy.accepted?.rules.deliversByItself) {
+    out(`\nThe rules in force let an order start without you, and it now writes straight into this directory. To be asked again: vigivela policy accept --basic --digest ${policy.basic.digest}`);
+  }
   const left: string[] = [];
   if (checks.accepted === null) left.push('  checks it may run         vigivela checks');
   if (policy.accepted === null) left.push('  what it may decide alone  vigivela policy');
-  if (left.length > 0) out(`\nUntil you set these, orders ask you:\n${left.join('\n')}`);
+  const alone = policy.accepted?.rules.deliversByItself === true && config.delivery.way !== 'directory';
+  if (left.length > 0) out(`\n${alone ? 'You can add:' : 'Until you set these, orders ask you:'}\n${left.join('\n')}`);
+  if (asks && config.executor !== null) out('\nTo place an order: vigivela submit "<what you want>"');
+}
+
+// Whether Vigivela may start, check and deliver by itself. Asked where that can be: the results have a place of their own
+// until the owner takes them in, the project has no rules of its own in a file, and a wall is in force.
+async function askByItself(root: string, config: ConfigView, policy: PolicyView): Promise<PolicyView> {
+  if (!policy.asking || policy.file.status !== 'missing' || !policy.wallInForce) return policy;
+  const now = policy.accepted?.rules.deliversByItself === true;
+  const accept = (digest: string): Promise<PolicyView> => call<PolicyView>('policy.accept', { cwd: root, digest, basic: true, requester: currentUser() });
+  out('\nMay Vigivela start, check and deliver the orders of this project by itself?');
+  out('  yes  It asks what is unclear when you place an order, and then works without you. The AI looks at each result twice');
+  out('       before you get it, and you decide at the end whether to take it in.');
+  out('  no   You are asked before each start and after each result.');
+  if (!now) out(`  With yes, the AI that looks at results is tried first, in the background: a few minutes of ${config.executor === null ? 'its use' : payer(config.executor.billingSource)}.`);
+  const yes = await yesNo(now ? '  It does now. Keep it so? [Y/n] ' : '  [Y/n] ', true);
+  if (yes === null || yes === now) return policy;
+  if (!yes && policy.accepted === null) return policy;
+  const accepted = await accept(yes ? policy.basic.digest : policy.asking.digest);
+  out(yes ? '  Recorded. vigivela policy shows the rules, and changes them.' : '  Recorded: you are asked from now on.');
+  return accepted;
 }

@@ -72,7 +72,7 @@ export async function reviewSources(preview: InitPreview): Promise<InitChoices |
       add.push(line.trim());
     }
 
-    const confirm = await ask(`Save project ${preview.root} with these sources? [Y/n] `);
+    const confirm = await ask(`Use these sources for the project ${preview.root}? [Y/n] `);
     if (confirm === null) return null;
     const answer = confirm.trim().toLowerCase();
     if (answer !== '' && answer !== 'y' && answer !== 'yes') return null;

@@ -1282,6 +1282,9 @@ export const MIGRATIONS: readonly Migration[] = [
     // reviews.looks (JSON) says who looked, where the order is delivered without its owner being asked.
     version: 31,
     sql: `
+      -- The command that starts the project's page: '' for a project without one, NULL where nobody was asked.
+      ALTER TABLE projects ADD COLUMN page_command TEXT;
+
       CREATE TABLE project_deliveries (
         delivery_id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(project_id),

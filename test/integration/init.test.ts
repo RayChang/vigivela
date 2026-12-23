@@ -221,6 +221,7 @@ test('init makes the place for the project\'s keys: a closed directory and a key
     'delivery',
     'executor',
     'keyFile',
+    'page',
     'projectId',
     'root',
     'schemaVersion',

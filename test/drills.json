@@ -272,9 +272,9 @@
       "raisedLimits": []
     },
     "test/integration/drill-place-order.test.ts": {
-      "covers": "`vigivela submit` in a terminal stays until the work starts: it asks the question of the draft, shows the filled form, takes the yes, and Ctrl+C leaves the order running; a filled form in a file is placed and an empty one refused.",
+      "covers": "`vigivela submit` in a terminal stays until the work starts: it asks the question of the draft, shows the filled form, takes the yes, and Ctrl+C leaves the order running; a filled form in a file is placed and an empty one refused. Enter at every question of `vigivela init` makes a project without git one that delivers by itself.",
       "whyNotUnit": "It needs a pseudo-terminal with a person's keys, the built executable and a service whose order goes on after the terminal is left.",
-      "services": 1,
+      "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-policy.test.ts": {

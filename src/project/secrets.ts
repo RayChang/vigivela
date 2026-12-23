@@ -263,7 +263,8 @@ function underGit(root: string): boolean {
 // The lines of a .gitignore that already leave the whole directory out.
 const IGNORED_BY = new Set(['secrets', 'secrets/', 'secrets/*', 'secrets/**'].flatMap((tail) => [`${CONFIG_DIR}/${tail}`, `/${CONFIG_DIR}/${tail}`]).concat([CONFIG_DIR, `${CONFIG_DIR}/`, `/${CONFIG_DIR}`, `/${CONFIG_DIR}/`]));
 
-function ignore(root: string): { gitignore: KeyFileSetup['gitignore']; detail: string | null } {
+// Keep the directory of the project's keys out of git.
+export function ignoreSecrets(root: string): { gitignore: KeyFileSetup['gitignore']; detail: string | null } {
   if (!underGit(root)) return { gitignore: 'not_git', detail: null };
   const file = join(root, '.gitignore');
   let text = '';
@@ -305,5 +306,5 @@ export function prepareKeyFile(root: string): KeyFileSetup {
   } catch (error) {
     return { path: KEY_FILE, created, gitignore: 'left', detail: `${KEY_FILE} could not be made (${(error as NodeJS.ErrnoException).code ?? 'error'})` };
   }
-  return { path: KEY_FILE, created, ...ignore(root) };
+  return { path: KEY_FILE, created, ...ignoreSecrets(root) };
 }

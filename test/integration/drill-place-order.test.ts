@@ -1,11 +1,13 @@
-// Placing an order (0.3.0, slice 4): `vigivela submit` stays in a terminal until the work starts.
+// Placing an order (0.3.0, slice 4): `vigivela init` asks what an order needs to be delivered without its owner, and
+// `vigivela submit` stays in a terminal until the work starts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SubmissionResult } from '../../src/core/contracts.ts';
-import { cleanup, hasScript, openTerminal, runCli } from '../helpers/harness.ts';
-import { inState, proposal, script, setup, status, until } from '../helpers/orders.ts';
+import type { ConfigView, SubmissionResult } from '../../src/core/contracts.ts';
+import { cleanup, hasScript, makeProject, makeSandbox, openTerminal, queryDb, runCli, startService, useScript, waitFor } from '../helpers/harness.ts';
+import { inState, pendingKind, policy, proposal, script, setup, status, until, writeFiles } from '../helpers/orders.ts';
+import { shippedScenarios } from '../helpers/shipped.ts';
 
 afterEach(cleanup);
 
@@ -60,4 +62,66 @@ test.skipIf(!hasScript)('in a terminal submit asks, shows the form, takes the ye
   const empty = await runCli(d.sb, d.project, ['submit', '--file', 'order.md']);
   assert.equal(empty.code, 2);
   assert.match(empty.stderr, /The form in order\.md cannot be placed\. Its goal is empty/);
+});
+
+test.skipIf(!hasScript)('Enter at every question of init makes a project without git one that delivers by itself; a second init proposes what was chosen', async () => {
+  const sb = await makeSandbox();
+  sb.env.VIGIVELA_TEST_TIMES = 'wait_look_ms=50';
+  writeFileSync(join(sb.env.HOME ?? '', '.gitconfig'), '[user]\n\tname = Owner\n\temail = owner@example.com\n');
+  const says = { id: 'A', expected: 'page.html says hello', check: { kind: 'tool', tool: 'text_contains', path: 'page.html', text: 'hello' } };
+  await useScript(sb, {
+    ...script([
+      {
+        match: 'Greet',
+        intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'page.html', description: 'The page.' }], criteria: [says] }) }],
+        negotiate: [{ respond: 'agree' }],
+        execute: [{ respond: 'artifacts', edits: [{ path: 'page.html', content: 'hello\n' }] }],
+        second: [{ respond: 'verdicts', run: [['cat', 'page.html']], verdicts: [{ criterionId: 'A', verdict: 'pass', cite: true, note: 'It does.' }] }],
+      },
+      ...shippedScenarios(),
+    ]),
+    writes: 'work_copy',
+    model: 'mid',
+    looks: [{ model: 'big', step: 'above' }],
+  });
+  const project = await makeProject(sb, 'project');
+  await writeFiles(project, { 'page.html': '\n', 'package.json': '{"scripts":{"dev":"serve ."}}\n', 'node_modules/a.js': 'x\n' });
+  await startService(sb);
+  const d = { sb, project };
+
+  const init = openTerminal(sb, project, ['init']);
+  for (const question of ['Enter to finish): ', /Use these sources [^?]*\? \[Y\/n\] /, 'as its first commit? [Y/n] ', 'Enter takes "npm run dev"; none: it has no page): ', /May Vigivela start, check and deliver[^]*\[Y\/n\] /]) {
+    await init.waitFor(question);
+    init.send('\n');
+  }
+  const inited = await init.end();
+  assert.equal(inited.code, 0, inited.stdout);
+  assert.match(inited.stdout, /git repository: made here, on main, with 3 file\(s\); \.gitignore leaves out node_modules\//);
+  const config = (await runCli(sb, project, ['config', '--json'])).json<ConfigView>();
+  assert.deepEqual([config.delivery, config.page], [{ way: 'branch', mainLine: 'main' }, 'npm run dev']);
+  const rules = await policy(d);
+  assert.deepEqual([rules.accepted?.source, rules.accepted?.digest, rules.accepted?.rules.deliversByItself, rules.upToDate], ['basic', rules.basic.digest, true, true]);
+  // The evaluators are tried with no order placed, and the first order makes no trial of its own.
+  const trials = (): unknown[] => queryDb(sb, "SELECT evaluator FROM canary_runs WHERE outcome = 'clean' ORDER BY rowid");
+  await waitFor('both trials', async () => (trials().length === 2 ? true : undefined));
+
+  const place = openTerminal(sb, project, ['submit', 'Greet on the page']);
+  const orderId = /Order (ord_\w+) saved/.exec(await place.waitFor(/Order ord_\w+ saved/))?.[1] ?? '';
+  await place.waitFor('This is what will be done:');
+  await place.waitFor('Started. You can leave now.');
+  assert.doesNotMatch(place.transcript(), /Start the work\?/);
+  await place.end();
+  await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
+  assert.equal(trials().length, 2);
+
+  const again = openTerminal(sb, project, ['init']);
+  for (const [question, answer] of [['Enter to finish): ', ''], [/Use these sources [^?]*\? \[Y\/n\] /, ''], [/1\. this machine: [^]*2\. straight into this directory[^]*\(Enter takes 1\): /, ''], ['Enter takes "npm run dev"; none: it has no page): ', 'none'], ['It does now. Keep it so? [Y/n] ', 'n']] as const) {
+    await again.waitFor(question);
+    again.send(`${answer}\n`);
+  }
+  assert.equal((await again.end()).code, 0);
+  const asked = await policy(d);
+  assert.deepEqual([asked.accepted?.digest, asked.accepted?.rules.gates.start, asked.upToDate], [asked.asking?.digest, 'shadow', true]);
+  assert.match((await runCli(sb, project, ['policy'])).stdout, /with nobody asked instead: vigivela policy accept --basic --digest /);
+  assert.equal((await runCli(sb, project, ['config', '--json'])).json<ConfigView>().page, '');
 });

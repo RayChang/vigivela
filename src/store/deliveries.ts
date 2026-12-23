@@ -5,11 +5,15 @@ import type { Database } from './database.ts';
 
 // Where the results of a project go now: its newest choice. A project that
 // never chose has them written straight into its directory.
-export function deliveryOf(db: Database, projectId: string): DeliveryChoice {
+export const deliveryOf = (db: Database, projectId: string): DeliveryChoice => chosenDelivery(db, projectId) ?? { way: 'directory' };
+
+// The newest choice as it was made; null where none was.
+export function chosenDelivery(db: Database, projectId: string): DeliveryChoice | null {
   const row = db
     .query<{ way: string; main_line: string | null; settings: string | null }, [string]>('SELECT way, main_line, settings FROM project_deliveries WHERE project_id = ? ORDER BY rowid DESC LIMIT 1')
     .get(projectId);
-  if (!row || row.main_line === null) return { way: 'directory' };
+  if (!row) return null;
+  if (row.main_line === null) return { way: 'directory' };
   if (row.settings === null) return { way: 'branch', mainLine: row.main_line };
   return { way: 'request', mainLine: row.main_line, ...(JSON.parse(row.settings) as Omit<Extract<DeliveryChoice, { way: 'request' }>, 'way' | 'mainLine'>) };
 }

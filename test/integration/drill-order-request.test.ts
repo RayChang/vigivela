@@ -76,7 +76,7 @@ const commitThere = (d: Place, branch: string): string => git(d.there, 'for-each
 test('the accepted result goes out as a merge request; somebody adds to it and merges it there, and the order closes by itself', async () => {
   const d = await withRemote([{ match: 'line', intake: [drafted('app.txt', 'TWO')], execute: [writes('app.txt', 'one\nTWO\nthree\n')] }], {}, { says: 'View merge request for $branch: https://git.example.com/owner/app/-/merge_requests/7' });
   const init = await choose(d, '--service', 'gitlab');
-  assert.deepEqual([init.delivery.way, init.remoteTrial], ['request', { problem: null, asksAPerson: false, pipelines: [] }]);
+  assert.deepEqual([init.delivery.way, init.remoteTrial], ['request', { problem: null, asksAPerson: false, pipelines: [], public: null }]);
   // The main line there has moved on, and the one here holds a commit that is not pushed.
   writeFileSync(join(d.other, 'there.txt'), 'there\n');
   git(d.other, 'add', '-A');
@@ -150,6 +150,7 @@ test('where git needs a password the owner is asked in their terminal; a token o
   assert.match(unknown.json<ErrorRecord>().error.message, /^Nothing was saved: .* which service 127\.0\.0\.1 is\. Say it: --service github/);
   const init = await choose(d, '--service', 'github');
   assert.match(init.remoteTrial?.problem ?? '', /could not read Username|Authentication failed|terminal prompts disabled/);
+  assert.equal(init.remoteTrial?.public, false, 'who has no login cannot read it');
 
   const orderId = await approved(d, 'Change the line');
   const held = await waits(d, orderId, 'push_needs_login');

@@ -87,7 +87,10 @@ export function initResult(r: InitResult): string {
   if (k.gitignore === 'added') lines.push('  .gitignore: a line was added that keeps the key file out of git');
   else if (k.gitignore === 'present') lines.push('  .gitignore: already keeps the key file out of git');
   if (k.detail !== null) lines.push(`  ${k.detail}`);
+  const made = r.repositoryMade;
+  if (made) lines.push(`  git repository: ${made.made === 'repository' ? 'made here' : 'its first commit was made'}, on ${made.mainLine}, with ${made.files} file(s)${made.leftOut.length > 0 ? `; .gitignore leaves out ${made.leftOut.join(', ')}` : ''}`);
   lines.push(`  results: ${deliveryWords(r.delivery)}`);
+  if (r.page) lines.push(`  page: starts with ${r.page}`);
   if (r.delivery.way === 'request' && r.remoteTrial) lines.push(...trialLines(r.delivery, r.remoteTrial).map((line) => `  ${line}`));
   return lines.join('\n');
 }
@@ -106,6 +109,8 @@ function trialLines(d: Extract<DeliveryChoice, { way: 'request' }>, t: RemoteTri
       ? `tried: ${place} lets a branch in, with ${d.credential === null ? "the login your git uses" : `the token kept at ${d.credential}`}; nothing was sent`
       : `tried: sending a result to ${place} does not work by itself now (${t.problem.replace(/[.\s]*$/, '')}). An order that is done then waits for you: vigivela push <order> sends it from your terminal, where git can ask you. A token of the project's own does it without you: vigivela config delivery --credential <store>:<name>`,
   ];
+  if (t.public === true) lines.push(`${d.remote.path ?? 'the project'} at ${place} can be read by anybody, and so can every ${requestWord(d.remote.service)} made there: what an order changes, and what you wrote in it`);
+  if (t.public === null && d.remote.host !== null) lines.push(`whether anybody can read ${d.remote.path ?? 'the project'} at ${place} could not be found out`);
   if (t.asksAPerson) lines.push(`your login asks you each time it is used, so Vigivela uses it only to send a result, and sees a merge once you have fetched it (git fetch)`);
   if (t.pipelines.length > 0) lines.push(`${t.pipelines.join(', ')}: what this says runs at ${place} on the branch of an order too, as soon as that arrives, with the secrets it is given there`);
   return lines;
@@ -442,6 +447,8 @@ export function policyView(v: PolicyView): string {
       lines.push('The file is missing from the project now; the accepted policy stays in force.');
     } else if (v.upToDate) {
       lines.push(`The project has no ${v.path}; the basic policy stays in force until you accept a policy file.`);
+      const other = v.accepted.digest === v.basic.digest ? v.asking : v.basic;
+      if (v.asking && other) lines.push(`To have ${other === v.asking ? 'every start and every result put to you instead' : 'orders started, checked and delivered with nobody asked instead'}: vigivela policy accept --basic --digest ${other.digest}`);
     } else {
       lines.push(`The basic policy of this version is ${v.basic.digest}, which differs from the accepted one; the accepted one stays in force until you accept it:`);
       basicOffer();
@@ -713,6 +720,7 @@ export function configView(v: ConfigView): string {
     lines.push(`  Made with: ${v.delivery.with}, and ${credential === null ? 'the login your git uses' : `the token kept at ${credential}`}`);
     if (v.remoteTrial) lines.push(...trialLines(v.delivery, v.remoteTrial).map((line) => `  ${line}`));
   }
+  if (v.page !== undefined && v.page !== null) lines.push(`Page: ${v.page === '' ? 'none' : `starts with ${v.page}`} (vigivela init changes it)`);
   for (const note of v.notes) lines.push(note);
   return lines.join('\n');
 }

@@ -7,6 +7,8 @@ export interface ProjectRow {
   projectId: ProjectId;
   root: string;
   allowedCapabilities: string[];
+  // The command that starts the project's page: '' for a project without one, null where nobody was asked.
+  page: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -15,6 +17,7 @@ interface RawProjectRow {
   project_id: string;
   root: string;
   allowed_capabilities: string;
+  page_command: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -32,6 +35,7 @@ function toProject(row: RawProjectRow): ProjectRow {
     projectId: row.project_id as ProjectId,
     root: row.root,
     allowedCapabilities: JSON.parse(row.allowed_capabilities) as string[],
+    page: row.page_command,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -77,6 +81,10 @@ export function insertProject(db: Database, projectId: ProjectId, root: string, 
 
 export function touchProject(db: Database, projectId: ProjectId, now: string): void {
   db.query('UPDATE projects SET updated_at = ? WHERE project_id = ?').run(now, projectId);
+}
+
+export function setPageCommand(db: Database, projectId: ProjectId, command: string): void {
+  db.query('UPDATE projects SET page_command = ? WHERE project_id = ?').run(command, projectId);
 }
 
 // The sources in force for a project: its latest set (project_source_sets), or, for a project none was added to since

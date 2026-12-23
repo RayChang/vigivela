@@ -38,6 +38,7 @@ import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
 import { stayUntilStarted } from './placing.ts';
+import { askInit, type WhereAnswers } from './where.ts';
 import { pushHere } from './push.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
@@ -82,7 +83,8 @@ Usage:
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
           [--use-default-executor --billing <source>]
           [--deliver branch | request | directory] [--main-line <branch>]
-          [--remote <name>] [--service github|gitlab|other] [--json]
+          [--remote <name>] [--service github|gitlab|other]
+          [--make-repository] [--page "<command>"|none] [--json]
       Register the project root (the current directory, the registered project
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
@@ -94,8 +96,13 @@ Usage:
       project uses it; --use-default-executor with --billing (the default's
       payer) does so for a script, and --accept-discovered alone chooses no
       executor. A project that has another choice is asked once whether to
-      change to the default; Enter keeps its own. init accepts no checks and
-      no policy.
+      change to the default; Enter keeps its own.
+      In a terminal init then asks where finished orders go, whether to make a
+      git repository where there is none, which command starts the project's
+      page, and whether Vigivela may start, check and deliver by itself. Each
+      has an answer proposed, and Enter takes it. Yes to the last one accepts
+      the basic policy (vigivela policy), which a script does with "vigivela
+      policy accept"; init accepts no checks.
       --deliver says where results go from now on. With branch, each order
       works in a directory and on a git branch of its own, made from your main
       line (--main-line, or what git calls it), and nothing of yours changes
@@ -106,9 +113,14 @@ Usage:
       as it is at the remote. The remote is the one your main line follows
       (else --remote), used with the login your git uses; --service says which
       service it is where the address does not. It is tried at once, with
-      nothing sent.
+      nothing sent, and you are told when anybody can read what is there.
       With directory, which is what a project starts with, results are written
       straight into the project. Orders under way stay as they are.
+      --make-repository, with --deliver branch, makes a git repository where
+      there is none, with what is there as its first commit: without installed
+      packages and files that hold keys, which .gitignore then leaves out.
+      Where another file holds what looks like a key, nothing is made. --page
+      names the command that starts the project's page.
   vigivela checks [--json]
       Show the checks that run a command: the ones you accepted, and the
       project's checks file (.vigivela/checks.json) as it is now.
@@ -129,8 +141,10 @@ Usage:
       no policy file, the basic policy. --digest is the digest of what you
       reviewed (shown by "vigivela policy"); anything else is refused (exit
       6). In a terminal, leaving out --digest shows the rules and asks
-      first. A later change has no effect until you accept it again;
-      "vigivela init" and an upgrade never accept a policy.
+      first. A later change has no effect until you accept it again, and
+      an upgrade never accepts a policy. A project whose orders have a git
+      branch each is offered a basic policy by which Vigivela starts, checks
+      and delivers by itself, and can accept the one that asks you instead.
   vigivela canaries [--project <id|path>] [--json]
       Show the known-bad candidates the service keeps (cases), the latest
       replay of them to the evaluator (run) with the result of each case, and
@@ -326,10 +340,16 @@ async function cmdInit(args: string[]): Promise<number> {
         'main-line': { type: 'string' },
         remote: { type: 'string' },
         service: { type: 'string' },
+        'make-repository': { type: 'boolean' },
+        page: { type: 'string' },
       },
     }),
   );
   if (positionals.length > 1) throw new VigivelaError('usage', 'vigivela init takes at most one path.');
+  const makeRepository = values['make-repository'] ?? false;
+  const page = values.page ?? null;
+  if (makeRepository && values.deliver !== 'branch') throw new VigivelaError('usage', '--make-repository belongs to --deliver branch.');
+  if (page !== null && page.trim() === '') throw new VigivelaError('usage', '--page names the command that starts the page of the project, or "none".');
   const deliver = values.deliver ?? null;
   const mainLine = values['main-line'] ?? null;
   const remote = values.remote ?? null;
@@ -338,7 +358,8 @@ async function cmdInit(args: string[]): Promise<number> {
   if (mainLine !== null && deliver !== 'branch' && deliver !== 'request') throw new VigivelaError('usage', '--main-line belongs to --deliver branch or request.');
   if ((remote !== null || service !== null) && deliver !== 'request') throw new VigivelaError('usage', '--remote and --service belong to --deliver request.');
   if (service !== null && service !== 'github' && service !== 'gitlab' && service !== 'other') throw new VigivelaError('usage', '--service is "github", "gitlab" or "other".');
-  if (deliver !== null && values.preview) throw new VigivelaError('usage', '--deliver cannot go with --preview: nothing is saved then.');
+  if ((deliver !== null || page !== null) && values.preview) throw new VigivelaError('usage', '--deliver and --page cannot go with --preview: nothing is saved then.');
+  const where = { deliver, mainLine, remote, service, makeRepository, page } as WhereAnswers;
   if (values.preview && values['accept-discovered']) {
     throw new VigivelaError('usage', 'Use either --preview or --accept-discovered, not both.');
   }
@@ -360,9 +381,9 @@ async function cmdInit(args: string[]): Promise<number> {
   }
   if (useDefault) await checkUseDefault(values.billing);
   if (values['accept-discovered']) {
-    const result = await call<InitResult>('project.init', { ...base, mode: 'accept', deliver, mainLine, remote, service }, REMOTE_CALL_MS);
+    const result = await call<InitResult>('project.init', { ...base, mode: 'accept', ...where }, REMOTE_CALL_MS);
     emit(json, result, () => format.initResult(result));
-    await afterInit(result.root, useDefault ? 'flag' : 'quiet', json);
+    await afterInit(result.root, useDefault ? 'flag' : 'quiet', json, false);
     return EXIT.ok;
   }
   if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
@@ -374,22 +395,20 @@ async function cmdInit(args: string[]): Promise<number> {
 
   const found = await call<InitPreview>('project.init', { ...base, mode: 'preview' });
   const choices = await reviewSources(found);
-  if (!choices) {
+  const answers = choices && (found.offer ? await askInit(found.offer, where) : where);
+  if (!choices || !answers) {
     process.stdout.write('Nothing was saved.\n');
     return EXIT.failure;
   }
   const result = await call<InitResult>('project.init', {
     ...base,
     mode: 'accept',
-    deliver,
-    mainLine,
-    remote,
-    service,
+    ...answers,
     add: [...base.add, ...choices.add],
     exclude: [...base.exclude, ...choices.exclude],
   }, REMOTE_CALL_MS);
   emit(false, result, () => format.initResult(result));
-  await afterInit(result.root, useDefault ? 'flag' : 'ask', false);
+  await afterInit(result.root, useDefault ? 'flag' : 'ask', false, true);
   return EXIT.ok;
 }
 

@@ -418,6 +418,6 @@ const shipped = (text: string): ShippedPolicy => ({ path: BASIC_POLICY_PATH, dig
 export const BASIC_POLICY = shipped(BASIC_POLICY_TEXT);
 export const BY_ITSELF_POLICY = shipped(BY_ITSELF_POLICY_TEXT);
 
-// The basic policy of a project follows from where its results go: one that has them written straight into its directory has
-// nobody who takes them in afterwards, so its owner decides before.
-export const basicPolicyFor = (way: DeliveryChoice['way']): ShippedPolicy => (way === 'directory' ? BASIC_POLICY : BY_ITSELF_POLICY);
+// The basic policies a project can accept, the one it is offered first. That follows from where its results go: one that has
+// them written straight into its directory has nobody who takes them in afterwards, so its owner decides before.
+export const basicPoliciesFor = (way: DeliveryChoice['way']): readonly [ShippedPolicy, ...ShippedPolicy[]] => (way === 'directory' ? [BASIC_POLICY] : [BY_ITSELF_POLICY, BASIC_POLICY]);

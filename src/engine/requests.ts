@@ -21,7 +21,7 @@ import { getProjectById } from '../store/projects.ts';
 import { branchOf, type OrderTrees } from './ordertree.ts';
 import { closeRequest, findRequest, openRequest, type Program } from './programs.ts';
 import { PIPELINES } from './registered.ts';
-import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
+import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, readByAnybody, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
 import { clashBetween, commitOf, git, gitOrThrow, isAncestor } from './repository.ts';
 import { reportDraft } from './report.ts';
 import { asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, type RequestText } from './request-text.ts';
@@ -180,6 +180,11 @@ export class Requests {
 
   // Whether the main line can be fetched and a branch would be let in, found out without sending anything.
   async trial(root: string, choice: RequestChoice): Promise<Trial> {
+    const [tried, open] = await Promise.all([this.tryRemote(root, choice), readByAnybody(choice.remote, TRIAL_TIMEOUT_MS, this.stopping.signal)]);
+    return { ...tried, public: open };
+  }
+
+  private async tryRemote(root: string, choice: RequestChoice): Promise<Trial> {
     const { remote, mainLine, credential } = choice;
     const top = (await gitOrThrow(root, ['rev-parse', '--show-toplevel'])).trim();
     const pipelines = PIPELINES.map((path): string => (path === '.github' ? '.github/workflows' : path)).filter((path) => existsSync(join(top, path)));

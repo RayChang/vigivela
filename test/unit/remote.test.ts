@@ -4,7 +4,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addressIn, asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, parseRemoteUrl, problemOf, pushBranch, tryPush, type Push, type Reach, type SshHost } from '../../src/engine/remote.ts';
+import { addressIn, asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, parseRemoteUrl, problemOf, pushBranch, readByAnybody, tryPush, type Push, type Reach, type SshHost } from '../../src/engine/remote.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 import { bareRepository, gitAt, httpGit, withoutStoredLogins, type BareOptions, type HttpGit } from '../helpers/remote.ts';
 
@@ -229,4 +229,14 @@ test('a merge there is seen in the main line, however it was made; what was chan
   assert.equal(await fetchMain(p.root, p.reach, 'main'), null);
   assert.equal((await mergedInto(p.root, mainThere(p.reach.remote, 'main'), { tip: p.tip, base: p.start, before: p.start, orderId: 'ord_1', once: true }))?.how, 'merged');
   assert.equal(await fetchMain(p.root, p.reach, 'nowhere').then((problem) => problem?.kind), 'refused');
+});
+
+test('whether anybody can read a repository is asked without a login, and an answer that says nothing is not known', async () => {
+  const p = await place();
+  const open = httpGit(join(p.base, 'there'), null);
+  const closed = httpGit(join(p.base, 'there'), 'the-token');
+  servers.push(open, closed);
+  const at = (web: string | null, service: 'github' | 'other' = 'github', path = 'owner/app'): Promise<boolean | null> => readByAnybody({ web, path, service }, 10_000);
+  assert.deepEqual(await Promise.all([at(open.web), at(open.web, 'other'), at(closed.web), at(closed.web, 'other')]), [true, true, false, false]);
+  assert.deepEqual(await Promise.all([at(open.web, 'github', 'owner/none'), at('http://127.0.0.1:1'), at(null)]), [null, null, null]);
 });
