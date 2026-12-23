@@ -92,7 +92,8 @@ Started on the user's word of 2026-12-24 ("Go", to "the last part of 0.3.0", the
 - [x] **`vigivela open <order>`.** Accepted when (a drill in a terminal, with a page of its own): it shows what the result does, what is not confirmed and how to try each point, in the language of the order; says that what the order made now runs outside the wall; starts the command of the project in the order's directory and names its address; ends with Ctrl+C and leaves nothing running; without a command, outside a terminal and for a closed order it says what to do instead and starts nothing
 - [x] A point that is not confirmed is told in words, and not by its letter, where the order waits to be taken in
 - [x] What slice 4 left: an item of several lines that is no longer in a changed draft keeps its indent; the empty directory `orders/<order>` goes with the order
-- [ ] The documents: README, PRD, specification, plan, the help text
+- [x] README, the help text, and the sentence of `setup` on the model API
+- [ ] PRD and specification: written as `docs-proposal.patch` in this folder and not applied; `docs/` changes only with the user's agreement. Applied with `git apply`, the patch file then goes. The implementation plan names nothing that 0.3.0 changes
 - [ ] A fresh verifier; both suites, time budget ok on both
 
 ## The try at GitHub
