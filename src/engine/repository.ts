@@ -1,7 +1,7 @@
 // The git repository a project lies in, and what Vigivela does in it: a
 // worktree and a branch of its own for each order, commits of what the order
 // delivered, and bringing a branch into the main line when the owner takes it
-// in. Nothing here talks to a remote.
+// in. Nothing here talks to a remote: remote.ts does.
 //
 // The service runs outside the wall, and an agent may have changed the files
 // of the tree. So no hook runs, no file-system monitor is asked, nothing is
@@ -44,13 +44,20 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' };
 }
 
+export interface GitCall {
+  input?: string | null;
+  // Set over the service's own environment.
+  env?: Record<string, string>;
+  timeoutMs?: number;
+}
+
 // Run git in `cwd`. It resolves for every exit of git itself; it rejects only when git could not be run or was stopped.
-export function git(cwd: string, args: readonly string[], input: string | null = null): Promise<GitResult> {
+export function git(cwd: string, args: readonly string[], { input = null, env = {}, timeoutMs = TIMEOUT_MS }: GitCall = {}): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       [...SETTINGS, ...args],
-      { cwd, env: gitEnvironment(), timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8' },
+      { cwd, env: { ...gitEnvironment(), ...env }, timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8' },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : (error as { code?: unknown }).code;
         if (typeof code === 'number') resolve({ code, stdout, stderr });
@@ -63,22 +70,22 @@ export function git(cwd: string, args: readonly string[], input: string | null =
 }
 
 // Run git and return what it printed; a failure is an error that says what git said.
-async function gitOrThrow(cwd: string, args: readonly string[], input: string | null = null): Promise<string> {
-  const result = await git(cwd, args, input);
+export async function gitOrThrow(cwd: string, args: readonly string[], input: string | null = null): Promise<string> {
+  const result = await git(cwd, args, { input });
   if (result.code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-')) ?? ''} failed: ${sentence(result) || `exit ${result.code}`}`);
   return result.stdout;
 }
 
 const parts = (text: string): string[] => text.split('\0').filter((part) => part !== '');
 
-const branchRef = (branch: string): string => `refs/heads/${branch}`;
+export const branchRef = (branch: string): string => `refs/heads/${branch}`;
 
-async function commitOf(cwd: string, ref: string): Promise<string | null> {
+export async function commitOf(cwd: string, ref: string): Promise<string | null> {
   const { code, stdout } = await git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
   return code === 0 ? stdout.trim() : null;
 }
 
-async function isAncestor(cwd: string, older: string, newer: string): Promise<boolean> {
+export async function isAncestor(cwd: string, older: string, newer: string): Promise<boolean> {
   return (await git(cwd, ['merge-base', '--is-ancestor', older, newer])).code === 0;
 }
 
@@ -305,7 +312,7 @@ export interface CommitResult {
 // with nothing new makes no commit.
 export async function commitPaths(project: string, paths: readonly string[], message: string): Promise<CommitResult> {
   const wanted = [...new Set(paths)].sort();
-  const ignored = wanted.length === 0 ? [] : parts((await git(project, ['check-ignore', '-z', '--stdin'], wanted.map((p) => `${p}\0`).join(''))).stdout);
+  const ignored = wanted.length === 0 ? [] : parts((await git(project, ['check-ignore', '-z', '--stdin'], { input: wanted.map((p) => `${p}\0`).join('') })).stdout);
   const tracked = new Set(wanted.length === 0 ? [] : parts(await gitOrThrow(project, ['--literal-pathspecs', 'ls-files', '-z', '--', ...wanted])));
   // A path that was never there and is not there now is nothing to git, which would refuse the whole call for it.
   const known = wanted.filter((path) => !ignored.includes(path) && (existsAsEntry(join(project, path)) || tracked.has(path)));
@@ -382,7 +389,7 @@ export async function takeIn(root: string, at: OrderTree, mainLine: string, base
 }
 
 // What git said, as one line: its first line, and the files it names under it.
-function sentence(result: GitResult): string {
+export function sentence(result: GitResult): string {
   const lines = (result.stderr.trim() || result.stdout.trim()).split('\n');
   const named = lines.filter((line) => line.startsWith('\t')).map((line) => line.trim());
   const first = (lines.find((line) => /^(error|fatal):/.test(line)) ?? lines[0] ?? '').replace(/^(error|fatal): /, '').trim();
