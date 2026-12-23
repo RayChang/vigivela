@@ -62,13 +62,11 @@ export function git(cwd: string, args: readonly string[], input: string | null =
   });
 }
 
-const firstLine = (text: string): string => text.trim().split('\n')[0] ?? '';
-
 // Run git and return what it printed; a failure is an error that says what git said.
 async function gitOrThrow(cwd: string, args: readonly string[], input: string | null = null): Promise<string> {
-  const { code, stdout, stderr } = await git(cwd, args, input);
-  if (code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-')) ?? ''} failed: ${firstLine(stderr) || firstLine(stdout) || `exit ${code}`}`);
-  return stdout;
+  const result = await git(cwd, args, input);
+  if (result.code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-')) ?? ''} failed: ${sentence(result) || `exit ${result.code}`}`);
+  return result.stdout;
 }
 
 const parts = (text: string): string[] => text.split('\0').filter((part) => part !== '');
@@ -91,6 +89,8 @@ export interface Repository {
   top: string;
   // Where the project lies in it: '' for the top itself, else a relative path without a slash at its end.
   prefix: string;
+  // The directory git keeps the repository in, shared by its worktrees.
+  gitDir: string;
 }
 
 export type RepositoryLook = { ok: true; repository: Repository; mainLine: string } | { ok: false; reason: string };
@@ -104,11 +104,11 @@ export async function lookAtRepository(root: string, asked: string | null = null
   const version = /(\d+)\.(\d+)/.exec((await git(root, ['--version'])).stdout);
   // `rev-parse --path-format` and what a worktree needs are there since 2.31.
   if (!version || Number(version[1]) * 1000 + Number(version[2]) < 2031) return no(`git ${version?.[0] ?? 'of an unknown version'} is too old: 2.31 or later is needed.`);
-  const found = await git(root, ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix']);
+  const found = await git(root, ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix', '--path-format=absolute', '--git-common-dir']);
   if (found.code !== 0) return no(/dubious ownership/.test(found.stderr) ? 'git refuses the repository because another user owns it.' : `${root} is not in a git repository.`);
-  const [inside, top = '', prefix = ''] = found.stdout.split('\n');
+  const [inside, top = '', prefix = '', gitDir = ''] = found.stdout.split('\n');
   if (inside !== 'true') return no(`${root} is not in the files of a git repository.`);
-  const repository: Repository = { top, prefix: prefix.replace(/\/$/, '') };
+  const repository: Repository = { top, prefix: prefix.replace(/\/$/, ''), gitDir };
 
   const mainLine = await mainLineOf(root, asked);
   if (mainLine === null) return no(asked === null ? 'The main line was not found: there is no branch main or master. Name it with --main-line <branch>.' : `There is no branch ${asked} on this machine with a commit.`);
@@ -233,10 +233,12 @@ export async function dropEmptyBranch(root: string, branch: string, base: string
 // installed packages, `.env`. Without it neither a test nor the page starts.
 // Left out: what lies in `hidden`, any directory that is a repository or a
 // worktree of its own, what is not a file, a link or a directory, and what the
-// tree holds already. Returns how many files were copied.
-export async function copyIgnored(root: string, into: string, hidden: readonly string[]): Promise<number> {
+// tree holds already. Returns how many files were copied. `halt` is asked at
+// each directory: it throws where the copy is no longer wanted.
+export async function copyIgnored(root: string, into: string, hidden: readonly string[], halt: () => void = () => {}): Promise<number> {
   const listed = parts(await gitOrThrow(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.']));
   let copied = 0;
+  halt();
   const walk = async (from: string, to: string): Promise<void> => {
     if (hidden.some((dir) => samePath(dir, from))) return;
     let stat;
@@ -249,6 +251,7 @@ export async function copyIgnored(root: string, into: string, hidden: readonly s
       if (stat.isDirectory()) {
         const names = await readdir(from);
         if (names.includes('.git')) return;
+        halt();
         await mkdir(to, { recursive: true });
         for (const name of names) await walk(join(from, name), join(to, name));
       } else if (existsAsEntry(to)) {
@@ -314,11 +317,25 @@ export async function commitPaths(project: string, paths: readonly string[], mes
   return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged, ignored };
 }
 
+// What was changed in an order's tree and is in no commit: the owner may have
+// tried something there. Relative to the top of the repository; what git ignores is not named.
+export async function leftInTree(tree: string): Promise<string[]> {
+  return parts(await gitOrThrow(tree, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'])).map((line) => line.slice(3));
+}
+
+// Commit all of that on the order's branch, before the tree is removed.
+export async function commitLeft(tree: string, message: string): Promise<void> {
+  if ((await leftInTree(tree)).length === 0) return;
+  await gitOrThrow(tree, ['add', '--all']);
+  await gitOrThrow(tree, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
+}
+
 // --- Into the main line -----------------------------------------------------------
 
 export type TakeResult =
   // The main line holds the order now (`already`: it did before this call).
-  | { kind: 'taken'; commit: string; already: boolean; merged: boolean }
+  // `left` names what was changed in the order's tree and is in no commit, and so not in the main line.
+  | { kind: 'taken'; commit: string; already: boolean; merged: boolean; left: string[] }
   // The order and the main line changed the same place. Nothing was changed.
   | { kind: 'conflict'; files: string[] }
   // git refused to move the main line. Nothing was changed.
@@ -330,16 +347,18 @@ export type TakeResult =
 // is moved forward, never otherwise than forward: in the directory that has it
 // checked out, wherever that is, so that its files follow; and by its name
 // alone where none has.
-export async function takeIn(root: string, at: OrderTree, mainLine: string): Promise<TakeResult> {
+export async function takeIn(root: string, at: OrderTree, mainLine: string, base: string): Promise<TakeResult> {
   const main = await mainLineCommit(root, mainLine);
   let head = await commitOf(root, branchRef(at.branch));
   if (head === null) throw new Error(`the branch ${at.branch} does not exist any more`);
-  if (await isAncestor(root, head, main)) return { kind: 'taken', commit: main, already: true, merged: false };
+  // Also where an earlier try joined the two and went no further: the order itself makes no merge.
+  const joined = async (tip: string): Promise<boolean> => (await gitOrThrow(root, ['rev-list', '--first-parent', '--merges', '--max-count=1', `${base}..${tip}`])).trim() !== '';
+  const left = existsSync(at.tree) ? await leftInTree(at.tree) : [];
+  if (await isAncestor(root, head, main)) return { kind: 'taken', commit: main, already: true, merged: await joined(head), left };
 
   const held = await heldByRebase(root, mainLine);
   if (held !== null) return { kind: 'refused', detail: `${mainLine} is being rebased in ${held}. Finish or abort that first.` };
 
-  let merged = false;
   if (!(await isAncestor(root, main, head))) {
     const merge = await git(at.tree, ['merge', '--no-edit', '--no-ff', '--no-gpg-sign', '--no-verify', '-m', `Merge ${mainLine} into ${at.branch}`, main]);
     if (merge.code !== 0) {
@@ -349,16 +368,16 @@ export async function takeIn(root: string, at: OrderTree, mainLine: string): Pro
       return { kind: 'refused', detail: `${mainLine} could not be brought into the order: ${sentence(merge)}` };
     }
     head = (await gitOrThrow(at.tree, ['rev-parse', 'HEAD'])).trim();
-    merged = true;
   }
 
+  const merged = await joined(head);
   const checkout = (await worktrees(root)).find((w) => w.branch === branchRef(mainLine) && existsSync(w.path));
   const moved = checkout
     ? await git(checkout.path, ['merge', '--ff-only', '--quiet', '--no-verify-signatures', head])
     : // Only from the commit that was looked at: another move of the main line meanwhile is not lost.
       await git(root, ['update-ref', '-m', `vigivela: take in ${at.branch}`, branchRef(mainLine), head, main]);
   if (moved.code !== 0) return { kind: 'refused', detail: sentence(moved) };
-  return { kind: 'taken', commit: head, already: false, merged };
+  return { kind: 'taken', commit: head, already: false, merged, left };
 }
 
 // What git said, as one line: its first line, and the files it names under it.
