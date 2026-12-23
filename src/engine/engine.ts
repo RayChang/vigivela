@@ -44,9 +44,11 @@ import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
+import { pathsNotToTouch } from '../core/order-form.ts';
 import { testTimes } from '../core/test-times.ts';
 import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
+  notToBeTouched,
   parseExecutorResponse,
   parseUsageEntry,
   rejectedAnswer,
@@ -1692,7 +1694,10 @@ export class Engine {
 
   // `criteria` are the proposal's criteria as resolveCriteria() returned them:
   // a check that runs a command carries the definition the owner accepted.
-  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, criteria: Criterion[], contextVersions: ContextVersion[], revision = row.revision): WorkOrder {
+  // A change of `current` keeps its context, and what is not to be touched where the proposal does not speak of it; a draft
+  // holds the paths the owner wrote into the form, whatever the proposal says.
+  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, criteria: Criterion[], contextVersions: ContextVersion[], revision = row.revision, current: WorkOrder | null = null): WorkOrder {
+    const doNotTouch = current ? (proposal.doNotTouch ?? current.doNotTouch ?? []) : [...new Set([...pathsNotToTouch(row.originalRequest), ...(proposal.doNotTouch ?? [])])];
     return {
       schemaVersion: SCHEMA_VERSION,
       projectId: row.projectId,
@@ -1701,8 +1706,10 @@ export class Engine {
       source: { kind: row.sourceKind, interface: row.sourceInterface, requester: row.requester },
       originalRequest: row.originalRequest,
       goal: proposal.goal,
+      context: current ? (current.context ?? null) : (proposal.context ?? null),
       scope: proposal.scope,
       constraints: proposal.constraints,
+      doNotTouch,
       deliverables: proposal.deliverables,
       criteria,
       requiredCapabilities: proposal.requiredCapabilities,
@@ -1767,8 +1774,10 @@ export class Engine {
           const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
-          if (missing.length > 0 || resolved.problems.length > 0) {
-            const reasons = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...resolved.problems];
+          // The parser refuses a proposal that contradicts itself; here it is held against what the owner wrote.
+          const clash = notToBeTouched(workOrder.deliverables, workOrder.doNotTouch ?? []);
+          if (missing.length > 0 || resolved.problems.length > 0 || clash !== null) {
+            const reasons = [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...resolved.problems, ...(clash === null ? [] : [clash])];
             blockOrder(
               this.db,
               row,
@@ -2638,6 +2647,10 @@ export class Engine {
     const deliverables = agreement?.deliverables ?? [];
     const refusal = writeRefusal([rel, landing], latestCheckSet(this.db, order.projectId), { criteria: agreement?.criteria ?? [], deliverables }, root);
     if (refusal) return { ok: false, reason: 'protected', detail: refusal };
+    const kept = agreement?.doNotTouch ?? [];
+    if (withinDeliverables(landing, reachOf(root, kept)) || withinDeliverables(rel, kept)) {
+      return { ok: false, reason: 'out_of_scope', detail: `${rel} is not to be touched: the owner said so when the order was placed (${kept.join(', ')}). Reach the goal without a change there.` };
+    }
     if (!withinDeliverables(landing, this.reach(order, deliverables))) {
       const list = deliverables.map((d) => d.path).join(', ') || 'none';
       return {
@@ -2986,7 +2999,7 @@ export class Engine {
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
     const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row, proposal.deliverables), filesOf(this.db, row));
     // A judgment criterion that did not change keeps its procedure and its mark.
-    const proposed = this.workOrderFrom(row, proposal, current ? carryOver(current.criteria, resolved.criteria) : resolved.criteria, contextVersions, row.revision + 1);
+    const proposed = this.workOrderFrom(row, proposal, current ? carryOver(current.criteria, resolved.criteria) : resolved.criteria, contextVersions, row.revision + 1, current ?? null);
     const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
     // A criterion that could not be resolved was left out of `proposed`,
     // so the criteria may look unchanged: it is a change all the same.
@@ -3066,7 +3079,8 @@ export class Engine {
   // What keeps a proposed change from being approved as it stands.
   private obstaclesOf(proposal: ChangeProposal): string[] {
     const missing = this.missingForDispatch(proposal.draft);
-    return [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...proposal.problems];
+    const clash = notToBeTouched(proposal.draft.deliverables, proposal.draft.doNotTouch ?? []);
+    return [...(missing.length > 0 ? [`it lacks ${missing.join(', ')}`] : []), ...proposal.problems, ...(clash === null ? [] : [clash])];
   }
 
   // What the rules of the `change` gate say of a proposed change, and the gate they say it at.
@@ -6606,6 +6620,7 @@ function movedBetween(before: readonly ArtifactRef[], after: readonly ArtifactRe
 // command was copied from is where it came from, not what was agreed: the same
 // check from a file accepted later is the same criterion.
 function agreed(workOrder: WorkOrder, field: WorkOrderField): unknown {
+  if (field === 'doNotTouch') return [...(workOrder.doNotTouch ?? [])].sort();
   if (field !== 'criteria') return workOrder[field] ?? null;
   return workOrder.criteria.map((c) => (c.check.kind === 'command' ? { ...c, check: { ...c.check, registration: null } } : c));
 }

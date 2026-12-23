@@ -140,6 +140,8 @@ export interface SubmissionResult {
   state: OrderState;
   // Where the order works on a branch of its own: what it starts from, and what of the owner's work is not in it.
   startsFrom?: OrderStart;
+  // Paths that the form says are not to be touched and that the project does not have: misspelled, perhaps. Absent where there are none.
+  notFound?: string[];
 }
 
 export interface OrderStart {
@@ -490,8 +492,13 @@ export interface WorkOrder {
   source: OrderSource;
   originalRequest: string;
   goal: string | null;
+  // Why it is wanted and what is there already, as far as the owner said it. Absent on a revision stored before the form had it.
+  context?: string | null;
   scope: string | null;
   constraints: string[];
+  // Files and directories of the project that stay as they are: a write there is refused, whatever the deliverables cover.
+  // What else is to be avoided stands in words among the constraints, and nothing enforces it.
+  doNotTouch?: string[];
   deliverables: Deliverable[];
   criteria: Criterion[];
   requiredCapabilities: string[];
@@ -510,7 +517,7 @@ export interface WorkOrder {
 export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail' | 'take';
 
 // The agreement fields a proposed change can alter.
-export const WORK_ORDER_FIELDS = ['goal', 'scope', 'constraints', 'deliverables', 'criteria', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
+export const WORK_ORDER_FIELDS = ['goal', 'context', 'scope', 'constraints', 'doNotTouch', 'deliverables', 'criteria', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
 export type WorkOrderField = (typeof WORK_ORDER_FIELDS)[number];
 
 // The one decision an order is waiting for, and the commands that answer it.

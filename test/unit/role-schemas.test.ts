@@ -96,6 +96,9 @@ test('an answer with an unknown kind, an unnamed property or a value of the wron
 });
 
 // The proposal of a worker's schema with a criterion of every check, and a null scope.
+// What a draft says besides, and a change does not have to.
+const DRAFTED = { context: null, doNotTouch: [] };
+
 const EVERY_CHECK = {
   goal: 'Write the entry.',
   scope: null,
@@ -218,7 +221,7 @@ test('a proposal names a check by a name in the form of a registered one, at int
     stopConditions: [],
   });
   const answers = {
-    intake: [INTAKE_SCHEMA, (name: string) => ({ outcome: 'proposal', proposal: proposal(name) }), '$.proposal'],
+    intake: [INTAKE_SCHEMA, (name: string) => ({ outcome: 'proposal', proposal: { ...proposal(name), ...DRAFTED } }), '$.proposal'],
     work: [WORK_SCHEMA, (name: string) => ({ outcome: 'change', change: { reason: 'R', proposal: proposal(name) } }), '$.change.proposal'],
     resolve: [ROLE_SCHEMAS.resolve, (name: string) => ({ kind: 'change', proposal: proposal(name), reason: 'R' }), '$.proposal'],
   } as const;
@@ -229,12 +232,12 @@ test('a proposal names a check by a name in the form of a registered one, at int
 });
 
 test('an empty name is no fault where the check needs none, and is the service\'s to refuse where it does', () => {
-  const answer = (name: string | undefined) => ({ outcome: 'proposal', proposal: { ...EVERY_CHECK, criteria: EVERY_CHECK.criteria.map((c) => (c.check === 'command' || name === undefined ? c : { ...c, name })) } });
+  const answer = (name: string | undefined) => ({ outcome: 'proposal', proposal: { ...EVERY_CHECK, ...DRAFTED, criteria: EVERY_CHECK.criteria.map((c) => (c.check === 'command' || name === undefined ? c : { ...c, name })) } });
   const intake = { purpose: 'intake', workOrder: null } as unknown as ExecutorRequest;
   const read = (value: unknown) => parseExecutorResponse(toResponse(value as Record<string, unknown>, intake, { maxTokens: null, maxAttempts: 2 }, ['workspace.write']));
   assert.deepEqual(violations(INTAKE_SCHEMA, answer('')), []);
   assert.deepEqual(read(answer('')), read(answer(undefined)), 'it is read as one that was left out');
-  const unnamed = { outcome: 'proposal', proposal: { ...EVERY_CHECK, criteria: [{ id: 'D', expected: 'lints', check: 'command', name: '' }] } };
+  const unnamed = { outcome: 'proposal', proposal: { ...EVERY_CHECK, ...DRAFTED, criteria: [{ id: 'D', expected: 'lints', check: 'command', name: '' }] } };
   assert.deepEqual(violations(INTAKE_SCHEMA, unnamed), []);
   assert.throws(() => read(unnamed), /criteria\[0\]\.check\.name/);
 });

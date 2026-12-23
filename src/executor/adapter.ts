@@ -24,7 +24,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { canonicalDigest, normalizeRelativePath } from '../core/workspace.ts';
-import { CHECK_NAME } from '../project/checks-file.ts';
+import { CHECK_NAME, covers } from '../project/checks-file.ts';
 import type {
   ArbiterTools,
   ArbitrateRequest,
@@ -134,8 +134,11 @@ export interface ProposedCriterion {
 // identity, source, revision, authorization and context versions.
 export interface WorkOrderProposal {
   goal: string;
+  // These two may be left out: then the proposal says nothing of them, and what was agreed stays.
+  context?: string | null;
   scope: string | null;
   constraints: string[];
+  doNotTouch?: string[];
   deliverables: Deliverable[];
   criteria: ProposedCriterion[];
   requiredCapabilities: string[];
@@ -516,6 +519,15 @@ function parseCriterion(value: unknown, field: string): ProposedCriterion {
   return { id, expected, check: parsed as unknown as ToolCheck };
 }
 
+// What is wrong with deliverables that lie where nothing is to be touched, or null. A directory that holds such a place is fine.
+export function notToBeTouched(deliverables: readonly Pick<Deliverable, 'path'>[], doNotTouch: readonly string[]): string | null {
+  for (const { path } of deliverables) {
+    const kept = doNotTouch.find((place) => covers(place, path));
+    if (kept !== undefined) return `deliverables names ${path}, and doNotTouch says that ${kept} stays as it is`;
+  }
+  return null;
+}
+
 export function parseProposal(value: unknown): WorkOrderProposal {
   if (!isRecord(value)) fail('proposal must be an object');
   const budget = value.budget;
@@ -539,14 +551,21 @@ export function parseProposal(value: unknown): WorkOrderProposal {
   const criteria = value.criteria.map((c, i) => parseCriterion(c, `proposal.criteria[${i}]`));
   const ids = new Set(criteria.map((c) => c.id));
   if (ids.size !== criteria.length) fail('proposal.criteria ids must be unique');
+  const deliverables = value.deliverables.map((d, i) => {
+    if (!isRecord(d)) fail(`proposal.deliverables[${i}] must be an object`);
+    return { path: relPath(d.path, `proposal.deliverables[${i}].path`), description: str(d.description, `proposal.deliverables[${i}].description`) };
+  });
+  // A directory may be written with a slash at its end.
+  const doNotTouch = value.doNotTouch === undefined ? null : [...new Set(strList(value.doNotTouch, 'proposal.doNotTouch').map((p, i) => relPath(p.replace(/\/+$/, ''), `proposal.doNotTouch[${i}]`)))];
+  const clash = notToBeTouched(deliverables, doNotTouch ?? []);
+  if (clash !== null) fail(`proposal.${clash}`);
   return {
     goal: str(value.goal, 'proposal.goal'),
+    ...(value.context === undefined ? {} : { context: nullableStr(value.context, 'proposal.context') }),
     scope: nullableStr(value.scope, 'proposal.scope'),
     constraints: strList(value.constraints, 'proposal.constraints'),
-    deliverables: value.deliverables.map((d, i) => {
-      if (!isRecord(d)) fail(`proposal.deliverables[${i}] must be an object`);
-      return { path: relPath(d.path, `proposal.deliverables[${i}].path`), description: str(d.description, `proposal.deliverables[${i}].description`) };
-    }),
+    ...(doNotTouch === null ? {} : { doNotTouch }),
+    deliverables,
     criteria,
     requiredCapabilities: strList(value.requiredCapabilities, 'proposal.requiredCapabilities'),
     budget: { maxTokens: tokenCount(budget.maxTokens, 'proposal.budget.maxTokens'), maxAttempts },

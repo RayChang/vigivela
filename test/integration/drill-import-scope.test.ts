@@ -6,7 +6,7 @@
 // with file access would, with no check of its own.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LeftOutChange } from '../../src/core/contracts.ts';
@@ -51,11 +51,13 @@ test('only what the work order delivers is brought into the project; every other
     workCopyScript([
       {
         match: 'scoped work',
-        intake: [{ respond: 'proposal', proposal: proposal({ deliverables: deliver('a', 'tool.sh'), criteria: [fileExists('A', 'a/x.txt')] }) }],
+        intake: [{ respond: 'proposal', proposal: proposal({ deliverables: deliver('a', 'tool.sh'), criteria: [fileExists('A', 'a/x.txt')], doNotTouch: ['a/kept/', 'alias'] }) }],
         execute: [
           {
             respond: 'artifacts',
             edits: [
+              { path: 'a/kept/z.txt', content: 'touched\n' },
+              { path: 'a/real/z.txt', content: 'touched\n' },
               { path: 'a/x.txt', content: 'inside\n' },
               { path: 'a/old.txt', remove: true },
               { path: 'tool.sh', content: '#!/bin/sh\necho changed\n', executable: true },
@@ -69,8 +71,9 @@ test('only what the work order delivers is brought into the project; every other
         ],
       },
     ]),
-    { 'a/old.txt': 'old\n', 'tool.sh': '#!/bin/sh\necho first\n', 'keep.txt': 'keep\n', 'other.txt': 'original\n' },
+    { 'a/old.txt': 'old\n', 'a/kept/z.txt': 'as it was\n', 'a/real/z.txt': 'as it was\n', 'tool.sh': '#!/bin/sh\necho first\n', 'keep.txt': 'keep\n', 'other.txt': 'original\n' },
   );
+  symlinkSync('a/real', join(d.project, 'alias'));
   const orderId = await approved(d, 'Do the scoped work');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');
@@ -83,6 +86,7 @@ test('only what the work order delivers is brought into the project; every other
   assert.equal(existsSync(join(d.project, 'b')), false);
   assert.equal(read(d, 'keep.txt'), 'keep\n', 'a removal outside the deliverables is not applied');
   assert.equal(read(d, 'other.txt'), 'original\n');
+  assert.deepEqual([read(d, 'a/kept/z.txt'), read(d, 'a/real/z.txt')], ['as it was\n', 'as it was\n'], 'what is not to be touched is not, inside a deliverable and by the place a link leads to');
   assert.equal(existsSync(join(d.project, '.vigivela/checks.json')), false);
   assert.equal(existsSync(join(d.project, '.git')), false);
 
@@ -96,6 +100,8 @@ test('only what the work order delivers is brought into the project; every other
   assert.deepEqual(leftOutOf(r?.finalReview?.leftOut).sort(), [
     ['.git', 'write', 'not_regular'],
     ['.vigivela/checks.json', 'write', 'protected'],
+    ['a/kept/z.txt', 'write', 'out_of_scope'],
+    ['a/real/z.txt', 'write', 'out_of_scope'],
     ['b/y.txt', 'write', 'out_of_scope'],
     ['keep.txt', 'delete', 'out_of_scope'],
     ['other.txt', 'write', 'out_of_scope'],
@@ -106,8 +112,9 @@ test('only what the work order delivers is brought into the project; every other
   assert.equal(outside?.digest, digestOf('outside\n'));
   assert.equal(outside?.size, 8);
   assert.match(outside?.detail ?? '', /^b\/y\.txt is not among the deliverables of the approved work order \(a, tool\.sh\)\./);
+  assert.match(r?.finalReview?.leftOut?.find((c) => c.path === 'a/kept/z.txt')?.detail ?? '', /^a\/kept\/z\.txt is not to be touched: the owner said so when the order was placed \(a\/kept, alias\)\./);
   assert.match(r?.finalReview?.leftOut?.find((c) => c.path === '.vigivela/checks.json')?.detail ?? '', /is protected: it is part of the vigivela configuration of the project/);
-  assert.deepEqual(leftOutOf(closed.latestReview?.leftOut).length, 5, 'status shows them too');
+  assert.deepEqual(leftOutOf(closed.latestReview?.leftOut).length, 7, 'status shows them too');
 
   // The report a person reads names them.
   const text = await runCli(d.sb, d.project, ['report', orderId]);
@@ -118,7 +125,7 @@ test('only what the work order delivers is brought into the project; every other
 
   // The work copy is gone once its changes were brought in.
   assert.deepEqual(existsSync(join(d.sb.stateDir, 'work')) ? readdirSync(join(d.sb.stateDir, 'work')) : [], []);
-  assert.match(d.service.log(), new RegExp(`order ${orderId}: attempt 1: brought in 2 file\\(s\\), removed 1, left out 5`));
+  assert.match(d.service.log(), new RegExp(`order ${orderId}: attempt 1: brought in 2 file\\(s\\), removed 1, left out 7`));
 });
 
 test('a link, a second name for a file outside, and a pipe are never read: their content is nowhere in the project', async () => {

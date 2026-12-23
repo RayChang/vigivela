@@ -28,6 +28,7 @@ import {
   AnswerError,
   checksSection,
   contextSection,
+  INTAKE_ASKS,
   INTAKE_SCHEMA,
   failureKindIn,
   isRecord,
@@ -657,7 +658,7 @@ const INTAKE_SYSTEM = `You are the intake step of Vigivela, a service that turns
 
 You can look at the project with list_files and read_file; paths are relative to the project root. The service carries out each call and tells you when it does not allow one. Read what you need to understand the request and no more: every request you make is paid for by the person.
 
-Answer with a work order proposal. Answer with one question instead only when the request cannot become a checkable work order without something only the person can say. Do not ask what you can find in the project.`;
+${INTAKE_ASKS}`;
 
 const WORK_SYSTEM = `You are carrying out one work order for Vigivela, a service that has work done and then checks it itself. You reach the project only through these tools, and the service carries out each call:
 

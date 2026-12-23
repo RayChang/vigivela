@@ -225,10 +225,11 @@ test('an answer in strict form, nulls and all, comes back as the sample the orig
   const question = { question: 'q', evidence: [], expectedDecision: 'e', category: 'other' };
   const strictCriterion = { ...criterion, text: null, name: null, instructions: null, needsPerson: null };
   const strictProposal = { ...proposal, criteria: [strictCriterion] };
+  const drafted = { context: null, doNotTouch: ['src/old'] };
   const samples: [object, unknown, unknown][] = [
-    [INTAKE_SCHEMA, { outcome: 'proposal', proposal }, { outcome: 'proposal', proposal: strictProposal, question: null }],
+    [INTAKE_SCHEMA, { outcome: 'proposal', proposal: { ...proposal, ...drafted } }, { outcome: 'proposal', proposal: { ...strictProposal, ...drafted }, question: null }],
     [INTAKE_SCHEMA, { outcome: 'question', question }, { outcome: 'question', proposal: null, question }],
-    [WORK_SCHEMA, { outcome: 'change', change: { reason: 'r', proposal } }, { outcome: 'change', summary: null, question: null, stop: null, change: { reason: 'r', proposal: strictProposal } }],
+    [WORK_SCHEMA, { outcome: 'change', change: { reason: 'r', proposal } }, { outcome: 'change', summary: null, question: null, stop: null, change: { reason: 'r', proposal: { ...strictProposal, doNotTouch: null } } }],
     [WORK_SCHEMA, { outcome: 'done', summary: 's' }, { outcome: 'done', summary: 's', question: null, stop: null, change: null }],
   ];
   for (const [schema, sample, asStrict] of samples) assert.deepEqual(relaxed(asStrict, schema), sample);

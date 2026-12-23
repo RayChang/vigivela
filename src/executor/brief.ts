@@ -50,8 +50,10 @@ function toCheck(criterion: Record<string, unknown>): unknown {
 export function toProposal(proposal: Record<string, unknown>, limits: { budget: Budget; impactStudy: WorkOrder['impactStudy'] }, capabilities: readonly string[]): unknown {
   return {
     goal: proposal.goal,
+    ...(proposal.context === undefined ? {} : { context: proposal.context }),
     scope: proposal.scope ?? null,
     constraints: list(proposal.constraints),
+    ...(proposal.doNotTouch === undefined ? {} : { doNotTouch: list(proposal.doNotTouch) }),
     deliverables: list(proposal.deliverables),
     criteria: list(proposal.criteria).map((c) => {
       if (!isRecord(c)) throw new AnswerError('a criterion is not an object');
@@ -168,6 +170,7 @@ const PROPOSAL_SCHEMA = {
     goal: { type: 'string' },
     scope: { type: ['string', 'null'] },
     constraints: { type: 'array', items: { type: 'string' } },
+    doNotTouch: { type: 'array', items: { type: 'string' } },
     deliverables: {
       type: 'array',
       items: { type: 'object', properties: { path: { type: 'string' }, description: { type: 'string' } }, required: ['path', 'description'], additionalProperties: false },
@@ -197,9 +200,16 @@ const PROPOSAL_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+// A draft says each part of the form. A change has no say in the context, and one that leaves out what is not to be touched leaves it as agreed.
+const DRAFT_SCHEMA = {
+  ...PROPOSAL_SCHEMA,
+  properties: { ...PROPOSAL_SCHEMA.properties, context: { type: ['string', 'null'] } },
+  required: [...PROPOSAL_SCHEMA.required, 'context', 'doNotTouch'],
+} as const;
+
 export const INTAKE_SCHEMA = {
   type: 'object',
-  properties: { outcome: { type: 'string', enum: ['proposal', 'question'] }, proposal: PROPOSAL_SCHEMA, question: QUESTION_SCHEMA },
+  properties: { outcome: { type: 'string', enum: ['proposal', 'question'] }, proposal: DRAFT_SCHEMA, question: QUESTION_SCHEMA },
   required: ['outcome'],
   additionalProperties: false,
 } as const;
@@ -372,16 +382,22 @@ export function keptRequest<T extends object>(request: T): T {
   return { ...request, context: (context as ContextDocument[]).map((d) => ({ ...d, content: documentLine(d) })) };
 }
 
+// When the one who drafts asks, and how: afterwards nobody is there to be asked.
+export const INTAKE_ASKS = `Answer with a work order proposal. The person is there while you draft and not while the work is done, so ask now: answer with one question instead when something only they can say would change the result, or when the request cannot become a checkable work order without it. Put everything you need to know into that one question, in everyday words and in the language of the request; where it is more than one thing, each on a numbered line. Do not ask what you can find in the project, nor what you can well decide yourself: say in the constraints what you took for granted.`;
+
 export const PROPOSAL_RULES = `A proposal holds:
 
 - goal: what is true when the work is done, in one or two sentences.
+- context: why it is wanted and what is there already, as far as the person said it, or null. Add nothing of your own.
 - scope: what is in and what is out, or null.
-- constraints: what the work must respect.
+- constraints: what the work must respect, what the person wants avoided, and what you took for granted where the request leaves it open.
+- doNotTouch: the project-relative paths of files and directories that stay as they are; every change there is refused. List what the person says is not to be touched, by its place in the project. Where they describe it in words, look for it and list what you found; if you do not find it, make it a constraint and guess no path. Empty when they say nothing of the kind. A change of an agreement leaves it out, and has no context: both stay as agreed.
 - deliverables: the project-relative paths of every file or directory the work creates or changes, each with a short description. Only changes under these paths are brought into the project; a change anywhere else is left out. A directory covers everything under it. Keep them as narrow as the work allows.
 - criteria: how the service will check the result. Each has an id (A, B, ...), what is expected, and one check:
   - file_exists (give "path"), text_contains or text_absent (give "path" and "text"): the service runs these on the delivered files.
   - command (give "name"): a registered check from the list below, by its name. You cannot define a command.
   - human (give "instructions"): someone looks. Write the instructions for the owner of the project, who may not read code: what to open and do, and what they should see then, in everyday words and in the language of the request. Use it only where nothing above can show it. Set "needsPerson" to true only when a person, and not a reviewer who follows a written procedure, must judge it.
+  The request may be a filled form. Then each line under "Done looks like" becomes at least one criterion, checked as "Check your work" says, and what stands under "Avoid" becomes a constraint.
   Prefer checks the service can run, and make them ones that fail on the project as it is now and pass only when the work is done. Write no criterion that only certain files are changed: the service itself brings nothing in from outside the deliverables.
 - stopConditions: conditions under which the work must stop and go back to the person. May be empty.
 
@@ -405,8 +421,10 @@ export function agreementSection(order: WorkOrder, overriddenStops: readonly str
       `The work order (revision ${order.revision})`,
       [
         `Goal: ${order.goal ?? '(none)'}`,
+        ...(order.context ? [`Context: ${order.context}`] : []),
         `Scope: ${order.scope ?? '(not limited further)'}`,
         `Constraints:\n${bullets(order.constraints)}`,
+        ...(order.doNotTouch?.length ? [`Not to be touched (the service refuses every change there):\n${bullets(order.doNotTouch)}`] : []),
         `Deliverables:\n${bullets(order.deliverables.map((d) => `${d.path}: ${d.description}`))}`,
         `Criteria:\n${bullets(order.criteria.map((c) => `[${c.id}] ${c.expected} (${describeCheck(c)})`))}`,
         `Stop conditions:\n${bullets(order.stopConditions.map((c) => (overridden.has(c) ? `${c} (the person decided to go on past this one for this call: do not stop on it)` : c)))}`,
@@ -533,7 +551,7 @@ const negotiateSystem = (words: RoleToolWords): string => `You are the evaluator
 
 ${words.look} Read what you need and no more: every request you make is paid for by the person.
 
-Compare the draft with the person's own words. Object when a part of the request has no criterion that would show it was done; when a criterion could pass although the work was not done, or cannot be checked by a tool, a registered check or a procedure you could carry out yourself; when the deliverables are wider than the goal needs; or when the baseline shows that every criterion already passes, so the work would prove nothing. An objection names one field of the draft and says what it must say.
+Compare the draft with the person's own words. Object when a part of the request has no criterion that would show it was done; when a criterion could pass although the work was not done, or cannot be checked by a tool, a registered check or a procedure you could carry out yourself; when the deliverables are wider than the goal needs; when the person says that something is not to be touched or is to be avoided and the draft does not say it; or when the baseline shows that every criterion already passes, so the work would prove nothing. An objection names one field of the draft and says what it must say.
 
 When you agree, write for each criterion whose check is of kind "human" the procedure you will carry out to judge it: the commands you will run on the result and what you expect to observe. The commands you run see the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, so a procedure must not rely on version control: no git log, git show or git diff, nor the like of another system, and no command that needs the repository's history. What the work changed you will be told at the judgment: the service lists the files it delivers and, for a file that was there before, which lines are new. So a criterion that other files, or other parts of a file, stay as they were needs no person: its procedure is to read that list and to print the parts it speaks of. Write it so that it can fail. Take each value you expect from the request, or work it out step by step and check it again: a wrong one stands against good work. You will be held to it, and a pass will count only when it rests on a command the service ran for you. A criterion that only a person can judge (it needs a device, an account, a matter of taste, an effect outside the project) goes under needsPerson with the reason, and gets no procedure.
 

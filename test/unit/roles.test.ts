@@ -57,7 +57,7 @@ test('the evaluator at negotiation agrees, with procedures and marks for criteri
     [{ kind: 'agree', procedures: [{ criterionId: 'H1', procedure: ' ' }] }, /procedures\[0\]\.procedure must not be empty/],
     [{ kind: 'agree', procedures: [{ criterionId: 'H1', procedure: 'x'.repeat(8001) }] }, /at most 8000 characters/],
     [{ kind: 'object', objections: [] }, /objections must name at least one field/],
-    [{ kind: 'object', objections: [{ field: 'authorization', mustSay: 'x' }] }, /objections\[0\]\.field must be one of goal, scope/],
+    [{ kind: 'object', objections: [{ field: 'authorization', mustSay: 'x' }] }, /objections\[0\]\.field must be one of goal, context, scope/],
     [{ kind: 'object', objections: Array.from({ length: 65 }, () => ({ field: 'goal', mustSay: 'x' })) }, /objections must be an array of at most 64 entries/],
     [{ kind: 'approve' }, /unknown kind "approve"/],
     ['agree', /must be an object/],

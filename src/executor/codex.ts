@@ -3,7 +3,7 @@
 import type { Budget, UsageEntry, UsagePhase } from '../core/contracts.ts';
 import type { AgentChild, AgentSpawnOptions, AgentTools } from './agent-tools.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTools } from './adapter.ts';
-import { INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
+import { INTAKE_ASKS, INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { relaxed, strict } from './codex-schema.ts';
 import { codexTable, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
@@ -23,7 +23,7 @@ const roleWords: RoleToolWords = {
   commands: 'Use run_check for a criterion when needed, and cite only the run IDs you received.',
 };
 const CAPABILITIES = ['workspace.write'] as const;
-const INTAKE = 'You turn the request into a checkable Vigivela work order. Read what you need. Do not edit files. Ask one question only when the person must supply an answer. ' + LOOK;
+const INTAKE = 'You turn the request into a checkable Vigivela work order. Read what you need. Do not edit files. ' + INTAKE_ASKS + ' ' + LOOK;
 const WORK = 'You perform one approved Vigivela work order. ' + LOOK + ' Use replace_file with the digest returned by read_file, or null to create a new file. Only changes inside approved deliverables can be imported. No worker shell is available. If work requires a changed agreement, answer change. If a stop condition is met, repeat it with outcome stop. If only the person can answer, return question. Otherwise return done and summarize the changes.';
 
 export interface CodexSettings {

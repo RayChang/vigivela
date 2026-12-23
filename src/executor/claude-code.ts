@@ -37,6 +37,7 @@ import {
   contextSection,
   failureKindIn,
   keptRequest,
+  INTAKE_ASKS,
   INTAKE_SCHEMA,
   isRecord,
   JUDGE_COMMANDS_SCHEMA,
@@ -1399,7 +1400,7 @@ export function intakePrompt(request: ExecutorRequest): string {
   const parts = [
     `You are the intake step of Vigivela, a service that turns a person's request into a work order, has the work done, and checks the result itself. You are not doing the work now, and you cannot change files. The current directory is the project; read what you need to understand the request.
 
-Answer with a work order proposal. Answer with one question instead only when the request cannot become a checkable work order without something only the person can say. Do not ask what you can find in the project.`,
+${INTAKE_ASKS}`,
     ...shared(request),
   ];
   if (request.workOrder?.goal) {
