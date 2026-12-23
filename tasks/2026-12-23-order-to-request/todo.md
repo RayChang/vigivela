@@ -24,9 +24,24 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] Its second look: PASS. It ran the token over HTTP and `gh`/`glab` against stand-ins as well. What stays open by its word: the same change by somebody else, made at the remote between the last fetch and the first push, still counts as the merge; the scrub of a password was read and not run by it (`test/unit/remote.test.ts` runs it)
 - [x] The whole suite on both machines at `30a5d74`, slices 1 and 2 together, time budget ok and exit 0 on both. Linux: 1569 pass, 25 skip, 0 fail, 284.85 s. Mac: 1544 pass, 50 skip, 0 fail, 134.62 s
 - [x] What the Mac's earlier runs found: a check that calls git (see Open); a drill of the wall that killed the service before the watcher was gone, a fault of the drill (a delay put in on purpose failed the old order twice and the new one never); one unit test of 11 s, now with one clone for all its cases
-- [ ] One try at GitHub and one at GitLab, each with a private throwaway project of the user's and their word. Until then both count as not tried
+- [x] One try at GitHub, on the user's word, with plain git, a private throwaway project and the scripted executor (2026-12-23, build of `30a5d74`'s source, from Linux over SSH). See "The try at GitHub"
+- [ ] The same at GitLab, and with `gh`/`glab` named: each needs the user's word. Until then they count as not tried
+
+## The try at GitHub
+
+| What | Seen |
+|---|---|
+| `init --deliver request` | Named GitHub, the repository and `main` by itself; its dry push was let in, and nothing was sent |
+| The order | Pushed one branch with one commit; `main` there and the owner's own files untouched |
+| The address printed | The owner opened it signed in: title and text were filled in. They pressed "Create pull request" and merged with a merge commit |
+| The merge noticed | Merged 13:16:53Z, closed 13:20:12Z by the service's own look (every 5 minutes); nobody asked for the status in between. The commit in the report is the merge commit GitHub names |
+| Afterwards | Order `succeeded`; branch and worktree here removed; the branch at GitHub stays, for the owner to delete there |
+
+Two faults of the words found by it and put right: the address held brackets, where some terminals end a link; and two lines of `vigivela status` were called "request", so the second is now "pull request" or "merge request". Not covered: a squash or a rebase at GitHub, a password or token over HTTPS, a protected main line, a second person's commit.
 
 ## Open
+
+- An empty directory `orders/<order>` stays in the state directory after an order is closed (seen in the try at GitHub). Harmless; not looked into.
 
 - `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
 - Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
