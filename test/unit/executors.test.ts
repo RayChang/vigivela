@@ -151,7 +151,7 @@ test('while the release gate is open, Codex is reported with its reason even whe
     const account = (closed: boolean) => ({
       enabled: false,
       closed,
-      async probe() { return { status: 'unavailable' as const, program: null, version: null, billingSource: null, detail: reason }; },
+      async look() { return { status: 'unavailable' as const, program: null, version: null, billingSource: null, detail: reason }; },
     // A stand-in with only what the registry reads of an account; the class itself needs a service around it.
     }) as unknown as CodexAccount;
     const registry = (codex: CodexAccount) => new ExecutorRegistry(db, null,

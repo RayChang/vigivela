@@ -55,7 +55,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 
 ## 5. Smaller follow-ups, recorded and not checked again
 
-- A correction run for the judging roles and for the model API's worker; a drill of the evaluator at judgment (`tasks/2026-12-19-answer-shape-recovery/todo.md`).
+- A correction run for the model API's worker and for Codex. Claude Code's judging roles have one since branch `feature/evaluator-command-output` (0.2.1, `tasks/2026-12-23-release-0.2.1/todo.md`). A drill of the evaluator at judgment (`tasks/2026-12-19-answer-shape-recovery/todo.md`).
 - The model API's answer when a spend limit the owner set at the provider is reached blocks the order, where the spent monthly cap has it wait (`tasks/2026-12-20-model-api-cost-limits/todo.md`, Follow-ups).
 - The evaluator and the resolver at a used-up subscription limit: their call is not retried and a person decides. First follow-up of 26.
 - What Claude Code returns when the limit is reached: seen only shortly before it. `at-the-limit.sh` beside the draft of 26 shows it when the owner runs it then.
@@ -67,6 +67,10 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 - What the specification leaves for later stages (its two sentences that begin "Left for later stages").
 - The test suite's time budget knows a machine only by its system and its number of cores (`machineKey`, `scripts/test-budget.ts`), so any Linux machine with 4 cores is held to the figures of the one measured, and a slower one could be told it is too slow. Raised by the owner's question, 2026-12-23; idea: hold only a machine named by its owner to a budget.
 - A process whose start cannot be recorded is stopped without waiting, and the call's place can go before it is gone (`tasks/2026-12-21-work-copy-leftovers/todo.md`, F2). Fixed, on `develop` since 2026-12-23 (`5acf427`).
+- Found by the evaluator itself in the live check of 2026-12-23 (`tasks/2026-12-23-release-0.2.1/todo.md`), read in the code of today and not fixed:
+  - `writeRefusal` (`src/engine/registered.ts`) compares paths without regard to case where it lets a write through, too. On a file system that tells case apart, an order that lists `test/check.ts` may also write a protected `Test/check.ts`. Comparing so is right for refusing, not for allowing.
+  - `takeBaseline` (`src/engine/checks.ts`) leaves out of `uncheckedDeliverables` what a command check applies to; the specification and `src/core/contracts.ts` say "no tool criterion reads". One of the two is to be put right.
+- The evaluator sends work back for a fault that was in the file before the order, too. Nothing tells it which lines the order changed. Whether such a fault should return the work or only be noted is for the user.
 
 ## 6. Records that were behind
 
