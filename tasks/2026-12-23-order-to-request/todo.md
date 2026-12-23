@@ -125,7 +125,6 @@ Not covered at either service: closing a request on cancel, renewing one after a
 
 ## Open
 
-- An empty directory `orders/<order>` stays in the state directory after an order is closed (seen in the try at GitHub). Harmless; not looked into.
 
 - On the Mac there is no `glab`, and `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
 - Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
