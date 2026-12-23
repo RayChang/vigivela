@@ -23,9 +23,11 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 - [x] README opening; usage of `setup`, `login`, `logout`
 - [x] Release notes drafted (`release-notes.md`), the other branch's fixes marked as pending
 - [ ] The other branch on `develop`; rebase; its fixes into the notes
-- [ ] Upgrade tried: a `v0.1.0` state opened by 0.2.0
+- [x] Upgrade tried: a `v0.1.0` state opened by 0.2.0, and the old program refusing the new database
 - [ ] Verifier (fresh context)
 - [ ] Whole suites on Linux and the Mac at the release commit, budget green
 - [ ] Pre-push scan; push to `develop`; on the owner's word: tag, `main`, GitHub release
 
 ## Results
+
+- **Upgrade (2026-12-23 ~09:05, this machine, no model call).** `v0.1.0` built from `git archive v0.1.0` in the job scratchpad; state and runtime in `~/vigivela-codex-trial/upgrade/`. With 0.1.0: `init` of a throwaway project (`prj_01MAG6VH0KNX683STKJ8Z6XEZG`) and one order submitted (`ord_01MAG6VH5VEB3KPZBACZDKX2KJ`, left `received`: no executor is set up there); the database at migration 27 with 1 project and 1 order. With 0.2.0 (`003142a`): the service logged `service 0.2.0 listening`, `list` and `status` showed the same order; after its stop the database is at migration 30 with 1 project and 1 order. 0.1.0 again: the service exited at start with "The database … has migration version 30, but this build of vigivela supports up to 27. Install a newer vigivela; the database was not changed.", and the database's SHA-256 was the same before and after.
