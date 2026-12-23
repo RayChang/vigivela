@@ -25,4 +25,12 @@ The user's word, 2026-12-23: "好，補上舊錯只提醒的規則，用 Mac 重
 - [x] Second verifier round: PASS. Its remark that a correction run could move the mark from one finding to another is closed; a copy that fails together with a crash before the write is recorded stays open (both at once are needed)
 - [ ] Live: the 16 cases as orders that change a file (`live/build.py`), Claude Code and Codex
 - [x] The specification: this rule and the correction run of a role
-- [ ] Whole suites on Linux and the Mac
+- [x] Whole suites at `885f172`: Linux 1508 pass, 25 skip, 0 fail, 283.73 s; Mac 1483 pass, 50 skip, 0 fail, 146.87 s; both exit 0
+
+## Live with Codex, 2026-12-23
+
+The 16 cases as orders that fill in one function of a file that is there (`live/codex.jsonl`, 35k tokens an order). Bad: 8 of 8 returned, each for the planted fault. Clean: 6 allowed, 2 returned (9390: a criterion lists eight names and the new line lets one more family through; 6347: a criterion read to the letter against lines older than the work, a verdict `fail`, so D2).
+
+What this does not show: before the rule 5 of the 8 clean ones were returned, but those orders wrote the whole file, so the smaller task has its part in the difference. No finding was marked as older in any answer, so that path has run only in the tests.
+
+The first 11 cases with Claude Code ended at the plan's 5-hour limit; the rest follow after it resets.
