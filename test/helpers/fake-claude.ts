@@ -698,9 +698,10 @@ function seenBy(): Record<string, unknown> {
     markersFound: (script.markers ?? []).filter((m) => prompt.includes(m) || args.some((a) => a.includes(m)) || Object.values(process.env).some((v) => v?.includes(m))),
     stdin: prompt,
   };
-  // The standard input goes in only as far as the text of an answer can hold it.
+  // The standard input goes in only as far as the text of an answer can hold it: its beginning and its end.
   while (JSON.stringify(seen).length > 7000 && typeof seen.stdin === 'string') {
-    seen.stdin = seen.stdin.slice(0, Math.max(0, seen.stdin.length - 500));
+    const half = Math.max(0, Math.floor((seen.stdin.length - 500) / 2));
+    seen.stdin = seen.stdin.slice(0, half) + seen.stdin.slice(seen.stdin.length - half);
     seen.stdinCut = true;
   }
   return seen;

@@ -323,7 +323,8 @@ test('the run tool refuses an empty command and a twenty-first run in one call; 
 
 // --- 3. A fail returns the work ------------------------------------------------------------------
 
-test('a fail returns the work with the evaluator\'s note in the worker\'s next request, and so does a finding beside the criteria that pass; one older than the work does not: the candidate passes and the order closes', async () => {
+test('a fail returns the work with the evaluator\'s note in the worker\'s next request, and so does a finding beside the criteria that pass; one older than the work does not, nor one where the worker may no longer write: the candidate passes and the order closes', async () => {
+  const both = ['main.txt', 'side.txt'].map((path) => ({ path, description: path }));
   const { executorScript, requests } = await recording([
     scenario('fail then pass', {
       intake: [{ respond: 'proposal', proposal: proposal({ deliverables: ['result.txt', 'beside.txt'].map((path) => ({ path, description: path })), criteria: [contains('A', 'result.txt', 'alpha'), contains('B', 'beside.txt', 'torn'), human('H')], budget }) }],
@@ -333,6 +334,17 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor({ criterionId: 'H', verdict: 'fail', cite: true, note: 'It is rude.' }) },
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'beside.txt', what: 'Line 1 breaks off.' }] },
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'result.txt', what: 'Line 1 is misspelt.', before: true }] },
+      ],
+    }),
+    scenario('then narrowed', {
+      intake: [{ respond: 'proposal', proposal: proposal({ deliverables: both, criteria: [contains('A', 'main.txt', 'alpha'), contains('B', 'side.txt', 'torn'), human('H')], budget }) }],
+      execute: [
+        { when: { revision: 1 }, then: { ...artifacts(''), files: [write('main.txt', 'alpha rude\n'), write('side.txt', 'torn\n')] }, else: artifacts('alpha kind\n', undefined, [], 'main.txt') },
+        { respond: 'change', proposal: proposal({ deliverables: both.slice(0, 1), criteria: [contains('A', 'main.txt', 'alpha'), human('H')], budget }), reason: 'The file beside is not needed.' },
+      ],
+      judge: [
+        { respond: 'verdicts', run: catOf('main.txt'), verdicts: verdictsFor({ criterionId: 'H', verdict: 'fail', cite: true, note: 'It is rude.' }) },
+        { respond: 'verdicts', run: catOf('main.txt'), verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'side.txt', what: 'Line 1 breaks off.' }] },
       ],
     }),
   ]);
@@ -379,31 +391,14 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   assert.match(review?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.evidence?.observed ?? '', /There before this work, and not held against it: result\.txt: Line 1 is misspelt\./);
   // What was kept of the file for that goes with the order.
   assert.deepEqual(readdirSync(join(d.sb.stateDir, 'before')), []);
-});
 
-test('a fault in a file that the agreement no longer names is told and does not send the work back: nobody may write it', async () => {
-  const both = ['result.txt', 'beside.txt'].map((path) => ({ path, description: path }));
-  const { executorScript, requests } = await recording([
-    scenario('narrowed', {
-      intake: [{ respond: 'proposal', proposal: proposal({ deliverables: both, criteria: [contains('A', 'result.txt', 'alpha'), contains('B', 'beside.txt', 'torn'), human('H')], budget }) }],
-      execute: [
-        { when: { revision: 1 }, then: { ...artifacts(''), files: [write('result.txt', 'alpha rude\n'), write('beside.txt', 'torn\n')] }, else: artifacts('alpha kind\n') },
-        { respond: 'change', proposal: proposal({ deliverables: both.slice(0, 1), criteria: [contains('A', 'result.txt', 'alpha'), human('H')], budget }), reason: 'The file beside is not needed.' },
-      ],
-      judge: [
-        { respond: 'verdicts', run: CAT, verdicts: verdictsFor({ criterionId: 'H', verdict: 'fail', cite: true, note: 'It is rude.' }) },
-        { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'beside.txt', what: 'Line 1 breaks off.' }] },
-      ],
-    }),
-  ]);
-  const d = await setup(executorScript, rules());
-  const orderId = await submit(d, 'narrowed');
-  const asked = await until(d, orderId, 'the change to wait for a person', inState('waiting_for_person'));
-  await decideOk(d, 'approve', orderId, asked.stateVersion);
-  await until(d, orderId, 'closure', inState('closed'));
-  assert.deepEqual(kindsOf(d, orderId).filter((k) => k === 'correction'), ['correction'], 'only for the rude line');
-  assert.deepEqual((judgeRequests(requests).at(-1)?.artifacts as { path: string }[]).map((a) => a.path), ['result.txt', 'beside.txt'], 'the evaluator is told of it');
-  assert.match((await report(d, orderId)).report?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.evidence?.observed ?? '', /beside\.txt: Line 1 breaks off\./);
+  // The person takes a file out of the agreement that the first attempt wrote. The evaluator is told of it still.
+  const narrowed = await submit(d, 'then narrowed');
+  await decideOk(d, 'approve', narrowed, (await until(d, narrowed, 'the change to wait for a person', inState('waiting_for_person'))).stateVersion);
+  await until(d, narrowed, 'the second closure', inState('closed'));
+  assert.deepEqual(kindsOf(d, narrowed).filter((k) => k === 'correction'), ['correction'], 'only for the rude line');
+  assert.deepEqual((judgeRequests(requests).at(-1)?.artifacts as { path: string }[]).map((a) => a.path), ['main.txt', 'side.txt']);
+  assert.match((await report(d, narrowed)).report?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.evidence?.observed ?? '', /side\.txt: Line 1 breaks off\./);
 });
 
 // --- 4. What stays with a person --------------------------------------------------------------------
