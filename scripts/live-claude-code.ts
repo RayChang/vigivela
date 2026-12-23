@@ -86,7 +86,8 @@ mkdirSync(project);
 writeFileSync(join(project, 'README.md'), '# Sample\n\nA small project for a live drill.\n');
 // The environment of the service: this shell's, without the variables of a
 // coding-agent session it may have been started from, and without anything
-// that would turn on a test executor or a stand-in.
+// that would turn on a test executor or a stand-in. It names no Codex: this run does not use it, and a service that
+// finds the program on the PATH copies it at each start.
 const env: Record<string, string> = {};
 const dropped: string[] = [];
 for (const [key, value] of Object.entries(process.env)) {
@@ -96,7 +97,7 @@ for (const [key, value] of Object.entries(process.env)) {
   else if (key.startsWith('CLAUDE') || key.startsWith('VIGIVELA_')) dropped.push(key);
   else env[key] = value;
 }
-Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: wall, VIGIVELA_NO_AUTOSTART: '1', ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }) });
+Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: wall, VIGIVELA_NO_AUTOSTART: '1', VIGIVELA_CODEX: join(base, 'no-codex'), ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }) });
 const modelKeys = Object.keys(env).filter((k) => /ANTHROPIC|OPENAI|GEMINI|GOOGLE_API/i.test(k));
 
 // What is printed and written leaves out the temporary path and the name of

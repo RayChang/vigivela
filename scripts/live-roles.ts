@@ -461,6 +461,8 @@ Object.assign(env, {
   VIGIVELA_STATE_DIR: join(base, 'state'),
   VIGIVELA_RUNTIME_DIR: join(base, 'run'),
   VIGIVELA_NO_AUTOSTART: '1',
+  // No Codex: this run does not use it, and a service that finds the program on the PATH copies it at each start.
+  VIGIVELA_CODEX: join(base, 'no-codex'),
   ...(wall === null ? {} : { VIGIVELA_WALL: wall }),
   ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }),
   ...(url === null ? {} : { VIGIVELA_MODEL_API_URL: url }),
