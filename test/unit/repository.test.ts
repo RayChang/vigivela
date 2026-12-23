@@ -1,0 +1,239 @@
+// What Vigivela does in the owner's git repository, on real repositories: the
+// directory and branch of an order, its commit, and taking it into the main line.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { addOrderTree, commitPaths, copyIgnored, dropEmptyBranch, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, takeIn, type OrderTree } from '../../src/engine/repository.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+// The owner at their own terminal: hooks and settings of the repository apply.
+function owner(cwd: string, ...args: string[]): string {
+  const run = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(run.status, 0, `git ${args.join(' ')}: ${run.stderr}`);
+  return run.stdout.trim();
+}
+
+const put = (root: string, files: Record<string, string>): void => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+};
+
+interface Place {
+  // The repository, and the project in it.
+  top: string;
+  root: string;
+  prefix: string;
+  at: OrderTree;
+  // Written to by a hook of the repository, should one run.
+  hooked: string;
+  // The project in the order's tree.
+  files: string;
+}
+
+// A repository with one commit on main, a hook for everything a commit, a merge or a checkout would call, and the
+// directory of an order made from main.
+async function place(prefix = '', files: Record<string, string> = { 'a.txt': 'one\ntwo\nthree\n', 'b.txt': 'b\n', '.gitignore': 'node_modules/\n.env\nmemory/\n' }): Promise<Place> {
+  const base = await makeTempDir('vgv-repository-');
+  const top = join(base, 'repository');
+  const root = projectIn(top, prefix);
+  mkdirSync(root, { recursive: true });
+  owner(top, 'init', '-q', '-b', 'main');
+  owner(top, 'config', 'user.name', 'Owner');
+  owner(top, 'config', 'user.email', 'owner@example.invalid');
+  owner(top, 'config', 'commit.gpgSign', 'false');
+  put(root, files);
+  owner(top, 'add', '-A');
+  owner(top, 'commit', '-q', '-m', 'first');
+  const hooked = join(base, 'hooked');
+  for (const hook of ['pre-commit', 'commit-msg', 'post-commit', 'post-checkout', 'pre-merge-commit', 'post-merge', 'reference-transaction']) {
+    writeFileSync(join(top, '.git/hooks', hook), `#!/bin/sh\necho ${hook} >> '${hooked}'\n`);
+    chmodSync(join(top, '.git/hooks', hook), 0o755);
+  }
+  const at = { tree: join(base, 'state/orders/ord_1/tree'), branch: 'vigivela/ord_1' };
+  await addOrderTree(root, at, await mainLineCommit(root, 'main'));
+  return { top, root, prefix, at, hooked, files: projectIn(at.tree, prefix) };
+}
+
+const commit = async (p: Place, files: Record<string, string>, message = 'The order'): Promise<string> => {
+  put(p.files, files);
+  return (await commitPaths(p.files, Object.keys(files), message)).commit;
+};
+const read = (root: string, path: string): string => readFileSync(join(root, path), 'utf8');
+
+test('the main line is found, and every reason why a project cannot have orders on branches is told', async () => {
+  const { top, root } = await place();
+  const look = await lookAtRepository(root);
+  assert.deepEqual(look.ok && [look.repository.prefix, look.mainLine], ['', 'main']);
+  const reason = async (asked: string | null = null, at = root): Promise<string> => {
+    const l = await lookAtRepository(at, asked);
+    return l.ok ? 'ok' : l.reason;
+  };
+  assert.match(await reason('nowhere'), /no branch nowhere/);
+  assert.match(await reason(null, await makeTempDir('vgv-no-repository-')), /not in a git repository/);
+  owner(top, 'config', 'core.sparseCheckout', 'true');
+  assert.match(await reason(), /sparse/);
+  owner(top, 'config', 'core.sparseCheckout', 'false');
+  owner(top, 'branch', 'other');
+  assert.equal(await reason('other'), 'ok');
+  put(root, { '.gitattributes': '*.psd filter=lfs diff=lfs\n' });
+  owner(top, 'add', '-A');
+  owner(top, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'lfs');
+  assert.match(await reason(), /LFS/);
+  owner(top, 'update-index', '--add', '--cacheinfo', `160000,${owner(top, 'rev-parse', 'HEAD')},sub`);
+  owner(top, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'submodule');
+  assert.match(await reason(), /submodules/);
+});
+
+test('an order starts from the main line and not from what the owner has open, which is named', async () => {
+  const p = await place();
+  put(p.root, { 'a.txt': 'mine\n', 'new.txt': 'mine too\n', '.vigivela/policy.json': '{}' });
+  owner(p.top, 'checkout', '-q', '-b', 'mine');
+  assert.deepEqual(await notInOrder(p.root, 'main'), { files: ['a.txt', 'new.txt'], fileCount: 2, otherBranch: 'mine' });
+  assert.equal(read(p.files, 'a.txt'), 'one\ntwo\nthree\n');
+  assert.equal(existsSync(join(p.files, 'new.txt')), false);
+  assert.equal(statSync(join(p.files, '.git')).isFile(), true);
+});
+
+test('what git ignores is copied, but no secrets and no repository of its own', async () => {
+  const p = await place();
+  put(p.root, { 'node_modules/x/bin.js': '#!/usr/bin/env node\n', '.env': 'KEY=1\n', 'memory/note.md': 'n\n', 'memory/.git/HEAD': 'ref: x\n', 'node_modules/y/secrets/keys.env': 'K=1\n', 'open.txt': 'not ignored\n' });
+  chmodSync(join(p.root, 'node_modules/x/bin.js'), 0o755);
+  symlinkSync('../x/bin.js', join(p.root, 'node_modules/y/run'));
+  assert.equal(await copyIgnored(p.root, p.files, [join(p.root, 'node_modules/y/secrets')]), 3);
+  assert.equal(statSync(join(p.files, 'node_modules/x/bin.js')).mode & 0o777, 0o755);
+  assert.equal(readlinkSync(join(p.files, 'node_modules/y/run')), '../x/bin.js');
+  assert.equal(read(p.files, '.env'), 'KEY=1\n');
+  for (const absent of ['memory', 'node_modules/y/secrets', 'open.txt']) assert.equal(existsSync(join(p.files, absent)), false, absent);
+});
+
+test('only the files of the order are committed, once, with no hook of the repository', async () => {
+  const p = await place();
+  put(p.files, { 'a.txt': 'changed\n', 'made/new [1].txt': 'n\n', '.env': 'KEY=1\n', 'stray.txt': 'not of the order\n' });
+  rmSync(join(p.files, 'b.txt'));
+  const paths = ['a.txt', 'made/new [1].txt', 'b.txt', '.env', 'never-there.txt'];
+  const first = await commitPaths(p.files, paths, 'Put the menu right\n\nVigivela-Order: ord_1\n');
+  assert.deepEqual([first.made, first.ignored], [true, ['.env']]);
+  assert.deepEqual(owner(p.top, 'show', '--name-status', '--format=%an%n%B', p.at.branch).split('\n').filter((l) => l !== ''), ['Owner', 'Put the menu right', 'Vigivela-Order: ord_1', 'M\ta.txt', 'D\tb.txt', 'A\tmade/new [1].txt']);
+  assert.deepEqual(await commitPaths(p.files, paths, 'again'), { ...first, made: false });
+  assert.equal(existsSync(p.hooked), false);
+});
+
+test('taking in moves the main line forward and keeps what the owner has open', async () => {
+  const p = await place();
+  const head = await commit(p, { 'a.txt': 'one\ntwo\nTHREE\n', 'c.txt': 'c\n' });
+  put(p.root, { 'b.txt': 'mine\n', 'mine.txt': 'mine\n' });
+  assert.deepEqual(await takeIn(p.root, p.at, 'main'), { kind: 'taken', commit: head, already: false, merged: false });
+  assert.deepEqual([read(p.root, 'a.txt'), read(p.root, 'c.txt'), read(p.root, 'b.txt'), read(p.root, 'mine.txt')], ['one\ntwo\nTHREE\n', 'c\n', 'mine\n', 'mine\n']);
+  // Told twice, for instance because the service stopped after the first: it is in already.
+  assert.deepEqual(await takeIn(p.root, p.at, 'main'), { kind: 'taken', commit: head, already: true, merged: false });
+  assert.equal(existsSync(p.hooked), false);
+});
+
+test('taking in is refused where the owner has the same file open, and their text stays, whatever their settings', async () => {
+  const p = await place();
+  owner(p.top, 'config', 'merge.autoStash', 'true');
+  await commit(p, { 'a.txt': 'the order\n', 'mine.txt': 'the order\n' });
+  const main = owner(p.top, 'rev-parse', 'main');
+  put(p.root, { 'a.txt': 'mine\n' });
+  const changed = await takeIn(p.root, p.at, 'main');
+  assert.equal(changed.kind, 'refused');
+  assert.match(changed.kind === 'refused' ? changed.detail : '', /a\.txt/);
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', 'a.txt');
+  put(p.root, { 'mine.txt': 'mine\n' });
+  assert.equal((await takeIn(p.root, p.at, 'main')).kind, 'refused');
+  assert.deepEqual([read(p.root, 'mine.txt'), owner(p.top, 'rev-parse', 'main')], ['mine\n', main]);
+});
+
+test('the owner on another branch: the main line moves, and their branch and files stay as they are', async () => {
+  const p = await place();
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '-b', 'mine');
+  put(p.root, { 'a.txt': 'mine\n' });
+  const head = await commit(p, { 'a.txt': 'the order\n' });
+  const mine = owner(p.top, 'rev-parse', 'mine');
+  assert.deepEqual(await takeIn(p.root, p.at, 'main'), { kind: 'taken', commit: head, already: false, merged: false });
+  assert.deepEqual([owner(p.top, 'rev-parse', 'main'), owner(p.top, 'rev-parse', 'mine'), read(p.root, 'a.txt')], [head, mine, 'mine\n']);
+});
+
+test('the main line checked out in another worktree of the owner: its files follow', async () => {
+  const p = await place();
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '-b', 'mine');
+  const second = join(dirname(p.top), 'second');
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', second, 'main');
+  await commit(p, { 'a.txt': 'the order\n' });
+  assert.equal((await takeIn(p.root, p.at, 'main')).kind, 'taken');
+  assert.deepEqual([read(second, 'a.txt'), owner(second, 'status', '--porcelain'), read(p.root, 'a.txt')], ['the order\n', '', 'one\ntwo\nthree\n']);
+});
+
+test('a main line that moved on is brought into the order first; a conflict changes nothing', async () => {
+  const p = await place();
+  await commit(p, { 'a.txt': 'ONE\ntwo\nthree\n' });
+  put(p.root, { 'b.txt': 'moved on\n' });
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-am', 'moved on');
+  const taken = await takeIn(p.root, p.at, 'main');
+  assert.deepEqual([taken.kind, taken.kind === 'taken' && taken.merged], ['taken', true]);
+  assert.deepEqual([read(p.root, 'a.txt'), read(p.root, 'b.txt')], ['ONE\ntwo\nthree\n', 'moved on\n']);
+
+  await commit(p, { 'a.txt': 'ONE\ntwo\norder\n' });
+  put(p.root, { 'a.txt': 'ONE\ntwo\nowner\n' });
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-am', 'owner');
+  const before = [owner(p.top, 'rev-parse', 'main'), owner(p.top, 'rev-parse', p.at.branch)];
+  assert.deepEqual(await takeIn(p.root, p.at, 'main'), { kind: 'conflict', files: ['a.txt'] });
+  assert.deepEqual([owner(p.top, 'rev-parse', 'main'), owner(p.top, 'rev-parse', p.at.branch)], before);
+  assert.deepEqual([owner(p.at.tree, 'status', '--porcelain'), read(p.files, 'a.txt'), read(p.root, 'a.txt')], ['', 'ONE\ntwo\norder\n', 'ONE\ntwo\nowner\n']);
+  assert.equal(existsSync(p.hooked), false);
+});
+
+test('a main line under a rebase is left alone', async () => {
+  const p = await place();
+  await commit(p, { 'c.txt': 'c\n' });
+  owner(p.top, 'config', 'core.hooksPath', '/dev/null');
+  owner(p.top, 'checkout', '-q', '-b', 'onto');
+  put(p.root, { 'a.txt': 'onto\n' });
+  owner(p.top, 'commit', '-q', '-am', 'onto');
+  owner(p.top, 'checkout', '-q', 'main');
+  put(p.root, { 'a.txt': 'main\n' });
+  owner(p.top, 'commit', '-q', '-am', 'main');
+  const main = owner(p.top, 'rev-parse', 'main');
+  assert.notEqual(spawnSync('git', ['rebase', 'onto'], { cwd: p.top }).status, 0);
+  const taken = await takeIn(p.root, p.at, 'main');
+  assert.match(taken.kind === 'refused' ? taken.detail : '', /being rebased/);
+  assert.equal(owner(p.top, 'rev-parse', 'main'), main);
+});
+
+test('a project that is a part of its repository: only that part is seen, committed and taken in', async () => {
+  const p = await place('apps/web app');
+  put(p.top, { 'elsewhere.txt': 'mine\n' });
+  put(p.root, { 'a.txt': 'mine\n', '.env': 'KEY=1\n' });
+  const look = await lookAtRepository(p.root);
+  assert.equal(look.ok && look.repository.prefix, 'apps/web app');
+  assert.deepEqual((await notInOrder(p.root, 'main')).files, ['a.txt']);
+  assert.equal(await copyIgnored(p.root, p.files, []), 1);
+  await commit(p, { 'c.txt': 'c\n' });
+  assert.equal(owner(p.top, 'show', '--name-only', '--format=', p.at.branch), 'apps/web app/c.txt');
+  assert.equal((await takeIn(p.root, p.at, 'main')).kind, 'taken');
+  assert.deepEqual([read(p.root, 'c.txt'), read(p.root, 'a.txt')], ['c\n', 'mine\n']);
+});
+
+test('the directory of an order goes and its branch stays, unless it holds nothing of its own', async () => {
+  const p = await place();
+  const base = await mainLineCommit(p.root, 'main');
+  // Made again from the start: what a service that stopped in between had left is no obstacle.
+  writeFileSync(join(p.files, 'half.txt'), 'half made\n');
+  await addOrderTree(p.root, p.at, base);
+  assert.equal(existsSync(join(p.files, 'half.txt')), false);
+  await commit(p, { 'c.txt': 'c\n' });
+  assert.equal(await removeOrderTree(p.root, p.at.tree), true);
+  assert.equal(existsSync(p.at.tree), false);
+  assert.equal(await dropEmptyBranch(p.root, p.at.branch, base, 'main'), false);
+  await assert.rejects(addOrderTree(p.root, p.at, base), /other commits/);
+  owner(p.top, '-c', 'core.hooksPath=/dev/null', 'branch', '-f', p.at.branch, base);
+  assert.equal(await dropEmptyBranch(p.root, p.at.branch, base, 'main'), true);
+  assert.equal(owner(p.top, 'branch', '--list', 'vigivela/*'), '');
+  assert.equal(owner(p.top, 'worktree', 'list').split('\n').length, 1);
+});

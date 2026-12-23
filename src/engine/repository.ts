@@ -1,0 +1,404 @@
+// The git repository a project lies in, and what Vigivela does in it: a
+// worktree and a branch of its own for each order, commits of what the order
+// delivered, and bringing a branch into the main line when the owner takes it
+// in. Nothing here talks to a remote.
+//
+// The service runs outside the wall, and an agent may have changed the files
+// of the tree. So no hook runs, no file-system monitor is asked, nothing is
+// signed, and only named files are added. The owner's directory is written in
+// one place only: takeIn(), which leaves the decision to git (a fast-forward
+// that would touch what they have not committed is refused by it).
+import { execFile } from 'node:child_process';
+import { constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { chmod, copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { samePath } from './wall.ts';
+
+const TIMEOUT_MS = 120_000;
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+// Set for every call, over what the owner's own configuration says.
+const SETTINGS = [
+  'core.hooksPath=/dev/null',
+  'core.fsmonitor=false',
+  'core.quotePath=false',
+  'commit.gpgSign=false',
+  'gc.auto=0',
+  'maintenance.auto=false',
+  // With it git would stash what the owner has not committed and lay it back over the merge.
+  'merge.autoStash=false',
+  'merge.verifySignatures=false',
+  'rerere.enabled=false',
+  'advice.detachedHead=false',
+].flatMap((setting) => ['-c', setting]);
+
+export interface GitResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+// The owner's environment without what points git at another repository.
+function gitEnvironment(): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  return { ...env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' };
+}
+
+// Run git in `cwd`. It resolves for every exit of git itself; it rejects only when git could not be run or was stopped.
+export function git(cwd: string, args: readonly string[], input: string | null = null): Promise<GitResult> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'git',
+      [...SETTINGS, ...args],
+      { cwd, env: gitEnvironment(), timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8' },
+      (error, stdout, stderr) => {
+        const code = error === null ? 0 : (error as { code?: unknown }).code;
+        if (typeof code === 'number') resolve({ code, stdout, stderr });
+        else reject(new Error(code === 'ENOENT' && existsSync(cwd) ? 'git is not installed, or not on the PATH of the service.' : `git ${args[0] ?? ''} did not end: ${error?.message ?? 'unknown'}`));
+      },
+    );
+    child.stdin?.on('error', () => {}); // git may end before it has read its input
+    child.stdin?.end(input ?? '');
+  });
+}
+
+const firstLine = (text: string): string => text.trim().split('\n')[0] ?? '';
+
+// Run git and return what it printed; a failure is an error that says what git said.
+async function gitOrThrow(cwd: string, args: readonly string[], input: string | null = null): Promise<string> {
+  const { code, stdout, stderr } = await git(cwd, args, input);
+  if (code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-')) ?? ''} failed: ${firstLine(stderr) || firstLine(stdout) || `exit ${code}`}`);
+  return stdout;
+}
+
+const parts = (text: string): string[] => text.split('\0').filter((part) => part !== '');
+
+const branchRef = (branch: string): string => `refs/heads/${branch}`;
+
+async function commitOf(cwd: string, ref: string): Promise<string | null> {
+  const { code, stdout } = await git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  return code === 0 ? stdout.trim() : null;
+}
+
+async function isAncestor(cwd: string, older: string, newer: string): Promise<boolean> {
+  return (await git(cwd, ['merge-base', '--is-ancestor', older, newer])).code === 0;
+}
+
+// --- What repository a project lies in ------------------------------------------
+
+export interface Repository {
+  // The top directory of the owner's checkout.
+  top: string;
+  // Where the project lies in it: '' for the top itself, else a relative path without a slash at its end.
+  prefix: string;
+}
+
+export type RepositoryLook = { ok: true; repository: Repository; mainLine: string } | { ok: false; reason: string };
+
+// Whether orders of the project at `root` can have a directory and a branch of
+// their own, and which branch is its main line: the one asked for, else what
+// the remote calls its main branch, else `main` or `master`. Every reason why
+// not is a sentence for the owner.
+export async function lookAtRepository(root: string, asked: string | null = null): Promise<RepositoryLook> {
+  const no = (reason: string): RepositoryLook => ({ ok: false, reason });
+  const version = /(\d+)\.(\d+)/.exec((await git(root, ['--version'])).stdout);
+  // `rev-parse --path-format` and what a worktree needs are there since 2.31.
+  if (!version || Number(version[1]) * 1000 + Number(version[2]) < 2031) return no(`git ${version?.[0] ?? 'of an unknown version'} is too old: 2.31 or later is needed.`);
+  const found = await git(root, ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix']);
+  if (found.code !== 0) return no(/dubious ownership/.test(found.stderr) ? 'git refuses the repository because another user owns it.' : `${root} is not in a git repository.`);
+  const [inside, top = '', prefix = ''] = found.stdout.split('\n');
+  if (inside !== 'true') return no(`${root} is not in the files of a git repository.`);
+  const repository: Repository = { top, prefix: prefix.replace(/\/$/, '') };
+
+  const mainLine = await mainLineOf(root, asked);
+  if (mainLine === null) return no(asked === null ? 'The main line was not found: there is no branch main or master. Name it with --main-line <branch>.' : `There is no branch ${asked} on this machine with a commit.`);
+
+  if ((await commitOf(root, branchRef('vigivela'))) !== null) return no('The repository has a branch named vigivela, so git cannot make branches named vigivela/<order>. Rename it first.');
+  if ((await git(root, ['config', 'user.name'])).code !== 0 || (await git(root, ['config', 'user.email'])).code !== 0) return no('git does not know who you are, and the commits of an order carry your name. Set user.name and user.email with git config.');
+  if ((await git(root, ['config', '--type=bool', 'core.sparseCheckout'])).stdout.trim() === 'true') return no('The repository is checked out in part (a sparse checkout), which is not supported yet.');
+  const listed = parts(await gitOrThrow(root, ['ls-tree', '-r', '-z', '--full-tree', branchRef(mainLine)]));
+  if (listed.some((line) => line.startsWith('160000 '))) return no('The repository has submodules, which are not supported yet.');
+  if (listed.some((line) => /(^|\/)\.gitattributes$/.test(line.slice(line.indexOf('\t') + 1))) && (await git(root, ['grep', '-q', '-E', 'filter=lfs', branchRef(mainLine), '--', '.gitattributes', '**/.gitattributes'])).code === 0) {
+    return no('The repository keeps files in Git LFS, which is not supported yet.');
+  }
+  if (repository.prefix !== '' && !(await holds(root, mainLine, repository.prefix))) return no(`The main line ${mainLine} does not hold ${repository.prefix}, where the project lies.`);
+  return { ok: true, repository, mainLine };
+}
+
+async function holds(cwd: string, branch: string, path: string): Promise<boolean> {
+  const { code, stdout } = await git(cwd, ['cat-file', '-t', `${branchRef(branch)}:${path}`]);
+  return code === 0 && stdout.trim() === 'tree';
+}
+
+async function mainLineOf(root: string, asked: string | null): Promise<string | null> {
+  const candidates: string[] = [];
+  if (asked !== null) candidates.push(asked);
+  else {
+    const remote = await git(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+    if (remote.code === 0) candidates.push(remote.stdout.trim().replace(/^origin\//, ''));
+    candidates.push('main', 'master');
+  }
+  for (const branch of candidates) if ((await commitOf(root, branchRef(branch))) !== null) return branch;
+  return null;
+}
+
+// --- What the owner has that an order does not ------------------------------------
+
+export interface NotInOrder {
+  // Files of the project changed or new and not committed, relative to the project, at most `limit` of them.
+  files: string[];
+  fileCount: number;
+  // The branch the owner is on where it is not the main line; null on the main line. '' when they are on no branch.
+  otherBranch: string | null;
+}
+
+// What of the owner's work an order placed now does not see. Vigivela's own
+// files are not named: they are read in the project itself.
+export async function notInOrder(root: string, mainLine: string, limit = 20): Promise<NotInOrder> {
+  const listed = parts(await gitOrThrow(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal', '--', '.', ':(exclude).vigivela']));
+  const prefix = (await gitOrThrow(root, ['rev-parse', '--show-prefix'])).trim();
+  const files = listed.map((line) => line.slice(3)).map((path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path));
+  const on = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const branch = on.code === 0 ? on.stdout.trim() : '';
+  return { files: files.slice(0, limit), fileCount: files.length, otherBranch: branch === mainLine ? null : branch };
+}
+
+// --- The directory of an order ----------------------------------------------------
+
+export interface OrderTree {
+  // The worktree: the whole repository, as every worktree is.
+  tree: string;
+  // Its branch.
+  branch: string;
+}
+
+// Where the project lies in the worktree of an order.
+export const projectIn = (tree: string, prefix: string): string => (prefix === '' ? tree : join(tree, prefix));
+
+// Make the worktree of an order from `base`, on a new branch. What an earlier try
+// left (the service stopped in between) is removed first; a branch of the
+// name that has commits of its own is never thrown away.
+export async function addOrderTree(root: string, at: OrderTree, base: string): Promise<void> {
+  await removeOrderTree(root, at.tree);
+  const left = await commitOf(root, branchRef(at.branch));
+  if (left !== null && left !== base) throw new Error(`the branch ${at.branch} exists already with other commits`);
+  await mkdir(dirname(at.tree), { recursive: true, mode: 0o700 });
+  await gitOrThrow(root, ['worktree', 'add', '--quiet', ...(left === null ? ['--no-track', '-b', at.branch, at.tree, base] : [at.tree, at.branch])]);
+}
+
+export async function mainLineCommit(root: string, mainLine: string): Promise<string> {
+  const commit = await commitOf(root, branchRef(mainLine));
+  if (commit === null) throw new Error(`the main line ${mainLine} does not exist any more`);
+  return commit;
+}
+
+// Remove the worktree of an order; its branch stays. Whether it is gone.
+export async function removeOrderTree(root: string, tree: string): Promise<boolean> {
+  const known = (await worktrees(root)).some((w) => samePlace(w.path, tree));
+  if (known) await git(root, ['worktree', 'remove', '--force', '--force', tree]);
+  await rm(tree, { recursive: true, force: true }).catch(() => {});
+  // Files git could not remove left it registered: now that they are gone it can forget this one, and no other.
+  if (known && (await worktrees(root)).some((w) => samePlace(w.path, tree))) await git(root, ['worktree', 'remove', '--force', '--force', tree]);
+  return !existsSync(tree);
+}
+
+const samePlace = (a: string, b: string): boolean => {
+  const real = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      // A directory that is gone: by where its parent really lies.
+      try {
+        return join(realpathSync(dirname(path)), basename(path));
+      } catch {
+        return path;
+      }
+    }
+  };
+  return a === b || real(a) === real(b);
+};
+
+// Delete the branch of an order that holds nothing of its own: it is where the order
+// started, or the main line holds all of it. Whether it was deleted.
+export async function dropEmptyBranch(root: string, branch: string, base: string, mainLine: string): Promise<boolean> {
+  const at = await commitOf(root, branchRef(branch));
+  if (at === null) return true;
+  const main = await commitOf(root, branchRef(mainLine));
+  if (at !== base && !(main !== null && (await isAncestor(root, at, main)))) return false;
+  // With the commit that was looked at: a branch that moved meanwhile stays.
+  return (await git(root, ['update-ref', '-d', branchRef(branch), at])).code === 0;
+}
+
+// Copy what git ignores from the project into the project in an order's tree:
+// installed packages, `.env`. Without it neither a test nor the page starts.
+// Left out: what lies in `hidden`, any directory that is a repository or a
+// worktree of its own, what is not a file, a link or a directory, and what the
+// tree holds already. Returns how many files were copied.
+export async function copyIgnored(root: string, into: string, hidden: readonly string[]): Promise<number> {
+  const listed = parts(await gitOrThrow(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.']));
+  let copied = 0;
+  const walk = async (from: string, to: string): Promise<void> => {
+    if (hidden.some((dir) => samePath(dir, from))) return;
+    let stat;
+    try {
+      stat = await lstat(from);
+    } catch {
+      return; // gone since it was listed
+    }
+    try {
+      if (stat.isDirectory()) {
+        const names = await readdir(from);
+        if (names.includes('.git')) return;
+        await mkdir(to, { recursive: true });
+        for (const name of names) await walk(join(from, name), join(to, name));
+      } else if (existsAsEntry(to)) {
+        return;
+      } else if (stat.isSymbolicLink()) {
+        await mkdir(dirname(to), { recursive: true });
+        await symlink(readlinkSync(from), to);
+        copied += 1;
+      } else if (stat.isFile()) {
+        await mkdir(dirname(to), { recursive: true });
+        // A clone where the file system can: no second copy of the bytes until one of them changes.
+        await copyFile(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+        await chmod(to, stat.mode & 0o777);
+        copied += 1;
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOENT') throw error;
+    }
+  };
+  for (const entry of listed) {
+    const path = entry.replace(/\/$/, '');
+    if (path === '' || isAbsolute(path) || path.split('/').includes('..')) continue;
+    await walk(join(root, path), join(into, path));
+  }
+  return copied;
+}
+
+const existsAsEntry = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// --- The commit of an order -------------------------------------------------------
+
+export interface CommitResult {
+  // The commit the branch is at now.
+  commit: string;
+  // False when there was nothing new to commit.
+  made: boolean;
+  // Paths git ignores, which are therefore not in the branch.
+  ignored: string[];
+}
+
+// Commit `paths` (relative to the project, written or removed by the order) on
+// the order's branch, and nothing else that may lie in the tree. A second call
+// with nothing new makes no commit.
+export async function commitPaths(project: string, paths: readonly string[], message: string): Promise<CommitResult> {
+  const wanted = [...new Set(paths)].sort();
+  const ignored = wanted.length === 0 ? [] : parts((await git(project, ['check-ignore', '-z', '--stdin'], wanted.map((p) => `${p}\0`).join(''))).stdout);
+  const tracked = new Set(wanted.length === 0 ? [] : parts(await gitOrThrow(project, ['--literal-pathspecs', 'ls-files', '-z', '--', ...wanted])));
+  // A path that was never there and is not there now is nothing to git, which would refuse the whole call for it.
+  const known = wanted.filter((path) => !ignored.includes(path) && (existsAsEntry(join(project, path)) || tracked.has(path)));
+  if (known.length > 0) {
+    await gitOrThrow(project, ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], known.map((p) => `${p}\0`).join(''));
+  }
+  const staged = (await git(project, ['diff', '--cached', '--quiet'])).code !== 0;
+  if (staged) await gitOrThrow(project, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
+  return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged, ignored };
+}
+
+// --- Into the main line -----------------------------------------------------------
+
+export type TakeResult =
+  // The main line holds the order now (`already`: it did before this call).
+  | { kind: 'taken'; commit: string; already: boolean; merged: boolean }
+  // The order and the main line changed the same place. Nothing was changed.
+  | { kind: 'conflict'; files: string[] }
+  // git refused to move the main line. Nothing was changed.
+  | { kind: 'refused'; detail: string };
+
+// Bring the order's branch into the main line on this machine. If the main line
+// moved on since the order began, it is merged into the order's branch first,
+// in the order's own directory; a conflict there is undone. Then the main line
+// is moved forward, never otherwise than forward: in the directory that has it
+// checked out, wherever that is, so that its files follow; and by its name
+// alone where none has.
+export async function takeIn(root: string, at: OrderTree, mainLine: string): Promise<TakeResult> {
+  const main = await mainLineCommit(root, mainLine);
+  let head = await commitOf(root, branchRef(at.branch));
+  if (head === null) throw new Error(`the branch ${at.branch} does not exist any more`);
+  if (await isAncestor(root, head, main)) return { kind: 'taken', commit: main, already: true, merged: false };
+
+  const held = await heldByRebase(root, mainLine);
+  if (held !== null) return { kind: 'refused', detail: `${mainLine} is being rebased in ${held}. Finish or abort that first.` };
+
+  let merged = false;
+  if (!(await isAncestor(root, main, head))) {
+    const merge = await git(at.tree, ['merge', '--no-edit', '--no-ff', '--no-gpg-sign', '--no-verify', '-m', `Merge ${mainLine} into ${at.branch}`, main]);
+    if (merge.code !== 0) {
+      const files = parts((await git(at.tree, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout);
+      await git(at.tree, ['merge', '--abort']);
+      if (files.length > 0) return { kind: 'conflict', files };
+      return { kind: 'refused', detail: `${mainLine} could not be brought into the order: ${sentence(merge)}` };
+    }
+    head = (await gitOrThrow(at.tree, ['rev-parse', 'HEAD'])).trim();
+    merged = true;
+  }
+
+  const checkout = (await worktrees(root)).find((w) => w.branch === branchRef(mainLine) && existsSync(w.path));
+  const moved = checkout
+    ? await git(checkout.path, ['merge', '--ff-only', '--quiet', '--no-verify-signatures', head])
+    : // Only from the commit that was looked at: another move of the main line meanwhile is not lost.
+      await git(root, ['update-ref', '-m', `vigivela: take in ${at.branch}`, branchRef(mainLine), head, main]);
+  if (moved.code !== 0) return { kind: 'refused', detail: sentence(moved) };
+  return { kind: 'taken', commit: head, already: false, merged };
+}
+
+// What git said, as one line: its first line, and the files it names under it.
+function sentence(result: GitResult): string {
+  const lines = (result.stderr.trim() || result.stdout.trim()).split('\n');
+  const named = lines.filter((line) => line.startsWith('\t')).map((line) => line.trim());
+  const first = (lines.find((line) => /^(error|fatal):/.test(line)) ?? lines[0] ?? '').replace(/^(error|fatal): /, '').trim();
+  return named.length > 0 ? `${first} ${named.join(', ')}` : first;
+}
+
+interface Worktree {
+  path: string;
+  // The full ref checked out there; null where none is.
+  branch: string | null;
+}
+
+async function worktrees(root: string): Promise<Worktree[]> {
+  const found: Worktree[] = [];
+  for (const line of (await gitOrThrow(root, ['worktree', 'list', '--porcelain'])).split('\n')) {
+    if (line.startsWith('worktree ')) found.push({ path: line.slice('worktree '.length), branch: null });
+    const last = found.at(-1);
+    if (last && line.startsWith('branch ')) last.branch = line.slice('branch '.length);
+  }
+  return found;
+}
+
+// A rebase of the main line leaves no worktree on it, and sets it from what it
+// kept when it ends: a move in between would be lost. The directory of one under way, or null.
+async function heldByRebase(root: string, mainLine: string): Promise<string | null> {
+  for (const { path } of await worktrees(root)) {
+    if (!existsSync(path)) continue;
+    for (const state of ['rebase-merge', 'rebase-apply']) {
+      const at = await git(path, ['rev-parse', '--path-format=absolute', '--git-path', `${state}/head-name`]);
+      if (at.code !== 0) continue;
+      try {
+        if (readFileSync(at.stdout.trim(), 'utf8').trim() === branchRef(mainLine)) return path;
+      } catch {
+        // No rebase there.
+      }
+    }
+  }
+  return null;
+}
