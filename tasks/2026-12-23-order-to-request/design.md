@@ -1,6 +1,6 @@
 # 0.3.0: from an order to a request the owner merges (design)
 
-Status: **proposal, 2026-12-23. Nothing is built and no document in `docs/` is changed.** It carries out the part "0.3.0" of [the plan](../2026-12-23-direction/plan.md). Decisions are cited by their number there ([todo.md](../2026-12-23-direction/todo.md)), words as in [the glossary](../2026-12-23-direction/glossary.md). Code was read at `8c79151`.
+Status: **agreed in principle by the user, 2026-12-23,** with one change of theirs: GitHub is not the only place, GitLab is served too, and Vigivela finds out which one a project uses. Slice 1 is being built; no document in `docs/` is changed. It carries out the part "0.3.0" of [the plan](../2026-12-23-direction/plan.md). Decisions are cited by their number there ([todo.md](../2026-12-23-direction/todo.md)), words as in [the glossary](../2026-12-23-direction/glossary.md). Code was read at `8c79151`.
 
 ## One order, as the owner meets it
 
@@ -18,21 +18,46 @@ Status: **proposal, 2026-12-23. Nothing is built and no document in `docs/` is c
 - `order.observe` can record a defect found later, but no command of the CLI reaches it, and one recorded defect puts the whole project back to a person (`handleObserve`).
 - Nothing looks at what an order wrote for a secret. It was not needed while nothing left the machine.
 
-## Three questions for the user
+## The three questions, as the user decided them (2026-12-23)
 
-| | Recommended | Instead | Why |
-|---|---|---|---|
-| **1. With whose permission is a request opened?** | The GitHub login the owner already has in GitHub's own program, `gh` | A token made for Vigivela, limited to chosen projects | Nothing to make or renew, and no window of a password manager comes up at night. The login can do more than Vigivela needs, so Vigivela keeps itself to a few acts: push branches named `vigivela/…`, open, update and close its own requests. It never merges, never forces, never writes the main line. Coding agents never see the login: the walls show only what is listed and close the Mac's keychain, and a test of slice 2 proves it for this login. To say yes at `init` is the owner's word for this one kind of act outside the project. A token can be offered later |
-| **2. How is a merge noticed?** | The service asks GitHub every five minutes while a request is open, and at `status` and `list` | Only when the owner next uses Vigivela | The report and the numbers are right without the owner doing anything. No request open, no question asked |
-| **3. A project without GitHub?** | The result lies on a branch of its own on this machine, and `vigivela take <order>` brings it into the main line | Write it straight into the directory, as today | The owner's directory changes only at their word, as with a merge |
+| | Decided | Why |
+|---|---|---|
+| **1. With whose permission is a request opened?** | The login the owner already has in the program of the service they use: `gh` for GitHub, `glab` for GitLab. A token made for Vigivela comes later | Nothing to make or renew, and no window of a password manager comes up at night. The login can do more than Vigivela needs, so Vigivela keeps itself to a few acts: push branches named `vigivela/…`, open, update and close its own requests. It never merges, never forces, never writes the main line. Coding agents never see the login: the walls show only what is listed and close the Mac's keychain, and a test of slice 2 proves it for both programs. To say yes at `init` is the owner's word for this one kind of act outside the project |
+| **2. How is a merge noticed?** | Vigivela asks the service the project uses, every five minutes while a request is open, and at `status` and `list` | The report and the numbers are right without the owner doing anything. No request open, no question asked |
+| **3. A project on neither?** | The result lies on a branch of its own on this machine, and `vigivela take <order>` brings it into the main line | The owner's directory changes only at their word, as with a merge |
+
+"Request" means a pull request at GitHub and a merge request at GitLab. The program says the word of the service.
 
 ## The design
 
+### Which service a project uses
+
+Found out at `init`, shown to the owner with the rest, and kept with the project. `init` run again looks again.
+
+1. **The remote:** the one the main line follows; else `origin`; else the only one there is. Where that leaves more than one, the owner is asked.
+2. **Its host,** from any of the forms git takes (`https://`, `ssh://`, `git@host:path`). A name that is only an alias in the owner's SSH settings is resolved with `ssh -G`, which connects to nothing. `ssh.github.com` and `altssh.gitlab.com` count as the services they belong to.
+3. **The service:** `github.com` is GitHub and `gitlab.com` is GitLab. Any other host may be a company's own GitLab or GitHub, and its name proves nothing, so the two programs are asked which of them has a login for it (`gh auth status --json hosts`; `glab auth status --all --output json`, which also names a host's SSH name, port and path). If exactly one has, that is the service. If none or both have, the owner is asked: GitHub, GitLab, or neither.
+4. **Neither** (Bitbucket, a plain git server, no remote): this machine, as in question 3.
+5. **The program is missing or not logged in:** `init` names what to install or type, and results stay on this machine until `init` finds it working. It is never put in silently as "neither".
+
+Both services stand behind one small interface with five acts: is the login good, push a branch, find or open the request of a branch, look at it, close it or renew its text. Nothing else in Vigivela knows which one it is.
+
+| | GitHub | GitLab |
+|---|---|---|
+| Login for the push over HTTPS | `gh auth git-credential` | `glab auth git-credential` |
+| Open | `gh pr create --repo --head --base --title --body-file -` | `glab mr create --repo --source-branch --target-branch --title --description-file - --yes` |
+| Find the one of a branch | `gh pr list --head <branch> --state all --json …` | `glab mr list --source-branch <branch> --all --output json` |
+| Look | `gh pr view <number> --json …`: `state`, `mergedAt`, `mergeCommit`, `headRefOid`, `mergeable` | `glab mr view <number> --output json`: `state`, `merged_at`, `merge_commit_sha` or `squash_commit_sha`, `sha`, `has_conflicts` |
+| Renew the text, close | `gh pr edit --body-file -`, `gh pr close` | `glab mr update --description-file - --yes`, `glab mr close` |
+| Runs at the service when a branch arrives | `.github/` | `.gitlab-ci.yml`, `.gitlab/` |
+
+The column of GitHub was tried as far as a dry run. **The one of GitLab is from the documentation of `glab` and of GitLab's API only (read with `find-docs`, 2026-12-23); `glab` is installed on neither machine.** GitLab works out whether a request can be merged only after a while, so one answer of "conflict" is not enough: it is told when two looks in a row say it.
+
 ### 1. A directory of its own for each order
 
-- When an order is placed the service makes a git worktree from the newest main line, on the branch `vigivela/<order>`, **in its own state directory**: inside the project, the project's tools (lint, tests) would walk into it. With GitHub the main line is fetched first and is GitHub's; if that fails, the last one known is used and `submit` says so. The commit it starts from is recorded and does not change while the order runs.
+- When an order is placed the service makes a git worktree from the newest main line, on the branch `vigivela/<order>`, **in its own state directory**: inside the project, the project's tools (lint, tests) would walk into it. Where there is a remote the main line is fetched first and is the remote's; if that fails, the last one known is used and `submit` says so. The commit it starts from is recorded and does not change while the order runs.
 - **Files git ignores are copied from the project as they lie** (installed packages, `.env`), as every work copy does today: without them neither a test nor the page starts. Left out: `.vigivela/secrets`, and any directory that is a repository of its own. This comes on top of the copy each call of an agent or evaluator gets today: with 1.2 GB of packages (48,959 entries) one `createWorkCopy` took 11.2 s here and the comparison after it 4.3 s, so about a minute of copying for an order without rework. The packages fit what lies in the owner's directory, which may differ from the commit.
-- **What the owner has not committed is not in the order**, nor are commits GitHub does not have yet. `submit` says so and names them.
+- **What the owner has not committed is not in the order**, nor are commits that only this machine has where there is a remote. `submit` says so and names them.
 - `orderRoot(order)` takes the place of the project's root wherever the files of an order are meant: the baseline, the source of a work copy, the import, the checks, what the evaluators are shown, the case kept of a failed delivery. What the owner accepted (checks, policy, sources, secrets) is read in the project as before. Slice 1 begins with a list of every use and its side.
 - Where the project is a part of its repository, `orderRoot` is that part of the worktree. The bound of the order lies there, as today.
 - The service still works one order at a time. An order may start while another waits to be merged; it starts from the main line and does not hold the other's work.
@@ -45,7 +70,7 @@ Status: **proposal, 2026-12-23. Nothing is built and no document in `docs/` is c
 - **The form:** goal, context, done looks like, check your work (how each point of the former is checked), avoid; what is unclear is asked first. One sentence is enough; `--file` takes a filled form and `--form` prints an empty one. In the record these are `goal`, a new optional `context`, `criteria`, `constraints` and `openQuestions`. **"Avoid" has two parts:** files not to be touched, a list of paths, where a write is refused; and anything else, in words, which is told to the agent and to both evaluators and which nothing enforces. A path is never guessed out of the words: Vigivela proposes the list when it fills in the form, and the owner sees it before the start. The first part is a new optional field.
 - **`submit` stays in a terminal** until the order starts: it asks the open questions and takes the answers. Whoever leaves earlier is told by a notice, as today. A script gets the ID at once, as today.
 - **It starts by itself** when the form is filled, each "done looks like" can be checked, the evaluator agreed to the draft (as today) and no question is open.
-- `vigivela init` asks four things, all with an answer proposed: where results go (the project on GitHub and its main line, or this machine); whether Vigivela may start, check and deliver by itself (this accepts the new basic policy); which command starts the page; and, without git, whether to make a repository. It tries the GitHub login where the service runs, and says when the project is public, because then every request is too. A project registered before keeps its ways until its owner runs `init` again.
+- `vigivela init` asks four things, all with an answer proposed: where results go (the service found, the project and its main line there, or this machine); whether Vigivela may start, check and deliver by itself (this accepts the new basic policy); which command starts the page; and, without git, whether to make a repository. It tries the login of `gh` or `glab` where the service runs, and says when the project is public, because then every request is too. A project registered before keeps its ways until its owner runs `init` again.
 
 ### 3. Judging, before a request exists
 
@@ -63,10 +88,10 @@ Status: **proposal, 2026-12-23. Nothing is built and no document in `docs/` is c
 In this order, each act recorded before it is made, so that after a stop nothing is made twice (a request is first looked for by its branch):
 
 1. **Search for secrets** in the changes and in the text: the values of the project's and the machine's key files and of copied `.env` files (12 characters or more), and what has the shape of a key. A find sends nothing; the work goes back once with the place and never the value, and the second time the owner is told.
-2. **`.github/` is protected.** What lies there runs at GitHub with the project's secrets as soon as a branch arrives. An order that is to change it needs the owner's yes at the start. This is a new rule. It does not cover all: a workflow that is there already also runs what the agent changed elsewhere. `init` says so where a project has workflows.
+2. **What the service runs is protected:** `.github/`, or `.gitlab-ci.yml` and `.gitlab/`. It runs there with the project's secrets as soon as a branch arrives. An order that is to change it needs the owner's yes at the start. This is a new rule. It does not cover all: a workflow that is there already also runs what the agent changed elsewhere. `init` says so where a project has workflows.
 3. **Commit** with the owner's name from git, the goal as its title and the order's ID at its end. It is not signed.
-4. **Push** over HTTPS with `gh` as the helper for the login, no terminal prompt, and a time limit. Tried with `--dry-run` on this server without any SSH key: accepted, nothing sent.
-5. **Open the request.** If GitHub cannot be reached it is tried again, longer apart each time. If the login does not work the owner is told what to type. The order is finished meanwhile and `vigivela take` works.
+4. **Push** over HTTPS with `gh` or `glab` as the helper for the login, no terminal prompt, and a time limit. Tried with `gh` and `--dry-run` on this server without any SSH key: accepted, nothing sent.
+5. **Open the request.** If the service cannot be reached it is tried again, longer apart each time. If the login does not work the owner is told what to type. The order is finished meanwhile and `vigivela take` works.
 
 **The text is drawn from the same function as the `DeliveryReport`.** There is one document and not two: this text is the draft of the report, and the report written when the order closes holds the same points and adds what became of them. The row in `reports` is written at the close, as today, because it is written once and never changed. The text says what this does; what was not confirmed and how to try it; what was confirmed and by what; how to have a look; the order's ID. No path of the machine, no usage, no account. It is in the language of the order, with fixed headings in English and in Traditional Chinese.
 
@@ -76,11 +101,11 @@ In this order, each act recorded before it is made, so that after a stop nothing
 
 | What happens | What Vigivela does |
 |---|---|
-| Merged at GitHub, in any of its ways | Closes the order as succeeded and writes the report, with the time and the commit, and any commit somebody else added before the merge |
-| GitHub says that it cannot be merged for a conflict | Tells the owner once, and no more: they merge by hand, or cancel and place the order again |
+| Merged at the service, in any of its ways | Closes the order as succeeded and writes the report, with the time and the commit, and any commit somebody else added before the merge |
+| The service says that it cannot be merged for a conflict | Tells the owner once, and no more: they merge by hand, or cancel and place the order again |
 | Closed there without a merge, or `vigivela cancel` | Closes the order as cancelled, with a report; `cancel` closes the request too |
 | `vigivela return <order> "…"` | The same order goes on, with another commit on the same branch and the text renewed. Commits somebody else added to the branch are taken in first; nothing is overwritten |
-| `vigivela take <order>` (no GitHub) | Brings the main line into the order's directory if it moved on, then moves the main line forward, also when the owner is on another branch, whose files stay as they are. A conflict is undone and told. git itself refuses where the owner's unsaved work touches the same file |
+| `vigivela take <order>` (this machine only) | Brings the main line into the order's directory if it moved on, then moves the main line forward, also when the owner is on another branch, whose files stay as they are. A conflict is undone and told. git itself refuses where the owner's unsaved work touches the same file |
 
 Between the delivery and the merge the order stays open, in the state `waiting_for_person` with a pending decision of a new kind; `return` and `cancel` learn it. This wait is no disturbance and is not counted as one.
 
@@ -106,7 +131,7 @@ The steps of `take` were tried in throwaway repositories with the main line chec
 
 ## Old rules in the way
 
-The user agreed on 2026-12-23 that no old mechanism goes without their word. **None is removed here; five are changed**, only in projects that said yes at `init`. Each follows from a decision of the user's, and each needs their yes:
+The user agreed on 2026-12-23 that no old mechanism goes without their word. **None is removed here; five are changed**, only in projects that said yes at `init`. Each follows from a decision of the user's. They agreed to them in principle on 2026-12-23:
 
 | Today | From 0.3.0 | Follows from |
 |---|---|---|
@@ -116,7 +141,7 @@ The user agreed on 2026-12-23 that no old mechanism goes without their word. **N
 | A change the rules do not allow waits for the owner | It is refused and the work goes on | 1 |
 | A point that needs a person stops the order | It is delivered as unconfirmed | 2 |
 
-**One decision is softened, for the user to confirm:** 21 says a project needs git. Here a directory without git goes on as in 0.2 (the owner approves, files are written in place), and git is needed only to deliver by itself. It costs nothing, takes nothing away, and the PRD's "outside Git" stays true.
+**One decision is softened, agreed the same way:** 21 says a project needs git. Here a directory without git goes on as in 0.2 (the owner approves, files are written in place), and git is needed only to deliver by itself. It costs nothing, takes nothing away, and the PRD's "outside Git" stays true.
 
 ## What stays and what is added in the records
 
@@ -128,11 +153,12 @@ The user agreed on 2026-12-23 that no old mechanism goes without their word. **N
 - **The agent still runs no command.** It cannot install a package, so an order that needs a new one ends as "could not be finished". That a command can be run for it safely was shown on Linux (`tasks/2026-12-23-release-0.2.3/experiments/results.md`). It stays a candidate, as agreed, and is the first one to expect after the ten orders.
 - **Nobody opens the page in a browser before delivery.** Two evaluators read and run commands; a wrong screen can pass both. The request says so for every order that changes a screen.
 - **Two evaluators can miss the same fault.** Of 44 bad files with vaguely worded criteria that one model had let through, a stronger one still accepted 18, asked the wider question that the evaluator asks since 0.2.1 (38 with the one before).
-- GitHub's own checks on the request are not read, nor are comments; `vigivela return` is the way back.
-- **A project's workflows at GitHub run on the branch,** with what the agent changed and with whatever secrets they are given, as they would for anybody's branch there.
+- The service's own checks on the request are not read, nor are comments; `vigivela return` is the way back.
+- **A project's workflows or pipelines at the service run on the branch,** with what the agent changed and with whatever secrets they are given, as they would for anybody's branch there.
 - With the model API nothing of this was tried; the same rules hold.
 - Submodules and files kept in Git LFS are not supported; `init` says so and the project goes on as in 0.2.
 - After `take` with a moved main line, the checks are not run again on the two together.
+- A company's own GitHub is reached at `https://` and its host's name only. For a GitLab the port and path come from `glab`.
 
 ## Left out, as the plan has it
 
@@ -143,7 +169,7 @@ The user agreed on 2026-12-23 that no old mechanism goes without their word. **N
 Each leaves the product working and is verified by a fresh agent; both suites at the end of 2, 3 and 5. Nothing is released before all five are done.
 
 1. **The order's own directory** and `vigivela take`, behind the project's setting. Drills: the owner on another branch, a project that is part of its repository, the owner's unsaved work kept, a stop at each step, an order that starts while another waits.
-2. **GitHub:** the search for secrets, commit, push, request, noticing the merge, `return`. The tests use a stand-in for `gh`. One live try needs a private throwaway project on the user's GitHub, **and their word**.
+2. **The service:** which one it is, the search for secrets, commit, push, request, noticing the merge, `return`. GitHub and GitLab both, tested with stand-ins for `gh` and `glab`. One live try at each needs a private throwaway project of the user's, `glab` installed and logged in, **and their word**. Until its live try GitLab is told as not tried.
 3. **Judging by itself:** the shipped cases, the second look, the unconfirmed points, the five changed rules. Live tries on the subscription.
 4. **Placing:** the form, staying in the terminal, the four questions of `init`.
 5. **`open`, `fault`, `numbers`**, the documents and the README.
@@ -154,6 +180,6 @@ Then ten real orders, and only then what comes next.
 
 - PRD, "A person as the last resort": a criterion that needs a person or a device, and other changes of the agreement, no longer always wait for one.
 - PRD, the same paragraph, "An action outside the project that cannot be undone": a request on a branch of Vigivela's own is the class the owner's yes at `init` names.
-- PRD, "Product independence": it stays true, and says that delivery through GitHub is one way of two.
+- PRD, "Product independence": it stays true, and says that delivery through GitHub or GitLab is a choice beside the one on this machine.
 - PRD R07 and the specification's "One order through the engine": the order closes when the result is taken in, not at acceptance.
 - Specification: "Work copy and import", "Canaries", "The sampled audit", "Acceptance and observation", and the table of commands.
