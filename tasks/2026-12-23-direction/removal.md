@@ -2,6 +2,8 @@
 
 Asked for by the user on 2026-12-23 ("先列出可以拿掉的舊機制"). **A list to decide on; nothing is removed yet.** Sizes were counted at `497c75f`..`a4b5db5` (no code changed between them): the functions of `src/engine/engine.ts` named after the mechanism plus its own files, and the test files named after it. Shared code is not counted, so they are lower bounds for the work and rough for the gain. All of `src/` is 38,581 lines, all of `test/` 51,901.
 
+**Not agreed.** On 2026-12-23 the user agreed to four simplifications of the new design only (one report, no retiring of lessons, no conflicts put right by themselves, no ten versions laid out). **Nothing on this list is removed**, and the bound on the files of an order stays as it is, until the design of 0.3.0 shows for each what it stands in the way of and the user says yes to it.
+
 **Corrected the same day by the user:** the first form of this list let the canaries and the audit go because "the owner takes in every result". The owner cannot judge a result, said so before, and only presses merge, perhaps after a look at the running page. **The merge is no evidence of quality, and nothing may rest on it.** The judging has to be done by agents before the request exists.
 
 ## Goes

@@ -65,3 +65,5 @@ Fact found: `accept` in `auto` acts only after a clean canary run (`src/engine/l
 - The basic policy, and section 12 item 8 of the design.
 
 **Correction by the user, 2026-12-23, after the slim plan:** "抽查和考題繼續維護 │ 每張單你都會親自收貨 … 我連怎麼驗收都不知道，所以才改成由你來抽查。我只是負責最後按下允許 PR 而已，在按下前我可能會看一下內容". So 19 is a formality and no check, the audit is an agent's (the second look comes forward to 0.3.0), the canaries stay, and the second number of 27 cannot be read from a merge.
+
+**What was agreed as overdone (2026-12-23, "做過頭的部分我只同意"):** the delivery note beside the `DeliveryReport`; lessons that retire by themselves; conflicts between orders put right by themselves; ten versions laid out at once. Not the canaries and the audit. The removal of old mechanisms and the wider bound on files were not answered and count as not agreed.

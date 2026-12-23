@@ -1,8 +1,8 @@
 # Plan, after the direction of 2026-12-23 (slim version)
 
-**Agreed in this form by the user on 2026-12-23 ("好，照瘦身版改計劃"); what is removed waits for their word ([removal.md](removal.md)).** The first form held ten versions laid out ahead and only added. The user asked whether it had become a burden; it had.
+**Agreed in this form by the user on 2026-12-23 ("好，照瘦身版改計劃"); the user then agreed to four of the five simplifications: one report, no retiring of lessons, no conflicts put right by themselves, no ten versions laid out. The canaries and the audit stay.** The first form held ten versions laid out ahead and only added. The user asked whether it had become a burden; it had.
 
-Three rules: only the next version is promised; a version that adds also takes away; what comes after is chosen by what real orders show.
+Two rules: only the next version is promised; what comes after is chosen by what real orders show.
 
 ## Promised
 
@@ -18,7 +18,7 @@ Three rules: only the next version is promised; a version that adds also takes a
 - The owner merges, or declines; both close the order. A merge says "take it", never "it is right".
 - A command to tell a fault found later, and the three numbers.
 - Another order may start while one waits to be merged. A conflict is told to the owner, no more.
-- What [removal.md](removal.md) names goes.
+- Nothing is removed on the strength of [removal.md](removal.md), which the user did not agree to. Where the design finds an old mechanism in the way, it is put to them by itself. What is not in the way stays; the gates only need the setting `auto`.
 
 Then **ten real orders**, and the three numbers from them. Whether a result is right is found out apart from the product and from the owner: the main session opens each one in a browser and tries it. The second number is therefore not "the owner took it in" but **"no fault was found in it"**, by that trial or in use within two weeks.
 
