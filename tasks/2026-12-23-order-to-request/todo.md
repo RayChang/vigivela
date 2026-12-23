@@ -14,6 +14,17 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [ ] Slice 4: placing
 - [ ] Slice 5: `open`, `fault`, `numbers`, the documents
 
+## Slice 2 in parts
+
+- [x] Reaching a remote with plain git: which one, whose, fetch, push, a merge seen in the main line (`src/engine/remote.ts`)
+- [x] Secrets looked for before anything leaves, and the text of the request (`secret-search.ts`, `request-text.ts`)
+- [x] An order sent, waited for and closed by itself; `vigivela push`, `vigivela config delivery`, `take --merged`
+- [x] `gh` and `glab` where the owner names them, against stand-ins only
+- [ ] The whole suite on Linux
+- [ ] A fresh verifier
+- [ ] The whole suite on the Mac, for slices 1 and 2 together, with its time budget entries
+- [ ] One try at GitHub and one at GitLab, each with a private throwaway project of the user's and their word. Until then both count as not tried
+
 ## Open
 
 - `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.

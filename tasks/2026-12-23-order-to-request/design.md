@@ -44,8 +44,8 @@ Found out at `init`, shown to the owner with the rest, and kept with the project
 | `git` (the default) at GitHub | `git push` | **Not by git: the owner gets a link that opens GitHub's page with the title and the text filled in, and presses "Create"** | in the main line | Renew the text; see that a request was closed without a merge |
 | `git` (the default) at GitLab | `git push` | With the push: `-o merge_request.create`, `.target`, `.title`, `.description` | in the main line | See that a request was closed without a merge |
 | `git` at another one | `git push` | The owner opens it; the address the server names in its answer to the push is passed on | in the main line | as above |
-| `gh`, where the owner names it | the same | `gh pr create --repo --head --base --title --body-file -` | in the main line, and `gh pr view --json state,mergedAt,mergeCommit,headRefOid,mergeable` | |
-| `glab`, where the owner names it | the same | `glab mr create --repo --source-branch --target-branch --title --description-file - --yes` | in the main line, and `glab mr view --output json` | |
+| `gh`, where the owner names it | the same | `gh pr create --repo --head --base --title --body-file -` | in the main line, and `gh pr list --head --state all --json number,state,url,mergeCommit,isCrossRepository` | |
+| `glab`, where the owner names it | the same | `glab mr create --repo --source-branch --target-branch --title --description-file - --yes` | in the main line, and `glab mr list --source-branch --all --output json` | |
 
 All of them stand behind one small interface; nothing else in Vigivela knows which it is. **Where this comes from:** GitLab's push options, GitHub's link and `glab` are from the documentation (read with `find-docs`, 2026-12-23) and not tried; `gh` was tried as far as a dry run. GitHub's documentation names no push option that opens a request. A value of a push option can hold no line break, so GitLab gets its paragraphs as HTML, as its documentation says. A server that takes no push options refuses the whole push (tried): it is made again without them.
 
@@ -82,6 +82,21 @@ vigivela config delivery [git|gh|glab] [--credential <store>:<name>]
 - Where the project is itself a second worktree of a repository, a check is now shown that repository's `.git` to read, which it was not before. It holds what the `.git` of any other project shows its checks already.
 - An accepted result that is sent back makes no known-bad case: no criterion is known to have failed. Where no attempt is left, `return` is refused and the order goes on waiting, so that it can still be taken in.
 - An order is counted for the audit when it is taken in, not when it is accepted.
+
+**Settled while it was built (slice 2):**
+
+- The setting is `vigivela init --deliver request [--main-line <branch>] [--remote <name>] [--service github|gitlab|other]`. It is saved after a trial that sends nothing (a fetch of the main line, and a push as a dry run). A trial that fails is told and saved all the same, since a password typed later makes it work; a main line that is not there is refused.
+- **What is sent is the exact commit that was looked at,** never "whatever the branch holds now". An order that is worked on again adds one commit for each accepted result; the tries in between are never sent.
+- A stop between the push and its record sends nothing twice: the same commit is found there. A stop during a push is made good at the next start.
+- **A push that fails** is one of four things: the login needs the owner (`push_needs_login`), the remote is away (`push_waits`, tried again after 1, 5, 15 and then every 60 minutes), the server says no or the branch there moved in a way that clashes (`push_refused`), or a secret (`secret_found`). In each the result is on its branch here, and `take` works.
+- **A find that is no secret** can be sent on the owner's word: `vigivela push <order> --anyway`. It counts for that one commit.
+- **A branch the owner pushed by hand** is noticed, without `vigivela push`.
+- **Where neither git nor a program can tell that it was merged** (the branch is gone, the content is another one), the owner says so: `vigivela take <order> --merged`. It is accepted only for an order that was sent, and the report says that it is the owner's word.
+- **The list of files a service runs by itself** is wider than the design had it: `.github`, `.gitlab-ci.yml`, `.gitlab`, `.circleci`, `.gitea`, `.forgejo`, `.woodpecker`, `.woodpecker.yml`, `bitbucket-pipelines.yml`, `azure-pipelines.yml`, `Jenkinsfile`. An order that may change one of them does not start by itself, and the approval says why.
+- **`gh` and `glab`** make, renew and close the request; the push is git's with them too. `config delivery gh` is refused where the program is missing or not let in. If it fails later, the branch is there, the owner gets the link as with git alone, and the program is asked again at each look.
+- An order whose request was closed there without a merge closes as cancelled. An order cancelled here has its request closed there with `gh` or `glab`; the branch there stays, and the answer says so.
+- A look for a status or a list takes 3 seconds at most, goes from order to order, and is not made again within 15 seconds.
+- An order is kept with the remote it began with. When the project's remote changes, the token and the program of the project are not used for the older orders.
 
 ### 2. Placing an order
 
