@@ -8,7 +8,7 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] The same reader looked at the corrected text: FAIL on two sentences (where the root is read; one document or two), 4 smaller points; all put right in the text, not read a third time
 - [x] The user's answers, 2026-12-23: agreed in principle. Their change: not GitHub alone; for now the logins of `gh` and `glab`, a token of its own later; Vigivela must find out which service a project uses
 - [x] Their second change, the same day: plain `git` commands by default, `gh` or `glab` only where the owner names them; stop and let the owner type a password where one is needed; a token of the project's own named with `vigivela config`. Slice 1 is untouched by it
-- [ ] Slice 1: the order's own directory, and `take`
+- [x] Slice 1: the order's own directory, and `take`. Built on `feature/order-own-directory` (2026-12-23), local. A fresh verifier: FAIL with four findings, three put right and one written down in the design; the second time PASS, with one more small gap, closed after it
 - [ ] Slice 2: the service (`git` for all, then `gh` and `glab`)
 - [ ] Slice 3: judging by itself
 - [ ] Slice 4: placing
@@ -18,5 +18,6 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 
 - `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
 - Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
+- Slice 1 was run on Linux only. The Mac's suite comes at the end of slice 2, and its time budget needs entries for `drill-order-branch.test.ts` and `repository.test.ts` then.
 - Not measured: making an order's directory on the Mac.
 - Which command is the right one for `open` in a project of several parts (a web page and an API).
