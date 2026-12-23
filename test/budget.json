@@ -119,6 +119,10 @@
           "measured": 4.86,
           "ceiling": 9.9
         },
+        "test/integration/drill-deliver-by-itself.test.ts": {
+          "measured": 5.58,
+          "ceiling": 10.6
+        },
         "test/integration/drill-executor-process.test.ts": {
           "measured": 12.4,
           "ceiling": 18.6
@@ -455,6 +459,10 @@
           "measured": 1.29,
           "ceiling": 6.3
         },
+        "test/unit/looks.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
+        },
         "test/unit/machine-keys.test.ts": {
           "measured": 0.22,
           "ceiling": 5.3
@@ -571,8 +579,16 @@
           "measured": 0.1,
           "ceiling": 5.1
         },
+        "test/unit/trials.test.ts": {
+          "measured": 0.83,
+          "ceiling": 5.9
+        },
         "test/unit/turns.test.ts": {
           "measured": 0.04,
+          "ceiling": 5.1
+        },
+        "test/unit/two-looks.test.ts": {
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/usage-facts.test.ts": {

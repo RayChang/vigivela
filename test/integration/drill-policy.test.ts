@@ -224,8 +224,8 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   // As `vigivela policy --json` returns it with no hold in force: `holds` is absent (it is present only while a hold is).
   assert.deepEqual(Object.keys(await policy(d)).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
   assert.deepEqual(Object.keys(accepted.accepted ?? {}).sort(), ['acceptedAt', 'acceptedBy', 'digest', 'path', 'rules', 'source']);
-  assert.deepEqual(Object.keys(accepted.accepted?.rules ?? {}).sort(), ['acceptance', 'admission', 'ceilings', 'change', 'gates', 'limits']);
-  assert.deepEqual(Object.keys(accepted.accepted?.rules.acceptance ?? {}).sort(), ['auditSample', 'evaluatorMayJudge', 'evaluatorMayRun']);
+  assert.deepEqual(Object.keys(accepted.accepted?.rules ?? {}).sort(), ['acceptance', 'admission', 'ceilings', 'change', 'deliversByItself', 'gates', 'limits']);
+  assert.deepEqual(Object.keys(accepted.accepted?.rules.acceptance ?? {}).sort(), ['auditSample', 'evaluatorMayJudge', 'evaluatorMayRun', 'secondLookModel']);
   assert.deepEqual(Object.keys(accepted.accepted?.rules.change ?? {}).sort(), ['arbiter', 'maxRequests', 'maxWidenings', 'widenBeside', 'widenWithin']);
   assert.deepEqual(Object.keys(accepted.accepted?.rules.limits ?? {}).sort(), [
     'budgetExtension',
@@ -660,7 +660,7 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
   // No token limit, until there is enough data to judge one by (the user, 2026-12-19 and 2026-12-20).
   assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 4 }]);
   assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: true });
-  assert.deepEqual(shown.basic.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
+  assert.deepEqual(shown.basic.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0, secondLookModel: null });
   assert.equal(shown.basic.rules.limits.negotiationRounds, 2);
   assert.equal(shown.basic.rules.limits.resolutionRuns, 2);
   assert.deepEqual(shown.basic.rules.ceilings, { orderTokens: null, dailyTokens: null, ordersPerDay: 20 });
