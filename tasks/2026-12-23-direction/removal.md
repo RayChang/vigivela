@@ -2,12 +2,13 @@
 
 Asked for by the user on 2026-12-23 ("先列出可以拿掉的舊機制"). **A list to decide on; nothing is removed yet.** Sizes were counted at `497c75f`..`a4b5db5` (no code changed between them): the functions of `src/engine/engine.ts` named after the mechanism plus its own files, and the test files named after it. Shared code is not counted, so they are lower bounds for the work and rough for the gain. All of `src/` is 38,581 lines, all of `test/` 51,901.
 
+**Corrected the same day by the user:** the first form of this list let the canaries and the audit go because "the owner takes in every result". The owner cannot judge a result, said so before, and only presses merge, perhaps after a look at the running page. **The merge is no evidence of quality, and nothing may rest on it.** The judging has to be done by agents before the request exists.
+
 ## Goes
 
 | Mechanism | What it was for | Why it is not needed | Source | Tests |
 |---|---|---|---|---|
-| Canaries (`vigivela canaries`, `run`, `remove`; the holds) | An exam of the evaluator before `accept` may act alone | The owner takes in every result. Merging by itself will need cases that ship with Vigivela, which is another thing | 814 | 1,363 |
-| Audit sample (`vigivela audits`, `done`) | A person looks at a share of the orders nobody saw | The owner sees every order | 106 | 495 |
+| The audit by a person (`vigivela audits`, `done`) | The owner looks at a share of the orders | The owner cannot judge them. A second look by a stronger model takes its place, before the request; the arithmetic of the share (`src/engine/audit.ts`) is kept for it | part of 106 | part of 495 |
 | `shadow` mode and a dial for each of the six gates | A person decides while the system is compared with them | One behaviour: it goes by itself, and the fixed exceptions reach the owner | part of 1,133 (policy and gates) | part of 2,668 |
 | Holdout checks (`hidden`) | Checks the worker may not see | Off unless an owner writes one by hand, and the first version serves owners who do not read code. Used in no real order found | 187 | 2,069 |
 | The bubblewrap wall as a second engine (`VIGIVELA_WALL=bwrap`) | The first wall, kept as a choice | It gives no network, so no coding agent can start behind it. `src/engine/wall.ts` also holds what the default wall uses, which stays | about 150 of 604 | part of 1,087 |
@@ -23,11 +24,11 @@ Asked for by the user on 2026-12-23 ("先列出可以拿掉的舊機制"). **A l
 
 ## The user decides
 
-**The list of files an order may touch.** Today a change outside it is thrown away, and a wider list goes through rules and the arbiter (562 lines, 1,434 of tests). It guarded the project directory. In a worktree nothing reaches the project before the owner takes it in. Recommended: keep the hard bound for what is protected (the checks, `.vigivela`, secrets, what the order says to avoid), let the agent change what else the work needs, and name each change outside the expected files in the report. The arbiter then has no work and goes. It touches decision 16, where "a change outside the bounds is not taken" was the example given to the user for a rule that may not give way.
+**The list of files an order may touch.** Today a change outside it is thrown away, and a wider list goes through rules and the arbiter (562 lines, 1,434 of tests). It guarded the project directory. In a worktree nothing reaches the project before it was accepted and merged. Recommended: keep the hard bound for what is protected (the checks, `.vigivela`, secrets, what the order says to avoid), let the agent change what else the work needs, have the second look read each change outside the expected files, and name them in the report. The arbiter then has no work and goes. It touches decision 16, where "a change outside the bounds is not taken" was the example given to the user for a rule that may not give way.
 
 ## Stays
 
-The default wall; the journal and the records; recovery after a stop; waiting out a used-up limit; the notices; the baseline; the evaluator's review of the draft (it asks whether each "done looks like" can be checked) and its judgment; the resolver, which answers in the owner's place and is what "nobody is needed" rests on, so it goes from `shadow` to acting; the model API and the client for OpenAI's API (the user's word).
+**The canaries**, now for both evaluators, since agents alone stand between a fault and the project. A new project has no case of its own, so cases ship with Vigivela and are run without the owner. The default wall; the journal and the records; recovery after a stop; waiting out a used-up limit; the notices; the baseline; the evaluator's review of the draft (it asks whether each "done looks like" can be checked) and its judgment; the resolver, which answers in the owner's place and is what "nobody is needed" rests on, so it goes from `shadow` to acting; the model API and the client for OpenAI's API (the user's word).
 
 ## How
 
