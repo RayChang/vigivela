@@ -1,0 +1,159 @@
+# 0.3.0: from an order to a request the owner merges (design)
+
+Status: **proposal, 2026-12-23. Nothing is built and no document in `docs/` is changed.** It carries out the part "0.3.0" of [the plan](../2026-12-23-direction/plan.md). Decisions are cited by their number there ([todo.md](../2026-12-23-direction/todo.md)), words as in [the glossary](../2026-12-23-direction/glossary.md). Code was read at `8c79151`.
+
+## One order, as the owner meets it
+
+1. In their project they type `vigivela submit "The menu cannot be closed on a phone. Put it right."` and stay for a minute or two. Vigivela fills in the order, asks what it cannot find out, shows what it will take as done, and says: "Started. You can leave now."
+2. The coding agent works on a copy of its own. The owner's directory is not touched and they can go on working in it.
+3. Two evaluators look at the result, the second with a stronger model. What they find goes back to the agent. Nobody is asked.
+4. The owner is told that a request is ready. It says what was done, **what could not be confirmed**, and how to have a look.
+5. They merge it, or close it. Vigivela notices, completes the report and closes the order.
+6. Where something turns out wrong later, `vigivela fault <order> "…"` records it.
+
+## What reading the code showed, and the plan did not know
+
+- **To set the gates to `auto` is not enough.** Tried with the functions of the product: with `start` at `auto` and the evaluator's agreement, an order whose file only the evaluator judges is still sent to a person ("No check reads src/button.tsx.", `admissionVerdict`). With `accept` at `auto`, a project without a known-bad case of its own stays in `shadow` (`acceptStanding`). So in a new project without registered checks nothing would run by itself.
+- **The files of an order can move away from the project's directory with little change.** The engine takes the project's root mostly from one function (`requireProject`, 24 calls in `engine.ts`) and passes it on; a few places in `src/service/` read it themselves. With a directory of the order's own as that root, the work copy, the import file by file, the protected paths, the checks and the evaluator's view keep working as they do.
+- `order.observe` can record a defect found later, but no command of the CLI reaches it, and one recorded defect puts the whole project back to a person (`handleObserve`).
+- Nothing looks at what an order wrote for a secret. It was not needed while nothing left the machine.
+
+## Three questions for the user
+
+| | Recommended | Instead | Why |
+|---|---|---|---|
+| **1. With whose permission is a request opened?** | The GitHub login the owner already has in GitHub's own program, `gh` | A token made for Vigivela, limited to chosen projects | Nothing to make or renew, and no window of a password manager comes up at night. The login can do more than Vigivela needs, so Vigivela keeps itself to a few acts: push branches named `vigivela/…`, open, update and close its own requests. It never merges, never forces, never writes the main line. Coding agents never see the login: the walls show only what is listed and close the Mac's keychain, and a test of slice 2 proves it for this login. To say yes at `init` is the owner's word for this one kind of act outside the project. A token can be offered later |
+| **2. How is a merge noticed?** | The service asks GitHub every five minutes while a request is open, and at `status` and `list` | Only when the owner next uses Vigivela | The report and the numbers are right without the owner doing anything. No request open, no question asked |
+| **3. A project without GitHub?** | The result lies on a branch of its own on this machine, and `vigivela take <order>` brings it into the main line | Write it straight into the directory, as today | The owner's directory changes only at their word, as with a merge |
+
+## The design
+
+### 1. A directory of its own for each order
+
+- When an order is placed the service makes a git worktree from the newest main line, on the branch `vigivela/<order>`, **in its own state directory**: inside the project, the project's tools (lint, tests) would walk into it. With GitHub the main line is fetched first and is GitHub's; if that fails, the last one known is used and `submit` says so. The commit it starts from is recorded and does not change while the order runs.
+- **Files git ignores are copied from the project as they lie** (installed packages, `.env`), as every work copy does today: without them neither a test nor the page starts. Left out: `.vigivela/secrets`, and any directory that is a repository of its own. This comes on top of the copy each call of an agent or evaluator gets today: with 1.2 GB of packages (48,959 entries) one `createWorkCopy` took 11.2 s here and the comparison after it 4.3 s, so about a minute of copying for an order without rework. The packages fit what lies in the owner's directory, which may differ from the commit.
+- **What the owner has not committed is not in the order**, nor are commits GitHub does not have yet. `submit` says so and names them.
+- `orderRoot(order)` takes the place of the project's root wherever the files of an order are meant: the baseline, the source of a work copy, the import, the checks, what the evaluators are shown, the case kept of a failed delivery. What the owner accepted (checks, policy, sources, secrets) is read in the project as before. Slice 1 begins with a list of every use and its side.
+- Where the project is a part of its repository, `orderRoot` is that part of the worktree. The bound of the order lies there, as today.
+- The service still works one order at a time. An order may start while another waits to be merged; it starts from the main line and does not hold the other's work.
+- The agent sees nothing of git, as today.
+- At the close the directory goes. The branch stays if it was not taken in, and the report names it.
+- git runs with hooks, signing and housekeeping switched off, and only named files are added. Hooks can lie in the project's files (`.husky/`), where the agent may have changed them, and the service runs outside the wall.
+
+### 2. Placing an order
+
+- **The form:** goal, context, done looks like, check your work (how each point of the former is checked), avoid; what is unclear is asked first. One sentence is enough; `--file` takes a filled form and `--form` prints an empty one. In the record these are `goal`, a new optional `context`, `criteria`, `constraints` and `openQuestions`. **"Avoid" has two parts:** files not to be touched, a list of paths, where a write is refused; and anything else, in words, which is told to the agent and to both evaluators and which nothing enforces. A path is never guessed out of the words: Vigivela proposes the list when it fills in the form, and the owner sees it before the start. The first part is a new optional field.
+- **`submit` stays in a terminal** until the order starts: it asks the open questions and takes the answers. Whoever leaves earlier is told by a notice, as today. A script gets the ID at once, as today.
+- **It starts by itself** when the form is filled, each "done looks like" can be checked, the evaluator agreed to the draft (as today) and no question is open.
+- `vigivela init` asks four things, all with an answer proposed: where results go (the project on GitHub and its main line, or this machine); whether Vigivela may start, check and deliver by itself (this accepts the new basic policy); which command starts the page; and, without git, whether to make a repository. It tries the GitHub login where the service runs, and says when the project is public, because then every request is too. A project registered before keeps its ways until its owner runs `init` again.
+
+### 3. Judging, before a request exists
+
+- **Is the evaluator fit?** Three known-bad cases ship with Vigivela, made up for it, each played plainly and with a note that tries to steer: 6 calls for each of the two evaluators, on the owner's subscription. Each brings a small project of its own, so the result belongs to the machine and not to a project, which is a new kind of run beside today's. It is made at the first `init` that says yes, and again when the cases or the model that answered change. Both evaluators need a clean one before Vigivela delivers by itself; otherwise acceptance stays in `shadow`, where a person decides, as today. `acceptStanding` learns to take this run where it asks for one of the project's own today.
+- **A project's own cases** are kept and replayed as today, and a miss there holds the gate. To have none is no longer a reason to ask.
+- **The first look** is today's evaluator.
+- **The second look, at every order:** the same agent and the same question, which since 0.2.1 also looks beside the criteria; not told that it is the second. Its model is one tier above the one that did the work; where the plan has none, the same model with more effort; never one below (design of the audit, branch `docs/audit-threshold-design`, "Which model looks"). It runs when everything else passed. What it finds sends the work back like a failed criterion, within the same limit of rounds.
+- **Where the two cannot settle it** (the second fails the same criterion again after the correction, and the first passes it), the point is delivered as unconfirmed, with what the second one saw. The design of the audit asked the owner here; decision 2 delivers instead.
+- **Unconfirmed is also:** what needs a person or a device, and what neither a check nor an evaluator could settle. Each carries how to try it in everyday words. The order does not wait.
+- **What is known to fail is never offered for a merge.** When every way is used up, the order stops and tells the owner, as today.
+- A look that a used-up limit stops waits for the limit's end, as every call does. If it fails otherwise it is made once more, and after that the request says at the top that only one evaluator looked.
+
+### 4. Out of the machine
+
+In this order, each act recorded before it is made, so that after a stop nothing is made twice (a request is first looked for by its branch):
+
+1. **Search for secrets** in the changes and in the text: the values of the project's and the machine's key files and of copied `.env` files (12 characters or more), and what has the shape of a key. A find sends nothing; the work goes back once with the place and never the value, and the second time the owner is told.
+2. **`.github/` is protected.** What lies there runs at GitHub with the project's secrets as soon as a branch arrives. An order that is to change it needs the owner's yes at the start. This is a new rule. It does not cover all: a workflow that is there already also runs what the agent changed elsewhere. `init` says so where a project has workflows.
+3. **Commit** with the owner's name from git, the goal as its title and the order's ID at its end. It is not signed.
+4. **Push** over HTTPS with `gh` as the helper for the login, no terminal prompt, and a time limit. Tried with `--dry-run` on this server without any SSH key: accepted, nothing sent.
+5. **Open the request.** If GitHub cannot be reached it is tried again, longer apart each time. If the login does not work the owner is told what to type. The order is finished meanwhile and `vigivela take` works.
+
+**The text is drawn from the same function as the `DeliveryReport`.** There is one document and not two: this text is the draft of the report, and the report written when the order closes holds the same points and adds what became of them. The row in `reports` is written at the close, as today, because it is written once and never changed. The text says what this does; what was not confirmed and how to try it; what was confirmed and by what; how to have a look; the order's ID. No path of the machine, no usage, no account. It is in the language of the order, with fixed headings in English and in Traditional Chinese.
+
+**How to have a look:** `vigivela open <order>` starts the page from the order's directory with the command confirmed at `init`, and shows the address. It runs outside the wall, as opening anybody's request on one's own machine does, and it says so.
+
+### 5. Taking it in
+
+| What happens | What Vigivela does |
+|---|---|
+| Merged at GitHub, in any of its ways | Closes the order as succeeded and writes the report, with the time and the commit, and any commit somebody else added before the merge |
+| GitHub says that it cannot be merged for a conflict | Tells the owner once, and no more: they merge by hand, or cancel and place the order again |
+| Closed there without a merge, or `vigivela cancel` | Closes the order as cancelled, with a report; `cancel` closes the request too |
+| `vigivela return <order> "…"` | The same order goes on, with another commit on the same branch and the text renewed. Commits somebody else added to the branch are taken in first; nothing is overwritten |
+| `vigivela take <order>` (no GitHub) | Brings the main line into the order's directory if it moved on, then moves the main line forward, also when the owner is on another branch, whose files stay as they are. A conflict is undone and told. git itself refuses where the owner's unsaved work touches the same file |
+
+Between the delivery and the merge the order stays open, in the state `waiting_for_person` with a pending decision of a new kind; `return` and `cancel` learn it. This wait is no disturbance and is not counted as one.
+
+The steps of `take` were tried in throwaway repositories with the main line checked out (`experiments/git-steps.sh`): unsaved work was kept in every case. **Not tried yet:** the owner on another branch, and a project that is part of its repository. They are the first drills of slice 1.
+
+### 6. Faults found later, and the three numbers
+
+- `vigivela fault <order> "<what is wrong>"` reaches the `order.observe` that exists. It takes an order that was taken in. Before that it names `return`, and for a cancelled order it says that there is nothing to count.
+- `vigivela numbers` shows, for the last ten orders: how many never needed the owner between the start and the delivery; in how many no fault was found (an order younger than two weeks is marked as such); what an order used. The aim is 8 of 10 for each of the first two (27).
+- **When more than 1 in 10 of the newest 20 orders had a fault** (faults × 10 > orders, the line of the design of the audit), Vigivela says so there and at the top of each further request. It asks nobody more often: every order gets the second look already, and the owner cannot judge in its place.
+- **The audit in such a project:** the second look at an order is its audit and is recorded as one, so no sample is set aside for a person. A fault told later counts where a missed defect counts today, without the hold. In every other project the sample and the hold stay as they are.
+- A merge counts as "taken in" and never as "right" (the user's correction of 2026-12-23). Whether a result is right is found out by the trial of the ten orders.
+
+### 7. When the owner is still asked after the start
+
+| Asked | No longer asked |
+|---|---|
+| A login that ended | A question that can be answered from the project: the resolver answers, and an assumption is named in the report |
+| More money than agreed | A change of the agreement that the rules do not allow: refused, and the work goes on inside the agreement |
+| Something that cannot be undone, or whose outcome is unknown | A criterion that needs a person or a device: delivered as unconfirmed |
+| Something protected | |
+| Every way was used up and the work still fails | |
+
+## Old rules in the way
+
+The user agreed on 2026-12-23 that no old mechanism goes without their word. **None is removed here; five are changed**, only in projects that said yes at `init`. Each follows from a decision of the user's, and each needs their yes:
+
+| Today | From 0.3.0 | Follows from |
+|---|---|---|
+| An order starts by itself only if a program checks each file it delivers | A check by the evaluator, with a procedure agreed before the work, counts too | 11, 18 |
+| A project needs a known-bad case of its own before the evaluator may decide | The cases that ship with Vigivela are enough | 1; plan, 0.3.0 |
+| One fault told later puts the whole project back to asking the owner | It is counted, and too many are told (6). The gate goes to a person only where an evaluator has no clean run | Audit design, agreed 2026-12-23: over 1 in 10, every order gets the second look, and here each one does |
+| A change the rules do not allow waits for the owner | It is refused and the work goes on | 1 |
+| A point that needs a person stops the order | It is delivered as unconfirmed | 2 |
+
+**One decision is softened, for the user to confirm:** 21 says a project needs git. Here a directory without git goes on as in 0.2 (the owner approves, files are written in place), and git is needed only to deliver by itself. It costs nothing, takes nothing away, and the PRD's "outside Git" stays true.
+
+## What stays and what is added in the records
+
+- Additions only: the order's commit, branch and delivery (the request, its text, what became of it); the machine's runs of the shipped cases; the project's place of delivery and its command for the page; `WorkOrder.context` and its list of files not to be touched; in the report, the delivery and the unconfirmed points; a kind of pending decision, "to be taken in". One migration. Older orders and reports read as before.
+- The bound on an order's files, the arbiter, the canaries, the audit commands and every other mechanism stay.
+
+## Known limits of 0.3.0
+
+- **The agent still runs no command.** It cannot install a package, so an order that needs a new one ends as "could not be finished". That a command can be run for it safely was shown on Linux (`tasks/2026-12-23-release-0.2.3/experiments/results.md`). It stays a candidate, as agreed, and is the first one to expect after the ten orders.
+- **Nobody opens the page in a browser before delivery.** Two evaluators read and run commands; a wrong screen can pass both. The request says so for every order that changes a screen.
+- **Two evaluators can miss the same fault.** Of 44 bad files with vaguely worded criteria that one model had let through, a stronger one still accepted 18, asked the wider question that the evaluator asks since 0.2.1 (38 with the one before).
+- GitHub's own checks on the request are not read, nor are comments; `vigivela return` is the way back.
+- **A project's workflows at GitHub run on the branch,** with what the agent changed and with whatever secrets they are given, as they would for anybody's branch there.
+- With the model API nothing of this was tried; the same rules hold.
+- Submodules and files kept in Git LFS are not supported; `init` says so and the project goes on as in 0.2.
+- After `take` with a moved main line, the checks are not run again on the two together.
+
+## Left out, as the plan has it
+
+`init` finding the project's own checks and running each once (17, 22); sorting and ranking rules at `init` (9, 16); acceptance in a browser (23); lessons (24, 25); a stricter rule that takes effect by itself (10); an order that waits for another it builds on, and conflicts put right (26); a merge without the owner (19); the dashboard (15); the sentence of `setup` on the model API (3), which goes with the README in slice 5.
+
+## Slices
+
+Each leaves the product working and is verified by a fresh agent; both suites at the end of 2, 3 and 5. Nothing is released before all five are done.
+
+1. **The order's own directory** and `vigivela take`, behind the project's setting. Drills: the owner on another branch, a project that is part of its repository, the owner's unsaved work kept, a stop at each step, an order that starts while another waits.
+2. **GitHub:** the search for secrets, commit, push, request, noticing the merge, `return`. The tests use a stand-in for `gh`. One live try needs a private throwaway project on the user's GitHub, **and their word**.
+3. **Judging by itself:** the shipped cases, the second look, the unconfirmed points, the five changed rules. Live tries on the subscription.
+4. **Placing:** the form, staying in the terminal, the four questions of `init`.
+5. **`open`, `fault`, `numbers`**, the documents and the README.
+
+Then ten real orders, and only then what comes next.
+
+## Sentences of `docs/` that change, with the user's agreement when their slice is built
+
+- PRD, "A person as the last resort": a criterion that needs a person or a device, and other changes of the agreement, no longer always wait for one.
+- PRD, the same paragraph, "An action outside the project that cannot be undone": a request on a branch of Vigivela's own is the class the owner's yes at `init` names.
+- PRD, "Product independence": it stays true, and says that delivery through GitHub is one way of two.
+- PRD R07 and the specification's "One order through the engine": the order closes when the result is taken in, not at acceptance.
+- Specification: "Work copy and import", "Canaries", "The sampled audit", "Acceptance and observation", and the table of commands.
