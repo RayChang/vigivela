@@ -62,6 +62,8 @@ test("GitHub's page is opened with everything filled in; a text too long for an 
   assert.equal(short.pathname, '/owner/my%20app/compare/release/1...vigivela/ord_1');
   assert.deepEqual([short.searchParams.get('quick_pull'), short.searchParams.get('title')], ['1', 'Close it']);
   assert.match(short.searchParams.get('body') ?? '', /^## What this does[\s\S]*\n\nVigivela-Order: ord_1$/);
+  // A terminal ends an address at a bracket or a quote when it makes a link of it.
+  assert.doesNotMatch(githubForm('https://github.com', 'o/a', 'main', 'b', requestText(report, order("Close (it)! It's *done*"), 'x')).split('?')[1] ?? '', /[()'!*]/);
   const long = githubForm('https://github.com', 'owner/app', 'main', 'vigivela/ord_1', requestText(report, order(`讓選單可以關閉${'，然後再試一次😀'.repeat(300)}`), 'x'));
   assert.ok(long.length <= 7_000);
   assert.match(new URL(long).searchParams.get('body') ?? '', /…\n\nVigivela-Order: ord_1$/);

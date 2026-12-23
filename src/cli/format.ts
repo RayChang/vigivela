@@ -38,7 +38,7 @@ import type {
   SubmissionResult,
 } from '../core/contracts.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, placeWord, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
 
 // The display order of sources; interactive init numbers them in this order.
 export function numberedSources(set: SourceSet): ProjectSource[] {
@@ -193,7 +193,7 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.place
       ? ([
           s.place.branchKept === null && s.state !== 'closed' ? ['branch', `${s.place.branch}${s.place.commit ? ` (commit ${s.place.commit.slice(0, 12)})` : ''}, to be ${s.place.request ? 'merged' : 'taken'} into ${s.place.mainLine}`] : ['branch', branchNow(s.place)],
-          ...(s.place.request ? [['request', requestNow(s.place.request)]] : []),
+          ...(s.place.request ? [[requestLabel(s.place.request.remote.service), requestNow(s.place.request)]] : []),
           ...(s.place.directory ? [['directory', s.place.directory]] : []),
           ...(s.place.ignored.length > 0 ? [['not in git', ignoredNow(s.place)]] : []),
         ] as [string, string][])

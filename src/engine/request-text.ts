@@ -107,7 +107,9 @@ const MAX_ADDRESS = 7_000;
 
 export function githubForm(web: string, path: string, mainLine: string, branch: string, text: RequestText): string {
   const ref = (name: string): string => name.split('/').map(encodeURIComponent).join('/');
-  const address = (body: string): string => `${web}/${ref(path)}/compare/${ref(mainLine)}...${ref(branch)}?quick_pull=1&title=${encodeURIComponent(text.title)}&body=${encodeURIComponent(body)}`;
+  // A terminal ends an address at a bracket or a quote when it makes a link of it.
+  const value = (words: string): string => encodeURIComponent(words).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const address = (body: string): string => `${web}/${ref(path)}/compare/${ref(mainLine)}...${ref(branch)}?quick_pull=1&title=${value(text.title)}&body=${value(body)}`;
   const whole = asMarkdown(text);
   if (address(whole).length <= MAX_ADDRESS) return address(whole);
   const end = `…\n\n${text.trailer}`;

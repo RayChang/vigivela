@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial, WaitingReason } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import { placeWord, requestWord } from '../core/words.ts';
+import { placeWord, requestLabel, requestWord } from '../core/words.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
 import { machinePlace, parseKeyFile, projectPlace, readKeyText, type KeyPlace } from '../project/secrets.ts';
 import type { Database } from '../store/database.ts';
@@ -563,7 +563,7 @@ export function requestNext(cause: string, facts: { orderId: string; at: string;
     case 'request_open':
       return `Look at the ${word} and merge it: ${row.address ?? ''}. ${notices} Or ${back}.`;
     case 'request_to_open':
-      return `${row.address === null ? `Open a ${word} for the branch ${branch} at ${place}` : `Open the ${word} (its address, with everything filled in, is under "request" in vigivela status ${orderId})`}, and merge it when you are content. ${notices} Or ${back}.`;
+      return `${row.address === null ? `Open a ${word} for the branch ${branch} at ${place}` : `Open the ${word} (its address, with everything filled in, is under "${requestLabel(row.remote.service)}" in vigivela status ${orderId})`}, and merge it when you are content. ${notices} Or ${back}.`;
     case 'request_clash':
       return `Bring ${mainLine} into the branch ${branch} yourself and push it, or have it done where you merge. Or ${back} and place the order again.`;
     case 'request_gone':

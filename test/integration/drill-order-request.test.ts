@@ -91,6 +91,8 @@ test('the accepted result goes out as a merge request; somebody adds to it and m
   await decideOk(d, 'approve', orderId, (await until(d, orderId, 'the proposal', pendingKind('approve_revision'))).stateVersion);
   const open = await waits(d, orderId, 'request_open');
   assert.equal(open.place?.request?.address, 'https://git.example.com/owner/app/-/merge_requests/7');
+  const lines = (await runCli(d.sb, d.project, ['status', orderId])).stdout.split('\n').filter((l) => l.includes('request:'));
+  assert.deepEqual(lines.map((l) => l.trim().replace(/: +/, ': ')), ['request: Change the line', 'merge request: https://git.example.com/owner/app/-/merge_requests/7']);
   assert.equal(commitThere(d, branch), open.place?.commit);
   assert.match(open.nextAction.description, /^Look at the merge request and merge it: https:\/\/git\.example\.com\/owner\/app\/-\/merge_requests\/7\. Vigivela notices the merge/);
   const asked = readFileSync(join(d.there, 'pushes'), 'utf8').split('\n').find((l) => l.startsWith(branch)) ?? '';

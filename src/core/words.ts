@@ -6,6 +6,8 @@ export const executorName = (executor: string): string => (executor === 'claude-
 
 // What a request is called at a service, and that place itself, by the name its owner knows it by.
 export const requestWord = (service: HostingService): string => (service === 'github' ? 'pull request' : service === 'gitlab' ? 'merge request' : 'request');
+// The line of vigivela status it stands on; "request" there is what the owner asked for.
+export const requestLabel = (service: HostingService): string => (service === 'github' ? 'pull request' : 'merge request');
 export const placeWord = (remote: Pick<ProjectRemote, 'name' | 'host' | 'service'>): string =>
   remote.service === 'github' ? 'GitHub' : remote.service === 'gitlab' ? 'GitLab' : (remote.host ?? remote.name);
 
