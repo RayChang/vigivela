@@ -7,7 +7,7 @@
 // interrupt() whenever the order waits for a person or an executor, and a
 // decision recorded by a handler resumes it.
 import { execFile } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
@@ -169,7 +169,7 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
-import { evaluatorCriteria, failedBeside, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
+import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
@@ -3559,6 +3559,7 @@ export class Engine {
       const { documents } = this.contextFor(row.projectId);
       const askedIds = new Set(asked.map((c) => c.criterionId));
       const mayRun = rules.acceptance.evaluatorMayRun;
+      let roots = (): string[] => [];
       const call = await this.callRole({
         row,
         executor,
@@ -3577,9 +3578,13 @@ export class Engine {
             context: documents,
             answers: listWorkAnswers(this.db, row.orderId, row.revision),
           }),
-        tools: (callId, signal) => ({ ...this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, executor.agentTools === true), tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft }),
+        tools: (callId, signal) => {
+          const tools = this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, executor.agentTools === true);
+          roots = tools.roots;
+          return { ...tools, tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft };
+        },
         invoke: (request, tools, signal) => (executor.judge as NonNullable<ExecutorAdapter['judge']>)(request as JudgeRequest, tools as JudgeTools, signal),
-        parse: (raw) => parseJudgeResponse(raw, askedIds, true),
+        parse: (raw) => findingsInProject(parseJudgeResponse(raw, askedIds, true), roots()),
       });
       return { mode, call, rules };
     });
@@ -3656,7 +3661,7 @@ export class Engine {
   }
 
   // The tools of one judge call at a review: the project to read, and `run`.
-  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, brokered: boolean): JudgeTools {
+  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, brokered: boolean): ReturnType<Engine['judgeToolsOn']> {
     return this.judgeToolsOn({
       projectId: row.projectId,
       projectRoot,
@@ -3686,7 +3691,7 @@ export class Engine {
   // call first needs one and kept for the call: the secrets directories and
   // version control metadata (`NOT_COPIED`) are not in it. Where the tree is a copy already (a canary's), it is
   // that. `drop` removes what was made.
-  private copyHolder(projectId: ProjectId, tree: string, copy: boolean, brokered = false): { shown: () => string; drop: () => void } {
+  private copyHolder(projectId: ProjectId, tree: string, copy: boolean, brokered = false): { shown: () => string; made: () => string | null; drop: () => void } {
     let held: WorkCopy | null = null;
     let dropped = false;
     return {
@@ -3707,6 +3712,7 @@ export class Engine {
         }
         return held.tree;
       },
+      made: () => held?.tree ?? null,
       drop: () => {
         dropped = true;
         if (held !== null) this.dropWorkCopy(held);
@@ -3833,7 +3839,7 @@ export class Engine {
     // Where a process of the evaluator is recorded: on the call's own row for an
     // order's call, on the run for a canary run's.
     home: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome;
-  }): JudgeTools & { dispose: () => Promise<void> } {
+  }): JudgeTools & { roots: () => string[]; dispose: () => Promise<void> } {
     let started = 0;
     // Set when the call ends (`dispose`).
     let over = false;
@@ -3904,6 +3910,8 @@ export class Engine {
       return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: run.outputTail };
     };
     return {
+      // Where the project stood for the call, as a process of it may have named it: links resolved too.
+      roots: () => [...new Set([holder.made(), tree, projectRoot].flatMap((r) => (r === null || !existsSync(r) ? [] : [r, realpathSync(r)])))],
       // The commands and the processes first: the copy they run in goes only once they are gone.
       dispose: async () => {
         over = true;
@@ -5204,7 +5212,7 @@ export class Engine {
             if (ended()) throw new VigivelaError('not_authorized', CALL_ENDED_START);
           }, this.roleActions(request, tools), call.record);
         }
-        response = parseJudgeResponse(await run.executor.judge(request, agent ? brokeredTools(recorded, agent.broker) : recorded, signal), askedIds, true);
+        response = findingsInProject(parseJudgeResponse(await run.executor.judge(request, agent ? brokeredTools(recorded, agent.broker) : recorded, signal), askedIds, true), tools.roots());
       } catch (error) {
         response = { kind: 'error', message: `The role failed: ${(error as Error).message}`, retryable: false, usage: [] };
       } finally {

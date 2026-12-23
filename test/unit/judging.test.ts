@@ -10,6 +10,7 @@ import {
   evaluatorCriteria,
   judgeFailureSentence,
   failedBeside,
+  findingsInProject,
   judgedReviews,
   judgeVerdict,
   judgmentConclusion,
@@ -162,6 +163,22 @@ test('a finding in a file of the candidate fails the criterion it stands nearest
   assert.equal(reviews[0]?.evidence?.observed, 'Broken beside the criterion: src/a.ts: Line 3 drops the last item. src/b.ts: Line 9 is reversed.');
   // What failed for a finding alone is not known to fail: it makes no canary case.
   assert.deepEqual(reviews.map(failedBeside), [true, true, false, false, false]);
+});
+
+test('a finding still counts when its path is whole, quoted or followed by a line number, and when it is filed under a criterion that was not judged', () => {
+  const answer = (...paths: string[]) => ({ kind: 'verdicts' as const, verdicts: [verdict('P', 'pass', ['run_ok'])], findings: paths.map((path) => ({ criterionId: 'A', path, what: 'x' })), usage: [] });
+  const pathsOf = (...paths: string[]) => {
+    const r = findingsInProject(answer(...paths), ['/work/att_1/tree', '/work']);
+    return r.kind === 'verdicts' ? (r.findings ?? []).map((f) => f.path) : [];
+  };
+  assert.deepEqual(pathsOf('/work/att_1/tree/a.ts', ' `/work/src/a.ts` ', '/worker/a.ts', 'a.ts'), ['a.ts', 'src/a.ts', '/worker/a.ts', 'a.ts']);
+  const none = { kind: 'verdicts' as const, verdicts: [], usage: [] };
+  assert.equal(findingsInProject(none, ['/work']), none);
+  for (const path of ['a.ts', './a.ts', 'a.ts:3', 'a.ts:3-9', 'a.ts:3:14']) {
+    const { judged, reviews } = judgedReviews([verdict('P', 'pass', ['run_ok']), verdict('Q', 'pass', ['run_ok'])], [done('run_ok')], { actor: 'e', version: 'v', now: '' }, { findings: answer(path).findings, candidate: ['a.ts'] });
+    assert.deepEqual(judged.map((j) => [j.kind, j.note]), [['fail', 'Broken beside the criterion: a.ts: x'], ['pass', 'Q noted']], path);
+    assert.equal(reviews[0]?.evidence?.args.beside, 'a.ts', path);
+  }
 });
 
 // --- What the service concludes ------------------------------------------------------------

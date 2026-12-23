@@ -46,6 +46,7 @@
 // drill writes once what must happen while the call runs has happened.
 // In an answer, a text that is exactly "{{run:N}}" is the ID of the N-th run the service's commands made, as the
 // prompt of the second run of a judgment gives them ("Run <id>"); where there is none, "run_none".
+// In an answer, {{cwd}} is the working directory, for a path the program gives in full.
 // In the text of an answer, {{seen}} is replaced by the JSON of what this run saw, as text: the arguments,
 // the working directory and what lies in it, the names of the variables, the standard input (as much as a
 // text of an answer may hold; its length and the script's "markers" that it holds are always there) and
@@ -747,7 +748,7 @@ if (step.wait === true) {
   const withRuns = (value: unknown): unknown => {
     if (typeof value === 'string') {
       const n = /^\{\{run:(\d+)\}\}$/.exec(value)?.[1];
-      return n === undefined ? value : (runs[Number(n) - 1] ?? 'run_none');
+      return n === undefined ? value.replace('{{cwd}}', process.cwd()) : (runs[Number(n) - 1] ?? 'run_none');
     }
     if (Array.isArray(value)) return value.map(withRuns);
     if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withRuns(v)]));

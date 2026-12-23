@@ -78,11 +78,11 @@ test('the evaluator at acceptance gives a verdict for criteria it was asked abou
       usage: [{ callId: 'c1', phase: 'evaluation', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null, models: null, turns: null, durationMs: null, end: null }],
     },
   );
-  // What is broken beside the criteria: several may stand nearest to one, and each names a criterion of the request.
+  // What is broken beside the criteria: several may stand nearest to one, and one filed under a criterion not asked about does not spoil the answer.
   const finding = { criterionId: 'H1', path: 'a.ts', what: 'Line 2.' };
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [finding, finding] }, asked), { kind: 'verdicts', verdicts: [], findings: [finding, finding], usage: [] });
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [] }, asked), { kind: 'verdicts', verdicts: [], usage: [] });
-  assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [{ ...finding, criterionId: 'H9' }] }, asked), /"H9" is not a criterion of the request/);
+  assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [{ ...finding, criterionId: 'A' }] }, asked), { kind: 'verdicts', verdicts: [], findings: [{ ...finding, criterionId: 'A' }], usage: [] });
   assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [{ ...finding, what: ' ' }] }, asked), /findings\[0\]\.what must not be empty/);
   // A criterion it leaves out has no verdict: that is in shape.
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [] }, asked), { kind: 'verdicts', verdicts: [], usage: [] });

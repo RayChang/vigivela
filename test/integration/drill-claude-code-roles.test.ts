@@ -478,7 +478,7 @@ const PROCEDURE = 'Print result.txt and see that it reads kindly.';
 const AGREE_H = { answer: { kind: 'agree', procedures: [{ criterionId: 'H', procedure: PROCEDURE }], needsPerson: [] } };
 // The commands the evaluator names for the subject: one that prints the result, one that prints what its own run saw.
 const COMMANDS = { answer: { kind: 'commands', commands: [{ criterionId: 'H', argv: ['cat', 'result.txt'] }, { criterionId: 'H', argv: ['echo', '{{seen}}'] }] } };
-const passing = (runs: string[]): Record<string, unknown> => ({ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs, note: '{{seen}}' }] } });
+const passing = (runs: string[], findings: Record<string, string>[] = []): Record<string, unknown> => ({ answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs, note: '{{seen}}' }], findings } });
 
 // An order with one tool criterion (A) and one the evaluator judges (H).
 function judged(match: string, over: Partial<NonNullable<FakeScript['scenarios']>[number]> = {}): NonNullable<FakeScript['scenarios']>[number] {
@@ -628,13 +628,15 @@ test('judgment (criteria 1, 5 and 8): with every gate at auto, the evaluator is 
 });
 
 // What the evaluator does at judgment in shadow: the conclusion the service draws is on record, and no person is asked by it.
-for (const [label, runs, concluded] of [
-  ['cites a command of the call', ['{{run:1}}'], { verdict: 'allow', reason: /H pass \(1 run\(s\)\)/ }],
-  ['cites no run', [], { verdict: 'escalate', reason: /A person must judge H: the pass cites no run the service recorded/ }],
-  ['cites a run ID the call did not make', ['run_01HZZZZZZZZZZZZZZZZZZZZZZZ'], { verdict: 'escalate', reason: /A person must judge H: the pass cites no run the service recorded/ }],
+for (const [label, runs, concluded, findings] of [
+  ['cites a command of the call', ['{{run:1}}'], { verdict: 'allow', reason: /H pass \(1 run\(s\)\)/ }, []],
+  // The program sees whole paths and may answer with one.
+  ['comes with a finding in the candidate, named by its whole path,', ['{{run:1}}'], { verdict: 'deny', reason: /^The evaluator failed H: Broken beside the criterion: result\.txt: Line 1 breaks off\./ }, [{ criterionId: 'H', path: '{{cwd}}/result.txt', what: 'Line 1 breaks off.' }]],
+  ['cites no run', [], { verdict: 'escalate', reason: /A person must judge H: the pass cites no run the service recorded/ }, []],
+  ['cites a run ID the call did not make', ['run_01HZZZZZZZZZZZZZZZZZZZZZZZ'], { verdict: 'escalate', reason: /A person must judge H: the pass cites no run the service recorded/ }, []],
 ] as const) {
-  test(`judgment (criterion 5): a pass that ${label} is ${concluded.verdict === 'allow' ? 'counted' : 'pending'}`, async () => {
-    const d = await judging([judged('Judge pass', { judge: [passing([...runs])] })], judgingRules('shadow'));
+  test(`judgment (criterion 5): a pass that ${label} is ${{ allow: 'counted', deny: 'a failure', escalate: 'pending' }[concluded.verdict]}`, async () => {
+    const d = await judging([judged('Judge pass', { judge: [passing([...runs], [...findings])] })], judgingRules('shadow'));
     const orderId = await submit(d, 'Judge pass: write the result');
     await until(d, orderId, 'the judgment of the criterion', pendingKind('judge_criteria'));
     const [conclusion] = accepted(d, orderId);

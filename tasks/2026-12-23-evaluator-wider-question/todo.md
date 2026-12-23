@@ -14,6 +14,7 @@ The user's word, 2026-12-23: "好，開始把新問法加進檢查步驟". Branc
 - **D3 It is a new fault for the work loop** after the criterion's own failure or a finding in another file (`reviewStop`). Found by the drill: the loop stopped as "no progress" when a criterion failed and then a finding stood beside it. A second finding in the same files stops the loop as before, since two wordings of one fault cannot be told apart.
 - **D4 No setting.** It costs no further call.
 - **D5 The answer may leave `findings` out** (answers on record, and the rule that no schema is narrower than its parser). The text asks for it always.
+- **D6 A finding is not lost over how it is written.** The verifier found both: a whole path (which Claude Code's tools show), or one with a line number, made a fault in the candidate "only noted"; and a finding filed under a criterion that was not judged refused the whole answer. Now the places the project stood at are taken off the path (`findingsInProject`), and a stray finding goes to the first criterion judged.
 
 ## Not done
 

@@ -6,7 +6,7 @@
 import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, WorkOrder } from '../core/contracts.ts';
 import type { ContextDocument } from '../executor/adapter.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
-import type { CriterionVerdict, JudgeAnswer, JudgeCriterion, JudgeFinding, JudgeRequest } from '../executor/roles.ts';
+import type { CriterionVerdict, JudgeAnswer, JudgeCriterion, JudgeFinding, JudgeRequest, JudgeResponse } from '../executor/roles.ts';
 import type { CheckRunOutcome } from '../store/checks.ts';
 
 // The limits of the `run` tool.
@@ -117,10 +117,31 @@ export function judgeVerdict(verdict: CriterionVerdict, callRuns: readonly CallR
   }
 }
 
+// An agent with file tools of its own sees absolute paths and may answer with one: `roots` are the places
+// the project stood at for the call. The answer is kept with the path in the project.
+export function findingsInProject(response: JudgeResponse, roots: readonly string[]): JudgeResponse {
+  if (response.kind !== 'verdicts' || !response.findings) return response;
+  const inProject = (raw: string): string => {
+    const path = raw.trim().replace(/^`(.*)`$/, '$1');
+    const root = roots.find((r) => path.startsWith(`${r}/`));
+    return root === undefined ? path : path.slice(root.length + 1);
+  };
+  return { ...response, findings: response.findings.map((f) => ({ ...f, path: inProject(f.path) })) };
+}
+
+// The path of the candidate a finding names, a line number after it left aside; null where it names none.
+function candidatePath(path: string, candidate: ReadonlySet<string>): string | null {
+  for (const p of [path, path.replace(/:\d+(?:[-:]\d+)*$/, '')]) {
+    const normal = normalizeRelativePath(p);
+    if (normal !== null && candidate.has(normal)) return normal;
+  }
+  return null;
+}
+
 // A finding counts when it lies in a file of the candidate. The worker may not
 // change another file, so a fault there would send the work back without end: it is only noted.
-function placed(findings: readonly JudgeFinding[], criterionId: string, candidate: ReadonlySet<string>): { faults: JudgeFinding[]; noted: JudgeFinding[] } {
-  const own = findings.filter((f) => f.criterionId === criterionId).map((f) => ({ ...f, path: normalizeRelativePath(f.path) ?? f.path }));
+function placed(findings: readonly JudgeFinding[], candidate: ReadonlySet<string>): { faults: JudgeFinding[]; noted: JudgeFinding[] } {
+  const own = findings.map((f) => ({ ...f, path: candidatePath(f.path, candidate) ?? f.path }));
   return { faults: own.filter((f) => candidate.has(f.path)), noted: own.filter((f) => !candidate.has(f.path)) };
 }
 
@@ -140,7 +161,9 @@ export function judgedReviews(
   beside: { findings: readonly JudgeFinding[]; candidate: readonly string[] } = { findings: [], candidate: [] },
 ): { reviews: CriterionReview[]; judged: Judged[] } {
   const candidate = new Set(beside.candidate);
-  const found = verdicts.map((v) => placed(beside.findings, v.criterionId, candidate));
+  // One that names a criterion with no verdict here goes to the first: the fault is there whatever it was filed under.
+  const judgedIds = new Set(verdicts.map((v) => v.criterionId));
+  const found = verdicts.map((v, i) => placed(beside.findings.filter((f) => f.criterionId === v.criterionId || (i === 0 && !judgedIds.has(f.criterionId))), candidate));
   const judged = verdicts.map((v, i): Judged => {
     const own = judgeVerdict(v, callRuns);
     const { faults, noted } = found[i] as { faults: JudgeFinding[]; noted: JudgeFinding[] };

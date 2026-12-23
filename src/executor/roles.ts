@@ -175,6 +175,7 @@ export interface CriterionVerdict {
 // Something broken in a file of the candidate that no criterion speaks of, with
 // the criterion it stands nearest to. The service lets it fail that criterion
 // (src/engine/judging.ts), so that the work goes back as for any failed one.
+// `criterionId` may name one it was not asked about: the fault counts all the same.
 export interface JudgeFinding {
   criterionId: string;
   path: string;
@@ -462,7 +463,7 @@ export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>, c
   const findings = list(value.findings, 'findings').map((item, i): JudgeFinding => {
     if (!isRecord(item)) fail(`findings[${i}] must be an object`);
     return {
-      criterionId: criterionId(item.criterionId, `findings[${i}].criterionId`, asked, new Set()),
+      criterionId: text(item.criterionId, `findings[${i}].criterionId`),
       path: text(item.path, `findings[${i}].path`),
       what: text(item.what, `findings[${i}].what`),
     };
