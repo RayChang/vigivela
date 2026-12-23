@@ -8,7 +8,7 @@ import { findProgram, type Wall } from '../engine/wall.ts';
 import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, privateCodexAuth, codexLoginEnvironment, type CodexHome } from '../executor/codex-login.ts';
-import { codexLoginBridgeRead, codexOperationPlan, type CodexLaunchPolicy, type CodexOperation } from '../executor/codex-launch.ts';
+import { codexLoginBridgeRead, codexOperationPlan, findCodexProgram, type CodexLaunchPolicy, type CodexOperation } from '../executor/codex-launch.ts';
 import { CODEX_VERSION, CodexFailure, CodexProtocol, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
 import type { CodexLaunch } from '../executor/codex.ts';
 import { startChild, stopGroup, type StartedChild } from '../executor/process.ts';
@@ -88,8 +88,11 @@ export class CodexAccount {
   private stopping = false;
   private blocked = false;
   constructor(deps: Deps) { this.deps = deps; }
-  get program(): string | null { return this.deps.policy()?.program ?? findProgram('codex', this.deps.env.PATH); }
-  // Native Codex is not released in this version and no test fixture stands in: nothing about Codex is reported.
+  get program(): string | null {
+    const found = findCodexProgram(this.deps.env);
+    return this.deps.policy()?.program ?? (found.ok ? found.program : null);
+  }
+  // The release gate is closed and no test fixture stands in: nothing about Codex is reported.
   get closed(): boolean { return this.deps.closed(); }
   get enabled(): boolean { return !this.stopping && !this.blocked && this.deps.recovered && this.deps.policy()?.version === CODEX_VERSION && this.deps.home.ok && this.walled; }
   private home(): CodexHome {

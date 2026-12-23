@@ -2,7 +2,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { CodexPolicyHolder, codexOperationPlan, codexOwnerPaths, loginBridgeRead, selectCodexPolicy, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
+import { CODEX_NOT_ON_PATH, CodexPolicyHolder, codexOperationPlan, codexOwnerPaths, findCodexProgram, loginBridgeRead, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
 import { CODEX_VERSION } from '../../src/executor/codex-protocol.ts';
 import { CODEX_LOGIN_PENDING, codexLoginEnvironment } from '../../src/executor/codex-login.ts';
 import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
@@ -32,11 +32,8 @@ async function executable(version: string): Promise<{ source: string; owner: str
   return { source, owner };
 }
 
-test('native Codex remains unavailable without the release qualification, and the fixture is offline', async () => {
-  const never = async (): Promise<CodexLaunchPolicy> => { throw new Error('Native discovery must not run.'); };
-  assert.equal(await selectCodexPolicy(null, never), null);
+test('the Codex fixture is offline: none of its operations reaches a host', async () => {
   const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: ['/fixture/codex'], release() {} };
-  assert.equal(await selectCodexPolicy(fixture, never), fixture);
   for (const operation of ['login', 'account', 'inference', 'logout'] as const) {
     assert.deepEqual(codexOperationPlan(fixture, '/fixture/login', operation).needs.hosts, []);
   }
@@ -177,14 +174,14 @@ test('a Codex executable that could not be prepared is prepared again on request
 
 test('with native Codex not released, preparing again never stages anything, and the fixture is held', async () => {
   const never = async (): Promise<CodexLaunchPolicy> => { throw new Error('Native discovery must not run.'); };
-  const holder = new CodexPolicyHolder(null, never);
+  const holder = new CodexPolicyHolder(null, never, false);
   assert.equal(await holder.prepare(), null);
   assert.equal(await holder.prepare(), null);
   assert.equal(holder.current, null);
   assert.equal(holder.closed, true);
   assert.equal(holder.problem, CODEX_LOGIN_PENDING);
   const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: [], release() {} };
-  const withFixture = new CodexPolicyHolder(fixture, never);
+  const withFixture = new CodexPolicyHolder(fixture, never, false);
   assert.equal(await withFixture.prepare(), fixture);
   assert.equal(withFixture.current, fixture);
   assert.equal(withFixture.closed, false);
@@ -204,4 +201,21 @@ test('a failed preparation keeps a short reason, a system error only its code, a
   }, true);
   await assert.rejects(system.prepare(), /EACCES/);
   assert.equal(system.problem, 'The Codex executable could not be staged (EACCES).', 'a system error is told by its code, never its paths');
+});
+
+test('VIGIVELA_CODEX names the Codex program, else the service looks on its PATH, and each miss says what to do', async () => {
+  const { source } = await executable(`codex-cli ${CODEX_VERSION}`);
+  const dir = dirname(source);
+  assert.deepEqual(findCodexProgram({ VIGIVELA_CODEX: source, PATH: '/nowhere' }), { ok: true, program: source });
+  for (const named of [join(dir, 'missing'), 'codex', dir]) {
+    const found = findCodexProgram({ VIGIVELA_CODEX: named, PATH: dir });
+    assert.equal(found.ok, false, `${named} is not taken`);
+    assert.match(found.ok ? '' : found.reason, /VIGIVELA_CODEX names a path that is not a program the service can start/);
+  }
+  const onPath = findCodexProgram({ PATH: dir });
+  assert.equal(onPath.ok, true);
+  assert.equal(onPath.ok ? onPath.program.endsWith('/codex') : false, true);
+  assert.deepEqual(findCodexProgram({ PATH: '/nowhere', VIGIVELA_CODEX: '' }), { ok: false, reason: CODEX_NOT_ON_PATH });
+  assert.match(CODEX_NOT_ON_PATH, /not on the PATH of the service/);
+  assert.match(CODEX_NOT_ON_PATH, /VIGIVELA_CODEX/);
 });

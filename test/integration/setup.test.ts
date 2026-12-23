@@ -737,15 +737,17 @@ test.skipIf(!canTalk)('(13) the model API is the third choice: its line names An
 });
 
 
-test.skipIf(!canTalk)('(13) the Codex CLI is the second choice: it is listed as not available, choosing it says so and asks again, and a valid answer then goes on', async () => {
+test.skipIf(!canTalk)('(13) the Codex CLI is the second choice: one the service cannot use is listed with its reason, choosing it says so and asks again, and a valid answer then goes on', async () => {
   const m = await machine({ auth: SUBSCRIPTION, tokens: TOKENS, scenarios: TRYOUT }, { wall: 'srt' });
   writeLogin(m.sb);
   const t = openTerminal(m.sb, m.sb.base, ['setup']);
   const list = await t.waitFor('Choose (no default): ');
-  assert.match(list, /2 {2}Codex CLI {5}not available in this version of Vigivela/);
+  // The sandbox names a Codex that does not exist (test/helpers/harness.ts).
+  assert.match(list, /2 {2}Codex CLI {5}cannot be used now\r?\n {19}VIGIVELA_CODEX names a path that is not a program the service can start\./);
+  assert.doesNotMatch(list, /not available in this version/);
   t.send('2\n');
   const told = await t.waitFor('Type 1, 2 or 3: ');
-  assert.match(told, /Codex CLI is not available in this version of Vigivela/);
+  assert.match(told, /Codex CLI cannot be used now: VIGIVELA_CODEX names a path that is not a program the service can start\./);
   assert.equal(settingsRows(m.sb), 0);
   t.send('1\n');
   await t.waitFor('3 of 3  Try it');

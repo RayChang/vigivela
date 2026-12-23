@@ -113,6 +113,9 @@ export async function makeSandbox(): Promise<Sandbox> {
       LANG: 'C.UTF-8',
       VIGIVELA_STATE_DIR: join(base, 'state'),
       VIGIVELA_RUNTIME_DIR: join(base, 'run'),
+      // No Codex is found, whatever this machine has installed: tests use no coding agent. A drill that
+      // needs Codex uses the fixture (VIGIVELA_TEST_EXECUTOR's codexFixture), which never looks for it.
+      VIGIVELA_CODEX: join(base, 'no-codex'),
       // No wall is named: a drill runs behind the service's default one
       // unless it asks for another. What that wall needs shown on this
       // machine is listed, as its owner would.

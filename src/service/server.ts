@@ -56,7 +56,7 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { CODEX_CLI, CodexExecutor } from '../executor/codex.ts';
 import { checkCodexHome, CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
-import { CODEX_NATIVE_RELEASED, CodexPolicyHolder, codexOwnerPaths, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
+import { CODEX_NATIVE_RELEASED, CodexPolicyHolder, codexOwnerPaths, findCodexProgram, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
 import { CodexAccount, fixtureCodexPolicy, recoverCodexControls, type CodexAccountFixture } from './codex-account.ts';
 import { isRecord } from '../executor/brief.ts';
 import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
@@ -753,9 +753,9 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const readCredential = credentialReader(process.env, paths.stateDir);
   const codexTurns = new Turns();
   const codexPolicy = new CodexPolicyHolder(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async () => {
-    const source = findProgram('codex', process.env.PATH);
-    if (source === null) throw new Error('Codex CLI (the program "codex") is not on the PATH of the service. Stop the service ("vigivela service stop"), then run vigivela again from a shell where "codex --version" works.');
-    return stageNativeCodexPolicy(source, hidden, wall);
+    const source = findCodexProgram(process.env);
+    if (!source.ok) throw new Error(source.reason);
+    return stageNativeCodexPolicy(source.program, hidden, wall);
   });
   await codexPolicy.prepare().catch(() => { log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`); });
   const releaseCodexPolicy = (): void => {

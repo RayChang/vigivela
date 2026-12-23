@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, type Stats } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CodexLoginGrant } from '../core/contracts.ts';
 import { detectWall, findProgram, isExecutableFile, realPath, SYSTEM_DIRS, within, type Wall, type WallNeeds, type WalledCommand } from '../engine/wall.ts';
 import { RENEWAL_CLOSE_SERVICES } from './claude-code.ts';
@@ -11,9 +11,11 @@ import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, codexLoginEnvironment } from './c
 import { CODEX_VERSION } from './codex-protocol.ts';
 import { startChild, stopGroup, type StartedChild } from './process.ts';
 
-// Changing this requires the acceptance of the remaining live qualification.
-// There is deliberately no runtime environment variable that overrides it.
-export const CODEX_NATIVE_RELEASED = false;
+// Released on 2026-12-23 after the live qualification passed on Linux and macOS
+// (tasks/2026-12-23-codex-live-qualification/todo.md). Tests reach a closed gate
+// by passing `released: false`; there is deliberately no runtime environment
+// variable that overrides it.
+export const CODEX_NATIVE_RELEASED: boolean = true;
 export type CodexOperation = 'login' | 'account' | 'inference' | 'logout';
 export interface CodexLaunchPolicy {
   kind: 'native' | 'fixture';
@@ -23,8 +25,17 @@ export interface CodexLaunchPolicy {
   release: () => void;
 }
 
-export async function selectCodexPolicy(fixture: CodexLaunchPolicy | null, native: () => Promise<CodexLaunchPolicy>): Promise<CodexLaunchPolicy | null> {
-  return fixture ?? (CODEX_NATIVE_RELEASED ? await native() : null);
+// The program the service would start as Codex CLI: the one VIGIVELA_CODEX names, else "codex" on the service's PATH.
+// A reason is a sentence a person can act on; it names no directory, since it is kept on an order that waits.
+export const CODEX_NOT_ON_PATH = 'Codex CLI (the program "codex") is not on the PATH of the service. If it is installed, stop the service ("vigivela service stop") and run vigivela again from a shell where "codex --version" works, or name the program with VIGIVELA_CODEX.';
+export function findCodexProgram(env: NodeJS.ProcessEnv): { ok: true; program: string } | { ok: false; reason: string } {
+  const named = env.VIGIVELA_CODEX;
+  if (named !== undefined && named !== '') {
+    return isAbsolute(named) && isExecutableFile(named) ? { ok: true, program: named }
+      : { ok: false, reason: 'VIGIVELA_CODEX names a path that is not a program the service can start.' };
+  }
+  const found = findProgram('codex', env.PATH);
+  return found === null ? { ok: false, reason: CODEX_NOT_ON_PATH } : { ok: true, program: found };
 }
 
 // The longest reason of a failed preparation that is kept; it reaches logs, setup and an order's waiting reason.
@@ -47,7 +58,7 @@ export class CodexPolicyHolder {
     this.released = released;
   }
   get current(): CodexLaunchPolicy | null { return this.held; }
-  // Native Codex is not released in this version and no test fixture stands in.
+  // The gate is closed (`released` false, as tests pass it) and no test fixture stands in.
   get closed(): boolean { return this.fixture === null && !this.released; }
   // Why no policy is held, or null while one is.
   get problem(): string | null {

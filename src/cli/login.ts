@@ -280,7 +280,7 @@ async function wouldDo(): Promise<string> {
   return `Outside a terminal, vigivela login starts nothing and changes nothing. In a terminal it asks which coding agent to sign in to, starts that agent's own sign-in,${command ? '' : ' '}checks the login and who pays, and puts it in the place of the former login.${command}`;
 }
 
-// Asks which coding agent: Claude Code is the one there is. False where the input ended.
+// Asks which coding agent: Claude Code or Codex CLI. Null where the input ended.
 export async function chooseAgent(heading: string): Promise<LoginAgent | null> {
   out(heading);
   out('  1  Claude Code');

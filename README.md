@@ -29,6 +29,7 @@ It suits less well work you want to steer step by step, or a change whose succes
 - **Linux or macOS.**
 - **Bun** in the range `package.json` names: 1.3.14 up to the last 1.4 release, except 1.4.0. On the Mac where releases were measured, Bun 1.3.11 lost its environment behind the wall, and 1.3.12, 1.3.13 and 1.4.0 built executables that macOS stopped at once. Bun 1.5 is not supported yet: 1.5.0 fails three of the tests on Linux and on a Mac.
 - **Claude Code**, installed so that the service finds the program `claude` on its `PATH` (or names it with `VIGIVELA_CLAUDE`). A Claude subscription is enough; no API key is needed. Vigivela can also call the Anthropic API directly with a key of yours instead.
+- **Codex CLI**, if you choose it instead: exactly version 0.179.0 (`codex --version` prints `codex-cli 0.179.0`), found on the service's `PATH` (or named with `VIGIVELA_CODEX`). It is paid for by a ChatGPT subscription (Plus or one of the Pro plans). It works only behind the sandbox wall, which is the default on both systems.
 - **On Linux**, for the default sandbox wall: `bubblewrap`, `socat` and `ripgrep`, and a kernel that allows unprivileged user namespaces. `vigivela setup` names what is missing and the command that installs it on your system.
 - **On macOS**, nothing more: the wall uses the system's `sandbox-exec`.
 
@@ -53,7 +54,7 @@ On a new machine, run `vigivela setup` once. It checks the sandbox, asks which A
 vigivela setup
 ```
 
-When you choose Claude Code, Vigivela runs it with a login of its own, separate from yours, signed in with Claude Code's own sign-in: `vigivela login` does that again later (to change the account, or once the login has ended), and `vigivela logout` clears it. Your own Claude Code login is never used, read or changed.
+When you choose Claude Code, Vigivela runs it with a login of its own, separate from yours, signed in with Claude Code's own sign-in: `vigivela login` does that again later (to change the account, or once the login has ended), and `vigivela logout` clears it. Your own Claude Code login is never used, read or changed. Codex CLI is the same: Vigivela signs it in with a login of its own, through Codex's device sign-in, and `vigivela login` and `vigivela logout` ask which coding agent you mean.
 
 Then register a project and submit a request from inside it:
 
@@ -94,6 +95,7 @@ systemctl --user daemon-reload && systemctl --user enable --now vigivela.service
 | Database, `service.log`, the machine's key file | `$XDG_STATE_HOME/vigivela` (by default `~/.local/state/vigivela`) | `VIGIVELA_STATE_DIR` |
 | The service's socket | `$XDG_RUNTIME_DIR/vigivela`, or `vigivela-<uid>` in the temporary directory where that is not set | `VIGIVELA_RUNTIME_DIR` |
 | Vigivela's own Claude Code login | `vigivela-claude/login` beside the state directory (by default `~/.local/state/vigivela-claude/login`) | `VIGIVELA_CLAUDE_LOGIN_DIR` |
+| Vigivela's own Codex CLI login | `vigivela-codex/login` beside the state directory (by default `~/.local/state/vigivela-codex/login`) | `VIGIVELA_CODEX_LOGIN_DIR` |
 | A project's keys, never shown to an executor | `.vigivela/secrets/keys.env` in the project | |
 
 `service.log` is cut at 10 MiB, and four older files are kept.
@@ -104,7 +106,7 @@ Vigivela is at 0.x: its commands and records may still change between versions. 
 
 Not in this version, and planned:
 
-- Codex CLI as a second coding agent: `setup` lists it as not available in this version. Other model providers than Anthropic.
+- Other model providers than Anthropic.
 - The Claude Code plugin, for submitting orders from a Claude Code conversation.
 - An installer and released programs.
 - Learning from closed orders.
