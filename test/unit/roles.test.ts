@@ -209,7 +209,7 @@ function agreement(over: Partial<WorkOrder> = {}): WorkOrder {
 
 const RULES: Rules = {
   digest: 'sha256:policy',
-  gates: { clarify: 'person', start: 'auto', change: 'auto', accept: 'person', unblock: 'person', resume: 'auto' },
+  deliversByItself: false, gates: { clarify: 'person', start: 'auto', change: 'auto', accept: 'person', unblock: 'person', resume: 'auto' },
   acceptance: DEFAULT_ACCEPTANCE,
   admission: [],
   change: { ...NO_CHANGE, widenWithin: ['docs'], maxWidenings: 2, maxRequests: 3 },

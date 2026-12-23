@@ -49,7 +49,7 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   budgetExtension: null,
 };
 
-export const DEFAULT_ACCEPTANCE: AcceptanceRules = { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 };
+export const DEFAULT_ACCEPTANCE: AcceptanceRules = { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0, secondLookModel: null };
 
 export const NO_CHANGE: ChangeRules = { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false };
 
@@ -186,7 +186,9 @@ function parseCeilings(value: unknown): Ceilings | null {
   };
 }
 
-const ACCEPTANCE_KEYS = ['evaluatorMayJudge', 'evaluatorMayRun', 'auditSample'] as const;
+const ACCEPTANCE_KEYS = ['evaluatorMayJudge', 'evaluatorMayRun', 'auditSample', 'secondLookModel'] as const;
+// A model's name goes on the command line of an agent.
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,127}$/;
 
 function parseAcceptance(value: unknown): AcceptanceRules {
   if (value === undefined) return { ...DEFAULT_ACCEPTANCE };
@@ -201,7 +203,9 @@ function parseAcceptance(value: unknown): AcceptanceRules {
   if (typeof sample !== 'number' || !Number.isFinite(sample) || sample < 0 || sample > 1) bad('acceptance.auditSample must be a number from 0 to 1');
   // A whole number of ten-thousandths, give or take the binary error of a decimal fraction.
   if (Math.abs(sample * 10_000 - Math.round(sample * 10_000)) > 1e-9) bad('acceptance.auditSample has at most four decimals');
-  const acceptance = { evaluatorMayJudge: flag('evaluatorMayJudge'), evaluatorMayRun: flag('evaluatorMayRun'), auditSample: sample };
+  const model = value.secondLookModel ?? null;
+  if (model !== null && (typeof model !== 'string' || !MODEL_NAME.test(model))) bad('acceptance.secondLookModel must be the name of a model of the coding agent');
+  const acceptance = { evaluatorMayJudge: flag('evaluatorMayJudge'), evaluatorMayRun: flag('evaluatorMayRun'), auditSample: sample, secondLookModel: model };
   if (acceptance.evaluatorMayRun && !acceptance.evaluatorMayJudge) bad('acceptance.evaluatorMayRun needs acceptance.evaluatorMayJudge: an evaluator that may not judge has nothing to run commands for');
   return acceptance;
 }
@@ -253,15 +257,18 @@ function parseLimits(value: unknown): PolicyLimits {
 // Rules stored by an earlier version lack the fields added since: they are
 // read with the defaults, so every reader sees whole rules.
 export function completeRules(rules: PolicyRules): PolicyRules {
-  return { ...rules, acceptance: { ...DEFAULT_ACCEPTANCE, ...rules.acceptance }, change: { ...NO_CHANGE, ...rules.change }, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
+  return { ...rules, deliversByItself: rules.deliversByItself ?? false, acceptance: { ...DEFAULT_ACCEPTANCE, ...rules.acceptance }, change: { ...NO_CHANGE, ...rules.change }, limits: { ...DEFAULT_LIMITS, ...rules.limits } };
 }
 
 // The rules a parsed policy file states. Throws PolicyFileError with the first problem.
 export function parsePolicyValue(parsed: unknown): PolicyRules {
   if (!isRecord(parsed)) bad('it must be a JSON object');
-  onlyKeys(parsed, ['schemaVersion', 'gates', 'acceptance', 'admission', 'change', 'ceilings', 'limits'], 'the file');
+  onlyKeys(parsed, ['schemaVersion', 'deliversByItself', 'gates', 'acceptance', 'admission', 'change', 'ceilings', 'limits'], 'the file');
   if (parsed.schemaVersion !== POLICY_FILE_VERSION) bad(`"schemaVersion" must be ${POLICY_FILE_VERSION}`);
+  const deliversByItself = parsed.deliversByItself ?? false;
+  if (typeof deliversByItself !== 'boolean') bad('"deliversByItself" must be true or false');
   const rules: PolicyRules = {
+    deliversByItself,
     gates: parseGates(parsed.gates),
     acceptance: parseAcceptance(parsed.acceptance),
     admission: parseAdmission(parsed.admission),
@@ -279,6 +286,17 @@ export function parsePolicyValue(parsed: unknown): PolicyRules {
   // An evaluator that may not judge decides nothing at `accept`: the gate would be a rule the service does not apply.
   if (rules.gates.accept !== 'person' && !rules.acceptance.evaluatorMayJudge) {
     bad(`gates.accept is "${rules.gates.accept}", so acceptance.evaluatorMayJudge must be true: with it off the evaluator never judges, and "${rules.gates.accept}" would be a rule it does not apply`);
+  }
+  // Delivered with nobody asked, a result rests on two evaluators that run what they judge, by procedures agreed before the work.
+  if (deliversByItself) {
+    const needs = [
+      ...(rules.gates.accept === 'auto' ? [] : ['gates.accept "auto"']),
+      ...(rules.acceptance.evaluatorMayRun ? [] : ['acceptance.evaluatorMayRun true']),
+      ...(rules.limits.negotiationRounds >= 1 ? [] : ['limits.negotiationRounds of at least 1']),
+    ];
+    if (needs.length > 0) bad(`"deliversByItself" needs ${needs.join(', ')}: a result is delivered with nobody asked only where the evaluator checks it by a procedure agreed before the work`);
+  } else if (rules.acceptance.secondLookModel !== null) {
+    bad('acceptance.secondLookModel needs "deliversByItself": no other order gets a second look, so it would be a rule Vigivela does not apply');
   }
   // What the system may commit without a person is bounded before it may decide anything:
   // at least the orders it starts in a day. A token ceiling is the policy's to name.

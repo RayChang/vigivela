@@ -214,6 +214,18 @@ Each leaves the product working and is verified by a fresh agent; both suites at
 
 Then ten real orders, and only then what comes next.
 
+## Settled while it was built (slice 3)
+
+- **The switch is one field of the policy file,** `deliversByItself`, and not five: the second look and the shipped cases are what makes the softer rules bearable, so none is to be had alone. It needs `gates.accept` at `auto`, an evaluator that may judge and run, and at least one round of negotiation, where the procedures come from. It counts only for an order with a branch of its own; any other goes on as in 0.2.
+- **Fable is not taken by itself where a subscription pays.** Claude Code's documents (read 2026-12-23): Fable can bill to usage credits instead of the plan, and with `-p` it does so without asking. That is more money than agreed. Opus's work is then looked at by Opus with more effort, unless the owner names Fable in the policy.
+- **More effort is the next level above the model's own default.** The defaults and levels are a table in the product, from the same documents: medium for the newest models, so `high`.
+- **The model that answered is read from what the agent reports,** and not taken from what was asked for: Claude Code can switch to another model by itself where one is not available. An answer from a weaker one is not a look.
+- **Codex: Luna, Terra, Sol, Astra,** from OpenAI's documents. The account's own list (`model/list`) says which of them there are.
+- **A call keeps its purpose `judge`** and gets a column that says which look it was: the purposes are fixed by a constraint, and a new one would rebuild the table.
+- **An order that only programs check has no question for the first evaluator.** The second one is asked about each of its criteria, with what the program found, so that every order gets a look.
+- **What a change may not touch is still asked:** the checks, the protected places, and the budget. Every other change that the rules do not allow is refused.
+- **Neither evaluator could look:** the order waits for a person, as today. A result that nobody looked at is not offered.
+
 ## Sentences of `docs/` that change, with the user's agreement when their slice is built
 
 - PRD, "A person as the last resort": a criterion that needs a person or a device, and other changes of the agreement, no longer always wait for one.

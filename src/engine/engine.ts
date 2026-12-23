@@ -344,6 +344,9 @@ interface CallRefusals extends AttemptRefusals {
 // Events whose reason tells the next attempt why the work came back.
 const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended', 'secret_found'];
 
+// What the worker is told with every change that was refused.
+const INSIDE_THE_AGREEMENT = 'The agreement stays as it is: reach its goal inside it, and leave out what lies beyond it.';
+
 // The events that count as a request to change the agreement (`change.maxRequests`).
 const CHANGE_REQUESTS: readonly string[] = ['change_proposed', 'change_admitted', 'change_denied'];
 
@@ -1861,7 +1864,7 @@ export class Engine {
   ): void {
     const accepted = latestCheckSet(this.db, row.projectId);
     const checksFile = readChecksFile(this.requireProject(row.projectId).root);
-    const gate = this.gate(row.projectId, 'start');
+    const gate = this.gateOf(row, 'start');
     const asked = negotiated;
     const base = gate ? admissionVerdict(gate.rules, workOrder, this.draftFacts(row, workOrder), this.spendFacts(row, now)) : null;
     const verdict = base ? negotiatedVerdict(base, rounds, asked) : null;
@@ -3006,6 +3009,10 @@ export class Engine {
         }
         if (gate.mode === 'auto') {
           const sentence = !executor.arbitrate ? arbiterNotPlayed(executor.name) : ARBITER_NO_TOKENS;
+          if (this.refusesChange(gate, verdict)) {
+            this.settleByRules(row, proposal, gate, { verdict: 'escalate', reason: sentence, ruleId: verdict.ruleId }, now);
+            return;
+          }
           this.askPersonAboutChange(row, proposal, [sentence], gate, { verdict: 'escalate', reason: sentence, ruleId: verdict.ruleId }, now);
           return;
         }
@@ -3026,7 +3033,7 @@ export class Engine {
     const obstacles = this.obstaclesOf(proposal);
     // The `change` gate. The one change the system may make by itself is told
     // by structure (see changeVerdict); every other change is a person's.
-    const gate = this.gate(row.projectId, 'change');
+    const gate = this.gateOf(row, 'change');
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
     const events = listEvents(this.db, row.orderId);
     const verdict =
@@ -3050,7 +3057,46 @@ export class Engine {
       this.log(`order ${row.orderId}: ${proposal.source.label} proposed revision ${proposal.next} (${proposal.changed.join(', ')}), which the rules allow: ${admitted}`);
       return;
     }
+    if (gate && verdict && this.refusesChange(gate, verdict)) {
+      this.conclude(row, proposal.next, 'change', 'auto', { verdict: 'deny', reason: verdict.reason, ruleId: verdict.ruleId }, gate.rules, null, now);
+      this.denyChange(row, proposal, `The change to the agreement was refused: ${verdict.reason} ${INSIDE_THE_AGREEMENT}`, SERVICE_ACTOR, null, now);
+      return;
+    }
     this.askPersonAboutChange(row, proposal, gate?.mode === 'auto' && verdict ? [`The rules did not allow it by themselves: ${verdict.reason}`] : [], gate, verdict, now);
+  }
+
+  // Where results are delivered with nobody asked, a change the rules do not allow is refused and the work goes on. What is
+  // protected and what costs more than was agreed is asked there too.
+  private refusesChange(gate: { rules: Rules; mode: 'shadow' | 'auto' }, verdict: GateVerdict): boolean {
+    return gate.rules.deliversByItself && gate.mode === 'auto' && verdict.persons !== true;
+  }
+
+  // As a person's return of a change: the revision in force stays, and the worker is told why. Call inside transaction().
+  private denyChange(row: OrderRow, proposal: ChangeProposal, sentence: string, decider: string, callId: string | null, now: string): void {
+    const grant = activeAuthorization(this.db, row.orderId, row.revision);
+    const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
+    if (!grant) {
+      blockOrder(this.db, row, { kind: 'not_authorized', actor: decider, reason: `${sentence} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
+    } else if (limits?.exhausted) {
+      blockOrder(this.db, row, { kind: 'limit_reached', actor: decider, reason: `${sentence} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits) }, now);
+    } else {
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['running'],
+          to: 'queued',
+          kind: 'change_denied',
+          actor: decider,
+          reason: sentence,
+          payload: { attemptId: proposal.source.attemptId, revision: proposal.next, changed: proposal.changed, callId },
+          step: 'execute',
+        },
+        now,
+      );
+    }
+    this.log(`order ${row.orderId}: ${proposal.source.label} proposed revision ${proposal.next} (${proposal.changed.join(', ')}), which was refused`);
   }
 
   // The proposed draft becomes the agreement in force on its own grant by rule,
@@ -3151,6 +3197,23 @@ export class Engine {
     const rules = this.rules(projectId);
     const mode = gateMode(rules, gate, this.wallInForce());
     return rules && mode !== 'person' ? { rules, mode } : null;
+  }
+
+  // The rules for one order: a result is delivered with nobody asked only where the order has a branch of its own. An order
+  // that writes into the project itself is not taken in by anybody afterwards, and goes by the rules every other project has.
+  private rulesOf(row: Pick<OrderRow, 'orderId' | 'projectId'>): Rules | null {
+    const rules = this.rules(row.projectId);
+    return rules?.deliversByItself && !orderTreeOf(this.db, row.orderId) ? { ...rules, deliversByItself: false } : rules;
+  }
+
+  deliversByItself(row: Pick<OrderRow, 'orderId' | 'projectId'>): boolean {
+    return this.rulesOf(row)?.deliversByItself === true;
+  }
+
+  private gateOf(row: Pick<OrderRow, 'orderId' | 'projectId'>, gate: Gate): { rules: Rules; mode: 'shadow' | 'auto' } | null {
+    const found = this.gate(row.projectId, gate);
+    const rules = this.rulesOf(row);
+    return found && rules ? { ...found, rules } : null;
   }
 
   // What the service computes about a draft before the rules are asked: the
@@ -5014,7 +5077,7 @@ export class Engine {
       transaction(this.db, () => this.arbitrationNotOnRecord(row, 'The arbiter is to be asked about a change, but it is not on record.', this.now()));
       return;
     }
-    const gate = this.gate(row.projectId, 'change');
+    const gate = this.gateOf(row, 'change');
     const grant = activeAuthorization(this.db, row.orderId, row.revision);
     const unasked = !executor.arbitrate ? arbiterNotPlayed(executor.name) : !grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0 ? ARBITER_NO_TOKENS : null;
     if (!gate || unasked !== null) {
@@ -5131,35 +5194,17 @@ export class Engine {
         return;
       }
       case 'deny': {
-        // As a person's return of a change: the revision in force stays, and the worker is told why.
         concluded('deny', outcome.sentence, null);
-        const grant = activeAuthorization(this.db, row.orderId, row.revision);
-        const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
-        if (!grant) {
-          blockOrder(this.db, row, { kind: 'not_authorized', actor: decider, reason: `${outcome.sentence} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
-        } else if (limits?.exhausted) {
-          blockOrder(this.db, row, { kind: 'limit_reached', actor: decider, reason: `${outcome.sentence} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits) }, now);
-        } else {
-          transition(
-            this.db,
-            {
-              orderId: row.orderId,
-              expectedVersion: row.stateVersion,
-              from: ['running'],
-              to: 'queued',
-              kind: 'change_denied',
-              actor: decider,
-              reason: outcome.sentence,
-              payload: { attemptId: proposal.source.attemptId, revision: proposal.next, changed: proposal.changed, callId: call?.callId ?? null },
-              step: 'execute',
-            },
-            now,
-          );
-        }
+        this.denyChange(row, proposal, outcome.sentence, decider, call?.callId ?? null, now);
         return;
       }
       case 'escalate':
         break;
+    }
+    if (this.refusesChange(gate, verdict)) {
+      concluded('deny', outcome.sentence, null);
+      this.denyChange(row, proposal, `The change to the agreement was refused. ${outcome.sentence} ${INSIDE_THE_AGREEMENT}`.replace(/ {2,}/g, ' '), decider, call?.callId ?? null, now);
+      return;
     }
     this.askPersonAboutChange(row, proposal, outcome.sentence === '' ? [] : [outcome.sentence], gate, { verdict: 'escalate', reason: outcome.sentence, ruleId: verdict.ruleId }, now, by);
   }

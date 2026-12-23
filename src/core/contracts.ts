@@ -783,6 +783,8 @@ export interface AcceptanceRules {
   // The share of the orders that close with no person judging a criterion that
   // is marked for a person to look at afterwards: a number from 0 to 1 (J14).
   auditSample: number;
+  // The model of the second look where the owner names one; null leaves the choice to Vigivela (engine/looks.ts).
+  secondLookModel: string | null;
 }
 
 export interface PolicyRules {
@@ -794,6 +796,9 @@ export interface PolicyRules {
   // with `ordersPerDay` at least.
   ceilings: Ceilings | null;
   limits: PolicyLimits;
+  // The owner lets Vigivela deliver a result by itself: every order with a branch of its own is looked at twice, what could
+  // not be confirmed is told and not asked, and a person is asked only where the design says so (0.3.0, "Old rules in the way").
+  deliversByItself: boolean;
 }
 
 // The policy in force: the rules as the owner accepted them. The service

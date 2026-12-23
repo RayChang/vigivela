@@ -937,8 +937,9 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: A
     if (params.kind !== 'impact_measurement') {
       // The look at a marked order: a finding replaces `nothing` and nothing else.
       recordLook(db, row.orderId, params.kind, now, true);
-      // A defect on an order the evaluator accepted holds the accept gate, marked or not (J14).
-      if (params.kind === 'missed_defect' && listSystemDecisions(db, row.orderId).some((d) => d.gate === 'accept' && d.mode === 'auto' && d.verdict === 'allow')) {
+      // A defect on an order the evaluator accepted holds the accept gate, marked or not (J14). Where results are delivered with
+      // nobody asked it is only counted: every order there was looked at twice, and the owner could not judge in their place.
+      if (params.kind === 'missed_defect' && !ctx.engine.deliversByItself(row) && listSystemDecisions(db, row.orderId).some((d) => d.gate === 'accept' && d.mode === 'auto' && d.verdict === 'allow')) {
         insertHold(db, {
           schemaVersion: SCHEMA_VERSION,
           holdId: newId('hld'),

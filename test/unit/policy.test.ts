@@ -33,13 +33,26 @@ const T = (seconds: number): string => new Date(Date.UTC(2026, 11, 12, 0, 0, sec
 const PROJECT = 'prj_test' as ProjectId;
 const CEILINGS = { orderTokens: 100_000, dailyTokens: 500_000, ordersPerDay: 10 };
 
+// The least a policy says that lets results be delivered with nobody asked.
+const BY_ITSELF = {
+  schemaVersion: 1,
+  deliversByItself: true,
+  gates: { start: 'auto', change: 'auto', accept: 'auto' },
+  acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
+  admission: [{ id: 'all', writes: ['.'], capabilities: ['workspace.write'], maxAttempts: 4 }],
+  change: { widenBeside: true, maxWidenings: 2, maxRequests: 3 },
+  ceilings: { ordersPerDay: 10 },
+  limits: { negotiationRounds: 2 },
+} as const;
+
 // --- The policy file ---------------------------------------------------------------
 
 test('a policy file with nothing but its version gives the system nothing: every gate a person\'s, no rule, no change, the default caps', () => {
   const rules = parsePolicy('{ "schemaVersion": 1 }');
   assert.deepEqual(rules, {
+    deliversByItself: false,
     gates: { clarify: 'person', start: 'person', change: 'person', accept: 'person', unblock: 'person', resume: 'person' },
-    acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 },
+    acceptance: { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0, secondLookModel: null },
     admission: [],
     change: { widenWithin: [], widenBeside: false, maxWidenings: 0, maxRequests: 0, arbiter: false },
     ceilings: null,
@@ -108,6 +121,11 @@ test('a policy file is read field by field: paths are normalized, a cap left out
     [{ schemaVersion: 1, change: { maxWidenings: -1 } }, /change\.maxWidenings must be a whole number of at least 0/],
     [{ schemaVersion: 1, change: { widenWithin: ['.vigivela'] } }, /change\.widenWithin\[0\] lies in \.vigivela/],
     [{ schemaVersion: 1, limits: 3 }, /"limits" must be an object/],
+    [{ schemaVersion: 1, deliversByItself: 'yes' }, /"deliversByItself" must be true or false/],
+    [{ schemaVersion: 1, deliversByItself: true }, /"deliversByItself" needs gates\.accept "auto", acceptance\.evaluatorMayRun true, limits\.negotiationRounds of at least 1/],
+    [{ ...BY_ITSELF, limits: {} }, /"deliversByItself" needs limits\.negotiationRounds of at least 1:/],
+    [{ ...BY_ITSELF, acceptance: { ...BY_ITSELF.acceptance, secondLookModel: '--dangerous' } }, /acceptance\.secondLookModel must be the name of a model/],
+    [{ ...BY_ITSELF, deliversByItself: false, acceptance: { ...BY_ITSELF.acceptance, secondLookModel: 'fable' } }, /acceptance\.secondLookModel needs "deliversByItself"/],
     [{ schemaVersion: 1, limits: { resumeAttempts: '2' } }, /limits\.resumeAttempts must be a number above 0/],
     [{ schemaVersion: 1, limits: { resumeMaxWaitHours: -1 } }, /limits\.resumeMaxWaitHours must be a number above 0/],
     [{ schemaVersion: 1, limits: { refusalsInARow: 2.5 } }, /limits\.refusalsInARow must be a whole number/],
@@ -137,7 +155,8 @@ test('the basic policy is a valid policy of this version, read from the text its
   assert.deepEqual(rules.change.widenWithin, [], 'a built-in policy names no folder of a project');
   // The roles it turns on: the arbiter before an autonomous change, the evaluator at judgment (and the commands it runs through the service).
   assert.deepEqual(rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: true });
-  assert.deepEqual(rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
+  assert.deepEqual(rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0, secondLookModel: null });
+  assert.equal(rules.deliversByItself, false, 'no policy an owner did not accept for it delivers by itself');
   // The limits it sets, and the defaults it leaves out of its text.
   assert.equal(rules.limits.negotiationRounds, 2);
   assert.equal(rules.limits.resolutionRuns, 2);
@@ -258,6 +277,23 @@ test('admission: the floor and the state of the checks come before every rule', 
   assert.equal(admissionVerdict(rules, { ...two, baseline: baselineOf(two.criteria, { alreadyPassing: ['A'] }) }, CLEAR, IDLE).verdict, 'allow');
   // An order with no tool criterion at all has nothing that "already passes".
   assert.equal(admissionVerdict(rules, draft(['docs/a.md'], { baseline: baselineOf([]) }), CLEAR, IDLE).verdict, 'allow');
+});
+
+test('admission: where results are delivered by themselves, a procedure of the evaluator counts as a check, and the floor stays', () => {
+  const alone: Rules = { ...parsePolicyValue(BY_ITSELF), digest: 'sha256:alone' };
+  const kind = (over: object = {}): Criterion => ({ id: 'K', expected: 'It reads well', check: { kind: 'human', instructions: 'Read it.', procedure: 'Read docs/b.md and compare it with the request.', ...over } });
+  const order = (extra: Criterion | null, baseline: Partial<Baseline> = {}): WorkOrder => {
+    const base = draft(['docs/a.md', 'docs/b.md']);
+    return { ...base, criteria: [base.criteria[0] as Criterion, ...(extra ? [extra] : [])], baseline: baselineOf([base.criteria[0] as Criterion], { uncheckedDeliverables: ['docs/b.md'], ...baseline }) };
+  };
+  assert.equal(admissionVerdict(alone, order(kind()), CLEAR, IDLE).verdict, 'allow', 'no program reads docs/b.md, the evaluator does');
+  assert.equal(admissionVerdict(alone, order(kind(), { alreadyPassing: ['A'] }), CLEAR, IDLE).verdict, 'allow', 'what the programs check is there already, what the evaluator checks is not known');
+  assert.match(admissionVerdict({ ...alone, deliversByItself: false }, order(kind()), CLEAR, IDLE).reason, /^No check reads docs\/b\.md\.$/, 'as before in every other project');
+  // Nobody but a person can check it, or no procedure was agreed: that is no check.
+  assert.match(admissionVerdict(alone, order(kind({ procedure: undefined })), CLEAR, IDLE).reason, /^No check reads/);
+  assert.match(admissionVerdict(alone, order(kind({ needsPerson: { by: 'evaluator', reason: 'A phone.' } })), CLEAR, IDLE).reason, /^No check reads/);
+  assert.match(admissionVerdict(alone, order(null), CLEAR, IDLE).reason, /^No check reads/);
+  assert.match(admissionVerdict(alone, order(kind()), { ...CLEAR, pipelines: ['.github/workflows/ci.yml'] }, IDLE).reason, /runs by itself/);
 });
 
 test('admission: at a ceiling the order is a person\'s; exactly at it, the system\'s', () => {
@@ -804,12 +840,12 @@ test('after negotiation an allow stands only with the evaluator\'s agreement; a 
 
 test('acceptance: both flags are off by default, take true or false, accept no other key, and the run flag needs the judge flag', () => {
   const acceptance = (value: unknown) => parsePolicyValue({ schemaVersion: 1, acceptance: value }).acceptance;
-  assert.deepEqual(parsePolicyValue({ schemaVersion: 1 }).acceptance, { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
-  assert.deepEqual(DEFAULT_ACCEPTANCE, { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
-  assert.deepEqual(acceptance({}), { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
-  assert.deepEqual(acceptance({ evaluatorMayJudge: true }), { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 });
-  assert.deepEqual(acceptance({ evaluatorMayJudge: true, evaluatorMayRun: true }), { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0 });
-  assert.deepEqual(acceptance({ evaluatorMayJudge: false, evaluatorMayRun: false }), { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0 });
+  assert.deepEqual(parsePolicyValue({ schemaVersion: 1 }).acceptance, { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0, secondLookModel: null });
+  assert.deepEqual(DEFAULT_ACCEPTANCE, { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0, secondLookModel: null });
+  assert.deepEqual(acceptance({}), { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0, secondLookModel: null });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: true }), { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0, secondLookModel: null });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: true, evaluatorMayRun: true }), { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0, secondLookModel: null });
+  assert.deepEqual(acceptance({ evaluatorMayJudge: false, evaluatorMayRun: false }), { evaluatorMayJudge: false, evaluatorMayRun: false, auditSample: 0, secondLookModel: null });
   for (const [value, message] of [
     [[], /"acceptance" must be an object/],
     ['yes', /"acceptance" must be an object/],
@@ -848,6 +884,27 @@ test('gates.accept is shadow or auto only with acceptance.evaluatorMayJudge; an 
   );
 });
 
+test('a change the rules do not allow says whether it is still the owner\'s to decide: what is protected, and more money', () => {
+  const alone: Rules = { ...parsePolicyValue(BY_ITSELF), digest: 'sha256:alone' };
+  const current = draft(['docs/a.md']);
+  const asked = (proposed: WorkOrder, changed: WorkOrderField[], facts: ChangeFacts = NO_HISTORY): boolean => {
+    const verdict = changeVerdict(alone, current, proposed, changed, facts);
+    assert.equal(verdict.verdict, 'escalate', verdict.reason);
+    return verdict.persons === true;
+  };
+  assert.equal(asked(widened(current, 'src/b.ts'), BOTH), false, 'outside what an order may widen to');
+  assert.equal(asked({ ...current, goal: 'Something else.' }, ['goal']), false);
+  assert.equal(asked(widened(current, 'docs/b.md'), BOTH, { ...NO_HISTORY, requests: 3 }), false, 'too many requests');
+  assert.equal(asked(widened(current, 'docs/b.md'), BOTH, { ...NO_HISTORY, obstacles: ['it lacks goal'] }), false);
+  assert.equal(asked(widened(current, 'docs/b.md'), BOTH, { ...NO_HISTORY, restsOn: ['docs/b.md'] }), true, 'a check rests on it');
+  assert.equal(asked({ ...current, budget: { maxTokens: null, maxAttempts: 9 } }, ['budget']), true, 'more than was agreed to spend');
+  assert.equal(asked({ ...current, goal: 'More.', budget: { maxTokens: null, maxAttempts: 9 } }, ['goal', 'budget']), true);
+  // An added file the evaluator checks by an agreed procedure needs no program of its own.
+  const judged = { ...widened(current, 'docs/b.md'), criteria: [...current.criteria, { id: 'K', expected: 'It reads well', check: { kind: 'human', instructions: 'Read it.', procedure: 'Read docs/b.md.' } } as Criterion], baseline: baselineOf(current.criteria, { uncheckedDeliverables: ['docs/b.md'] }) };
+  assert.equal(changeVerdict(alone, current, judged, BOTH, NO_HISTORY).verdict, 'allow');
+  assert.match(changeVerdict({ ...alone, deliversByItself: false }, current, judged, BOTH, NO_HISTORY).reason, /^No check reads the added docs\/b\.md\.$/);
+});
+
 test('rules stored by an earlier version have no acceptance and are read with the defaults', () => {
   const stored = parsePolicyValue({ schemaVersion: 1 });
   const { acceptance: _acceptance, ...earlier } = stored;
@@ -855,7 +912,8 @@ test('rules stored by an earlier version have no acceptance and are read with th
   transaction(db, () => insertPolicySet(db, 'set_old2', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old2', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
   assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.acceptance, DEFAULT_ACCEPTANCE);
   assert.deepEqual(completeRules(old).acceptance, DEFAULT_ACCEPTANCE);
-  assert.deepEqual(completeRules({ ...old, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 } }).acceptance, { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 });
+  const partly = { evaluatorMayJudge: true, evaluatorMayRun: false, auditSample: 0 } as PolicyRules['acceptance'];
+  assert.deepEqual(completeRules({ ...old, acceptance: partly }).acceptance, { ...partly, secondLookModel: null });
 });
 
 test('a person\'s approve agrees with a shadow allow at accept and return with a shadow deny; an escalate is neither, and a deny is not agreed with by approve', () => {

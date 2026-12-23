@@ -9,7 +9,7 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] The user's answers, 2026-12-23: agreed in principle. Their change: not GitHub alone; for now the logins of `gh` and `glab`, a token of its own later; Vigivela must find out which service a project uses
 - [x] Their second change, the same day: plain `git` commands by default, `gh` or `glab` only where the owner names them; stop and let the owner type a password where one is needed; a token of the project's own named with `vigivela config`. Slice 1 is untouched by it
 - [x] Slice 1: the order's own directory, and `take`. Built on `feature/order-own-directory` (2026-12-23), local. A fresh verifier: FAIL with four findings, three put right and one written down in the design; the second time PASS, with one more small gap, closed after it
-- [ ] Slice 2: the service (`git` for all, then `gh` and `glab`)
+- [x] Slice 2: the service (`git` for all, then `gh` and `glab`). Built and verified on `feature/deliver-with-git` (2026-12-23), local
 - [ ] Slice 3: judging by itself
 - [ ] Slice 4: placing
 - [ ] Slice 5: `open`, `fault`, `numbers`, the documents
@@ -27,6 +27,20 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] One try at GitHub, on the user's word, with plain git, a private throwaway project and the scripted executor (2026-12-23, build of `30a5d74`'s source, from Linux over SSH). See "The try at GitHub"
 - [x] The same at gitlab.com, on the user's word: one order with plain git, one with `glab` 1.141.0. See "The try at GitLab"
 - [ ] `gh` named, at GitHub. Until then it counts as not tried
+
+## Slice 3 in parts
+
+Started on the user's word of 2026-12-23 ("好"), on `feature/judge-by-itself` from `a0e6fb6`. One chain, so the main session writes it and a fresh `dispatch-verifier` checks it. Built with the scripted executor first; the subscription is not used before the user is asked again.
+
+- [ ] The switch: `deliversByItself` in the policy file, and the orders it counts for
+- [ ] An order starts where the evaluator checks what no program does
+- [ ] A change the rules do not allow is refused and the work goes on
+- [ ] A fault told later is counted and holds nothing
+- [ ] The three cases that ship, their run on this machine (`evaluator_trials`), and the accept gate that rests on it
+- [ ] The second look: which model, the call, and what the two say together
+- [ ] Points that could not be confirmed are delivered, in the report and in the text of the request
+- [ ] Claude Code and Codex: the model and the effort of a look, and one that the plan does not have
+- [ ] Drills, both suites, a fresh verifier
 
 ## The try at GitHub
 

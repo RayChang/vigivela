@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { AdmissionRule, Budget, WorkOrder, WorkOrderField } from '../core/contracts.ts';
 import { covers } from '../project/checks-file.ts';
 import { touchesConfig, within } from '../project/policy-file.ts';
+import { evaluatorCriteria } from './judging.ts';
 import { gateMode, type Rules } from './ladder.ts';
 
 export interface GateVerdict {
@@ -17,9 +18,16 @@ export interface GateVerdict {
   reason: string;
   // The admission rule that covers the order, when one does.
   ruleId: string | null;
+  // The matter is a person's whatever the policy lets the system do by itself: something protected, or more money than was agreed.
+  persons?: true;
 }
 
 const escalate = (reason: string): GateVerdict => ({ verdict: 'escalate', reason, ruleId: null });
+const persons = (reason: string): GateVerdict => ({ ...escalate(reason), persons: true });
+
+// Where results are delivered with nobody asked, what the evaluator judges by a procedure agreed before the work is a check like a
+// program's: it is given every file of the result, and is asked what is wrong beside its criteria.
+const evaluatorChecks = (rules: Rules, draft: WorkOrder): boolean => rules.deliversByItself && evaluatorCriteria(draft).length > 0;
 
 // What the service computed about a draft before the rules are asked.
 export interface DraftFacts {
@@ -97,18 +105,19 @@ function covering(rules: Rules, draft: WorkOrder): { rule: AdmissionRule } | { w
 // Whether the system may start a drafted order by itself.
 export function admissionVerdict(rules: Rules, draft: WorkOrder, facts: DraftFacts, spend: SpendFacts): GateVerdict {
   const person = floor(draft, facts);
-  if (person !== null) return escalate(person);
+  if (person !== null) return persons(person);
   // An order is started by rule only when its checks can show whether the
   // work was done: nothing left to prove, a criterion that cannot be checked
   // and a deliverable no check reads are each for a person to weigh.
   const baseline = draft.baseline;
+  const judged = evaluatorChecks(rules, draft);
   if (!baseline) return escalate('No baseline was taken for the draft.');
-  if (baseline.alreadyPassing.length > 0 && baseline.alreadyPassing.length === baseline.criteria.length) {
+  if (!judged && baseline.alreadyPassing.length > 0 && baseline.alreadyPassing.length === baseline.criteria.length) {
     return escalate(`Every tool criterion already passes now (${list(baseline.alreadyPassing)}), so the checks would not show whether the work was done.`);
   }
   const unverified = baseline.criteria.filter((c) => c.result === 'unverified').map((c) => c.criterionId);
   if (unverified.length > 0) return escalate(`A criterion cannot be checked as written: ${list(unverified)}.`);
-  if (baseline.uncheckedDeliverables.length > 0) return escalate(`No check reads ${list(baseline.uncheckedDeliverables)}.`);
+  if (!judged && baseline.uncheckedDeliverables.length > 0) return escalate(`No check reads ${list(baseline.uncheckedDeliverables)}.`);
 
   const covered = covering(rules, draft);
   if ('why' in covered) return escalate(covered.why);
@@ -184,7 +193,7 @@ export interface ChangeFacts extends DraftFacts {
 export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOrder, changed: readonly WorkOrderField[], facts: ChangeFacts): GateVerdict {
   if (facts.obstacles.length > 0) return escalate(`The proposal cannot be approved as it stands: ${list(facts.obstacles)}.`);
   const other = changed.filter((field) => !WIDENABLE.includes(field));
-  if (other.length > 0) return escalate(`It changes ${other.join(', ')}; the system may only add deliverables and criteria.`);
+  if (other.length > 0) return (other.includes('budget') ? persons : escalate)(`It changes ${other.join(', ')}; the system may only add deliverables and criteria.`);
 
   const paths = current.deliverables.map((d) => d.path);
   const kept = current.deliverables.every((old) => proposed.deliverables.some((d) => isDeepStrictEqual(d, old)));
@@ -194,7 +203,7 @@ export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOr
   const added = proposed.deliverables.map((d) => d.path).filter((path) => !paths.includes(path));
 
   const person = floor(proposed, facts);
-  if (person !== null) return escalate(person);
+  if (person !== null) return persons(person);
   const change = rules.change;
   const beyond = added.filter((path) => !within(change.widenWithin, path) && !(change.widenBeside && beside(path, paths)));
   if (beyond.length > 0) return escalate(`${list(beyond)} is outside what the policy lets an order widen to.`);
@@ -208,7 +217,7 @@ export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOr
   const unverified = baseline.criteria.filter((c) => c.result === 'unverified').map((c) => c.criterionId);
   if (unverified.length > 0) return escalate(`A criterion cannot be checked as written: ${list(unverified)}.`);
   const unread = baseline.uncheckedDeliverables.filter((path) => added.includes(path));
-  if (unread.length > 0) return escalate(`No check reads the added ${list(unread)}.`);
+  if (unread.length > 0 && !evaluatorChecks(rules, proposed)) return escalate(`No check reads the added ${list(unread)}.`);
 
   // The widened order passes the same admission as a new one. Its budget is
   // unchanged, so it adds nothing to what the day may cost.
