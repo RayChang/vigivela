@@ -576,6 +576,7 @@ test('a corrected answer may put right how something was said, and decide nothin
     [said([v('A', 'fail')]), said([v('A', 'cannot_judge')]), /no longer fails "A"/],
     [said([v('A', 'pass')], [{}, {}]), said([v('A', 'pass')], [{}]), /dropped a finding/],
     [said([v('A', 'pass')], [{ before: false }]), said([v('A', 'pass')], [{ before: true }]), /older than the work/],
+    [said([v('A', 'pass')], [{ what: 'x', before: true }, { what: 'y', before: false }]), said([v('A', 'pass')], [{ what: 'x', before: false }, { what: 'y', before: true }]), /older than the work/],
     [{ kind: 'agree' }, { kind: 'object' }, /changed the kind from "agree" to "object"/],
     [{ kind: 'decision', verdict: 'Deny' }, { kind: 'decision', verdict: 'deny' }, null],
     [{ kind: 'decision', verdict: 'perhaps' }, { kind: 'decision', verdict: 'allow' }, /changed the verdict from "perhaps" to "allow"/],

@@ -22,7 +22,7 @@ The user's word, 2026-12-23: "好，補上舊錯只提醒的規則，用 Mac 重
 
 - [x] Built, with unit tests and the drill of a returned work extended
 - [x] First verifier round: FAIL, three ways in which a fault of the order could be taken for an older one (two names for one file, text that is not UTF-8, an order open before the update), and "older" was taken without the changed lines having been told. All four closed.
-- [ ] Second verifier round
+- [x] Second verifier round: PASS. Its remark that a correction run could move the mark from one finding to another is closed; a copy that fails together with a crash before the write is recorded stays open (both at once are needed)
 - [ ] Live: the 16 cases as orders that change a file (`live/build.py`), Claude Code and Codex
 - [x] The specification: this rule and the correction run of a role
 - [ ] Whole suites on Linux and the Mac

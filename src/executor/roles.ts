@@ -584,7 +584,7 @@ export function changedByCorrection(first: Record<string, unknown>, second: Reco
     if (now !== 'fail' && before.includes('fail')) return `the corrected answer no longer fails ${JSON.stringify(verdict.criterionId)}`;
   }
   if (records(second.findings).length < records(first.findings).length) return 'the corrected answer dropped a finding';
-  const old = (answer: Record<string, unknown>): number => records(answer.findings).filter((f) => f.before === true).length;
-  if (old(second) > old(first)) return 'the corrected answer calls a finding older than the work, which the first did not';
+  const old = (answer: Record<string, unknown>): unknown[] => records(answer.findings).filter((f) => f.before === true).map((f) => f.what);
+  if (old(second).some((what) => !old(first).includes(what))) return 'the corrected answer calls a finding older than the work, which the first did not';
   return null;
 }
