@@ -7,22 +7,13 @@
 // they would have to, the answer is `login`, and the owner pushes from their
 // own terminal. A branch is never forced, and the main line there is never written.
 import { execFile } from 'node:child_process';
+import type { HostingService, ProjectRemote } from '../core/contracts.ts';
 import { branchRef, commitOf, git, gitOrThrow, isAncestor, sentence, type GitResult } from './repository.ts';
 
 // --- Which remote, and whose ------------------------------------------------------
 
-export type HostingService = 'github' | 'gitlab' | 'other';
-
-export interface Remote {
-  // Its name in the repository.
-  name: string;
+export interface Remote extends Omit<ProjectRemote, 'service'> {
   url: string;
-  // Null for a directory on this machine.
-  host: string | null;
-  // The repository at that host, as `owner/name`, without `.git`.
-  path: string | null;
-  // Where the host answers over the web, `https://host`; null for a directory on this machine.
-  web: string | null;
   // Null where the host's name does not say: the owner is asked.
   service: HostingService | null;
 }
@@ -157,6 +148,8 @@ export function problemOf(result: GitResult): RemoteProblem {
 export interface Reach {
   remote: Pick<Remote, 'name' | 'path' | 'web'>;
   token: Token | null;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 async function talk(root: string, reach: Reach, args: (address: string) => string[]): Promise<GitResult> {
@@ -179,7 +172,7 @@ async function talk(root: string, reach: Reach, args: (address: string) => strin
     address = `${remote.web}/${remote.path}.git`;
   }
   try {
-    return await git(root, [...settings, ...args(address)], { env, timeoutMs: REMOTE_TIMEOUT_MS });
+    return await git(root, [...settings, ...args(address)], { env, timeoutMs: reach.timeoutMs ?? REMOTE_TIMEOUT_MS, ...(reach.signal ? { signal: reach.signal } : {}) });
   } catch (error) {
     return { code: 1, stdout: '', stderr: `fatal: ${(error as Error).message}` };
   }
@@ -202,19 +195,26 @@ export async function branchThere(root: string, reach: Reach, branch: string): P
   return { commit: /^([0-9a-f]{40,64})\t/.exec(result.stdout)?.[1] ?? null };
 }
 
+// Where a branch of an order is kept as it was last seen there.
+export const seenThere = (branch: string): string => `refs/vigivela/there/${branch}`;
+
 // Bring a branch of an order from there, as somebody else may have added to it, under a name of Vigivela's own.
 export async function fetchBranch(root: string, reach: Reach, branch: string): Promise<{ commit: string } | RemoteProblem> {
-  const ref = `refs/vigivela/there/${branch}`;
+  const ref = seenThere(branch);
   const result = await talk(root, reach, (address) => ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--', address, `+${branchRef(branch)}:${ref}`]);
   if (result.code !== 0) return problemOf(result);
   const commit = await commitOf(root, ref);
-  if (commit === null) return { kind: 'refused', detail: `${branch} could not be read` };
-  await git(root, ['update-ref', '-d', ref]);
-  return { commit };
+  return commit === null ? { kind: 'refused', detail: `${branch} could not be read` } : { commit };
 }
 
-// The arguments of the push of an order's branch: that branch, never by force, with what the server is asked to do with it.
-export const pushArguments = (address: string, branch: string, options: readonly string[]): string[] => [
+// What is pushed: the commit that was looked at, whatever the branch here is at by now, to the branch of that name there.
+export interface Push {
+  commit: string;
+  branch: string;
+}
+
+// The arguments of a push: never by force, with what the server is asked to do with it.
+export const pushArguments = (address: string, { commit, branch }: Push, options: readonly string[]): string[] => [
   'push',
   '--porcelain',
   '--no-verify',
@@ -223,7 +223,7 @@ export const pushArguments = (address: string, branch: string, options: readonly
   ...options.flatMap((option) => ['-o', option]),
   '--',
   address,
-  `${branchRef(branch)}:${branchRef(branch)}`,
+  `${commit}:${branchRef(branch)}`,
 ];
 
 export interface Pushed {
@@ -244,12 +244,12 @@ export function addressIn(said: string): string | null {
 
 export const takesNoOptions = (said: string): boolean => /does not support push options/.test(said);
 
-export async function pushBranch(root: string, reach: Reach, branch: string, options: readonly string[] = []): Promise<Pushed | RemoteProblem> {
-  let result = await talk(root, reach, (address) => pushArguments(address, branch, options));
+export async function pushBranch(root: string, reach: Reach, push: Push, options: readonly string[] = []): Promise<Pushed | RemoteProblem> {
+  let result = await talk(root, reach, (address) => pushArguments(address, push, options));
   let optionsTaken = options.length > 0;
   if (result.code !== 0 && optionsTaken && takesNoOptions(result.stderr)) {
     optionsTaken = false;
-    result = await talk(root, reach, (address) => pushArguments(address, branch, []));
+    result = await talk(root, reach, (address) => pushArguments(address, push, []));
   }
   return result.code === 0 ? { address: addressIn(result.stderr), optionsTaken } : problemOf(result);
 }

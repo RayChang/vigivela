@@ -13,12 +13,13 @@ import type { OrderPlace, OrderStart } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { landingPath } from '../core/workspace.ts';
 import type { Database } from '../store/database.ts';
-import { markTreeReady, markTreeRemoved, orderTreeOf, recordKept, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
+import { markTreeReady, markTreeRemoved, orderRequestOf, orderTreeOf, recordKept, requestView, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
 import { getRevision, listOrderAttempts } from '../store/engine.ts';
 import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
-import { addOrderTree, branchRef, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, takeIn, type CommitResult, type TakeResult } from './repository.ts';
+import { addOrderTree, branchRef, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, rolledUp, takeIn, type CommitResult, type Inspect, type JoinResult, type TakeResult } from './repository.ts';
+import { mainThere, seenThere } from './remote.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
 
@@ -45,6 +46,7 @@ export const standingFiles = (db: Database): string[] => standingTrees(db).map(f
 export function placeOf(db: Database, orderId: string): OrderPlace | null {
   const tree = orderTreeOf(db, orderId);
   if (!tree) return null;
+  const request = orderRequestOf(db, orderId);
   return {
     branch: tree.branch,
     mainLine: tree.mainLine,
@@ -53,6 +55,7 @@ export function placeOf(db: Database, orderId: string): OrderPlace | null {
     ignored: tree.ignored,
     ignoredIn: tree.keptIn,
     branchKept: tree.branchKept,
+    request: request ? requestView(request) : null,
   };
 }
 
@@ -98,19 +101,20 @@ export class OrderTrees {
     return turn;
   }
 
-  // Where an order placed now would work, and what of the owner's work it would not see. Nothing is made yet.
-  async plan(projectId: string, mainLine: string, orderId: string): Promise<{ tree: NewOrderTree; start: OrderStart }> {
+  // Where an order placed now would work, and what of the owner's work it would not see. Nothing is made yet. It starts
+  // from the main line on this machine, or from the commit `from` finds for the project.
+  async plan(projectId: string, mainLine: string, orderId: string, from: (root: string) => Promise<string> = (root) => mainLineCommit(root, mainLine)): Promise<{ tree: NewOrderTree; start: OrderStart }> {
     const root = projectRoot(this.db, projectId);
     const look = await lookAtRepository(root, mainLine);
     if (!look.ok) {
       throw new VigivelaError('invalid_request', `The order was not saved: it cannot have a branch of its own. ${look.reason} To have orders write into the project itself instead: vigivela init --deliver directory.`, { reason: look.reason });
     }
-    const base = await mainLineCommit(root, mainLine);
+    const base = await from(root);
     const left = await notInOrder(root, mainLine, base);
     const branch = branchOf(orderId);
     return {
       tree: { orderId, ...look.repository, mainLine, base, branch, tree: join(this.base, orderId, 'tree') },
-      start: { branch, mainLine, commit: base, notCommitted: left.files, notCommittedCount: left.fileCount, otherBranch: left.otherBranch },
+      start: { branch, mainLine, commit: base, notCommitted: left.files, notCommittedCount: left.fileCount, otherBranch: left.otherBranch, ...(left.commits > 0 ? { notPushed: left.commits } : {}) },
     };
   }
 
@@ -144,11 +148,22 @@ export class OrderTrees {
     });
   }
 
-  // Commit on the order's branch what the order made and nothing else.
-  commit(order: OrderRow, unfinished = false): Promise<CommitResult> {
+  // Commit on the order's branch what the order made and nothing else. Where the branch goes to a remote, `inspect`
+  // looks at the change first, and the commits that were not sent yet become one with it.
+  commit(order: OrderRow, { unfinished = false, inspect = null }: { unfinished?: boolean; inspect?: Inspect | null } = {}): Promise<CommitResult> {
     const tree = this.treeOf(order.orderId);
     const goal = getRevision(this.db, order.orderId, order.revision)?.workOrder.goal ?? order.originalRequest;
-    return this.inTurn(tree.gitDir, () => commitPaths(filesIn(tree), this.written(tree), commitMessage(goal, order.orderId, unfinished)));
+    const request = orderRequestOf(this.db, order.orderId);
+    const commit = (): Promise<CommitResult> => commitPaths(filesIn(tree), this.written(tree), commitMessage(goal, order.orderId, unfinished), inspect);
+    return this.inTurn(tree.gitDir, () => (request ? rolledUp(tree.tree, request.there ?? request.sent ?? tree.base, commit) : commit()));
+  }
+
+  // Bring into the order's branch what somebody else added to it at the remote. git refuses where it would touch what
+  // was changed in the order's directory meanwhile and is in no commit.
+  async join(order: OrderRow, commit: string, called: string): Promise<JoinResult> {
+    const tree = this.treeOf(order.orderId);
+    await this.keepIgnored(tree, tree.ignored);
+    return this.inTurn(tree.gitDir, () => joinInto(tree, commit, called));
   }
 
   // Put the files of the result that git ignores beside the worktree.
@@ -180,12 +195,17 @@ export class OrderTrees {
     if (!tree || tree.removedAt !== null) return;
     const root = projectRoot(this.db, order.projectId);
     const stands = tree.readyAt !== null && existsSync(filesIn(tree));
-    if (stands && tree.takenIn === null) await this.keepIgnored(tree, (await this.commit(order, true)).ignored);
+    if (stands && tree.takenIn === null) await this.keepIgnored(tree, (await this.commit(order, { unfinished: true })).ignored);
+    const request = orderRequestOf(this.db, order.orderId);
+    const lines = [branchRef(tree.mainLine), ...(request ? [mainThere(request.remote, tree.mainLine)] : [])];
+    // Seen by its content in the main line there, though under other commits: the branch holds nothing more.
+    const merged = request?.seen === 'rebased' || request?.seen === 'squashed' ? tree.delivered : null;
     let branchKept = true;
     await this.inTurn(tree.gitDir, async () => {
       if (stands) await commitLeft(tree.tree, `Left in the directory of the order when it closed\n\nVigivela-Order: ${order.orderId}\n`);
       if (!(await removeOrderTree(root, tree.tree))) throw new Error(`${tree.tree} could not be removed`);
-      branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, [branchRef(tree.mainLine)]));
+      branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, lines, merged));
+      if (request) await git(root, ['update-ref', '-d', seenThere(tree.branch)]);
     });
     markTreeRemoved(this.db, order.orderId, branchKept, this.now());
   }

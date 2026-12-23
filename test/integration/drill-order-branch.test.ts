@@ -88,7 +88,7 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.equal(read(d.project, 'app.txt'), FILES['app.txt']);
   assert.equal(git(d.project, 'rev-parse', 'main'), before);
   const branch = `vigivela/${orderId}`;
-  assert.deepEqual(waiting.place, { branch, mainLine: 'main', directory: treeOf(d, orderId), commit: git(d.project, 'rev-parse', branch), ignored: ['local.cfg'], ignoredIn: null, branchKept: null });
+  assert.deepEqual(waiting.place, { branch, mainLine: 'main', directory: treeOf(d, orderId), commit: git(d.project, 'rev-parse', branch), ignored: ['local.cfg'], ignoredIn: null, branchKept: null, request: null });
   assert.equal(git(d.project, 'diff', '--name-status', 'main', branch), 'M\tapp.txt\nD\told.txt\nA\tsrc/new.txt');
   assert.equal(git(d.project, 'log', '-1', '--format=%s|%an|%(trailers:key=Vigivela-Order,valueonly,separator=)', branch), `Shout the second line|Owner|${orderId}`);
   assert.match(waiting.waiting?.detail ?? '', /because git ignores them: local\.cfg/);

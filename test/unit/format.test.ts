@@ -328,7 +328,7 @@ test('an order with a branch of its own: what it starts from and lacks, where it
   assert.match(placed({ otherBranch: '' })[1] ?? '', /which is on no branch/);
 
   const base = { branch: 'vigivela/ord_x', mainLine: 'main', commit: 'c'.repeat(40), takenIn: 'd'.repeat(40), merged: false, ignored: [] };
-  const now = { branch: 'vigivela/ord_x', mainLine: 'main', directory: null, commit: 'c'.repeat(40), ignored: [], ignoredIn: null, branchKept: false };
+  const now = { branch: 'vigivela/ord_x', mainLine: 'main', directory: null, commit: 'c'.repeat(40), ignored: [], ignoredIn: null, branchKept: false, request: null };
   const told = (delivery: Partial<NonNullable<DeliveryReport['delivery']>>, place: Partial<NonNullable<ReportView['place']>> = {}): string[] =>
     reportWith({}, [], {}, null, null, { delivery: { ...base, ...delivery } }, { ...now, ...place }).filter((l) => /^ {2}(delivered|not in git):/.test(l));
   assert.deepEqual(told({}), ['  delivered:      in main as commit dddddddddddd']);

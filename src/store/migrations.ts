@@ -1256,25 +1256,36 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // An order's own directory. project_deliveries keeps each choice of where a project's results go, with the act that
-    // made it: 'directory' (written straight into the project, what a project with no row does) or 'branch' (each order
-    // works in a git worktree on a branch of its own, and the owner takes it into main_line). order_trees is one row for
-    // each order placed while 'branch' was in force, made with the order: top, prefix and git_dir say where the
+    // made it: 'directory' (written straight into the project, what a project with no row does), 'branch' (each order
+    // works in a git worktree on a branch of its own, and the owner takes it into main_line on this machine) or
+    // 'request' (that branch goes to the remote that settings names, and the owner merges it there). settings (JSON) is
+    // the rest of a 'request' choice: {"remote":{...},"with":"git","credential":null}, a credential by its reference.
+    // order_trees is one row for each order placed while 'branch' or 'request' was in force, made with the order: top,
+    // prefix and git_dir say where the
     // project lies in its repository, base is the commit the order starts from. The times are filled in once each, in
     // the order the order goes: ready_at (the worktree stands), removed_at (it is gone). delivered is the commit that was
     // last offered to the owner, ignored (JSON) the paths of the result that git ignores and the branch lacks, taken_in
     // the commit of main_line that holds the order, and merged whether main_line had moved on and was merged first.
     // When the worktree goes, kept_in names the directory its ignored files were put into, and branch_kept says whether
     // the branch stayed. An order without a row works in the project itself.
+    // order_requests is one more row for an order placed while 'request' was in force, about its branch at the remote:
+    // offers counts the commits offered to the owner, secret_finds how often a commit was stopped because of a secret,
+    // cleared is a commit the owner sends all the same. sent is the commit the branch there was last given, there the one
+    // it was last seen at and added how many of its commits are somebody else's; address and opens say where the request
+    // is or the page that makes it. problem_* says why a branch was not sent and when it is tried again. clash (JSON) and
+    // gone hold what the last look at the remote showed, and seen how the main line was seen to hold the order.
     version: 31,
     sql: `
       CREATE TABLE project_deliveries (
         delivery_id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(project_id),
         act_id TEXT REFERENCES journal (entry_id),
-        way TEXT NOT NULL CHECK (way IN ('directory', 'branch')),
+        way TEXT NOT NULL CHECK (way IN ('directory', 'branch', 'request')),
         main_line TEXT,
+        settings TEXT CHECK (settings IS NULL OR json_valid(settings)),
         chosen_at TEXT NOT NULL,
-        CHECK ((way = 'branch') = (main_line IS NOT NULL))
+        CHECK ((way = 'directory') = (main_line IS NULL)),
+        CHECK ((way = 'request') = (settings IS NOT NULL))
       );
       CREATE INDEX project_deliveries_by_project ON project_deliveries (project_id);
 
@@ -1324,6 +1335,34 @@ export const MIGRATIONS: readonly Migration[] = [
       BEFORE DELETE ON order_trees
       BEGIN
         SELECT RAISE(ABORT, 'where an order worked is kept with the order');
+      END;
+
+      CREATE TABLE order_requests (
+        order_id TEXT PRIMARY KEY REFERENCES order_trees(order_id),
+        remote TEXT NOT NULL CHECK (json_valid(remote)),
+        offers INTEGER NOT NULL DEFAULT 0,
+        secret_finds INTEGER NOT NULL DEFAULT 0,
+        cleared TEXT,
+        sent TEXT,
+        there TEXT,
+        added INTEGER NOT NULL DEFAULT 0,
+        address TEXT,
+        opens TEXT CHECK (opens IS NULL OR opens IN ('request', 'form')),
+        problem TEXT CHECK (problem IS NULL OR problem IN ('login', 'unreachable', 'moved', 'refused', 'secret')),
+        problem_detail TEXT,
+        problem_tries INTEGER NOT NULL DEFAULT 0,
+        next_try TEXT,
+        clash TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(clash)),
+        gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1)),
+        seen TEXT CHECK (seen IS NULL OR seen IN ('merged', 'rebased', 'squashed', 'named', 'said')),
+        CHECK ((address IS NULL) = (opens IS NULL)),
+        CHECK ((problem IS NULL) = (problem_detail IS NULL))
+      );
+
+      CREATE TRIGGER order_requests_are_not_deleted
+      BEFORE DELETE ON order_requests
+      BEGIN
+        SELECT RAISE(ABORT, 'what became of a request is kept with the order');
       END;
     `,
   },

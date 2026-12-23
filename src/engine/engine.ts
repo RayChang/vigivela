@@ -91,6 +91,8 @@ import {
   type RoleRun,
   type RoleTools,
 } from '../executor/roles.ts';
+import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
+import { placeWord } from '../core/words.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -150,7 +152,7 @@ import {
   type ClaimRow,
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
-import { orderTreeOf, recordDelivered } from '../store/deliveries.ts';
+import { orderRequestOf, orderTreeOf, recordDelivered, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
@@ -179,13 +181,15 @@ import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from '.
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
-import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
+import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
 import { closeOrder, type CloseInput } from './report.ts';
+import { Requests, requestWait, type Merged } from './requests.ts';
+import { foundWords } from './secret-search.ts';
 import type { CommitResult, TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
@@ -244,6 +248,8 @@ export const FAULTS = [
   'crash_with_half_a_tree',
   'crash_after_order_commit',
   'crash_after_take',
+  // The branch of an order is at the remote, and nothing is on record of it (requests.ts).
+  'crash_after_push',
   'intake_error',
   'intake_apply_error',
   'work_error',
@@ -336,7 +342,7 @@ interface CallRefusals extends AttemptRefusals {
 }
 
 // Events whose reason tells the next attempt why the work came back.
-const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended'];
+const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended', 'secret_found'];
 
 // The events that count as a request to change the agreement (`change.maxRequests`).
 const CHANGE_REQUESTS: readonly string[] = ['change_proposed', 'change_admitted', 'change_denied'];
@@ -419,6 +425,8 @@ export interface EngineOptions {
   // Checks the place of Vigivela's own login of Claude Code again (the service's check at its start): asked before each
   // renewal. Left out, no renewal is made.
   claudeLogin?: () => ClaudeLoginCheck;
+  // Reads the token a project's requests are made with, by where the owner said it is kept. Left out, none can be named.
+  readCredential?: CredentialReader;
   // Where the service's own errors are told, beside the lines of the log: the journal's keeper. Left out, nowhere.
   errors?: ServiceSink;
   // How the processes a service that is gone left on record are looked at and stopped. Left out, those of
@@ -475,6 +483,8 @@ export class Engine {
   private stopping = false;
   // The directories and branches of orders that have their own.
   readonly trees: OrderTrees;
+  // Their branches at the remotes of the projects, and the requests made of them.
+  readonly requests: Requests;
   // The orders their owner is taking in at this moment.
   private readonly takes = new Map<string, Promise<unknown>>();
   private readonly claudeLogin: (() => ClaudeLoginCheck) | undefined;
@@ -512,6 +522,15 @@ export class Engine {
     this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
     this.trees = new OrderTrees({ db: this.db, base: join(dirname(options.workBase), 'orders'), hidden: () => [...this.serviceDirs, ...this.secretsDirs()], now: this.now });
+    this.requests = new Requests({
+      db: this.db,
+      trees: this.trees,
+      stateDir: dirname(options.workBase),
+      readCredential: options.readCredential ?? (() => Promise.reject(new CredentialError('This service reads no keys.'))),
+      now: this.now,
+      log: this.log,
+      tryAgainMs: testTimes(process.env).push_again_ms,
+    });
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
   }
@@ -1450,6 +1469,7 @@ export class Engine {
     for (const controller of this.calls.values()) controller.abort();
     for (const run of this.canaryRuns.values()) run.controller.abort();
     this.abortTryouts();
+    await this.requests.stop();
     await Promise.allSettled([...this.renewalProcesses].map((record) => stopGroup(record)));
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
@@ -1898,6 +1918,7 @@ export class Engine {
             ...notes,
             ...baselineWarnings(workOrder.baseline),
             ...checkWarnings(workOrder, accepted, checksFile),
+            ...pipelineWarnings(this.pipelinesOf(row, workOrder)),
           ].join(' '),
         },
         step: 'execute',
@@ -3108,6 +3129,7 @@ export class Engine {
             ...notes,
             ...baselineWarnings(draft.baseline),
             ...checkWarnings(draft, latestCheckSet(this.db, row.projectId), readChecksFile(this.requireProject(row.projectId).root)),
+            ...pipelineWarnings(this.pipelinesOf(row, draft)),
           ].join(' '),
         },
         step: 'execute',
@@ -3140,7 +3162,12 @@ export class Engine {
       restsOn: restedOn(draft, accepted),
       problems: draftProblems(draft, accepted, this.reach(row, draft.deliverables), filesOf(this.db, row)),
       checksFileDiffers: accepted ? !(file.status === 'ok' && file.digest === accepted.digest) : file.status !== 'missing',
+      pipelines: this.pipelinesOf(row, draft),
     };
+  }
+
+  private pipelinesOf(row: OrderRow, draft: WorkOrder): string[] {
+    return orderRequestOf(this.db, row.orderId) ? pipelinesTouched(draft.deliverables) : [];
   }
 
   // What the project spent and committed in the 24 hours before `now`.
@@ -3626,15 +3653,47 @@ export class Engine {
       );
       return;
     }
+    const request = orderRequestOf(this.db, row.orderId);
     let made: CommitResult | Error;
+    let secret: string | null = null;
     try {
-      made = await this.trees.commit(row);
+      made = await this.trees.commit(row, { inspect: request ? await this.requests.inspector(row) : null });
+      if (made.found.length > 0) {
+        const words = foundWords(made.found);
+        // The one who wrote it takes it out, once; after that the owner looks. It is committed then, and stays on this machine.
+        if (request?.secretFinds === 0 && this.backForSecret(row, words)) return;
+        secret = words;
+        made = await this.trees.commit(row);
+      }
     } catch (error) {
       made = error as Error;
     }
     if (this.faults.has('crash_after_order_commit')) {
       this.log('test fault: stopping hard after the commit of an order');
       process.kill(process.pid, 'SIGKILL');
+    }
+    if (request && !(made instanceof Error) && made.commit !== tree.base) {
+      const found = secret;
+      // On record before it leaves the machine.
+      const { commit, ignored } = made;
+      const goesOn = transaction(this.db, () => {
+        if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return false;
+        recordDelivered(this.db, row.orderId, commit, ignored);
+        const anew = commit !== tree.delivered;
+        updateOrderRequest(this.db, row.orderId, {
+          offers: request.offers + (anew ? 1 : 0),
+          ...(found !== null ? { problem: 'secret', problemDetail: found, nextTry: null } : anew ? { problem: null, problemDetail: null, problemTries: 0, nextTry: null } : {}),
+        });
+        return true;
+      });
+      if (!goesOn) return;
+      if (found === null) await this.requests.send(row);
+      if (this.faults.has('crash_after_push')) {
+        this.log('test fault: stopping hard after the branch of an order was sent');
+        process.kill(process.pid, 'SIGKILL');
+      }
+      // Commits of somebody else may have come in on the way.
+      made = { ...made, commit: orderTreeOf(this.db, row.orderId)?.delivered ?? commit };
     }
     const now = this.now();
     transaction(this.db, () => {
@@ -3661,6 +3720,8 @@ export class Engine {
         this.markForAudit(row, now);
         return;
       }
+      const sent = request ? orderRequestOf(this.db, row.orderId) : undefined;
+      const offered = orderTreeOf(this.db, row.orderId) ?? tree;
       transition(
         this.db,
         {
@@ -3672,12 +3733,101 @@ export class Engine {
           actor: SERVICE_ACTOR,
           payload: { branch: tree.branch, commit: made.commit, ignored: made.ignored },
           pendingDecision: { kind: 'take_in', branch: tree.branch, commit: made.commit, mainLine: tree.mainLine, commands: ['take', 'return', 'cancel'] },
-          waiting: { cause: 'not_taken_in', detail: `The result passed every criterion and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
+          waiting: sent
+            ? requestWait(offered, sent, filesOf(this.db, row))
+            : { cause: 'not_taken_in', detail: `The result passed every criterion and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
           step: 'deliver',
         },
         now,
       );
     });
+  }
+
+  // Have what looks like a secret taken out by the one who wrote it. False where the order has no attempt left for that.
+  private backForSecret(row: OrderRow, found: string): boolean {
+    const grant = activeAuthorization(this.db, row.orderId, row.revision);
+    if (!grant || remainingLimits(this.db, row.orderId, grant).exhausted) return false;
+    const now = this.now();
+    transaction(this.db, () => {
+      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+      updateOrderRequest(this.db, row.orderId, { secretFinds: 1 });
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['running'],
+          to: 'queued',
+          kind: 'secret_found',
+          actor: SERVICE_ACTOR,
+          reason: `The result would leave this machine, and ${found}. Nothing was sent. Take it out: have the program read it from its environment, or put a plain placeholder there if it is an example.`,
+          step: 'execute',
+        },
+        now,
+      );
+    });
+    return true;
+  }
+
+  // Look at the remote for an order whose result went there, and move the order on by what that shows.
+  async lookAtRequest(orderId: string): Promise<void> {
+    const row = loadOrder(this.db, orderId);
+    if (row.state !== 'waiting_for_person' || row.pendingDecision?.kind !== 'take_in' || !orderRequestOf(this.db, orderId)) return;
+    this.requestNews(row.orderId, await this.requests.look(row));
+  }
+
+  // What is on record of the order's request has changed: the order closes when it was merged, and else waits for what is
+  // to be done now. The owner is told anew only where that is something else than before.
+  requestNews(orderId: string, merged: Merged | null = null): void {
+    const now = this.now();
+    transaction(this.db, () => {
+      const row = loadOrder(this.db, orderId);
+      const tree = orderTreeOf(this.db, orderId);
+      const request = orderRequestOf(this.db, orderId);
+      if (row.state !== 'waiting_for_person' || row.pendingDecision?.kind !== 'take_in' || !tree || !request || this.takes.has(orderId)) return;
+      if (merged !== null) {
+        recordTakenIn(this.db, orderId, merged.commit, false);
+        updateOrderRequest(this.db, orderId, { there: merged.there, added: merged.added, seen: merged.how, gone: false, clash: [] });
+        const others = merged.added > 0 ? ` ${merged.added} commit(s) by somebody else went in with it; Vigivela did not check them.` : '';
+        const changed = merged.how === 'named' ? ' It was changed on the way: the merge names the order, and holds other changes than the order made.' : '';
+        closeOrder(
+          this.db,
+          {
+            orderId,
+            expectedVersion: row.stateVersion,
+            from: ['waiting_for_person'],
+            outcome: 'succeeded',
+            kind: 'merged',
+            code: 'taken_in',
+            actor: SERVICE_ACTOR,
+            reason: `Every criterion passes, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`,
+            payload: { branch: tree.branch, mainLine: tree.mainLine, commit: merged.commit, how: merged.how, added: merged.added },
+          },
+          now,
+        );
+        this.markForAudit(row, now);
+        return;
+      }
+      const waiting = requestWait(tree, request, filesOf(this.db, row));
+      if (waiting.cause === row.waiting?.cause) return;
+      transition(
+        this.db,
+        {
+          orderId,
+          expectedVersion: row.stateVersion,
+          from: ['waiting_for_person'],
+          to: 'waiting_for_person',
+          kind: 'request_news',
+          actor: SERVICE_ACTOR,
+          payload: { cause: waiting.cause },
+          pendingDecision: { ...row.pendingDecision, commit: tree.delivered ?? row.pendingDecision.commit },
+          waiting,
+          step: 'deliver',
+        },
+        now,
+      );
+    });
+    if (merged !== null) this.kick(orderId);
   }
 
   // Have git take the order into the main line, and `then` write down what came of it. One take of an order at a time;

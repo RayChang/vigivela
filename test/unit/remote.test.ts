@@ -4,7 +4,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addressIn, asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, parseRemoteUrl, problemOf, pushBranch, tryPush, type Reach, type SshHost } from '../../src/engine/remote.ts';
+import { addressIn, asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, parseRemoteUrl, problemOf, pushBranch, tryPush, type Push, type Reach, type SshHost } from '../../src/engine/remote.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 import { bareRepository, gitAt, httpGit, type BareOptions, type HttpGit } from '../helpers/remote.ts';
 
@@ -32,7 +32,7 @@ const save = (root: string, files: Record<string, string>, message: string): str
 };
 
 // The owner's repository, pushed to a bare one, and the branch of an order with two commits on it.
-async function place(options: BareOptions = {}): Promise<Place & { start: string; tip: string }> {
+async function place(options: BareOptions = {}): Promise<Place & { start: string; tip: string; push: Push }> {
   const base = await makeTempDir('vgv-remote-');
   const there = bareRepository(join(base, 'there/owner/app.git'), options);
   const root = join(base, 'here');
@@ -48,7 +48,7 @@ async function place(options: BareOptions = {}): Promise<Place & { start: string
   save(root, { 'a.txt': 'ONE\ntwo\nthree\nfour\nfive\nsix\n' }, 'Shout\n\nVigivela-Order: ord_1');
   const tip = save(root, { 'b.txt': 'b\n' }, 'Shout again\n\nVigivela-Order: ord_1');
   gitAt(root, 'switch', '-q', 'main');
-  return { base, root, there, reach: { remote: { name: 'origin', path: 'owner/app', web: null }, token: null }, start, tip };
+  return { base, root, there, reach: { remote: { name: 'origin', path: 'owner/app', web: null }, token: null }, start, tip, push: { commit: tip, branch: ORDER } };
 }
 
 test('every form of address git takes gives the host and the repository', () => {
@@ -108,24 +108,24 @@ test('only the branch of the order is pushed, with what the server is asked for,
   gitAt(p.root, 'config', 'push.followTags', 'true');
   assert.equal(await tryPush(p.root, p.reach, p.tip, ORDER), null);
   assert.deepEqual(await branchThere(p.root, p.reach, ORDER), { commit: null }, 'a trial sends nothing');
-  assert.deepEqual(await pushBranch(p.root, p.reach, ORDER, ['merge_request.create', 'merge_request.title=Shout']), { address: 'https://git.example.com/owner/app/-/merge_requests/7', optionsTaken: true });
+  assert.deepEqual(await pushBranch(p.root, p.reach, p.push, ['merge_request.create', 'merge_request.title=Shout']), { address: 'https://git.example.com/owner/app/-/merge_requests/7', optionsTaken: true });
   assert.deepEqual(await branchThere(p.root, p.reach, ORDER), { commit: p.tip });
   assert.equal(readFileSync(join(p.there, 'pushes'), 'utf8').split('\n').at(-2), `${ORDER}\tmerge_request.create\tmerge_request.title=Shout`);
   assert.equal(gitAt(p.there, 'for-each-ref', '--format=%(refname)'), `refs/heads/main\nrefs/heads/${ORDER}`);
   assert.equal(gitAt(p.there, 'rev-parse', 'main'), main);
   // The same again finds it there.
-  assert.equal('kind' in (await pushBranch(p.root, p.reach, ORDER, [])), false);
+  assert.equal('kind' in (await pushBranch(p.root, p.reach, p.push, [])), false);
 });
 
 test('a server that takes no push options is pushed to without them', async () => {
   const p = await place({ takesOptions: false });
-  assert.deepEqual(await pushBranch(p.root, p.reach, ORDER, ['merge_request.create']), { address: null, optionsTaken: false });
+  assert.deepEqual(await pushBranch(p.root, p.reach, p.push, ['merge_request.create']), { address: null, optionsTaken: false });
   assert.deepEqual(await branchThere(p.root, p.reach, ORDER), { commit: p.tip });
 });
 
 test('a branch that somebody added to is not written over, and what they added can be brought here', async () => {
   const p = await place();
-  await pushBranch(p.root, p.reach, ORDER, []);
+  await pushBranch(p.root, p.reach, p.push, []);
   const other = join(p.base, 'other');
   gitAt(p.base, 'clone', '-q', '-b', ORDER, p.there, other);
   gitAt(other, 'config', 'user.name', 'Other');
@@ -134,12 +134,12 @@ test('a branch that somebody added to is not written over, and what they added c
   gitAt(other, 'push', '-q');
   gitAt(p.root, 'switch', '-q', ORDER);
   save(p.root, { 'd.txt': 'd\n' }, 'the order goes on');
-  const refused = await pushBranch(p.root, p.reach, ORDER, []);
+  const refused = await pushBranch(p.root, p.reach, p.push, []);
   assert.equal('kind' in refused && refused.kind, 'moved');
   assert.deepEqual(await branchThere(p.root, p.reach, ORDER), { commit: theirs });
   assert.deepEqual(await fetchBranch(p.root, p.reach, ORDER), { commit: theirs });
   assert.equal(gitAt(p.root, 'log', '-1', '--format=%s', theirs), 'theirs');
-  assert.equal(gitAt(p.root, 'for-each-ref', 'refs/vigivela'), '');
+  assert.equal(gitAt(p.root, 'for-each-ref', '--format=%(objectname)', 'refs/vigivela'), theirs);
 });
 
 test('where git would ask for a password it is not asked: the owner is told; a token of the project goes to its own host only', async () => {
@@ -149,19 +149,19 @@ test('where git would ask for a password it is not asked: the owner is told; a t
   gitAt(p.root, 'remote', 'set-url', 'origin', `${server.web}/owner/app.git`);
   // The owner's own login is wrong here, and must not be asked for beside the token.
   const without: Reach = { remote: { name: 'origin', path: 'owner/app', web: server.web }, token: null };
-  const none = await pushBranch(p.root, without, ORDER, []);
+  const none = await pushBranch(p.root, without, p.push, []);
   assert.equal('kind' in none && none.kind, 'login', JSON.stringify(none));
   gitAt(p.root, 'config', 'credential.helper', '!f() { echo username=stored; echo password=wrong; }; f');
   const wrong = await fetchMain(p.root, without, 'main');
   assert.equal(wrong?.kind, 'login', JSON.stringify(wrong));
   server.seen.length = 0;
   const reach: Reach = { ...without, token: { value: 'the-token', service: 'github' } };
-  assert.deepEqual(await pushBranch(p.root, reach, ORDER, []), { address: null, optionsTaken: false });
+  assert.deepEqual(await pushBranch(p.root, reach, p.push, []), { address: null, optionsTaken: false });
   assert.equal(gitAt(p.there, 'rev-parse', ORDER), p.tip);
   assert.equal(await fetchMain(p.root, reach, 'main'), null);
   assert.deepEqual([...new Set(server.seen)], ['x-access-token:the-token']);
   assert.equal(readFileSync(join(p.root, '.git/config'), 'utf8').includes('the-token'), false);
-  const plain = await pushBranch(p.root, { ...reach, remote: { ...reach.remote, web: 'http://git.example.com' } }, ORDER, []);
+  const plain = await pushBranch(p.root, { ...reach, remote: { ...reach.remote, web: 'http://git.example.com' } }, p.push, []);
   assert.match('detail' in plain ? plain.detail : '', /over https only/);
 });
 
@@ -181,7 +181,7 @@ test('what a failure means for the owner is read from what git and the server sa
 
 test('a merge there is seen in the main line, however it was made; what was changed in the same go is not', async () => {
   const p = await place();
-  await pushBranch(p.root, p.reach, ORDER, []);
+  await pushBranch(p.root, p.reach, p.push, []);
   // The service, played by a clone of somebody who merges.
   const seen = async (merge: (at: string) => void, once = true): Promise<unknown> => {
     const at = join(p.base, `merger-${Math.random()}`);

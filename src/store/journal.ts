@@ -24,6 +24,7 @@ export const ACT_KINDS = [
   'canaries.remove',
   'audits.done',
   'config.executor',
+  'config.delivery',
   'machine.change',
   'machine.key',
   'wall.look',
@@ -39,6 +40,7 @@ export const ACT_KINDS = [
   'tryout.run',
   'order.submit',
   'order.observe',
+  'order.push',
   'order.reply',
   'order.approve',
   'order.return',
@@ -310,6 +312,8 @@ export const ERROR_KINDS = [
   'error.leftover',
   // A notice to the owner that did not go through, or a look at the orders that failed.
   'error.notice',
+  // The remote of an order's branch could not be looked at, for a reason nobody foresaw.
+  'error.request',
   // The wall could not be looked for again, or could not be closed.
   'error.wall_not_looked',
   'error.wall_not_closed',

@@ -202,7 +202,7 @@ const policyOf = (over: Partial<PolicyRules> = {}): Rules => ({
   ...over,
   digest: 'sha256:policy',
 });
-const CLEAR: DraftFacts = { restsOn: [], problems: [], checksFileDiffers: false };
+const CLEAR: DraftFacts = { restsOn: [], problems: [], checksFileDiffers: false, pipelines: [] };
 const IDLE: SpendFacts = { usedToday: 0, committed: 0, spent: 0, startedToday: 0 };
 
 test('admission: the first rule that covers the order admits it, and names itself', () => {

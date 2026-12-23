@@ -1,0 +1,502 @@
+// The branch of an order at the project's remote: where an order starts from
+// there, sending the accepted result, the request made of it, and noticing what
+// became of it. What git says to the remote is in remote.ts, the text of a
+// request in request-text.ts, and what is on record in store/deliveries.ts.
+//
+// Every step can be repeated. What is found here is only written down; the
+// engine then moves the order on (Engine.requestNews).
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial, WaitingReason } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { placeWord, requestWord } from '../core/words.ts';
+import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
+import { machinePlace, parseKeyFile, projectPlace, readKeyText, type KeyPlace } from '../project/secrets.ts';
+import type { Database } from '../store/database.ts';
+import { deliveryOf, orderRequestOf, orderTreeOf, recordDelivered, updateOrderRequest, type OrderRequestRow, type OrderTreeRow } from '../store/deliveries.ts';
+import { getRevision } from '../store/engine.ts';
+import type { OrderRow } from '../store/orders.ts';
+import { getProjectById } from '../store/projects.ts';
+import { branchOf, type OrderTrees } from './ordertree.ts';
+import { PIPELINES } from './registered.ts';
+import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
+import { clashBetween, commitOf, git, gitOrThrow, isAncestor } from './repository.ts';
+import { reportDraft } from './report.ts';
+import { asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, type RequestText } from './request-text.ts';
+import { envValues, foundWords, searchPatch, searchText, type Found, type KnownValue } from './secret-search.ts';
+
+type RequestChoice = Extract<DeliveryChoice, { way: 'request' }>;
+
+// How long after each failure the next try is made; the last one goes on.
+const TRY_AGAIN_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+// Placing an order waits for the remote no longer than this.
+const START_TIMEOUT_MS = 20_000;
+// The owner sits before a trial, and a remote that answers takes a few seconds.
+const TRIAL_TIMEOUT_MS = 30_000;
+const MAX_ENV_BYTES = 256 * 1024;
+
+// An order whose request was merged: how that was seen, the branch as it was then, and how many of its commits are somebody else's.
+export interface Merged extends MergeSeen {
+  there: string;
+  added: number;
+}
+
+// The remote the results of a project are to go to, from its repository and what the owner said of it. `former` is what
+// was chosen before: for the same remote the program and the token stay.
+export async function requestChoice(root: string, mainLine: string, asked: { remote: string | null; service: HostingService | null }, former: DeliveryChoice): Promise<RequestChoice> {
+  const no = (reason: string): VigivelaError => new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot become requests at a remote. ${reason}`, { reason });
+  const look = await lookAtRemote(root, mainLine, asked.remote);
+  if (!look.ok) throw no(look.reason);
+  const { name, host, path, web } = look.remote;
+  const service = asked.service ?? look.remote.service ?? (host === null ? 'other' : null);
+  if (service === null) throw no(`Vigivela cannot tell which service ${host} is. Say it: --service github, --service gitlab, or --service other.`);
+  const remote: ProjectRemote = { name, host, path, web, service };
+  const same = former.way === 'request' && JSON.stringify(former.remote) === JSON.stringify(remote);
+  return { way: 'request', mainLine, remote, with: same ? former.with : 'git', credential: same ? former.credential : null };
+}
+
+export interface Trial extends RemoteTrial {
+  kind: RemoteProblem['kind'] | null;
+}
+
+export interface RequestsOptions {
+  db: Database;
+  trees: OrderTrees;
+  stateDir: string;
+  // Reads a token by where the owner said it is kept.
+  readCredential: CredentialReader;
+  now: () => string;
+  log: (message: string) => void;
+  // Shorter times between tries, for a drill.
+  tryAgainMs?: number | undefined;
+}
+
+export class Requests {
+  private readonly o: RequestsOptions;
+  private readonly db: Database;
+  private readonly stopping = new AbortController();
+  // What is under way for each order: one thing at a time.
+  private readonly turns = new Map<string, Promise<unknown>>();
+  // The projects whose remote the service does not look at by itself: the login was refused, or asks a person each time.
+  // What the owner's own git brings here is looked at.
+  private readonly closed = new Set<string>();
+  // The clash of two commits, as it was last worked out for an order.
+  private readonly clashes = new Map<string, { pair: string; files: string[] }>();
+
+  constructor(options: RequestsOptions) {
+    this.o = options;
+    this.db = options.db;
+  }
+
+  // git is stopped with the service, and what it was doing is done again after the next start.
+  async stop(): Promise<void> {
+    this.stopping.abort();
+    await Promise.allSettled([...this.turns.values()]);
+  }
+
+  private inTurn<T>(orderId: string, work: () => Promise<T>): Promise<T> {
+    const turn = (this.turns.get(orderId) ?? Promise.resolve()).then(work, work);
+    this.turns.set(orderId, turn);
+    const over = (): void => {
+      if (this.turns.get(orderId) === turn) this.turns.delete(orderId);
+    };
+    turn.then(over, over);
+    return turn;
+  }
+
+  private rootOf(projectId: string): string {
+    const root = getProjectById(this.db, projectId)?.root;
+    if (!root) throw new Error(`Project ${projectId} does not exist.`);
+    return root;
+  }
+
+  // --- The remote ------------------------------------------------------------------
+
+  // How the project's remote is reached: with its own token where the owner named one, else with the login of their git.
+  async reach(root: string, choice: Pick<RequestChoice, 'remote' | 'credential'>): Promise<Reach> {
+    const { remote, credential } = choice;
+    const token = credential === null ? null : { value: await this.o.readCredential(credential, root), service: remote.service };
+    return { remote, token, signal: this.stopping.signal };
+  }
+
+  // As `reach`, for an order: the remote is the one it began with, the token the one the project has now.
+  private async reachOf(root: string, projectId: string, remote: ProjectRemote): Promise<Reach | RemoteProblem> {
+    const now = deliveryOf(this.db, projectId);
+    const credential = now.way === 'request' && now.remote.web === remote.web && now.remote.path === remote.path ? now.credential : null;
+    try {
+      return await this.reach(root, { remote, credential });
+    } catch (error) {
+      if (error instanceof CredentialError) return { kind: 'login', detail: error.message };
+      throw error;
+    }
+  }
+
+  // The commit an order placed now starts from: the main line there, fetched first. Where that does not work it is the one last fetched, and why.
+  async start(root: string, choice: RequestChoice): Promise<{ commit: string; notFetched: string | null }> {
+    let problem: RemoteProblem | null;
+    try {
+      problem = await fetchMain(root, { ...(await this.reach(root, choice)), timeoutMs: START_TIMEOUT_MS }, choice.mainLine);
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      problem = { kind: 'login', detail: error.message };
+    }
+    const commit = await commitOf(root, mainThere(choice.remote, choice.mainLine));
+    if (commit === null) {
+      const reason = `${choice.mainLine} at ${choice.remote.name} could not be fetched: ${(problem?.detail ?? 'there is no such branch').replace(/[.\s]*$/, '')}.`;
+      throw new VigivelaError('invalid_request', `The order was not saved: ${reason} Fetch it yourself (git fetch ${choice.remote.name}) and submit it again.`, { reason });
+    }
+    return { commit, notFetched: problem?.detail ?? null };
+  }
+
+  // Whether the main line can be fetched and a branch would be let in, found out without sending anything.
+  async trial(root: string, choice: RequestChoice): Promise<Trial> {
+    const { remote, mainLine, credential } = choice;
+    const top = (await gitOrThrow(root, ['rev-parse', '--show-toplevel'])).trim();
+    const pipelines = PIPELINES.map((path): string => (path === '.github' ? '.github/workflows' : path)).filter((path) => existsSync(join(top, path)));
+    const asks = credential === null && (await this.asks(root, remote, null));
+    const said = (problem: RemoteProblem | null): Trial => ({ problem: problem?.detail ?? null, kind: problem?.kind ?? null, asksAPerson: asks, pipelines });
+    let reach: Reach;
+    try {
+      reach = { ...(await this.reach(root, choice)), timeoutMs: TRIAL_TIMEOUT_MS };
+    } catch (error) {
+      if (!(error instanceof CredentialError)) throw error;
+      return said({ kind: 'login', detail: error.message });
+    }
+    const fetched = await fetchMain(root, reach, mainLine);
+    if (fetched !== null) return said(fetched);
+    const commit = await commitOf(root, mainThere(remote, mainLine));
+    return said(commit === null ? { kind: 'refused', detail: `${remote.name} has no branch ${mainLine}` } : await tryPush(root, reach, commit, branchOf('trial')));
+  }
+
+  // Whether the login puts a question before a person each time it is used.
+  async asks(root: string, remote: Pick<ProjectRemote, 'name'>, projectId: string | null): Promise<boolean> {
+    return !(projectId !== null && this.hasToken(projectId)) && (await asksAPerson((await git(root, ['remote', 'get-url', '--push', '--', remote.name])).stdout.trim()));
+  }
+
+  hasToken(projectId: string): boolean {
+    const now = deliveryOf(this.db, projectId);
+    return now.way === 'request' && now.credential !== null;
+  }
+
+  looksByItself(projectId: string): boolean {
+    return !this.closed.has(projectId);
+  }
+
+  // The owner changed how the remote is reached: it is tried again.
+  reopen(projectId: string): void {
+    this.closed.delete(projectId);
+  }
+
+  // --- Secrets ---------------------------------------------------------------------
+
+  // The values this machine keeps as secrets: the key files, and the `.env` files of the project. One that the main line holds already is none.
+  private async known(root: string, base: string): Promise<KnownValue[]> {
+    const values: KnownValue[] = [];
+    const keysOf = (place: KeyPlace): void => {
+      try {
+        for (const [name, value] of parseKeyFile(readKeyText(place), place.label)) if (value.length >= 12) values.push({ value, called: `the value of ${name} in ${place.label}` });
+      } catch {
+        // No such file, or one the service does not read keys from either.
+      }
+    };
+    keysOf(projectPlace(root));
+    keysOf(machinePlace(this.o.stateDir));
+    const listed = await git(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ':(glob)**/.env*', ':(exclude,glob)**/node_modules/**']);
+    for (const path of listed.stdout.split('\0').filter((p) => p !== '' && !/example|sample|template/i.test(basename(p)))) {
+      try {
+        if ((await stat(join(root, path))).size <= MAX_ENV_BYTES) values.push(...envValues(await readFile(join(root, path), 'utf8'), path));
+      } catch {
+        // Gone, or not to be read.
+      }
+    }
+    if (values.length === 0) return [];
+    const there = await git(root, ['grep', '--no-color', '-h', '-o', '-a', '-F', '-f', '-', base], { input: `${values.map((v) => v.value).join('\n')}\n` });
+    const open = new Set(there.stdout.split('\n'));
+    return values.filter((v) => !open.has(v.value));
+  }
+
+  // Looks at the change of an order before it is committed.
+  async inspector(order: OrderRow): Promise<(patch: string) => Promise<Found[]>> {
+    const tree = this.treeOf(order.orderId);
+    const known = await this.known(this.rootOf(order.projectId), tree.base);
+    return (patch) => Promise.resolve(searchPatch(patch, known));
+  }
+
+  // --- Sending ---------------------------------------------------------------------
+
+  private treeOf(orderId: string): OrderTreeRow {
+    const tree = orderTreeOf(this.db, orderId);
+    if (!tree) throw new Error(`Order ${orderId} has no branch.`);
+    return tree;
+  }
+
+  private textOf(order: OrderRow): RequestText {
+    const workOrder = getRevision(this.db, order.orderId, order.revision)?.workOrder;
+    if (!workOrder) throw new Error(`Order ${order.orderId} has no work order.`);
+    return requestText(reportDraft(this.db, order), workOrder, order.originalRequest);
+  }
+
+  // What the server is asked to do with the branch.
+  private optionsFor(remote: ProjectRemote, mainLine: string, text: RequestText): string[] {
+    return remote.service === 'gitlab' ? gitlabOptions(mainLine, text) : [];
+  }
+
+  // Send the commit offered to the owner, and have the request made or its page named. What came of it is written down.
+  send(order: OrderRow): Promise<void> {
+    return this.inTurn(order.orderId, async () => {
+      const row = orderRequestOf(this.db, order.orderId);
+      let tip = this.treeOf(order.orderId).delivered;
+      const { branch, mainLine, base } = this.treeOf(order.orderId);
+      if (!row || tip === null || tip === base || (row.sent === tip && row.problem === null && !row.gone)) return;
+      const root = this.rootOf(order.projectId);
+      const text = this.textOf(order);
+      if (row.cleared !== tip) {
+        const found = searchText(`${text.title}\n${asMarkdown(text)}`, await this.known(root, base));
+        if (found.length > 0) return this.failed(row, { kind: 'secret', detail: foundWords(found) });
+      }
+      const reach = await this.reachOf(root, order.projectId, row.remote);
+      if ('kind' in reach) return this.failed(row, reach);
+      const options = this.optionsFor(row.remote, mainLine, text);
+      let pushed = await pushBranch(root, reach, { commit: tip, branch }, options);
+      if ('kind' in pushed && pushed.kind === 'moved') {
+        // Somebody added to the branch there: theirs comes in first, and nothing is written over.
+        const there = await fetchBranch(root, reach, branch);
+        const joined = 'kind' in there ? there : await this.o.trees.join(order, there.commit, `what was added at ${row.remote.name}`);
+        if ('commit' in joined) {
+          tip = joined.commit;
+          recordDelivered(this.db, order.orderId, tip, this.treeOf(order.orderId).ignored);
+          pushed = await pushBranch(root, reach, { commit: tip, branch }, options);
+        } else if (joined.kind === 'conflict') pushed = { kind: 'moved', detail: `somebody changed the same place there, in ${joined.files.join(', ')}` };
+        else pushed = { kind: joined.kind, detail: joined.detail };
+      }
+      const asks = await this.asks(root, row.remote, order.projectId);
+      // A window that nobody answered: it is not put up again and again.
+      if ('kind' in pushed) return this.failed(row, asks && pushed.kind === 'unreachable' && /did not end/.test(pushed.detail) ? { ...pushed, kind: 'login' } : pushed);
+      if (asks) this.closed.add(order.projectId);
+      else this.closed.delete(order.projectId);
+      await this.sent(order, tip, pushed.address, text);
+    });
+  }
+
+  private failed(row: OrderRequestRow, failure: RemoteProblem | { kind: 'secret'; detail: string }): void {
+    // Stopped with the service: it is sent after the next start.
+    const stopped = this.stopping.signal.aborted;
+    const problem = stopped ? { kind: 'unreachable' as const, detail: 'the service was stopped meanwhile' } : failure;
+    const tries = row.problem === 'unreachable' ? row.problemTries + 1 : 1;
+    const wait = stopped ? 0 : this.o.tryAgainMs ?? TRY_AGAIN_MS[Math.min(tries, TRY_AGAIN_MS.length) - 1] ?? 0;
+    updateOrderRequest(this.db, row.orderId, {
+      problem: problem.kind,
+      problemDetail: problem.detail,
+      problemTries: tries,
+      nextTry: problem.kind === 'unreachable' ? new Date(Date.parse(this.o.now()) + wait).toISOString() : null,
+    });
+    this.o.log(`order ${row.orderId}: its branch was not sent to ${row.remote.name} (${problem.kind}): ${problem.detail}`);
+  }
+
+  // The branch is there. `named` is the address the server gave in its answer.
+  private async sent(order: OrderRow, tip: string, named: string | null, text: RequestText): Promise<void> {
+    const row = orderRequestOf(this.db, order.orderId);
+    if (!row) return;
+    const { branch, mainLine } = this.treeOf(order.orderId);
+    const { remote } = row;
+    let address = named === null ? null : { address: named, opens: opensRequest(named) ? ('request' as const) : ('form' as const) };
+    if (address?.opens !== 'request') {
+      // The request known from before is still the one; else GitHub's page is given with everything filled in.
+      if (row.opens === 'request' && row.address !== null) address = { address: row.address, opens: 'request' };
+      else if (remote.service === 'github' && remote.web !== null && remote.path !== null) address = { address: githubForm(remote.web, remote.path, mainLine, branch, text), opens: 'form' };
+    }
+    updateOrderRequest(this.db, order.orderId, {
+      sent: tip,
+      there: tip,
+      added: await this.addedBySomebody(order, tip, await commitOf(this.rootOf(order.projectId), mainThere(remote, mainLine))),
+      ...(address ?? {}),
+      problem: null,
+      problemDetail: null,
+      problemTries: 0,
+      nextTry: null,
+      clash: [],
+      gone: false,
+    });
+  }
+
+  // The commits on the branch that are neither the order's (those carry its name) nor the main line's, which is at `line`.
+  private async addedBySomebody(order: OrderRow, tip: string, line: string | null): Promise<number> {
+    const { base } = this.treeOf(order.orderId);
+    const root = this.rootOf(order.projectId);
+    const listed = await gitOrThrow(root, ['rev-list', '--count', '--no-merges', '--invert-grep', '--fixed-strings', `--grep=Vigivela-Order: ${order.orderId}`, tip, `^${base}`, ...(line === null ? [] : [`^${line}`])]);
+    return Number(listed.trim());
+  }
+
+  // What the owner runs in their own terminal, where git can ask them: the same push. Null where that would not help.
+  terminalPush(order: OrderRow): { cwd: string; args: string[]; commit: string } | null {
+    const row = orderRequestOf(this.db, order.orderId);
+    const tree = this.treeOf(order.orderId);
+    if (!row || row.problem !== 'login' || tree.delivered === null) return null;
+    if (this.hasToken(order.projectId)) return null;
+    const args = pushArguments(row.remote.name, { commit: tree.delivered, branch: tree.branch }, this.optionsFor(row.remote, tree.mainLine, this.textOf(order))).filter((a) => a !== '--porcelain');
+    return { cwd: this.rootOf(order.projectId), args, commit: tree.delivered };
+  }
+
+  // The owner pushed it from their terminal.
+  pushedByOwner(order: OrderRow, commit: string, address: string | null): Promise<void> {
+    return this.inTurn(order.orderId, async () => {
+      if (this.treeOf(order.orderId).delivered !== commit) return;
+      // The service itself is still not let in.
+      this.closed.add(order.projectId);
+      await this.sent(order, commit, address, this.textOf(order));
+    });
+  }
+
+  // --- What became of it -----------------------------------------------------------
+
+  // Look at the remote for an order whose branch is there, or send a branch whose time has come again. Where the order
+  // was merged that is only told: the engine writes it down when it closes the order.
+  async look(order: OrderRow): Promise<Merged | null> {
+    const row = orderRequestOf(this.db, order.orderId);
+    if (row?.problem === 'unreachable') {
+      if ((row.nextTry ?? '') <= this.o.now()) await this.send(order);
+      return null;
+    }
+    if (!row) return null;
+    if (row.problem !== null && row.problem !== 'secret') await this.sentByHand(order, row);
+    return this.inTurn(order.orderId, async () => {
+      const now = orderRequestOf(this.db, order.orderId);
+      return !now || now.sent === null || now.problem !== null ? null : this.lookThere(order, now);
+    });
+  }
+
+  // The owner pushed the branch in their own way: their git noted that here.
+  private async sentByHand(order: OrderRow, row: OrderRequestRow): Promise<void> {
+    const { branch, delivered } = this.treeOf(order.orderId);
+    if (delivered === null || (await commitOf(this.rootOf(order.projectId), mainThere(row.remote, branch))) !== delivered) return;
+    await this.pushedByOwner(order, delivered, null);
+  }
+
+  private async lookThere(order: OrderRow, row: OrderRequestRow): Promise<Merged | null> {
+    const { orderId, projectId } = order;
+    const tree = this.treeOf(orderId);
+    const tip = tree.delivered;
+    if (tip === null) return null;
+    const root = this.rootOf(projectId);
+    let there = row.there ?? tip;
+    let gone = row.gone;
+    if (this.looksByItself(projectId) && (await this.asks(root, row.remote, projectId))) this.closed.add(projectId);
+    if (this.looksByItself(projectId)) {
+      const reach = await this.reachOf(root, projectId, row.remote);
+      // The branch first: one that is merged and deleted in between is then seen in the main line.
+      const branch = 'kind' in reach ? reach : await branchThere(root, reach, tree.branch);
+      let problem: RemoteProblem | null = 'kind' in branch ? branch : null;
+      if (!('kind' in reach) && !('kind' in branch)) {
+        if (branch.commit !== null && branch.commit !== there) {
+          const fetched = await fetchBranch(root, reach, tree.branch);
+          if ('kind' in fetched) problem = fetched;
+          else there = fetched.commit;
+        }
+        problem ??= await fetchMain(root, reach, tree.mainLine);
+        if (problem === null) gone = branch.commit === null;
+      }
+      if (problem !== null) {
+        this.o.log(`order ${orderId}: ${row.remote.name} could not be looked at (${problem.kind}): ${problem.detail}`);
+        // Until a push goes through, or the service starts anew.
+        if (problem.kind !== 'login') return null;
+        this.closed.add(projectId);
+      }
+    }
+    const line = mainThere(row.remote, tree.mainLine);
+    const at = await commitOf(root, line);
+    if (at === null) return null;
+    for (const commit of new Set([there, tip])) {
+      const seen = await mergedInto(root, line, { tip: commit, base: tree.base, orderId, once: row.offers <= 1 });
+      if (seen === null) continue;
+      // Once it is merged, the main line holds their commits too: they are counted against what it was before the merge.
+      const before = seen.how === 'merged' ? (seen.commit === commit ? null : await commitOf(root, `${seen.commit}^`)) : at;
+      return { ...seen, there, added: there === row.there ? row.added : await this.addedBySomebody(order, commit, before) };
+    }
+    updateOrderRequest(this.db, orderId, { there, gone, added: there === row.there ? row.added : await this.addedBySomebody(order, there, at), clash: await this.clash(root, orderId, at, there) });
+    return null;
+  }
+
+  private async clash(root: string, orderId: string, line: string, tip: string): Promise<string[]> {
+    const pair = `${line} ${tip}`;
+    const last = this.clashes.get(orderId);
+    if (last?.pair === pair) return last.files;
+    const files = await clashBetween(root, line, tip);
+    this.clashes.set(orderId, { pair, files });
+    return files;
+  }
+
+  // Before an order is worked on again: what somebody added to its branch there comes in, as far as it is known. Null when it is in.
+  async bringIn(order: OrderRow): Promise<string | null> {
+    return this.inTurn(order.orderId, async () => {
+      const row = orderRequestOf(this.db, order.orderId);
+      const tree = this.treeOf(order.orderId);
+      if (!row || row.there === null) return null;
+      const root = this.rootOf(order.projectId);
+      const head = await commitOf(root, `refs/heads/${tree.branch}`);
+      if (head !== null && (await isAncestor(root, row.there, head))) return null;
+      const joined = await this.o.trees.join(order, row.there, `what was added at ${row.remote.name}`);
+      return joined.kind === 'joined' ? null : joined.kind === 'conflict' ? `it and the order changed the same place in ${joined.files.join(', ')}` : joined.detail;
+    });
+  }
+}
+
+// --- In words -------------------------------------------------------------------------
+
+// Why an order waits whose result goes to a remote, from what is on record.
+export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: string): WaitingReason {
+  const { remote } = row;
+  const word = requestWord(remote.service);
+  const place = placeWord(remote);
+  const passed = 'The result passed every criterion';
+  const commit = `(commit ${(tree.delivered ?? '').slice(0, 12)})`;
+  const here = `${passed} and is on the branch ${tree.branch} ${commit} on this machine; its files are in ${files}.`;
+  const lacks = tree.ignored.length > 0 ? ` Not on the branch, because git ignores them: ${tree.ignored.join(', ')}. When the order closes they are kept on this machine, and its status names the place.` : '';
+  const ended = (text: string): string => text.replace(/[.\s]*$/, '');
+  if (row.problem !== null) {
+    const detail = ended(row.problemDetail ?? '');
+    const said: Record<NonNullable<OrderRequestRow['problem']>, WaitingReason> = {
+      login: { cause: 'push_needs_login', detail: `${here} It was not sent to ${place}, because the login there needs you: ${detail}.` },
+      unreachable: { cause: 'push_waits', detail: `${here} ${place} could not be reached (${detail}); it is sent as soon as that works.` },
+      moved: { cause: 'push_refused', detail: `${here} It was not sent to ${place}: ${detail}.` },
+      refused: { cause: 'push_refused', detail: `${here} ${place} did not take it: ${detail}.` },
+      secret: { cause: 'secret_found', detail: `${here} Nothing was sent to ${place}, because it holds what may be a secret: ${detail}.` },
+    };
+    return { ...said[row.problem], detail: `${said[row.problem].detail}${lacks}` };
+  }
+  if (row.sent === null) return { cause: 'not_taken_in', detail: `${here}${lacks}` };
+  const others = row.added > 0 ? ` ${row.added} commit(s) by somebody else are on that branch too; Vigivela did not check them.` : '';
+  if (row.gone) return { cause: 'request_gone', detail: `The branch ${tree.branch} is no longer at ${place}, and ${tree.mainLine} there does not show the order.${lacks}` };
+  if (row.clash.length > 0) return { cause: 'request_clash', detail: `${passed}, but ${tree.mainLine} at ${place} has moved on: it and the branch ${tree.branch} change the same place in ${row.clash.join(', ')}.${others}${lacks}` };
+  if (row.opens === 'request') return { cause: 'request_open', detail: `${passed}. Its ${word} at ${place} waits for you to merge it.${others}${lacks}` };
+  return { cause: 'request_to_open', detail: `${passed} and is on the branch ${tree.branch} ${commit} at ${place}. Its ${word} is not opened yet.${others}${lacks}` };
+}
+
+// What the owner does then.
+export function requestNext(cause: string, facts: { orderId: string; at: string; row: OrderRequestRow; mainLine: string; branch: string; looksByItself: boolean; hasToken: boolean }): string {
+  const { orderId, at, row, mainLine, branch, looksByItself, hasToken } = facts;
+  const word = requestWord(row.remote.service);
+  const place = placeWord(row.remote);
+  const back = `vigivela return ${orderId} "<reason>" ${at} to have it worked on again, or vigivela cancel ${orderId} "<reason>" ${at}`;
+  const here = `vigivela take ${orderId} ${at} to bring it into ${mainLine} on this machine instead`;
+  const notices = looksByItself ? 'Vigivela notices the merge and closes the order.' : `Vigivela sees the merge once you have fetched it (git fetch), since the login at ${place} needs you.`;
+  switch (cause) {
+    case 'request_open':
+      return `Look at the ${word} and merge it: ${row.address ?? ''}. ${notices} Or ${back}.`;
+    case 'request_to_open':
+      return `${row.address === null ? `Open a ${word} for the branch ${branch} at ${place}` : `Open the ${word} (its address, with everything filled in, is under "request" in vigivela status ${orderId})`}, and merge it when you are content. ${notices} Or ${back}.`;
+    case 'request_clash':
+      return `Bring ${mainLine} into the branch ${branch} yourself and push it, or have it done where you merge. Or ${back} and place the order again.`;
+    case 'request_gone':
+      return `Was it merged? If so: vigivela take ${orderId} ${at} --merged. If not: ${back}.`;
+    case 'push_needs_login':
+      if (hasToken) return `Put the token right, or name another one (vigivela config delivery --credential), then vigivela push ${orderId}. Or ${here}, ${back}.`;
+      return `Run this in a terminal, where git can ask you: vigivela push ${orderId}. Or ${here}, ${back}.`;
+    case 'push_waits':
+      return `Send the branch to ${place} at ${row.nextTry ?? 'the next try'}. To have it now: vigivela push ${orderId}; or ${here}.`;
+    case 'secret_found':
+      return `Look at the places named. If they hold no secret: vigivela push ${orderId} --anyway. Else ${back}.`;
+    default:
+      return `Put that right, then vigivela push ${orderId}. Or ${here}, ${back}.`;
+  }
+}

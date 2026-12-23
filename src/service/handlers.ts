@@ -33,6 +33,7 @@ import {
   type PolicySet,
   type PolicyView,
   type ProjectRecord,
+  type ProjectRemote,
   type SourceSet,
   type SubmissionResult,
   type TriedDefault,
@@ -43,7 +44,7 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type OrderId, type ProjectId } from '../core/ids.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
-import { capitalized, executorName, notifyProgram, startedWords, waitsForOwner } from '../core/words.ts';
+import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -51,7 +52,7 @@ import { prepareKeyFile } from '../project/secrets.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
 import { insertCheckSet, latestCheckSet } from '../store/checks.ts';
-import { deliveryOf, insertDelivery, insertOrderTree, orderTreeOf, type NewOrderTree } from '../store/deliveries.ts';
+import { deliveryOf, insertDelivery, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, type NewOrderTree } from '../store/deliveries.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { insertPolicySet, latestPolicySet, shadowCounts } from '../store/policy.ts';
 import { insertHold, latestRun, listCases, listHolds } from '../store/canaries.ts';
@@ -71,8 +72,9 @@ import {
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
-import { placeOf } from '../engine/ordertree.ts';
+import { filesOf, placeOf } from '../engine/ordertree.ts';
 import { lookAtRepository } from '../engine/repository.ts';
+import { requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { briefFor } from '../engine/ladder.ts';
@@ -104,6 +106,8 @@ export interface ServiceContext {
   // name the service has no adapter for.
   adapterFor: (executor: string, settings: ChoiceSettings) => ExecutorAdapter | null;
   notices: NoticeKeeper;
+  // The requests at the remotes, looked at before an order is shown.
+  watched: { refresh(rows: readonly OrderRow[]): Promise<void> };
   // The exchange of Vigivela's own login of Claude Code (`login.*`).
   login: LoginExchanger;
   // The sign-out of that login (`logout.*`).
@@ -275,8 +279,21 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
   // Orders on branches need a repository git can do it in: that is looked at before anything is saved.
   return lookAtRepository(root, params.mainLine).then((look) => {
     if (!look.ok) throw new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot have a branch of their own. ${look.reason}`, { reason: look.reason });
-    return registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine: look.mainLine });
+    if (deliver === 'branch') return registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine: look.mainLine });
+    return registerForRequests(ctx, params, act, root, toSave, look.mainLine, existing);
   });
+}
+
+// The results go to a remote: it is saved once the remote is known, and then tried without sending anything.
+async function registerForRequests(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, mainLine: string, existing: ProjectRow | undefined): Promise<InitResult> {
+  const choice = await requestChoice(root, mainLine, params, existing ? deliveryOf(ctx.db, existing.projectId) : { way: 'directory' });
+  const { kind, ...trial } = await ctx.engine.requests.trial(root, choice);
+  if (kind === 'refused' && trial.problem?.startsWith('there is no branch')) {
+    throw new VigivelaError('invalid_request', `Nothing was saved: ${trial.problem}. Push it there first, or name the main line there: --main-line <branch>.`, { reason: trial.problem });
+  }
+  const result = registerProject(ctx, params, act, root, toSave, choice);
+  ctx.engine.requests.reopen(result.projectId);
+  return { ...result, remoteTrial: trial };
 }
 
 function registerProject(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, asked: DeliveryChoice | null): InitResult {
@@ -392,7 +409,17 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
   const orderId = newOrderId();
   // A request that was answered before gets its answer again, whatever became of the repository since.
   if (delivery.way === 'directory' || findRequest(db, project.projectId, params.requestId)) return placeOrder(ctx, params, via, act, project, orderId, null);
-  return ctx.engine.trees.plan(project.projectId, delivery.mainLine, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+  if (delivery.way === 'branch') return ctx.engine.trees.plan(project.projectId, delivery.mainLine, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+  // It starts from the main line as it is at the remote.
+  let notFetched: string | null = null;
+  const from = async (root: string): Promise<string> => {
+    const start = await ctx.engine.requests.start(root, delivery);
+    notFetched = start.notFetched;
+    return start.commit;
+  };
+  return ctx.engine.trees
+    .plan(project.projectId, delivery.mainLine, orderId, from)
+    .then(({ tree, start }) => placeOrder(ctx, params, via, act, project, orderId, { tree, start: { ...start, notFetched }, remote: delivery.remote }));
 }
 
 function placeOrder(
@@ -402,7 +429,7 @@ function placeOrder(
   act: Act | null,
   project: ProjectRow,
   orderId: OrderId,
-  plan: { tree: NewOrderTree; start: OrderStart } | null,
+  plan: { tree: NewOrderTree; start: OrderStart; remote?: ProjectRemote } | null,
 ): SubmissionResult {
   const { db } = ctx;
   const paramsDigest = digest(['order.submit', params.request]);
@@ -438,6 +465,7 @@ function placeOrder(
     };
     insertOrder(db, order);
     if (plan) insertOrderTree(db, plan.tree);
+    if (plan?.remote) insertOrderRequest(db, orderId, plan.remote);
     act?.record(db, { requestId: params.requestId }, { orderId: order.orderId });
     const response: SubmissionResult = {
       schemaVersion: SCHEMA_VERSION,
@@ -540,6 +568,20 @@ function describeState(
         };
       }
       if (pending?.kind === 'take_in') {
+        const request = orderRequestOf(ctx.db, id);
+        const tree = orderTreeOf(ctx.db, id);
+        if (request && tree) {
+          // From what is on record now, which a look at the remote may have changed since the order began to wait.
+          const waiting = requestWait(tree, request, filesOf(ctx.db, row));
+          const { requests } = ctx.engine;
+          return {
+            waiting,
+            nextAction: {
+              actor: waiting.cause === 'push_waits' ? 'service' : 'person',
+              description: requestNext(waiting.cause, { orderId: id, at, row: request, mainLine: tree.mainLine, branch: tree.branch, looksByItself: requests.looksByItself(row.projectId), hasToken: requests.hasToken(row.projectId) }),
+            },
+          };
+        }
         return {
           waiting: row.waiting,
           nextAction: {
@@ -570,7 +612,10 @@ function describeState(
     case 'running':
       // Taken away while the work was under way: the run goes on to its end, and nothing takes the order further after it.
       if (!ctx.engine.executorFor(row.projectId) && !ctx.engine.atWork(id)) return executorTakenAway('The work goes on');
-      if (row.step === 'deliver') return { waiting: null, nextAction: { actor: 'service', description: "Commit the accepted result on the order's branch." } };
+      if (row.step === 'deliver') {
+        const request = orderRequestOf(ctx.db, id);
+        return { waiting: null, nextAction: { actor: 'service', description: `Commit the accepted result on the order's branch${request ? ` and send it to ${placeWord(request.remote)}` : ''}.` } };
+      }
       return {
         waiting: null,
         nextAction: {
@@ -734,6 +779,13 @@ function rejectedAnswerViews(db: Database, orderId: string): RejectedAnswerView[
     }
   }
   return views;
+}
+
+// Before an order is shown: a look at the remote for those whose request waits to be merged. Nothing to look at takes no time.
+export async function lookFirst(ctx: ServiceContext, params: ListParams & { orderId?: string }): Promise<void> {
+  const project = findEnclosingProject(ctx.db, canonicalDir(params.cwd));
+  if (!project) return;
+  await ctx.watched.refresh(listOrders(ctx.db, project.projectId).filter((row) => row.state !== 'closed' && (params.orderId === undefined || row.orderId === params.orderId)));
 }
 
 export function handleList(ctx: ServiceContext, params: ListParams): OrderList {
@@ -937,13 +989,13 @@ export function handleAuditsDone(ctx: ServiceContext, params: AuditsDoneParams, 
 // --- Executors ------------------------------------------------------------------------
 
 // What stands between the chosen executor and the project's orders, in words.
-function configView(ctx: ServiceContext, project: ProjectRow, connections: Connections): ConfigView {
+export function configView(ctx: ServiceContext, project: ProjectRow, connections: Connections): ConfigView {
   const choice = choiceView(latestExecutorChoice(ctx.db, project.projectId));
   const notes: string[] = [];
   const fixed = ctx.executors.fixed;
   if (fixed) notes.push(`The service runs with the test executor "${fixed.name}", which works the orders of every project; a chosen executor is not used.`);
   notes.push(...choiceProblems(ctx.engine, choice, connections).map((p) => p.note));
-  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, containment: ctx.health.containment, notes };
+  return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, delivery: deliveryOf(ctx.db, project.projectId), containment: ctx.health.containment, notes };
 }
 
 export async function handleConfigShow(ctx: ServiceContext, params: ListParams): Promise<ConfigView> {

@@ -62,6 +62,17 @@ const TRIAL: Notice = {
   text: 'A trial from Vigivela: this is how you will be told when an order waits for you.',
 };
 
+// The same for a result that goes to a remote, by the cause of the wait (requestWait).
+const TAKE_IN: Record<string, string> = {
+  request_open: 'its result passed, and its request is ready for you to merge',
+  request_to_open: 'its result passed and its branch is sent: its request is ready for you to open',
+  push_needs_login: 'its result passed, and sending it needs your login',
+  push_refused: 'its result passed, but its branch was not let in at the remote',
+  secret_found: 'its result passed, but it may hold a secret, so it was not sent',
+  request_clash: 'its request clashes with what has changed in the main line',
+  request_gone: 'the branch of its request is gone at the remote, and it was not seen merged',
+};
+
 // Why the order waits, for each kind of decision and for the waits that have none.
 function whyItWaits(state: OrderState, decision: PendingDecision['kind'] | null, cause: string | null): string {
   switch (decision) {
@@ -74,7 +85,7 @@ function whyItWaits(state: OrderState, decision: PendingDecision['kind'] | null,
     case 'judge_criteria':
       return 'its result is ready for you to judge';
     case 'take_in':
-      return 'its result passed and is ready for you to take in';
+      return (cause === null ? undefined : TAKE_IN[cause]) ?? 'its result passed and is ready for you to take in';
     case 'resolve_block':
       if (state === 'waiting_for_executor') return 'the AI that works it is not available';
       if (state === 'waiting_for_retry') return 'a call failed, and the next try is up to you';

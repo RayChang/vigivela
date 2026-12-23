@@ -35,7 +35,7 @@ import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
-import { orderTreeOf } from '../store/deliveries.ts';
+import { orderRequestOf, orderTreeOf, requestView } from '../store/deliveries.ts';
 import { callerOf } from '../store/journal.ts';
 
 // Event kinds that are interventions, and how they count.
@@ -207,8 +207,22 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
 
 function deliveryFrom(db: Database, orderId: string): ReportedDelivery | null {
   const tree = orderTreeOf(db, orderId);
-  return tree ? { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, takenIn: tree.takenIn, merged: tree.merged, ignored: tree.ignored } : null;
+  if (!tree) return null;
+  const row = orderRequestOf(db, orderId);
+  const request = row ? requestView(row) : null;
+  return {
+    branch: tree.branch,
+    mainLine: tree.mainLine,
+    commit: tree.delivered,
+    takenIn: tree.takenIn,
+    merged: tree.merged,
+    ignored: tree.ignored,
+    ...(request ? { request: { remote: request.remote, sent: request.sent, added: request.added, address: request.address, opens: request.opens, seen: request.seen } } : {}),
+  };
 }
+
+// The report as it would be if the order closed as succeeded now: what the text of its request is drawn from.
+export const reportDraft = (db: Database, row: OrderRow): DeliveryReport => buildReport(db, { ...row, outcome: 'succeeded' }, '', null);
 
 function buildReport(db: Database, row: OrderRow, reason: string, closure: DeliveryReport['closure']): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
@@ -262,9 +276,10 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
 
 // How an order closed, from who closed it and the outcome: one place, so no
 // caller works a code out itself. `heldBy` is kept once per kind, in the order
-// of BLOCK_KINDS. A pair that is not one of the four ways to close is a fault.
-export function closureOf(input: { actor: string; outcome: ClosureOutcome; heldBy: readonly BlockKind[] }): { code: ClosureCode; heldBy: BlockKind[] } {
+// of BLOCK_KINDS. A pair that is not one of the four ways to close is a fault, unless the caller names the way (`code`).
+export function closureOf(input: { actor: string; outcome: ClosureOutcome; heldBy: readonly BlockKind[]; code?: ClosureCode | undefined }): { code: ClosureCode; heldBy: BlockKind[] } {
   const heldBy = BLOCK_KINDS.filter((kind) => input.heldBy.includes(kind));
+  if (input.code !== undefined) return { code: input.code, heldBy };
   if (input.actor === REVIEWER && input.outcome === 'succeeded') return { code: 'accepted', heldBy };
   if (input.actor.startsWith('person:')) {
     if (input.outcome === 'succeeded') return { code: 'approved', heldBy };
@@ -329,7 +344,7 @@ export function closeOrder(db: Database, input: CloseInput, now: string): OrderR
     },
     now,
   );
-  const closure = closureOf({ actor: input.actor, outcome: input.outcome, heldBy });
-  insertReport(db, buildReport(db, row, input.reason, input.code ? { ...closure, code: input.code } : closure));
+  const closure = closureOf({ actor: input.actor, outcome: input.outcome, heldBy, code: input.code });
+  insertReport(db, buildReport(db, row, input.reason, closure));
   return row;
 }

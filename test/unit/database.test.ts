@@ -62,6 +62,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'observations',
       'operation_intents',
       'order_events',
+      'order_requests',
       'order_revisions',
       'order_trees',
       'orders',

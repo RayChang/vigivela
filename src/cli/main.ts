@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
+  REQUEST_PROGRAMS,
   SCHEMA_VERSION,
   type AuditEntry,
   type AuditsView,
@@ -24,6 +25,7 @@ import {
   type OrderList,
   type OrderStatus,
   type PolicyView,
+  type PushResult,
   type SubmissionResult,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
@@ -33,6 +35,7 @@ import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
+import { pushHere } from './push.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import { cmdWait } from './wait.ts';
@@ -75,7 +78,8 @@ Usage:
       would do, and exits non-zero.
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
           [--use-default-executor --billing <source>]
-          [--deliver branch [--main-line <branch>] | --deliver directory] [--json]
+          [--deliver branch | request | directory] [--main-line <branch>]
+          [--remote <name>] [--service github|gitlab|other] [--json]
       Register the project root (the current directory, the registered project
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
@@ -93,6 +97,13 @@ Usage:
       works in a directory and on a git branch of its own, made from your main
       line (--main-line, or what git calls it), and nothing of yours changes
       until you take the result in (vigivela take). It needs a git repository.
+      With request, that branch is then pushed to the project's remote, as a
+      pull request, a merge request, or a branch you open one for: you merge it
+      there, and the order closes by itself. An order starts from the main line
+      as it is at the remote. The remote is the one your main line follows
+      (else --remote), used with the login your git uses; --service says which
+      service it is where the address does not. It is tried at once, with
+      nothing sent.
       With directory, which is what a project starts with, results are written
       straight into the project. Orders under way stay as they are.
   vigivela checks [--json]
@@ -162,6 +173,14 @@ Usage:
       command (what your own program vigivela-key-<name> prints: the way
       to use a password manager), secret-service and keychain (the store
       of a Linux desktop or of macOS).
+  vigivela config delivery [git|gh|glab] [--credential <store>:<name>|none]
+          [--json]
+      For a project whose results become requests (vigivela init --deliver
+      request): what they are made with. git, the default, needs nothing else;
+      gh and glab are the programs of GitHub and GitLab. --credential names
+      where a token of the project's own is kept (the stores above), which
+      then takes the place of the login your git uses; none goes back to that.
+      A token the remote refuses is not saved.
   vigivela doctor [--json]
       Show, without changing anything, what stands in the way of an order on
       this machine (the service, the wall, each coding agent) and, inside a
@@ -201,6 +220,16 @@ Usage:
       its commit goes into your main line on this machine, and the order
       closes. Nothing is changed where git finds a conflict, or where it would
       write over what you have not committed (exit 6).
+  vigivela take <orderId> --merged
+      For a result that was sent to a remote: say that it was merged there,
+      where Vigivela cannot see it. The order closes.
+  vigivela push <orderId> [--anyway] [--json]
+      Send an accepted result to the project's remote now, where that waits:
+      because git has to ask you for a password (it asks here, in your
+      terminal), or because the remote was not reached. --anyway sends a
+      result that was held back because it holds what looks like a secret;
+      outside a terminal it needs --at <stateVersion>. Exit 1 when it was not
+      sent.
   vigivela report <orderId> [--json]
       Show the closure report, or what remains before an open order closes.
   vigivela report <orderId> --calls [--json]
@@ -248,10 +277,14 @@ function emit(json: boolean, value: unknown, human: () => string): void {
   process.stdout.write(json ? `${JSON.stringify(value, null, 2)}\n` : `${human()}\n`);
 }
 
-async function call<T>(method: RpcMethod, params: unknown): Promise<T> {
+// How long an answer may take where the service asks a remote first: a trial of one, and a push.
+const REMOTE_CALL_MS = 120_000;
+const PUSH_CALL_MS = 10 * 60_000;
+
+async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: number): Promise<T> {
   const paths = resolvePaths();
   await connect({ paths, autostart: process.env.VIGIVELA_NO_AUTOSTART !== '1' });
-  return rpc<T>(paths.socketPath, method, params, undefined, { via: 'cli', token: readControlToken(paths) });
+  return rpc<T>(paths.socketPath, method, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
 }
 
 function currentUser(): string | null {
@@ -278,14 +311,20 @@ async function cmdInit(args: string[]): Promise<number> {
         billing: { type: 'string' },
         deliver: { type: 'string' },
         'main-line': { type: 'string' },
+        remote: { type: 'string' },
+        service: { type: 'string' },
       },
     }),
   );
   if (positionals.length > 1) throw new VigivelaError('usage', 'vigivela init takes at most one path.');
   const deliver = values.deliver ?? null;
   const mainLine = values['main-line'] ?? null;
-  if (deliver !== null && deliver !== 'branch' && deliver !== 'directory') throw new VigivelaError('usage', '--deliver is "branch" or "directory".');
-  if (mainLine !== null && deliver !== 'branch') throw new VigivelaError('usage', '--main-line belongs to --deliver branch.');
+  const remote = values.remote ?? null;
+  const service = values.service ?? null;
+  if (deliver !== null && deliver !== 'branch' && deliver !== 'request' && deliver !== 'directory') throw new VigivelaError('usage', '--deliver is "branch", "request" or "directory".');
+  if (mainLine !== null && deliver !== 'branch' && deliver !== 'request') throw new VigivelaError('usage', '--main-line belongs to --deliver branch or request.');
+  if ((remote !== null || service !== null) && deliver !== 'request') throw new VigivelaError('usage', '--remote and --service belong to --deliver request.');
+  if (service !== null && service !== 'github' && service !== 'gitlab' && service !== 'other') throw new VigivelaError('usage', '--service is "github", "gitlab" or "other".');
   if (deliver !== null && values.preview) throw new VigivelaError('usage', '--deliver cannot go with --preview: nothing is saved then.');
   if (values.preview && values['accept-discovered']) {
     throw new VigivelaError('usage', 'Use either --preview or --accept-discovered, not both.');
@@ -308,7 +347,7 @@ async function cmdInit(args: string[]): Promise<number> {
   }
   if (useDefault) await checkUseDefault(values.billing);
   if (values['accept-discovered']) {
-    const result = await call<InitResult>('project.init', { ...base, mode: 'accept', deliver, mainLine });
+    const result = await call<InitResult>('project.init', { ...base, mode: 'accept', deliver, mainLine, remote, service }, REMOTE_CALL_MS);
     emit(json, result, () => format.initResult(result));
     await afterInit(result.root, useDefault ? 'flag' : 'quiet', json);
     return EXIT.ok;
@@ -331,9 +370,11 @@ async function cmdInit(args: string[]): Promise<number> {
     mode: 'accept',
     deliver,
     mainLine,
+    remote,
+    service,
     add: [...base.add, ...choices.add],
     exclude: [...base.exclude, ...choices.exclude],
-  });
+  }, REMOTE_CALL_MS);
   emit(false, result, () => format.initResult(result));
   await afterInit(result.root, useDefault ? 'flag' : 'ask', false);
   return EXIT.ok;
@@ -508,10 +549,17 @@ async function cmdConfig(args: string[]): Promise<number> {
     emit(json, view, () => format.configView(view));
     return EXIT.ok;
   }
+  if (sub === 'delivery') {
+    if (extra.length > 0 || settings.some((v) => v !== undefined && v !== values.credential)) throw new VigivelaError('usage', 'Usage: vigivela config delivery [git|gh|glab] [--credential <store>:<name>|none].');
+    if (name !== undefined && !(REQUEST_PROGRAMS as readonly string[]).includes(name)) throw new VigivelaError('usage', `Requests are made with ${REQUEST_PROGRAMS.join(', ')}, not "${name}".`);
+    const view = await call<ConfigView>('config.delivery', { cwd: process.cwd(), with: name ?? null, credential: values.credential ?? null, requester: currentUser() }, REMOTE_CALL_MS);
+    emit(json, view, () => format.configView(view));
+    return EXIT.ok;
+  }
   if (sub !== 'executor' || name === undefined || extra.length > 0) {
     throw new VigivelaError(
       'usage',
-      'Usage: vigivela config [executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
+      'Usage: vigivela config [delivery [git|gh|glab] [--credential <store>:<name>|none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
     );
   }
   let billing = values.billing ?? null;
@@ -624,6 +672,42 @@ const DECISION_COMMANDS = {
 
 type DecisionCommand = keyof typeof DECISION_COMMANDS;
 
+// The state version a decision is about: the one given with --at, or, in a terminal, the one shown and confirmed. Null when the person declines.
+async function versionReviewed(what: string, orderId: string, given: string | undefined, json: boolean): Promise<number | null> {
+  if (given !== undefined) {
+    const at = Number(given);
+    if (!Number.isInteger(at) || at < 1) throw new VigivelaError('usage', '--at must be a state version (a positive integer).');
+    return at;
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY || json) throw new VigivelaError('usage', `Pass --at <stateVersion>: the state version you reviewed (see "vigivela status ${orderId}").`);
+  const status = await call<OrderStatus>('order.status', { cwd: process.cwd(), orderId });
+  if (await confirmDecision(format.orderStatus(status), `${what} at state version ${status.stateVersion}?`)) return status.stateVersion;
+  process.stdout.write('Nothing was sent.\n');
+  return null;
+}
+
+async function cmdPush(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, anyway: { type: 'boolean' }, at: { type: 'string' } } }),
+  );
+  const orderId = positionals[0];
+  if (positionals.length !== 1 || orderId === undefined) throw new VigivelaError('usage', 'Usage: vigivela push <orderId> [--anyway].');
+  const json = values.json ?? false;
+  const anyway = values.anyway ?? false;
+  if (values.at !== undefined && !anyway) throw new VigivelaError('usage', '--at belongs to --anyway.');
+  const at = anyway ? await versionReviewed('send it anyway', orderId, values.at, json) : null;
+  if (anyway && at === null) return EXIT.failure;
+  const base = { cwd: process.cwd(), orderId, requester: currentUser() };
+  let result = await call<PushResult>('order.push', { ...base, anyway, at }, PUSH_CALL_MS);
+  if (result.terminal && !json && process.stdin.isTTY && process.stdout.isTTY) {
+    process.stdout.write('git may ask you for your login now. Vigivela does not see what you type.\n');
+    const pushed = await pushHere(result.terminal);
+    if (pushed) result = await call<PushResult>('order.push', { ...base, pushed }, PUSH_CALL_MS);
+  }
+  emit(json, result, () => format.pushed(result));
+  return result.sent || result.state === 'closed' ? EXIT.ok : EXIT.failure;
+}
+
 async function cmdDecision(command: DecisionCommand, args: string[]): Promise<number> {
   const spec = DECISION_COMMANDS[command];
   const { values, positionals } = parse(() =>
@@ -631,7 +715,7 @@ async function cmdDecision(command: DecisionCommand, args: string[]): Promise<nu
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, at: { type: 'string' }, 'request-id': { type: 'string' } },
+      options: { json: { type: 'boolean' }, at: { type: 'string' }, 'request-id': { type: 'string' }, ...(command === 'take' ? { merged: { type: 'boolean' as const } } : {}) },
     }),
   );
   const expected = spec.text ? 2 : 1;
@@ -642,26 +726,15 @@ async function cmdDecision(command: DecisionCommand, args: string[]): Promise<nu
       spec.text ? `Usage: vigivela ${command} <orderId> "<${spec.text}>" --at <stateVersion>.` : `Usage: vigivela ${command} <orderId> --at <stateVersion>.`,
     );
   }
-  let at: number;
-  if (values.at !== undefined) {
-    at = Number(values.at);
-    if (!Number.isInteger(at) || at < 1) throw new VigivelaError('usage', '--at must be a state version (a positive integer).');
-  } else if (process.stdin.isTTY && process.stdout.isTTY && !values.json) {
-    const status = await call<OrderStatus>('order.status', { cwd: process.cwd(), orderId });
-    const confirmed = await confirmDecision(format.orderStatus(status), `${command} at state version ${status.stateVersion}?`);
-    if (!confirmed) {
-      process.stdout.write('Nothing was sent.\n');
-      return EXIT.failure;
-    }
-    at = status.stateVersion;
-  } else {
-    throw new VigivelaError('usage', `Pass --at <stateVersion>: the state version you reviewed (see "vigivela status ${orderId}").`);
-  }
+  const merged = 'merged' in values && values.merged === true;
+  const at = await versionReviewed(merged ? `${command}, as merged at the remote,` : command, orderId, values.at, values.json ?? false);
+  if (at === null) return EXIT.failure;
   const result = await call<DecisionResult>(spec.method, {
     cwd: process.cwd(),
     orderId,
     at,
     text: text ?? null,
+    ...(merged ? { merged } : {}),
     requestId: values['request-id'] ?? `cli-${randomUUID()}`,
     requester: currentUser(),
   });
@@ -821,6 +894,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdWait(rest);
     case 'status':
       return cmdStatus(rest);
+    case 'push':
+      return cmdPush(rest);
     case 'report':
       return cmdReport(rest);
     case 'journal':

@@ -50,15 +50,17 @@ export interface GitCall {
   // Set over the service's own environment.
   env?: Record<string, string>;
   timeoutMs?: number;
+  // Stops git, which is then as if it had run out of time.
+  signal?: AbortSignal;
 }
 
 // Run git in `cwd`. It resolves for every exit of git itself; it rejects only when git could not be run or was stopped.
-export function git(cwd: string, args: readonly string[], { input = null, env = {}, timeoutMs = TIMEOUT_MS }: GitCall = {}): Promise<GitResult> {
+export function git(cwd: string, args: readonly string[], { input = null, env = {}, timeoutMs = TIMEOUT_MS, signal }: GitCall = {}): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       [...SETTINGS, ...args],
-      { cwd, env: { ...gitEnvironment(), ...env }, timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8' },
+      { cwd, env: { ...gitEnvironment(), ...env }, timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'utf8', ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : (error as { code?: unknown }).code;
         if (typeof code === 'number') resolve({ code, stdout, stderr });
@@ -333,20 +335,25 @@ export async function commitPaths(project: string, paths: readonly string[], mes
     await gitOrThrow(project, ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], known.map((p) => `${p}\0`).join(''));
   }
   const staged = (await git(project, ['diff', '--cached', '--quiet'])).code !== 0;
-  const found = staged && inspect !== null ? await inspect(await gitOrThrow(project, ['diff', '--cached', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames'])) : [];
+  const found = staged && inspect !== null ? await inspect(await gitOrThrow(project, ['diff', '--cached', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative'])) : [];
   if (found.length > 0) await gitOrThrow(project, ['reset', '--quiet']);
   else if (staged) await gitOrThrow(project, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
   return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged && found.length === 0, ignored: ignored.filter((path) => existsAsEntry(join(project, path))), found };
 }
 
-// Take back the commits of an order's branch that nobody else has, down to `to`; their changes stay in the files. The
-// next commit then holds them all, and nothing that was put right later is sent along. Where one of them is a merge,
-// it holds work of others too, and nothing is taken back.
-export async function rollUp(tree: string, to: string): Promise<void> {
+// Take back the commits of an order's branch that nobody else has, down to `to`, and have `commit` make one of them and
+// of what is new: nothing that was put right later is sent along. Where one of them is a merge, it holds work of others
+// too, and nothing is taken back. One commit that would only be made again stays the one it was.
+export async function rolledUp(tree: string, to: string, commit: () => Promise<CommitResult>): Promise<CommitResult> {
   const head = await commitOf(tree, 'HEAD');
-  if (head === null || head === to || !(await isAncestor(tree, to, head))) return;
-  if ((await gitOrThrow(tree, ['rev-list', '--merges', '--max-count=1', `${to}..${head}`])).trim() !== '') return;
+  if (head === null || head === to || !(await isAncestor(tree, to, head))) return commit();
+  if ((await gitOrThrow(tree, ['rev-list', '--merges', '--max-count=1', `${to}..${head}`])).trim() !== '') return commit();
   await gitOrThrow(tree, ['reset', '--soft', to]);
+  const made = await commit();
+  const [was, is, before] = await Promise.all([`${head}^{tree}`, `${made.commit}^{tree}`, `${head}^`].map((name) => commitOf(tree, name)));
+  if (made.found.length > 0 || was !== is || before !== to) return made;
+  await gitOrThrow(tree, ['reset', '--soft', head]);
+  return { ...made, commit: head, made: false };
 }
 
 // What was changed in an order's tree and is in no commit: the owner may have

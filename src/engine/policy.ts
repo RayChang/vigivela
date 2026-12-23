@@ -29,6 +29,8 @@ export interface DraftFacts {
   problems: readonly string[];
   // The checks file in the project is not the accepted one.
   checksFileDiffers: boolean;
+  // Where the result goes to a remote: the deliverables that change what is run there by itself.
+  pipelines: readonly string[];
 }
 
 // What the project has spent and committed, for the ceilings.
@@ -51,6 +53,7 @@ function floor(draft: WorkOrder, facts: DraftFacts): string | null {
   const config = draft.deliverables.map((d) => d.path).filter(touchesConfig);
   if (config.length > 0) return `A deliverable (${list(config)}) is the project's .vigivela directory or lies in it.`;
   if (facts.restsOn.length > 0) return `The order may change what a check rests on: ${list(facts.restsOn)}.`;
+  if (facts.pipelines.length > 0) return `The order may change what the service at the remote runs by itself: ${list(facts.pipelines)}.`;
   if (facts.problems.length > 0) return `The draft does not fit the accepted checks: ${list(facts.problems)}.`;
   if (facts.checksFileDiffers) return 'The checks file in the project is not the accepted one.';
   return null;

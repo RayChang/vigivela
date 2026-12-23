@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addOrderTree, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, rollUp, takeIn, type OrderTree } from '../../src/engine/repository.ts';
+import { addOrderTree, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, rolledUp, takeIn, type OrderTree } from '../../src/engine/repository.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -292,15 +292,16 @@ test('a change is shown before it is committed, and one that is stopped stays in
 
   await commit(p, { 'a.txt': 'with a key\n' }, 'first');
   await commit(p, { 'a.txt': 'without\n' }, 'second');
-  await rollUp(p.at.tree, p.base);
+  const again = () => rolledUp(p.at.tree, p.base, () => commitPaths(p.files, ['a.txt'], 'The order', () => Promise.resolve([])));
+  const one = await again();
   assert.equal(read(p.files, 'a.txt'), 'without\n');
-  const one = await commitPaths(p.files, ['a.txt'], 'The order', () => Promise.resolve([]));
+  assert.deepEqual(await again(), { ...one, made: false }, 'made again with nothing new, it is the same commit');
   assert.equal(owner(p.root, 'log', '--format=%s', `${p.base}..${one.commit}`), 'The order');
   // A merge holds work of others: it stays as it is.
   owner(p.top, 'commit', '-q', '--allow-empty', '-m', 'moved on');
   assert.equal((await joinInto(p.at, owner(p.top, 'rev-parse', 'main'), 'main')).kind, 'joined');
   const merged = owner(p.at.tree, 'rev-parse', 'HEAD');
-  await rollUp(p.at.tree, p.base);
+  await again();
   assert.equal(owner(p.at.tree, 'rev-parse', 'HEAD'), merged);
 });
 

@@ -12,7 +12,7 @@ import {
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { DecisionMethod, DecisionParams, Interface } from '../core/protocol.ts';
-import { briefRows, statusRow } from '../core/words.ts';
+import { briefRows, placeWord, requestWord, statusRow } from '../core/words.ts';
 import { digestOf, reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
@@ -24,7 +24,7 @@ import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder } from '../engine/report.ts';
 import { goingOnFrom, transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
-import { orderTreeOf, recordTakenIn } from '../store/deliveries.ts';
+import { orderRequestOf, orderTreeOf, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
 import { transaction } from '../store/database.ts';
 import { answerQuestion, approveRevision, getRevision, questionReturnStep, saveDraft, supersedeRevision, writingFor } from '../store/engine.ts';
 import type { Act } from '../store/journal.ts';
@@ -373,7 +373,32 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   'order.take': (ctx, row, params, actor, now, taken) => {
     const pending = row.pendingDecision;
     const tree = orderTreeOf(ctx.db, row.orderId);
-    if (pending?.kind !== 'take_in' || !tree || !taken) throw notPending(row, 'take');
+    const request = orderRequestOf(ctx.db, row.orderId);
+    if (pending?.kind !== 'take_in' || !tree || (!taken && !params.merged)) throw notPending(row, 'take');
+    if (!taken) {
+      // On the owner's word alone: the main line there does not show it.
+      if (!request || request.sent === null) {
+        throw new VigivelaError('decision_not_pending', `The branch of order ${row.orderId} was not sent to a remote, so it cannot have been merged there. To take it in: vigivela take ${row.orderId} --at ${row.stateVersion}.`, { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion });
+      }
+      updateOrderRequest(ctx.db, row.orderId, { seen: 'said' });
+      const said = closeOrder(
+        ctx.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: params.at,
+          from: ['waiting_for_person'],
+          outcome: 'succeeded',
+          kind: 'taken_in',
+          code: 'taken_in',
+          actor,
+          reason: `Every criterion passes, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`,
+          payload: { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, how: 'said' },
+        },
+        now,
+      );
+      ctx.engine.markForAudit(row, now);
+      return said;
+    }
     recordTakenIn(ctx.db, row.orderId, taken.commit, taken.merged);
     const how = taken.merged ? ` ${tree.mainLine} had moved on meanwhile: git joined the two without a conflict, and the checks were not run on the joined files.` : '';
     const left = taken.left.length > 0 ? ` Not taken in, because it was changed in the order's directory after the result was delivered: ${taken.left.slice(0, 10).join(', ')}${taken.left.length > 10 ? ` and ${taken.left.length - 10} more` : ''}. It is kept on the branch ${tree.branch}.` : '';
@@ -387,7 +412,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         kind: 'taken_in',
         code: 'taken_in',
         actor,
-        reason: `Every criterion passes, and the owner took the result into ${tree.mainLine} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
+        reason: `Every criterion passes, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
         payload: { branch: tree.branch, mainLine: tree.mainLine, commit: taken.commit, already: taken.already, merged: taken.merged, left: taken.left },
       },
       now,
@@ -464,7 +489,37 @@ function briefShown(ctx: ServiceContext, row: OrderRow): { text: string; digest:
 // where the decision keeps it (the answer, the event's reason), and the brief the person was shown at the state
 // version they decided on. A decision on a stale state version is refused before it, and keeps no brief.
 export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null = null): DecisionResult | Promise<DecisionResult> {
-  return method === 'order.take' ? handleTake(ctx, params, via, act) : decide(ctx, method, params, via, act, null);
+  if (method === 'order.take' && !params.merged) return handleTake(ctx, params, via, act);
+  if (method === 'order.return') return handleReturn(ctx, params, via, act);
+  return decide(ctx, method, params, via, act, null);
+}
+
+// Work on a result that is at a remote goes on with what somebody else added to its branch there: that comes in first.
+function handleReturn(ctx: ServiceContext, params: DecisionParams, via: Interface, act: Act | null): DecisionResult | Promise<DecisionResult> {
+  const project = requireProject(ctx.db, params.cwd);
+  const row = getOrder(ctx.db, project.projectId, params.orderId);
+  const request = row && orderRequestOf(ctx.db, row.orderId);
+  const pending = row?.stateVersion === params.at ? row.pendingDecision : null;
+  if (!row || !request || request.there === null || pending?.kind !== 'take_in' || findRequest(ctx.db, project.projectId, params.requestId)) return decide(ctx, 'order.return', params, via, act, null);
+  return ctx.engine.requests.bringIn(row).then((why) => {
+    if (why === null) return decide(ctx, 'order.return', params, via, act, null);
+    if (act) Object.assign(act, { projectId: project.projectId, orderId: row.orderId });
+    throw new VigivelaError('not_taken_in', `Order ${row.orderId} was not returned, and nothing was changed: what somebody added to ${pending.branch} at ${placeWord(request.remote)} could not be brought in first: ${why}. Join the two yourself in ${filesOf(ctx.db, row)}, commit, and return it again; or cancel it.`, {
+      orderId: row.orderId,
+      state: row.state,
+      stateVersion: row.stateVersion,
+    });
+  });
+}
+
+// What a decision leaves open at the remote: said, because Vigivela closes nothing there.
+function leftThere(ctx: ServiceContext, orderId: string): string | undefined {
+  const request = orderRequestOf(ctx.db, orderId);
+  const tree = orderTreeOf(ctx.db, orderId);
+  if (!request || !tree || request.sent === null || request.seen !== null || request.gone) return undefined;
+  const place = placeWord(request.remote);
+  const what = request.opens === 'request' ? `its ${requestWord(request.remote.service)} (${request.address ?? ''})` : `its branch ${tree.branch}`;
+  return tree.takenIn !== null ? `Still at ${place}: ${what}. It counts as merged there once ${tree.mainLine} is pushed.` : `Still at ${place}: ${what}. Close it there if nobody is to merge it.`;
 }
 
 // Taking an order in: git first, then the record. When the service stops in
@@ -499,8 +554,8 @@ function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionPar
   if (act) act.orderId = params.orderId;
   const project = requireProject(db, params.cwd);
   if (act) act.projectId = project.projectId;
-  const paramsDigest = digest([method, params.orderId, params.at, params.text]);
-  const payload = { requestId: params.requestId, at: params.at, text: params.text !== null };
+  const paramsDigest = digest([method, params.orderId, params.at, params.text, ...(params.merged ? ['merged'] : [])]);
+  const payload = { requestId: params.requestId, at: params.at, text: params.text !== null, ...(params.merged ? { merged: true } : {}) };
   const result = transaction(db, () => {
     const prior = findRequest(db, project.projectId, params.requestId);
     if (prior) {
@@ -563,6 +618,7 @@ function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionPar
       if (command !== 'revoke') recordPersonDecision(db, row.orderId, row.stateVersion, command, actor, now);
       return DECISIONS[method](ctx, row, params, actor, now, taken);
     });
+    const note = [method === 'order.take' ? getReport(db, written.orderId)?.reason : undefined, method === 'order.take' || method === 'order.cancel' ? leftThere(ctx, written.orderId) : undefined].filter((s) => s !== undefined).join(' ');
     const response: DecisionResult = {
       schemaVersion: SCHEMA_VERSION,
       projectId: written.projectId,
@@ -570,7 +626,7 @@ function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionPar
       revision: written.revision,
       stateVersion: written.stateVersion,
       state: written.state,
-      ...(method === 'order.take' ? { note: getReport(db, written.orderId)?.reason } : {}),
+      ...(note !== '' ? { note } : {}),
     };
     recordRequest(db, project.projectId, params.requestId, method, paramsDigest, JSON.stringify(response), now);
     return response;

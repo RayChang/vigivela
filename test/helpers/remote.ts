@@ -41,12 +41,12 @@ export interface HttpGit {
 }
 
 // Serve the bare repositories under `root` over HTTP to whoever brings `password`.
-export function httpGit(root: string, password: string): HttpGit {
+export function httpGit(root: string, password: string, port = 0): HttpGit {
   const backend = join(gitAt(root, '--exec-path'), 'git-http-backend');
   const seen: string[] = [];
   const server = Bun.serve({
     hostname: '127.0.0.1',
-    port: 0,
+    port,
     async fetch(request) {
       const said = /^Basic (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
       const login = said === undefined ? null : Buffer.from(said, 'base64').toString();

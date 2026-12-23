@@ -75,14 +75,49 @@ export interface KeyFileSetup {
   detail: string | null;
 }
 
-// Where the results of a project's orders go: straight into its directory, or
-// each on a git branch of its own, which the owner takes into the main line.
-export type DeliveryChoice = { way: 'directory' } | { way: 'branch'; mainLine: string };
+// Where a git repository is hosted, as far as Vigivela knows how a request is made there.
+export type HostingService = 'github' | 'gitlab' | 'other';
+
+export interface ProjectRemote {
+  // Its name in the owner's repository.
+  name: string;
+  // Null for a directory on this machine.
+  host: string | null;
+  // The repository at that host, as `owner/name`.
+  path: string | null;
+  // Where the host answers over the web.
+  web: string | null;
+  service: HostingService;
+}
+
+// What a request is made with: plain git, or the program of the service where the owner names it.
+export const REQUEST_PROGRAMS = ['git', 'gh', 'glab'] as const;
+export type RequestProgram = (typeof REQUEST_PROGRAMS)[number];
+
+// Where the results of a project's orders go: straight into its directory; each
+// on a git branch of its own, which the owner takes into the main line on this
+// machine; or that branch to the project's remote, as a request the owner merges there.
+export type DeliveryChoice =
+  | { way: 'directory' }
+  | { way: 'branch'; mainLine: string }
+  // `credential` is where a token of the project's own is kept, as `<store>:<name>`; null for the login the owner's git uses.
+  | { way: 'request'; mainLine: string; remote: ProjectRemote; with: RequestProgram; credential: string | null };
+
+// How the remote answered when it was tried, in words; null when a push would be let in.
+export interface RemoteTrial {
+  problem: string | null;
+  // The login puts a question before a person each time it is used, so Vigivela does not use it by itself again and again.
+  asksAPerson: boolean;
+  // What the project tells a service to run: it runs there on the branch of an order too, as soon as that arrives.
+  pipelines: string[];
+}
 
 export interface InitResult extends ProjectRecord {
   created: boolean;
   keyFile: KeyFileSetup;
   delivery: DeliveryChoice;
+  // Only where this init chose 'request'.
+  remoteTrial?: RemoteTrial;
 }
 
 export interface InitPreview {
@@ -116,6 +151,9 @@ export interface OrderStart {
   notCommittedCount: number;
   // The branch the owner is on where it is not the main line ('' on none); null on the main line.
   otherBranch: string | null;
+  // Where results go to a remote: the commits of the main line on this machine that it lacks, and why what it holds now could not be fetched.
+  notPushed?: number;
+  notFetched?: string | null;
 }
 
 // The branch and the directory of an order that has its own.
@@ -132,6 +170,32 @@ export interface OrderPlace {
   ignoredIn: string | null;
   // Whether the branch stayed when the directory went; null before that.
   branchKept: boolean | null;
+  // Null where results stay on this machine.
+  request: OrderRequest | null;
+}
+
+// What stands in the way of sending an order's branch. login: git would have to ask the owner. unreachable: tried again
+// by itself, at `nextTry`. moved: somebody changed the same place on the branch there. refused: the server said no.
+// secret: what looks like a secret is in it, and only the owner's word sends it.
+export type SendProblem = 'login' | 'unreachable' | 'moved' | 'refused' | 'secret';
+
+// The order's branch at the project's remote, and the request made of it.
+export interface OrderRequest {
+  remote: ProjectRemote;
+  // The commit the branch there holds of this order; null while nothing was sent.
+  sent: string | null;
+  // Commits somebody else added to the branch there.
+  added: number;
+  // Where the request is, or the page that makes it (`opens`); null where neither is known.
+  address: string | null;
+  opens: 'request' | 'form' | null;
+  problem: { kind: SendProblem; detail: string; nextTry: string | null } | null;
+  // Files in which the branch clashes with the main line there.
+  clash: string[];
+  // The branch is not there any more, and the main line does not show the order.
+  gone: boolean;
+  // How the main line there was seen to hold the order; `said` is the owner's word.
+  seen: 'merged' | 'rebased' | 'squashed' | 'named' | 'said' | null;
 }
 
 export interface OrderSource {
@@ -160,6 +224,16 @@ export interface PendingQuestion {
 // The result of a person's decision: the same shape as a submission.
 // `note` says what came of a decision where the state alone does not: how a result was taken in.
 export type DecisionResult = SubmissionResult & { note?: string };
+
+// What came of `vigivela push`: the order as it is now, and whether its accepted commit is at the remote.
+export interface PushResult extends OrderView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  sent: boolean;
+  request: Pick<OrderRequest, 'remote' | 'address' | 'opens'> | null;
+  // The push for the owner's own terminal, where the login needs them; null where that would not help.
+  terminal: { cwd: string; args: string[]; commit: string } | null;
+}
 
 export interface OrderView {
   orderId: OrderId;
@@ -808,6 +882,10 @@ export interface ConfigView {
   projectId: ProjectId;
   connections: MachineConnection[];
   executor: ExecutorChoice | null;
+  // Where the results of the project's orders go.
+  delivery: DeliveryChoice;
+  // Only in the answer to a change of what requests are made with.
+  remoteTrial?: RemoteTrial;
   containment: { mode: 'bwrap' | 'srt' | 'off' | 'unavailable'; detail: string | null };
   // What stands between the chosen executor and the project's orders, in
   // words: a billing source that changed, a wall it cannot work behind, a
@@ -1395,6 +1473,8 @@ export interface ReportedDelivery {
   merged: boolean;
   // Files of the result that git ignores, so that the branch lacks them.
   ignored: string[];
+  // Where the branch went to a remote. Not there for an order whose branch stayed on this machine.
+  request?: Pick<OrderRequest, 'remote' | 'sent' | 'added' | 'address' | 'opens' | 'seen'>;
 }
 
 export interface DeliveryReport {

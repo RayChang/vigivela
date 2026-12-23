@@ -1,8 +1,13 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
-import type { Brief, OrderView } from './contracts.ts';
+import type { Brief, HostingService, OrderView, ProjectRemote } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
+
+// What a request is called at a service, and that place itself, by the name its owner knows it by.
+export const requestWord = (service: HostingService): string => (service === 'github' ? 'pull request' : service === 'gitlab' ? 'merge request' : 'request');
+export const placeWord = (remote: Pick<ProjectRemote, 'name' | 'host' | 'service'>): string =>
+  remote.service === 'github' ? 'GitHub' : remote.service === 'gitlab' ? 'GitLab' : (remote.host ?? remote.name);
 
 export const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 

@@ -15,8 +15,10 @@ import {
   parseCanariesParams,
   parseCanariesRemoveParams,
   parseChecksAcceptParams,
+  parseConfigDeliveryParams,
   parseConfigExecutorParams,
   parsePolicyAcceptParams,
+  parsePushParams,
   parseDecisionParams,
   parseObserveParams,
   parseInitParams,
@@ -42,6 +44,7 @@ import {
   type DecisionMethod,
   type HealthResult,
   type Interface,
+  type ListParams,
   type RpcMethod,
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
@@ -98,6 +101,7 @@ import {
   handleCalls,
   handleStatus,
   handleSubmit,
+  lookFirst,
   wallInputsNow,
   wallReadValue,
   type ServiceContext,
@@ -107,7 +111,9 @@ import {
 import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
+import { handleConfigDelivery, handlePush } from './delivery.ts';
 import { Notifier, settleNotices } from './notices.ts';
+import { RequestKeeper } from './requests.ts';
 import { acquireServiceLock } from './lock.ts';
 import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, LogoutRunner, cancelFacts, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
@@ -283,6 +289,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleDoctorShow(ctx, parseListParams(body));
     case 'config.executor':
       return handleConfigExecutor(ctx, parseConfigExecutorParams(body), act);
+    case 'config.delivery':
+      return handleConfigDelivery(ctx, parseConfigDeliveryParams(body), act);
     case 'machine.show':
       parseMachineShowParams(body);
       return handleMachineShow(ctx);
@@ -354,9 +362,11 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body), via, act);
     case 'order.list':
-      return handleList(ctx, parseListParams(body));
+      return shownNow(ctx, parseListParams(body), handleList);
     case 'order.status':
-      return handleStatus(ctx, parseStatusParams(body));
+      return shownNow(ctx, parseStatusParams(body), handleStatus);
+    case 'order.push':
+      return handlePush(ctx, parsePushParams(body), act);
     case 'order.report':
       return handleReport(ctx, parseStatusParams(body));
     case 'order.calls':
@@ -372,6 +382,12 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       }
       throw new VigivelaError('invalid_request', `Unknown method "${method}".`);
   }
+}
+
+// Answer with what a look at the remotes shows now, where one is due.
+async function shownNow<P extends ListParams, T>(ctx: ServiceContext, params: P, show: (ctx: ServiceContext, params: P) => T): Promise<T> {
+  await lookFirst(ctx, params);
+  return show(ctx, params);
 }
 
 // An act whose handler writes nothing of the journal: its entry is written once it is answered, in a transaction of its
@@ -768,7 +784,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   let faults = new Set<Fault>();
   try {
     faults = loadFaults(log);
-    engine = new Engine({ db, codexTurns, executors: executors.source, log, now, faults, errors: keeper, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
+    engine = new Engine({ db, codexTurns, executors: executors.source, log, now, faults, errors: keeper, readCredential, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     // A test-only view of the turns: each change is written to the named file as one line.
@@ -816,6 +832,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     return null;
   };
   const notices = new Notifier({ db, engine, now }, process.env, log, keeper);
+  const watched = new RequestKeeper({ db, engine, env: process.env, log, errors: keeper });
   // The exchange of Vigivela's own login: the program is asked in the new place, in the same environment it is asked in for the login's own.
   const exchangeFaults = loadExchangeFaults(log);
   const reservationSeconds = Number(process.env.VIGIVELA_LOGIN_RESERVATION_SECONDS);
@@ -895,7 +912,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, login: exchanger, logout, codex: { account: codexAccount, login: codexExchanger, logout: codexLogout }, now, journal: keeper };
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, watched, login: exchanger, logout, codex: { account: codexAccount, login: codexExchanger, logout: codexLogout }, now, journal: keeper };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -924,6 +941,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // and, every time, on a Mac; test/integration/service.test.ts).
       const codexStopped = Promise.all([codexAccount.stop(), codexPolicy.stop()]);
       const noticesStopped = notices.stop();
+      const watchStopped = watched.stop();
       server?.stop();
       // Each answer under way is written whole (or its client went away first).
       await Promise.allSettled([...answering]);
@@ -932,6 +950,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       for (const socket of connections) if (socket.data?.phase === 'line' || socket.data?.phase === 'http') socket.end();
       server?.stop(true);
       await engine.stop();
+      await watchStopped;
       releaseCodexPolicy();
       await noticesStopped;
       // After the last process behind it ended: what the wall itself keeps running.
@@ -1183,5 +1202,6 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     }
   });
   notices.start();
+  watched.start();
   return { health, closed, close };
 }

@@ -16,6 +16,10 @@ export const TEST_TIMES = [
   'wait_look_ms',
   // How long `vigivela wait` goes on without an answer of the service.
   'wait_gone_ms',
+  // How often the service looks at the remotes for requests that were merged (src/service/requests.ts), and how long after
+  // a push that did not reach one the next is made (src/engine/requests.ts).
+  'request_look_ms',
+  'push_again_ms',
   // How long after an error nobody foresaw the service tries the step once more (src/engine/engine.ts).
   'second_try_ms',
   // The size, in bytes and not milliseconds, at which the service cuts its own service.log (src/service/log-file.ts).

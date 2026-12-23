@@ -3,7 +3,7 @@
 // so that the service can ask the kernel which process opened each connection (src/service/peer.ts). Protocol 1 was
 // JSON over HTTP, one POST /rpc/<method> per call: a request that begins as HTTP gets the health, once, in HTTP.
 // Parameters are validated here, at the service boundary.
-import type { DeliveryChoice } from './contracts.ts';
+import { REQUEST_PROGRAMS, type DeliveryChoice, type HostingService, type RequestProgram } from './contracts.ts';
 import { VigivelaError } from './errors.ts';
 import { isClientIdShape } from './ids.ts';
 import { canonicalDigest } from './workspace.ts';
@@ -34,6 +34,7 @@ export const RPC_METHODS = [
   'audits.done',
   'config.show',
   'config.executor',
+  'config.delivery',
   'doctor.show',
   'machine.show',
   'machine.change',
@@ -57,6 +58,8 @@ export const RPC_METHODS = [
   // What each call of an order was sent and what the agent did on the way (the audit trail): `OrderCallsView`.
   'order.calls',
   'order.observe',
+  // Send the branch of an order to the project's remote now.
+  'order.push',
   ...DECISION_METHODS,
   'journal.show',
 ] as const;
@@ -157,8 +160,31 @@ export interface InitParams {
   exclude: string[];
   // Where the results of the project's orders are to go from now on; null leaves it as it is.
   deliver: DeliveryChoice['way'] | null;
-  // The main line of 'branch'; null has it found out.
+  // The main line of 'branch' and 'request'; null has it found out.
   mainLine: string | null;
+  // For 'request': the remote by its name, and the service it is at; null has each found out.
+  remote: string | null;
+  service: HostingService | null;
+}
+
+// Change what the requests of a project's orders are made with. A part that is null stays as it was; the credential
+// "none" goes back to the login of the owner's git.
+export interface ConfigDeliveryParams {
+  cwd: string;
+  with: RequestProgram | null;
+  credential: string | null;
+  requester: string | null;
+}
+
+// Send the branch of an order. `anyway` sends it though it holds what looks like a secret, as shown at the state
+// version `at`. `pushed` tells that the owner's own git sent `commit`, with what the server said.
+export interface PushParams {
+  cwd: string;
+  orderId: string;
+  anyway: boolean;
+  at: number | null;
+  pushed: { commit: string; said: string } | null;
+  requester: string | null;
 }
 
 export interface SubmitParams {
@@ -286,6 +312,8 @@ export interface DecisionParams {
   requester: string | null;
   // The answer for reply, the reason for return, cancel and fail.
   text: string | null;
+  // For take: the owner says that the result was merged at the remote, which Vigivela did not see.
+  merged: boolean;
 }
 
 function invalid(message: string): VigivelaError {
@@ -351,14 +379,60 @@ export function parseInitParams(raw: unknown): InitParams {
 }
 
 // Where results are to go, as an init asks for it. A client that knows nothing of it leaves both out.
-function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine'> {
+function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service'> {
   const deliver = obj.deliver ?? null;
-  if (deliver !== null && deliver !== 'branch' && deliver !== 'directory') throw invalid('"deliver" must be "branch", "directory" or null.');
+  if (deliver !== null && deliver !== 'branch' && deliver !== 'directory' && deliver !== 'request') throw invalid('"deliver" must be "branch", "request", "directory" or null.');
   const mainLine = optionalStr(obj, 'mainLine');
-  if (mainLine !== null && deliver !== 'branch') throw invalid('"mainLine" belongs to "deliver": "branch".');
+  if (mainLine !== null && deliver !== 'branch' && deliver !== 'request') throw invalid('"mainLine" belongs to "deliver": "branch" or "request".');
   // A name git would take for an option, or for more than a branch, is no branch.
-  if (mainLine !== null && (!/^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(mainLine) || mainLine.length > 255)) throw invalid('"mainLine" must be the name of a branch.');
-  return { deliver, mainLine };
+  const named = (name: string | null): boolean => name === null || (/^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(name) && name.length <= 255);
+  if (!named(mainLine)) throw invalid('"mainLine" must be the name of a branch.');
+  const remote = optionalStr(obj, 'remote');
+  if (!named(remote)) throw invalid('"remote" must be the name of a remote.');
+  const service = obj.service ?? null;
+  if (service !== null && service !== 'github' && service !== 'gitlab' && service !== 'other') throw invalid('"service" must be "github", "gitlab", "other" or null.');
+  if ((remote !== null || service !== null) && deliver !== 'request') throw invalid('"remote" and "service" belong to "deliver": "request".');
+  return { deliver, mainLine, remote, service };
+}
+
+function requesterOf(obj: Record<string, unknown>): string | null {
+  const requester = optionalStr(obj, 'requester');
+  if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
+  return requester;
+}
+
+const MAX_CREDENTIAL_CHARS = 512;
+
+export function parseConfigDeliveryParams(raw: unknown): ConfigDeliveryParams {
+  const obj = asObject(raw);
+  const program = obj.with ?? null;
+  const known = REQUEST_PROGRAMS.find((name) => name === program) ?? null;
+  if (program !== null && known === null) throw invalid(`"with" must be ${REQUEST_PROGRAMS.join(', ')} or null.`);
+  const credential = optionalStr(obj, 'credential');
+  if (credential !== null && (credential === '' || credential.length > MAX_CREDENTIAL_CHARS)) throw invalid(`"credential" must be 1-${MAX_CREDENTIAL_CHARS} characters.`);
+  return { cwd: absPath(obj, 'cwd'), with: known, credential, requester: requesterOf(obj) };
+}
+
+// The most of what a server said of a push that is looked through for an address.
+export const MAX_SAID_CHARS = 64 * 1024;
+
+export function parsePushParams(raw: unknown): PushParams {
+  const obj = asObject(raw);
+  const at = obj.at ?? null;
+  if (at !== null && (typeof at !== 'number' || !Number.isInteger(at) || at < 1)) throw invalid('"at" must be the state version you reviewed (a positive integer).');
+  const anyway = obj.anyway === true;
+  if (anyway && at === null) throw invalid('"anyway" needs "at": the state version you reviewed.');
+  let pushed: PushParams['pushed'] = null;
+  if ((obj.pushed ?? null) !== null) {
+    const told = asObject(obj.pushed);
+    const commit = str(told, 'commit');
+    const said = str(told, 'said');
+    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw invalid('"pushed.commit" must be the ID of a commit.');
+    if (said.length > MAX_SAID_CHARS) throw invalid(`"pushed.said" is longer than ${MAX_SAID_CHARS} characters.`);
+    pushed = { commit, said };
+  }
+  if (anyway && pushed !== null) throw invalid('"anyway" and "pushed" do not go together.');
+  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), anyway, at, pushed, requester: requesterOf(obj) };
 }
 
 export function parseSubmitParams(raw: unknown): SubmitParams {
@@ -461,7 +535,9 @@ export function parseDecisionParams(method: DecisionMethod, raw: unknown): Decis
   if (requester !== null && (requester === '' || requester.length > 256)) {
     throw invalid('"requester" must be 1-256 characters.');
   }
-  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text };
+  const merged = obj.merged === true;
+  if (merged && method !== 'order.take') throw invalid('"merged" belongs to order.take.');
+  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text, merged };
 }
 
 function optionalCount(obj: Record<string, unknown>, key: string, min: number, max: number): number | null {

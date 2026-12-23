@@ -281,6 +281,16 @@ export function restedOn(agreement: { criteria: readonly Criterion[]; deliverabl
   });
 }
 
+// What a hosting service runs by itself as soon as a branch arrives there, with the secrets the project gave it.
+export const PIPELINES = ['.github', '.gitlab-ci.yml', '.gitlab', '.circleci', '.gitea', '.forgejo', '.woodpecker', '.woodpecker.yml', 'bitbucket-pipelines.yml', 'azure-pipelines.yml', 'Jenkinsfile'] as const;
+
+// The deliverables of an agreement that lie in those files or hold them.
+export const pipelinesTouched = (deliverables: readonly Pick<Deliverable, 'path'>[]): string[] =>
+  deliverables.map((d) => d.path).filter((path) => PIPELINES.some((pipeline) => coversFolded(pipeline, path) || coversFolded(path, pipeline)));
+
+export const pipelineWarnings = (touched: readonly string[]): string[] =>
+  touched.length > 0 ? [`This order may change what the service at the remote runs by itself, with the project's secrets, as soon as the branch arrives: ${touched.join(', ')}.`] : [];
+
 // What a person should know before approving a draft, about the checks: the
 // order may change what a check rests on, or the checks file in the project is
 // not the accepted one.

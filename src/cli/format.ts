@@ -13,6 +13,7 @@ import type {
   ConfigView,
   Criterion,
   DecisionResult,
+  DeliveryChoice,
   DeliveryReport,
   InitPreview,
   InitResult,
@@ -22,11 +23,14 @@ import type {
   OrderCallsView,
   OrderList,
   OrderPlace,
+  OrderRequest,
   OrderStatus,
   PolicyRules,
   PolicyView,
   ProjectSource,
+  PushResult,
   RegisteredCheck,
+  RemoteTrial,
   ReportView,
   Review,
   UsageSummary,
@@ -34,7 +38,7 @@ import type {
   SubmissionResult,
 } from '../core/contracts.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, placeWord, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
 
 // The display order of sources; interactive init numbers them in this order.
 export function numberedSources(set: SourceSet): ProjectSource[] {
@@ -82,8 +86,28 @@ export function initResult(r: InitResult): string {
   if (k.gitignore === 'added') lines.push('  .gitignore: a line was added that keeps the key file out of git');
   else if (k.gitignore === 'present') lines.push('  .gitignore: already keeps the key file out of git');
   if (k.detail !== null) lines.push(`  ${k.detail}`);
-  lines.push(`  results: ${r.delivery.way === 'branch' ? `each order works on a git branch of its own, and you take it into ${r.delivery.mainLine}` : 'written straight into the project'}`);
+  lines.push(`  results: ${deliveryWords(r.delivery)}`);
+  if (r.delivery.way === 'request' && r.remoteTrial) lines.push(...trialLines(r.delivery, r.remoteTrial).map((line) => `  ${line}`));
   return lines.join('\n');
+}
+
+function deliveryWords(d: DeliveryChoice): string {
+  if (d.way === 'directory') return 'written straight into the project';
+  if (d.way === 'branch') return `each order works on a git branch of its own, and you take it into ${d.mainLine}`;
+  return `each order works on a git branch of its own, which goes to ${placeWord(d.remote)} (${d.remote.name}${d.remote.path ? `, ${d.remote.path}` : ''}) as a ${requestWord(d.remote.service)} into ${d.mainLine}, and you merge it there`;
+}
+
+// What a trial of the remote showed, and what follows for the owner.
+function trialLines(d: Extract<DeliveryChoice, { way: 'request' }>, t: RemoteTrial): string[] {
+  const place = placeWord(d.remote);
+  const lines = [
+    t.problem === null
+      ? `tried: ${place} lets a branch in, with ${d.credential === null ? "the login your git uses" : `the token kept at ${d.credential}`}; nothing was sent`
+      : `tried: ${place} did not let a branch in (${t.problem.replace(/[.\s]*$/, '')}). An order that is done then waits for you: vigivela push <order> sends it from your terminal, where git can ask you. A token of the project's own does it without you: vigivela config delivery --credential <store>:<name>`,
+  ];
+  if (t.asksAPerson) lines.push(`your login asks you each time it is used, so Vigivela uses it only to send a result, and sees a merge once you have fetched it (git fetch)`);
+  if (t.pipelines.length > 0) lines.push(`${t.pipelines.join(', ')}: what this says runs at ${place} on the branch of an order too, as soon as that arrives, with the secrets it is given there`);
+  return lines;
 }
 
 export function submission(s: SubmissionResult): string {
@@ -96,7 +120,9 @@ export function submission(s: SubmissionResult): string {
 
 // What the order starts from, and what of the owner's work it does not see: said when it is placed, while it can still be put right.
 function startLines(s: NonNullable<SubmissionResult['startsFrom']>): string[] {
-  const lines = [`  works on the branch ${s.branch}, from ${s.mainLine} (commit ${s.commit.slice(0, 12)})`];
+  const lines = [`  works on the branch ${s.branch}, from ${s.mainLine}${s.notFetched === undefined ? '' : ' at the remote'} (commit ${s.commit.slice(0, 12)})`];
+  if (s.notFetched) lines.push(`  that is ${s.mainLine} as it was fetched last: the remote could not be asked now (${s.notFetched.replace(/[.\s]*$/, '')})`);
+  if (s.notPushed) lines.push(`  not in it, because you have not pushed them: ${s.notPushed} commit(s) of ${s.mainLine}`);
   if (s.notCommittedCount > 0) {
     const more = s.notCommittedCount - s.notCommitted.length;
     lines.push(`  not in it, because you have not committed them: ${s.notCommitted.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
@@ -166,7 +192,8 @@ export function orderStatus(s: OrderStatus): string {
     // A service of an earlier version reports none.
     ...(s.place
       ? ([
-          s.place.branchKept === null && s.state !== 'closed' ? ['branch', `${s.place.branch}${s.place.commit ? ` (commit ${s.place.commit.slice(0, 12)})` : ''}, to be taken into ${s.place.mainLine}`] : ['branch', branchNow(s.place)],
+          s.place.branchKept === null && s.state !== 'closed' ? ['branch', `${s.place.branch}${s.place.commit ? ` (commit ${s.place.commit.slice(0, 12)})` : ''}, to be ${s.place.request ? 'merged' : 'taken'} into ${s.place.mainLine}`] : ['branch', branchNow(s.place)],
+          ...(s.place.request ? [['request', requestNow(s.place.request)]] : []),
           ...(s.place.directory ? [['directory', s.place.directory]] : []),
           ...(s.place.ignored.length > 0 ? [['not in git', ignoredNow(s.place)]] : []),
         ] as [string, string][])
@@ -527,8 +554,35 @@ const CLOSURE_PHRASE: Record<NonNullable<DeliveryReport['closure']>['code'], str
 };
 
 function deliveryLine(d: NonNullable<DeliveryReport['delivery']>, place: OrderPlace | null): string {
+  const { request } = d;
+  if (request && request.seen !== null) {
+    const as = request.seen === 'said' ? ', as its owner said' : ` as commit ${(d.takenIn ?? '').slice(0, 12)}${request.seen === 'named' ? ', changed on the way' : ''}`;
+    return `merged into ${d.mainLine} at ${placeWord(request.remote)}${as}${request.opens === 'request' ? ` (${request.address})` : ''}${addedWords(request.added)}`;
+  }
   if (d.takenIn !== null) return `in ${d.mainLine} as commit ${d.takenIn.slice(0, 12)}${d.merged ? ' (joined with what had changed there; the checks were not run on the joined files)' : ''}`;
-  return `not taken in; ${place ? branchNow(place) : `its branch was ${d.branch}`}`;
+  return `not taken in; ${place ? branchNow(place) : `its branch was ${d.branch}`}${request?.sent ? `; it was sent to ${placeWord(request.remote)}${request.opens === 'request' ? ` (${request.address})` : ''}` : ''}`;
+}
+
+const addedWords = (added: number): string => (added > 0 ? `; ${added} commit(s) by somebody else are in it, which Vigivela did not check` : '');
+
+// Where the request of an order is, for the row of its status.
+function requestNow(r: OrderRequest): string {
+  const place = placeWord(r.remote);
+  if (r.sent === null) return `not sent to ${place} yet`;
+  if (r.seen !== null) return `merged at ${place}${r.opens === 'request' ? `: ${r.address}` : ''}`;
+  if (r.gone) return `its branch is no longer at ${place}`;
+  const at = r.address === null ? `to be opened at ${place}` : r.opens === 'request' ? r.address : `to be opened: ${r.address}`;
+  return `${at}${addedWords(r.added)}`;
+}
+
+export function pushed(r: PushResult): string {
+  const place = r.request ? placeWord(r.request.remote) : 'the remote';
+  return [
+    r.state === 'closed' ? `Order ${r.orderId} is closed: its result is merged.` : r.sent ? `Order ${r.orderId}: its result is at ${place}.` : `Order ${r.orderId}: its result was not sent to ${place}.`,
+    ...(r.sent && r.request?.address ? [`  request: ${r.request.address}`] : []),
+    ...(!r.sent && r.waiting ? [`  ${r.waiting.cause}: ${r.waiting.detail}`] : []),
+    `  next action: ${r.nextAction.actor}: ${r.nextAction.description}`,
+  ].join('\n');
 }
 
 // What became of an order's own branch: it is told from how things are now, not from what the report expected.
@@ -620,6 +674,12 @@ export function configView(v: ConfigView): string {
     lines.push('No executor is chosen for this project: its orders are saved and wait.');
     const ready = v.connections.find((c) => c.status === 'ready' && c.billingSource !== null);
     if (ready) lines.push(`To choose it: vigivela config executor ${ready.executor} --billing ${ready.billingSource}`);
+  }
+  lines.push(`Results: ${deliveryWords(v.delivery)}`);
+  if (v.delivery.way === 'request') {
+    const { credential } = v.delivery;
+    lines.push(`  Made with: ${v.delivery.with}, and ${credential === null ? 'the login your git uses' : `the token kept at ${credential}`}`);
+    if (v.remoteTrial) lines.push(...trialLines(v.delivery, v.remoteTrial).map((line) => `  ${line}`));
   }
   for (const note of v.notes) lines.push(note);
   return lines.join('\n');
