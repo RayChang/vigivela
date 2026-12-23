@@ -128,7 +128,7 @@ export interface OrderPlace {
   commit: string | null;
   // Files of the result that git ignores: they are in the directory and not in the branch.
   ignored: string[];
-  // Where those files are once the directory is gone; null before that, and where there are none.
+  // Where they are kept for the time the directory is gone; null until they were put there, and where there are none.
   ignoredIn: string | null;
   // Whether the branch stayed when the directory went; null before that.
   branchKept: boolean | null;

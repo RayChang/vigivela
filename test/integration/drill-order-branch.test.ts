@@ -187,7 +187,7 @@ test('two orders at once, for a project in a subdirectory whose owner is on anot
   const d = await onBranches(
     [
       { match: 'first', intake: [drafted('app.txt', [contains('A', 'app.txt', 'FIRST')])], execute: [edits({ path: 'app.txt', content: text('FIRST', 'last') })] },
-      { match: 'last', intake: [{ ...drafted('app.txt', [contains('A', 'app.txt', 'LAST')]), read: ['app.txt'], list: ['.'], spawn: ['sh', '-c', 'test -e app.txt && ! test -e mine.txt'] }], execute: [edits({ path: 'app.txt', content: text('first', 'LAST') })] },
+      { match: 'last', intake: [{ ...drafted('app.txt', [contains('A', 'app.txt', 'LAST')], undefined, ['local.cfg']), read: ['app.txt'], list: ['.'], spawn: ['sh', '-c', 'test -e app.txt && ! test -e mine.txt'] }], execute: [edits({ path: 'app.txt', content: text('first', 'LAST') }, { path: 'local.cfg', content: 'of the order\n' })] },
     ],
     { 'app.txt': text('first', 'last') },
     'apps/web',
@@ -205,6 +205,12 @@ test('two orders at once, for a project in a subdirectory whose owner is on anot
   // The owner tried something in the first one's directory.
   await writeFiles(join(treeOf(d, one), 'apps/web'), { 'notes.txt': 'tried here\n' });
   await decideOk(d, 'take', one, oneWaits.stateVersion);
+  // The main line now has a file where the second one has one that git ignores.
+  git(top, 'switch', '--quiet', 'main');
+  await writeFiles(d.project, { 'local.cfg': 'of the main line\n' });
+  git(top, 'add', '--force', 'apps/web/local.cfg');
+  git(top, 'commit', '--quiet', '-m', 'a file git ignores');
+  git(top, 'switch', '--quiet', 'mine');
   await decideOk(d, 'take', two, twoWaits.stateVersion);
   assert.equal(git(top, 'show', 'main:apps/web/app.txt'), text('FIRST', 'LAST').trim());
   assert.equal(read(d.project, 'app.txt'), text('first', 'last'), 'the owner is on another branch, whose files are as they were');
@@ -216,6 +222,8 @@ test('two orders at once, for a project in a subdirectory whose owner is on anot
   await gone(d, two);
   assert.match((await report(d, one)).report?.reason ?? '', /Not taken in, because it was changed in the order's directory after the result was delivered: apps\/web\/notes\.txt\. It is kept on the branch/);
   assert.deepEqual(branches(d), [`vigivela/${one}`]);
+  assert.equal(read((await status(d, two)).place?.ignoredIn ?? '', 'local.cfg'), 'of the order\n');
+  assert.equal(git(top, 'show', 'main:apps/web/local.cfg'), 'of the main line');
   assert.equal(git(top, 'show', `vigivela/${one}:apps/web/notes.txt`), 'tried here');
 });
 

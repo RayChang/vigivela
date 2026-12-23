@@ -6,7 +6,7 @@
 //
 // Every step can be repeated: the service may stop between any two of them,
 // and the next start goes on from what is on record and on disk.
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OrderPlace, OrderStart } from '../core/contracts.ts';
@@ -151,8 +151,23 @@ export class OrderTrees {
     return this.inTurn(tree.gitDir, () => commitPaths(filesIn(tree), this.written(tree), commitMessage(goal, order.orderId, unfinished)));
   }
 
-  takeIn(order: OrderRow): Promise<TakeResult> {
+  // Put the files of the result that git ignores beside the worktree.
+  private async keepIgnored(tree: OrderTreeRow, ignored: readonly string[]): Promise<void> {
+    if (ignored.length === 0) return;
+    const beside = join(this.base, tree.orderId, 'not-in-git');
+    for (const path of ignored) {
+      const from = join(filesIn(tree), path);
+      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile()) continue;
+      await mkdir(dirname(join(beside, path)), { recursive: true, mode: 0o700 });
+      await copyFile(from, join(beside, path));
+    }
+    recordKept(this.db, tree.orderId, ignored, beside);
+  }
+
+  async takeIn(order: OrderRow): Promise<TakeResult> {
     const tree = this.treeOf(order.orderId);
+    // First: a main line that moved on may have a file of the same path, which git would write over the ignored one.
+    await this.keepIgnored(tree, tree.ignored);
     return this.inTurn(tree.gitDir, () => takeIn(projectRoot(this.db, order.projectId), tree, tree.mainLine, tree.base));
   }
 
@@ -165,17 +180,7 @@ export class OrderTrees {
     if (!tree || tree.removedAt !== null) return;
     const root = projectRoot(this.db, order.projectId);
     const stands = tree.readyAt !== null && existsSync(filesIn(tree));
-    const ignored = stands && tree.takenIn === null ? (await this.commit(order, true)).ignored : tree.ignored;
-    if (stands && ignored.length > 0) {
-      const beside = join(this.base, order.orderId, 'not-in-git');
-      for (const path of ignored) {
-        const from = join(filesIn(tree), path);
-        if (!existsSync(from)) continue;
-        await mkdir(dirname(join(beside, path)), { recursive: true, mode: 0o700 });
-        await copyFile(from, join(beside, path));
-      }
-      recordKept(this.db, order.orderId, ignored, beside);
-    }
+    if (stands && tree.takenIn === null) await this.keepIgnored(tree, (await this.commit(order, true)).ignored);
     let branchKept = true;
     await this.inTurn(tree.gitDir, async () => {
       if (stands) await commitLeft(tree.tree, `Left in the directory of the order when it closed\n\nVigivela-Order: ${order.orderId}\n`);
