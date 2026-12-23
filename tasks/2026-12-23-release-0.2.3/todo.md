@@ -11,7 +11,7 @@ The scope as agreed on 2026-12-23: items 2 and 3 of the list below, two experime
 - [x] The whole suite on Linux at `bc2682e` (later commits touch only `tasks/`): 1,513 passed, 25 skipped, 0 failed, 298.8 s of the 350.7 s allowed, exit 0.
 - [x] The whole suite on the Mac at `5cf022b`, at the user's word ("那你直接去 Mac 上測試"): 1,488 passed, 50 skipped, 0 failed, 142.6 s of the 156.3 s allowed, exit 0. Before it, one run behind the wall as shipped: the system answers "Operation not permitted" for a process outside, so the wall starts, and that process ran on.
 - [x] What goes out was searched for private things: none. Version and [release notes](release-notes.md) written.
-- [ ] The user's word on the release.
+- [x] Release, on the user's word of 2026-12-23 ("好，發佈 0.2.3").
 
 Seen and left as it was: an answer cut off in the middle, from a service that dies while it writes, ends `vigivela wait` with "did not answer with a line of JSON" instead of going on. It did so before (`src/client/client.ts`, `rpc`).
 
