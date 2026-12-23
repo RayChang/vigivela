@@ -804,6 +804,14 @@
           "measured": 36.12,
           "ceiling": 54.2
         },
+        "test/integration/drill-order-branch.test.ts": {
+          "measured": 13.8,
+          "ceiling": 20.7
+        },
+        "test/integration/drill-order-request.test.ts": {
+          "measured": 21.81,
+          "ceiling": 32.8
+        },
         "test/integration/drill-policy.test.ts": {
           "measured": 10.73,
           "ceiling": 16.1
@@ -1100,6 +1108,10 @@
           "measured": 1.08,
           "ceiling": 6.1
         },
+        "test/unit/programs.test.ts": {
+          "measured": 0.94,
+          "ceiling": 6
+        },
         "test/unit/projectview.test.ts": {
           "measured": 0.17,
           "ceiling": 5.2
@@ -1107,6 +1119,22 @@
         "test/unit/protected-paths.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
+        },
+        "test/unit/remote.test.ts": {
+          "measured": 8.8,
+          "ceiling": 13.8
+        },
+        "test/unit/repository.test.ts": {
+          "measured": 11.15,
+          "ceiling": 16.8
+        },
+        "test/unit/request-text.test.ts": {
+          "measured": 0,
+          "ceiling": 5
+        },
+        "test/unit/requests.test.ts": {
+          "measured": 0.23,
+          "ceiling": 5.3
         },
         "test/unit/resolve.test.ts": {
           "measured": 0,
@@ -1123,6 +1151,10 @@
         "test/unit/sandbox-runtime.test.ts": {
           "measured": 2.86,
           "ceiling": 7.9
+        },
+        "test/unit/secret-search.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
         },
         "test/unit/secrets.test.ts": {
           "measured": 0.65,
