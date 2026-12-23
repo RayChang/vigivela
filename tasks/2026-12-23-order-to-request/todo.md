@@ -94,7 +94,13 @@ Started on the user's word of 2026-12-24 ("Go", to "the last part of 0.3.0", the
 - [x] What slice 4 left: an item of several lines that is no longer in a changed draft keeps its indent; the empty directory `orders/<order>` goes with the order
 - [x] README, the help text, and the sentence of `setup` on the model API
 - [ ] PRD and specification: written as `docs-proposal.patch` in this folder and not applied; `docs/` changes only with the user's agreement. Applied with `git apply`, the patch file then goes. The implementation plan names nothing that 0.3.0 changes
-- [ ] A fresh verifier; both suites, time budget ok on both
+- [x] A fresh verifier; both suites, time budget ok on both
+
+Results (2026-12-24): one verifier passed the three commands with four small findings; a second one failed the filter below at first (a question at the prompt, the words of a git server, characters that turn the reading direction) and passed it after the correction. The code is the same since `1d3ce6d`: at `4633fa7` `bun run test` on Linux → exit 0, 1620 pass, 25 skip, 299.82 s, budget ok; on the Mac → exit 0, 1595 pass, 50 skip, 130.77 s, budget ok. No live try of this slice with a real agent, and no real dev server was started by `open` (the drill has a page of its own).
+
+Added beyond the parts: text of an agent, a project file or a git server cannot steer the terminal on any screen (`plain` in `src/cli/format.ts`). `status`, `list`, `report` and the questions before `checks accept` and `policy accept` had let it through since the first version. What the page of `open` writes itself stays as it comes.
+
+Known and left: a program that detaches itself from the page (`setsid`) goes on after Ctrl+C, and the help says so; zero-width characters are not taken out, since emoji and some scripts need them.
 
 ## The try at GitHub
 
