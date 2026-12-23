@@ -260,7 +260,7 @@ test.skipIf(!MAC)('on a Mac a process left by a program that ended its watcher, 
         match: 'result',
         intake: [{ respond: 'proposal', proposal: proposal() }],
         execute: [
-          { respond: 'artifacts', spawn: ['sh', '-c', `trap '' TERM; ${leave('"$TMPDIR/ids"', mark)}; ${endWatcher}; ${waitForGo}; ${endReaper}; sleep ${held}`], files: [{ path: 'result.txt', content: 'early\n' }] },
+          { respond: 'artifacts', spawn: ['sh', '-c', `trap '' TERM; ${leave('"$TMPDIR/ids"', mark)}; ${endWatcher}; : > "$TMPDIR/alone"; ${waitForGo}; ${endReaper}; sleep ${held}`], files: [{ path: 'result.txt', content: 'early\n' }] },
           { respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] },
         ],
       },
@@ -272,6 +272,8 @@ test.skipIf(!MAC)('on a Mac a process left by a program that ended its watcher, 
   await approved(d, 'Write the result');
   const run = await escapedRun(d, mark);
 
+  // A watcher that is still there when the service is killed ends all of it, as it should.
+  await waitFor('the watcher to be gone', async () => (existsSync(join(run, 'tmp', 'alone')) ? true : undefined));
   // With its watcher gone, nothing behind the wall ends the leftover when the
   // lifeline closes; with its reaper gone, the next service's ending of the
   // run's process group does not reach it either.
