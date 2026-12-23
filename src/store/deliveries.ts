@@ -153,6 +153,7 @@ export interface OrderRequestRow {
   added: number;
   address: string | null;
   opens: 'request' | 'form' | null;
+  notOpened: string | null;
   problem: SendProblem | null;
   problemDetail: string | null;
   problemTries: number;
@@ -171,6 +172,7 @@ const REQUEST_COLUMNS = {
   added: 'added',
   address: 'address',
   opens: 'opens',
+  notOpened: 'not_opened',
   problem: 'problem',
   problemDetail: 'problem_detail',
   problemTries: 'problem_tries',
@@ -197,6 +199,6 @@ export function updateOrderRequest(db: Database, orderId: string, change: Partia
 }
 
 export function requestView(row: OrderRequestRow): OrderRequest {
-  const { remote, sent, added, address, opens, problem, problemDetail, nextTry, clash, gone, seen } = row;
-  return { remote, sent, added, address, opens, problem: problem === null ? null : { kind: problem, detail: problemDetail ?? '', nextTry }, clash, gone, seen };
+  const { remote, sent, added, address, opens, notOpened, problem, problemDetail, nextTry, clash, gone, seen } = row;
+  return { remote, sent, added, address, opens, notOpened, problem: problem === null ? null : { kind: problem, detail: problemDetail ?? '', nextTry }, clash, gone, seen };
 }

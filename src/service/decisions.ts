@@ -491,6 +491,7 @@ function briefShown(ctx: ServiceContext, row: OrderRow): { text: string; digest:
 export function handleDecision(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null = null): DecisionResult | Promise<DecisionResult> {
   if (method === 'order.take' && !params.merged) return handleTake(ctx, params, via, act);
   if (method === 'order.return') return handleReturn(ctx, params, via, act);
+  if (method === 'order.cancel') return handleCancel(ctx, params, via, act);
   return decide(ctx, method, params, via, act, null);
 }
 
@@ -512,7 +513,16 @@ function handleReturn(ctx: ServiceContext, params: DecisionParams, via: Interfac
   });
 }
 
-// What a decision leaves open at the remote: said, because Vigivela closes nothing there.
+// The order is cancelled first. Its request is then closed where the owner named a program for that, and else the note says that it is still there.
+function handleCancel(ctx: ServiceContext, params: DecisionParams, via: Interface, act: Act | null): DecisionResult | Promise<DecisionResult> {
+  const result = decide(ctx, 'order.cancel', params, via, act, null);
+  const row = getOrder(ctx.db, result.projectId, result.orderId);
+  const request = row && orderRequestOf(ctx.db, row.orderId);
+  if (!row || !request || request.sent === null) return result;
+  return ctx.engine.requests.closeThere(row).then((address) => (address === null ? result : { ...result, note: `Its ${requestWord(request.remote.service)} at ${placeWord(request.remote)} is closed: ${address}. Its branch is still there.` }));
+}
+
+// What a decision leaves open at the remote.
 function leftThere(ctx: ServiceContext, orderId: string): string | undefined {
   const request = orderRequestOf(ctx.db, orderId);
   const tree = orderTreeOf(ctx.db, orderId);

@@ -11,7 +11,7 @@ import type { ConfigView, ErrorRecord, InitResult, OrderStatus, PushResult, Subm
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, hasScript, makeTempDir, openTerminal, runCli, startService } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
-import { bareRepository, gitAt as git, httpGit, type BareOptions } from '../helpers/remote.ts';
+import { bareRepository, gitAt as git, httpGit, programStandIn, type BareOptions } from '../helpers/remote.ts';
 
 afterEach(cleanup);
 
@@ -36,9 +36,9 @@ interface Place extends Drill {
 }
 
 // A project whose main line is at a remote that the results of its orders go to.
-async function withRemote(scenarios: unknown[], more: Record<string, string> = {}, options: BareOptions = {}): Promise<Place> {
+async function withRemote(scenarios: unknown[], more: Record<string, string> = {}, options: BareOptions = {}, env: Record<string, string> = {}): Promise<Place> {
   const asked = join(await makeTempDir('vgv-asked-'), 'asked.jsonl');
-  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', record: asked, scenarios }, {}, 'project', { VIGIVELA_TEST_TIMES: FAST });
+  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', record: asked, scenarios }, {}, 'project', { VIGIVELA_TEST_TIMES: FAST, ...env });
   const there = bareRepository(join(d.sb.base, 'srv/owner/app.git'), options);
   const other = join(d.sb.base, 'other');
   for (const dir of [d.project, other]) {
@@ -250,4 +250,53 @@ test('stopped hard after the push, the order finds its branch there; it goes bac
   await until(d, orderId, 'the directory to go', (s) => s.place?.directory === null && s.place.branchKept !== null);
   assert.equal(commitThere(d, branch), again.place?.commit, 'nothing is deleted there');
   assert.equal(existsSync(join(d.sb.stateDir, 'orders', orderId, 'tree')), false);
+});
+
+test('with gh, named by the owner, the request is made for them, and Vigivela sees what git cannot: a merge with more in it, and one closed without a merge', async () => {
+  const gh = programStandIn(join(await makeTempDir('vgv-bin-'), 'bin'), 'gh');
+  const d = await withRemote([{ match: 'line', intake: [drafted('app.txt', 'TWO')], execute: [writes('app.txt', 'one\nTWO\nthree\n')] }], {}, {}, { PATH: `${gh.dir}:${process.env.PATH ?? ''}` });
+  const server = httpGit(join(d.sb.base, 'srv'), null);
+  addCleanup(() => Promise.resolve(server.stop()));
+  git(d.project, 'remote', 'set-url', 'origin', `${server.web}/owner/app.git`);
+  await choose(d, '--service', 'github');
+  gh.fail('To get started with GitHub CLI, please run:  gh auth login');
+  const named = (...args: string[]): ReturnType<typeof runCli> => runCli(d.sb, d.project, ['config', 'delivery', ...args, '--json']);
+  assert.match((await named('gh')).json<ErrorRecord>().error.message, /^Nothing was changed: gh: To get started with GitHub CLI, please run: {2}gh auth login\.$/);
+  assert.match((await named('glab')).json<ErrorRecord>().error.message, /glab makes requests at GitLab, and origin is at GitHub/);
+  gh.fail(null);
+  const view = (await named('gh')).json<ConfigView>();
+  assert.deepEqual([view.delivery.way === 'request' ? view.delivery.with : null, view.remoteTrial?.problem], ['gh', null]);
+
+  // Merged together with other changes, under a text of their own: only the service can tell.
+  const one = await approved(d, 'Change the line');
+  const open = await waits(d, one, 'request_open');
+  assert.equal(open.place?.request?.address, 'https://service.example/owner/app/pull/1');
+  assert.match(gh.requests()[0]?.body ?? '', new RegExp(one));
+  writeFileSync(join(d.other, 'app.txt'), 'one\nTWO, and more\nthree\n');
+  git(d.other, 'commit', '-q', '-a', '-m', 'All of it');
+  git(d.other, 'push', '-q', 'origin', 'main');
+  const merge = git(d.other, 'rev-parse', 'main');
+  gh.change((all) => Object.assign(all[0] ?? {}, { state: 'MERGED', commit: merge }));
+  assert.equal((await until(d, one, 'closure', inState('closed'))).outcome, 'succeeded');
+  const merged = (await report(d, one)).report;
+  assert.deepEqual([merged?.delivery?.request?.seen, merged?.delivery?.takenIn], ['told', merge]);
+
+  // gh fails when the request is to be made: the branch is there, the owner can open it, and gh makes it at the next look.
+  const second = await submit(d, 'Change the line again');
+  const proposed = await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  gh.fail('HTTP 502: Bad Gateway');
+  await decideOk(d, 'approve', second, proposed.stateVersion);
+  assert.match((await waits(d, second, 'request_to_open')).waiting?.detail ?? '', /Its pull request is not opened yet \(gh: HTTP 502: Bad Gateway\)\./);
+  gh.fail(null);
+  await waits(d, second, 'request_open');
+  gh.change((all) => Object.assign(all[1] ?? {}, { state: 'CLOSED' }));
+  assert.equal((await until(d, second, 'closure', inState('closed'))).outcome, 'cancelled');
+  assert.match((await report(d, second)).report?.reason ?? '', /^The pull request was closed at GitHub without a merge \(https:\/\/service\.example\/owner\/app\/pull\/2\)\./);
+
+  // An order cancelled here is closed there.
+  const third = await approved(d, 'Change the line once more');
+  const waiting = await waits(d, third, 'request_open');
+  const cancelled = await decide(d, 'cancel', third, waiting.stateVersion, 'No.');
+  assert.equal(cancelled.json<{ note?: string }>().note, 'Its pull request at GitHub is closed: https://service.example/owner/app/pull/3. Its branch is still there.');
+  assert.deepEqual(gh.requests().map((r) => r.state), ['MERGED', 'CLOSED', 'CLOSED']);
 });

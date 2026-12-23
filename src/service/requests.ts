@@ -51,7 +51,7 @@ export class RequestKeeper {
     await Promise.allSettled([...this.looks.values()]);
   }
 
-  // Look anew for orders somebody asks about; the answer goes out with what is known when the time is over.
+  // Look anew for orders somebody asks about, one after the other; the answer goes out with what is known when the time is over.
   async refresh(rows: readonly OrderRow[]): Promise<void> {
     const due = rows.filter((row) => this.waits(row) && Date.now() - (this.lastLook.get(row.orderId) ?? 0) >= this.freshMs);
     if (due.length === 0 || this.stopped) return;
@@ -59,7 +59,12 @@ export class RequestKeeper {
     const limit = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, ASKED_LIMIT_MS);
     });
-    await Promise.race([Promise.all(due.map((row) => this.look(row.orderId))), limit]);
+    let over = false;
+    const looks = async (): Promise<void> => {
+      for (const row of due) if (!over && !this.stopped) await this.look(row.orderId);
+    };
+    await Promise.race([looks(), limit]);
+    over = true;
     clearTimeout(timer);
   }
 

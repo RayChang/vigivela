@@ -1272,7 +1272,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // offers counts the commits offered to the owner, secret_finds how often a commit was stopped because of a secret,
     // cleared is a commit the owner sends all the same. sent is the commit the branch there was last given, there the one
     // it was last seen at and added how many of its commits are somebody else's; address and opens say where the request
-    // is or the page that makes it. problem_* says why a branch was not sent and when it is tried again. clash (JSON) and
+    // is or the page that makes it, and not_opened why gh or glab could not make it. problem_* says why a branch was not sent and when it is tried again. clash (JSON) and
     // gone hold what the last look at the remote showed, and seen how the main line was seen to hold the order.
     version: 31,
     sql: `
@@ -1348,13 +1348,14 @@ export const MIGRATIONS: readonly Migration[] = [
         added INTEGER NOT NULL DEFAULT 0,
         address TEXT,
         opens TEXT CHECK (opens IS NULL OR opens IN ('request', 'form')),
+        not_opened TEXT,
         problem TEXT CHECK (problem IS NULL OR problem IN ('login', 'unreachable', 'moved', 'refused', 'secret')),
         problem_detail TEXT,
         problem_tries INTEGER NOT NULL DEFAULT 0,
         next_try TEXT,
         clash TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(clash)),
         gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1)),
-        seen TEXT CHECK (seen IS NULL OR seen IN ('merged', 'rebased', 'squashed', 'named', 'said')),
+        seen TEXT CHECK (seen IS NULL OR seen IN ('merged', 'rebased', 'squashed', 'named', 'told', 'said')),
         CHECK ((address IS NULL) = (opens IS NULL)),
         CHECK ((problem IS NULL) = (problem_detail IS NULL))
       );

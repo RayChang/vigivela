@@ -19,6 +19,7 @@ import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
 import { branchOf, type OrderTrees } from './ordertree.ts';
+import { closeRequest, findRequest, openRequest, type Program } from './programs.ts';
 import { PIPELINES } from './registered.ts';
 import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
 import { clashBetween, commitOf, git, gitOrThrow, isAncestor } from './repository.ts';
@@ -37,7 +38,9 @@ const TRIAL_TIMEOUT_MS = 30_000;
 const MAX_ENV_BYTES = 256 * 1024;
 
 // An order whose request was merged: how that was seen, the branch as it was then, and how many of its commits are somebody else's.
-export interface Merged extends MergeSeen {
+export interface Merged extends Omit<MergeSeen, 'how'> {
+  // `told`: the service said so, and the content does not show it.
+  how: MergeSeen['how'] | 'told';
   there: string;
   added: number;
 }
@@ -58,6 +61,8 @@ export async function requestChoice(root: string, mainLine: string, asked: { rem
 
 export interface Trial extends RemoteTrial {
   kind: RemoteProblem['kind'] | null;
+  // Why the program the owner named does not work there.
+  program: string | null;
 }
 
 export interface RequestsOptions {
@@ -122,12 +127,28 @@ export class Requests {
 
   // As `reach`, for an order: the remote is the one it began with, the token the one the project has now.
   private async reachOf(root: string, projectId: string, remote: ProjectRemote): Promise<Reach | RemoteProblem> {
-    const now = deliveryOf(this.db, projectId);
-    const credential = now.way === 'request' && now.remote.web === remote.web && now.remote.path === remote.path ? now.credential : null;
     try {
-      return await this.reach(root, { remote, credential });
+      return await this.reach(root, { remote, credential: this.withNow(projectId, remote).credential });
     } catch (error) {
       if (error instanceof CredentialError) return { kind: 'login', detail: error.message };
+      throw error;
+    }
+  }
+
+  // What the project's requests are made with now; for an order at another remote than the project's, plain git.
+  private withNow(projectId: string, remote: ProjectRemote): Pick<RequestChoice, 'with' | 'credential'> {
+    const now = deliveryOf(this.db, projectId);
+    return now.way === 'request' && now.remote.web === remote.web && now.remote.path === remote.path ? now : { with: 'git', credential: null };
+  }
+
+  // The program the owner named, ready to be asked about this remote; null with plain git.
+  private async programOf(root: string, remote: ProjectRemote, choice: Pick<RequestChoice, 'with' | 'credential'>): Promise<Program | { problem: string } | null> {
+    if (choice.with === 'git') return null;
+    try {
+      const token = choice.credential === null ? null : await this.o.readCredential(choice.credential, root);
+      return { name: choice.with, root, remote, token, signal: this.stopping.signal };
+    } catch (error) {
+      if (error instanceof CredentialError) return { problem: error.message };
       throw error;
     }
   }
@@ -155,7 +176,7 @@ export class Requests {
     const top = (await gitOrThrow(root, ['rev-parse', '--show-toplevel'])).trim();
     const pipelines = PIPELINES.map((path): string => (path === '.github' ? '.github/workflows' : path)).filter((path) => existsSync(join(top, path)));
     const asks = credential === null && (await this.asks(root, remote, null));
-    const said = (problem: RemoteProblem | null): Trial => ({ problem: problem?.detail ?? null, kind: problem?.kind ?? null, asksAPerson: asks, pipelines });
+    const said = (problem: RemoteProblem | null, program: string | null = null): Trial => ({ problem: problem?.detail ?? program, kind: problem?.kind ?? null, asksAPerson: asks, pipelines, program });
     let reach: Reach;
     try {
       reach = { ...(await this.reach(root, choice)), timeoutMs: TRIAL_TIMEOUT_MS };
@@ -166,7 +187,10 @@ export class Requests {
     const fetched = await fetchMain(root, reach, mainLine);
     if (fetched !== null) return said(fetched);
     const commit = await commitOf(root, mainThere(remote, mainLine));
-    return said(commit === null ? { kind: 'refused', detail: `${remote.name} has no branch ${mainLine}` } : await tryPush(root, reach, commit, branchOf('trial')));
+    const refused: RemoteProblem | null = commit === null ? { kind: 'refused', detail: `${remote.name} has no branch ${mainLine}` } : await tryPush(root, reach, commit, branchOf('trial'));
+    const program = await this.programOf(root, remote, choice);
+    const asked = program === null || 'problem' in program ? program : await findRequest(program, branchOf('trial'));
+    return said(refused, asked !== null && 'problem' in asked ? asked.problem : null);
   }
 
   // Whether the login puts a question before a person each time it is used.
@@ -179,8 +203,10 @@ export class Requests {
     return now.way === 'request' && now.credential !== null;
   }
 
+  // Whether a merge is noticed without the owner: by git, or by the program they named, which has a login of its own.
   looksByItself(projectId: string): boolean {
-    return !this.closed.has(projectId);
+    const now = deliveryOf(this.db, projectId);
+    return !this.closed.has(projectId) || (now.way === 'request' && now.with !== 'git');
   }
 
   // The owner changed how the remote is reached: it is tried again.
@@ -237,9 +263,9 @@ export class Requests {
     return requestText(reportDraft(this.db, order), workOrder, order.originalRequest);
   }
 
-  // What the server is asked to do with the branch.
-  private optionsFor(remote: ProjectRemote, mainLine: string, text: RequestText): string[] {
-    return remote.service === 'gitlab' ? gitlabOptions(mainLine, text) : [];
+  // What the server is asked to do with the branch; nothing where a program makes the request afterwards.
+  private optionsFor(projectId: string, remote: ProjectRemote, mainLine: string, text: RequestText): string[] {
+    return remote.service === 'gitlab' && this.withNow(projectId, remote).with === 'git' ? gitlabOptions(mainLine, text) : [];
   }
 
   // Send the commit offered to the owner, and have the request made or its page named. What came of it is written down.
@@ -257,7 +283,7 @@ export class Requests {
       }
       const reach = await this.reachOf(root, order.projectId, row.remote);
       if ('kind' in reach) return this.failed(row, reach);
-      const options = this.optionsFor(row.remote, mainLine, text);
+      const options = this.optionsFor(order.projectId, row.remote, mainLine, text);
       let pushed = await pushBranch(root, reach, { commit: tip, branch }, options);
       if ('kind' in pushed && pushed.kind === 'moved') {
         // Somebody added to the branch there: theirs comes in first, and nothing is written over.
@@ -300,7 +326,8 @@ export class Requests {
     if (!row) return;
     const { branch, mainLine } = this.treeOf(order.orderId);
     const { remote } = row;
-    let address = named === null ? null : { address: named, opens: opensRequest(named) ? ('request' as const) : ('form' as const) };
+    const made = await this.opened(order, row, text);
+    let address = made?.address ?? (named === null ? null : { address: named, opens: opensRequest(named) ? ('request' as const) : ('form' as const) });
     if (address?.opens !== 'request') {
       // The request known from before is still the one; else GitHub's page is given with everything filled in.
       if (row.opens === 'request' && row.address !== null) address = { address: row.address, opens: 'request' };
@@ -311,12 +338,38 @@ export class Requests {
       there: tip,
       added: await this.addedBySomebody(order, tip, await commitOf(this.rootOf(order.projectId), mainThere(remote, mainLine))),
       ...(address ?? {}),
+      notOpened: made?.problem ?? null,
       problem: null,
       problemDetail: null,
       problemTries: 0,
       nextTry: null,
       clash: [],
       gone: false,
+    });
+  }
+
+  // The request, made or renewed by the program the owner named. Null with plain git.
+  private async opened(order: OrderRow, row: OrderRequestRow, text: RequestText): Promise<{ address: { address: string; opens: 'request' } | null; problem: string | null } | null> {
+    const { branch, mainLine } = this.treeOf(order.orderId);
+    const program = await this.programOf(this.rootOf(order.projectId), row.remote, this.withNow(order.projectId, row.remote));
+    if (program === null) return null;
+    const made = 'problem' in program ? program : await openRequest(program, branch, mainLine, text);
+    const problem = 'problem' in made ? made.problem : made.oldText;
+    if (problem !== null) this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not ${'problem' in made ? 'made' : 'renewed'}: ${problem}`);
+    return 'problem' in made ? { address: null, problem: made.problem } : { address: { address: made.address, opens: 'request' }, problem: null };
+  }
+
+  // Close the request of an order that was cancelled, with the program the owner named. Its address, or null where nothing was closed.
+  closeThere(order: OrderRow): Promise<string | null> {
+    return this.inTurn(order.orderId, async () => {
+      const row = orderRequestOf(this.db, order.orderId);
+      if (!row || row.sent === null || row.seen !== null) return null;
+      const program = await this.programOf(this.rootOf(order.projectId), row.remote, this.withNow(order.projectId, row.remote));
+      if (program === null) return null;
+      const done = 'problem' in program ? program : await closeRequest(program, this.treeOf(order.orderId).branch);
+      if ('closed' in done) return done.closed;
+      this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not closed: ${done.problem}`);
+      return null;
     });
   }
 
@@ -334,7 +387,7 @@ export class Requests {
     const tree = this.treeOf(order.orderId);
     if (!row || row.problem !== 'login' || tree.delivered === null) return null;
     if (this.hasToken(order.projectId)) return null;
-    const args = pushArguments(row.remote.name, { commit: tree.delivered, branch: tree.branch }, this.optionsFor(row.remote, tree.mainLine, this.textOf(order))).filter((a) => a !== '--porcelain');
+    const args = pushArguments(row.remote.name, { commit: tree.delivered, branch: tree.branch }, this.optionsFor(order.projectId, row.remote, tree.mainLine, this.textOf(order))).filter((a) => a !== '--porcelain');
     return { cwd: this.rootOf(order.projectId), args, commit: tree.delivered };
   }
 
@@ -350,9 +403,9 @@ export class Requests {
 
   // --- What became of it -----------------------------------------------------------
 
-  // Look at the remote for an order whose branch is there, or send a branch whose time has come again. Where the order
-  // was merged that is only told: the engine writes it down when it closes the order.
-  async look(order: OrderRow): Promise<Merged | null> {
+  // Look at the remote for an order whose branch is there, or send a branch whose time has come again. Where the request
+  // was merged, or closed without that, it is only told: the engine writes it down when it closes the order.
+  async look(order: OrderRow): Promise<Merged | 'closed' | null> {
     const row = orderRequestOf(this.db, order.orderId);
     if (row?.problem === 'unreachable') {
       if ((row.nextTry ?? '') <= this.o.now()) await this.send(order);
@@ -373,7 +426,7 @@ export class Requests {
     await this.pushedByOwner(order, delivered, null);
   }
 
-  private async lookThere(order: OrderRow, row: OrderRequestRow): Promise<Merged | null> {
+  private async lookThere(order: OrderRow, row: OrderRequestRow): Promise<Merged | 'closed' | null> {
     const { orderId, projectId } = order;
     const tree = this.treeOf(orderId);
     const tip = tree.delivered;
@@ -381,8 +434,8 @@ export class Requests {
     const root = this.rootOf(projectId);
     let there = row.there ?? tip;
     let gone = row.gone;
-    if (this.looksByItself(projectId) && (await this.asks(root, row.remote, projectId))) this.closed.add(projectId);
-    if (this.looksByItself(projectId)) {
+    if (!this.closed.has(projectId) && (await this.asks(root, row.remote, projectId))) this.closed.add(projectId);
+    if (!this.closed.has(projectId)) {
       const reach = await this.reachOf(root, projectId, row.remote);
       // The branch first: one that is merged and deleted in between is then seen in the main line.
       const branch = 'kind' in reach ? reach : await branchThere(root, reach, tree.branch);
@@ -405,14 +458,27 @@ export class Requests {
     }
     const line = mainThere(row.remote, tree.mainLine);
     const at = await commitOf(root, line);
-    if (at === null) return null;
-    for (const commit of new Set([there, tip])) {
+    for (const commit of at === null ? [] : new Set([there, tip])) {
       const seen = await mergedInto(root, line, { tip: commit, base: tree.base, orderId, once: row.offers <= 1 });
       if (seen === null) continue;
       // Once it is merged, the main line holds their commits too: they are counted against what it was before the merge.
       const before = seen.how === 'merged' ? (seen.commit === commit ? null : await commitOf(root, `${seen.commit}^`)) : at;
       return { ...seen, there, added: there === row.there ? row.added : await this.addedBySomebody(order, commit, before) };
     }
+    // What the content does not show, the service says where the owner's program asks it.
+    const program = await this.programOf(root, row.remote, this.withNow(projectId, row.remote));
+    if (program !== null) {
+      const told = 'problem' in program ? program : await findRequest(program, tree.branch);
+      if (told !== null && 'problem' in told) this.o.log(`order ${orderId}: its request at ${row.remote.name} could not be looked at: ${told.problem}`);
+      else if (told?.state === 'merged') return { commit: told.commit ?? at ?? there, how: 'told', there, added: there === row.there || at === null ? row.added : await this.addedBySomebody(order, there, at) };
+      else if (told?.state === 'closed') return 'closed';
+      else if (told !== null) updateOrderRequest(this.db, orderId, { address: told.address, opens: 'request', notOpened: null });
+      else if (row.opens !== 'request' && !gone) {
+        const made = await this.opened(order, row, this.textOf(order));
+        updateOrderRequest(this.db, orderId, { ...(made?.address ?? {}), notOpened: made?.problem ?? null });
+      }
+    }
+    if (at === null) return null;
     updateOrderRequest(this.db, orderId, { there, gone, added: there === row.there ? row.added : await this.addedBySomebody(order, there, at), clash: await this.clash(root, orderId, at, there) });
     return null;
   }
@@ -469,7 +535,7 @@ export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: str
   if (row.gone) return { cause: 'request_gone', detail: `The branch ${tree.branch} is no longer at ${place}, and ${tree.mainLine} there does not show the order.${lacks}` };
   if (row.clash.length > 0) return { cause: 'request_clash', detail: `${passed}, but ${tree.mainLine} at ${place} has moved on: it and the branch ${tree.branch} change the same place in ${row.clash.join(', ')}.${others}${lacks}` };
   if (row.opens === 'request') return { cause: 'request_open', detail: `${passed}. Its ${word} at ${place} waits for you to merge it.${others}${lacks}` };
-  return { cause: 'request_to_open', detail: `${passed} and is on the branch ${tree.branch} ${commit} at ${place}. Its ${word} is not opened yet.${others}${lacks}` };
+  return { cause: 'request_to_open', detail: `${passed} and is on the branch ${tree.branch} ${commit} at ${place}. Its ${word} is not opened yet${row.notOpened === null ? '' : ` (${ended(row.notOpened)})`}.${others}${lacks}` };
 }
 
 // What the owner does then.
@@ -495,7 +561,7 @@ export function requestNext(cause: string, facts: { orderId: string; at: string;
     case 'push_waits':
       return `Send the branch to ${place} at ${row.nextTry ?? 'the next try'}. To have it now: vigivela push ${orderId}; or ${here}.`;
     case 'secret_found':
-      return `Look at the places named. If they hold no secret: vigivela push ${orderId} --anyway. Else ${back}.`;
+      return `Look at the places named. If they hold no secret: vigivela push ${orderId} --anyway ${at}. Else ${back}.`;
     default:
       return `Put that right, then vigivela push ${orderId}. Or ${here}, ${back}.`;
   }

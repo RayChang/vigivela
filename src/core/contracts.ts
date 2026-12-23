@@ -189,13 +189,16 @@ export interface OrderRequest {
   // Where the request is, or the page that makes it (`opens`); null where neither is known.
   address: string | null;
   opens: 'request' | 'form' | null;
+  // Why `gh` or `glab` could not make the request; it is tried again.
+  notOpened: string | null;
   problem: { kind: SendProblem; detail: string; nextTry: string | null } | null;
   // Files in which the branch clashes with the main line there.
   clash: string[];
   // The branch is not there any more, and the main line does not show the order.
   gone: boolean;
-  // How the main line there was seen to hold the order; `said` is the owner's word.
-  seen: 'merged' | 'rebased' | 'squashed' | 'named' | 'said' | null;
+  // How the main line there was seen to hold the order; `told` is the word of the service (through gh or glab), and
+  // `said` the owner's.
+  seen: 'merged' | 'rebased' | 'squashed' | 'named' | 'told' | 'said' | null;
 }
 
 export interface OrderSource {

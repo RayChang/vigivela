@@ -287,7 +287,7 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
 // The results go to a remote: it is saved once the remote is known, and then tried without sending anything.
 async function registerForRequests(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, mainLine: string, existing: ProjectRow | undefined): Promise<InitResult> {
   const choice = await requestChoice(root, mainLine, params, existing ? deliveryOf(ctx.db, existing.projectId) : { way: 'directory' });
-  const { kind, ...trial } = await ctx.engine.requests.trial(root, choice);
+  const { kind, program: _, ...trial } = await ctx.engine.requests.trial(root, choice);
   if (kind === 'refused' && trial.problem?.startsWith('there is no branch')) {
     throw new VigivelaError('invalid_request', `Nothing was saved: ${trial.problem}. Push it there first, or name the main line there: --main-line <branch>.`, { reason: trial.problem });
   }

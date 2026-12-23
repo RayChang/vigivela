@@ -92,7 +92,7 @@ import {
   type RoleTools,
 } from '../executor/roles.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
-import { placeWord } from '../core/words.ts';
+import { placeWord, requestWord } from '../core/words.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -3776,16 +3776,35 @@ export class Engine {
     this.requestNews(row.orderId, await this.requests.look(row));
   }
 
-  // What is on record of the order's request has changed: the order closes when it was merged, and else waits for what is
+  // What is on record of the order's request has changed: the order closes when it was merged or closed there, and else waits for what is
   // to be done now. The owner is told anew only where that is something else than before.
-  requestNews(orderId: string, merged: Merged | null = null): void {
+  requestNews(orderId: string, news: Merged | 'closed' | null = null): void {
     const now = this.now();
     transaction(this.db, () => {
       const row = loadOrder(this.db, orderId);
       const tree = orderTreeOf(this.db, orderId);
       const request = orderRequestOf(this.db, orderId);
       if (row.state !== 'waiting_for_person' || row.pendingDecision?.kind !== 'take_in' || !tree || !request || this.takes.has(orderId)) return;
-      if (merged !== null) {
+      if (news === 'closed') {
+        closeOrder(
+          this.db,
+          {
+            orderId,
+            expectedVersion: row.stateVersion,
+            from: ['waiting_for_person'],
+            outcome: 'cancelled',
+            kind: 'request_closed',
+            code: 'cancelled',
+            actor: SERVICE_ACTOR,
+            reason: `The ${requestWord(request.remote.service)} was closed at ${placeWord(request.remote)} without a merge${request.opens === 'request' ? ` (${request.address})` : ''}. Every criterion had passed.`,
+            payload: { branch: tree.branch, commit: tree.delivered },
+          },
+          now,
+        );
+        return;
+      }
+      if (news !== null) {
+        const merged = news;
         recordTakenIn(this.db, orderId, merged.commit, false);
         updateOrderRequest(this.db, orderId, { there: merged.there, added: merged.added, seen: merged.how, gone: false, clash: [] });
         const others = merged.added > 0 ? ` ${merged.added} commit(s) by somebody else went in with it; Vigivela did not check them.` : '';
@@ -3827,7 +3846,7 @@ export class Engine {
         now,
       );
     });
-    if (merged !== null) this.kick(orderId);
+    if (news !== null) this.kick(orderId);
   }
 
   // Have git take the order into the main line, and `then` write down what came of it. One take of an order at a time;

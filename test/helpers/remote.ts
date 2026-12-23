@@ -1,7 +1,7 @@
 // A git server for the tests, on this machine: a bare repository that answers a push as a hosting service does, and the
 // same one over HTTP where a password is asked for.
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export function gitAt(cwd: string, ...args: string[]): string {
@@ -40,8 +40,8 @@ export interface HttpGit {
   stop: () => void;
 }
 
-// Serve the bare repositories under `root` over HTTP to whoever brings `password`.
-export function httpGit(root: string, password: string, port = 0): HttpGit {
+// Serve the bare repositories under `root` over HTTP to whoever brings `password`, or to everybody where that is null.
+export function httpGit(root: string, password: string | null, port = 0): HttpGit {
   const backend = join(gitAt(root, '--exec-path'), 'git-http-backend');
   const seen: string[] = [];
   const server = Bun.serve({
@@ -51,7 +51,7 @@ export function httpGit(root: string, password: string, port = 0): HttpGit {
       const said = /^Basic (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
       const login = said === undefined ? null : Buffer.from(said, 'base64').toString();
       if (login !== null) seen.push(login);
-      if (login === null || login.slice(login.indexOf(':') + 1) !== password) return new Response('', { status: 401, headers: { 'www-authenticate': 'Basic realm="git"' } });
+      if (password !== null && login?.slice(login.indexOf(':') + 1) !== password) return new Response('', { status: 401, headers: { 'www-authenticate': 'Basic realm="git"' } });
       const url = new URL(request.url);
       const child = spawn(backend, [], {
         env: {
@@ -83,4 +83,81 @@ export function httpGit(root: string, password: string, port = 0): HttpGit {
     },
   });
   return { web: `http://127.0.0.1:${server.port}`, seen, stop: () => void server.stop(true) };
+}
+
+// A request as the stand-in of `gh` or `glab` keeps it, in the words of the service.
+export interface StandInRequest {
+  number: number;
+  branch: string;
+  base: string;
+  title: string;
+  body: string;
+  state: string;
+  commit: string | null;
+}
+
+export interface ProgramStandIn {
+  // The directory to put on the PATH.
+  dir: string;
+  requests: () => StandInRequest[];
+  // Change what the service holds.
+  change: (edit: (requests: StandInRequest[]) => void) => void;
+  // Every call: its arguments, and the variables that carry a token.
+  calls: () => { args: string[]; tokens: Record<string, string> }[];
+  // Have each call end in this error; null lets them work again.
+  fail: (error: string | null) => void;
+}
+
+// A program that answers as `gh` or `glab` does for the few commands Vigivela gives it.
+export function programStandIn(dir: string, name: 'gh' | 'glab'): ProgramStandIn {
+  mkdirSync(dir, { recursive: true });
+  const at = (file: string): string => join(dir, `${name}-${file}`);
+  const requests = (): StandInRequest[] => JSON.parse(readFileSync(at('requests.json'), 'utf8')) as StandInRequest[];
+  writeFileSync(at('requests.json'), '[]');
+  writeFileSync(at('calls.jsonl'), '');
+  writeFileSync(
+    join(dir, name),
+    `#!${process.execPath}
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+const at = (file) => ${JSON.stringify(join(dir, name))} + '-' + file;
+const tokens = Object.fromEntries(['GH_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITLAB_TOKEN'].filter((v) => process.env[v]).map((v) => [v, process.env[v]]));
+appendFileSync(at('calls.jsonl'), JSON.stringify({ args, tokens }) + '\\n');
+if (existsSync(at('fails'))) { console.error(readFileSync(at('fails'), 'utf8')); process.exit(1); }
+const option = (o) => args.find((a) => a.startsWith('--' + o + '='))?.slice(o.length + 3);
+const all = JSON.parse(readFileSync(at('requests.json'), 'utf8'));
+const save = () => writeFileSync(at('requests.json'), JSON.stringify(all));
+const gh = ${JSON.stringify(name === 'gh')};
+const address = (n) => 'https://service.example/owner/app/' + (gh ? 'pull/' : '-/merge_requests/') + n;
+const [, act, number] = args;
+if (act === 'list') {
+  const found = all.filter((r) => r.branch === option(gh ? 'head' : 'source-branch'));
+  console.log(JSON.stringify(found.map((r) => gh
+    ? { number: r.number, state: r.state, url: address(r.number), mergeCommit: r.commit && { oid: r.commit }, isCrossRepository: false }
+    : { iid: r.number, state: r.state, web_url: address(r.number), merge_commit_sha: r.commit, squash_commit_sha: null, sha: 'f'.repeat(40), source_project_id: 1, target_project_id: 1 })));
+} else if (act === 'create') {
+  const body = readFileSync(0, 'utf8');
+  all.push({ number: all.length + 1, branch: option(gh ? 'head' : 'source-branch'), base: option(gh ? 'base' : 'target-branch'), title: option('title'), body, state: gh ? 'OPEN' : 'opened', commit: null });
+  save();
+  console.log(address(all.length));
+} else {
+  const one = all.find((r) => String(r.number) === number);
+  if (act === 'close') one.state = gh ? 'CLOSED' : 'closed';
+  else Object.assign(one, { title: option('title'), body: readFileSync(0, 'utf8') });
+  save();
+}
+`,
+  );
+  chmodSync(join(dir, name), 0o755);
+  return {
+    dir,
+    requests,
+    change: (edit) => {
+      const all = requests();
+      edit(all);
+      writeFileSync(at('requests.json'), JSON.stringify(all));
+    },
+    calls: () => readFileSync(at('calls.jsonl'), 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as { args: string[]; tokens: Record<string, string> }),
+    fail: (error) => (error === null ? rmSync(at('fails'), { force: true }) : writeFileSync(at('fails'), error)),
+  };
 }

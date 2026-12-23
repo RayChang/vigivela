@@ -37,6 +37,7 @@ export async function handleConfigDelivery(ctx: ServiceContext, params: ConfigDe
   if (choice.with !== 'git' && MAKES_AT[choice.with] !== remote.service) {
     throw new VigivelaError('invalid_request', `${choice.with} makes requests at ${MAKES_AT[choice.with] === 'github' ? 'GitHub' : 'GitLab'}, and ${remote.name} is at ${placeWord(remote)}.`);
   }
+  if (choice.with !== 'git' && (remote.web === null || remote.path === null)) throw new VigivelaError('invalid_request', `${remote.name} is a directory, and ${choice.with} makes requests at a service only.`);
   if (choice.credential !== null) {
     if (!takesToken(remote.web)) throw new VigivelaError('invalid_request', `A token is sent over https only, and ${remote.name} has no such address.`);
     try {
@@ -47,10 +48,11 @@ export async function handleConfigDelivery(ctx: ServiceContext, params: ConfigDe
       throw new VigivelaError('invalid_request', `Nothing was changed: ${error.message}`, { credential: choice.credential });
     }
   }
-  const { kind, ...trial } = await engine.requests.trial(project.root, choice);
+  const { kind, program, ...trial } = await engine.requests.trial(project.root, choice);
   if (choice.credential !== null && choice.credential !== now.credential && kind === 'login') {
     throw new VigivelaError('invalid_request', `Nothing was changed: ${placeWord(remote)} did not take the token kept at ${choice.credential} (${trial.problem ?? ''}). It needs to read and write the content of ${remote.path}${remote.service === 'github' ? ' (contents: write)' : remote.service === 'gitlab' ? ' (write_repository)' : ''}.`, { credential: choice.credential });
   }
+  if (program !== null && choice.with !== now.with) throw new VigivelaError('invalid_request', `Nothing was changed: ${program}.`, { with: choice.with });
   transaction(db, () => {
     const changed = JSON.stringify(choice) !== JSON.stringify(deliveryOf(db, project.projectId));
     act?.record(db, { with: params.with, credential: params.credential, delivery: choice, changed });
