@@ -52,7 +52,7 @@ Started on the user's word of 2026-12-23 ("好"), on `feature/judge-by-itself` f
 - [x] Both suites at `600ed8b`, exit 0, time budget ok on both. Linux: 1591 pass, 25 skip, 0 fail, 298.64 s. Mac: 1566 pass, 50 skip, 0 fail, 121.17 s. A fresh verifier: PASS by reading
 - [ ] An edit of the owner in a file of the order while it is under review is told to the evaluator as a change of the order (`withChanges`, `src/engine/engine.ts`), and a finding in a file of an earlier attempt that is gone by the end of the look is only noted. Mainly where the order works in the project itself. Found by reading; deferred as rare and safe: it can send good work back, never let bad work through
 - [ ] A canary case is kept with the files of the review alone. Where the first review follows an attempt that wrote files and then had its change refused, the case lacks those files (`keepCanary`). Found by reading; deferred as rare
-- [ ] A first order waits for the trials, 1.5 to 2 minutes for each of the two evaluators. Slice 4's `init` can make them beforehand
+- [x] A first order waited for the trials, 1.5 to 2 minutes for each of the two evaluators. Since slice 4 they are made as soon as the rules are accepted
 
 ## Slice 4 in parts
 
@@ -65,7 +65,9 @@ Branch `feature/place-order` in `.worktrees/feature-place-order`, from `d8d6a08`
 - [x] **The questions of `init`.** Where results go (the service, the project and its main line; this machine; the directory); a repository where there is none; the command that starts the page; whether Vigivela may start, check and deliver by itself. Each has an answer proposed and Enter takes it. Flags for a script: those there are, `--make-repository`, `--page`. Accepted when (drills in a terminal): Enter at every question ends with a project that delivers by itself; a project without git gets a repository whose first commit holds no secret and no installed package; a host with a name of its own is asked for; a repository that cannot be used says why and goes on as in 0.2; `init` a second time proposes what was chosen
 - [x] **Public?** Asked of the host without a login, with nothing sent. Accepted when: a repository that anybody can read is told as public, one that asks for a login is not, and one that gives no answer is said to be unknown
 - [x] The help text, "Settled while it was built (slice 4)" in the design, the list of the sentences of `docs/` that change (the sentences themselves with the owner's agreement, in slice 5)
-- [ ] A fresh verifier; `bun run test` on Linux and on the Mac, exit 0 and the time budget ok on both
+- [x] A fresh verifier. First time FAIL, four findings. **Rules that deliver by themselves stayed in force after the owner went back to `directory`,** and an order wrote into the project with nobody asked: the gates now act as `shadow` for an order without a place of its own (`withoutPlace`, `e1f9e4b`, red first). `makeRepository` wrote through a `.gitignore` that is a link: refused now. A form that begins with a byte order mark was refused with a wrong sentence: read now. A line of prose under "Do not touch" counts as a path: left, since the owner is told at once that the project has no such path. Second time PASS
+- [x] Found by the Mac's suite after that: an evaluator that had let a known fault through was tried once more where its trial began in the millisecond the policy was accepted (4 of 20 runs of that drill). Put right, red first (`6605817`); 20 of 20 runs green afterwards. The verifier did not see this commit, which changes one comparison, nor the one after it, which changes tests only
+- [x] Both suites at `ef928c2`, exit 0, time budget ok on both. Linux: 1608 pass, 25 skip, 0 fail, 298.03 s. Mac: 1583 pass, 50 skip, 0 fail, 122.91 s
 - [ ] A small live try on the subscription, on the user's word
 
 Decided while planning, each with its reason:
@@ -73,6 +75,8 @@ Decided while planning, each with its reason:
 - **The form is text, and the request is that text.** `--file` sends the filled form as the request, word for word, without its empty parts. The agent and the evaluators read it as the owner wrote it, nothing is added to the records, and an evaluator that compares the draft with "the person's own words" compares it with the form. Only the list under "Do not touch" is read by the program as well, since it is the part that is enforced.
 - **Two basic policies and not one that changed.** The design says "the new basic policy". A project whose results go straight into its directory goes on as in 0.2, where the owner approves, so its basic policy must stay the one with the gates in `shadow`. Which one `--basic` means follows from where the project's results go.
 - **The trials start when such rules are accepted,** not by a command of `init`: a script that accepts them gets the same. Changed while it was built: also when a project with such rules gets a place for its results or an agent, because the rules then begin to count. They are made one after the other, since the second look's model is known only from the model that answered the first.
+
+Left as it is, each known: a repository with no commit whose `.gitignore` is a link is refused even where nothing would be written into it; an order placed while results went straight into the directory is asked about to its end, also when the owner chooses branches meanwhile (read, not run).
 
 ## The try at GitHub
 
