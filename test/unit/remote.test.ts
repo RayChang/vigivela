@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addressIn, asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, parseRemoteUrl, problemOf, pushBranch, tryPush, type Push, type Reach, type SshHost } from '../../src/engine/remote.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
-import { bareRepository, gitAt, httpGit, type BareOptions, type HttpGit } from '../helpers/remote.ts';
+import { bareRepository, gitAt, httpGit, withoutStoredLogins, type BareOptions, type HttpGit } from '../helpers/remote.ts';
 
 const servers: HttpGit[] = [];
 afterEach(async () => {
@@ -147,11 +147,12 @@ test('where git would ask for a password it is not asked: the owner is told; a t
   const server = httpGit(join(p.base, 'there'), 'the-token');
   servers.push(server);
   gitAt(p.root, 'remote', 'set-url', 'origin', `${server.web}/owner/app.git`);
+  withoutStoredLogins(p.root);
   // The owner's own login is wrong here, and must not be asked for beside the token.
   const without: Reach = { remote: { name: 'origin', path: 'owner/app', web: server.web }, token: null };
   const none = await pushBranch(p.root, without, p.push, []);
   assert.equal('kind' in none && none.kind, 'login', JSON.stringify(none));
-  gitAt(p.root, 'config', 'credential.helper', '!f() { echo username=stored; echo password=wrong; }; f');
+  gitAt(p.root, 'config', '--add', 'credential.helper', '!f() { echo username=stored; echo password=wrong; }; f');
   const wrong = await fetchMain(p.root, without, 'main');
   assert.equal(wrong?.kind, 'login', JSON.stringify(wrong));
   server.seen.length = 0;

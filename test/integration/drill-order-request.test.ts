@@ -11,7 +11,7 @@ import type { ConfigView, ErrorRecord, InitResult, OrderStatus, PushResult, Subm
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, hasScript, makeTempDir, openTerminal, queryDb, runCli, startService } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
-import { bareRepository, gitAt as git, httpGit, programStandIn, type BareOptions } from '../helpers/remote.ts';
+import { bareRepository, gitAt as git, httpGit, programStandIn, withoutStoredLogins, type BareOptions } from '../helpers/remote.ts';
 
 afterEach(cleanup);
 
@@ -46,6 +46,7 @@ async function withRemote(scenarios: unknown[], more: Record<string, string> = {
     git(dir, 'init', '-q', '-b', 'main');
     git(dir, 'config', 'user.name', dir === other ? 'Somebody' : 'Owner');
     git(dir, 'config', 'user.email', 'one@example.com');
+    withoutStoredLogins(dir);
     git(dir, 'remote', 'add', 'origin', there);
   }
   await writeFiles(d.project, { 'app.txt': 'one\ntwo\nthree\n', '.gitignore': '.env\n.vigivela/secrets/\n', ...more });

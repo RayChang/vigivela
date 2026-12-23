@@ -10,6 +10,10 @@ export function gitAt(cwd: string, ...args: string[]): string {
   return run.stdout.trim();
 }
 
+// The machine's own keeper of passwords is not asked in a test, nor given one to keep. On a Mac git hands an accepted password
+// to the keychain, and for a home that has none the system shows its owner a window and waits for them.
+export const withoutStoredLogins = (dir: string): void => void gitAt(dir, 'config', 'credential.helper', '');
+
 export interface BareOptions {
   // What the server says of a push, as a service names the address of a request. `$branch` is the branch pushed.
   says?: string | null;
