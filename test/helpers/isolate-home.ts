@@ -7,9 +7,10 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// Every run gets the suite's limit of 30 s a test (scripts/test-suite.ts), also a plain `bun test <files>`: with Bun's
+// The suite's limit of 30 s a test (scripts/test-suite.ts) for a plain `bun test <file>` of one file: with Bun's
 // default of 5 s a drill was cut off and went on after its service was gone, a failure that reads like the product's.
-// A sentence asking for `--timeout 30000` did not stop it twice (kb/wiki/lessons/agent-coordination.md).
+// It does not hold for a run of several files: Bun resets this value between files, before or after the next file's
+// tests are registered (seen 2026-12-23), so such a run still needs `--timeout 30000` (kb/wiki/lessons/agent-coordination.md).
 setDefaultTimeout(30_000);
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'vgv-home-')));
