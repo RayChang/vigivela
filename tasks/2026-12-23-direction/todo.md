@@ -1,6 +1,6 @@
 # Direction: a person places the order and gets the result
 
-The words used here are fixed in [glossary.md](glossary.md). A questioning session with the user on 2026-12-23 (`grill-with-docs`), after they put the goal in their own words: Vigivela does not compete with a coding agent; it makes one work better, human-not-in-the-loop, so that a person only places the order and gets the result. **Open: rounds go on until every branch is decided. Nothing is built from this before the user confirms the whole.**
+The words used here are fixed in [glossary.md](glossary.md). A questioning session with the user on 2026-12-23 (`grill-with-docs`), after they put the goal in their own words: Vigivela does not compete with a coding agent; it makes one work better, human-not-in-the-loop, so that a person only places the order and gets the result. **All rounds are done; nothing is built from this before the user confirms the whole.**
 
 ## The gap found
 
@@ -45,7 +45,16 @@ Round 4 (2026-12-23, "剩下的同意", with the change in 16):
 20. **A delivery note goes with the request** (what was done, what was not confirmed, how to try it); the `DeliveryReport` is made when the order closes. A change asked for before the merge belongs to the same order. A delivery the owner does not want closes the order too, with a report, as it teaches most.
 21. **A project needs git**; `init` offers to make the repository. Without a remote the result stays on a local branch and a command of Vigivela's takes it in. This goes against the PRD's "Verify the core in an empty directory outside Git".
 
-Open after round 4: a check that already fails at `init`; how the result is used at acceptance; how lessons are kept, limited and retired; several orders at once; the numbers that say whether it gets better.
+Round 5 (2026-12-23, "都好"):
+
+22. **A check that already fails at `init` is no gate yet.** `init` runs each once: what passes becomes a gate at once, what fails is told, and `init` offers to place an order to put it right, after which it becomes a gate.
+23. **Web work is accepted by using it.** Another agent, not the one that did the work, opens the result in a browser at the size of a desktop and of a phone, carries out each "done looks like" and keeps pictures for the delivery note. An emulated phone is not an iPhone: what only a real one shows becomes a lesson with a check, or an unconfirmed point.
+24. **Lessons stay few.** What a program can check becomes a check and not text; an order gets only the lessons that bear on it; one long unused, or one that often sent good work back, is retired and kept, and can be brought back.
+25. **A lesson belongs to its project**; the owner may raise it to all their projects. No sync between machines in the first version.
+26. **Several orders at once.** Each in its own worktree from the newest main line; an order may start while another waits to be merged. Where a merge brings a conflict, Vigivela puts the other order right and accepts it again. An order that builds on another waits for its merge.
+27. **Three numbers over the last ten orders:** how many never disturbed the owner after the start; how many were taken in at the first delivery with no fault told within two weeks; what an order used on average. **The aim: 8 of 10 for each of the first two.** Reaching it is what makes the first version a success.
+
+Every branch is decided. The order of versions that follows from it is in [plan.md](plan.md), which waits for the user's confirmation.
 
 Fact found: `accept` in `auto` acts only after a clean canary run (`src/engine/ladder.ts`, `acceptStanding`), and a project without a case gets `inconclusive` (`src/engine/canaries.ts`). A new project can therefore not be automatic today, whatever its policy says.
 
