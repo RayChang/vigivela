@@ -176,6 +176,7 @@ test('what a failure means for the owner is read from what git and the server sa
   assert.equal(kind(' ! [rejected]        a -> a (fetch first)\nerror: failed to push some refs'), 'moved');
   assert.equal(kind('remote: error: GH013: Repository rule violations found\n ! [remote rejected] a -> a (push declined due to repository rule violations)'), 'refused');
   assert.equal(problemOf({ code: 128, stdout: '', stderr: "fatal: Authentication failed for 'https://me:pass@git.example.com/a.git/'" }).detail, "Authentication failed for 'https://git.example.com/a.git/'");
+  assert.equal(problemOf({ code: 128, stdout: '', stderr: "fatal: unable to access 'https://bob:s3cr@tpw/x@git.example.com/a.git/': Failed to connect" }).detail, "unable to access 'https://git.example.com/a.git/': Failed to connect");
   assert.equal(addressIn('remote: \nremote: Create a pull request for \'a\' on GitHub by visiting:        \nremote:      https://github.com/o/a/pull/new/a        \nremote: \n'), 'https://github.com/o/a/pull/new/a');
 });
 
@@ -183,7 +184,7 @@ test('a merge there is seen in the main line, however it was made; what was chan
   const p = await place();
   await pushBranch(p.root, p.reach, p.push, []);
   // The service, played by a clone of somebody who merges.
-  const seen = async (merge: (at: string) => void, once = true): Promise<unknown> => {
+  const seen = async (merge: (at: string) => void, once = true, before: string | null = null): Promise<unknown> => {
     const at = join(p.base, `merger-${Math.random()}`);
     gitAt(p.base, 'clone', '-q', p.there, at);
     gitAt(at, 'config', 'user.name', 'Merger');
@@ -194,14 +195,14 @@ test('a merge there is seen in the main line, however it was made; what was chan
     save(at, { 'later.txt': 'later\n' }, 'and later');
     gitAt(at, 'push', '-q', '--force', 'origin', 'main');
     assert.equal(await fetchMain(p.root, p.reach, 'main'), null);
-    const merged = await mergedInto(p.root, mainThere(p.reach.remote, 'main'), { tip: p.tip, base: p.start, orderId: 'ord_1', once });
+    const merged = await mergedInto(p.root, mainThere(p.reach.remote, 'main'), { tip: p.tip, base: p.start, before: before === null ? null : gitAt(at, 'rev-parse', before), orderId: 'ord_1', once });
     gitAt(at, 'push', '-q', '--force', 'origin', `${p.start}:main`);
     return merged === null ? null : [merged.how, merged.commit === commit];
   };
   const there = `origin/${ORDER}`;
   assert.equal(await seen(() => {}), null);
   assert.deepEqual(await seen((at) => gitAt(at, 'merge', '-q', '--no-ff', '-m', 'Merge request', there)), ['merged', true]);
-  assert.deepEqual(await seen((at) => gitAt(at, 'cherry-pick', `origin/main..${there}`)), ['rebased', false]);
+  assert.deepEqual(await seen((at) => gitAt(at, 'cherry-pick', `origin/main..${there}`)), ['rebased', true]);
   assert.deepEqual(await seen((at) => { gitAt(at, 'merge', '-q', '--squash', there); gitAt(at, 'commit', '-q', '-m', 'Squashed (#1)'); }), ['squashed', true]);
   const edited = (message: string) => (at: string): void => {
     gitAt(at, 'merge', '-q', '--squash', there);
@@ -209,6 +210,15 @@ test('a merge there is seen in the main line, however it was made; what was chan
   };
   assert.deepEqual(await seen(edited('Squashed (#1)\n\nVigivela-Order: ord_1')), ['named', true]);
   assert.equal(await seen(edited('Squashed (#1)')), null);
+  // A commit that only speaks of the order, or names it and leaves a part of its change out, brings nothing in.
+  assert.equal(await seen((at) => save(at, { 'notes.txt': 'n\n' }, 'We spoke of Vigivela-Order: ord_1 yesterday')), null);
+  assert.equal(await seen((at) => save(at, { 'a.txt': 'x\n', 'b.txt': 'x\n' }, 'We spoke of Vigivela-Order: ord_1 yesterday')), null);
+  assert.equal(await seen((at) => save(at, { 'b.txt': 'x\n' }, 'A part\n\nVigivela-Order: ord_1')), null);
+  // The same change by somebody else, in the main line before the branch was sent, is no merge of it.
+  for (const same of [(at: string) => gitAt(at, 'cherry-pick', `origin/main..${there}`), (at: string) => { gitAt(at, 'merge', '-q', '--squash', there); gitAt(at, 'commit', '-q', '-m', 'Mine'); }]) {
+    assert.equal(await seen(same, true, 'HEAD~1'), null);
+    assert.notEqual(await seen(same, true, p.start), null);
+  }
   // Offered more than once, the name alone does not say which of them it was.
   assert.equal(await seen(edited('Squashed (#1)\n\nVigivela-Order: ord_1'), false), null);
   // Only the first of the two commits went in.

@@ -188,7 +188,7 @@ import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
 import { closeOrder, type CloseInput } from './report.ts';
-import { Requests, requestWait, type Merged } from './requests.ts';
+import { Requests, requestWait, type RequestNews } from './requests.ts';
 import { foundWords } from './secret-search.ts';
 import type { CommitResult, TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -3778,13 +3778,15 @@ export class Engine {
 
   // What is on record of the order's request has changed: the order closes when it was merged or closed there, and else waits for what is
   // to be done now. The owner is told anew only where that is something else than before.
-  requestNews(orderId: string, news: Merged | 'closed' | null = null): void {
+  requestNews(orderId: string, seen: RequestNews | null = null): void {
     const now = this.now();
     transaction(this.db, () => {
       const row = loadOrder(this.db, orderId);
       const tree = orderTreeOf(this.db, orderId);
       const request = orderRequestOf(this.db, orderId);
       if (row.state !== 'waiting_for_person' || row.pendingDecision?.kind !== 'take_in' || !tree || !request || this.takes.has(orderId)) return;
+      // The look took its time, and another result was delivered meanwhile: that one is looked at next.
+      const news = seen?.of === tree.delivered ? seen.became : null;
       if (news === 'closed') {
         closeOrder(
           this.db,
@@ -3846,7 +3848,7 @@ export class Engine {
         now,
       );
     });
-    if (news !== null) this.kick(orderId);
+    if (seen !== null) this.kick(orderId);
   }
 
   // Have git take the order into the main line, and `then` write down what came of it. One take of an order at a time;

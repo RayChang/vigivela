@@ -147,6 +147,8 @@ export interface OrderRequestRow {
   secretFinds: number;
   // A commit the owner sends though it holds what looks like a secret.
   cleared: string | null;
+  // The main line there as it was known before the branch was first sent.
+  mainBefore: string | null;
   // The commit of ours the branch there was last given, and the one it was last seen at.
   sent: string | null;
   there: string | null;
@@ -167,6 +169,7 @@ const REQUEST_COLUMNS = {
   offers: 'offers',
   secretFinds: 'secret_finds',
   cleared: 'cleared',
+  mainBefore: 'main_before',
   sent: 'sent',
   there: 'there',
   added: 'added',

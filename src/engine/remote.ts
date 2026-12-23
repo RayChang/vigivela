@@ -136,8 +136,8 @@ export function problemOf(result: GitResult): RemoteProblem {
   const said = `${result.stderr}\n${result.stdout}`;
   const line = said.split('\n').find((l) => LOGIN.test(l) || UNREACHABLE.test(l) || /\[(remote )?rejected\]/.test(l));
   const detail = (line ?? sentence(result)).replace(/^(fatal|error|remote): /, '').replace(/^!\s*/, '').replace(/\s+/g, ' ').trim();
-  // The address may carry a password.
-  const safe = detail.replace(/\/\/[^/@\s]*@/g, '//');
+  // The address may carry a password, and that one an @ or a slash.
+  const safe = detail.replace(/\/\/[^\s'"]*@/g, '//');
   if (/\[remote rejected\]|pre-receive hook declined/.test(said)) return { kind: 'refused', detail: safe };
   if (MOVED.test(said)) return { kind: 'moved', detail: safe };
   if (LOGIN.test(said)) return { kind: 'login', detail: safe };
@@ -272,11 +272,13 @@ const patchId = async (root: string, diff: string): Promise<string | null> => (a
 
 // Whether `line` (a ref of the main line) holds what an order's branch brings, seen from git alone. In this order: it
 // holds the commit itself; it holds each commit under another ID; one of its commits makes the whole change; one of
-// them names the order, as a squash that kept the text does. The name counts only for an order that was offered
-// `once`: else it may be an earlier offer that went in. Null where none of that is so: it may have been merged with
-// other changes made in the same go.
-export async function mergedInto(root: string, line: string, order: { tip: string; base: string; orderId: string; once: boolean }): Promise<MergeSeen | null> {
-  const { tip, base, orderId, once } = order;
+// them names the order and changes every file of it, as a squash that kept the text does. The name counts only for an
+// order that was offered `once`: else it may be an earlier offer that went in. Only the commit itself is looked for in
+// what the line held `before` the branch was sent: the same change by somebody else is no merge of it. Null where none
+// of that is so: it may have been merged with other changes made in the same go.
+export async function mergedInto(root: string, line: string, order: { tip: string; base: string; before: string | null; orderId: string; once: boolean }): Promise<MergeSeen | null> {
+  const { tip, base, before, orderId, once } = order;
+  const commits = async (...args: string[]): Promise<string[]> => (await gitOrThrow(root, ['rev-list', ...args, ...(before === null ? [] : [`^${before}`])])).split('\n').filter((c) => c !== '');
   const at = await commitOf(root, line);
   if (at === null || tip === base) return null;
   if (await isAncestor(root, tip, at)) {
@@ -285,18 +287,24 @@ export async function mergedInto(root: string, line: string, order: { tip: strin
     return { commit: path[0] ?? tip, how: 'merged' };
   }
   const start = (await gitOrThrow(root, ['merge-base', at, tip])).trim();
-  const added = (await gitOrThrow(root, ['rev-list', '--reverse', `${start}..${at}`])).split('\n').filter((c) => c !== '');
+  const added = await commits('--reverse', `${start}..${at}`);
   if (added.length === 0) return null;
-  const own = (await gitOrThrow(root, ['cherry', at, tip])).split('\n');
-  const missing = own.filter((l) => l.startsWith('+'));
-  if (missing.length === 0) return { commit: at, how: 'rebased' };
+  // Each commit of the one side, with `=` before those the other side has under another ID. The newest comes first.
+  const marked = (side: '--left-only' | '--right-only'): Promise<string[]> => commits('--no-merges', '--cherry-mark', side, `${at}...${tip}`);
+  const own = await marked('--right-only');
+  if (own.every((c) => c.startsWith('='))) return { commit: (await marked('--left-only')).find((c) => c.startsWith('='))?.slice(1) ?? at, how: 'rebased' };
   const whole = await patchId(root, await gitOrThrow(root, ['diff', '--no-ext-diff', '--no-textconv', '--full-index', '--binary', start, tip]));
   for (const commit of added) {
     const change = await gitOrThrow(root, ['diff-tree', '--no-ext-diff', '--no-textconv', '--full-index', '--binary', '-p', commit]);
     if (change !== '' && whole !== null && (await patchId(root, change)) === whole) return { commit, how: 'squashed' };
   }
   // A part of it that went in by itself carries the name too.
-  if (!once || own.some((l) => l.startsWith('-'))) return null;
-  const named = (await gitOrThrow(root, ['log', '--format=%H', '--fixed-strings', `--grep=Vigivela-Order: ${orderId}`, `${start}..${at}`])).split('\n').filter((c) => c !== '');
-  return named[0] ? { commit: named[0], how: 'named' } : null;
+  if (!once || own.some((c) => c.startsWith('='))) return null;
+  const files = async (from: string, to: string): Promise<string[]> => (await gitOrThrow(root, ['diff', '--name-only', '--no-renames', '-z', from, to])).split('\0').filter((f) => f !== '');
+  const wanted = await files(start, tip);
+  for (const commit of await commits('--extended-regexp', `--grep=^[[:space:]]*Vigivela-Order: ${orderId}[[:space:]]*$`, `${start}..${at}`)) {
+    const changed = new Set(await files(`${commit}^`, commit));
+    if (wanted.every((f) => changed.has(f))) return { commit, how: 'named' };
+  }
+  return null;
 }

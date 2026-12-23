@@ -47,6 +47,12 @@ export interface Merged extends Omit<MergeSeen, 'how'> {
   added: number;
 }
 
+// What became of a request, and the accepted commit it was looked at for: said of another result, it says nothing.
+export interface RequestNews {
+  of: string;
+  became: Merged | 'closed';
+}
+
 // The remote the results of a project are to go to, from its repository and what the owner said of it. `former` is what
 // was chosen before: for the same remote the program and the token stay.
 export async function requestChoice(root: string, mainLine: string, asked: { remote: string | null; service: HostingService | null }, former: DeliveryChoice): Promise<RequestChoice> {
@@ -283,6 +289,7 @@ export class Requests {
         const found = searchText(`${text.title}\n${asMarkdown(text)}`, await this.known(root, base));
         if (found.length > 0) return this.failed(row, { kind: 'secret', detail: foundWords(found) });
       }
+      if (row.mainBefore === null) updateOrderRequest(this.db, order.orderId, { mainBefore: await commitOf(root, mainThere(row.remote, mainLine)) });
       const reach = await this.reachOf(root, order.projectId, row.remote);
       if ('kind' in reach) return this.failed(row, reach);
       const options = this.optionsFor(order.projectId, row.remote, mainLine, text);
@@ -408,7 +415,7 @@ export class Requests {
 
   // Look at the remote for an order whose branch is there, or send a branch whose time has come again. Where the request
   // was merged, or closed without that, it is only told: the engine writes it down when it closes the order.
-  async look(order: OrderRow): Promise<Merged | 'closed' | null> {
+  async look(order: OrderRow): Promise<RequestNews | null> {
     const row = orderRequestOf(this.db, order.orderId);
     if (row?.problem === 'unreachable') {
       if ((row.nextTry ?? '') <= this.o.now()) await this.send(order);
@@ -418,7 +425,10 @@ export class Requests {
     if (row.problem !== null && row.problem !== 'secret') await this.sentByHand(order, row);
     return this.inTurn(order.orderId, async () => {
       const now = orderRequestOf(this.db, order.orderId);
-      return !now || now.sent === null || now.problem !== null ? null : this.lookThere(order, now);
+      const of = this.treeOf(order.orderId).delivered;
+      if (!now || of === null || now.sent === null || now.problem !== null) return null;
+      const became = await this.lookThere(order, now);
+      return became && { of, became };
     });
   }
 
@@ -462,7 +472,7 @@ export class Requests {
     const line = mainThere(row.remote, tree.mainLine);
     const at = await commitOf(root, line);
     for (const commit of at === null ? [] : new Set([there, tip])) {
-      const seen = await mergedInto(root, line, { tip: commit, base: tree.base, orderId, once: row.offers <= 1 });
+      const seen = await mergedInto(root, line, { tip: commit, base: tree.base, before: row.mainBefore, orderId, once: row.offers <= 1 });
       if (seen === null) continue;
       // Once it is merged, the main line holds their commits too: they are counted against what it was before the merge.
       const before = seen.how === 'merged' ? (seen.commit === commit ? null : await commitOf(root, `${seen.commit}^`)) : at;
@@ -559,7 +569,7 @@ export function requestNext(cause: string, facts: { orderId: string; at: string;
     case 'request_gone':
       return `Was it merged? If so: vigivela take ${orderId} ${at} --merged. If not: ${back}.`;
     case 'push_needs_login':
-      if (hasToken) return `Put the token right, or name another one (vigivela config delivery --credential), then vigivela push ${orderId}. Or ${here}, ${back}.`;
+      if (hasToken) return `Put the token right, or name another one (vigivela config delivery --credential <store>:<name>), then vigivela push ${orderId}. Or ${here}, ${back}.`;
       return `Run this in a terminal, where git can ask you: vigivela push ${orderId}. Or ${here}, ${back}.`;
     case 'push_waits':
       return `Send the branch to ${place} at ${row.nextTry ?? 'the next try'}. To have it now: vigivela push ${orderId}; or ${here}.`;

@@ -1270,7 +1270,8 @@ export const MIGRATIONS: readonly Migration[] = [
     // the branch stayed. An order without a row works in the project itself.
     // order_requests is one more row for an order placed while 'request' was in force, about its branch at the remote:
     // offers counts the commits offered to the owner, secret_finds how often a commit was stopped because of a secret,
-    // cleared is a commit the owner sends all the same. sent is the commit the branch there was last given, there the one
+    // cleared is a commit the owner sends all the same. main_before is the main line there as it was known before the
+    // branch was first sent: what it held then is no merge of the order. sent is the commit the branch there was last given, there the one
     // it was last seen at and added how many of its commits are somebody else's; address and opens say where the request
     // is or the page that makes it, and not_opened why gh or glab could not make it. problem_* says why a branch was not sent and when it is tried again. clash (JSON) and
     // gone hold what the last look at the remote showed, and seen how the main line was seen to hold the order.
@@ -1343,6 +1344,7 @@ export const MIGRATIONS: readonly Migration[] = [
         offers INTEGER NOT NULL DEFAULT 0,
         secret_finds INTEGER NOT NULL DEFAULT 0,
         cleared TEXT,
+        main_before TEXT,
         sent TEXT,
         there TEXT,
         added INTEGER NOT NULL DEFAULT 0,

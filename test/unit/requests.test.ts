@@ -7,14 +7,16 @@ import { join } from 'node:path';
 import { pushHere, withoutOptions, type GitRun } from '../../src/cli/push.ts';
 import type { ProjectRemote } from '../../src/core/contracts.ts';
 import { parseConfigDeliveryParams, parsePushParams } from '../../src/core/protocol.ts';
-import type { Engine } from '../../src/engine/engine.ts';
+import { Engine } from '../../src/engine/engine.ts';
 import { requestChoice, requestNext, requestWait } from '../../src/engine/requests.ts';
+import type { Wall } from '../../src/engine/wall.ts';
 import { RequestKeeper } from '../../src/service/requests.ts';
-import type { Database } from '../../src/store/database.ts';
-import type { OrderRequestRow, OrderTreeRow } from '../../src/store/deliveries.ts';
-import type { OrderRow } from '../../src/store/orders.ts';
+import { openDatabase, type Database } from '../../src/store/database.ts';
+import { insertOrderRequest, insertOrderTree, recordDelivered, updateOrderRequest, type OrderRequestRow, type OrderTreeRow } from '../../src/store/deliveries.ts';
+import { getOrderById, type OrderRow } from '../../src/store/orders.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 import { gitAt } from '../helpers/remote.ts';
+import { seedOrder, seedProject } from '../helpers/waiting-orders.ts';
 
 afterEach(cleanup);
 
@@ -22,7 +24,7 @@ const GITHUB: ProjectRemote = { name: 'origin', host: 'github.com', path: 'owner
 const GITLAB: ProjectRemote = { ...GITHUB, host: 'gitlab.com', web: 'https://gitlab.com', service: 'gitlab' };
 const TREE: OrderTreeRow = { orderId: 'ord_1', top: '/p', prefix: '', gitDir: '/p/.git', mainLine: 'main', base: 'b'.repeat(40), branch: 'vigivela/ord_1', tree: '/s/tree', readyAt: 't', delivered: 'c'.repeat(40), ignored: [], takenIn: null, merged: false, keptIn: null, removedAt: null, branchKept: null };
 const ROW: OrderRequestRow = {
-  orderId: 'ord_1', remote: GITHUB, offers: 1, secretFinds: 0, cleared: null, sent: 'c'.repeat(40), there: 'c'.repeat(40), added: 0, address: null, opens: null, notOpened: null,
+  orderId: 'ord_1', remote: GITHUB, offers: 1, secretFinds: 0, cleared: null, mainBefore: null, sent: 'c'.repeat(40), there: 'c'.repeat(40), added: 0, address: null, opens: null, notOpened: null,
   problem: null, problemDetail: null, problemTries: 0, nextTry: null, clash: [], gone: false, seen: null,
 };
 
@@ -127,4 +129,29 @@ test('orders somebody asks about are looked at one after the other, and not agai
   await keeper.stop();
   await keeper.refresh([row('ord_6')]);
   assert.equal(looked.length, 3);
+});
+
+test('what a slow look found of an earlier result does not close an order whose newer result waits', async () => {
+  const dir = await makeTempDir('vgv-news-');
+  const db = openDatabase(join(dir, 'test.db'));
+  const wall: Wall = { containment: { mode: 'bwrap', detail: null }, wrap: () => Promise.reject(new Error('none')), refuses: () => null, environment: (env) => env, close: () => Promise.resolve() };
+  const engine = new Engine({ db, executors: () => null, log: () => {}, now: () => new Date().toISOString(), workBase: join(dir, 'work'), wall });
+  try {
+    const orderId = seedOrder(db, seedProject(db, join(dir, 'acme'), 'claude-code', 'subscription:max'), { cause: 'question', step: 'deliver' });
+    const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+    insertOrderTree(db, { orderId, top: dir, prefix: '', gitDir: join(dir, '.git'), mainLine: 'main', base: '0'.repeat(40), branch: `vigivela/${orderId}`, tree: join(dir, 'tree') });
+    insertOrderRequest(db, orderId, GITHUB);
+    recordDelivered(db, orderId, second, []);
+    updateOrderRequest(db, orderId, { sent: second, there: second, offers: 2 });
+    db.run('UPDATE orders SET pending_decision = ? WHERE order_id = ?', [JSON.stringify({ kind: 'take_in', branch: `vigivela/${orderId}`, commit: second, mainLine: 'main', commands: ['take', 'return', 'cancel'] }), orderId]);
+    const state = (): unknown[] => [getOrderById(db, orderId)?.state, getOrderById(db, orderId)?.waiting?.cause];
+    engine.requestNews(orderId, { of: first, became: { commit: '9'.repeat(40), how: 'merged', there: first, added: 0 } });
+    engine.requestNews(orderId, { of: first, became: 'closed' });
+    assert.deepEqual(state(), ['waiting_for_person', 'request_to_open']);
+    engine.requestNews(orderId, { of: second, became: 'closed' });
+    assert.equal(state()[0], 'closed');
+  } finally {
+    await engine.stop();
+    db.close();
+  }
 });
