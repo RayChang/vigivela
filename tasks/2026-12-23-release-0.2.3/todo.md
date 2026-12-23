@@ -9,7 +9,8 @@ The scope as agreed on 2026-12-23: items 2 and 3 of the list below, two experime
 - [x] On a Mac nothing is started where a signal leaves the sandbox (`bc2682e`). Verified on Linux with harmless copies: PASS. What only a Mac can show is the next item but one.
 - [x] The two experiments: [experiments/results.md](experiments/results.md).
 - [x] The whole suite on Linux at `bc2682e` (later commits touch only `tasks/`): 1,513 passed, 25 skipped, 0 failed, 298.8 s of the 350.7 s allowed, exit 0.
-- [ ] The whole suite on the Mac, **only after the user has looked at it and said yes** (an experiment ended all their programs there on 2026-12-23). It also shows what Linux cannot: that the system answers "not permitted" for the supervisor, so that the wall still starts at all.
+- [x] The whole suite on the Mac at `5cf022b`, at the user's word ("那你直接去 Mac 上測試"): 1,488 passed, 50 skipped, 0 failed, 142.6 s of the 156.3 s allowed, exit 0. Before it, one run behind the wall as shipped: the system answers "Operation not permitted" for a process outside, so the wall starts, and that process ran on.
+- [x] What goes out was searched for private things: none. Version and [release notes](release-notes.md) written.
 - [ ] The user's word on the release.
 
 Seen and left as it was: an answer cut off in the middle, from a service that dies while it writes, ends `vigivela wait` with "did not answer with a line of JSON" instead of going on. It did so before (`src/client/client.ts`, `rpc`).
