@@ -11,7 +11,7 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] Slice 1: the order's own directory, and `take`. Built on `feature/order-own-directory` (2026-12-23), local. A fresh verifier: FAIL with four findings, three put right and one written down in the design; the second time PASS, with one more small gap, closed after it
 - [x] Slice 2: the service (`git` for all, then `gh` and `glab`). Built and verified on `feature/deliver-with-git` (2026-12-23), local
 - [x] Slice 3: judging by itself
-- [ ] Slice 4: placing
+- [x] Slice 4: placing. Built, verified and tried live on `feature/place-order` (2026-12-24), local
 - [ ] Slice 5: `open`, `fault`, `numbers`, the documents
 
 ## Slice 2 in parts
@@ -72,7 +72,7 @@ Branch `feature/place-order` in `.worktrees/feature-place-order`, from `d8d6a08`
 - [x] A fresh verifier on `6605817`, `ef928c2`, `6be32c1`, `814e612`: PASS. It left one thing: an item of several lines that is no longer in a changed draft is shown without its indent (`changedForm`, `src/cli/format.ts`). Goes with slice 5
 - [x] Tried live on the subscription, on the user's word (2026-12-24, the Mac, five small orders placed by hand in a terminal): each started within about a minute, only the vague one asked, nobody was asked after the start, all five results are right. `live/results.md`, "The check of slice 4"
 - [x] Put right after it (`6be32c1`): two orders that clashed sent their owner to git; four words of the terminal; a sentence of the brief on "Do not touch"
-- [ ] A point that is not confirmed is named by its letter where the order waits to be taken in. With `vigivela open`, slice 5
+- [x] A point that is not confirmed is named by its letter where the order waits to be taken in. With `vigivela open`, done in slice 5
 - [ ] **For the user to decide:** whether Vigivela puts right by itself an order that clashes with one taken in before. Set aside by them on 2026-12-23; in the live try it met two of four orders placed together
 
 Decided while planning, each with its reason:
@@ -82,6 +82,18 @@ Decided while planning, each with its reason:
 - **The trials start when such rules are accepted,** not by a command of `init`: a script that accepts them gets the same. Changed while it was built: also when a project with such rules gets a place for its results or an agent, because the rules then begin to count. They are made one after the other, since the second look's model is known only from the model that answered the first.
 
 Left as it is, each known: a repository with no commit whose `.gitignore` is a link is refused even where nothing would be written into it; an order placed while results went straight into the directory is asked about to its end, also when the owner chooses branches meanwhile (read, not run).
+
+## Slice 5 in parts
+
+Started on the user's word of 2026-12-24 ("Go", to "the last part of 0.3.0", the documents named with it). Branch `feature/faults-numbers-open` in `.worktrees/feature-faults-numbers-open`, from `93b1760`. The parts go through the same files (`contracts.ts`, `handlers.ts`, `main.ts`, `format.ts`), so the main session builds them and a fresh `dispatch-verifier` looks at them (the `dispatch` skill, step 3).
+
+- [x] **`vigivela fault <order> "<what is wrong>"`.** Accepted when: it records a missed defect of an order that was taken in, and says that this puts nothing right and how to have it put right; before that it names `return`; for an order that was cancelled or failed it says that nothing of it was taken in; where the fault puts the project back to asking its owner, it says so
+- [x] **`vigivela numbers`.** Accepted when (a unit test of the reckoning, one drill of the command): the last ten orders that ended, with the three numbers and one line for each order; what counts is written under "Settled while it was built (slice 5)" in the design; more than 1 in 10 of the newest 20 with a fault is said there and at the top of the next request
+- [x] **`vigivela open <order>`.** Accepted when (a drill in a terminal, with a page of its own): it shows what the result does, what is not confirmed and how to try each point, in the language of the order; says that what the order made now runs outside the wall; starts the command of the project in the order's directory and names its address; ends with Ctrl+C and leaves nothing running; without a command, outside a terminal and for a closed order it says what to do instead and starts nothing
+- [x] A point that is not confirmed is told in words, and not by its letter, where the order waits to be taken in
+- [x] What slice 4 left: an item of several lines that is no longer in a changed draft keeps its indent; the empty directory `orders/<order>` goes with the order
+- [ ] The documents: README, PRD, specification, plan, the help text
+- [ ] A fresh verifier; both suites, time budget ok on both
 
 ## The try at GitHub
 

@@ -253,6 +253,19 @@ Then ten real orders, and only then what comes next.
 - **The command for the page is asked only where orders have a branch.** It is proposed from the scripts of `package.json` (`dev`, `start`, `preview`, `serve`) and the package manager's own file. It is kept with the project and run by nothing before slice 5.
 - **Public or not** is asked of the host over the web, without a login and without the owner's settings. An answer that says neither is told as not known.
 
+## Settled while it was built (slice 5)
+
+- **Which orders count.** The last ten that ended. One the owner withdrew before anything was delivered, while nothing waited for them, says nothing about Vigivela: it is left out and named as left out. One that failed counts against both numbers, also where it never started. Where it is not clear how to count an order, it counts as less good than it may be, and its line says why.
+- **Without the owner:** nothing waited for them from the start of the work to the first delivery. Questions before the start do not count, since the owner sits there for them. The wait for the result to be taken in does not count either. A limit of a subscription that the service waited out by itself is no wait for the owner; a retry they had to order is one.
+- **No fault found:** the order was taken in as first delivered, and nobody told a fault since. A result the owner sent back counts as a fault found, whatever their reason: a change of mind looks the same to Vigivela. So does a finished result that was cancelled or closed without a merge, and the reason stands beside it.
+- **The line of 1 in 10** is drawn over the newest 20 orders that were taken in, so among fewer than ten a single fault is over it. It stands in `vigivela numbers`, at the top of each further request, and at the top of `vigivela open` for an owner whose results stay on this machine.
+- **`vigivela fault` puts nothing right.** It says so, and that a new order does. In a project where the service accepts by rule but does not deliver by itself, the fault still holds the gate, and the command says that too.
+- **`vigivela open` is for a result that waits to be taken in.** An order under way has nothing finished to look at, and one that was taken in is in the project. It first shows what a request would say: what was done, and what is not confirmed with how to try it. Then it starts the command, and names the address its server writes.
+- **The page is started by the command, and never by the service.** It gets a process group of its own, so Ctrl+C ends all that it started; what does not listen is killed after five seconds. Its input stays open and empty, because some servers end when theirs does. Outside a terminal nothing is started: nobody could end it.
+- **A project of several parts:** the command is a line for the shell, run in the project's directory, so `cd web && npm run dev` names a part. One command for a project is enough until somebody needs two.
+- **What the page writes into the order's directory** and git does not ignore is not taken in: as before, it is kept on the branch and told.
+- **A point that is not confirmed is told in its own words** wherever an order waits. Its letter said nothing to the owner. The notice an owner's program gets still holds nothing an AI wrote.
+
 ## Sentences of `docs/` that change, with the user's agreement when their slice is built
 
 - PRD, "A person as the last resort": a criterion that needs a person or a device, and other changes of the agreement, no longer always wait for one.
