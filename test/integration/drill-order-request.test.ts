@@ -129,7 +129,8 @@ test('where git needs a password the owner is asked in their terminal; a token o
   const home = await makeTempDir('vgv-home-');
   await writeFiles(home, { '.git-credentials': `https://owner:${TOKEN}@example.com\n`, '.ssh/id_ed25519': `${TOKEN}\n` });
   const LOGIN = { HOME: home, SSH_AUTH_SOCK: '/nowhere/agent.sock', GH_TOKEN: 'tok-of-gh' };
-  const check = { name: 'looks', expected: 'it runs', run: ['sh', '-c', 'env; cat .vigivela/secrets/keys.env 2>&1; true'], timeoutSeconds: 20 };
+  // Only the end of the output is kept: a long PATH of the machine must not push the other variables out of it.
+  const check = { name: 'looks', expected: 'it runs', run: ['sh', '-c', 'echo from here; env | cut -c1-100; cat .vigivela/secrets/keys.env 2>&1; true'], timeoutSeconds: 20 };
   // Ends in an error, and with it the attempt, where the one who works finds any of it.
   const finds = ['sh', '-c', 'test -z "$SSH_AUTH_SOCK$GH_TOKEN" && ! grep -rqs tok-3f9 .vigivela/secrets "$0"', home];
   const withCheck = { criteria: [{ id: 'A', expected: 'app.txt says TWO', check: { kind: 'tool', tool: 'text_contains', path: 'app.txt', text: 'TWO' } }, { id: 'B', expected: 'it runs', check: { kind: 'command', name: 'looks' } }] };
@@ -198,7 +199,8 @@ test('where git needs a password the owner is asked in their terminal; a token o
   const waiting = await waits(d, second, 'push_waits');
   assert.equal(waiting.nextAction.actor, 'service');
   const ran = waiting.latestReview?.criteria.find((c) => c.criterionId === 'B')?.evidence?.runs?.[0]?.outputTail ?? '';
-  assert.match(ran, /PATH=/);
+  assert.match(ran, /^PATH=/m);
+  assert.ok(ran.startsWith('from here'), 'nothing of it was cut off');
   assert.doesNotMatch(ran, /SSH_AUTH_SOCK|GH_TOKEN|tok-/, 'a check sees nothing of a login');
   assert.deepEqual(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = \'execute\'', second), [{ n: 1 }], 'the one who worked found no login either');
   server = httpGit(join(d.sb.base, 'srv'), TOKEN, port);
