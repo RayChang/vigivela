@@ -8,7 +8,7 @@ The scope as agreed on 2026-12-23: items 2 and 3 of the list below, two experime
 - [x] `vigivela wait` tells a fault of its own as one; a trial of the notify program left open says that it may still be set (`c9f6989`). Same verification: PASS.
 - [x] On a Mac nothing is started where a signal leaves the sandbox (`bc2682e`). Verified on Linux with harmless copies: PASS. What only a Mac can show is the next item but one.
 - [x] The two experiments: [experiments/results.md](experiments/results.md).
-- [ ] The whole suite on Linux.
+- [x] The whole suite on Linux at `bc2682e` (later commits touch only `tasks/`): 1,513 passed, 25 skipped, 0 failed, 298.8 s of the 350.7 s allowed, exit 0.
 - [ ] The whole suite on the Mac, **only after the user has looked at it and said yes** (an experiment ended all their programs there on 2026-12-23). It also shows what Linux cannot: that the system answers "not permitted" for the supervisor, so that the wall still starts at all.
 - [ ] The user's word on the release.
 
