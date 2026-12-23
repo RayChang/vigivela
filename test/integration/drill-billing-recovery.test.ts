@@ -82,7 +82,8 @@ test('the agent has used up its quota: the order waits and says what to do, and 
   });
   assert.equal((await choose(d, 'claude-code', ['--billing', BILLING, ...LIMITS])).code, 0);
   // The other route is there to be taken: the service knows it, the store holds a key, the model service answers.
-  assert.deepEqual((await config(d)).connections.map((c) => c.executor), ['claude-code', 'model-api']);
+  // Codex CLI is listed too, unusable here: the sandbox names a Codex that does not exist.
+  assert.deepEqual((await config(d)).connections.map((c) => c.executor), ['claude-code', 'model-api', 'codex-cli']);
   const untouched = (when: string): void => {
     assert.equal(d.model.requests.length, 0, `${when}: the model service got no request`);
     assert.deepEqual(d.store.lookups(), [], `${when}: the store was not asked for the key`);

@@ -22,7 +22,8 @@ test('login.show answers a record of this shape: the place, whether it is usable
   assert.deepEqual([none.schemaVersion, none.ok, none.dir, none.reason, none.present, none.program, none.walled], [SCHEMA_VERSION, true, own, null, false, d.fake.program, true]);
   const codex = (await serviceRpc<LoginShowResult>(d.sb, 'login.show', { agent: 'codex-cli' }, { token: null })).body;
   assert.deepEqual([codex.ok, codex.dir, codex.present], [false, null, false]);
-  assert.match(codex.reason ?? '', /live login and isolation qualification/);
+  // Codex is released; the sandbox names a Codex that does not exist (test/helpers/harness.ts).
+  assert.match(codex.reason ?? '', /^VIGIVELA_CODEX names a path that is not a program the service can start\.$/);
   mkdirSync(own, { recursive: true });
   writeFileSync(join(own, '.credentials.json'), '{}\n');
   assert.equal((await serviceRpc<LoginShowResult>(d.sb, 'login.show', {}, { token: null })).body.present, true);

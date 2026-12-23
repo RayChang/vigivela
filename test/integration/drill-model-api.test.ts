@@ -157,6 +157,7 @@ test('scenario A: in a directory without Git, an order is worked through the mod
   assert.deepEqual(view.connections.map((c) => [c.executor, c.status]), [
     ['claude-code', 'not_installed'],
     ['model-api', 'ready'],
+    ['codex-cli', 'unavailable'],
   ]);
   assert.equal(view.containment.mode === 'off', false, 'the comparison ran behind a wall');
 });
@@ -271,6 +272,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
   assert.deepEqual(before.connections.map((c) => [c.executor, c.status]), [
     ['claude-code', 'not_installed'],
     ['model-api', 'login_required'],
+    ['codex-cli', 'unavailable'],
   ]);
   const listed = before.connections[1];
   assert.match(

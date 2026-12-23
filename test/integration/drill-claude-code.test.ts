@@ -138,6 +138,9 @@ test('an order is worked by the chosen agent from submit to a closed order; what
       // The three stores that need nothing installed are always there; a store of the operating system is, where this machine has one.
       detail: view.connections[1]?.detail ?? '',
     },
+    // Released, and unusable here: Codex runs only behind the sandbox runtime wall, and the sandbox names a Codex that
+    // does not exist (test/helpers/harness.ts). The wall is told first, so which one is said depends on this machine's wall.
+    { executor: 'codex-cli', status: 'unavailable', program: null, version: null, billingSource: null, detail: view.containment.mode === 'srt' ? 'VIGIVELA_CODEX names a path that is not a program the service can start.' : 'Codex requires the sandbox runtime wall.' },
   ]);
   assert.match(
     view.connections[1]?.detail ?? '',
