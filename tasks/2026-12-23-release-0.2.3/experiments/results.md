@@ -1,6 +1,6 @@
 # Two experiments for 0.2.3 (2026-12-23)
 
-No part of the product was changed. `walled.ts` runs a command behind Vigivela's real wall; `site.ts` serves a page and opens it in a real browser. **Stopped half-way, see "What went wrong".**
+No part of the product was changed. `walled.ts` runs a command behind Vigivela's real wall; `site.ts` serves a page and opens it in a real browser. The runs on the Mac were stopped, see "What went wrong".
 
 ## 1. A command in the coding agent's own sandbox, inside Vigivela's wall
 
@@ -12,7 +12,22 @@ No part of the product was changed. `walled.ts` runs a command behind Vigivela's
 
 So this way is closed. By its documents, Claude Code runs a command **unprotected, with a warning**, where its sandbox cannot start, unless `failIfUnavailable` is set.
 
-Not tried yet: a command tool that the agent calls and the service carries out behind a second wall, with no network and no login, as it does for the evaluator's commands. No call of a model was made in these experiments.
+### What works instead: the service runs the command
+
+The agent asks for a command through a tool, and the calling program, outside, runs it behind a **second wall** over the same work copy: no network, the login not there. No rule of a wall is changed. The request travels on the agent's own standard input and output, so its wall needs no opening. Tried on Linux on 2026-12-23 with the machine's subscriptions, on a project with one fault and one failing test; each agent was to run the test, put the fault right in the source, and run the test again. In both runs this program then ran the test itself (exit 0) and the test file was unchanged.
+
+| | How | Result |
+|---|---|---|
+| Claude Code 2.1.357, Haiku (`asked-command.ts`) | Its control protocol, by which its SDK serves tools of the calling program (`--mcp-config` with `type: sdk`, `--input-format stream-json`); `--safe-mode` and all of today's flags kept | Done in 6 s |
+| Codex 0.179.0, its default model at low effort (`codex-asked-command.ts`) | A dynamic tool of its app server, **with Codex's own instructions kept** and its shell switched off (`features.shell_tool`, `features.unified_exec`) | Done in 17 s. It edited with `sed` through the tool, not with its own way of editing |
+
+Found on the way:
+
+- Claude Code refuses edits under a directory named `.claude`, also where edits are accepted: a work copy must not lie under one.
+- Codex with its own instructions needs a second program beside it, `codex-code-mode-host`, shown behind the wall. Vigivela copies only `codex` today. Without it the first run could call no tool and changed nothing.
+- `codex-asked-command.ts` reads the machine's own Codex login and opens no host that could renew it.
+
+Not tried: the Mac; a long task; a command that leaves something running (a web server between two commands); an install of packages, which needs the network.
 
 ## 2. A web page in a real browser, inside the wall with no network
 
