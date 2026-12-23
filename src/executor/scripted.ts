@@ -67,6 +67,7 @@
 //                                "cite": true cites every run made, one with a list cites those
 //                                IDs as written, any other cites none. What the tools returned
 //                                is added to each note.
+//                "findings"?: [{ "criterionId", "path", "what" }]
 //   arbitrate: { "respond": "decision", "verdict", "rules"?: [text], "reason"? }
 //   resolve:   { "respond": "approach", "approach", "evidence"?, "read"?: [path, ...] }
 //              { "respond": "change", "proposal": WorkOrderProposal, "reason" }
@@ -495,6 +496,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
             const cite = v.cite === true ? ran : Array.isArray(v.cite) ? v.cite.map(String) : [];
             return { criterionId: v.criterionId, verdict: v.verdict, runs: cite, note: [typeof v.note === 'string' ? v.note : 'Judged by the script.', ...seen].join(' | ') };
           }),
+          ...(step.findings === undefined ? {} : { findings: step.findings }),
           usage,
         };
       case 'decision':

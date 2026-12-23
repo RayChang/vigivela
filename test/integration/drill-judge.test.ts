@@ -321,12 +321,13 @@ test('the run tool refuses an empty command and a twenty-first run in one call; 
 
 // --- 3. A fail returns the work ------------------------------------------------------------------
 
-test('a fail returns the work with the evaluator\'s note in the worker\'s next request; the next candidate passes and the order closes', async () => {
+test('a fail returns the work with the evaluator\'s note in the worker\'s next request, and so does a finding beside the criteria that pass; the next candidate passes and the order closes', async () => {
   const { executorScript, requests } = await recording([
     scenario('fail then pass', {
-      execute: [artifacts('alpha rude\n'), artifacts('alpha kind\n')],
+      execute: [artifacts('alpha rude\n'), artifacts('alpha torn\n'), artifacts('alpha kind\n')],
       judge: [
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor({ criterionId: 'H', verdict: 'fail', cite: true, note: 'It is rude.' }) },
+        { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'result.txt', what: 'Line 1 breaks off.' }] },
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()) },
       ],
     }),
@@ -335,29 +336,29 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   const orderId = await submit(d, 'fail then pass');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');
-  assert.deepEqual(kindsOf(d, orderId).filter((k) => ['correction', 'accepted', 'judgment_requested'].includes(k)), ['correction', 'accepted']);
-  const [first, second] = concluded(d, orderId);
+  assert.deepEqual(kindsOf(d, orderId).filter((k) => ['correction', 'accepted', 'judgment_requested'].includes(k)), ['correction', 'correction', 'accepted']);
+  const [first, beside, second] = concluded(d, orderId);
   assert.deepEqual([first?.verdict, first?.mode, first?.state_version, first?.decider], ['deny', 'auto', null, 'evaluator:scripted:default']);
   assert.ok(first?.reason.startsWith('The evaluator failed H: It is rude.'), first?.reason);
+  assert.deepEqual([beside?.verdict, beside?.reason], ['deny', 'The evaluator failed H: Broken beside the criterion: result.txt: Line 1 breaks off.']);
   assert.deepEqual([second?.verdict, second?.reason], ['allow', 'The evaluator judged every criterion left to a judgment: H pass (1 run(s))']);
   assert.deepEqual(
-    judgeCalls(d, orderId).map((c) => [c.number, c.outcome, c.call_id === first?.call_id || c.call_id === second?.call_id]),
-    [
-      [1, 'verdicts', true],
-      [2, 'verdicts', true],
-    ],
+    judgeCalls(d, orderId).map((c) => [c.number, c.outcome, c.call_id]),
+    [first, beside, second].map((c, i) => [i + 1, 'verdicts', c?.call_id]),
   );
   // The worker's next request holds the review, so it reads the evaluator's note.
   const executes = requests().filter((x) => x.purpose === 'execute');
-  assert.equal(executes.length, 2);
+  assert.equal(executes.length, 3);
   assert.match(String(executes[1]?.request.returnReason), /Failed: H \(It is rude\./);
+  assert.match(String(executes[2]?.request.returnReason), /Failed: H \(Broken beside the criterion: result\.txt: Line 1 breaks off\./);
   const review = (await report(d, orderId)).report;
   assert.equal(review?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.result, 'pass');
-  assert.equal(reviewCount(d, orderId), 2);
+  assert.equal(reviewCount(d, orderId), 3);
   // The deny is a decision the system took by itself, not one referred to a person.
   assert.deepEqual(
     review?.autonomy?.decisions.filter((x) => x.gate === 'accept').map((x) => [x.mode, x.verdict, x.decider]),
     [
+      ['auto', 'deny', 'evaluator:scripted:default'],
       ['auto', 'deny', 'evaluator:scripted:default'],
       ['auto', 'allow', 'evaluator:scripted:default'],
     ],
@@ -366,8 +367,8 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   // The failed review recorded the criterion as failed by the evaluator.
   const [failed] = queryDb<{ result: string; reviewer: string }>(d.sb, "SELECT result, reviewer FROM criterion_results WHERE criterion_id = 'H' ORDER BY rowid");
   assert.deepEqual(failed, { result: 'fail', reviewer: 'evaluator:scripted:default' });
-  // The evaluator is told, in the second call, what it is judging now (a new call number).
-  assert.deepEqual(judgeRequests(requests).map((r) => r.call), [1, 2]);
+  // The evaluator is told, in each call, what it is judging now (a new call number).
+  assert.deepEqual(judgeRequests(requests).map((r) => r.call), [1, 2, 3]);
 });
 
 // --- 4. What stays with a person --------------------------------------------------------------------

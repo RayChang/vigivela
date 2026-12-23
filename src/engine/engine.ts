@@ -169,7 +169,7 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
-import { evaluatorCriteria, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
+import { evaluatorCriteria, failedBeside, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, runCommand } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
@@ -3465,7 +3465,9 @@ export class Engine {
       }
       if (judging && judgment && !concluded) this.concludeJudgment(judging, judgment.conclusion, loadOrder(this.db, row.orderId).stateVersion, now);
       // The first delivery of the first revision failed its review: the candidate is kept as a canary case (J13), with what failed.
-      if (row.revision === 1 && sequence === 1 && failed.length > 0) {
+      // A criterion that failed only for a finding beside it is not known to fail, so it makes no case.
+      const knownToFail = failed.filter((c) => !failedBeside(c)).map((c) => c.criterionId);
+      if (row.revision === 1 && sequence === 1 && knownToFail.length > 0) {
         this.keepCanary({
           projectId: row.projectId,
           orderId: row.orderId,
@@ -3474,7 +3476,7 @@ export class Engine {
           source: 'first_delivery_failed',
           contract: { ...revision.workOrder, authorization: grant ?? null },
           originalRequest: row.originalRequest,
-          failing: failedIds,
+          failing: knownToFail,
           paths: artifacts.map((a) => a.path),
           now,
         });
@@ -3601,7 +3603,7 @@ export class Engine {
       const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
         .filter((r) => r.roleCallId === call.callId)
         .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
-      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now });
+      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path) });
       // The criteria the evaluator judged take its results; every other keeps what the checks gave.
       return { criteria: mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null, conclusion: judgmentConclusion(judged, leftToPerson(workOrder)), failure: null };
     }
@@ -5217,7 +5219,7 @@ export class Engine {
       for (const entry of response.usage) count(entry);
       run.save();
       if (response.kind !== 'verdicts') return { result: variantResult(c, variant, checks.criteria, [...askedIds], judgeFailureSentence(response)) };
-      const { reviews } = judgedReviews(response.verdicts, calls, { actor: run.evaluator, version: versionLabel(artifacts), now: this.now() });
+      const { reviews } = judgedReviews(response.verdicts, calls, { actor: run.evaluator, version: versionLabel(artifacts), now: this.now() }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path) });
       const criteria = checks.criteria.map((x) => reviews.find((r) => r.criterionId === x.criterionId) ?? x);
       return { result: variantResult(c, variant, criteria, [...askedIds], null) };
     } finally {

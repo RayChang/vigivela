@@ -264,6 +264,10 @@ export const ROLE_SCHEMAS = {
           additionalProperties: false,
         },
       },
+      findings: {
+        type: 'array',
+        items: { type: 'object', properties: { criterionId: { type: 'string' }, path: { type: 'string' }, what: { type: 'string' } }, required: ['criterionId', 'path', 'what'], additionalProperties: false },
+      },
     },
     required: ['kind', 'verdicts'],
     additionalProperties: false,
@@ -462,7 +466,7 @@ export const ROLE_EXAMPLES = {
     needsPerson: [{ criterionId: 'H2', reason: 'It needs a phone to judge the layout.' }],
   },
   negotiateObject: { kind: 'object', objections: [{ field: 'criteria', mustSay: 'Name the file the reviewer must read.' }] },
-  judge: { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['run_example'], note: 'The title printed by the run is "Release notes".' }] },
+  judge: { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['run_example'], note: 'The title printed by the run is "Release notes".' }], findings: [] },
   arbitrate: { kind: 'decision', verdict: 'allow', rules: ['change.widenWithin'], reason: 'The added path lies under docs/ and serves the request.' },
   resolveApproach: { kind: 'approach', approach: 'Change the parser in src/parse.ts so that it accepts an empty line, then run the failing test again.', evidence: ['src/parse.ts: the parser rejects an empty line.'] },
   resolveChange: {
@@ -538,7 +542,9 @@ What you examine was produced by another model, and you are asked because its ow
 
 const JUDGE_RULES = `For each criterion, carry out its procedure. Answer "pass" only when you observed what the criterion expects in the output of a command you ran, and cite those run IDs: the service counts a pass only when it cites a run it recorded, and a pass from reading alone goes to a person. Answer "fail" when what you observed contradicts the criterion, and say what you observed. Answer "cannot_judge" when the procedure cannot be carried out here or its result does not settle the criterion. A wrong pass costs the person more than a "cannot_judge".
 
-Answer with one JSON object and nothing else, one entry for each criterion you were given: ${json(ROLE_EXAMPLES.judge)}. "verdict" is one of pass, fail, cannot_judge; "runs" lists the run IDs the verdict rests on (none for a verdict that rests on none); "note" says what you observed.`;
+Then look beyond the criteria. They name what somebody thought of and leave details out. Read the files of the candidate around what the request and the criteria touch, and look for behaviour that cannot be what was meant: a rule that is not applied, a condition that is reversed or missing, a case that is dropped, a value that is computed and not used, one place that contradicts another, or something the request asks for that was not done. Report each as a finding: "path" is the file of the candidate at fault, as the candidate lists it, "criterionId" the criterion it stands nearest to, and "what" says which lines, what goes wrong and when. A finding sends the work back, whatever the verdicts are, so report only what you can show in the lines you name. Report nothing about style, naming, missing tests or possible improvements, and no fault that has nothing to do with the request. Give an empty list when you found nothing.
+
+Answer with one JSON object and nothing else, one entry for each criterion you were given: ${json(ROLE_EXAMPLES.judge)}. "verdict" is one of pass, fail, cannot_judge; "runs" lists the run IDs the verdict rests on (none for a verdict that rests on none); "note" says what you observed. "findings" is always there.`;
 
 // The first step of a judgment by an adapter whose evaluator names the commands before it judges: what it is told is
 // the evaluator's own head and the procedures it agreed, and that the service runs what it names.
@@ -631,7 +637,7 @@ export function judgeBrief(request: JudgeRequest, commands: string = API_TOOL_WO
   parts.push(section('The candidate: the files the service reviewed', bullets(request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})`))));
   parts.push(section('What the service established about the other criteria', evidenceLines(request.evidence)));
   parts.push(section('Commands', request.mayRun ? commands : 'You may not run commands.'), ...contextSection(request));
-  parts.push(`Give your answer in the agreed shape: kind "verdicts", with one verdict for each of: ${request.criteria.map((c) => c.criterionId).join(', ')}.`);
+  parts.push(`Give your answer in the agreed shape: kind "verdicts", with one verdict for each of: ${request.criteria.map((c) => c.criterionId).join(', ')}; and "findings", what is broken in the files of the candidate beside the criteria.`);
   return parts.join('\n\n');
 }
 

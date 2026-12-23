@@ -136,6 +136,7 @@ test('the answers each parser takes at its edges hold against its schema, so tha
   for (const answer of [
     { kind: 'verdicts', verdicts: [] },
     { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'cannot_judge', runs: [], note: 'No way to tell.' }] },
+    { kind: 'verdicts', verdicts: [], findings: [{ criterionId: 'H1', path: 'src/a.ts', what: 'Line 3 drops the last item.' }] },
     { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'fail', runs: ['run_1', 'run_2'], note: 'It does not.' }] },
   ]) {
     assert.equal(parseJudgeResponse(taken('judge', answer), new Set(['H1'])).kind, 'verdicts', JSON.stringify(answer));

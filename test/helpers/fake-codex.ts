@@ -178,7 +178,7 @@ if (fields.outcome?.enum?.includes('proposal')) {
   await tool('run_check', { criterionId: 'unknown', argv: ['/bin/cat', 'result.txt'] }, false, 'unknown');
   const checked = await tool('run_check', { criterionId: 'H', argv: ['/bin/cat', 'result.txt'] }, true) as { runId: string; outputTail: string };
   assert.match(checked.outputTail, /written/);
-  answer = { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: [checked.runId], note: 'The result says written.' }] };
+  answer = { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: [checked.runId], note: 'The result says written.' }], findings: [] };
 } else if (fields.answer) {
   assert.equal(tools.length, 0);
   answer = { answer: 'ready' };

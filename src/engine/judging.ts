@@ -5,7 +5,8 @@
 // and a recorder of runs.
 import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, WorkOrder } from '../core/contracts.ts';
 import type { ContextDocument } from '../executor/adapter.ts';
-import type { CriterionVerdict, JudgeAnswer, JudgeCriterion, JudgeRequest } from '../executor/roles.ts';
+import { normalizeRelativePath } from '../core/workspace.ts';
+import type { CriterionVerdict, JudgeAnswer, JudgeCriterion, JudgeFinding, JudgeRequest } from '../executor/roles.ts';
 import type { CheckRunOutcome } from '../store/checks.ts';
 
 // The limits of the `run` tool.
@@ -116,22 +117,46 @@ export function judgeVerdict(verdict: CriterionVerdict, callRuns: readonly CallR
   }
 }
 
+// A finding counts when it lies in a file of the candidate. The worker may not
+// change another file, so a fault there would send the work back without end: it is only noted.
+function placed(findings: readonly JudgeFinding[], criterionId: string, candidate: ReadonlySet<string>): { faults: JudgeFinding[]; noted: JudgeFinding[] } {
+  const own = findings.filter((f) => f.criterionId === criterionId).map((f) => ({ ...f, path: normalizeRelativePath(f.path) ?? f.path }));
+  return { faults: own.filter((f) => candidate.has(f.path)), noted: own.filter((f) => !candidate.has(f.path)) };
+}
+
+const told = (findings: readonly JudgeFinding[]): string => findings.map((f) => `${f.path}: ${f.what}`).join(' ');
+
+// Whether a criterion failed only for a finding beside it: its own verdict was not `fail`.
+export const failedBeside = (c: CriterionReview): boolean => c.result === 'fail' && c.evidence?.tool === 'evaluator' && c.evidence.args.verdict !== 'fail';
+
 // The review's entries for the criteria the evaluator judged. Each carries
 // evidence of tool `evaluator`; a criterion left pending keeps reviewer `person`.
+// A finding beside the criteria fails the criterion it stands nearest to, whatever
+// that one's verdict is: the evidence keeps the verdict and names the files at fault.
 export function judgedReviews(
   verdicts: readonly CriterionVerdict[],
   callRuns: readonly CallRun[],
   by: { actor: string; version: string | null; now: string },
+  beside: { findings: readonly JudgeFinding[]; candidate: readonly string[] } = { findings: [], candidate: [] },
 ): { reviews: CriterionReview[]; judged: Judged[] } {
-  const judged = verdicts.map((v) => judgeVerdict(v, callRuns));
+  const candidate = new Set(beside.candidate);
+  const found = verdicts.map((v) => placed(beside.findings, v.criterionId, candidate));
+  const judged = verdicts.map((v, i): Judged => {
+    const own = judgeVerdict(v, callRuns);
+    const { faults, noted } = found[i] as { faults: JudgeFinding[]; noted: JudgeFinding[] };
+    const aside = noted.length > 0 ? ` Seen outside the files of this work: ${told(noted)}` : '';
+    if (faults.length === 0) return { ...own, note: `${own.note}${aside}` };
+    return { criterionId: v.criterionId, kind: 'fail', note: `${own.kind === 'fail' ? `${v.note} ` : ''}Broken beside the criterion: ${told(faults)}${aside}` };
+  });
+  const filesAtFault = (i: number): string => [...new Set(found[i]?.faults.map((f) => f.path))].join(', ');
   const reviews = verdicts.map((v, i): CriterionReview => {
     const outcome = judged[i] as Judged;
     const cited = new Set(v.runs);
     const evidence: CheckEvidence = {
       tool: 'evaluator',
-      args: { verdict: v.verdict },
+      args: { verdict: v.verdict, ...(filesAtFault(i) === '' ? {} : { beside: filesAtFault(i) }) },
       passed: outcome.kind === 'pass',
-      observed: v.note,
+      observed: outcome.note,
       testedDigest: null,
       checkedAt: by.now,
       runs: callRuns.filter((r) => cited.has(r.runId) && r.result !== null).map((r) => r.result as CommandRun),

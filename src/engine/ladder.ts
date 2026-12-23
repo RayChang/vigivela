@@ -5,6 +5,7 @@
 // The rules in force for a project are its accepted policy
 // (src/project/policy-file.ts). A project whose owner accepted none has no
 // rules: every gate is a person's and no cap applies, as before this module existed.
+import { failedBeside } from './judging.ts';
 import { BLOCK_KINDS, type BlockKind, type BlockStep, type Brief, type BriefOption, type DecisionCommand, type Gate, type GateMode, type PendingDecision, type PolicyLimits, type PolicyRules, type Review } from '../core/contracts.ts';
 import type { BlockRow } from '../store/blocks.ts';
 
@@ -77,7 +78,10 @@ export function acceptMode(rules: Rules | null, wallInForce: boolean, canaries: 
   return acceptStanding(rules, wallInForce, canaries).mode;
 }
 
-const failures = (review: Review): string[] => review.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId).sort();
+// What a review failed. A criterion that failed only for a finding beside it is told apart by the files at fault: after
+// its own failure, or a finding in another file, that is a new fault and not the same one again.
+const failures = (review: Review): string[] =>
+  review.criteria.filter((c) => c.result === 'fail').map((c) => (failedBeside(c) ? `${c.criterionId} (beside it, in ${c.evidence?.args.beside})` : c.criterionId)).sort();
 
 // Whether a failed review stops the work loop. `reviews` are the reviews of the
 // order, across its revisions, oldest first, the failed one last. The count is

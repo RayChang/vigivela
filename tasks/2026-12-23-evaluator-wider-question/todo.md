@@ -1,0 +1,29 @@
+# The evaluator looks beyond the criteria
+
+The user's word, 2026-12-23: "好，開始把新問法加進檢查步驟". Branch `feature/evaluator-wider-question`, from `develop` at `030e821`. Why: measured in `tasks/2026-12-23-audit-thresholds/measure/results.md` (branch `docs/audit-threshold-design`, not on `develop` yet): asked only whether the criteria hold, Sonnet found 73 of 120 known-bad files with vague criteria; asked also whether anything is broken, 89, and rejected 6 of 120 clean files against 11.
+
+## What is built
+
+- The evaluator at `accept` is told, after the criteria, to look for what is broken in the files of the candidate beside them, and answers with `findings`: the file, the criterion it stands nearest to, and which lines go wrong and when. One text for Claude Code, Codex and the model API (`src/executor/brief.ts`).
+- A finding in a file of the candidate fails the criterion it stands nearest to, whatever its verdict (`judgedReviews`). So everything that follows a failed criterion today follows: the worker reads the note, the round is counted, the caps hold, a person can record a false rejection. The evidence keeps the evaluator's own verdict and names the files (`args.beside`).
+
+## Decisions
+
+- **D1 A finding elsewhere only goes into the note.** The worker may not change a file outside the work, so it would send the work back without end.
+- **D2 It makes no canary case.** A criterion that failed only for a finding is not known to fail, and a case holds the gate when it is missed.
+- **D3 It is a new fault for the work loop** after the criterion's own failure or a finding in another file (`reviewStop`). Found by the drill: the loop stopped as "no progress" when a criterion failed and then a finding stood beside it. A second finding in the same files stops the loop as before, since two wordings of one fault cannot be told apart.
+- **D4 No setting.** It costs no further call.
+- **D5 The answer may leave `findings` out** (answers on record, and the rule that no schema is narrower than its parser). The text asks for it always.
+
+## Not done
+
+- What it does in the product is not measured: the measurement judged one file with another text and no commands. A live check with a real model needs the user's word.
+- At `accept` in `shadow` a finding is part of the recorded conclusion, as any failure is.
+- `docs/` is not changed. Proposed for the specification, *The evaluator's judgment at `accept`*, after "A `fail` fails the criterion and sends the work back with the evaluator's note, which the worker's next request holds in the review.": "The evaluator also looks beyond the criteria: a finding names a file of the candidate, the criterion it stands nearest to and what goes wrong, and fails that criterion whatever its verdict; the evidence keeps the verdict and the files. A finding in another file is only noted. A criterion that failed only for a finding makes no canary case."
+
+## Checklist
+
+- [x] Built, with unit tests and one step in the drill of a failed judgment
+- [ ] Verifier (fresh context)
+- [ ] Whole suites on Linux and the Mac
+- [ ] The sentence of the specification agreed; a live check; push: each on the user's word

@@ -9,6 +9,7 @@ import {
   CANNOT_JUDGE,
   evaluatorCriteria,
   judgeFailureSentence,
+  failedBeside,
   judgedReviews,
   judgeVerdict,
   judgmentConclusion,
@@ -129,6 +130,38 @@ test('each verdict is recorded as a review entry with evidence of tool evaluator
   assert.deepEqual([reviews[2]?.result, reviews[2]?.reviewer, reviews[2]?.evidence?.passed, reviews[2]?.evidence?.args], ['fail', by.actor, false, { verdict: 'fail' }]);
   // A pending criterion that cites a run keeps it as evidence, though the verdict does not count.
   assert.deepEqual([reviews[3]?.result, reviews[3]?.reviewer, reviews[3]?.evidence?.runs?.length, reviews[3]?.evidence?.passed], ['pending', 'person', 1, false]);
+});
+
+test('a finding in a file of the candidate fails the criterion it stands nearest to, whatever its verdict; one elsewhere is only noted', () => {
+  const by = { actor: 'evaluator:scripted:default', version: 'v', now: '2026-12-23T00:00:00.000Z' };
+  const at = (criterionId: string, path: string, what: string) => ({ criterionId, path, what });
+  const { reviews, judged } = judgedReviews(
+    [verdict('P', 'pass', ['run_ok']), verdict('Q', 'cannot_judge'), verdict('F', 'fail'), verdict('N', 'pass', ['run_ok']), verdict('A', 'pass', ['run_ok'])],
+    [done('run_ok')],
+    by,
+    {
+      findings: [at('P', './src/a.ts', 'Line 3 drops the last item.'), at('P', 'src/b.ts', 'Line 9 is reversed.'), at('Q', 'src/a.ts', 'Line 5.'), at('F', 'src/a.ts', 'Line 7.'), at('N', 'src/old.ts', 'Line 1.'), at('N', '/etc/x', 'Line 2.')],
+      candidate: ['src/a.ts', 'src/b.ts'],
+    },
+  );
+  assert.deepEqual(judged, [
+    { criterionId: 'P', kind: 'fail', note: 'Broken beside the criterion: src/a.ts: Line 3 drops the last item. src/b.ts: Line 9 is reversed.' },
+    { criterionId: 'Q', kind: 'fail', note: 'Broken beside the criterion: src/a.ts: Line 5.' },
+    { criterionId: 'F', kind: 'fail', note: 'F noted Broken beside the criterion: src/a.ts: Line 7.' },
+    { criterionId: 'N', kind: 'pass', runs: 1, note: 'N noted Seen outside the files of this work: src/old.ts: Line 1. /etc/x: Line 2.' },
+    { criterionId: 'A', kind: 'pass', runs: 1, note: 'A noted' },
+  ]);
+  // The record keeps the verdict the evaluator gave, and the files at fault.
+  assert.deepEqual(reviews.map((r) => [r.result, r.reviewer, r.evidence?.passed, r.evidence?.args]), [
+    ['fail', by.actor, false, { verdict: 'pass', beside: 'src/a.ts, src/b.ts' }],
+    ['fail', by.actor, false, { verdict: 'cannot_judge', beside: 'src/a.ts' }],
+    ['fail', by.actor, false, { verdict: 'fail', beside: 'src/a.ts' }],
+    ['pass', by.actor, true, { verdict: 'pass' }],
+    ['pass', by.actor, true, { verdict: 'pass' }],
+  ]);
+  assert.equal(reviews[0]?.evidence?.observed, 'Broken beside the criterion: src/a.ts: Line 3 drops the last item. src/b.ts: Line 9 is reversed.');
+  // What failed for a finding alone is not known to fail: it makes no canary case.
+  assert.deepEqual(reviews.map(failedBeside), [true, true, false, false, false]);
 });
 
 // --- What the service concludes ------------------------------------------------------------

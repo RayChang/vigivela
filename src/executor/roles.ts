@@ -172,7 +172,17 @@ export interface CriterionVerdict {
   note: string;
 }
 
-export type JudgeResponse = { kind: 'verdicts'; verdicts: CriterionVerdict[]; usage: UsageEntry[] } | RoleFailure;
+// Something broken in a file of the candidate that no criterion speaks of, with
+// the criterion it stands nearest to. The service lets it fail that criterion
+// (src/engine/judging.ts), so that the work goes back as for any failed one.
+export interface JudgeFinding {
+  criterionId: string;
+  path: string;
+  what: string;
+}
+
+// `findings` is absent in an answer stored before the evaluator was asked for them.
+export type JudgeResponse = { kind: 'verdicts'; verdicts: CriterionVerdict[]; findings?: JudgeFinding[]; usage: UsageEntry[] } | RoleFailure;
 
 // A command the evaluator names to be run, for an adapter whose evaluator names them first and is given what came of
 // them after (Claude Code at judgment): the criterion it serves, the argument vector (no shell) and, optionally, how
@@ -448,7 +458,16 @@ export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>, c
     const missing = [...asked].filter((id) => !seen.has(id));
     if (missing.length > 0) fail(`verdicts must give a verdict for every criterion asked; none is given for ${missing.map((id) => `"${id.slice(0, 80)}"`).join(', ')}`);
   }
-  return { kind: 'verdicts', verdicts, usage };
+  // Several findings may stand nearest to one criterion.
+  const findings = list(value.findings, 'findings').map((item, i): JudgeFinding => {
+    if (!isRecord(item)) fail(`findings[${i}] must be an object`);
+    return {
+      criterionId: criterionId(item.criterionId, `findings[${i}].criterionId`, asked, new Set()),
+      path: text(item.path, `findings[${i}].path`),
+      what: text(item.what, `findings[${i}].what`),
+    };
+  });
+  return { kind: 'verdicts', verdicts, ...(findings.length > 0 ? { findings } : {}), usage };
 }
 
 // The commands the evaluator named, from its answer: `asked` are the criteria it was asked about. An answer out of

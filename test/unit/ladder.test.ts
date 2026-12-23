@@ -114,6 +114,14 @@ test('a failed review stops the work loop at the cap on reviews, and earlier whe
   assert.equal(reviewStop([ab, b, review(2, { A: 'pass', B: 'fail' })], limits)?.kind, 'rounds');
   // Only failures count: an unverified criterion is not "the same failure".
   assert.equal(reviewStop([review(1, { A: 'unverified' }), review(1, { A: 'unverified' })], limits), null);
+  // A fault found beside a criterion is a new one after the criterion's own failure, and the same one again only in the same files.
+  const beside = (path: string): Review => {
+    const r = review(1, { B: 'fail' });
+    return { ...r, criteria: r.criteria.map((c) => ({ ...c, evidence: { tool: 'evaluator', args: { verdict: 'pass', beside: path }, passed: false, observed: '', testedDigest: null, checkedAt: '' } })) };
+  };
+  assert.equal(reviewStop([b, beside('a.ts')], limits), null);
+  assert.equal(reviewStop([beside('a.ts'), beside('b.ts')], limits), null);
+  assert.equal(reviewStop([beside('a.ts'), beside('a.ts')], limits)?.kind, 'no_progress');
   // The count is never reset: past the cap every further failed review stops the loop.
   assert.equal(reviewStop([ab, b, ab, b], limits)?.kind, 'rounds');
 });
