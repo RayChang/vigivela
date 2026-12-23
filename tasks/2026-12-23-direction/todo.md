@@ -1,0 +1,28 @@
+# Direction: a person places the order and gets the result
+
+A questioning session with the user on 2026-12-23 (`grill-with-docs`), after they put the goal in their own words: Vigivela does not compete with a coding agent; it makes one work better, human-not-in-the-loop, so that a person only places the order and gets the result. **Open: rounds go on until every branch is decided. Nothing is built from this before the user confirms the whole.**
+
+## The gap found
+
+| Goal | Today |
+|---|---|
+| Nobody is needed after the order is placed | The basic policy puts `start` and `accept` in `shadow` (`src/project/policy-file.ts`, `BASIC_POLICY_TEXT`): a person decides twice in every order. The pilot's wait of 4 h 43 min came from that setting, so it says nothing on what the system can do |
+| The agent works with all it can do | Codex's instructions and tools are replaced (`src/executor/codex.ts`); no worker may run a command (`kb/wiki/decisions/sandbox-runtime-wall.md`, "The agent still runs no commands") |
+| What is delivered is right | Acceptance reads files and runs commands; nothing opens the result and uses it |
+
+## Decided by the user
+
+Round 1 (2026-12-23, "五題都好"):
+
+1. **When a person may be disturbed.** Questions only while the order is placed. After the start only for: more money, a login, something that cannot be undone, something the owner named as protected.
+2. **When the result cannot be shown to be right.** It is delivered and says plainly which points were not confirmed and how the person can try them. The order does not stop to wait, and nothing unconfirmed is called done.
+3. **Whom the first version serves.** Owners of a Claude Code or Codex subscription who do not read code. The model API stays and works, gets no harness built for it, and `setup` says that results may be poorer.
+4. **Which work first.** Web work with a screen.
+5. **Who does what.** The agent keeps its harness. Vigivela has the order, the safe bounds, acceptance and the record. An ability is taken away only for a written reason of safety, and after a way to keep it was looked for.
+6. **Evolution, added by the user as the fifth duty of Vigivela:** the more orders a project has had, the more exactly it is served.
+
+## What these decisions run against (documents to change with the user's agreement)
+
+- `docs/vigivela-PRD.md`, "A person as the last resort": a person samples results; a criterion that needs a person or a device, and one that cannot be judged, always wait for one (decision 2 delivers instead).
+- Design section 11.2: "The system never changes its own rules" (decision 6; how far is asked in round 2).
+- The basic policy, and section 12 item 8 of the design.
