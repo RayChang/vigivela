@@ -2,7 +2,7 @@
 // at the place that writes it, as an entry of the journal.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JournalEntry, UsageEntry } from '../../src/core/contracts.ts';
 import { newId } from '../../src/core/ids.ts';
@@ -11,13 +11,14 @@ import { Engine, type Fault, type ProcessControl } from '../../src/engine/engine
 import type { Rules, RulesSource } from '../../src/engine/ladder.ts';
 import { SwitchableWall, type Wall } from '../../src/engine/wall.ts';
 import type { ExecutorAdapter } from '../../src/executor/adapter.ts';
-import type { ProcessRecord } from '../../src/executor/process.ts';
+import { isRunning, startToken, type ProcessRecord } from '../../src/executor/process.ts';
 import { completeRules, parsePolicyValue } from '../../src/project/policy-file.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
 import { insertAttempt, recordAttemptProcess } from '../../src/store/engine.ts';
 import { JournalKeeper, listEntries } from '../../src/store/journal.ts';
 import { closeWall, lookForWallAgain } from '../../src/service/server.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
+import { insertTryout } from '../../src/store/tryouts.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { seedOrder, seedProject } from '../helpers/waiting-orders.ts';
 
@@ -82,7 +83,7 @@ interface Rig {
   errors: (kind: string) => JournalEntry[];
 }
 
-async function rig(o: { faults?: Fault[]; executor?: ExecutorAdapter; rules?: RulesSource; log?: (message: string) => void; processes?: ProcessControl } = {}): Promise<Rig> {
+async function rig(o: { faults?: Fault[]; executor?: ExecutorAdapter; wall?: Wall; rules?: RulesSource; log?: (message: string) => void; processes?: ProcessControl } = {}): Promise<Rig> {
   const dir = await makeTempDir('vgv-errors-');
   const db = openDatabase(join(dir, 'test.db'));
   const now = (): string => new Date().toISOString();
@@ -101,7 +102,7 @@ async function rig(o: { faults?: Fault[]; executor?: ExecutorAdapter; rules?: Ru
     now,
     faults: new Set(o.faults ?? []),
     workBase,
-    wall: WALL,
+    wall: o.wall ?? WALL,
     rules: o.rules ?? (() => null),
     errors: keeper,
     ...(o.processes ? { processes: o.processes } : {}),
@@ -319,4 +320,91 @@ test('a wall that cannot be looked for again, and one that cannot be closed, are
   assert.equal(closed.length, 1);
   isServiceError(closed[0] as JournalEntry, 'error.wall_not_closed', null);
   assert.ok(r.logs.includes('wall: could not be closed: the helper would not end'));
+});
+
+// --- A try-out whose process cannot be recorded -------------------------------------------------------------------------
+
+// Starts a process as it is, in the directory it is shown: these tests are about its record, not about confinement.
+const OPEN_WALL: Wall = { ...WALL, wrap: (argv, view, env) => Promise.resolve({ argv: [...argv], cwd: view.root, env, label: 'stand-in', release: () => {} }) };
+
+function openTryout(db: Database): string {
+  const tryoutId = newId('try');
+  insertTryout(db, { tryoutId, candidate: '{}', requestedBy: 'ann', saveAsDefault: false, startedAt: new Date().toISOString() });
+  return tryoutId;
+}
+
+// The database refuses to write one column of a try-out from here on.
+const refuse = (db: Database, column: string, when = '1'): void => {
+  db.exec(`CREATE TRIGGER refuse_${column} BEFORE UPDATE OF ${column} ON tryouts WHEN ${when} BEGIN SELECT RAISE(ABORT, 'the store failed'); END`);
+};
+
+test.each(['process_ended_at', 'account_fingerprint'])('a try-out whose %s cannot be written still ends: its process is gone, its directory too, and a stop of the service does not wait for it', async (column) => {
+  const r = await rig({ wall: OPEN_WALL });
+  const tryoutId = openTryout(r.db);
+  // Recording a start clears the end in the same statement, which must go through; a stand-in's account is written as none.
+  refuse(r.db, column, column === 'process_ended_at' ? 'NEW.process_ended_at IS NOT NULL' : '1');
+  let pid = 0;
+  const adapter: ExecutorAdapter = {
+    ...standIn(),
+    tryout: async (_limit, tools) => {
+      pid = (await tools.spawn(['sleep', '291'])).pid;
+      return { kind: 'failed', failure: 'other', detail: 'over', tokens: null };
+    },
+  };
+  await assert.rejects(r.engine.runTryout(tryoutId, adapter, 60), /the store failed/);
+  assert.equal(startToken(pid), null, 'the process is gone');
+  assert.equal(existsSync(join(r.workBase, tryoutId)), false, 'the directory is gone');
+  const stopped = await Promise.race([r.engine.stop().then(() => 'stopped'), new Promise((resolve) => setTimeout(resolve, 3_000, 'waits'))]);
+  assert.equal(stopped, 'stopped');
+});
+
+test('a process whose start cannot be recorded is gone before the directory it ran in is', async () => {
+  const r = await rig({ wall: OPEN_WALL });
+  const tryoutId = openTryout(r.db);
+  refuse(r.db, 'process');
+  const dir = join(r.workBase, tryoutId);
+  const ready = join(await makeTempDir('vgv-ready-'), 'ready');
+  // The trigger keeps the record out of the database, so the process is found by the record it was to have.
+  const seen: ProcessRecord[] = [];
+  const query = r.db.query.bind(r.db);
+  r.db.query = ((sql: string) => {
+    const statement = query(sql);
+    if (!sql.startsWith('UPDATE tryouts SET process = ?')) return statement;
+    return {
+      run: (json: string, id: string): unknown => {
+        seen.push(JSON.parse(json) as ProcessRecord);
+        // The store fails once the process no longer minds a SIGTERM, so that its stop takes a while.
+        for (let i = 0; i < 500 && !existsSync(ready); i++) Bun.sleepSync(10);
+        return statement.run(json, id);
+      },
+    };
+  }) as typeof r.db.query;
+  const adapter: ExecutorAdapter = {
+    ...standIn(),
+    tryout: async (_limit, tools) => {
+      await tools.spawn(['sh', '-c', `trap '' TERM; : > "$1"; sleep 292`, 'sh', ready]);
+      return { kind: 'failed', failure: 'other', detail: 'not reached', tokens: null };
+    },
+  };
+  // The kill takes a moment to be carried out, as on a machine under load.
+  const kill = process.kill.bind(process);
+  process.kill = ((pid: number, signal?: string | number) => {
+    if (signal !== 'SIGKILL') return kill(pid, signal);
+    setTimeout(() => {
+      try {
+        kill(pid, signal);
+      } catch {} // It is already gone.
+    }, 200);
+    return true;
+  }) as typeof process.kill;
+  cleanups.push(async () => {
+    process.kill = kill;
+  });
+  const response = await r.engine.runTryout(tryoutId, adapter, 60);
+  const started = seen[0];
+  assert.ok(started, 'a process was started');
+  // Read at once, before anything else can run: the call has returned, so nothing of it may run.
+  assert.equal(isRunning(started), false, 'the process outlived its call');
+  assert.equal(existsSync(dir), false);
+  assert.deepEqual([response.kind, response.kind === 'failed' ? response.detail : null], ['failed', 'the store failed']);
 });

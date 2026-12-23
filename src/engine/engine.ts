@@ -992,15 +992,26 @@ export class Engine {
     } catch (error) {
       return { kind: 'failed', failure: 'error', detail: (error as Error).message, tokens: null };
     } finally {
-      call.settle();
-      transaction(this.db, () => recordTryoutAccount(this.db, tryoutId, accountOf(adapter)));
-      if (agent) { controller.abort(); await agent.close(); }
-      // Nothing the try-out started may keep running, and its directory goes only once that is so.
-      await spawned.end(() => {
-        if (empty.made !== null) this.dropWorkCopy(empty.made);
-      });
-      this.tryouts.delete(tryoutId);
-      finished();
+      // Each step is made even when the one before it raised (the store): nothing the try-out started may keep running,
+      // and a stop of the service waits for `finished`.
+      try {
+        call.settle();
+        transaction(this.db, () => recordTryoutAccount(this.db, tryoutId, accountOf(adapter)));
+      } finally {
+        try {
+          if (agent) { controller.abort(); await agent.close(); }
+        } finally {
+          try {
+            // Its directory goes only once nothing of it runs.
+            await spawned.end(() => {
+              if (empty.made !== null) this.dropWorkCopy(empty.made);
+            });
+          } finally {
+            this.tryouts.delete(tryoutId);
+            finished();
+          }
+        }
+      }
     }
   }
 
@@ -1266,21 +1277,21 @@ export class Engine {
     // With a duplex agent, keep the wall lease until the recorded group is
     // settled, even if its leader has already closed both output pipes.
     if (!started.channel) void started.exited.then(walled.release, walled.release);
-    try {
-      home.record(started.record);
-    } catch (error) {
-      // An unrecorded process could not be found after a restart: stop it now.
-      void stopGroup(started.record, 0).finally(() => {
-        if (started.channel) { started.release(); walled.release(); }
-      });
-      throw error;
-    }
     if (started.channel) {
       const release = started.release;
       started.release = () => { release(); walled.release(); };
     }
+    // The call's child from here on, recorded or not: its end waits until the group is gone (settleChild), and only
+    // then gives back what it ran in.
     this.children.set(home.id, started);
     void started.ended.then(() => this.exitedChildren.add(started));
+    try {
+      home.record(started.record);
+    } catch (error) {
+      // An unrecorded process could not be found after a restart: stop it now.
+      void stopGroup(started.record, 0);
+      throw error;
+    }
     this.log(`${whose(home)}: ${home.what} ${home.id} started executor process ${started.record.pid} (${started.record.executable})`);
     // Stopping the call starts stopping the group at once; the call itself
     // returns only once the group is gone (settleChild).
