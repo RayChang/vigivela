@@ -9,6 +9,7 @@ import { CODEX_LOGIN_PENDING, codexLoginEnvironment } from '../../src/executor/c
 import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
 import { bridgePrefix } from '../helpers/wall.ts';
 import { Turns } from '../../src/engine/turns.ts';
+import { openDatabase } from '../../src/store/database.ts';
 import { CodexAccount } from '../../src/service/codex-account.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
@@ -248,6 +249,32 @@ test('a look at the Codex account waits for the preparation under way', async ()
   assert.equal(found.version, CODEX_VERSION);
   assert.equal(found.status, 'login_required');
   assert.match(launch, /no usable Codex login/);
+});
+
+test('a look at the Codex account does not wait for the call that holds the login', async () => {
+  const dir = realpathSync(await makeTempDir('vgv-codex-busy-'));
+  const login = join(dir, 'state', 'login');
+  mkdirSync(login, { recursive: true, mode: 0o700 });
+  writeFileSync(join(login, 'auth.json'), 'synthetic fixture grant', { mode: 0o600 });
+  const program = join(dir, 'codex');
+  writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, '../helpers/fake-codex.ts')}' --fixture-home '${login}' "$@"\n`, { mode: 0o700 });
+  const db = openDatabase(join(dir, 'vigivela.db'));
+  try {
+    const home = { ok: true as const, dir: login, enclosing: join(dir, 'state'), present: true };
+    const account = new CodexAccount({
+      home, recheck: () => home, policy: () => ({ kind: 'fixture', program, version: CODEX_VERSION, read: [], release() {} }), prepared: async () => {}, closed: () => false, unprepared: () => null,
+      env: process.env, scratch: join(dir, 'work'), accountKeyPath: join(dir, 'key'), hidden: [], wall: versionWall([]), turns: new Turns(), db, recovered: true,
+    });
+    const call = await account.launch();
+    const second = account.launch();
+    // The login is held, and another call waits for it: this would wait for both.
+    assert.deepEqual([(await account.look()).status, (await account.look()).billingSource], ['ready', 'subscription:plus']);
+    call.release!();
+    (await second).release!();
+    assert.equal((await account.look()).status, 'ready');
+  } finally {
+    db.close();
+  }
 });
 
 test('with native Codex not released, preparing again never stages anything, and the fixture is held', async () => {

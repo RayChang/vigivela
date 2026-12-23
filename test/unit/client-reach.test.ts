@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
-import { probe } from '../../src/client/client.ts';
+import { probe, rpc } from '../../src/client/client.ts';
 import type { VigivelaPaths } from '../../src/core/paths.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
@@ -29,6 +29,14 @@ async function listening(socketPath: string): Promise<void> {
 }
 
 const asRoot = process.getuid?.() === 0;
+
+test('a service that does not answer in time is said to be late, not to have closed the connection', async () => {
+  const socketPath = join(await makeTempDir('vgv-reach-'), 'vigivela.sock');
+  const server = createServer((c) => c.resume());
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()));
+  await assert.rejects(rpc(socketPath, 'health', {}, 50), /did not answer within 50 ms/);
+});
 
 test('no socket at the path is no service, and the client may start one', async () => {
   const dir = await makeTempDir('vgv-reach-');

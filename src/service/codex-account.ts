@@ -4,6 +4,7 @@
 // disabled until the owner accepts the remaining live qualification.
 import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { findProgram, type Wall } from '../engine/wall.ts';
 import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
@@ -85,6 +86,8 @@ export class CodexAccount {
   private readonly deps: Deps;
   private readonly fingerprints = new WeakMap<ClaudeCodeHost, string>();
   private readonly homesInUse = new Map<string, Promise<void>>();
+  // The account the call that holds a login now was started with.
+  private readonly serving = new Map<string, ClaudeCodeHost>();
   private readonly controls = new Set<Promise<unknown>>();
   private readonly children = new Set<StartedChild>();
   private stopping = false;
@@ -167,7 +170,8 @@ export class CodexAccount {
       const account = await this.probeOnce(home.dir);
       if (account.status !== 'ready') throw new CodexFailure(account.status === 'login_required' ? 'login' : 'other', account.detail ?? 'Codex account preflight failed.');
       const plan = this.plan(home.dir, 'inference');
-      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...plan.needs, environment: plan.environment }, accountFingerprint: this.fingerprints.get(account) ?? null, release };
+      this.serving.set(home.dir, account);
+      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...plan.needs, environment: plan.environment }, accountFingerprint: this.fingerprints.get(account) ?? null, release: () => { this.serving.delete(home.dir); release(); } };
     } catch (error) {
       release();
       throw error;
@@ -225,6 +229,18 @@ export class CodexAccount {
     this.stopping = true;
     await Promise.allSettled([...this.children].map(child => stopGroup(child.record, 0)));
     await Promise.allSettled([...this.controls]);
+  }
+
+  // What a person is shown of the account. A call can hold the login for minutes, and was started only once the account
+  // was found ready: that is the answer then, and the look does not wait for the call to end.
+  async look(): Promise<ClaudeCodeHost> {
+    await this.prepared();
+    for (let home = this.home(); this.enabled && home.ok && this.homesInUse.has(home.dir); home = this.home()) {
+      const found = this.serving.get(home.dir);
+      if (found) return found;
+      await delay(100);
+    }
+    return this.probe();
   }
 
   async probe(dir?: string): Promise<ClaudeCodeHost> {

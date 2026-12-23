@@ -163,7 +163,7 @@ export class ExecutorRegistry {
   async connections(projectId: string | null): Promise<Connections> {
     const [claudeCode, modelApi] = await Promise.all([this.probeClaudeCode(), this.modelApi(projectId, projectId === null ? undefined : latestExecutorChoice(this.db, projectId))]);
     // Once Codex is released it is reported even when it cannot be used, with the reason, so doctor and the choice of executor tell it.
-    const codex = this.codex && (this.codex.enabled || !this.codex.closed) ? { executor: CODEX_CLI, ...await this.codex.probe() } : undefined;
+    const codex = this.codex && (this.codex.enabled || !this.codex.closed) ? { executor: CODEX_CLI, ...await this.codex.look() } : undefined;
     return { claudeCode, modelApi, ...(codex ? { codex } : {}), list: [{ executor: CLAUDE_CODE, ...claudeCode }, modelApi, ...(codex ? [codex] : [])] };
   }
 }

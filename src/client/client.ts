@@ -123,8 +123,9 @@ function exchange(socketPath: string, line: string, timeoutMs: number): Promise<
       end();
     };
     const limit = setTimeout(() => {
-      socket?.terminate();
+      // Settled first: the end of the connection is told at once, and would be taken for an answer that never came.
       settle(() => reject(new VigivelaError('service_unavailable', `The service did not answer within ${timeoutMs} ms.`)));
+      socket?.terminate();
     }, timeoutMs);
     const send = (s: Socket<undefined>): void => {
       while (sent < out.length) {
