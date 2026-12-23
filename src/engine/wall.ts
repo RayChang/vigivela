@@ -376,7 +376,11 @@ export interface BwrapOptions {
 export function bwrapCommand(options: BwrapOptions, argv: readonly string[], view: WallView, read: readonly string[] = []): { argv: string[]; label: string } {
   const [name, ...rest] = argv;
   if (!name) throw new Error('A process needs a command.');
-  const program = programFor(name, options, view);
+  // The project is shown at its own path. Where what the process asked for lies there too (the repository an order's
+  // worktree was made from), what is shown as the project is where it really is, as behind the sandbox runtime wall.
+  const root = view.source !== view.root && read.some((file) => within(file, view.root)) ? realPath(view.source) : view.root;
+  const found = programFor(name, options, view);
+  const program = { ...found, inside: within(found.inside, view.root) ? join(root, relative(view.root, found.inside)) : found.inside };
   const args = systemArgs(options.home);
   // Each directory shown: the name it has behind the wall, and what is mounted there.
   const shown: [name: string, source: string][] = SYSTEM_DIRS.map((dir) => [dir, dir]);
@@ -389,8 +393,8 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
   if (program.bind !== null) args.push('--ro-bind', program.bind, program.bind);
   // What this one process must find of the user's, where it is.
   for (const file of read) if (existsSync(file)) args.push('--ro-bind', file, file);
-  args.push(view.writable ? '--bind' : '--ro-bind', view.source, view.root);
-  shown.push([view.root, view.source]);
+  args.push(view.writable ? '--bind' : '--ro-bind', view.source, root);
+  shown.push([root, view.source]);
   // What must never be seen stays hidden even where it lies inside the
   // project or a listed path: an empty directory takes its place. Where it
   // lies is judged by real location, so a path through a link hides nothing
@@ -409,7 +413,7 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
       args.push(...(isFile(hidden) ? ['--ro-bind', '/dev/null', at] : ['--tmpfs', at]));
     }
   }
-  args.push('--chdir', view.root, '--', program.inside, ...rest);
+  args.push('--chdir', root, '--', program.inside, ...rest);
   return { argv: [options.bwrap, ...args], label: name };
 }
 

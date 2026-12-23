@@ -1,6 +1,7 @@
 // The wall's command line: what a process behind it is shown, and what it is not.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bwrapCommand, detectWall, findProgram, SwitchableWall, walledEnvironment, WallRefusal, writeApart, type BwrapOptions, type Wall, type WalledCommand, type WallView } from '../../src/engine/wall.ts';
@@ -82,6 +83,29 @@ test('a program outside what is shown is shown by itself; a listed path is shown
   const listed = bwrapCommand({ ...p.options, read: [p.tools] }, ['mytool'], view);
   assert.ok(mounts(listed.argv).includes(`--ro-bind ${p.tools} ${p.tools}`));
   assert.equal(mounts(listed.argv).includes(`--ro-bind ${tool} ${tool}`), false, 'already shown');
+});
+
+test('an order in a worktree of its own: git works behind the wall, with the repository beside it to read and nothing else of the project', async () => {
+  const p = await place();
+  const git = (cwd: string, ...args: string[]): void => assert.equal(spawnSync('git', ['-c', 'user.name=o', '-c', 'user.email=o@example.invalid', ...args], { cwd }).status, 0, args.join(' '));
+  git(p.root, 'init', '-q', '-b', 'main');
+  git(p.root, 'add', '-A');
+  git(p.root, 'commit', '-q', '-m', 'first');
+  const tree = join(p.state, 'orders/ord_1/tree');
+  git(p.root, 'worktree', 'add', '-q', '-b', 'vigivela/ord_1', tree);
+  writeFileSync(join(p.root, 'mine.txt'), 'of the owner, not committed\n');
+  const repository = join(p.root, '.git');
+  // The order's directory lies in the service's own, which is hidden: it is what is shown as the project.
+  const options = { ...p.options, hidden: [join(p.state, 'work')] };
+  const walled = bwrapCommand(options, ['sh', '-c', `git log -1 --format=%s && git status --porcelain && ls && ls '${p.root}'; ./scripts/check.sh && echo ran; touch '${repository}/x' 2>/dev/null || echo closed`], { root: p.root, source: tree, writable: false }, [repository]);
+  assert.ok(mounts(walled.argv).includes(`--ro-bind ${repository} ${repository}`));
+  assert.ok(mounts(walled.argv).includes(`--ro-bind ${tree} ${tree}`), 'shown where it really is, else it would cover the repository');
+  assert.equal(mounts(walled.argv).at(-1), `--chdir ${tree}`);
+  const asked = bwrapCommand(options, ['./scripts/check.sh'], { root: p.root, source: tree, writable: false }, [repository]);
+  assert.deepEqual(asked.argv.slice(asked.argv.indexOf('--') + 1), [join(tree, 'scripts/check.sh')]);
+  if (MAC) return;
+  const run = spawnSync(walled.argv[0] ?? '', walled.argv.slice(1), { cwd: tree, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: p.options.home } });
+  assert.equal(run.stdout, 'first\nscripts\nran\nclosed\n', run.stderr);
 });
 
 test('a program given as a path is taken from the project path, and one that is not there cannot start', async () => {
