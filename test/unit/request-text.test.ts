@@ -33,7 +33,7 @@ test('the text says what it does, what was not confirmed before what was, and na
       '## What this does\n\n- Let the menu close on a phone.\n- `src/menu.tsx`: The menu closes; see @\u200bsomeone and #\u200b12',
       '## Not confirmed\n\n- The menu closes: it was checked that the text is in the file, not that it works.\n- The tests pass: the menu on a phone',
       "## Confirmed\n\n- The menu closes (checked by the program)\n- It looks right on a phone (judged by a second AI)\n- The tests pass (checked by the project's own check)",
-      '## How to have a look\n\nGet the branch `vigivela/ord_1` and start the project as you always do.',
+      '## How to have a look\n\nOn the machine it was made on, `vigivela open ord_1` starts it. Elsewhere, get the branch `vigivela/ord_1` and start the project as you always do.',
       'Vigivela-Order: ord_1',
     ].join('\n\n'),
   );
@@ -62,6 +62,13 @@ test('what nothing confirmed comes with how to try it and what the second look s
   const half = { ...report, finalReview: { ...report.finalReview, looks: [{ look: 1, evaluator: 'evaluator:a:m', model: null, why: null }, { look: 2, evaluator: 'evaluator:a:n', model: null, why: null, unsettled: ['B'] }] } } as unknown as DeliveryReport;
   assert.match(asMarkdown(requestText(half, order('Let the menu close.'), 'x')), /^## Please note\n\nOne AI that looked at this result could not settle: It looks right on a phone\n\n## What this does/);
   assert.match(asMarkdown(requestText(half, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n有一個看過這份成果的 AI 無法判斷：It looks right on a phone\n\n/);
+});
+
+test('where more than 1 in 10 of the last results had a fault, each request says so first', () => {
+  const text = (goal: string, tooMany: boolean): string => asMarkdown(requestText(report, order(goal), 'x', { orders: 12, faults: 2, tooMany }));
+  assert.match(text('Let the menu close.', true), /^## Please note\n\nOf the last 12 results taken in here, 2 had a fault: more than 1 in 10\.\n\n## What this does/);
+  assert.match(text('讓選單可以關閉', true), /^## 請注意\n\n這個專案最近收下的 12 份成果裡，有 2 份被發現有錯，超過十分之一。\n\n/);
+  assert.match(text('Let the menu close.', false), /^## What this does/);
 });
 
 test('for a push option it is one line of HTML; nothing in it is read as markup', () => {

@@ -260,13 +260,13 @@
       "raisedLimits": []
     },
     "test/integration/drill-order-branch.test.ts": {
-      "covers": "An order whose owner chose branches works in a git worktree of its own and is taken in, returned, refused on a conflict, cancelled, refused by git at the commit, or stopped hard at each step, with the owner's own files as they left them.",
+      "covers": "An order whose owner chose branches works in a git worktree of its own and is taken in, returned, refused on a conflict, cancelled, refused by git at the commit, or stopped hard at each step, with the owner's own files as they left them. The owner looks at the waiting result with `vigivela open` in a terminal, and Ctrl+C ends its page and all it started.",
       "whyNotUnit": "It needs the built service with its workflow, checks that run git behind the wall, the owner's repository on disk, and a service killed between git's step and the record of it; what git does step by step is in test/unit/repository.test.ts.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-order-request.test.ts": {
-      "covers": "An order whose owner chose a remote starts from the main line there and is pushed as a request, with git alone, with a password typed in the owner's terminal, with a token of the project's own, or with gh; it closes once merged there, waits where a secret is found, the server is away or the branch is gone, is sent once after a hard stop, and goes on with what somebody else added.",
+      "covers": "An order whose owner chose a remote starts from the main line there and is pushed as a request, with git alone, with a password typed in the owner's terminal, with a token of the project's own, or with gh; it closes once merged there, waits where a secret is found, the server is away or the branch is gone, is sent once after a hard stop, and goes on with what somebody else added. A fault told with `vigivela fault` stands at the top of the next request and in `vigivela numbers`.",
       "whyNotUnit": "It needs the built service and CLI in separate processes, a git server that asks for a password in a real terminal, and a service killed between the push and the record of it; what git and the programs do step by step is in test/unit/remote.test.ts and test/unit/programs.test.ts.",
       "services": 3,
       "raisedLimits": []

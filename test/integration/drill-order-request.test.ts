@@ -7,7 +7,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ConfigView, ErrorRecord, InitResult, OrderStatus, PushResult, SubmissionResult } from '../../src/core/contracts.ts';
+import type { ConfigView, ErrorRecord, InitResult, NumbersView, OrderStatus, PushResult, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, hasScript, makeTempDir, openTerminal, queryDb, runCli, startService } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
@@ -311,6 +311,10 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   const merged = (await report(d, one)).report;
   assert.deepEqual([merged?.delivery?.request?.seen, merged?.delivery?.takenIn], ['told', merge]);
 
+  // A fault is found in it: every further request says that too many had one.
+  const told = await runCli(d.sb, d.project, ['fault', one, 'The line is wrong.']);
+  assert.deepEqual([told.code, told.stdout.split(' It counts')[0]], [0, `Recorded: order ${one} had a fault.`]);
+
   // gh fails when the request is to be made: the branch is there, the owner can open it, and gh makes it at the next look.
   const second = await submit(d, 'Change the line again');
   const proposed = await until(d, second, 'the proposal', pendingKind('approve_revision'));
@@ -318,7 +322,10 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   await decideOk(d, 'approve', second, proposed.stateVersion);
   assert.match((await waits(d, second, 'request_to_open')).waiting?.detail ?? '', /Its pull request is not opened yet \(gh: HTTP 502: Bad Gateway\)\./);
   gh.fail(null);
-  await waits(d, second, 'request_open');
+  const back = await waits(d, second, 'request_open');
+  assert.match(gh.requests()[1]?.body ?? '', /^## Please note\n\nThe last result taken in here had a fault\./);
+  const early = await runCli(d.sb, d.project, ['fault', second, 'The line is wrong.']);
+  assert.match(early.stderr, new RegExp(`order ${second} still waits for you\\. To have it put right: vigivela return ${second} "<what is wrong>" --at ${back.stateVersion}\\n$`));
   gh.change((all) => Object.assign(all[1] ?? {}, { state: 'CLOSED' }));
   assert.equal((await until(d, second, 'closure', inState('closed'))).outcome, 'cancelled');
   assert.match((await report(d, second)).report?.reason ?? '', /^The pull request was closed at GitHub without a merge \(https:\/\/service\.example\/owner\/app\/pull\/2\)\./);
@@ -329,4 +336,10 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   const cancelled = await decide(d, 'cancel', third, waiting.stateVersion, 'No.');
   assert.equal(cancelled.json<{ note?: string }>().note, 'Its pull request at GitHub is closed: https://service.example/owner/app/pull/3. Its branch is still there.');
   assert.deepEqual(gh.requests().map((r) => r.state), ['MERGED', 'CLOSED', 'CLOSED']);
+
+  const numbers = await runCli(d.sb, d.project, ['numbers', '--json']);
+  const v = numbers.json<NumbersView>();
+  assert.deepEqual(v.orders.map((o) => [o.orderId, o.stops, o.fault?.kind]), [[third, [], 'not_taken_in'], [second, [], 'not_taken_in'], [one, [], 'told']]);
+  assert.deepEqual([v.alone, v.right, v.open, v.withdrawn, v.recent], [3, 0, 0, 0, { orders: 1, faults: 1, tooMany: true }]);
+  assert.match((await runCli(d.sb, d.project, ['numbers'])).stdout, /\n {4}a fault was told later: The line is wrong\.\n$/);
 });

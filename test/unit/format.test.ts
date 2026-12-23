@@ -230,7 +230,7 @@ test('audits: a marked order is listed with how it was accepted and the command 
       { schemaVersion: SCHEMA_VERSION, orderId: ORDER, projectId: PROJECT, count: 2, markedAt: 'm', lookedAt: null, finding: null, closedAt: 'c', acceptedBy: 'no_judgment' },
     ],
   };
-  assert.equal(auditsView(view).split('\n')[1], `Order ${ORDER}: closed c, accepted with no criterion a person or the evaluator judges; marked at m (count 2). When you have looked: vigivela audits done ${ORDER}`);
+  assert.equal(auditsView(view).split('\n')[1], `Order ${ORDER}: closed c, accepted with no criterion a person or the evaluator judges; marked at m (count 2). When you have looked: vigivela audits done ${ORDER}, or, where something is wrong: vigivela fault ${ORDER} "<what is wrong>"`);
 });
 
 // --- Signing in for Vigivela (login renewal, task 6) ---

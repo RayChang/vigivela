@@ -116,6 +116,8 @@ test('what only the second look fails again after the correction stays open; a n
   assert.equal(reviewStop([review(once), review(once)], limits)?.kind, 'no_progress');
 });
 
+const NAMED = [{ id: 'J', expected: 'It reads\n well.' }];
+
 test('a point neither could judge stays open, one the second could is settled, and what programs check is looked at too', async () => {
   const ways = (first: Said, second: Said): Way[] => [{ model: 'mid', says: [first] }, { model: 'big', says: [second] }];
   assert.equal(results((await play(WORK, ways('cannot_judge', 'cannot_judge'))).looks).J, 'pending');
@@ -126,12 +128,13 @@ test('a point neither could judge stays open, one the second could is settled, a
     const one = looked((await play(WORK, ways(first, second))).looks);
     assert.deepEqual(one.looks.map((l) => l.unsettled), which === 'first' ? [['J'], undefined] : [undefined, ['J']]);
     assert.equal(one.conclusion.reason, `No fault was found at either look. The ${which} look could not settle J.`);
-    assert.equal(acceptedWords(one).passed, `The result passed every criterion (the ${which} look could not settle J)`);
+    assert.equal(acceptedWords(one, NAMED).passed, `The result passed every criterion (the ${which} look could not settle "It reads well")`);
   }
   assert.equal(looked((await play(WORK, ways('pass', 'pass'))).looks).conclusion.reason, 'No fault was found at either look.');
   const neither = looked((await play(WORK, ways('cannot_judge', 'cannot_judge'))).looks);
   assert.equal(neither.conclusion.reason, 'No fault was found at either look. Not confirmed: J.', 'said once, as what nobody confirmed');
-  assert.equal(acceptedWords(neither).passed, 'The result passed everything that could be checked (not confirmed: J)');
+  assert.equal(acceptedWords(neither, NAMED).passed, 'The result passed everything that could be checked (not confirmed: "It reads well")', 'in words: a letter says nothing to the owner');
+  assert.match(acceptedWords(neither, []).passed, /\(not confirmed: J\)$/);
 
   const tools = await play(agreed([byProgram]), [{ model: 'mid', says: [] }, { model: 'big', says: ['cannot_judge'] }]);
   assert.deepEqual(tools.asked, ['2:big'], 'the first has no question');

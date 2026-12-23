@@ -177,7 +177,7 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
-import { acceptedWords, evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
+import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
 import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
 import { lookTwice, type Looker, type Looks } from './two-looks.ts';
@@ -193,7 +193,7 @@ import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFi
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
-import { closeOrder, type CloseInput } from './report.ts';
+import { closeOrder, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
 import { foundWords } from './secret-search.ts';
 import type { CommitResult, TakeResult } from './repository.ts';
@@ -3860,7 +3860,7 @@ export class Engine {
         // Everything asked for was there already.
         closeOrder(
           this.db,
-          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: `${acceptedWords(review).passes}, and the order changed no file: there is nothing to take in.` },
+          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: `${resultWords(this.db, row).passes}, and the order changed no file: there is nothing to take in.` },
           now,
         );
         this.markForAudit(row, now);
@@ -3880,8 +3880,8 @@ export class Engine {
           payload: { branch: tree.branch, commit: made.commit, ignored: made.ignored },
           pendingDecision: { kind: 'take_in', branch: tree.branch, commit: made.commit, mainLine: tree.mainLine, commands: ['take', 'return', 'cancel'] },
           waiting: sent
-            ? requestWait(offered, sent, filesOf(this.db, row), acceptedWords(review).passed)
-            : { cause: 'not_taken_in', detail: `${acceptedWords(review).passed} and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
+            ? requestWait(offered, sent, filesOf(this.db, row), resultWords(this.db, row).passed)
+            : { cause: 'not_taken_in', detail: `${resultWords(this.db, row).passed} and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
           step: 'deliver',
         },
         now,
@@ -3967,7 +3967,7 @@ export class Engine {
             kind: 'merged',
             code: 'taken_in',
             actor: SERVICE_ACTOR,
-            reason: `${acceptedWords(listReviews(this.db, row.orderId, row.revision).at(-1)).passes}, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`,
+            reason: `${resultWords(this.db, row).passes}, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`,
             payload: { branch: tree.branch, mainLine: tree.mainLine, commit: merged.commit, how: merged.how, added: merged.added },
           },
           now,
@@ -3975,7 +3975,7 @@ export class Engine {
         this.markForAudit(row, now);
         return;
       }
-      const waiting = requestWait(tree, request, filesOf(this.db, row), acceptedWords(listReviews(this.db, row.orderId, row.revision).at(-1)).passed);
+      const waiting = requestWait(tree, request, filesOf(this.db, row), resultWords(this.db, row).passed);
       if (waiting.cause === row.waiting?.cause) return;
       transition(
         this.db,

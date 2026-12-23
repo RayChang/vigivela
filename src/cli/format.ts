@@ -1,6 +1,11 @@
 // Human-readable output. Every command also has a --json form that prints the
 // public record unchanged; these functions only render it for people.
 import type {
+  FoundFault,
+  NumberedOrder,
+  NumbersView,
+  ObservationResult,
+  OpenView,
   Authorization,
   AutonomyReport,
   CheckToolName,
@@ -138,7 +143,7 @@ export function changedForm(before: WorkOrder, now: WorkOrder): string {
       const old = former.get(name) ?? [];
       const said = new Set(old.map((item) => item.text));
       const kept = new Set(items.map((item) => item.is));
-      const lines = [...items.filter((item) => !said.has(item.text)).map(formItem), ...old.filter((item) => !kept.has(item.is)).map((item) => `    no longer: ${item.is.replace(/^- /, '')}`)];
+      const lines = [...items.filter((item) => !said.has(item.text)).map(formItem), ...old.filter((item) => !kept.has(item.is)).map((item) => `    no longer: ${item.is.replace(/^- /, '').replaceAll('\n', '\n      ')}`)];
       return lines.length === 0 ? [] : [`  ${name}`, ...lines];
     })
     .join('\n');
@@ -528,10 +533,62 @@ export function auditsView(v: AuditsView): string {
   if (v.audits.length === 0) lines.push('No marked order is waiting for a look.');
   for (const a of v.audits) {
     const how = a.acceptedBy === 'evaluator' ? 'accepted by the evaluator' : 'accepted with no criterion a person or the evaluator judges';
-    lines.push(`Order ${a.orderId}: closed ${a.closedAt ?? 'at an unknown time'}, ${how}; marked at ${a.markedAt} (count ${a.count}). When you have looked: vigivela audits done ${a.orderId}`);
+    lines.push(`Order ${a.orderId}: closed ${a.closedAt ?? 'at an unknown time'}, ${how}; marked at ${a.markedAt} (count ${a.count}). When you have looked: vigivela audits done ${a.orderId}, or, where something is wrong: vigivela fault ${a.orderId} "<what is wrong>"`);
   }
   return lines.join('\n');
 }
+
+// What was recorded of a fault found later, and what follows from it.
+export function faultRecorded(o: ObservationResult): string {
+  return [
+    `Recorded: order ${o.orderId} had a fault. It counts in vigivela numbers, and puts nothing right by itself: for that, place an order that says what is wrong (vigivela submit).`,
+    ...(o.held ? ['The result had been accepted without you, so from now on every result of this project is yours to judge, until you accept a policy again (vigivela policy).'] : []),
+  ].join('\n');
+}
+
+const AIM = 8;
+
+const FAULTS: Record<FoundFault['kind'], string> = { told: 'a fault was told later', sent_back: 'you sent the result back', not_taken_in: 'nothing of it was taken in' };
+
+function numberedLines(o: NumberedOrder): string[] {
+  const said = o.fault?.what?.trim().replace(/\s+/g, ' ');
+  return [
+    `  ${o.orderId}  ${o.closedAt.slice(0, 10)}  ${o.goal}`,
+    ...(o.stops.length > 0 ? [`    waited for you: ${o.stops.join('; ')}`] : []),
+    ...(o.fault ? [`    ${FAULTS[o.fault.kind]}${said ? `: ${said}` : ''}`] : []),
+    ...(o.young ? ['    taken in less than two weeks ago: a fault may still turn up'] : []),
+  ];
+}
+
+export function numbersView(v: NumbersView): string {
+  const n = v.orders.length;
+  const left = [...(v.withdrawn > 0 ? [`${v.withdrawn} you withdrew before anything was delivered`] : []), ...(v.open > 0 ? [`${v.open} still open`] : [])];
+  const notCounted = left.length > 0 ? [`Not counted: ${left.join(', ')}.`] : [];
+  if (n === 0) return [`No order of project ${v.projectId} has ended yet, so there is nothing to count.`, ...notCounted].join('\n');
+  const young = v.orders.filter((o) => o.young).length;
+  const aim = n === 10 ? ` (the aim is ${AIM})` : '';
+  const { orders, faults, tooMany } = v.recent;
+  return [
+    n === 10 ? `The last 10 orders of project ${v.projectId}` : `The ${n} order(s) of project ${v.projectId} that ended; the aim is set for ten`,
+    `  without you:    ${v.alone} of ${n} never waited for you between the start and the delivery${aim}`,
+    `  no fault found: ${v.right} of ${n} were taken in as first delivered, and nobody told a fault since${aim}${young > 0 ? `; ${young} of them less than two weeks ago` : ''}`,
+    `  used:           ${v.averageTokens === null ? 'unknown, no order was measured whole' : `${v.averageTokens} tokens an order on average${v.measured < n ? `, over the ${v.measured} measured whole` : ''}`}`,
+    ...(tooMany ? [`  Take care: ${faults} of the last ${orders} order(s) taken in had a fault, more than 1 in 10. Each further request says so at its top.`] : []),
+    '',
+    ...v.orders.flatMap(numberedLines),
+    ...notCounted,
+  ].join('\n');
+}
+
+// What to know before the page of a result is looked at.
+export function openView(v: OpenView): string {
+  return [`Order ${v.orderId}: ${v.goal}`, ...v.parts.flatMap(({ heading, lines }) => ['', heading, ...lines.map((line) => `  - ${line}`)])].join('\n');
+}
+
+// How the owner starts the page themselves.
+export const byHand = (v: OpenView): string => (v.page ? `To start its page: cd ${quoted(v.directory)} && ${v.page}` : `Its files are in ${v.directory}`);
+
+const quoted = (path: string): string => (/^[\w./@%+=:,-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
 
 export function serviceStatus(h: HealthResult): string {
   return [

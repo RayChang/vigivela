@@ -7,7 +7,7 @@
 // Every step can be repeated: the service may stop between any two of them,
 // and the next start goes on from what is on record and on disk.
 import { existsSync, lstatSync } from 'node:fs';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { OrderPlace, OrderStart } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
@@ -204,6 +204,8 @@ export class OrderTrees {
     await this.inTurn(tree.gitDir, async () => {
       if (stands) await commitLeft(tree.tree, `Left in the directory of the order when it closed\n\nVigivela-Order: ${order.orderId}\n`);
       if (!(await removeOrderTree(root, tree.tree))) throw new Error(`${tree.tree} could not be removed`);
+      // The order's own directory goes with it, unless it holds what git ignored: only an empty one can be removed so.
+      await rmdir(dirname(tree.tree)).catch(() => {});
       branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, lines, merged));
       if (request) await git(root, ['update-ref', '-d', seenThere(tree.branch)]);
     });

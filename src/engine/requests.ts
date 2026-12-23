@@ -18,6 +18,7 @@ import { deliveryOf, orderRequestOf, orderTreeOf, recordDelivered, updateOrderRe
 import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
+import { recentFaults } from './numbers.ts';
 import { branchOf, type OrderTrees } from './ordertree.ts';
 import { closeRequest, findRequest, openRequest, type Program } from './programs.ts';
 import { PIPELINES } from './registered.ts';
@@ -273,7 +274,7 @@ export class Requests {
   private textOf(order: OrderRow): RequestText {
     const workOrder = getRevision(this.db, order.orderId, order.revision)?.workOrder;
     if (!workOrder) throw new Error(`Order ${order.orderId} has no work order.`);
-    return requestText(reportDraft(this.db, order), workOrder, order.originalRequest);
+    return requestText(reportDraft(this.db, order), workOrder, order.originalRequest, recentFaults(this.db, order.projectId, this.o.now()));
   }
 
   // What the server is asked to do with the branch; nothing where a program makes the request afterwards.
@@ -565,9 +566,9 @@ export function requestNext(cause: string, facts: { orderId: string; at: string;
   const notices = looksByItself ? 'Vigivela notices the merge and closes the order.' : `Vigivela sees the merge once you have fetched it (git fetch), since the login at ${place} needs you.`;
   switch (cause) {
     case 'request_open':
-      return `Look at the ${word} and merge it: ${row.address ?? ''}. ${notices} Or ${back}.`;
+      return `Look at the ${word} and merge it: ${row.address ?? ''}. ${notices} To try the result first: vigivela open ${orderId}. Or ${back}.`;
     case 'request_to_open':
-      return `${row.address === null ? `Open a ${word} for the branch ${branch} at ${place}` : `Open the ${word} (its address, with everything filled in, is under "${requestLabel(row.remote.service)}" in vigivela status ${orderId})`}, and merge it when you are content. ${notices} Or ${back}.`;
+      return `${row.address === null ? `Open a ${word} for the branch ${branch} at ${place}` : `Open the ${word} (its address, with everything filled in, is under "${requestLabel(row.remote.service)}" in vigivela status ${orderId})`}, and merge it when you are content. ${notices} To try the result first: vigivela open ${orderId}. Or ${back}.`;
     case 'request_clash':
       return `Bring ${mainLine} into the branch ${branch} yourself and push it, or have it done where you merge. Or ${back} and place the order again.`;
     case 'request_gone':

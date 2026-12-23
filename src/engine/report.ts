@@ -32,7 +32,7 @@ import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listI
 import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
 import { REVIEWER } from './checks.ts';
-import { bySecondLook } from './judging.ts';
+import { acceptedWords, bySecondLook } from './judging.ts';
 import { limitWaitOf } from './limit-wait.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
@@ -238,6 +238,10 @@ function deliveryFrom(db: Database, orderId: string): ReportedDelivery | null {
     ...(request ? { request: { remote: request.remote, sent: request.sent, added: request.added, address: request.address, opens: request.opens, seen: request.seen } } : {}),
   };
 }
+
+// How the accepted result of an order is spoken of, from its newest review.
+export const resultWords = (db: Database, order: Pick<OrderRow, 'orderId' | 'revision'>): ReturnType<typeof acceptedWords> =>
+  acceptedWords(listReviews(db, order.orderId, order.revision).at(-1), getRevision(db, order.orderId, order.revision)?.workOrder.criteria ?? []);
 
 // The report as it would be if the order closed as succeeded now: what the text of its request is drawn from.
 export const reportDraft = (db: Database, row: OrderRow): DeliveryReport => buildReport(db, { ...row, outcome: 'succeeded' }, '', null);

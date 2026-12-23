@@ -3,7 +3,7 @@
 // is the draft, and holds what it does, what could not be confirmed and how to
 // try it, what was confirmed and by what, how to have a look, and the order's ID.
 // No path of the machine, no usage and no account is in it.
-import type { DeliveryReport, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+import type { DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
 import { halfSettled } from './judging.ts';
 
 export interface RequestText {
@@ -14,6 +14,7 @@ export interface RequestText {
 }
 
 export interface TextPart {
+  about: 'note' | 'does' | 'unconfirmed' | 'confirmed' | 'look';
   heading: string;
   lines: string[];
 }
@@ -24,6 +25,7 @@ const WORDS = {
     note: 'Please note',
     oneLook: 'Only one AI looked at this result; the second look could not be made.',
     unsettled: (points: string[]): string => `One AI that looked at this result could not settle: ${points.join('; ')}`,
+    faults: ({ faults, orders }: FaultShare): string => (orders === 1 ? 'The last result taken in here had a fault.' : `Of the last ${orders} results taken in here, ${faults} had a fault: more than 1 in 10.`),
     try: (how: string): string => `To try it: ${how}`,
     doubt: (seen: string): string => `The second AI that looked holds it for a fault, the first does not: ${seen}`,
     does: 'What this does',
@@ -39,13 +41,14 @@ const WORDS = {
       text_absent: 'it was checked that the text is not in the file, not what became of what it stood for.',
     } as Record<string, string>,
     by: { tool: 'checked by the program', command: "checked by the project's own check", evaluator: 'judged by a second AI', person: 'judged by a person', none: 'not checked' } satisfies Record<VerifiedBy, string>,
-    lookAt: (branch: string): string => `Get the branch \`${branch}\` and start the project as you always do.`,
+    lookAt: (branch: string, orderId: string): string => `On the machine it was made on, \`vigivela open ${orderId}\` starts it. Elsewhere, get the branch \`${branch}\` and start the project as you always do.`,
   },
   zh: {
     stop: '。',
     note: '請注意',
     oneLook: '這份成果只有一個 AI 看過；第二次檢查沒有做成。',
     unsettled: (points: string[]): string => `有一個看過這份成果的 AI 無法判斷：${points.join('；')}`,
+    faults: ({ faults, orders }: FaultShare): string => `這個專案最近收下的 ${orders} 份成果裡，有 ${faults} 份被發現有錯，超過十分之一。`,
     try: (how: string): string => `怎麼試：${how}`,
     doubt: (seen: string): string => `第二個看的 AI 認為這裡有問題，第一個認為沒有：${seen}`,
     does: '這次做了什麼',
@@ -61,7 +64,7 @@ const WORDS = {
       text_absent: '只檢查了檔案裡已經沒有這段文字，沒有檢查它原本的作用後來怎樣了。',
     } as Record<string, string>,
     by: { tool: '由程式檢查', command: '由專案自己的檢查確認', evaluator: '由另一個 AI 判斷', person: '由人判斷', none: '沒有檢查' } satisfies Record<VerifiedBy, string>,
-    lookAt: (branch: string): string => `取得分支 \`${branch}\`，照平常的方式啟動專案。`,
+    lookAt: (branch: string, orderId: string): string => `在產生這份成果的電腦上，用 \`vigivela open ${orderId}\` 就能打開。在別的電腦上，請取得分支 \`${branch}\`，照平常的方式啟動專案。`,
   },
 };
 
@@ -78,7 +81,8 @@ export function titleOf(goal: string): string {
   return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line;
 }
 
-export function requestText(report: DeliveryReport, workOrder: WorkOrder, originalRequest: string): RequestText {
+// `recent`: how the last orders of the project went.
+export function requestText(report: DeliveryReport, workOrder: WorkOrder, originalRequest: string, recent: FaultShare | null = null): RequestText {
   const words = WORDS[languageOf(`${workOrder.goal ?? ''} ${originalRequest}`)];
   const goal = workOrder.goal ?? originalRequest;
   const criteria = workOrder.criteria.map((criterion) => {
@@ -96,11 +100,11 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
   return {
     title: quiet(titleOf(goal)),
     parts: [
-      { heading: words.note, lines: [...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : [])] },
-      { heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`)] },
-      { heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
-      { heading: words.confirmed, lines: criteria.filter((c) => c.result === 'pass').map((c) => `${c.expected} (${c.by})`) },
-      { heading: words.look, lines: report.delivery ? [words.lookAt(report.delivery.branch)] : [] },
+      { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : [])] },
+      { about: 'does' as const, heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`)] },
+      { about: 'unconfirmed' as const, heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
+      { about: 'confirmed' as const, heading: words.confirmed, lines: criteria.filter((c) => c.result === 'pass').map((c) => `${c.expected} (${c.by})`) },
+      { about: 'look' as const, heading: words.look, lines: report.delivery ? [words.lookAt(report.delivery.branch, report.orderId)] : [] },
     ].filter((part) => part.lines.length > 0),
     trailer: `Vigivela-Order: ${report.orderId}`,
   };

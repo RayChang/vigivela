@@ -499,6 +499,14 @@
           "measured": 0.36,
           "ceiling": 5.4
         },
+        "test/unit/numbers.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.1
+        },
+        "test/unit/open.test.ts": {
+          "measured": 0.45,
+          "ceiling": 5.5
+        },
         "test/unit/openai-responses.test.ts": {
           "measured": 0.24,
           "ceiling": 5.3
@@ -1131,6 +1139,14 @@
         "test/unit/notices.test.ts": {
           "measured": 0.21,
           "ceiling": 5.3
+        },
+        "test/unit/numbers.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.1
+        },
+        "test/unit/open.test.ts": {
+          "measured": 0.45,
+          "ceiling": 5.5
         },
         "test/unit/openai-responses.test.ts": {
           "measured": 0.15,

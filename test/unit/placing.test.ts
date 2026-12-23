@@ -56,6 +56,7 @@ test('a draft is shown as the form, and one that was changed by what is differen
     changedForm(before, draft({ scope: 'The page and its style.', criteria: [criterion('It adds.', 'Add one.', true), criterion('It is neat.', 'Look.')], constraints: [] })),
     '  Limits\n    The page and its style.\n  Done looks like\n    - It adds.\n      for you to try: Add one.\n    - It is neat.\n      looked at: Look.\n  Avoid, and taken for granted\n    no longer: No packages.',
   );
+  assert.equal(changedForm(draft({ constraints: ['One.\nTwo.'] }), draft({ constraints: [] })), '  Avoid, and taken for granted\n    no longer: One.\n      Two.');
 });
 
 test('what an agent wrote cannot steer the terminal it is shown in', () => {

@@ -108,6 +108,7 @@ import {
   type WallInputs,
   type WallKeeper,
 } from './handlers.ts';
+import { handleNumbers, handleOpen } from './afterwards.ts';
 import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
@@ -372,7 +373,12 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'order.calls':
       return handleCalls(ctx, parseStatusParams(body));
     case 'order.observe':
-      return handleObserve(ctx, parseObserveParams(body), act);
+      // A result that was merged a moment ago is one that was taken in.
+      return shownNow(ctx, parseObserveParams(body), (_ctx, params) => handleObserve(ctx, params, act));
+    case 'order.open':
+      return shownNow(ctx, parseStatusParams(body), handleOpen);
+    case 'numbers.show':
+      return shownNow(ctx, parseListParams(body), handleNumbers);
     case 'journal.show':
       return handleJournalShow(ctx, parseJournalParams(body));
     default:

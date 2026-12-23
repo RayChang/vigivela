@@ -1610,6 +1610,11 @@ export interface Observation {
   observedAt: string;
 }
 
+// The answer to `order.observe`: the observation, and whether it put the project back to asking its owner about results.
+export interface ObservationResult extends Observation {
+  held: boolean;
+}
+
 // --- The sampled audit (J14) ---------------------------------------------------------
 
 export const AUDIT_FINDINGS = ['nothing', 'missed_defect', 'false_rejection'] as const;
@@ -1641,6 +1646,72 @@ export interface AuditsView {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
   audits: AuditEntry[];
+}
+
+// --- `vigivela open`: a look at a result that waits to be taken in -------------------
+
+export interface OpenView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  orderId: OrderId;
+  goal: string;
+  // The project as the order has it, on this machine.
+  directory: string;
+  // The command that starts the page there: '' for a project without one, null where nobody said.
+  page: string | null;
+  // Where nobody said: what the project itself names, never run without the owner's word.
+  suggested: string | null;
+  // What to know before the look, in the language of the order: the parts of a request that say what was done and what is not confirmed.
+  parts: { heading: string; lines: string[] }[];
+  next: string;
+}
+
+// --- `vigivela numbers`: how the last orders went ------------------------------------
+
+// Why an order does not count as right. told: somebody recorded a fault of it after it was taken in. sent_back: a person
+// sent the result back. not_taken_in: nothing of it was taken in, though it was finished or could not be.
+export interface FoundFault {
+  kind: 'told' | 'sent_back' | 'not_taken_in';
+  // What was said of it, in the words of the one who said it.
+  what: string | null;
+}
+
+export interface NumberedOrder {
+  orderId: OrderId;
+  goal: string;
+  closedAt: string;
+  outcome: ClosureOutcome;
+  // What stopped for its owner between the start and the first delivery, in that order; empty where nothing did.
+  stops: string[];
+  fault: FoundFault | null;
+  // No fault was found, and it was taken in less than two weeks ago: one may still turn up.
+  young: boolean;
+  // As in `UsageSummary`: the total is null where a call was not measured.
+  totalTokens: number | null;
+  knownTokens: number;
+}
+
+// Of the newest orders that were taken in, how many had a fault, and whether that is more than 1 in 10.
+export interface FaultShare {
+  orders: number;
+  faults: number;
+  tooMany: boolean;
+}
+
+export interface NumbersView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  // The last orders that ended, newest first, without those their owner withdrew while nothing waited for them.
+  orders: NumberedOrder[];
+  // How many of them never stopped for their owner, and how many were taken in at the first delivery with no fault found since.
+  alone: number;
+  right: number;
+  // The average over the orders with every call measured; null where there is none.
+  averageTokens: number | null;
+  measured: number;
+  withdrawn: number;
+  open: number;
+  recent: FaultShare;
 }
 
 // --- `vigivela login`: a change of Vigivela's own login of Claude Code ---------------------------------------

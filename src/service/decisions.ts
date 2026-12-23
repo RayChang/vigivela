@@ -20,9 +20,8 @@ import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
 import { filesOf } from '../engine/ordertree.ts';
 import type { TakeResult } from '../engine/repository.ts';
-import { acceptedWords } from '../engine/judging.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
-import { closeOrder } from '../engine/report.ts';
+import { closeOrder, resultWords } from '../engine/report.ts';
 import { goingOnFrom, transition } from '../engine/transitions.ts';
 import { latestCheckSet } from '../store/checks.ts';
 import { orderRequestOf, orderTreeOf, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
@@ -392,7 +391,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
           kind: 'taken_in',
           code: 'taken_in',
           actor,
-          reason: `${acceptedWords(listReviews(ctx.db, row.orderId, row.revision).at(-1)).passes}, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`,
+          reason: `${resultWords(ctx.db, row).passes}, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`,
           payload: { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, how: 'said' },
         },
         now,
@@ -413,7 +412,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         kind: 'taken_in',
         code: 'taken_in',
         actor,
-        reason: `${acceptedWords(listReviews(ctx.db, row.orderId, row.revision).at(-1)).passes}, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
+        reason: `${resultWords(ctx.db, row).passes}, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
         payload: { branch: tree.branch, mainLine: tree.mainLine, commit: taken.commit, already: taken.already, merged: taken.merged, left: taken.left },
       },
       now,

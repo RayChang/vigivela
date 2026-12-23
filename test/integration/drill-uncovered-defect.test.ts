@@ -105,14 +105,14 @@ test('a missed defect without a criterion needs an order that was delivered as s
   const onOpen = await observe(d, open, 'obs-open', {});
   assert.equal(onOpen.status, 400);
   assert.equal((onOpen.body as ErrorRecord).error.code, 'invalid_request');
-  assert.match((onOpen.body as ErrorRecord).error.message, /delivered as succeeded; order \S+ is still open/);
+  assert.match((onOpen.body as ErrorRecord).error.message, /^A fault is counted once an order was taken in, and order \S+ is still open: vigivela status \S+$/);
 
   // Cancelled.
   await decideOk(d, 'cancel', open, proposed.stateVersion, 'Not needed.');
   await until(d, open, 'closure', inState('closed'));
   const onCancelled = await observe(d, open, 'obs-cancelled', {});
   assert.equal(onCancelled.status, 400);
-  assert.match((onCancelled.body as ErrorRecord).error.message, /is closed as cancelled/);
+  assert.match((onCancelled.body as ErrorRecord).error.message, /is closed as cancelled: nothing of it was taken in, so there is nothing to count\.$/);
 
   // Failed: one attempt allowed, and the first candidate does not pass.
   const failing = await approved(d, 'Write the count report again');

@@ -84,7 +84,7 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
   const orderId = await submit(d, 'Please greet louder');
   const waiting = await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:greet.js`), 'HELLO, dear');
-  assert.match(waiting.waiting?.detail ?? '', /^The result passed everything that could be checked \(not confirmed: P\) and is on the branch/);
+  assert.match(waiting.waiting?.detail ?? '', /^The result passed everything that could be checked \(not confirmed: "It is easy to read on a phone"\) and is on the branch/);
   const events = kinds(d, orderId);
   assert.deepEqual(events.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind), [], 'nobody was asked');
   assert.deepEqual(events.map((e) => e.kind).filter((k) => ['change_denied', 'correction', 'accepted'].includes(k)), ['change_denied', 'correction', 'accepted']);

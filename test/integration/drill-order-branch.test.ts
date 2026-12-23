@@ -7,11 +7,11 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ErrorRecord, InitResult, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
-import { cleanup, queryDb, runCli, startService } from '../helpers/harness.ts';
+import { canTalk, cleanup, openTerminal, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -59,6 +59,36 @@ async function approved(d: Drill, request: string): Promise<string> {
 
 const gone = (d: Drill, orderId: string): Promise<unknown> => until(d, orderId, 'the directory of the order to be removed', (s) => s.place?.directory === null && !existsSync(treeOf(d, orderId)));
 
+// The owner looks at the result that waits: what is not confirmed first, then its page, which ends with all it started.
+async function opened(d: Drill, orderId: string): Promise<void> {
+  const open = (): ReturnType<typeof runCli> => runCli(d.sb, d.project, ['open', orderId]);
+  const unknown = await open();
+  assert.equal(unknown.code, EXIT.failure);
+  assert.match(unknown.stdout, /^Order \S+: Shout the second line\n\nWhat this does\n[\s\S]*\n\nNot confirmed\n[\s\S]*\nNobody said which command starts the page of this project\. Say it once, and open the order again: vigivela init --page "<command>"\nIts files are in \S+\n$/);
+  // The page is what the order made, not what the owner has.
+  const page = `echo $$ > ${join(d.sb.base, 'page.pid')}; sed -n 2p app.txt; echo "Local: http://localhost:4173/"; sleep 60 & sleep 60`;
+  assert.equal((await runCli(d.sb, d.project, ['init', '--accept-discovered', '--page', page, '--json'])).code, 0);
+  const outside = await open();
+  assert.equal(outside.code, EXIT.failure);
+  assert.ok(outside.stdout.endsWith(`Nothing was started: that needs a terminal, where Ctrl+C ends it.\nTo start its page: cd ${treeOf(d, orderId)} && ${page}\n`), outside.stdout);
+  if (!canTalk) return;
+  const t = openTerminal(d.sb, d.project, ['open', orderId]);
+  await t.waitFor(/What the order made now runs as your own programs do, outside the wall\. Ctrl\+C ends it\.\s+TWO\s/);
+  await t.waitFor(`The page of order ${orderId}: http://localhost:4173/`);
+  const pid = Number(read(d.sb.base, 'page.pid'));
+  t.send('\x03');
+  await t.waitFor(/The page was stopped\.\s+Next: Look at the result if you like/);
+  assert.equal((await t.end()).code, 0);
+  await waitFor('all of the page to be gone', () => {
+    try {
+      process.kill(-pid, 0);
+      return Promise.resolve(undefined);
+    } catch {
+      return Promise.resolve(true);
+    }
+  });
+}
+
 test('the owner goes on in their own files; the accepted result waits on a branch and comes in when they take it', async () => {
   // The check runs what git ignores (an installed package) and asks git about the tree: both are there as in the project itself.
   const check = { name: 'works', expected: 'the app runs', run: ['sh', '-c', 'cat node_modules/dep/index.js && git ls-files && git log -1 --format=%s && test ! -e draft.txt'], timeoutSeconds: 20 };
@@ -103,6 +133,8 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.match(ran, /^installed\n/);
   assert.match(ran, /app\.txt\n[\s\S]*first\n$/, 'git answers behind the wall');
 
+  await opened(d, orderId);
+
   const taken = await runCli(d.sb, d.project, ['take', orderId, '--at', String(waiting.stateVersion)]);
   assert.equal(taken.code, 0, taken.stderr);
   assert.match(taken.stdout, /is now closed .*\n {2}Every criterion passes, and the owner took the result into main \(commit [0-9a-f]{12}\)\.\n$/);
@@ -121,6 +153,8 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.equal(r?.closure?.code, 'taken_in');
   assert.deepEqual(r?.delivery, { branch, mainLine: 'main', commit: waiting.place?.commit, takenIn: git(d.project, 'rev-parse', 'main'), merged: false, ignored: ['local.cfg'] });
   assert.deepEqual(r?.interventions.events.map((i) => i.kind), ['approval'], 'taking a result in is no intervention');
+  const late = await runCli(d.sb, d.project, ['open', orderId]);
+  assert.deepEqual([late.code, late.stderr], [EXIT.usage, `vigivela: Nothing was opened: order ${orderId} was taken into main. Start the project as you always do.\n`]);
   // Taken in once: said again it is told that the order is closed.
   assert.equal((await decide(d, 'take', orderId, waiting.stateVersion)).code, EXIT.conflict);
 });
@@ -182,6 +216,7 @@ test('an order cancelled in the middle leaves what it had made on its branch, an
   await decideOk(d, 'cancel', other, proposed.stateVersion, 'No.');
   await gone(d, other);
   assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
+  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'orders')), [orderId], 'only what git ignored is kept beside a closed order');
   assert.equal(git(d.project, 'status', '--porcelain'), '');
 });
 

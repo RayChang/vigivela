@@ -24,6 +24,7 @@ import {
   type JournalView,
   type NextAction,
   type Observation,
+  type ObservationResult,
   type ReportView,
   type OrderCallsView,
   type OrderList,
@@ -85,7 +86,7 @@ import { pageCommandOf } from '../project/page.ts';
 import { requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
-import { acceptedWords } from '../engine/judging.ts';
+import { resultWords } from '../engine/report.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision, listOrderAttemptResponses, openAttempt } from '../store/engine.ts';
@@ -627,7 +628,7 @@ function describeState(
         const tree = orderTreeOf(ctx.db, id);
         if (request && tree) {
           // From what is on record now, which a look at the remote may have changed since the order began to wait.
-          const waiting = requestWait(tree, request, filesOf(ctx.db, row), acceptedWords(listReviews(ctx.db, row.orderId, row.revision).at(-1)).passed);
+          const waiting = requestWait(tree, request, filesOf(ctx.db, row), resultWords(ctx.db, row).passed);
           const { requests } = ctx.engine;
           return {
             waiting,
@@ -641,7 +642,7 @@ function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Look at the result if you like, then vigivela take ${id} ${at} to bring it into ${pending.mainLine} on this machine, vigivela return ${id} "<reason>" ${at} to have it worked on again, or ${cancel}.`,
+            description: `Look at the result if you like (vigivela open ${id}), then vigivela take ${id} ${at} to bring it into ${pending.mainLine} on this machine, vigivela return ${id} "<reason>" ${at} to have it worked on again, or ${cancel}.`,
           },
         };
       }
@@ -863,7 +864,7 @@ export function handleStatus(ctx: ServiceContext, params: StatusParams): OrderSt
   return statusOf(ctx, row);
 }
 
-function requireOrder(ctx: ServiceContext, cwd: string, orderId: string): OrderRow {
+export function requireOrder(ctx: ServiceContext, cwd: string, orderId: string): OrderRow {
   const project = requireProject(ctx.db, cwd);
   const row = getOrder(ctx.db, project.projectId, orderId);
   if (!row) throw new VigivelaError('order_not_found', `No order ${orderId} in this project.`, { projectId: project.projectId });
@@ -924,7 +925,7 @@ export function handleCalls(ctx: ServiceContext, params: StatusParams): OrderCal
 // was there, or names none: no criterion covered it. The second kind is a gap
 // in the agreed criteria, and it is recorded against the acceptance as a whole.
 // The act's payload leaves the note out: it is kept with the observation.
-export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: Act | null = null): Observation {
+export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: Act | null = null): ObservationResult {
   const { db } = ctx;
   if (act) act.orderId = params.orderId;
   const project = requireProject(db, params.cwd);
@@ -940,7 +941,7 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: A
         });
       }
       act?.record(db, { ...said, replayed: true });
-      return JSON.parse(prior.response) as Observation;
+      return { held: false, ...(JSON.parse(prior.response) as Observation) };
     }
     const row = requireOrder(ctx, params.cwd, params.orderId);
     const invalid = (message: string): VigivelaError => new VigivelaError('invalid_request', message);
@@ -956,7 +957,11 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: A
       const final = row.outcome === 'succeeded' ? (getReport(db, row.orderId)?.finalReview ?? null) : null;
       if (!final) {
         throw invalid(
-          `A missed defect that no criterion covered applies to an order delivered as succeeded; order ${row.orderId} is ${row.state === 'closed' ? `closed as ${row.outcome}` : 'still open'}.`,
+          row.state === 'closed'
+            ? `A fault is counted for an order that was taken in. Order ${row.orderId} is closed as ${row.outcome}: nothing of it was taken in, so there is nothing to count.`
+            : row.pendingDecision?.kind === 'take_in' || row.pendingDecision?.kind === 'judge_criteria'
+              ? `A fault is counted once an order was taken in, and order ${row.orderId} still waits for you. To have it put right: vigivela return ${row.orderId} "<what is wrong>" --at ${row.stateVersion}`
+              : `A fault is counted once an order was taken in, and order ${row.orderId} is still open: vigivela status ${row.orderId}`,
         );
       }
       if (reviewId !== null && reviewId !== final.reviewId) {
@@ -989,12 +994,14 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: A
     };
     insertObservation(db, observation);
     act?.record(db, { ...said, observationId: observation.observationId });
+    let held = false;
     if (params.kind !== 'impact_measurement') {
       // The look at a marked order: a finding replaces `nothing` and nothing else.
       recordLook(db, row.orderId, params.kind, now, true);
       // A defect on an order the evaluator accepted holds the accept gate, marked or not (J14). Where results are delivered with
       // nobody asked it is only counted: every order there was looked at twice, and the owner could not judge in their place.
       if (params.kind === 'missed_defect' && !ctx.engine.deliversByItself(row) && listSystemDecisions(db, row.orderId).some((d) => d.gate === 'accept' && d.mode === 'auto' && d.verdict === 'allow')) {
+        held = true;
         insertHold(db, {
           schemaVersion: SCHEMA_VERSION,
           holdId: newId('hld'),
@@ -1006,8 +1013,8 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: A
         });
       }
     }
-    recordRequest(db, project.projectId, params.requestId, 'order.observe', paramsDigest, JSON.stringify(observation), now);
-    return observation;
+    recordRequest(db, project.projectId, params.requestId, 'order.observe', paramsDigest, JSON.stringify({ ...observation, held }), now);
+    return { ...observation, held };
   });
 }
 

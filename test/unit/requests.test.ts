@@ -37,7 +37,7 @@ test('each way an order can wait at the remote has a cause of its own, says why,
   };
   const PR = 'https://github.com/owner/app/pull/3';
   const cases: [Partial<OrderRequestRow>, { looksByItself?: boolean; hasToken?: boolean }, string, RegExp, RegExp][] = [
-    [{ address: PR, opens: 'request' }, {}, 'request_open', /Its pull request at GitHub waits for you to merge it\.$/, /merge it: https:\/\/github\.com\/owner\/app\/pull\/3\. Vigivela notices the merge/],
+    [{ address: PR, opens: 'request' }, {}, 'request_open', /Its pull request at GitHub waits for you to merge it\.$/, /merge it: https:\/\/github\.com\/owner\/app\/pull\/3\. Vigivela notices the merge .* To try the result first: vigivela open ord_1\. Or/],
     [{ address: PR, opens: 'request' }, { looksByItself: false }, 'request_open', /merge it/, /Vigivela sees the merge once you have fetched it \(git fetch\)/],
     [{ remote: GITLAB, address: 'x', opens: 'form', added: 2 }, {}, 'request_to_open', /Its merge request is not opened yet\. 2 commit\(s\) by somebody else/, /^Open the merge request \(its address, .* under "merge request" in vigivela status ord_1\)/],
     [{ notOpened: 'gh: no login.' }, {}, 'request_to_open', /not opened yet \(gh: no login\)\./, /^Open a pull request for the branch vigivela\/ord_1 at GitHub, and merge it/],

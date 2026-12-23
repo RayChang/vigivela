@@ -23,6 +23,9 @@ import {
   type InitPreview,
   type InitResult,
   type JournalView,
+  type NumbersView,
+  type ObservationResult,
+  type OpenView,
   type OrderList,
   type OrderStatus,
   type PolicyView,
@@ -37,7 +40,8 @@ import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
-import { stayUntilStarted } from './placing.ts';
+import { runPage } from './open.ts';
+import { plain, stayUntilStarted } from './placing.ts';
 import { askInit, type WhereAnswers } from './where.ts';
 import { pushHere } from './push.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
@@ -162,8 +166,9 @@ Usage:
   vigivela audits [--project <id|path>] [--json]
       List the orders marked for a look (acceptance.auditSample of the policy):
       orders that closed with no person judging a criterion and that the
-      share picks, which nobody looked at yet. A defect you find is recorded
-      as an observation (missed_defect or false_rejection) of the order.
+      share picks, which nobody looked at yet. Tell a defect you find with
+      "vigivela fault". Where Vigivela delivers by itself no order is marked:
+      each is looked at a second time before it is delivered.
   vigivela audits done <order> [--project <id|path>] [--json]
       Record that you looked at a marked order and found nothing. Refused for
       an order that is not marked and for one already looked at.
@@ -257,6 +262,22 @@ Usage:
       result that was held back because it holds what looks like a secret;
       outside a terminal it needs --at <stateVersion>. Exit 1 when it was not
       sent.
+  vigivela open <orderId> [--json]
+      Have a look at a result that waits for you to take it in: show what it
+      does, what nothing could confirm and how you try it, then start the
+      project's page (the command you gave at "vigivela init") in the
+      directory of the order, and name its address. It runs as your own
+      programs do, outside the wall. Ctrl+C ends it and all it started.
+      Outside a terminal it starts nothing (exit 1).
+  vigivela fault <orderId> "<what is wrong>" [--request-id <id>] [--json]
+      Tell a fault you found in a result after you took it in. It is counted
+      (vigivela numbers) and puts nothing right by itself. A result you have
+      not taken in goes back with "vigivela return".
+  vigivela numbers [--json]
+      Show how the last ten orders of the current project went: how many
+      never waited for you between the start and the delivery, in how many no
+      fault was found, and what an order used; then each of them, with what
+      it waited for and what was wrong.
   vigivela report <orderId> [--json]
       Show the closure report, or what remains before an open order closes.
   vigivela report <orderId> --calls [--json]
@@ -812,6 +833,66 @@ async function cmdReport(args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
+async function cmdOpen(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() => parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } }));
+  const orderId = positionals[0];
+  if (positionals.length !== 1 || orderId === undefined) throw new VigivelaError('usage', 'Usage: vigivela open <orderId>.');
+  const view = await call<OpenView>('order.open', { cwd: process.cwd(), orderId });
+  if (values.json) {
+    emit(true, view, () => '');
+    return EXIT.ok;
+  }
+  const say = (...lines: string[]): void => void process.stdout.write(`${plain(lines.join('\n'))}\n`);
+  say(format.openView(view), '');
+  if (!view.page) {
+    say(
+      view.page === ''
+        ? 'This project has no page to start, as you said at vigivela init (--page changes that).'
+        : `Nobody said which command starts the page of this project. Say it once, and open the order again: vigivela init --page "${view.suggested ?? '<command>'}"`,
+      format.byHand(view),
+    );
+    return EXIT.failure;
+  }
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    say('Nothing was started: that needs a terminal, where Ctrl+C ends it.', format.byHand(view));
+    return EXIT.failure;
+  }
+  say(`Starting the page: ${view.page}, in ${view.directory}`, 'What the order made now runs as your own programs do, outside the wall. Ctrl+C ends it.', '');
+  const end = await runPage(view.page, view.directory, (address) => say('', `The page of order ${orderId}: ${address}`, ''));
+  if (!end.stopped && end.code !== 0) {
+    say('', `The page ended by itself (exit ${end.code ?? 'unknown'}); what it said stands above.`, format.byHand(view));
+    return EXIT.failure;
+  }
+  say('', end.stopped ? 'The page was stopped.' : 'The page ended by itself.', `Next: ${view.next}`);
+  return EXIT.ok;
+}
+
+async function cmdFault(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() => parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, 'request-id': { type: 'string' } } }));
+  const [orderId, note] = positionals;
+  if (positionals.length !== 2 || orderId === undefined || note === undefined || note.trim() === '') throw new VigivelaError('usage', 'Usage: vigivela fault <orderId> "<what is wrong>".');
+  const told = await call<ObservationResult>('order.observe', {
+    cwd: process.cwd(),
+    orderId,
+    kind: 'missed_defect',
+    reviewId: null,
+    criterionId: null,
+    value: null,
+    note,
+    requestId: values['request-id'] ?? `cli-${randomUUID()}`,
+    requester: currentUser(),
+  });
+  emit(values.json ?? false, told, () => format.faultRecorded(told));
+  return EXIT.ok;
+}
+
+async function cmdNumbers(args: string[]): Promise<number> {
+  const { values } = parse(() => parseArgs({ args, strict: true, options: { json: { type: 'boolean' } } }));
+  const view = await call<NumbersView>('numbers.show', { cwd: process.cwd() });
+  emit(values.json ?? false, view, () => plain(format.numbersView(view)));
+  return EXIT.ok;
+}
+
 // A time for --since: a span back from now (30m, 2h, 7d), or a time as written (the service checks it).
 function sinceTime(value: string | undefined): string | null {
   if (value === undefined) return null;
@@ -952,6 +1033,12 @@ async function main(argv: string[]): Promise<number> {
       return cmdPush(rest);
     case 'report':
       return cmdReport(rest);
+    case 'open':
+      return cmdOpen(rest);
+    case 'fault':
+      return cmdFault(rest);
+    case 'numbers':
+      return cmdNumbers(rest);
     case 'journal':
       return cmdJournal(rest);
     case 'service':

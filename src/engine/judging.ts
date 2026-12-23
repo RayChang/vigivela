@@ -188,12 +188,18 @@ export const halfSettled = (review: Pick<Review, 'criteria' | 'looks'> | null | 
     return points.length > 0 ? [{ look: l.look, points }] : [];
   });
 
-export const halfSeen = (review: Parameters<typeof halfSettled>[0]): string[] => halfSettled(review).map(({ look, points }) => `the ${look === 1 ? 'first' : 'second'} look could not settle ${points.join(', ')}`);
+export const halfSeen = (review: Parameters<typeof halfSettled>[0], named: (id: string) => string = (id) => id): string[] =>
+  halfSettled(review).map(({ look, points }) => `the ${look === 1 ? 'first' : 'second'} look could not settle ${points.map(named).join(', ')}`);
 
-// How an accepted result is spoken of, in the two forms the sentences take.
-export function acceptedWords(review: Pick<Review, 'criteria' | 'looks'> | null | undefined): { passes: string; passed: string } {
-  const open = openPoints(review);
-  const once = halfSeen(review);
+// How an accepted result is spoken of, in the two forms the sentences take. A point is told in the words of `criteria`:
+// its letter says nothing to the owner.
+export function acceptedWords(review: Pick<Review, 'criteria' | 'looks'> | null | undefined, criteria: readonly Pick<Criterion, 'id' | 'expected'>[]): { passes: string; passed: string } {
+  const named = (id: string): string => {
+    const expected = criteria.find((c) => c.id === id)?.expected.trim().replace(/\s+/g, ' ').replace(/[.。]$/, '');
+    return expected ? `"${expected}"` : id;
+  };
+  const open = openPoints(review).map(named);
+  const once = halfSeen(review, named);
   if (open.length === 0) {
     const but = once.length > 0 ? ` (${once.join('; ')})` : '';
     return { passes: `Every criterion passes${but}`, passed: `The result passed every criterion${but}` };
