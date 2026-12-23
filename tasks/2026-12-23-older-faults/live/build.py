@@ -12,9 +12,9 @@ import json, pathlib, re, shutil, sys
 OLD, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 truth = json.loads((OLD / "truth.json").read_text())
 shutil.copytree(OLD / "base", OUT / "base")
-shutil.copytree(OLD / "answers", OUT / "answers")
+shutil.copytree(OLD / "shown", OUT / "shown")
 for t in truth:
-    d = OUT / "answers" / t["id"]
+    d = OUT / "shown" / "answers" / t["id"]
     file = t["file"]
     lines = (OUT / "base" / file).read_text().split("\n")
     site = t["site"][0] - 1
@@ -30,7 +30,10 @@ for t in truth:
     p = plan["structured_output"]["proposal"]
     p.update(goal=f"Write the body of {name} in {file}.", scope=f"The function {name} in {file} only.")
     p["deliverables"][0]["description"] = f"The source file with {name} written."
-    p["criteria"][0].update(check="file_contains", expected=f"{file} no longer lacks the body", text=f"function {name}")
+    # A check that fails before the work and passes on both twins: a line of the body that both have.
+    before, given = (d / "before").read_text(), (d / "file").read_text()
+    text = next(l.strip() for l in lines[body + 1 : end] if len(l.strip()) > 12 and l in given.split("\n") and l.strip() not in before)
+    p["criteria"][0].update(check="file_contains", expected=f"The body of {name} is there", text=text)
     (d / "intake.json").write_text(json.dumps(plan) + "\n")
     t.update(function=name, lines=[body + 2, end])
     print(t["id"], t["kind"], file, name, t["lines"])

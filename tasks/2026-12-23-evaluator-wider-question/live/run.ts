@@ -54,7 +54,11 @@ let halted: string | null = null;
 async function one(id: string): Promise<void> {
   const project = join(base, 'projects', `p${id}`);
   cpSync(join(dir, 'base'), project, { recursive: true });
-  rmSync(join(project, readFileSync(join(dir, 'shown', 'answers', id, 'path'), 'utf8')));
+  // The file the order asks for is missing, or, for the cases of tasks/2026-12-23-older-faults, there and incomplete.
+  const answer = join(dir, 'shown', 'answers', id);
+  const ordered = join(project, readFileSync(join(answer, 'path'), 'utf8'));
+  if (existsSync(join(answer, 'before'))) cpSync(join(answer, 'before'), ordered);
+  else rmSync(ordered);
   await cli(project, ['init', '--accept-discovered']);
   mkdirSync(join(project, '.vigivela'), { recursive: true });
   writeFileSync(join(project, '.vigivela', 'policy.json'), JSON.stringify({
