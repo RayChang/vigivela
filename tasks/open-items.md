@@ -44,7 +44,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 16. After 26 and 27: the improvement plan's remaining steps (`tasks/2026-12-18-mechanism-improvements/plan.md`, Order of work): the notice of a waiting order is on `develop` since 2026-12-20.
 17. The Claude Code plugin (phase 4 of the implementation plan).
 18. Stage 6, learning from closed orders; then stage 7, follow-on work found from reports.
-19. Codex CLI as an executor: **released** on branch `feature/release-codex-cli` (`CODEX_NATIVE_RELEASED = true`, `VIGIVELA_CODEX` to name the program), after the live qualification passed on Linux and macOS on 2026-12-23 (`tasks/2026-12-23-codex-live-qualification/todo.md`) and its faults were fixed (`tasks/2026-12-23-codex-live-faults/todo.md`); `tasks/2026-12-23-release-codex/todo.md`. Open, the owner's call: the sentence of `docs/vigivela-implementation-spec.md:68` that still lists Codex CLI as not available in this version.
+19. Codex CLI as an executor: **released** on branch `feature/release-codex-cli` (`CODEX_NATIVE_RELEASED = true`, `VIGIVELA_CODEX` to name the program), after the live qualification passed on Linux and macOS on 2026-12-23 (`tasks/2026-12-23-codex-live-qualification/todo.md`) and its faults were fixed (`tasks/2026-12-23-codex-live-faults/todo.md`); `tasks/2026-12-23-release-codex/todo.md`. The sentence of `docs/vigivela-implementation-spec.md:68` now says an unusable agent is listed with its reason (agreed by the owner).
 20. An installer, released programs, and starting the service with the machine (left out of setting up a machine).
 
 ## 4. Decided, for the formal release

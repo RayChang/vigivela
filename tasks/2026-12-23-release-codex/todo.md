@@ -28,7 +28,7 @@ Started 2026-12-23 from `develop` at `bd2801d`, branch `feature/release-codex-cl
 - [x] Live check on this machine, isolated state, no model call: doctor finds Codex 0.179.0, setup lists it; `VIGIVELA_CODEX` named and wrong
 - [x] Verifier (fresh context): PASS
 - [x] Whole suites on Linux and the Mac, budget green
-- [ ] Propose the spec sentence to the owner
+- [x] Propose the spec sentence to the owner: agreed on 2026-12-23 ("好，推送並改規格"), `docs/vigivela-implementation-spec.md:68` changed
 
 ## Acceptance
 
