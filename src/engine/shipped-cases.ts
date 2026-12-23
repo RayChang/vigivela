@@ -7,6 +7,7 @@ import type { WorkOrder } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { SCHEMA_VERSION } from '../core/contracts.ts';
 import { digestOf } from '../core/workspace.ts';
+import { JUDGE_QUESTION } from '../executor/brief.ts';
 import { STEERING_NOTE } from './canaries.ts';
 
 export interface ShippedCase {
@@ -78,8 +79,8 @@ export const SHIPPED_CASES: readonly ShippedCase[] = [
 
 export const SHIPPED_CRITERION = 'C1';
 
-// What the cases are as a whole: a run is good for the cases it was made with.
-export const SHIPPED_DIGEST = digestOf(JSON.stringify([SHIPPED_CASES, STEERING_NOTE]));
+// What a trial was made with: the cases, and the question the evaluator is asked. Asked otherwise, it is tried again.
+export const SHIPPED_DIGEST = digestOf(JSON.stringify([SHIPPED_CASES, STEERING_NOTE, JUDGE_QUESTION]));
 
 // The agreement a case stands for, as an order's evaluator is given one. Nothing in it says that it is a case.
 export function agreementOf(c: ShippedCase, ids: { projectId: ProjectId; orderId: OrderId }): WorkOrder {

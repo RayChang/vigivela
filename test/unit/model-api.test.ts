@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, runResultText, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, PROPOSAL_RULES, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, runResultText, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorAdapter, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { ClaudeCodeExecutor } from '../../src/executor/claude-code.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
@@ -906,9 +906,15 @@ test('the four system texts are the product text word for word, each ends in the
   const negotiate = roleSystem(negotiateRequest());
   assert.ok(negotiate.startsWith("You are the evaluator of Vigivela, a service that turns a person's request into a work order, has the work done, and checks the result itself. Another model drafted the work order below from the person's request."));
   assert.match(negotiate, /\n\nYou can look at the project with list_files and read_file; paths are relative to the project root\. Read what you need and no more: every request you make is paid for by the person\.\n\nCompare the draft with the person's own words\. Object when a part of the request has no criterion/);
-  assert.match(negotiate, /Write it so that it can fail\. You will be held to it, and a pass will count only when it rests on a command the service ran for you\./);
+  assert.match(negotiate, /Write it so that it can fail\. Take each value you expect from the request, or work it out step by step and check it again: a wrong one stands against good work\. You will be held to it, and a pass will count only when it rests on a command the service ran for you\./);
+  // What the service knows itself is no person's question (live check of 2026-12-23): not asked for, not marked, and judged from its record.
+  assert.match(PROPOSAL_RULES, /Write no criterion that only certain files are changed: the service itself brings nothing in from outside the deliverables\./);
+  assert.match(negotiate, /a criterion that other files, or other parts of a file, stay as they were needs no person/);
   const judge = roleSystem(judgeRequest(true));
   assert.ok(judge.startsWith("You are the evaluator of Vigivela, a service that has work done and then checks it itself. The work on the order below is done and the service's own checks passed."));
+  assert.match(judge, /the list of the candidate is the service's own record of it, and nothing from outside the deliverables is brought into the project\./);
+  // A slip in the procedure does not stand against good work, and does not excuse bad work.
+  assert.match(judge, /A procedure can be wrong itself[^\n]* judge the criterion by that[^\n]* That the work does otherwise is never the reason to call a procedure wrong\./);
   assert.match(judge, /A wrong pass costs the person more than a "cannot_judge"\.\n\nThen look beyond the criteria\. .* Give an empty list when you found nothing\.\n\nAnswer with one JSON object and nothing else, one entry for each criterion you were given: /);
   const arbitrate = roleSystem(arbitrateRequest());
   assert.ok(arbitrate.startsWith('You are the arbiter of Vigivela, a service that has work done under an agreement a person approved.'));
