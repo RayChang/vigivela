@@ -1,10 +1,12 @@
 import { afterEach, test } from 'bun:test';
 import { accountFingerprint } from '../../src/core/paths.ts';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { acceptPolicy, decideOk, inState, pendingKind, serviceRpc, setup, submit, until } from '../helpers/orders.ts';
-import { canTalk, cleanup, makeTempDir, openTerminal, queryDb, runCli } from '../helpers/harness.ts';
+import { canTalk, cleanup, makeSandbox, makeTempDir, openTerminal, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import type { LoginShowResult } from '../../src/core/protocol.ts';
 import { shellQuote } from '../../src/engine/sandbox-runtime.ts';
 import { wallEnv } from '../helpers/wall.ts';
@@ -121,4 +123,21 @@ test.skipIf(!canTalk)('Codex login, quota wait, replacement and logout use only 
   assert.deepEqual([removed?.payerBefore, removed?.fingerprintBefore], ['subscription:plus', account]);
   assert.ok(journal.every(entry => JSON.parse(entry.payload).agent === 'codex-cli'));
   assert.ok(journal.every(entry => !entry.payload.includes('codex-fixture@example.invalid')));
+});
+
+test.skipIf(!canTalk)('a service whose Codex takes long to answer its version check listens and works all the same, and stops at once with nothing left of the check', async () => {
+  const sb = await makeSandbox();
+  const program = join(sb.base, 'slow-codex');
+  await writeFile(program, '#!/bin/sh\nsleep 285\n', { mode: 0o755 });
+  Object.assign(sb.env, wallEnv('srt'), { VIGIVELA_CODEX: program });
+  // startService waits until the service answers; the check would run for 285 s.
+  const service = await startService(sb);
+  const running = (): boolean => spawnSync('pgrep', ['-f', '^sleep 285$']).status === 0;
+  await waitFor('the version check to run', async () => (running() ? true : undefined));
+  assert.equal((await serviceRpc(sb, 'machine.show', {})).status, 200);
+  const stopped = await runCli(sb, sb.base, ['service', 'stop']);
+  assert.equal(stopped.code, 0, stopped.stderr);
+  await waitFor('the service to end', async () => (/service stopped/.test(service.log()) ? true : undefined));
+  assert.equal(running(), false, 'the version check outlived the service');
+  assert.doesNotMatch(service.log(), /could not be removed|could not be prepared/);
 });

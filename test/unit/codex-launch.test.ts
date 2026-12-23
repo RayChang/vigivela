@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -7,9 +8,14 @@ import { CODEX_VERSION } from '../../src/executor/codex-protocol.ts';
 import { CODEX_LOGIN_PENDING, codexLoginEnvironment } from '../../src/executor/codex-login.ts';
 import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
 import { bridgePrefix } from '../helpers/wall.ts';
-import { cleanup, makeTempDir } from '../helpers/harness.ts';
+import { Turns } from '../../src/engine/turns.ts';
+import { CodexAccount } from '../../src/service/codex-account.ts';
+import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
 afterEach(cleanup);
+
+// Whether a process with this command line runs anywhere on the machine.
+const sleeping = (line: string): boolean => spawnSync('pgrep', ['-f', `^${line}$`]).status === 0;
 
 function versionWall(calls: { argv: readonly string[]; needs: WallNeeds | undefined; env: NodeJS.ProcessEnv }[]): Wall {
   return {
@@ -170,6 +176,78 @@ test('a Codex executable that could not be prepared is prepared again on request
   holder.release();
   assert.equal(freed.count, 1);
   assert.equal(holder.current, null);
+});
+
+test('whoever needs Codex can wait for a preparation under way, whether it succeeds or fails; a stop breaks it off and starts none again', async () => {
+  const freed = { count: 0 };
+  let finish!: (policy: CodexLaunchPolicy) => void;
+  const holder = new CodexPolicyHolder(null, () => new Promise(resolve => { finish = resolve; }), true);
+  await holder.settled();
+  const preparing = holder.prepare();
+  let settled = false;
+  const waiting = holder.settled().then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  finish(policyOf(freed));
+  await waiting;
+  assert.equal(holder.current, await preparing);
+  // A stop leaves a held policy to its release: calls may still run on it.
+  await holder.stop();
+  assert.ok(holder.current);
+
+  const failing = new CodexPolicyHolder(null, async () => { throw new Error('no wall yet'); }, true);
+  failing.prepare().catch(() => {});
+  await failing.settled();
+  assert.equal(failing.problem, 'no wall yet');
+
+  let calls = 0;
+  const stopped = new CodexPolicyHolder(null, signal => new Promise((_, reject) => { calls += 1; signal.addEventListener('abort', () => reject(new Error('broken off'))); }), true);
+  const broken = stopped.prepare();
+  const refused = assert.rejects(broken, /broken off/);
+  await stopped.stop();
+  await refused;
+  await assert.rejects(stopped.prepare(), /stopping/);
+  assert.equal(calls, 1);
+});
+
+test('the version check leaves the service free to work, and is broken off at once with its process and its copy', async () => {
+  const dir = realpathSync(await makeTempDir('vgv-codex-slow-'));
+  const source = join(dir, 'codex');
+  writeFileSync(source, '#!/bin/sh\nsleep 286\n', { mode: 0o700 });
+  const calls: Parameters<typeof versionWall>[0] = [];
+  const controller = new AbortController();
+  const wall = versionWall(calls);
+  let released = 0;
+  const staging = stageNativeCodexPolicy(source, [], { ...wall, wrap: async (...args) => ({ ...await wall.wrap(...args), release() { released += 1; } }) }, controller.signal);
+  const refused = assert.rejects(staging, /stopping/);
+  // The check runs for 286 s: this goes on only because it does not hold the thread.
+  await waitFor('the version check to start', async () => (calls.length > 0 && sleeping('sleep 286') ? true : undefined));
+  const began = Date.now();
+  controller.abort();
+  await refused;
+  assert.ok(Date.now() - began < 5_000);
+  assert.equal(sleeping('sleep 286'), false);
+  assert.equal(existsSync(dirname(calls[0]!.argv[0]!)), false);
+  assert.equal(released, 1);
+});
+
+test('a look at the Codex account waits for the preparation under way', async () => {
+  let policy: CodexLaunchPolicy | null = null;
+  let ready!: () => void;
+  const prepared = new Promise<void>(resolve => { ready = resolve; });
+  const home = { ok: true as const, dir: '/nowhere/login', enclosing: '/nowhere', present: true };
+  const account = new CodexAccount({
+    home, recheck: () => home, policy: () => policy, prepared: () => prepared, closed: () => false, unprepared: () => (policy ? null : 'not prepared'),
+    env: { VIGIVELA_CODEX: '/nonexistent/codex' }, scratch: '/nowhere', accountKeyPath: '/nowhere', hidden: [], wall: versionWall([]), turns: new Turns(), db: null as never, recovered: true,
+  });
+  const looks = Promise.all([account.probe(), account.launch().then(() => 'launched', (error: Error) => error.message)]);
+  await Promise.resolve();
+  policy = policyOf({ count: 0 });
+  ready();
+  const [found, launch] = await looks;
+  assert.equal(found.version, CODEX_VERSION);
+  assert.equal(found.status, 'login_required');
+  assert.match(launch, /no usable Codex login/);
 });
 
 test('with native Codex not released, preparing again never stages anything, and the fixture is held', async () => {

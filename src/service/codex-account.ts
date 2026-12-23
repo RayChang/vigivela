@@ -66,6 +66,8 @@ interface Deps {
   home: CodexHome;
   recheck: () => CodexHome;
   policy: () => CodexLaunchPolicy | null;
+  // Waits for a preparation of the executable under way.
+  prepared: () => Promise<void>;
   // Whether the release gate is closed, and why no policy is held (the preparation's reason).
   closed: () => boolean;
   unprepared: () => string | null;
@@ -88,6 +90,8 @@ export class CodexAccount {
   private stopping = false;
   private blocked = false;
   constructor(deps: Deps) { this.deps = deps; }
+  // What needs Codex waits here first: the service prepares its executable while it already works.
+  prepared(): Promise<void> { return this.deps.prepared(); }
   get program(): string | null {
     const found = findCodexProgram(this.deps.env);
     return this.deps.policy()?.program ?? (found.ok ? found.program : null);
@@ -154,6 +158,7 @@ export class CodexAccount {
   }
 
   async launch(): Promise<CodexLaunch> {
+    await this.prepared();
     const home = this.home();
     if (!this.enabled || !home.ok || !this.program) throw new CodexFailure('confinement', this.show().reason ?? CODEX_LOGIN_PENDING);
     const release = await this.acquire(home.dir);
@@ -223,6 +228,7 @@ export class CodexAccount {
   }
 
   async probe(dir?: string): Promise<ClaudeCodeHost> {
+    await this.prepared();
     const base = { program: this.program, version: this.deps.policy()?.version ?? null, billingSource: null };
     const home = this.home();
     if (!this.enabled || !home.ok) return { ...base, status: 'unavailable', detail: this.show().reason };
@@ -266,6 +272,7 @@ export class CodexAccount {
   }
 
   async signOut(program: string, dir: string): Promise<boolean> {
+    await this.prepared();
     const home = this.home();
     if (!this.enabled || !home.ok || dir !== home.dir || program !== this.program) return false;
     const release = await this.acquire(dir);

@@ -1,7 +1,7 @@
 // The launch policy for the pinned first-party local Codex CLI. No native
 // launcher is selected until the owner has accepted the remaining live gates.
-import { spawnSync } from 'node:child_process';
-import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, type Stats } from 'node:fs';
+import { chmodSync, constants, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, type Stats } from 'node:fs';
+import { copyFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { CodexLoginGrant } from '../core/contracts.ts';
@@ -40,19 +40,25 @@ export function findCodexProgram(env: NodeJS.ProcessEnv): { ok: true; program: s
 
 // The longest reason of a failed preparation that is kept; it reaches logs, setup and an order's waiting reason.
 const PROBLEM_LIMIT = 400;
+const STOPPING = 'The service is stopping.';
+// How long the copy may take to answer its version check. A Mac took 3.2 s over the first run of a new copy (2026-12-23).
+const VERSION_CHECK_MS = 30_000;
 
 // Owns the policy now in force. Preparing happens once; asking again helps
 // only while none is held (a failed first try, typically before a wall was in
 // force). A held policy is kept and never staged twice. While none is held, it
 // tells why: the release gate is closed, or the reason the last try failed.
+// The service prepares while it already works (a Mac takes seconds over the
+// first run of the copy), so whatever needs Codex waits for `settled` first.
 export class CodexPolicyHolder {
   private held: CodexLaunchPolicy | null = null;
   private pending: Promise<CodexLaunchPolicy | null> | null = null;
   private failure: string | null = null;
   private readonly fixture: CodexLaunchPolicy | null;
-  private readonly native: () => Promise<CodexLaunchPolicy>;
+  private readonly native: (signal: AbortSignal) => Promise<CodexLaunchPolicy>;
+  private readonly stopped = new AbortController();
   private readonly released: boolean;
-  constructor(fixture: CodexLaunchPolicy | null, native: () => Promise<CodexLaunchPolicy>, released: boolean = CODEX_NATIVE_RELEASED) {
+  constructor(fixture: CodexLaunchPolicy | null, native: (signal: AbortSignal) => Promise<CodexLaunchPolicy>, released: boolean = CODEX_NATIVE_RELEASED) {
     this.fixture = fixture;
     this.native = native;
     this.released = released;
@@ -69,7 +75,8 @@ export class CodexPolicyHolder {
   // Rejects when the preparation fails; nothing is then held, and the reason is kept.
   prepare(): Promise<CodexLaunchPolicy | null> {
     if (this.held) return Promise.resolve(this.held);
-    this.pending ??= (this.fixture ? Promise.resolve(this.fixture) : this.released ? this.native() : Promise.resolve(null))
+    if (this.stopped.signal.aborted) return Promise.reject(new Error(STOPPING));
+    this.pending ??= (this.fixture ? Promise.resolve(this.fixture) : this.released ? this.native(this.stopped.signal) : Promise.resolve(null))
       .then(policy => { this.held = policy; this.failure = null; return policy; }, (error: unknown) => {
         // Vigivela's own sentences name no directory; a system error's message names paths, so only its code is kept.
         const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
@@ -80,6 +87,15 @@ export class CodexPolicyHolder {
       })
       .finally(() => { this.pending = null; });
     return this.pending;
+  }
+  // Waits for a preparation under way, however it ends; returns at once when none is.
+  async settled(): Promise<void> {
+    await this.pending?.catch(() => {});
+  }
+  // Breaks off a preparation under way and starts none again. A held policy stays until `release`: calls may still run on it.
+  async stop(): Promise<void> {
+    this.stopped.abort();
+    await this.settled();
   }
   release(): void {
     const policy = this.held;
@@ -129,7 +145,9 @@ export function codexOperationPlan(policy: Pick<CodexLaunchPolicy, 'kind' | 'rea
 // login. The standalone installation can live beneath a protected .codex
 // path. Copy only the executable, version-check the copy in an offline wall,
 // and never let an executor write it. An unsupported installation fails shut.
-export async function stageNativeCodexPolicy(source: string, hidden: readonly string[], wall: Wall): Promise<CodexLaunchPolicy> {
+// Neither the copy nor the check holds the service's thread, and `signal`
+// breaks the preparation off with nothing left of it.
+export async function stageNativeCodexPolicy(source: string, hidden: readonly string[], wall: Wall, signal: AbortSignal = new AbortController().signal): Promise<CodexLaunchPolicy> {
   if (wall.containment.mode !== 'srt') throw new Error('Codex requires the sandbox runtime wall.');
   const native = realpathSync(source);
   if (!isExecutableFile(native)) throw new Error('The Codex executable is unavailable.');
@@ -140,16 +158,17 @@ export async function stageNativeCodexPolicy(source: string, hidden: readonly st
     const program = join(root, 'codex');
     const empty = join(root, 'empty');
     mkdirSync(empty, { mode: 0o700 });
-    copyFileSync(native, program, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    await copyFile(native, program, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
     chmodSync(program, 0o500);
+    if (signal.aborted) throw new Error(STOPPING);
     const env = codexLoginEnvironment({ PATH: process.env.PATH, HOME: empty }, empty);
     const wrapped = await wall.wrap([program, '--version'], { root: empty, source: empty, writable: false }, env,
       { hosts: [], read: [program], inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true });
     try {
-      const result = spawnSync(wrapped.argv[0]!, wrapped.argv.slice(1), { cwd: wrapped.cwd, env: wrapped.env, encoding: 'utf8', timeout: 5000, maxBuffer: 4096 });
-      if (result.status !== 0 || result.stdout.trim() !== `codex-cli ${CODEX_VERSION}`) {
+      const answer = await versionAnswer(wrapped, signal);
+      if (answer !== `codex-cli ${CODEX_VERSION}`) {
         // The answer comes from the program: only a plain version number is repeated.
-        const found = result.status === 0 ? /^codex-cli (\d+\.\d+\.\d+[\w.-]{0,24})$/.exec(result.stdout.trim())?.[1] : undefined;
+        const found = /^codex-cli (\d+\.\d+\.\d+[\w.-]{0,24})$/.exec(answer ?? '')?.[1];
         throw new Error(`Codex CLI ${found ?? 'of an unknown version'} is not the qualified version ${CODEX_VERSION}.`);
       }
     } finally { wrapped.release(); }
@@ -157,6 +176,29 @@ export async function stageNativeCodexPolicy(source: string, hidden: readonly st
   } catch (error) {
     release();
     throw error;
+  }
+}
+
+// What the program answered on its standard output, or null when it failed.
+async function versionAnswer(wrapped: WalledCommand, signal: AbortSignal): Promise<string | null> {
+  if (signal.aborted) throw new Error(STOPPING);
+  let answer = '';
+  let late = false;
+  const child = startChild(wrapped.argv, { cwd: wrapped.cwd, env: wrapped.env, label: wrapped.label, onLine: line => { if (answer.length < 4096) answer += `${line}\n`; } }, new Date().toISOString());
+  const end = (): void => void stopGroup(child.record, 0);
+  const timer = setTimeout(() => { late = true; end(); }, VERSION_CHECK_MS);
+  signal.addEventListener('abort', end, { once: true });
+  try {
+    const { code } = await child.exited;
+    if (signal.aborted) throw new Error(STOPPING);
+    if (late) throw new Error(`Codex CLI did not answer its version check within ${VERSION_CHECK_MS / 1000} s.`);
+    return code === 0 ? answer.trim() : null;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', end);
+    const gone = await stopGroup(child.record, 0);
+    child.release();
+    if (!gone) throw new Error('The version check of Codex could not be stopped.');
   }
 }
 

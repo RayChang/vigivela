@@ -752,17 +752,16 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
           });
   const readCredential = credentialReader(process.env, paths.stateDir);
   const codexTurns = new Turns();
-  const codexPolicy = new CodexPolicyHolder(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async () => {
+  const codexPolicy = new CodexPolicyHolder(codexFixture ? fixtureCodexPolicy(codexFixture) : null, async (signal) => {
     const source = findCodexProgram(process.env);
     if (!source.ok) throw new Error(source.reason);
-    return stageNativeCodexPolicy(source.program, hidden, wall);
+    return stageNativeCodexPolicy(source.program, hidden, wall, signal);
   });
-  await codexPolicy.prepare().catch(() => { log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`); });
   const releaseCodexPolicy = (): void => {
     try { codexPolicy.release(); }
     catch { log('codex: the disposable executable could not be removed'); }
   };
-  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, closed: () => codexPolicy.closed, unprepared: () => codexPolicy.problem, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, prepared: () => codexPolicy.settled(), closed: () => codexPolicy.closed, unprepared: () => codexPolicy.problem, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
@@ -794,6 +793,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     builtFrom: () => wall.madeFrom,
     inputsNow: () => wallInputsNow(db, process.env),
     look: async () => {
+      // A preparation of Codex runs behind the wall, and the wall is not replaced under it.
+      await codexPolicy.settled();
       const inputs = wallKeeper.inputsNow();
       await lookForWallAgain(wall, { detect: () => detect(inputs), running: () => workRunning(db), inputs, nothing: NOTHING, log, errors: keeper });
       log(`wall: looked for again (directories from ${inputs.source === 'none' ? 'nowhere' : inputs.source === 'machine' ? "the machine's settings" : 'VIGIVELA_WALL_READ'}): ${describeWall(wall)}`);
@@ -921,7 +922,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // Nothing is awaited before the answers under way are written: an await here let the answer to a shutdown be
       // cut off, and `vigivela service stop` failed with "closed the connection without an answer" (seen on Linux
       // and, every time, on a Mac; test/integration/service.test.ts).
-      const codexStopped = codexAccount.stop();
+      const codexStopped = Promise.all([codexAccount.stop(), codexPolicy.stop()]);
       const noticesStopped = notices.stop();
       server?.stop();
       // Each answer under way is written whole (or its client went away first).
@@ -999,6 +1000,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       }
       // A test fault: an error nobody foresaw in a person's submission, once it was admitted and read.
       if (method === 'order.submit' && faults.has('request_error')) throw new Error('test fault: request_error');
+      // A request about Codex is answered once its executable is prepared, or could not be.
+      if ((body as { agent?: unknown } | null)?.agent === CODEX_CLI) await codexPolicy.settled();
       return { ok: true, result: await dispatch(ctx, method, body, admit, via, act, keeper) };
     } catch (error) {
       if (act && counts) keeper.refused(act, error);
@@ -1153,6 +1156,10 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   }
 
   log(`service ${VERSION} listening on ${paths.socketPath} (pid ${process.pid}, state ${paths.stateDir})`);
+  // Only now, and beside the work: a Mac takes about 3 s over it, and most of the work needs no Codex. What does waits for it.
+  const codexPrepared = codexPolicy.prepare().catch(() => {
+    if (closing === undefined) log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`);
+  });
   engine.recover();
   // An exchange the repair found made, with its orders not yet retried: they go on now that the engine is running, and the
   // record is closed in the same transaction as the retries, so that a later start retries nothing again.
@@ -1165,14 +1172,16 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   } catch (error) {
     log(`claude login: the orders that waited could not be retried at the start: ${(error as Error).message}`);
   }
-  if (codexAccount.enabled) {
+  void codexPrepared.then(() => {
+    // Not enabled either once the service stops: its database may be closed by then.
+    if (!codexAccount.enabled) return;
     try {
       const closed = finishExchange(db, now, log, { onlyRenamed: true, repair: true, agent: CODEX_CLI });
       if (closed) for (const order of closed.went) engine.kick(order.orderId);
     } catch {
       log('codex login: the orders that waited could not be retried at the start');
     }
-  }
+  });
   notices.start();
   return { health, closed, close };
 }
