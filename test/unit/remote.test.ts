@@ -183,20 +183,19 @@ test('what a failure means for the owner is read from what git and the server sa
 test('a merge there is seen in the main line, however it was made; what was changed in the same go is not', async () => {
   const p = await place();
   await pushBranch(p.root, p.reach, p.push, []);
-  // The service, played by a clone of somebody who merges.
+  // The service, played by a clone of somebody who merges. Each case starts from the main line as it was.
+  const at = join(p.base, 'merger');
+  gitAt(p.base, 'clone', '-q', p.there, at);
+  gitAt(at, 'config', 'user.name', 'Merger');
+  gitAt(at, 'config', 'user.email', 'merger@example.invalid');
   const seen = async (merge: (at: string) => void, once = true, before: string | null = null): Promise<unknown> => {
-    const at = join(p.base, `merger-${Math.random()}`);
-    gitAt(p.base, 'clone', '-q', p.there, at);
-    gitAt(at, 'config', 'user.name', 'Merger');
-    gitAt(at, 'config', 'user.email', 'merger@example.invalid');
-    save(at, { 'other.txt': `${Math.random()}\n` }, 'moved on');
+    gitAt(at, 'reset', '-q', '--hard', p.start);
+    save(at, { 'other.txt': 'other\n' }, 'moved on');
     merge(at);
     const commit = gitAt(at, 'rev-parse', 'HEAD');
+    const known = before === null ? null : gitAt(at, 'rev-parse', before);
     save(at, { 'later.txt': 'later\n' }, 'and later');
-    gitAt(at, 'push', '-q', '--force', 'origin', 'main');
-    assert.equal(await fetchMain(p.root, p.reach, 'main'), null);
-    const merged = await mergedInto(p.root, mainThere(p.reach.remote, 'main'), { tip: p.tip, base: p.start, before: before === null ? null : gitAt(at, 'rev-parse', before), orderId: 'ord_1', once });
-    gitAt(at, 'push', '-q', '--force', 'origin', `${p.start}:main`);
+    const merged = await mergedInto(at, 'main', { tip: p.tip, base: p.start, before: known, orderId: 'ord_1', once });
     return merged === null ? null : [merged.how, merged.commit === commit];
   };
   const there = `origin/${ORDER}`;
@@ -216,12 +215,17 @@ test('a merge there is seen in the main line, however it was made; what was chan
   assert.equal(await seen((at) => save(at, { 'b.txt': 'x\n' }, 'A part\n\nVigivela-Order: ord_1')), null);
   // The same change by somebody else, in the main line before the branch was sent, is no merge of it.
   for (const same of [(at: string) => gitAt(at, 'cherry-pick', `origin/main..${there}`), (at: string) => { gitAt(at, 'merge', '-q', '--squash', there); gitAt(at, 'commit', '-q', '-m', 'Mine'); }]) {
-    assert.equal(await seen(same, true, 'HEAD~1'), null);
+    assert.equal(await seen(same, true, 'HEAD'), null);
     assert.notEqual(await seen(same, true, p.start), null);
   }
   // Offered more than once, the name alone does not say which of them it was.
   assert.equal(await seen(edited('Squashed (#1)\n\nVigivela-Order: ord_1'), false), null);
   // Only the first of the two commits went in.
   assert.equal(await seen((at) => gitAt(at, 'cherry-pick', `${there}~1`)), null);
+  // The same from the owner's project, once the main line was fetched.
+  await seen((to) => gitAt(to, 'merge', '-q', '--no-ff', '-m', 'Merge request', there));
+  gitAt(at, 'push', '-q', 'origin', 'main');
+  assert.equal(await fetchMain(p.root, p.reach, 'main'), null);
+  assert.equal((await mergedInto(p.root, mainThere(p.reach.remote, 'main'), { tip: p.tip, base: p.start, before: p.start, orderId: 'ord_1', once: true }))?.how, 'merged');
   assert.equal(await fetchMain(p.root, p.reach, 'nowhere').then((problem) => problem?.kind), 'refused');
 });
