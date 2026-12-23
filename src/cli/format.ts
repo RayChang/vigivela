@@ -367,6 +367,7 @@ function policyLines(rules: PolicyRules): string[] {
   const where = (paths: readonly string[]): string => paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ');
   const a = rules.acceptance;
   const lines = [
+    ...(rules.deliversByItself ? ['  by itself: where each order has a branch of its own, it starts, is looked at twice by the agent and is put in its place with nobody asked; you take the result in'] : []),
     `  gates:     ${Object.entries(rules.gates).map(([gate, mode]) => `${gate} ${mode}`).join(', ')}`,
     `  evaluator: ${
       !a.evaluatorMayJudge
@@ -385,7 +386,9 @@ function policyLines(rules: PolicyRules): string[] {
   lines.push(
     rules.acceptance.auditSample > 0
       ? `  audit:     ${rules.acceptance.auditSample} of the orders that close with no person judging a criterion are marked for a person to look at afterwards (vigivela audits)`
-      : '  audit:     none (no order is marked for a look afterwards)',
+      : rules.deliversByItself
+        ? '  audit:     the second look at every order'
+        : '  audit:     none (no order is marked for a look afterwards)',
   );
   const c = rules.change;
   const room = [...(c.widenWithin.length > 0 ? [`within ${where(c.widenWithin)}`] : []), ...(c.widenBeside ? ['beside what the order already delivers'] : [])];

@@ -49,7 +49,7 @@ import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcce
 import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
-import { BASIC_POLICY, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
+import { basicPolicyFor, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
 import { prepareKeyFile } from '../project/secrets.ts';
 import { canonicalDir } from '../project/resolve.ts';
 import { selectSources } from '../project/selection.ts';
@@ -155,9 +155,10 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
   // A hold the owner has not lifted by accepting a policy again.
   const holds = listHolds(ctx.db, project.projectId, 'accept').filter((h) => accepted !== null && h.heldAt >= accepted.acceptedAt);
   const file = readPolicyFile(project.root);
+  const basic = basicPolicyFor(deliveryOf(ctx.db, project.projectId).way);
   let upToDate: boolean;
   if (file.status === 'ok') upToDate = accepted?.source === 'file' && accepted.digest === file.digest;
-  else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && accepted.digest === BASIC_POLICY.digest);
+  else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && accepted.digest === basic.digest);
   else upToDate = false;
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -165,7 +166,7 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
     path: POLICY_FILE,
     accepted,
     file,
-    basic: { path: BASIC_POLICY.path, digest: BASIC_POLICY.digest, rules: BASIC_POLICY.rules },
+    basic: { path: basic.path, digest: basic.digest, rules: basic.rules },
     upToDate,
     wallInForce: ctx.engine.wallInForce(),
     shadow: shadowCounts(ctx.db, project.projectId),
@@ -188,6 +189,7 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
   const project = requireProject(db, params.cwd);
   if (act) act.projectId = project.projectId;
   const file = readPolicyFile(project.root);
+  const basic = basicPolicyFor(deliveryOf(db, project.projectId).way);
   let set: Omit<PolicySet, 'acceptedBy' | 'acceptedAt'>;
   if (params.basic) {
     // Rules the project has take the place of the basic set.
@@ -196,14 +198,14 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
         path: POLICY_FILE,
       });
     }
-    if (params.digest !== BASIC_POLICY.digest) {
+    if (params.digest !== basic.digest) {
       throw new VigivelaError(
         'policy_changed',
-        `The basic policy of this version is ${BASIC_POLICY.digest}, not ${params.digest}: it is not the one you reviewed. Look at it again (vigivela policy) and accept the digest shown.`,
-        { path: BASIC_POLICY.path, reviewed: params.digest, found: BASIC_POLICY.digest },
+        `The basic policy of this version is ${basic.digest}, not ${params.digest}: it is not the one you reviewed. Look at it again (vigivela policy) and accept the digest shown.`,
+        { path: basic.path, reviewed: params.digest, found: basic.digest },
       );
     }
-    set = { source: 'basic', path: BASIC_POLICY.path, digest: BASIC_POLICY.digest, rules: BASIC_POLICY.rules };
+    set = { source: 'basic', path: basic.path, digest: basic.digest, rules: basic.rules };
   } else {
     if (file.status === 'missing') {
       throw new VigivelaError('path_not_found', `${POLICY_FILE} does not exist in ${project.root}. A project without a policy file can accept the basic policy: vigivela policy accept --basic.`, {
@@ -233,6 +235,7 @@ export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptPara
   // A policy can move a gate: a retry the service had scheduled may now be a
   // person's, which the engine finds out when it looks at the order again.
   ctx.engine.rulesChanged(project.projectId);
+  ctx.engine.tryEvaluators(project.projectId);
   return policyView(ctx, project);
 }
 
@@ -302,7 +305,7 @@ async function registerForRequests(ctx: ServiceContext, params: InitParams, act:
 function registerProject(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, asked: DeliveryChoice | null): InitResult {
   const { db } = ctx;
   const now = ctx.now();
-  return transaction(db, () => {
+  const result = transaction(db, () => {
     const current = findProjectByRoot(db, root);
     const projectId = current?.projectId ?? newProjectId();
     const replaced = current ? getSources(db, projectId) : null;
@@ -327,6 +330,9 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
     if (!row) throw new Error(`Project ${projectId} vanished inside its own transaction.`);
     return { ...projectRecord(db, row, getSources(db, projectId)), created: current === undefined, keyFile, delivery };
   });
+  // Rules accepted earlier may let the service deliver by itself from now on.
+  if (asked) ctx.engine.tryEvaluators(result.projectId);
+  return result;
 }
 
 export function requireProject(db: Database, cwd: string): ProjectRow {

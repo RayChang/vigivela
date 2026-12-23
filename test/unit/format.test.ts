@@ -81,6 +81,10 @@ test('policy: the lines of the basic policy of this version say what it gives th
     lines.join('\n'),
   );
   assert.ok(lines.includes('  audit:     none (no order is marked for a look afterwards)'), lines.join('\n'));
+  assert.ok(!lines.some((l) => l.startsWith('  by itself:')));
+  const alone = policyLinesOf(rulesWith((r) => { r.deliversByItself = true; }));
+  assert.match(alone.find((l) => l.startsWith('  by itself:')) ?? '', /with nobody asked; you take the result in$/);
+  assert.ok(alone.includes('  audit:     the second look at every order'), alone.join('\n'));
   // No token limit, in its admission rule or its ceilings; a policy that names them reads as before.
   assert.ok(lines.includes('  admission: inside-the-project: writes in the whole project; capabilities workspace.write; no token limit and up to 4 attempt(s)'), lines.join('\n'));
   assert.ok(lines.includes('  ceilings:  20 order(s) started in 24 hours; no token ceiling'), lines.join('\n'));

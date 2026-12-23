@@ -155,7 +155,7 @@ import {
   type ClaimRow,
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
-import { orderRequestOf, orderTreeOf, recordDelivered, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
+import { deliveryOf, orderRequestOf, orderTreeOf, recordDelivered, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
@@ -476,6 +476,8 @@ export class Engine {
   // Timers of calls the service retries by itself, by block ID.
   private readonly resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // The canary run in flight for a project, by project ID: one at a time.
+  // The trials of evaluators made ahead of the orders that will need them.
+  private readonly trying = new Set<Promise<void>>();
   private readonly trials: Trials;
   private readonly canaryRuns = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // The try-outs in flight, by ID.
@@ -1496,6 +1498,7 @@ export class Engine {
     this.abortTryouts();
     await this.requests.stop();
     await this.trials.stop();
+    await Promise.allSettled([...this.trying]);
     await Promise.allSettled([...this.renewalProcesses].map((record) => stopGroup(record)));
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
@@ -4152,6 +4155,39 @@ export class Engine {
     });
   }
 
+  private trialFor(projectId: ProjectId, rules: Rules): { projectId: ProjectId; policyDigest: string; acceptedAt: string } {
+    return { projectId, policyDigest: rules.digest, acceptedAt: latestPolicySet(this.db, projectId)?.acceptedAt ?? '' };
+  }
+
+  // The ways to look a second time at what the models `work` did, in the order they are tried.
+  private async secondLookers(evaluator: Evaluator, work: readonly string[], rules: Rules): Promise<Looker[]> {
+    const looks = await evaluator.looks?.({ work, named: rules.acceptance.secondLookModel });
+    return looks ? looks.list.flatMap((l) => (l.adapter.judge ? [{ adapter: l.adapter as Evaluator, effort: l.effort, weaker: looks.weaker }] : [])) : [{ adapter: evaluator, effort: null, weaker: () => false }];
+  }
+
+  // Have both evaluators of a project that delivers by itself tried before an order needs them, which takes minutes. The
+  // second follows from the model that answers the first. It goes on in the background: an order placed meanwhile waits
+  // for the same trial, and what comes to nothing here is made again when an order needs it.
+  tryEvaluators(projectId: ProjectId): void {
+    const rules = this.rules(projectId);
+    const executor = this.executorFor(projectId);
+    if (!rules?.deliversByItself || !executor?.judge || deliveryOf(this.db, projectId).way === 'directory' || this.acceptStandingOf(projectId).mode === 'person') return;
+    const evaluator = executor as Evaluator;
+    const by = this.trialFor(projectId, rules);
+    const run = async (): Promise<void> => {
+      const first = await this.trials.standing(evaluator, null, by);
+      if (first.kind !== 'clean') return;
+      for (const who of await this.secondLookers(evaluator, first.trial.answered, rules)) {
+        if (this.stopping) return;
+        if ((await this.trials.standing(who.adapter, who.effort, by)).kind !== 'not_offered') return;
+      }
+    };
+    const trying: Promise<void> = run()
+      .catch((error: unknown) => this.log(`project ${projectId}: its evaluators could not be tried now: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => this.trying.delete(trying));
+    this.trying.add(trying);
+  }
+
   // The two looks at a result whose owner is not asked (src/engine/two-looks.ts). Null where there is something to correct
   // already, or no evaluator to ask: the review goes on with what the checks gave.
   private async judgeTwice(row: OrderRow, attempt: AttemptRow, workOrder: WorkOrder, root: string, artifacts: ArtifactRef[], checks: { criteria: CriterionReview[] }): Promise<Looks | null> {
@@ -4173,7 +4209,7 @@ export class Engine {
     const gate = this.acceptStandingOf(row.projectId, row);
     if (gate.mode === 'person') return nobody(gate.reason);
     const evaluator = executor as Evaluator;
-    const by = { projectId: row.projectId, policyDigest: rules.digest, acceptedAt: latestPolicySet(this.db, row.projectId)?.acceptedAt ?? '' };
+    const by = this.trialFor(row.projectId, rules);
     return lookTwice({
       workOrder,
       checked: checks.criteria,
@@ -4181,8 +4217,7 @@ export class Engine {
       first: { adapter: evaluator, effort: null, weaker: () => false },
       second: async () => {
         const work = [...new Set(listAttemptsAsMade(this.db, row.orderId).flatMap((a) => (a.response?.usage ?? []).flatMap((u) => (u.models ?? []).map((m) => m.model))))];
-        const looks = await executor.looks?.({ work, named: rules.acceptance.secondLookModel });
-        return looks ? looks.list.flatMap((l) => (l.adapter.judge ? [{ adapter: l.adapter as Evaluator, effort: l.effort, weaker: looks.weaker }] : [])) : [{ adapter: evaluator, effort: null, weaker: () => false }];
+        return this.secondLookers(evaluator, work, rules);
       },
       standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),
       ask: (look, who, asked) => this.askEvaluator({ row, attempt, workOrder, root, artifacts, checks, executor: who.adapter, asked, mayRun: rules.acceptance.evaluatorMayRun, look, effort: who.effort }),

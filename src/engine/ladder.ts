@@ -70,7 +70,7 @@ export function acceptStanding(rules: Rules | null, wallInForce: boolean, canari
     const { trial } = canaries;
     if (trial?.outcome === 'clean') return { mode: 'auto', reason: `The policy says auto, and this evaluator failed every known fault of the cases that ship with Vigivela (${trial.runId}, ${trial.startedAt}).` };
     const until = 'The policy says auto, but the gate acts as shadow until this evaluator has a clean trial with the cases that ship with Vigivela.';
-    return { mode: 'shadow', reason: `${until} ${trial ? `The newest (${trial.runId}) ended as ${trial.outcome}.` : 'It has none yet: one is made when an order is to be judged.'}` };
+    return { mode: 'shadow', reason: `${until} ${trial ? `The newest (${trial.runId}) ended as ${trial.outcome}.` : 'It has none yet: one is made after these rules were accepted, or when an order is to be judged.'}` };
   }
   const run = canaries.newestRun;
   const needed = 'The policy says auto, but the gate acts as shadow until a canary run is clean (vigivela canaries run).';

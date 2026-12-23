@@ -10,7 +10,7 @@ import type { Authorization, Baseline, Criterion, PolicyRules, WorkOrder, WorkOr
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import { admissionVerdict, changeVerdict, extensionVerdict, negotiatedVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
-import { BASIC_POLICY, completeRules, DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
+import { BASIC_POLICY, basicPolicyFor, BY_ITSELF_POLICY, completeRules, DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertAuthorization, revokeAuthorization } from '../../src/store/execution.ts';
 import { insertOrder } from '../../src/store/orders.ts';
@@ -170,6 +170,13 @@ test('the basic policy is a valid policy of this version, read from the text its
   assert.deepEqual(rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 4 }]);
   assert.deepEqual(rules.ceilings, { orderTokens: null, dailyTokens: null, ordersPerDay: 20 });
   assert.doesNotMatch(BASIC_POLICY.text, /Tokens/, 'no token limit is written in its text');
+});
+
+test('a project whose orders have a branch each is offered the same rules with nobody asked, and every other project the ones it had', () => {
+  assert.equal(basicPolicyFor('directory'), BASIC_POLICY);
+  assert.equal(BASIC_POLICY.digest, 'sha256:b8039d6f0688927d43ddf92238b7283a12f927d75dc0f046a0cc6dfd80c22105', 'an owner who accepted it is not asked again');
+  for (const way of ['branch', 'request'] as const) assert.equal(basicPolicyFor(way), BY_ITSELF_POLICY);
+  assert.deepEqual(BY_ITSELF_POLICY.rules, { ...BASIC_POLICY.rules, deliversByItself: true, gates: { clarify: 'auto', start: 'auto', change: 'auto', accept: 'auto', unblock: 'auto', resume: 'auto' } });
 });
 
 // --- The start gate ----------------------------------------------------------------

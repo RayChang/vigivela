@@ -6,7 +6,7 @@
 // The file holds what this version acts on and nothing else. A field or a gate
 // mode the service would not apply is refused: a rule the owner reads in an
 // accepted policy is one the service applies.
-import { GATE_MODES, GATES, type AcceptanceRules, type AdmissionRule, type Ceilings, type ChangeRules, type Gate, type GateMode, type PolicyFile, type PolicyLimits, type PolicyRules } from '../core/contracts.ts';
+import { GATE_MODES, GATES, type AcceptanceRules, type AdmissionRule, type Ceilings, type ChangeRules, type DeliveryChoice, type Gate, type GateMode, type PolicyFile, type PolicyLimits, type PolicyRules } from '../core/contracts.ts';
 import { digestOf, normalizeRelativePath } from '../core/workspace.ts';
 import { covers, overlaps } from './checks-file.ts';
 import { inspectFile } from './discovery.ts';
@@ -388,11 +388,36 @@ const BASIC_POLICY_TEXT = `{
 }
 `;
 
+// For a project whose orders have a branch each: Vigivela starts, checks and delivers an order by itself, and the owner
+// takes the result in. The rules are those above, with nobody asked where a rule or an evaluator can decide.
+const BY_ITSELF_POLICY_TEXT = `{
+  "schemaVersion": 1,
+  "deliversByItself": true,
+  "gates": { "start": "auto", "change": "auto", "resume": "auto", "unblock": "auto", "clarify": "auto", "accept": "auto" },
+  "admission": [
+    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 4 }
+  ],
+  "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
+  "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
+  "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
+  "ceilings": { "ordersPerDay": 20 }
+}
+`;
+
 export const BASIC_POLICY_PATH = 'vigivela:basic-policy';
 
-export const BASIC_POLICY: { path: string; digest: string; text: string; rules: PolicyRules } = {
-  path: BASIC_POLICY_PATH,
-  digest: digestOf(BASIC_POLICY_TEXT),
-  text: BASIC_POLICY_TEXT,
-  rules: parsePolicy(BASIC_POLICY_TEXT),
-};
+export interface ShippedPolicy {
+  path: string;
+  digest: string;
+  text: string;
+  rules: PolicyRules;
+}
+
+const shipped = (text: string): ShippedPolicy => ({ path: BASIC_POLICY_PATH, digest: digestOf(text), text, rules: parsePolicy(text) });
+
+export const BASIC_POLICY = shipped(BASIC_POLICY_TEXT);
+export const BY_ITSELF_POLICY = shipped(BY_ITSELF_POLICY_TEXT);
+
+// The basic policy of a project follows from where its results go: one that has them written straight into its directory has
+// nobody who takes them in afterwards, so its owner decides before.
+export const basicPolicyFor = (way: DeliveryChoice['way']): ShippedPolicy => (way === 'directory' ? BASIC_POLICY : BY_ITSELF_POLICY);

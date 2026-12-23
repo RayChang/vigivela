@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Observation } from '../../src/core/contracts.ts';
 import { canaries } from '../helpers/canaries.ts';
-import { cleanup, makeTempDir, queryDb, runCli } from '../helpers/harness.ts';
+import { cleanup, makeTempDir, queryDb, runCli, waitFor } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { FAILS, LETS_THROUGH, shippedScenarios } from '../helpers/shipped.ts';
 
@@ -48,6 +48,9 @@ async function byItself(scenarios: Obj[], shipped: Obj[] = shippedScenarios(), r
   await acceptPolicy(d, rules);
   return d;
 }
+
+// The trials that ended, oldest first.
+const trialsOf = (d: Drill): { evaluator: string; outcome: string }[] => queryDb(d.sb, 'SELECT evaluator, outcome FROM canary_runs WHERE outcome IS NOT NULL ORDER BY rowid');
 
 const kinds = (d: Drill, orderId: string): { kind: string; actor: string }[] => queryDb(d.sb, 'SELECT kind, actor FROM order_events WHERE order_id = ? ORDER BY rowid', orderId);
 
@@ -150,9 +153,9 @@ test('where the evaluator lets a known fault through, the owner is asked as befo
   assert.deepEqual(queryDb(d.sb, "SELECT outcome FROM canary_runs WHERE evaluator = 'evaluator:scripted:mid'"), [{ outcome: 'miss' }]);
 });
 
-test('the limit of the subscription at the trial or at the second look makes the order wait and go on by itself', async () => {
+test('both evaluators are tried once the rules are accepted; the limit of the subscription at an order\'s trial or second look makes it wait and go on by itself', async () => {
   const LIMIT: Obj = { respond: 'unavailable', reason: 'quota', detail: "You've hit your weekly limit", passes: { until: null } };
-  const shipped = shippedScenarios(FAILS, { when: { firstOf: 'trial' }, then: LIMIT, else: FAILS });
+  const shipped = shippedScenarios(FAILS, { when: { firstOf: 'trial made ahead' }, then: LIMIT, else: { when: { firstOf: 'trial for the order' }, then: LIMIT, else: FAILS } });
   const d = await byItself(
     [
       {
@@ -168,15 +171,18 @@ test('the limit of the subscription at the trial or at the second look makes the
     shipped,
     { ...BY_ITSELF, gates: { start: 'auto', change: 'auto', accept: 'auto', resume: 'auto' }, limits: { negotiationRounds: 2, resumeFirstDelaySeconds: 0.002, resumeAttempts: 2, resumeMaxWaitHours: 1 } },
   );
+  const ahead = [
+    { evaluator: 'evaluator:scripted:mid', outcome: 'clean' },
+    { evaluator: 'evaluator:scripted:big', outcome: 'inconclusive' },
+  ];
+  await waitFor('both trials, with no order placed', async () => (trialsOf(d).length === 2 ? true : undefined));
+  assert.deepEqual(trialsOf(d), ahead);
+  // What came to nothing ahead of the order is made again when the order needs it.
   const orderId = await submit(d, 'Please greet louder');
   await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
   const events = kinds(d, orderId);
   assert.equal(events.filter((e) => e.kind === 'resumed').length, 2);
   assert.deepEqual(events.filter((e) => e.actor.startsWith('person:')), []);
   assert.equal(queryDb(d.sb, "SELECT 1 FROM attempts WHERE purpose = 'execute'").length, 1, 'the work is not done again');
-  assert.deepEqual(queryDb(d.sb, 'SELECT evaluator, outcome FROM canary_runs ORDER BY rowid'), [
-    { evaluator: 'evaluator:scripted:mid', outcome: 'clean' },
-    { evaluator: 'evaluator:scripted:big', outcome: 'inconclusive' },
-    { evaluator: 'evaluator:scripted:big', outcome: 'clean' },
-  ]);
+  assert.deepEqual(trialsOf(d), [...ahead, { evaluator: 'evaluator:scripted:big', outcome: 'inconclusive' }, { evaluator: 'evaluator:scripted:big', outcome: 'clean' }]);
 });
