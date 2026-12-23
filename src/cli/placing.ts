@@ -3,7 +3,7 @@
 // them. It only looks at the order and sends decisions: whoever leaves earlier loses nothing.
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { DecisionResult, OrderStatus } from '../core/contracts.ts';
+import type { DecisionResult, OrderStatus, WorkOrder } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
 import { testTimes } from '../core/test-times.ts';
@@ -27,8 +27,11 @@ export function stageOf(s: OrderStatus): Stage {
   if (s.pendingQuestion) return { kind: 'question', text: s.pendingQuestion.text, expected: s.pendingQuestion.expectedDecision };
   if (s.pendingDecision?.kind === 'approve_revision') return { kind: 'approve' };
   if (s.state === 'received' || s.state === 'draft') {
+    if (s.nextAction.actor === 'person') return { kind: 'held' };
+    // What a status says of the service is what comes next, and reads as an order to whoever sits here.
+    if (s.nextAction.actor === 'service') return { kind: 'busy', doing: 'The order is being prepared.' };
     // The words of a status say since when; said once and left standing, that would soon be wrong.
-    return s.nextAction.actor === 'person' ? { kind: 'held' } : { kind: 'busy', doing: s.nextAction.description.replace(/ \([^()]*(?:just now|ago)\)/, '') };
+    return { kind: 'busy', doing: s.nextAction.description.replace(/ \([^()]*(?:just now|ago)\)/, '') };
   }
   // From here on it was started, unless the draft itself is what waits.
   if (s.state === 'queued') return s.nextAction.actor === 'person' ? { kind: 'held' } : { kind: 'started' };
@@ -62,22 +65,25 @@ export async function stayUntilStarted(orderId: string, { cwd, requester, call }
     }
   };
   const started = (): void => say(`Started. You can leave now. How far it is: vigivela status ${orderId}`);
-  let shown = '';
+  let shown: WorkOrder | null = null;
   let doing = '';
+  // Who does it is named once the call is made: that is no other thing being done.
+  const nameless = (text: string): string => text.replace(/ \([^()]*\)/, '');
   process.on('SIGINT', leave);
   try {
     say('Stay for a moment: what is unclear is asked now. (Ctrl+C leaves; the order goes on.)');
     for (;;) {
       const status = await call<OrderStatus>('order.status', { cwd, orderId });
       const stage = stageOf(status);
-      const form = status.workOrder?.goal ? format.filledForm(status.workOrder) : '';
-      if (form !== '' && form !== shown && stage.kind !== 'question' && stage.kind !== 'closed') {
-        say(`\n${shown === '' ? 'This is what will be done' : 'The draft was changed. This is what will be done now'}:\n${form}\n`);
-        shown = form;
+      const draft = status.workOrder;
+      if (draft?.goal && stage.kind !== 'question' && stage.kind !== 'closed') {
+        const form = shown === null ? format.filledForm(draft) : format.changedForm(shown, draft);
+        if (form !== '') say(`\n${shown === null ? 'This is what will be done' : 'The draft was changed. What is different now'}:\n${form}\n`);
+        shown = draft;
       }
       switch (stage.kind) {
         case 'busy':
-          if (stage.doing !== doing) say(stage.doing);
+          if (nameless(stage.doing) !== nameless(doing)) say(stage.doing);
           doing = stage.doing;
           break;
         case 'question': {

@@ -127,17 +127,45 @@ export function submission(s: SubmissionResult): string {
 
 // A draft as the form of an order, for the owner to read before the work starts.
 export function filledForm(w: WorkOrder): string {
-  const part = (name: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`  ${name}`, ...lines.map((line) => `    ${line.replaceAll('\n', '\n    ')}`)]);
+  return formParts(w).flatMap(({ name, items }) => (items.length === 0 ? [] : [`  ${name}`, ...items.map(formItem)])).join('\n');
+}
+
+// What a draft that was changed says otherwise than the one the owner has read; empty where they would see no difference.
+export function changedForm(before: WorkOrder, now: WorkOrder): string {
+  const former = new Map(formParts(before).map((part) => [part.name, part.items]));
+  return formParts(now)
+    .flatMap(({ name, items }) => {
+      const old = former.get(name) ?? [];
+      const said = new Set(old.map((item) => item.text));
+      const kept = new Set(items.map((item) => item.is));
+      const lines = [...items.filter((item) => !said.has(item.text)).map(formItem), ...old.filter((item) => !kept.has(item.is)).map((item) => `    no longer: ${item.is.replace(/^- /, '')}`)];
+      return lines.length === 0 ? [] : [`  ${name}`, ...lines];
+    })
+    .join('\n');
+}
+
+// `is`: what makes an item the same one in two drafts, however it is worded otherwise.
+interface FormItem {
+  is: string;
+  text: string;
+}
+
+const formItem = ({ text }: FormItem): string => `    ${text.replaceAll('\n', '\n      ')}`;
+
+function formParts(w: WorkOrder): { name: string; items: FormItem[] }[] {
+  // The one text of a part is the same item whatever it says; an entry of a list is another one when it says something else.
+  const one = (name: string, text: string | null | undefined): { name: string; items: FormItem[] } => ({ name, items: text ? [{ is: name, text }] : [] });
+  const list = (name: string, entries: readonly (readonly [string, string])[]): { name: string; items: FormItem[] } => ({ name, items: entries.map(([is, more]) => ({ is: `- ${is}`, text: `- ${is}${more}` })) });
   return [
-    ...part('Goal', w.goal ? [w.goal] : []),
-    ...part('Context', w.context ? [w.context] : []),
-    ...part('Limits', w.scope ? [w.scope] : []),
-    ...part('Done looks like', w.criteria.flatMap((c) => [`- ${c.expected}`, `  ${checkedBy(c)}`])),
-    ...part('May change', w.deliverables.map((d) => `- ${d.path}: ${d.description}`)),
-    ...part('Do not touch', (w.doNotTouch ?? []).map((path) => `- ${path}`)),
-    ...part('Avoid, and taken for granted', w.constraints.map((c) => `- ${c}`)),
-    ...part('Stops if', w.stopConditions.map((c) => `- ${c}`)),
-  ].join('\n');
+    one('Goal', w.goal),
+    one('Context', w.context),
+    one('Limits', w.scope),
+    list('Done looks like', w.criteria.map((c) => [c.expected, `\n${checkedBy(c).replaceAll('\n', '\n  ')}`])),
+    list('May change', w.deliverables.map((d) => [d.path, `: ${d.description}`])),
+    list('Do not touch', (w.doNotTouch ?? []).map((path) => [path, ''])),
+    list('Avoid, and taken for granted', w.constraints.map((c) => [c, ''])),
+    list('Stops if', w.stopConditions.map((c) => [c, ''])),
+  ];
 }
 
 function checkedBy({ check }: Criterion): string {

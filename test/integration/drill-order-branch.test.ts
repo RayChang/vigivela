@@ -148,7 +148,7 @@ test('a result sent back is worked on again on its branch; where it and the main
   assert.equal(refused.code, EXIT.conflict);
   const { error } = refused.json<ErrorRecord>();
   assert.equal(error.code, 'not_taken_in');
-  assert.match(error.message, /changed the same place in app\.txt/);
+  assert.match(error.message, /changed the same place in app\.txt\. The simplest way: vigivela cancel ord_\w+ "it clashes with main" --at \d+, and then place the same order again/);
   assert.deepEqual([git(d.project, 'rev-parse', 'main'), read(d.project, 'app.txt'), git(treeOf(d, orderId), 'status', '--porcelain')], [mine, 'one\nzwei\nthree\n', '']);
   const still = await status(d, orderId);
   assert.deepEqual([still.state, still.stateVersion], ['waiting_for_person', again.stateVersion], 'the order goes on waiting');

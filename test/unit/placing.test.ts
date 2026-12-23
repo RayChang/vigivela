@@ -2,8 +2,9 @@
 // stands for somebody who stays until it starts (src/cli/placing.ts).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { changedForm, filledForm } from '../../src/cli/format.ts';
 import { plain, stageOf } from '../../src/cli/placing.ts';
-import type { OrderStatus } from '../../src/core/contracts.ts';
+import type { OrderStatus, WorkOrder } from '../../src/core/contracts.ts';
 import { EMPTY_FORM, FormError, pathsNotToTouch, requestFromForm } from '../../src/core/order-form.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';
 import { proposal } from '../helpers/orders.ts';
@@ -45,6 +46,18 @@ test('a proposal says what is not to be touched, and is refused where it deliver
   assert.throws(() => parseProposal(proposal({ doNotTouch: ['../x'] })), /doNotTouch\[0\]/);
 });
 
+test('a draft is shown as the form, and one that was changed by what is different in it', () => {
+  const criterion = (expected: string, instructions: string, needsPerson = false): unknown => ({ id: 'A', expected, check: { kind: 'human', instructions, needsPerson } });
+  const draft = (over: Record<string, unknown>): WorkOrder => ({ goal: 'A list.', context: null, scope: 'The page.', criteria: [criterion('It adds.', '1. Open it.\n2. Add one.')], deliverables: [{ path: 'a.js', description: 'The list.' }], constraints: ['No packages.'], stopConditions: [], ...over }) as unknown as WorkOrder;
+  const before = draft({});
+  assert.equal(filledForm(before), '  Goal\n    A list.\n  Limits\n    The page.\n  Done looks like\n    - It adds.\n      looked at: 1. Open it.\n        2. Add one.\n  May change\n    - a.js: The list.\n  Avoid, and taken for granted\n    - No packages.');
+  assert.equal(changedForm(before, before), '');
+  assert.equal(
+    changedForm(before, draft({ scope: 'The page and its style.', criteria: [criterion('It adds.', 'Add one.', true), criterion('It is neat.', 'Look.')], constraints: [] })),
+    '  Limits\n    The page and its style.\n  Done looks like\n    - It adds.\n      for you to try: Add one.\n    - It is neat.\n      looked at: Look.\n  Avoid, and taken for granted\n    no longer: No packages.',
+  );
+});
+
 test('what an agent wrote cannot steer the terminal it is shown in', () => {
   assert.equal(plain('Goal\n  one\x1b[2A\x1b[2Ktwo\r\x9b1A\tthree'), 'Goal\n  one[2A[2Ktwo1A\tthree');
 });
@@ -56,7 +69,7 @@ test('where an order stands for its owner until the work starts', () => {
   };
   const agreed = { workOrder: { authorization: {} } };
   const owner = { nextAction: { actor: 'person', description: 'x' } };
-  assert.equal(at({ state: 'received', nextAction: { actor: 'service', description: 'x' } }), 'busy');
+  assert.deepEqual(stageOf({ state: 'received', pendingQuestion: null, pendingDecision: null, nextAction: { actor: 'service', description: "Make the order's own copy." } } as unknown as OrderStatus), { kind: 'busy', doing: 'The order is being prepared.' });
   assert.equal(at({ state: 'received', ...owner }), 'held', 'no executor is chosen');
   assert.equal(at({ state: 'waiting_for_person', pendingQuestion: { text: 'q', expectedDecision: 'e' } }), 'question');
   assert.equal(at({ state: 'waiting_for_person', pendingDecision: { kind: 'approve_revision' }, ...owner }), 'approve');

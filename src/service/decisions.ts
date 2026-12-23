@@ -549,9 +549,9 @@ async function handleTake(ctx: ServiceContext, params: DecisionParams, via: Inte
     const { branch, mainLine } = pending;
     const why =
       result.kind === 'conflict'
-        ? `${mainLine} has moved on, and it and the order changed the same place in ${result.files.join(', ')}. Bring ${mainLine} into ${branch} yourself in ${filesOf(ctx.db, row)}, commit, and take the order in again`
-        : `git did not do it: ${result.detail.replace(/[.\s]*$/, '')}. Put that right and take the order in again`;
-    throw new VigivelaError('not_taken_in', `Order ${row.orderId} was not taken into ${mainLine}, and nothing was changed. ${why}; or return it, or cancel it. Its commit stays on ${branch} either way.`, {
+        ? `${mainLine} has moved on, and it and the order changed the same place in ${result.files.join(', ')}. The simplest way: vigivela cancel ${row.orderId} "it clashes with ${mainLine}" --at ${row.stateVersion}, and then place the same order again; it starts from ${mainLine} as it is now. Whoever knows git can bring ${mainLine} into ${branch} in ${filesOf(ctx.db, row)} instead, commit, and take the order in again.`
+        : `git did not do it: ${result.detail.replace(/[.\s]*$/, '')}. Put that right and take the order in again; or return it, or cancel it.`;
+    throw new VigivelaError('not_taken_in', `Order ${row.orderId} was not taken into ${mainLine}, and nothing was changed. ${why} Its commit stays on ${branch} either way.`, {
       orderId: row.orderId,
       state: row.state,
       stateVersion: row.stateVersion,
