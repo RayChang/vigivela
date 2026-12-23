@@ -198,8 +198,8 @@ export function versionsOnDisk(root: string, submitted: readonly ArtifactRef[]):
 }
 
 // Run the tool criteria on the project as it is, before any work, and note
-// which deliverables no tool criterion reads. A deliverable is read when a
-// check names it or a file under it, or when a command check applies to it.
+// which deliverables no check looks at: no tool criterion names the deliverable
+// or a file under it, and no command check applies to it.
 // Command checks are not run for the baseline: a command can take minutes, and
 // the baseline is taken inside the decision that approves the revision.
 export function takeBaseline(root: string, agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] }, now: string, hidden: readonly HiddenPath[]): Baseline {

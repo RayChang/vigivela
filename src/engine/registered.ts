@@ -7,6 +7,7 @@ import type { CheckSet, ChecksFile, CommandCheck, Criterion, Deliverable, Regist
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf, hiddenToolProblems, hiddenWriteRefusal } from './holdout.ts';
 import { WORKER_MARK } from './negotiation.ts';
+import { foldPath } from './wall.ts';
 import type { ProposedCriterion } from '../executor/adapter.ts';
 import { covers } from '../project/checks-file.ts';
 import { SECRETS_DIR } from '../project/secrets.ts';
@@ -48,6 +49,9 @@ export interface ResolvedCriteria {
 // here: it attaches a check or refuses a write.
 const fold = (path: string): string => path.normalize('NFC').toLowerCase();
 const coversFolded = (prefix: string, path: string): boolean => covers(fold(prefix), fold(path));
+// Where a match lets a write through, matching too much is not safe: two names
+// that differ in case are one path only where the system says so (foldPath).
+const coversSame = (prefix: string, path: string): boolean => covers(foldPath(prefix), foldPath(path));
 
 const written = (deliverables: readonly Deliverable[]): string[] => deliverables.map((d) => d.path);
 
@@ -202,7 +206,7 @@ function restingChecks(set: CheckSet | undefined, criteria: readonly Criterion[]
 // a directory standing for everything under it, and the place a link in it
 // leads to; "" is the project root. An executor writes only there.
 export function withinDeliverables(landing: string, reach: readonly string[]): boolean {
-  return reach.some((path) => path === '' || coversFolded(path, landing));
+  return reach.some((path) => path === '' || coversSame(path, landing));
 }
 
 // Why `path` is protected, or null: it is vigivela's configuration in the
@@ -243,7 +247,7 @@ export function writeRefusal(
     const hiddenReason = hiddenWriteRefusal(path, hiddenPathsOf(set), root);
     if (hiddenReason) return hiddenReason;
     const reason = protectedReason(path, set, agreement.criteria);
-    if (reason && !agreement.deliverables.some((d) => coversFolded(d.path, path))) {
+    if (reason && !agreement.deliverables.some((d) => coversSame(d.path, path))) {
       return `${path} is protected: ${reason}. An executor may write it only when the approved work order lists it as a deliverable.`;
     }
     for (const check of set?.checks ?? []) {

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, ChecksFile, Criterion, Deliverable, RegisteredCheck } from '../../src/core/contracts.ts';
 import { landingPath, reachOf, WorkspacePathError } from '../../src/core/workspace.ts';
-import { checkWarnings, commandCheckFrom, draftProblems, protectedReason, resolveCriteria, restedOn, standingChecks, writeRefusal } from '../../src/engine/registered.ts';
+import { checkWarnings, commandCheckFrom, draftProblems, protectedReason, resolveCriteria, restedOn, standingChecks, withinDeliverables, writeRefusal } from '../../src/engine/registered.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -148,6 +148,12 @@ test('a protected file may be written only as a listed deliverable; where a stan
   assert.equal(refusal(['src/a.ts'], [fileCriterion, unitCriterion], deliver('src/a.ts')), null);
   assert.equal(refusal(['src/a.ts'], [fileCriterion, unitCriterion], deliver('docs/a.md')), null, 'an order that carries the check may write there');
   assert.match(refusal(['SRC/a.ts'], [fileCriterion], deliver('docs/a.md')) ?? '', /does not carry that check/);
+  // A name that differs only in case opens a file only where the file system takes both for one (a Mac's).
+  const mac = process.platform === 'darwin';
+  const listed = refusal(['Test/check.ts'], [fileCriterion, unitCriterion], deliver('test/check.ts'));
+  if (mac) assert.equal(listed, null);
+  else assert.match(listed ?? '', /^Test\/check\.ts is protected: the check unit depends on test\./);
+  assert.deepEqual([withinDeliverables('docs/a.md', ['docs']), withinDeliverables('Docs/a.md', ['docs']), withinDeliverables('Docs/a.md', [''])], [true, mac, true]);
   assert.equal(writeRefusal(['src/a.ts'], undefined, { criteria: [fileCriterion], deliverables: deliver('docs/a.md') }, EMPTY), null);
 });
 

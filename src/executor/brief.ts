@@ -616,7 +616,7 @@ export function negotiateBrief(request: NegotiateRequest): string {
       'The baseline: the tool criteria run on the project as it is, before any work',
       baseline === null
         ? 'No baseline was taken for this draft.'
-        : [`Results:\n${evidenceLines(baseline.criteria)}`, `Already passing: ${baseline.alreadyPassing.length === 0 ? '(none)' : baseline.alreadyPassing.join(', ')}`, `Deliverables no tool criterion reads:\n${bullets(baseline.uncheckedDeliverables)}`].join('\n\n'),
+        : [`Results:\n${evidenceLines(baseline.criteria)}`, `Already passing: ${baseline.alreadyPassing.length === 0 ? '(none)' : baseline.alreadyPassing.join(', ')}`, `Deliverables no tool criterion reads and no command check applies to:\n${bullets(baseline.uncheckedDeliverables)}`].join('\n\n'),
     ),
     checksSection(request),
     ...contextSection(request),

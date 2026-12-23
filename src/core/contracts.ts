@@ -1163,7 +1163,7 @@ export interface Baseline {
   criteria: CriterionReview[];
   // The tool criteria that pass on the project as it is.
   alreadyPassing: string[];
-  // Deliverable paths that no tool criterion reads.
+  // Deliverable paths that no tool criterion reads and no command check applies to.
   uncheckedDeliverables: string[];
 }
 
