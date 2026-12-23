@@ -536,3 +536,39 @@ export function parseResolveResponse(value: unknown, question: boolean): Resolve
 
 // The categories of question a resolver may answer: the others are a person's.
 export const RESOLVABLE_CATEGORIES: readonly NeedsDecisionCategory[] = NEEDS_DECISION_CATEGORIES.filter((c) => c === 'fact_about_project' || c === 'choice_within_agreement');
+
+// --- An answer asked for once more --------------------------------------------------------------
+
+// The answer of a role as the service reads it for its request: what the engine's own reading refuses for its shape is refused here.
+export function parseRoleResponse(request: RoleRequest, value: unknown): RoleResponse {
+  switch (request.purpose) {
+    case 'negotiate':
+      return parseNegotiateResponse(value, new Set(request.draft.criteria.filter((c) => c.check.kind === 'human').map((c) => c.id)));
+    case 'judge':
+      return parseJudgeResponse(value, new Set(request.criteria.map((c) => c.criterionId)), true);
+    case 'arbitrate':
+      return parseArbitrateResponse(value);
+    case 'resolve':
+      return parseResolveResponse(value, request.question !== null);
+  }
+}
+
+const records = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+const word = (value: unknown): string => (typeof value === 'string' ? value.trim().toLowerCase() : '');
+
+// What a corrected answer changed that it had to keep, or null. The role that corrects has no tools and sees nothing of the
+// project: it may put right how it said something, and decide nothing. So the kind stays, and an arbiter's verdict; a criterion
+// that was failed stays failed, one passes only where the first answer passed it, and no finding is dropped.
+export function changedByCorrection(first: Record<string, unknown>, second: Record<string, unknown>): string | null {
+  if (word(first.kind) !== word(second.kind)) return `the corrected answer changed the kind from ${JSON.stringify(first.kind ?? null)} to ${JSON.stringify(second.kind ?? null)}`;
+  if (second.kind === 'decision' && word(first.verdict) !== word(second.verdict)) return `the corrected answer changed the verdict from ${JSON.stringify(first.verdict ?? null)} to ${JSON.stringify(second.verdict ?? null)}`;
+  if (second.kind !== 'verdicts') return null;
+  for (const verdict of records(second.verdicts)) {
+    const before = records(first.verdicts).filter((v) => v.criterionId === verdict.criterionId).map((v) => word(v.verdict));
+    const now = word(verdict.verdict);
+    if (now === 'pass' && (before.length === 0 || before.some((v) => v !== 'pass'))) return `the corrected answer passes ${JSON.stringify(verdict.criterionId)}, which the first did not`;
+    if (now !== 'fail' && before.includes('fail')) return `the corrected answer no longer fails ${JSON.stringify(verdict.criterionId)}`;
+  }
+  if (records(second.findings).length < records(first.findings).length) return 'the corrected answer dropped a finding';
+  return null;
+}

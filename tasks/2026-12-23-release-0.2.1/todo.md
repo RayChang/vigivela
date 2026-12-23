@@ -1,6 +1,6 @@
-# Release 0.2.1: what it holds (proposal)
+# Release 0.2.1: what it holds
 
-Asked for by the user on 2026-12-23: "另外想定義一下 0.2.1 這個版本要包含哪些功能". **Not agreed yet.**
+Asked for by the user on 2026-12-23: "另外想定義一下 0.2.1 這個版本要包含哪些功能". **Agreed the same day** ("好，0.2.1 就照這四項做，用 Mac 的訂閱實測").
 
 Aim: the check finds more, and a person is asked less. A small release: nothing new to learn or to set.
 
@@ -12,3 +12,13 @@ Aim: the check finds more, and a person is asked less. A small release: nothing 
 | 4 | 1 and 2 tried live with Codex | To do |
 
 Left for 0.3.0, each a feature of its own: the second look by a stronger model (`tasks/2026-12-23-audit-thresholds/`), the worker's habits of writing tests (open item 31), checks and a policy drafted at `init` (10, 11), a model for each role (15). Not planned here: other model providers (12), the plugin (14, 17), an installer (20). The model API's evaluator is not tried live in this release: it costs money by key, and the notes of the release say so.
+
+## Item 3: a role's answer asked for once more (Claude Code)
+
+- Trigger: the run ended well with a structured answer that the service's parser refuses: the evaluator at negotiation and at both steps of a judgment, the resolver, the arbiter. One correction run, no tools, at most 300 seconds and never past the call's limit, with a renewal of its own; its usage entry ends in `:correction`.
+- It decides nothing anew (`changedByCorrection`): the kind stays, and the arbiter's verdict; a failed criterion stays failed; one passes only where the first answer passed it; no finding is dropped. A criterion the first answer left out comes back as `cannot_judge`.
+- An answer of a kind only the service gives (`unavailable`, `error`) is not asked for again.
+- Both answers are in the kept text and way of the call (the audit trail); `vigivela status` does not show them, as it shows a worker's.
+- Codex and the model API have no correction run, for the worker neither.
+
+Proposed for the specification (**to be agreed before it is written to `docs/`**), in *The roles at the executor boundary* after "An answer out of shape is no answer.": "Claude Code is asked once more in the same call for such an answer, in a correction run as the worker's: with no tools, for the same answer with only what the reason names corrected. It may change no kind and no verdict of the arbiter, may not lift a failed criterion or drop a finding, and may pass only what the first answer passed; otherwise the call fails."

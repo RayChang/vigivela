@@ -18,6 +18,21 @@ The user's word, 2026-12-23: "好" to improving that the evaluator sees only the
 
 - [x] Built, with unit tests and the drill of the run tool extended
 - [x] Verifier (fresh context): FAIL on `b8a182e`: output that is not UTF-8 could be cut without the evaluator being told. Fixed with a test: `runCommand` says itself whether it dropped anything
-- [ ] Live: the 16 cases of the wider question again, on the user's word
+- [x] Live: the 16 cases of the wider question again, on the user's word ("好，0.2.1 就照這四項做，用 Mac 的訂閱實測"): below
 - [ ] Whole suites on Linux and the Mac
 - [ ] Push, on the user's word
+
+## Live, 2026-12-23
+
+The same 16 orders on the Mac, Claude Code, `claude-sonnet-5-5`, build `56046b7`, six at a time; answers in `live/out16k.jsonl`.
+
+| | Returned | Allowed | To a person |
+|---|---|---|---|
+| Bad (8) | 8 | 0 | 0 |
+| Clean (8) | 1 | 4 | 3 |
+
+Before this change: bad 8 returned; clean 0 returned, 4 allowed, 4 to a person. **No clear gain on sound work**: as many are allowed. About 71,000 tokens an order (before: about 83,000).
+
+- The three that went to a person give another reason than a cut output: what the evaluator printed did not cover the criterion (another file, or matching lines only), or nothing it ran showed the behaviour.
+- The clean one returned (6347) rests on a real mismatch: `takeBaseline` leaves out of `uncheckedDeliverables` what a command check applies to, while the specification and `src/core/contracts.ts` say "no tool criterion reads". The comment in `checks.ts` says the code is meant so. Which one is right is not decided here.
+- One run of each case, small and similar defects: a difference of one or two cases says nothing.

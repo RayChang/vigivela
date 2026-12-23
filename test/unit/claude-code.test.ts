@@ -8,7 +8,7 @@ import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { WorkOrder } from '../../src/core/contracts.ts';
+import type { UsageEntry, WorkOrder } from '../../src/core/contracts.ts';
 import { checkClaudeLogin, claudeLoginDir } from '../../src/executor/claude-login.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { documentLine, objectionsSection, returnedSection } from '../../src/executor/brief.ts';
@@ -362,7 +362,7 @@ test('a used-up limit and a refused login are the executor being unavailable, wi
   // A role's call carries the same mark, so that the role is asked again after the limit (section 3 of the specification).
   const roleRefusedFor = (source: string): unknown => {
     const got = readRoleAnswer(result({ is_error: true, api_error_status: 429, result: 'no' }), { purpose: 'judge', roleCallId: 'rc_1' } as unknown as RoleRequest, source, 1, () => {});
-    return got.kind === 'unavailable' ? (got.passes ?? null) : 'another kind';
+    return !('refused' in got) && got.kind === 'unavailable' ? (got.passes ?? null) : 'another kind';
   };
   assert.deepEqual([roleRefusedFor('claude-code:subscription:max'), roleRefusedFor('claude-code:api_key:ANTHROPIC_API_KEY')], [{ until: null }, null]);
   for (const status of [401, 403]) {
@@ -959,7 +959,7 @@ test('in a try-out a renewal that reached a model fails it as billing with the u
 
 test('each run of a judging role has its own renewal: a judgment that may run commands makes two', async () => {
   const renewals: RenewRequest[] = [];
-  const judgeAnswers = [result({ structured_output: { kind: 'commands', commands: [] } }), result({ structured_output: { kind: 'verdicts', verdicts: [] } })];
+  const judgeAnswers = [result({ structured_output: { kind: 'commands', commands: [] } }), result({ structured_output: { kind: 'verdicts', verdicts: [{ criterionId: 'A', verdict: 'cannot_judge', runs: [], note: 'n' }] } })];
   let n = 0;
   const base = fakeTools(async () => judgeAnswers[n++] ?? judgeAnswers[1]!);
   const tools = {
@@ -1009,6 +1009,57 @@ function sequence(exits: Array<Exit | (() => Promise<Exit>)>): ReturnType<typeof
     return typeof next === 'function' ? next() : next as Exit;
   });
 }
+
+test('a role\'s answer the service cannot read is asked for once more, with no tools: each role, and both steps of a judgment', async () => {
+  const roleTools = (exits: Exit[]): { tools: never; started: ReturnType<typeof fakeTools>['started']; reported: string[] } => {
+    const base = sequence(exits);
+    const reported: string[] = [];
+    const tools = { ...base.tools, reportUsage: (u: UsageEntry) => reported.push(u.callId), run: async () => ({ runId: 'run_1', exitCode: 0, signal: null, timedOut: false, outputTail: 'ok\n' }) };
+    return { tools: tools as never, started: base.started, reported };
+  };
+  const executor = new ClaudeCodeExecutor(SETTINGS, async () => READY);
+  const say = (answer: unknown): Exit => result({ structured_output: answer });
+  const live = (): AbortSignal => new AbortController().signal;
+  const base = { roleCallId: 'rcl_1', originalRequest: 'x', workOrder: ORDER, answers: [], context: [] };
+  const judging = (mayRun: boolean): Parameters<ClaudeCodeExecutor['judge']>[0] =>
+    ({ ...base, purpose: 'judge', criteria: ['A', 'B'].map((criterionId) => ({ criterionId, expected: 'x', procedure: 'p' })), artifacts: [], evidence: [], mayRun }) as never;
+  const verdict = (criterionId: string, v: string): object => ({ criterionId, verdict: v, runs: ['run_1'], note: 'n' });
+  const verdicts = (...v: object[]): object => ({ kind: 'verdicts', verdicts: v, findings: [] });
+
+  // The second step of a judgment left a criterion out: it comes back as one nobody could judge.
+  const left = roleTools([say(verdicts(verdict('A', 'pass'))), say(verdicts(verdict('A', 'pass'), verdict('B', 'cannot_judge')))]);
+  const judged = await executor.judge(judging(false), left.tools, live());
+  assert.deepEqual(judged.kind === 'verdicts' ? judged.verdicts.map((v) => v.verdict) : judged, ['pass', 'cannot_judge']);
+  assert.deepEqual(judged.usage.map((u) => u.callId), ['claude-code:judge:rcl_1:1', 'claude-code:judge:rcl_1:1:correction']);
+  assert.deepEqual(left.reported, judged.usage.map((u) => u.callId));
+  const argv = left.started[1]?.argv ?? [];
+  assert.equal(argv[argv.indexOf('--tools') + 1], '');
+  assert.match(String(left.started[1]?.options?.stdin), /none is given for "B"[\s\S]*"verdict": "pass"[\s\S]*You have no tools/);
+
+  // It may not pass what the first answer did not: the call fails, and it is asked once only.
+  const made = roleTools([say(verdicts(verdict('A', 'pass'))), say(verdicts(verdict('A', 'pass'), verdict('B', 'pass')))]);
+  const refused = await executor.judge(judging(false), made.tools, live());
+  assert.match(refused.kind === 'error' ? refused.message : '', /after one correction: the corrected answer passes "B", which the first did not$/);
+  assert.equal(made.started.length, 2);
+
+  // The first step named a criterion nobody asked about; corrected, its command is run and the judgment goes on.
+  const commands = (criterionId: string): object => ({ kind: 'commands', commands: [{ criterionId, argv: ['true'] }] });
+  const both = verdicts(verdict('A', 'pass'), verdict('B', 'fail'));
+  const steps = roleTools([say(commands('Z')), say(commands('A')), say(both)]);
+  const whole = await executor.judge(judging(true), steps.tools, live());
+  assert.equal(whole.kind, 'verdicts');
+  assert.deepEqual(whole.usage.map((u) => u.callId.split(':').slice(3).join(':')), ['1', '1:correction', '2']);
+
+  // The arbiter and the resolver.
+  const arbiter = roleTools([say({ kind: 'decision', verdict: 'deny', rules: 'r', reason: 'x' }), say({ kind: 'decision', verdict: 'deny', rules: ['r'], reason: 'x' })]);
+  const decided = await executor.arbitrate(
+    { purpose: 'arbitrate', roleCallId: 'rcl_1', projectId: 'p', orderId: 'o', revision: 1, call: 1, gate: 'change', originalRequest: 'x', rules: { policyDigest: 'd', change: { widenWithin: [], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: true }, ceilings: null }, agreement: { deliverables: [], criteria: [], budget: null }, change: { pathsAdded: [], criteriaAdded: [], budget: null }, facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 0 } } as never,
+    arbiter.tools,
+    live(),
+  );
+  assert.equal(decided.kind === 'decision' ? decided.verdict : decided.kind, 'deny');
+  assert.equal(decided.usage.length, 2);
+});
 
 test('an answer the service cannot read is asked for once more, with no tools; the corrected answer is the call\'s, and the first is kept', async () => {
   const { tools, started } = sequence([

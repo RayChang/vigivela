@@ -524,7 +524,10 @@ const holds = (step: Record<string, unknown>): boolean => {
   return (when?.promptHas ?? []).every((t) => prompt.includes(t)) && !(when?.promptLacks ?? []).some((t) => prompt.includes(t));
 };
 // A try-out is asked for as often as a drill likes: its last step is played again.
-const step = steps.some((s) => s.when !== undefined) ? steps.find(holds) : steps[purpose === 'tryout' ? Math.min(n, steps.length) - 1 : n - 1];
+const chosen = steps.some((s) => s.when !== undefined) ? steps.find(holds) : steps[purpose === 'tryout' ? Math.min(n, steps.length) - 1 : n - 1];
+// A role's correction run that the script says nothing of gives the same answer again.
+const again = /# Your previous answer\n\n([\s\S]*?)\n\nGive the same answer again as the structured output, with only what the reason names corrected\. Keep its kind/.exec(prompt)?.[1];
+const step = chosen ?? (again === undefined ? undefined : { answer: JSON.parse(again) as unknown });
 const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 40 };
 
 // What a streaming call writes before its result: the session, what the agent said and what a tool gave back, which

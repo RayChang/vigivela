@@ -59,7 +59,9 @@ import {
 } from './brief.ts';
 import {
   PHASE_OF,
+  changedByCorrection,
   parseJudgeCommands,
+  parseRoleResponse,
   type ArbiterTools,
   type ArbitrateRequest,
   type ArbitrateResponse,
@@ -880,7 +882,16 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       const started = await this.start(spawn, argv, { text: commandsPrompt(request), kept: commandsPrompt(keptRequest(request)), record: tools.record }, first.program, signal, left());
       if ('refused' in started) return started.refused;
       if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, first.source, run), endOfStop(started)));
-      const named = readCommandsAnswer(started.exit, request, first.source, run, report);
+      let named = readCommandsAnswer(started.exit, request, first.source, run, report);
+      if ('refused' in named) {
+        const again = await this.correctRole(request, tools, signal, renew, JUDGE_COMMANDS_SCHEMA, named, `${run}:correction`, left, (answer) => {
+          parseJudgeCommands(answer, new Set(request.criteria.map((c) => c.criterionId)));
+          return null;
+        });
+        if ('kind' in again) return { ...again, usage: [...usage, ...again.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] };
+        for (const entry of again.usage) if (!usage.some((seen) => seen.callId === entry.callId)) usage.push(entry);
+        named = parseJudgeCommands(again.answer, new Set(request.criteria.map((c) => c.criterionId)));
+      }
       if ('kind' in named) {
         if (named.kind === 'unavailable' && named.reason === 'login') return (await this.afterLoginFailure(named, renew, first)).response as JudgeResponse;
         return named;
@@ -912,8 +923,10 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
     // The first run's entry stays: the stopped run's is added to it, not put in its place.
     if ('stopped' in started) return { ...started.stopped, usage: [...usage, unfinished(roleUsageOf({}, request, second.source, run), endOfStop(started))] };
-    const answered = readRoleAnswer(started.exit, request, second.source, run, report) as JudgeResponse;
-    if (answered.kind === 'unavailable' && answered.reason === 'login') {
+    const read = readRoleAnswer(started.exit, request, second.source, run, report);
+    const answered = ('refused' in read ? await this.roleAgain(request, tools, signal, renew, read, `${run}:correction`, left) : read) as JudgeResponse;
+    // A login refused in the correction run was renewed there.
+    if (!('refused' in read) && answered.kind === 'unavailable' && answered.reason === 'login') {
       const after = await this.afterLoginFailure(answered, renew, second);
       return { ...after.response, usage: [...usage, ...after.response.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
     }
@@ -922,6 +935,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   // One role call: one run of the program, whose answer is the structured output, read as the model API's is.
   private async play(request: NegotiateRequest | ResolveRequest | ArbitrateRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, toolNames: readonly string[]): Promise<RoleResponse> {
+    const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
     const ready = await this.ready();
     if ('kind' in ready) return ready;
     const renew = this.renewOf(tools);
@@ -932,8 +946,73 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)));
     const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
+    if ('refused' in answered) return this.roleAgain(request, tools, signal, renew, answered, '1:correction', () => deadline - Date.now());
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as RoleResponse;
     return answered;
+  }
+
+  // The role's answer after one correction run, or the failed call it came to. Its usage holds the first run's too.
+  private async roleAgain(request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, renew: ExecutorTools['renew'] | undefined, first: RefusedAnswer, run: string, left: () => number): Promise<RoleResponse> {
+    const read = (answer: Record<string, unknown>): Record<string, unknown> => ({ ...parserAnswer(request, answer, CAPABILITIES), usage: [] });
+    const again = await this.correctRole(request, tools, signal, renew, ROLE_SCHEMAS[request.purpose], first, run, left, (answer) => {
+      parseRoleResponse(request, read(answer));
+      return changedByCorrection(first.answer, answer);
+    });
+    if ('kind' in again) return again;
+    return { ...read(again.answer), usage: again.usage } as unknown as RoleResponse;
+  }
+
+  // One correction run of a role: as a worker's (`correct`), the program is asked once more, with no tools, for the answer it
+  // gave with only what the reason names corrected. `problem` throws, or says why, where the second answer is no better. Both
+  // answers are in the kept text and way of the call.
+  private async correctRole(
+    request: RoleRequest,
+    tools: RoleTools | ArbiterTools,
+    signal: AbortSignal,
+    renew: ExecutorTools['renew'] | undefined,
+    schema: unknown,
+    first: RefusedAnswer,
+    run: string,
+    left: () => number,
+    problem: (answer: Record<string, unknown>) => string | null,
+  ): Promise<{ answer: Record<string, unknown>; usage: UsageEntry[] } | Failed> {
+    const error = (message: string, usage: UsageEntry[]): Failed => ({ kind: 'error', message, retryable: false, usage });
+    const late = (): Failed => error(`Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, [first.entry]);
+    if (signal.aborted) return error('The call was stopped by the service.', [first.entry]);
+    if (left() <= 0) return late();
+    const ready = await this.ready();
+    if ('kind' in ready) return { ...ready, usage: [first.entry, ...ready.usage] };
+    const stop = await this.renewBefore(renew, ready);
+    if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [first.entry], ...(stop.hold ? { hold: true as const } : {}) };
+    if (left() <= 0) return late();
+    const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
+    const text = roleCorrectionPrompt(first.answer, first.refused);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text, kept: text, record: tools.record }, ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left()));
+    const named = (entry: UsageEntry): UsageEntry => ({ ...entry, callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}` });
+    if ('refused' in started) return { ...started.refused, usage: [first.entry] };
+    if ('stopped' in started) return { ...started.stopped, usage: [first.entry, named(unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)))] };
+    const result = resultOf(started.exit);
+    if ('kind' in result) return { ...(result as Failed), usage: [first.entry, named(unfinished(roleUsageOf({}, request, ready.source, 1), 'no_result'))] };
+    const entry = named(roleUsageOf(result, request, ready.source, 1));
+    tools.reportUsage(entry);
+    const usage = [first.entry, entry];
+    const failed = failedResult(result, [entry], ready.source, started.exit);
+    if (failed !== null) {
+      const ended = failed.kind === 'unavailable' && failed.reason === 'login' ? ((await this.afterLoginFailure(failed, renew, ready)).response as Failed) : failed;
+      return { ...ended, usage: [first.entry, ...ended.usage] };
+    }
+    const answer = result.structured_output;
+    if (!isRecord(answer)) return error('Claude Code finished without the structured answer it was asked for.', usage);
+    let reason = failureKindIn(answer);
+    if (reason === null) {
+      try {
+        reason = problem(answer);
+      } catch (thrown) {
+        if (!(thrown instanceof VigivelaError)) throw thrown;
+        reason = thrown.message;
+      }
+    }
+    return reason === null ? { answer, usage } : error(`Claude Code's answer is not in the agreed shape after one correction: ${reason}`, usage);
   }
 }
 
@@ -1216,7 +1295,7 @@ export function readAnswer(exit: Exit, request: ExecutorRequest, source: string,
 // The same for a role's run: the structured output is one JSON object, which goes to the service's parser
 // as the model API's answer does (the same step), with the usage of the run, which is the service's to
 // name whatever the agent wrote. `report` tells the service the usage as soon as it is known.
-export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string, run: number, report: (entry: UsageEntry) => void): RoleResponse {
+export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string, run: number, report: (entry: UsageEntry) => void): RoleResponse | RefusedAnswer {
   const result = resultOf(exit);
   // A run that ended with no result leaves its entry in the usage the call returns, and is not reported: the service
   // records returned usage only where it is not itself stopping.
@@ -1231,14 +1310,16 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
   // Failures are the service's to name: an agent that writes one would put an order to wait on a login or a quota it never met.
   const problem = failureKindIn(answer);
   if (problem !== null) return { kind: 'error', message: `Claude Code's answer ${problem}`, retryable: false, usage };
-  // Unvalidated by design: the shape is the parser's to check.
-  return { ...parserAnswer(request, answer, CAPABILITIES), usage } as unknown as RoleResponse;
+  // The parser's word on the shape is asked here only to have the answer corrected; the service reads it again.
+  const said = { ...parserAnswer(request, answer, CAPABILITIES), usage };
+  const refused = refusalOf(() => parseRoleResponse(request, said));
+  return refused === null ? (said as unknown as RoleResponse) : { refused, answer, entry };
 }
 
 // The same for the first run of a judgment: the commands the evaluator named, or the failed call that its not having
 // named any is. The usage is the service's to name, as for any run of a role. An answer out of shape (a kind only the
 // service gives, more than 20 commands, a criterion that was not asked about) fails the call.
-export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: string, run: number, report: (entry: UsageEntry) => void): JudgeCommand[] | Failed {
+export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: string, run: number, report: (entry: UsageEntry) => void): JudgeCommand[] | Failed | RefusedAnswer {
   const result = resultOf(exit);
   if ('kind' in result) return withEntry(result as Failed, unfinished(roleUsageOf({}, request, source, run), 'no_result'));
   const entry = roleUsageOf(result, request, source, run);
@@ -1250,12 +1331,38 @@ export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: st
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
   const problem = failureKindIn(answer);
   if (problem !== null) return { kind: 'error', message: `Claude Code's answer ${problem}`, retryable: false, usage };
+  let commands: JudgeCommand[] = [];
+  const refused = refusalOf(() => (commands = parseJudgeCommands(answer, new Set(request.criteria.map((c) => c.criterionId)))));
+  return refused === null ? commands : { refused, answer, entry };
+}
+
+// A role's answer that the service cannot read: why, the answer as the agent gave it, and what its run used.
+export interface RefusedAnswer {
+  refused: string;
+  answer: Record<string, unknown>;
+  entry: UsageEntry;
+}
+
+// Why the service's parser refuses an answer, or null where it reads it.
+function refusalOf(read: () => unknown): string | null {
   try {
-    return parseJudgeCommands(answer, new Set(request.criteria.map((c) => c.criterionId)));
+    read();
+    return null;
   } catch (error) {
     if (!(error instanceof VigivelaError)) throw error;
-    return { kind: 'error', message: `Claude Code's answer is not in the agreed shape: ${error.message}`, retryable: false, usage };
+    return error.message;
   }
+}
+
+// What the program is given for a role's correction run. It has no tools and nothing of the project: it decides nothing anew.
+export function roleCorrectionPrompt(answer: Record<string, unknown>, reason: string): string {
+  return [
+    'The service could not read your previous answer for this step.',
+    section('Why it was refused', reason),
+    section('Your previous answer', JSON.stringify(answer, null, 2)),
+    'Give the same answer again as the structured output, with only what the reason names corrected. Keep its kind, every verdict and every finding. Where the reason says that a criterion has no verdict, give it "cannot_judge" and say in the note that the first answer left it out.',
+    'You have no tools; do no other work.',
+  ].join('\n\n');
 }
 
 export function intakePrompt(request: ExecutorRequest): string {

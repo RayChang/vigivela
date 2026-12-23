@@ -679,6 +679,7 @@ test('judgment: a first step that names more than 20 commands, gives a kind only
   ];
   const d = await judging(cases.map((c) => judged(c.match, { commands: [{ answer: c.answer }] })), judgingRules('shadow'));
   for (const { label, match, said } of cases) {
+    const corrected = !match.endsWith('kind');
     // What an earlier order of the drill delivered would make the criterion pass before any work.
     rmSync(join(d.project, 'result.txt'), { force: true });
     const orderId = await submit(d, `${match}: write the result`);
@@ -687,10 +688,9 @@ test('judgment: a first step that names more than 20 commands, gives a kind only
     assert.equal(call?.outcome, 'error', label);
     assert.match(call?.response ?? '', said, label);
     assert.deepEqual(commandRuns(d, orderId), [], `${label}: nothing was run`);
-    // The one run that was made is counted; the second step did not start.
+    // The runs that were made are counted; the second step did not start. A kind that is the service's to give is not asked for again.
     const ids = queryDb<{ call_id: string }>(d.sb, "SELECT call_id FROM usage_records WHERE order_id = ? AND call_id LIKE 'claude-code:judge:%'", orderId).map((u) => u.call_id);
-    assert.equal(ids.length, 1, `${label}: ${ids.join(',')}`);
-    assert.match(ids[0] ?? '', /:1$/, label);
+    assert.deepEqual(ids.map((id) => id.split(':').slice(3).join(':')), corrected ? ['1', '1:correction'] : ['1'], label);
     assert.match(accepted(d, orderId)[0]?.reason ?? '', /The evaluator gave no usable answer/, label);
   }
 });

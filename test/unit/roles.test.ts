@@ -13,6 +13,7 @@ import type { AttemptRow } from '../../src/store/engine.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import {
   parseArbitrateResponse,
+  changedByCorrection,
   parseJudgeResponse,
   parseNegotiateResponse,
   parseResolveResponse,
@@ -557,4 +558,26 @@ test('the answer of the arbiter becomes a verdict and the sentence a person or t
   assert.deepEqual(arbiterConclusion({ kind: 'error', message: 'It fell over', retryable: true, usage: [] }, changed), { verdict: 'escalate', sentence: 'The arbiter gave no usable answer (It fell over).' });
   assert.equal(arbiterNotPlayed('claude-code'), 'The executor chosen for the project (claude-code) does not play the arbiter.');
   assert.equal(ARBITER_NO_TOKENS, 'The order has no tokens left, so the arbiter was not asked.');
+});
+
+test('a corrected answer may put right how something was said, and decide nothing', () => {
+  const v = (criterionId: string, verdict: string): object => ({ criterionId, verdict });
+  const said = (verdicts: unknown, findings: unknown = []): Record<string, unknown> => ({ kind: 'verdicts', verdicts, findings });
+  const rows: [Record<string, unknown>, Record<string, unknown>, RegExp | null][] = [
+    [said([v('A', 'PASS')]), said([v('A', 'pass')]), null],
+    [said([v('A', 'pass')]), said([v('A', 'cannot_judge')]), null],
+    [said([v('A', 'mostly')]), said([v('A', 'pass')]), /passes "A"/],
+    [said('nope'), said([v('A', 'pass')]), /passes "A"/],
+    [said([v('A', 'pass'), v('A', 'fail')]), said([v('A', 'pass')]), /passes "A"/],
+    [said([v('A', 'fail')]), said([v('A', 'cannot_judge')]), /no longer fails "A"/],
+    [said([v('A', 'pass')], [{}, {}]), said([v('A', 'pass')], [{}]), /dropped a finding/],
+    [{ kind: 'agree' }, { kind: 'object' }, /changed the kind from "agree" to "object"/],
+    [{ kind: 'decision', verdict: 'Deny' }, { kind: 'decision', verdict: 'deny' }, null],
+    [{ kind: 'decision', verdict: 'perhaps' }, { kind: 'decision', verdict: 'allow' }, /changed the verdict from "perhaps" to "allow"/],
+  ];
+  for (const [first, second, expected] of rows) {
+    const got = changedByCorrection(first, second);
+    if (expected === null) assert.equal(got, null, JSON.stringify([first, second]));
+    else assert.match(got ?? '', expected);
+  }
 });
