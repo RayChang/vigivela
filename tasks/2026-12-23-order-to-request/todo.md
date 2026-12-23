@@ -25,7 +25,8 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] The whole suite on both machines at `30a5d74`, slices 1 and 2 together, time budget ok and exit 0 on both. Linux: 1569 pass, 25 skip, 0 fail, 284.85 s. Mac: 1544 pass, 50 skip, 0 fail, 134.62 s
 - [x] What the Mac's earlier runs found: a check that calls git (see Open); a drill of the wall that killed the service before the watcher was gone, a fault of the drill (a delay put in on purpose failed the old order twice and the new one never); one unit test of 11 s, now with one clone for all its cases
 - [x] One try at GitHub, on the user's word, with plain git, a private throwaway project and the scripted executor (2026-12-23, build of `30a5d74`'s source, from Linux over SSH). See "The try at GitHub"
-- [ ] The same at GitLab, and with `gh`/`glab` named: each needs the user's word. Until then they count as not tried
+- [x] The same at gitlab.com, on the user's word: one order with plain git, one with `glab` 1.141.0. See "The try at GitLab"
+- [ ] `gh` named, at GitHub. Until then it counts as not tried
 
 ## The try at GitHub
 
@@ -39,11 +40,26 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 
 Two faults of the words found by it and put right: the address held brackets, where some terminals end a link; and two lines of `vigivela status` were called "request", so the second is now "pull request" or "merge request". Not covered: a squash or a rebase at GitHub, a password or token over HTTPS, a protected main line, a second person's commit.
 
+## The try at GitLab
+
+Two orders on 2026-12-23, build of `542c109`, from Linux over HTTPS with the login `glab` hands to git, the service's look set to every 20 s. The agent merged both through GitLab's API, on the user's word, and had the project deleted afterwards.
+
+| | Order 1: plain git | Order 2: `glab` |
+|---|---|---|
+| The request | Made by GitLab from the push options; title and text there, its address read from what the push printed | Made by `glab mr create`; title and text there |
+| Merged | With a merge commit | Squashed, then a merge commit |
+| Closed | 1 s after the merge, `merged` | 16 s after it, `rebased` (one commit, the same change under another ID) |
+| With git alone | Yes | Yes as well: `mergedInto` run by hand on the fetched repository gave the same commit |
+
+GitLab removed each branch at the merge, and neither order took that for a request gone. **GitLab's squash keeps the title only**: the line `Vigivela-Order` was not in the commit's text. So at GitLab the content alone shows a squash, as here; where somebody changed the result in the same go, the owner is asked (`take --merged`), unless `glab` is named.
+
+Not covered at either service: closing a request on cancel, renewing one after a return, a clash, a second person's commit, a token of the project's own.
+
 ## Open
 
 - An empty directory `orders/<order>` stays in the state directory after an order is closed (seen in the try at GitHub). Harmless; not looked into.
 
-- `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
+- On the Mac there is no `glab`, and `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
 - Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
 - **On a Mac a check that calls git fails behind the wall as it is set up**: `/usr/bin/git` starts the one under `/Library/Developer`, which the wall does not show, and says "No developer tools were found". Found by the Mac's first run of slice 1 (2026-12-23); the wall's list is the one of 2026-12-14. Probably the same for the other programs Apple ships this way (`make`, `cc`, `python3`); not tried. The machine's owner can name the directory today (`VIGIVELA_WALL_READ`, tried). `vigivela setup` does not offer it, because the wall itself comes up. Proposed: setup looks for it on a Mac and asks the owner whether the wall may show it, to be read only. Needs the user's word, since it touches what the wall shows on their machine.
 - Not measured: making an order's directory on the Mac.
