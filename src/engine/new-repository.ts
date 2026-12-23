@@ -90,6 +90,8 @@ export async function makeRepository(root: string): Promise<RepositoryMade | nul
   const state = await repositoryAt(root);
   if (state.status === 'unusable') throw new NotMade(state.reason);
   if (state.status === 'ok') return null;
+  // A link would have the lines written into a file of something else.
+  if (lstatSync(join(root, '.gitignore'), { throwIfNoEntry: false })?.isFile() === false) throw new NotMade('.gitignore is not a plain file, and what is to be left out is written there. Put a file of the project\'s own in its place, and run vigivela init again.');
   const made = state.status === 'none';
   if (made) await gitOrThrow(root, ['init', '--quiet', `--initial-branch=${MAIN_LINE}`]);
   const place = (await gitOrThrow(root, ['rev-parse', '--absolute-git-dir'])).trim();

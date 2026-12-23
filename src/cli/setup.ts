@@ -722,7 +722,7 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
   const [checks, shown] = await Promise.all([call<ChecksView>('checks.show', { cwd: root }), call<PolicyView>('policy.show', { cwd: root })]);
   const policy = asks ? await askByItself(root, config, shown) : shown;
   if (config.delivery.way === 'directory' && policy.accepted?.rules.deliversByItself) {
-    out(`\nThe rules in force let an order start without you, and it now writes straight into this directory. To be asked again: vigivela policy accept --basic --digest ${policy.basic.digest}`);
+    out('\nThe rules in force let Vigivela work without you only where an order has a git branch of its own. Results go straight into this directory now, so you are asked before each order starts.');
   }
   const left: string[] = [];
   if (checks.accepted === null) left.push('  checks it may run         vigivela checks');

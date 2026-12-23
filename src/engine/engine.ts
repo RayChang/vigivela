@@ -173,7 +173,7 @@ import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
-import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause } from './ladder.ts';
+import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
@@ -3259,10 +3259,10 @@ export class Engine {
   }
 
   // The rules for one order: a result is delivered with nobody asked only where the order has a branch of its own. An order
-  // that writes into the project itself is not taken in by anybody afterwards, and goes by the rules every other project has.
+  // that writes into the project itself is not taken in by anybody afterwards: there the owner is asked.
   private rulesOf(row: Pick<OrderRow, 'orderId' | 'projectId'>): Rules | null {
     const rules = this.rules(row.projectId);
-    return rules?.deliversByItself && !orderTreeOf(this.db, row.orderId) ? { ...rules, deliversByItself: false } : rules;
+    return rules?.deliversByItself && !orderTreeOf(this.db, row.orderId) ? withoutPlace(rules) : rules;
   }
 
   deliversByItself(row: Pick<OrderRow, 'orderId' | 'projectId'>): boolean {
@@ -3270,9 +3270,9 @@ export class Engine {
   }
 
   private gateOf(row: Pick<OrderRow, 'orderId' | 'projectId'>, gate: Gate): { rules: Rules; mode: 'shadow' | 'auto' } | null {
-    const found = this.gate(row.projectId, gate);
     const rules = this.rulesOf(row);
-    return found && rules ? { ...found, rules } : null;
+    const mode = gateMode(rules, gate, this.wallInForce());
+    return rules && mode !== 'person' ? { rules, mode } : null;
   }
 
   // What the service computes about a draft before the rules are asked: the

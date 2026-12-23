@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { guessedService, whereOptions } from '../../src/cli/where.ts';
 import type { InitOffer } from '../../src/core/contracts.ts';
@@ -64,11 +64,11 @@ test('an empty directory gets one too, and a repository without a commit its fir
 });
 
 test('where a file holds a key, or cannot go into a repository, nothing is made and nothing is changed', async () => {
-  const refused = async (files: Record<string, string>, why: RegExp, prepare?: (root: string) => void): Promise<string> => {
+  const refused = async (files: Record<string, string>, why: RegExp, prepare?: (root: string) => void, ignores = '.gitignore' in files): Promise<string> => {
     const root = await project(files);
     prepare?.(root);
     await assert.rejects(makeRepository(root), (e) => e instanceof NotMade && why.test(e.message) && !e.message.includes(SECRET), String(why));
-    assert.equal(existsSync(join(root, '.gitignore')), '.gitignore' in files);
+    assert.equal(existsSync(join(root, '.gitignore')), ignores);
     return root;
   };
   const root = await refused({ '.env': `API_TOKEN=${SECRET}\n`, 'src/a.js': `\nconst t = '${SECRET}';\n` }, /src\/a\.js line 2 holds the value of API_TOKEN in \.env\. Take them out/);
@@ -78,6 +78,13 @@ test('where a file holds a key, or cannot go into a repository, nothing is made 
     git(join(at, 'inner'), 'add', '.');
     git(join(at, 'inner'), 'commit', '--quiet', '-m', 'x');
   });
+  // A .gitignore that is a link belongs to something else, which is not written to.
+  const linked = await refused({ 'node_modules/a.js': 'x\n', 'a.txt': 'x\n' }, /\.gitignore is not a plain file, and what is to be left out is written there/, (at) => {
+    writeFileSync(join(home, 'shared-ignore'), 'build/\n');
+    symlinkSync(join(home, 'shared-ignore'), join(at, '.gitignore'));
+  }, true);
+  assert.equal(readFileSync(join(home, 'shared-ignore'), 'utf8'), 'build/\n');
+  assert.equal(existsSync(join(linked, '.git')), false);
   // What was there before stays: a repository of the owner's, and what they had staged in it.
   const own = await refused({ 'key.pem': '-----BEGIN PRIVATE KEY-----\n' }, /key\.pem line 1 holds what looks like a private key/, (at) => {
     git(at, 'init', '--quiet');

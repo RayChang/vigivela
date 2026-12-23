@@ -12,14 +12,14 @@ const refused = (text: string, why: RegExp): void => void assert.throws(() => re
 
 test('a filled form becomes the request in the words of its owner, without hints and empty parts', () => {
   const filled = EMPTY_FORM.replace('# Context', 'A page that lists the books.\n\n# Context')
-    .replace('# Avoid', '- src/old/\n- `docs/a file.md`\n* ./src/old\n\n# Avoid')
+    .replace('# Avoid', '- src/old/\n- `docs/a file.md`\n* ./src/old\n"old.txt"\n\n# Avoid')
     .replace('# Check your work', '- Ten books are shown.\n\n```sh\n# Not a heading\nls\n```\n\n## Phone\n\n- The same on a phone.\n\n# Check your work');
-  const request = requestFromForm(filled.replaceAll('\n', '\r\n'));
+  const request = requestFromForm(`\uFEFF${filled.replaceAll('\n', '\r\n')}`);
   assert.equal(
     request,
-    '# Goal\n\nA page that lists the books.\n\n# Done looks like\n\n- Ten books are shown.\n\n```sh\n# Not a heading\nls\n```\n\n## Phone\n\n- The same on a phone.\n\n# Do not touch\n\n- src/old/\n- `docs/a file.md`\n* ./src/old',
+    '# Goal\n\nA page that lists the books.\n\n# Done looks like\n\n- Ten books are shown.\n\n```sh\n# Not a heading\nls\n```\n\n## Phone\n\n- The same on a phone.\n\n# Do not touch\n\n- src/old/\n- `docs/a file.md`\n* ./src/old\n"old.txt"',
   );
-  assert.deepEqual(pathsNotToTouch(request), ['src/old', 'docs/a file.md']);
+  assert.deepEqual(pathsNotToTouch(request), ['src/old', 'docs/a file.md', 'old.txt']);
 });
 
 test('a form that cannot be placed says what is wrong with it', () => {

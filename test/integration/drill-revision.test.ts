@@ -29,7 +29,7 @@ test('a proposed change pauses the run; approving it runs revision 2 on its own 
     script([
       {
         match: 'notes file',
-        intake: [{ respond: 'proposal', proposal: V1 }],
+        intake: [{ respond: 'proposal', proposal: { ...V1, context: 'For the move.', doNotTouch: ['old.txt'] } }],
         execute: [{ when: { revision: 1 }, then: change(), else: { respond: 'artifacts', files: [{ path: 'notes.txt', content: '# Notes\nitems: 3\n' }] } }],
       },
     ]),
@@ -55,6 +55,7 @@ test('a proposed change pauses the run; approving it runs revision 2 on its own 
     asked.proposedWorkOrder?.criteria.map((c) => c.id),
     ['A', 'B'],
   );
+  assert.deepEqual([asked.proposedWorkOrder?.context, asked.proposedWorkOrder?.doNotTouch], ['For the move.', ['old.txt']], 'a change that does not speak of them keeps them');
   assert.match(asked.nextAction.description, /approve .* return .* cancel/);
   const count = (sql: string): number => queryDb<{ n: number }>(d.sb, sql, orderId)[0]?.n ?? -1;
   assert.equal(count("SELECT count(*) AS n FROM claims WHERE order_id = ? AND status = 'active'"), 0, 'the claim of revision 1 is ended');

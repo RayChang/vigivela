@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Observation } from '../../src/core/contracts.ts';
 import { canaries } from '../helpers/canaries.ts';
 import { cleanup, makeTempDir, queryDb, runCli, waitFor } from '../helpers/harness.ts';
-import { acceptPolicy, decideOk, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { FAILS, LETS_THROUGH, shippedScenarios } from '../helpers/shipped.ts';
 
 afterEach(cleanup);
@@ -131,7 +131,7 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
   assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'good night\n');
 });
 
-test('where the evaluator lets a known fault through, the owner is asked as before, and it is not tried again for the next order', async () => {
+test('the owner is asked as before where the evaluator lets a known fault through, which is not tried again for the next order, and where results go straight into their directory', async () => {
   const order = (match: string): Obj => ({
     match,
     intake: [{ respond: 'proposal', proposal: work('greet.js', [says('A', 'greet.js', 'HELLO'), judged('J', 'The greeting is kind')], 'Greet louder') }],
@@ -139,7 +139,8 @@ test('where the evaluator lets a known fault through, the owner is asked as befo
     execute: [edits('greet.js', 'HELLO\n')],
     judge: [{ ...verdict('pass', 'Fine.', 'mid'), forever: true }],
   });
-  const d = await byItself([order('first'), order('second')], shippedScenarios(LETS_THROUGH, FAILS));
+  const straight: Obj = { match: 'third', intake: [{ respond: 'proposal', proposal: work('greet.js', [says('A', 'greet.js', 'HELLO')], 'Greet louder') }], negotiate: [{ respond: 'agree' }], execute: [edits('greet.js', 'HELLO\n')] };
+  const d = await byItself([order('first'), order('second'), straight], shippedScenarios(LETS_THROUGH, FAILS));
   for (const request of ['The first one', 'The second one']) {
     const orderId = await submit(d, request);
     const waiting = await until(d, orderId, 'the owner to be asked', pendingKind('judge_criteria'));
@@ -151,6 +152,16 @@ test('where the evaluator lets a known fault through, the owner is asked as befo
   assert.deepEqual([view.accept.mode, view.holds], ['shadow', []]);
   assert.match(view.accept.reason, /until this evaluator has a clean trial with the cases that ship with Vigivela\. The newest \(cnr_\S+\) ended as miss\./);
   assert.deepEqual(queryDb(d.sb, "SELECT outcome FROM canary_runs WHERE evaluator = 'evaluator:scripted:mid'"), [{ outcome: 'miss' }]);
+
+  // Nobody takes such a result in afterwards, so the same rules start nothing there without the owner.
+  const back = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'directory', '--json']);
+  assert.equal(back.code, 0, back.stdout + back.stderr);
+  const third = await submit(d, 'The third one');
+  const asked = await until(d, third, 'the owner to be asked for the start', pendingKind('approve_revision'));
+  assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'hello\n');
+  await decideOk(d, 'approve', third, asked.stateVersion);
+  assert.equal((await until(d, third, 'closure', inState('closed'))).outcome, 'succeeded');
+  assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'HELLO\n');
 });
 
 test('both evaluators are tried once the rules are accepted; the limit of the subscription at an order\'s trial or second look makes it wait and go on by itself', async () => {

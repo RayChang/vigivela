@@ -31,6 +31,15 @@ export function gateMode(rules: Rules | null, gate: Gate, wallInForce: boolean):
   return rules.gates[gate];
 }
 
+// The owner's rules where an order has no place of its own. A result that is written straight into the project is taken in
+// by nobody afterwards, so rules that deliver by themselves let nothing start, change or pass there without the owner.
+export function withoutPlace(rules: Rules): Rules {
+  if (!rules.deliversByItself) return rules;
+  const asks = (mode: GateMode): GateMode => (mode === 'auto' ? 'shadow' : mode);
+  const { start, change, accept } = rules.gates;
+  return { ...rules, deliversByItself: false, gates: { ...rules.gates, start: asks(start), change: asks(change), accept: asks(accept) } };
+}
+
 // What the canaries say about the `accept` gate of a project (J12).
 export interface CanaryFacts {
   // When the policy in force was accepted.

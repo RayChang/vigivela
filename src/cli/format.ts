@@ -372,7 +372,7 @@ function policyLines(rules: PolicyRules): string[] {
   const where = (paths: readonly string[]): string => paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ');
   const a = rules.acceptance;
   const lines = [
-    ...(rules.deliversByItself ? ['  by itself: where each order has a branch of its own, it starts, is looked at twice by the agent and is put in its place with nobody asked; you take the result in'] : []),
+    ...(rules.deliversByItself ? ['  by itself: where each order has a branch of its own, it starts, is looked at twice by the agent and is put in its place with nobody asked; you take the result in. You are asked before an order starts that writes straight into the project'] : []),
     `  gates:     ${Object.entries(rules.gates).map(([gate, mode]) => `${gate} ${mode}`).join(', ')}`,
     `  evaluator: ${
       !a.evaluatorMayJudge

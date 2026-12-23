@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
-import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type CanaryFacts } from '../../src/engine/ladder.ts';
-import { parsePolicyValue } from '../../src/project/policy-file.ts';
+import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, withoutPlace, type CanaryFacts } from '../../src/engine/ladder.ts';
+import { BY_ITSELF_POLICY, parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertOrder } from '../../src/store/orders.ts';
@@ -86,6 +86,15 @@ test('a gate is the system\'s only with rules in force and a wall in force', () 
   assert.equal(gateMode(rules, 'resume', false), 'person', 'no wall: a person decides');
   assert.equal(gateMode(null, 'resume', true), 'person', 'no rules: a person decides');
   assert.equal(NO_RULES('prj_any'), null);
+});
+
+test('rules that deliver by themselves let nothing start, change or pass by itself where an order has no place of its own', () => {
+  const rules = { ...BY_ITSELF_POLICY.rules, digest: BY_ITSELF_POLICY.digest };
+  const { gates, deliversByItself } = withoutPlace(rules);
+  assert.deepEqual([deliversByItself, gates.start, gates.change, gates.accept], [false, 'shadow', 'shadow', 'shadow']);
+  // Rules of the owner's that do not deliver by themselves are theirs, whatever a gate of them says.
+  const own = { ...rules, deliversByItself: false };
+  assert.equal(withoutPlace(own), own);
 });
 
 const review = (revision: number, results: Record<string, CriterionReview['result']>): Review => ({

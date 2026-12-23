@@ -26,7 +26,8 @@ function partsOf(text: string): { before: string; parts: { heading: string; body
   const parts: { heading: string; lines: string[] }[] = [];
   const before: string[] = [];
   let fence: string | null = null;
-  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+  // Some editors begin a file with a mark of its encoding.
+  for (const line of text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')) {
     const mark = /^ {0,3}(```+|~~~+)/.exec(line)?.[1]?.slice(0, 3) ?? null;
     if (mark !== null && (fence === null || fence === mark)) fence = fence === null ? mark : null;
     const heading = fence === null ? /^# +(.+?)\s*#*$/.exec(line)?.[1] : undefined;
@@ -38,12 +39,12 @@ function partsOf(text: string): { before: string; parts: { heading: string; body
 
 const known = (heading: string): Heading | null => HEADINGS.find((h) => h.toLowerCase() === heading.toLowerCase()) ?? null;
 
-// The paths of a list, one on a line, with or without a mark of a list and backquotes; and the lines that are none.
+// The paths of a list, one on a line, with or without a mark of a list and quotes; and the lines that are none.
 function pathsIn(body: string): { paths: string[]; not: string[] } {
   const paths: string[] = [];
   const not: string[] = [];
   for (const line of body.split('\n')) {
-    const written = line.trim().replace(/^[-*+] +/, '').replace(/^`(.*)`$/, '$1').trim();
+    const written = line.trim().replace(/^[-*+] +/, '').replace(/^([`"'])(.*)\1$/, '$2').trim();
     if (written === '' || written === '-') continue;
     const path = /[*?]/.test(written) ? null : normalizeRelativePath(written.replace(/^\.\//, '').replace(/\/+$/, ''));
     if (path === null) not.push(written);
