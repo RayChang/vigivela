@@ -41,7 +41,8 @@ Started on the user's word of 2026-12-23 ("好"), on `feature/judge-by-itself` f
 - [x] Points that could not be confirmed are delivered, in the report and in the text of the request
 - [x] Claude Code, Codex and the model API: the model and the effort of a look, and one that the plan does not have
 - [x] A fault of slice 1 found on the way: a finding marked as older than the work was held against an order on a branch, because the earlier files were read from the project and not from the order's directory. Put right; the drill goes red with the old line put back
-- [ ] Drills, both suites, a fresh verifier
+- [ ] A fresh verifier. First time FAIL, four findings: two old tests that did not know the new fields of a policy (found by the suite as well, put right); the first look could count on the trial of another model than the one that answered (put right, red first); migration 31 was edited in place, which holds only while it is unreleased (it is; no database of the user's is at 31); the report's `evaluator` for every project (meant, now written in the design)
+- [ ] Both suites. The Mac's first run was red: the drill that types a password let git hand it to the Mac's keychain, where a test's home has none, and the system showed its owner a window and waited. No test reaches the machine's keeper of passwords any more (`withoutStoredLogins`)
 - [ ] Tried live on the subscription, on the user's word: do the real models fail the three shipped cases, and what does a second look add
 
 ## The try at GitHub

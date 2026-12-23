@@ -87,6 +87,9 @@ test('a clean trial is made once for each evaluator, and again where another mod
   assert.equal(b.asked.length, 12);
   await b.look({ effort: 'high' });
   assert.equal(b.asked.length, 18, 'more effort is another evaluator');
+  // The order was answered by one model and its trial by another: the trial says nothing of the first.
+  const other = await b.look({ answered: 'small-1' });
+  assert.ok(other.kind === 'other_model' && /small-1 .*big-2/.test(other.why), JSON.stringify(other));
 });
 
 test('one that lets a known fault through is not believed, and is tried again only after the owner accepted a policy anew', async () => {

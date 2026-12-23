@@ -37,6 +37,8 @@ export type Standing =
   // It passed what is known to be wrong, or the trial came to nothing.
   | { kind: 'not_clean'; trial: Trial }
   | { kind: 'not_offered'; why: string }
+  // The agent answered the order with one model and its trial with another: the trial says nothing of the one that looked.
+  | { kind: 'other_model'; why: string }
   // The limit of a subscription stopped the trial.
   | { kind: 'limit'; runId: string; startedAt: string; response: RoleFailure };
 
@@ -81,10 +83,15 @@ export class Trials {
     if (trial?.outcome === 'clean') return { kind: 'clean', trial };
     if (trial?.outcome === 'miss' && trial.startedAt > by.acceptedAt) return { kind: 'not_clean', trial };
     if (trial?.notOffered && trial.accountFingerprint === this.o.accountOf(evaluator) && Date.parse(this.o.now()) - Date.parse(trial.startedAt) < NOT_OFFERED_MS) return { kind: 'not_offered', why: trial.reason };
-    const running = this.open.get(actor);
-    if (running) return running;
-    const made = this.make(evaluator, actor, by).finally(() => this.open.delete(actor));
-    this.open.set(actor, made);
+    let running = this.open.get(actor);
+    if (!running) {
+      running = this.make(evaluator, actor, by).finally(() => this.open.delete(actor));
+      this.open.set(actor, running);
+    }
+    const made = await running;
+    if (made.kind === 'clean' && answered !== null && made.trial.answered !== null && made.trial.answered !== answered) {
+      return { kind: 'other_model', why: `${answered} looked at the result, and ${made.trial.answered} answered in the trial (${made.trial.runId}), so nothing is known of the one that looked.` };
+    }
     return made;
   }
 

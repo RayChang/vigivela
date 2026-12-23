@@ -25,6 +25,7 @@ type Way = { model: string; answers?: string; says: Said[]; standing?: Standing;
 
 const trial = { runId: 'cnr_t', startedAt: T, outcome: 'clean' as const, reason: 'fine', answered: null, notOffered: false, accountFingerprint: null };
 const CLEAN: Standing = { kind: 'clean', trial };
+const OTHER: Standing = { kind: 'other_model', why: 'small looked, and mid answered in the trial.' };
 const MISSED: Standing = { kind: 'not_clean', trial: { ...trial, outcome: 'miss', reason: 'it passed a known fault' } };
 
 // Play a review: `ways[0]` is the first look, the others are the ways of the second. Every call is told as "look:model".
@@ -135,7 +136,7 @@ test('a point neither could judge stays open, one the second could is settled, a
 test('a model that is not to be had, a weaker one or one with a bad trial gives way to the next; a failed look is made once more; a limit waits', async () => {
   const second = async (...ways: Way[]): Promise<{ looks: Looks; asked: string[] }> => play(WORK, [{ model: 'mid', says: ['pass'] }, ...ways]);
   const next: Way = { model: 'more', says: ['pass'] };
-  for (const big of [{ says: [NOT_OFFERED] }, { says: ['pass'], weak: true }, { says: ['pass'], again: MISSED }] as Partial<Way>[]) {
+  for (const big of [{ says: [NOT_OFFERED] }, { says: ['pass'], weak: true }, { says: ['pass'], again: MISSED }, { says: ['pass'], again: OTHER }] as Partial<Way>[]) {
     assert.deepEqual((await second({ model: 'big', says: [], ...big }, next)).asked, ['1:mid', '2:big', '2:more']);
   }
   assert.deepEqual((await second({ model: 'big', says: [], standing: MISSED }, next)).asked, ['1:mid', '2:more']);
@@ -150,10 +151,11 @@ test('a model that is not to be had, a weaker one or one with a bad trial gives 
   const stopped = await second({ model: 'big', says: [], standing: { kind: 'limit', runId: 'cnr_l', startedAt: T, response: { kind: 'unavailable', reason: 'quota', detail: 'limit', usage: [] } } });
   assert.equal(stopped.looks.kind === 'waits' && stopped.looks.on.callId, 'refused');
 
-  // A person decides where one of the two let a known fault through in its trial, or where neither answers.
+  // A person decides where one of the two let a known fault through in its trial, where the model that looked was not the one tried, or where neither answers.
   const persons: Way[][] = [
     [{ model: 'mid', says: [], standing: MISSED }, { model: 'big', says: ['pass'] }],
     [{ model: 'mid', says: ['pass'] }, { model: 'big', says: [], standing: MISSED }],
+    [{ model: 'mid', says: ['pass'], again: OTHER }, { model: 'big', says: ['pass'] }],
     [{ model: 'mid', says: [FAILED, FAILED] }, { model: 'big', says: [FAILED, FAILED] }],
   ];
   for (const ways of persons) {

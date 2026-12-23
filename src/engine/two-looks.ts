@@ -72,6 +72,7 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
       if (standing.kind === 'clean') return null;
       if (standing.kind === 'limit') return input.refused(number, who, standing);
       if (standing.kind === 'not_offered') return { why: standing.why, unfit: false };
+      if (standing.kind === 'other_model') return { why: standing.why, unfit: true };
       return { why: `Its trial with the cases that ship with Vigivela was not clean (${standing.trial.runId}): ${standing.trial.reason}`, unfit: true };
     };
     ways: for (const who of ways) {
