@@ -106,8 +106,8 @@ Known and left: a program that detaches itself from the page (`setsid`) goes on 
 
 - [x] Upgrade tried with the program of 0.2.3 itself: one closed order and one that waited for its approval, made by it. Under the new version the report reads the same, but for the added `place`, and the waiting order was approved and closed
 - [x] What goes out was searched for private things. Version and [release notes](release-notes.md) written
-- [ ] Both suites at the commit that is released
-- [ ] `develop`, `main`, the tag `v0.3.0` and the release at GitHub
+- [x] Both suites at `2b0d1c7` (later only this record): Linux 1620 pass, 25 skip, 0 fail, 296.86 s, budget ok, exit 0; Mac 1595 pass, 50 skip, 0 fail, 128.4 s, budget ok, exit 0
+- [x] `develop`, `main`, the tag `v0.3.0` and the release at GitHub, on the user's word of 2026-12-24
 
 ## The try at GitHub
 
