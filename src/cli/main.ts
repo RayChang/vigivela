@@ -42,7 +42,7 @@ import { confirmDecision, reviewSources } from './interactive.ts';
 const USAGE = `vigivela ${VERSION}: manage project work orders through a local service.
 
 Usage:
-  vigivela setup [--executor <claude-code|model-api|none> --billing <source> [--credential <store>:<name>]
+  vigivela setup [--executor <claude-code|codex-cli|model-api|none> --billing <source> [--credential <store>:<name>]
           [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]
           (--try | --no-try)] [--wall-dir <path>]... [--notify <name>|none] [--json]
       Set up this machine, once, and change it later: the sandbox (the wall),
@@ -59,19 +59,20 @@ Usage:
       sentence to pass on; nothing an AI wrote is in it). It is tried first,
       and kept only when that goes through; "none" takes it away.
   vigivela login [--json]
-      Sign in again for Vigivela's own login of a coding agent (Claude Code), to
-      change the account or after the login ended. It asks which agent, starts
-      the agent's own sign-in into a new place, checks the login and who pays,
-      and puts it in the place of the former one. It is refused while a Claude
-      Code program runs; the sign-in is kept and you may try again. Outside a
-      terminal it starts nothing, says what it would do, and exits non-zero.
+      Sign in again for Vigivela's own login of a coding agent (Claude Code or
+      Codex CLI), to change the account or after the login ended. It asks which
+      agent, starts the agent's own sign-in into a new place, checks the login
+      and who pays, and puts it in the place of the former one. It is refused
+      while a program of that agent runs; the sign-in is kept and you may try
+      again. Outside a terminal it starts nothing, says what it would do, and
+      exits non-zero.
   vigivela logout [--json]
-      Clear Vigivela's login for a coding agent (Claude Code), through the
-      agent's own sign-out. It asks which agent, names the open orders that will
-      then wait for a login, and asks first. It is made when no Claude Code
-      program runs; new starts wait meanwhile. The owner's own login is not
-      touched. Outside a terminal it starts nothing, says what it would do,
-      and exits non-zero.
+      Clear Vigivela's login for a coding agent (Claude Code or Codex CLI),
+      through the agent's own sign-out. It asks which agent, names the open
+      orders that will then wait for a login, and asks first. It is made when no
+      program of that agent runs; new starts wait meanwhile. The owner's own
+      login is not touched. Outside a terminal it starts nothing, says what it
+      would do, and exits non-zero.
   vigivela init [path] [--preview | --accept-discovered] [--add <path>]... [--exclude <path>]...
           [--use-default-executor --billing <source>] [--json]
       Register the project root (the current directory, the registered project

@@ -6,6 +6,7 @@ import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { AgentTools, AgentToolResult } from './agent-tools.ts';
 import type { Passing, UsageEnd } from '../core/contracts.ts';
 import type { TryoutTokens } from './adapter.ts';
+import { VERSION } from '../core/version.ts';
 
 export const CODEX_VERSION = '0.179.0';
 export const PASSIVE_LIMITS = { supportsLunaReserve: false, excludeResetCreditDetails: true } as const;
@@ -62,7 +63,7 @@ export class CodexProtocol {
   constructor(channel: DuplexChannel) { this.channel = channel; }
 
   async initialize(): Promise<void> {
-    const answer = await this.request('initialize', { clientInfo: { name: 'vigivela', version: '0.1.0' }, capabilities: { experimentalApi: true, explicitGatewayOauth: true } });
+    const answer = await this.request('initialize', { clientInfo: { name: 'vigivela', version: VERSION }, capabilities: { experimentalApi: true, explicitGatewayOauth: true } });
     if (typeof answer.userAgent !== 'string') invalid();
     await this.channel.send({ method: 'initialized' });
   }

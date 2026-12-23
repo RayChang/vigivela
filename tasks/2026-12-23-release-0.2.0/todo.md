@@ -1,0 +1,31 @@
+# Release 0.2.0
+
+The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-opus5.6 的 workspace 正在做的事情 / 接著再準備 0.2.0". Branch `chore/release-0-2-0`, from `develop` at `36c3759`. 0.1.0 is `v0.1.0` on `806d075` (`tasks/2026-12-22-release-0.1.0/todo.md`); `main` is at `060f151`.
+
+## Facts
+
+- 87 commits on `develop` since `v0.1.0`: Codex CLI released as an executor, the audit trail (what each call was sent and did; what each sign-in and sign-out did), `doesNotCover` on checks, the closure of every report, the bytecode build, fixes.
+- The other session (Herdr workspace `vigivela-opus5.6`, branch `bugfix/tryout-stop-doctor-wording`, task `tasks/2026-12-23-unrecorded-process-ends/todo.md`) fixed open item 33, F2 of the work-copy task and the wording of `doctor` after a logout on a Mac. Its Linux whole suite passed after a rebase on `36c3759`; its Mac run was being redone at 09:00. It is not on `develop` yet; pushing it is the owner's word in that session.
+- This session fixed open item 33 as well, on branch `bugfix/tryout-never-finishes` (`79efeaf`), before it looked at that workspace. The other fix covers more (the broker's close too, and F2) and has its verifier's PASS, so `79efeaf` is not pushed and stays a local branch.
+- Where the version is: `package.json` (read by `src/core/version.ts`), the README's opening, and a literal `0.1.0` in Codex's `initialize` (`src/executor/codex-protocol.ts`), now `VERSION`. The `0.1.0` strings left in `test/` are made-up callers and versions, not the program's.
+- The CLI's usage still named Claude Code alone for `login` and `logout` and left `codex-cli` out of `setup --executor`, which accepts it (`src/cli/setup.ts`).
+
+## Decisions
+
+- **Version 0.2.0.** New features (a second coding agent) on a 0.x line.
+- **Wait for the other branch.** 0.2.0 carries its three fixes; the whole suites run once on the release commit after it is on `develop`, so that no two whole suites run on one machine at once.
+- **The upgrade is tried, not only read.** A state made by the `v0.1.0` build is opened by the 0.2.0 build.
+- **Tag `v0.2.0`, annotated, on the release commit; `main` fast-forwarded to it; a GitHub release from `release-notes.md`, no program attached.** Each on the owner's word.
+
+## Checklist
+
+- [x] `package.json` 0.2.0; `dist/vigivela --version` → `0.2.0`; Codex's `initialize` sends `VERSION`
+- [x] README opening; usage of `setup`, `login`, `logout`
+- [x] Release notes drafted (`release-notes.md`), the other branch's fixes marked as pending
+- [ ] The other branch on `develop`; rebase; its fixes into the notes
+- [ ] Upgrade tried: a `v0.1.0` state opened by 0.2.0
+- [ ] Verifier (fresh context)
+- [ ] Whole suites on Linux and the Mac at the release commit, budget green
+- [ ] Pre-push scan; push to `develop`; on the owner's word: tag, `main`, GitHub release
+
+## Results

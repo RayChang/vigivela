@@ -4,7 +4,7 @@ summary: Pitfalls found while the main session waited on workers, verifiers and 
 category: lessons
 tags: [lessons, delegation, mac, reporting]
 status: seedling
-sources: [tasks/2026-12-23-release-codex/todo.md, tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
+sources: [tasks/2026-12-23-release-0.2.0/todo.md, tasks/2026-12-23-release-codex/todo.md, tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
 created: 2026-12-17
 updated: 2026-12-23
 ---
@@ -67,6 +67,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** Opening the Codex gate added Codex CLI to every list of connections the service reports and to `login.show`. The verifier's brief named the Codex test files to run, and the verifier passed. The first whole suite then failed five tests elsewhere, in drills and a contract test that compare the whole list. A change to what the service reports reaches every test that compares that report, wherever it lives.
 - **Signal.** The whole suite on this machine, before any push.
 - **Tripwire.** When a change alters what a record or a list carries, the brief names the field and asks for `grep -rn "<field>" test` and a run of every file that compares it whole (`deepEqual` on the record or the list). The whole suites on both machines stay the gate before a push.
+
+## An open item was fixed a second time beside a session that had it in hand
+
+- **Failure mode.** Asked to fix open item 33, this session read `tasks/open-items.md` on `develop`, found the row open, and fixed it on a branch of its own, with a test fault, a drill and a verifier under way. Another session on the same machine had fixed the same item, and more, two hours earlier on a branch not yet pushed. The list on `develop` cannot show work on a branch nobody has pushed.
+- **Signal.** The owner's next request was to look at that session's Herdr workspace; its branch name held the item's words.
+- **Tripwire.** Before starting an item of the open list, list the local branches made since the last push (`git for-each-ref --sort=-committerdate refs/heads --format='%(refname:short) %(committerdate:relative)' | head`) and grep their changes to `tasks/open-items.md` for the item's number. Also read the Herdr workspaces of the project on both machines. Drop the second fix when the first covers it.
 
 ## See Also
 
