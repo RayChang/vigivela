@@ -21,8 +21,8 @@ Started 2026-12-23 from `develop` at `bd2801d`, branch `bugfix/tryout-stop-docto
 - [x] Fix, green
 - [x] `bun run typecheck`, `bun run build`, `bun test test/unit`, the drills that touch these files
 - [x] Fresh verifier
-- [ ] After the Codex release is on `develop`: rebase, then the whole suite on Linux and the Mac with the budget green
-- [ ] `test/integration/drill-mac-wall.test.ts` (its three assertions of the sentence changed) runs on the Mac only
+- [x] After the Codex release is on `develop`: rebase, then the whole suite on Linux and the Mac with the budget green
+- [x] `test/integration/drill-mac-wall.test.ts` (its three assertions of the sentence changed) runs on the Mac only
 
 ## Results
 
@@ -30,5 +30,10 @@ Started 2026-12-23 from `develop` at `bd2801d`, branch `bugfix/tryout-stop-docto
 - Green: `bun test --timeout 30000 test/unit` → 749 pass, 5 skip, 0 fail.
 - `bun test --timeout 60000` of drill-tryout, drill-role-process, drill-executor-process, doctor, drill-codex and setup → 93 pass, 1 skip, 0 fail.
 - `bun run typecheck` and `bun run build` → ok.
-- Not run: the whole suite on either machine, and anything on the Mac.
 - A fresh verifier: PASS, no blocking defect. It proved the four new tests red with `src/` reverted; it did not run setup.test.ts.
+- Rebased on `36c3759` (the Codex release). First whole suites: Linux 0 fail; the Mac 1 fail, `drill-command-check` "a check runs in the project root", the thin margin known from `tasks/2026-12-22-test-overhaul/todo.md`: PATH pushed the first line out of the 2000 characters kept, in a worktree with a longer name. The check now cuts each line of its output.
+- The Mac then had 0 fail and a red time budget: live-roles-dry 99.5 s and live-script 15.1 s, over alone too. The run at `35a7cd7` before this branch had the same two. Cause: the live scripts drop `VIGIVELA_*`, so their services found the machine's Codex and copied it (285 MB) at each start; live-script took 11.3 s with `codex` on the PATH and 4.8 s without. The three scripts now name a Codex that does not exist.
+- Final whole suites at `d72222a`: Linux 0 fail, 278.04 s against 350.7 s; the Mac 1467 pass, 0 fail, 144.59 s against 156.3 s; budget green, exit 0 on both.
+- The changes after the verifier's PASS (one test's check command, one line in each live script) were checked by those suites, not by a fresh verifier.
+- Follow-up, not looked into: a user's service on a Mac with Codex installed seems to make the same copy at every start, about 6 s.
+- `bugfix/tryout-never-finishes` (`79efeaf`) fixes fault 1 too, made at the same time by the session of release 0.2.0, which keeps it local in favour of this branch.
