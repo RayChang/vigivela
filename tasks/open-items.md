@@ -65,6 +65,7 @@ Made on 2026-12-20 from every Open items, Follow-ups and Pending section under `
 - A held gate in `doctor`; other notes of the judging roles (`tasks/2026-12-14-judging-roles/todo.md`, Follow-ups).
 - Linux that forbids user namespaces (`kb/wiki/decisions/autonomous-delivery.md`). Windows is not supported for now and is not an open item (the user, 2026-12-20).
 - What the specification leaves for later stages (its two sentences that begin "Left for later stages").
+- The test suite's time budget knows a machine only by its system and its number of cores (`machineKey`, `scripts/test-budget.ts`), so any Linux machine with 4 cores is held to the figures of the one measured, and a slower one could be told it is too slow. Raised by the owner's question, 2026-12-23; idea: hold only a machine named by its owner to a budget.
 - A process whose start cannot be recorded is stopped without waiting, and the call's place can go before it is gone (`tasks/2026-12-21-work-copy-leftovers/todo.md`, F2). Fixed, on `develop` since 2026-12-23 (`5acf427`).
 
 ## 6. Records that were behind
