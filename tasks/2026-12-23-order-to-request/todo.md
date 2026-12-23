@@ -7,16 +7,17 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] A fresh reader held the design against the user's decisions and the code: FAIL, 15 findings, all answered in the text (the largest: what happens when too many faults are told, where the draft of the report lies, `take` from another branch)
 - [x] The same reader looked at the corrected text: FAIL on two sentences (where the root is read; one document or two), 4 smaller points; all put right in the text, not read a third time
 - [x] The user's answers, 2026-12-23: agreed in principle. Their change: not GitHub alone; for now the logins of `gh` and `glab`, a token of its own later; Vigivela must find out which service a project uses
+- [x] Their second change, the same day: plain `git` commands by default, `gh` or `glab` only where the owner names them; stop and let the owner type a password where one is needed; a token of the project's own named with `vigivela config`. Slice 1 is untouched by it
 - [ ] Slice 1: the order's own directory, and `take`
-- [ ] Slice 2: the service (GitHub and GitLab)
+- [ ] Slice 2: the service (`git` for all, then `gh` and `glab`)
 - [ ] Slice 3: judging by itself
 - [ ] Slice 4: placing
 - [ ] Slice 5: `open`, `fault`, `numbers`, the documents
 
 ## Open
 
-- `glab` is on neither machine (looked 2026-12-23). The live try of GitLab in slice 2 needs it installed and logged in by the user.
-- On the Mac `gh` says that its login is invalid when asked over SSH (2026-12-23). Whether that is so for a service in the owner's session, whose keychain is open, is not known. Slice 2 needs it to work there.
+- `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
+- Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
 - Not tried: `take` while the owner is on another branch, and a project that is part of its repository (first drills of slice 1).
 - Not measured: making an order's directory on the Mac.
 - Which command is the right one for `open` in a project of several parts (a web page and an API).
