@@ -266,13 +266,13 @@
       "raisedLimits": []
     },
     "test/integration/drill-order-request.test.ts": {
-      "covers": "An order whose owner chose a remote starts from the main line there and is pushed as a request, with git alone, with a password typed in the owner's terminal, with a token of the project's own, or with gh (chosen in a terminal by `vigivela init`, which asks which service an unknown host is); it closes once merged there, waits where a secret is found, the server is away or the branch is gone, is sent once after a hard stop, and goes on with what somebody else added.",
+      "covers": "An order whose owner chose a remote starts from the main line there and is pushed as a request, with git alone, with a password typed in the owner's terminal, with a token of the project's own, or with gh; it closes once merged there, waits where a secret is found, the server is away or the branch is gone, is sent once after a hard stop, and goes on with what somebody else added.",
       "whyNotUnit": "It needs the built service and CLI in separate processes, a git server that asks for a password in a real terminal, and a service killed between the push and the record of it; what git and the programs do step by step is in test/unit/remote.test.ts and test/unit/programs.test.ts.",
       "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-place-order.test.ts": {
-      "covers": "`vigivela submit` in a terminal stays until the work starts: it asks the question of the draft, shows the filled form, takes the yes, and Ctrl+C leaves the order running; a filled form in a file is placed and an empty one refused. Enter at every question of `vigivela init` makes a project without git one that delivers by itself.",
+      "covers": "`vigivela submit` in a terminal stays until the work starts: it asks the question of the draft, shows the filled form, takes the yes, and Ctrl+C leaves the order running; a filled form in a file is placed and an empty one refused. Enter at every question of `vigivela init` makes a project without git one that delivers by itself; init says why a repository cannot be used, and asks which service an unknown host is.",
       "whyNotUnit": "It needs a pseudo-terminal with a person's keys, the built executable and a service whose order goes on after the terminal is left.",
       "services": 3,
       "raisedLimits": []

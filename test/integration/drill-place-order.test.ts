@@ -5,11 +5,25 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConfigView, SubmissionResult } from '../../src/core/contracts.ts';
-import { cleanup, hasScript, makeProject, makeSandbox, openTerminal, queryDb, runCli, startService, useScript, waitFor } from '../helpers/harness.ts';
-import { inState, pendingKind, policy, proposal, script, setup, status, until, writeFiles } from '../helpers/orders.ts';
+import { addCleanup, cleanup, hasScript, makeProject, makeSandbox, openTerminal, queryDb, runCli, startService, useScript, waitFor } from '../helpers/harness.ts';
+import { inState, pendingKind, policy, proposal, script, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { bareRepository, gitAt, httpGit, withoutStoredLogins } from '../helpers/remote.ts';
 import { shippedScenarios } from '../helpers/shipped.ts';
 
 afterEach(cleanup);
+
+// `vigivela init` in a terminal, each question met with its answer. What it showed.
+async function answered({ sb, project }: Pick<Drill, 'sb' | 'project'>, answers: readonly (readonly [string | RegExp, string])[]): Promise<string> {
+  const session = openTerminal(sb, project, ['init']);
+  for (const [question, answer] of [['Enter to finish): ', ''], [/Use these sources [^?]*\? \[Y\/n\] /, ''], ...answers] as const) {
+    await session.waitFor(question);
+    session.send(`${answer}\n`);
+  }
+  const ended = await session.end();
+  assert.equal(ended.code, 0, ended.stdout);
+  return ended.stdout;
+}
+const BY_ITSELF = /May Vigivela start, check and deliver[^]*\[Y\/n\] /;
 
 test.skipIf(!hasScript)('in a terminal submit asks, shows the form, takes the yes and says when the work started; who leaves earlier loses nothing', async () => {
   const d = await setup(
@@ -64,7 +78,7 @@ test.skipIf(!hasScript)('in a terminal submit asks, shows the form, takes the ye
   assert.match(empty.stderr, /The form in order\.md cannot be placed\. Its goal is empty/);
 });
 
-test.skipIf(!hasScript)('Enter at every question of init makes a project without git one that delivers by itself; a second init proposes what was chosen', async () => {
+test.skipIf(!hasScript)('Enter at every question of init makes a project without git one that delivers by itself; a second init proposes what was chosen, and a host is asked about whose name does not say what it is', async () => {
   const sb = await makeSandbox();
   sb.env.VIGIVELA_TEST_TIMES = 'wait_look_ms=50';
   writeFileSync(join(sb.env.HOME ?? '', '.gitconfig'), '[user]\n\tname = Owner\n\temail = owner@example.com\n');
@@ -89,14 +103,8 @@ test.skipIf(!hasScript)('Enter at every question of init makes a project without
   await startService(sb);
   const d = { sb, project };
 
-  const init = openTerminal(sb, project, ['init']);
-  for (const question of ['Enter to finish): ', /Use these sources [^?]*\? \[Y\/n\] /, 'as its first commit? [Y/n] ', 'Enter takes "npm run dev"; none: it has no page): ', /May Vigivela start, check and deliver[^]*\[Y\/n\] /]) {
-    await init.waitFor(question);
-    init.send('\n');
-  }
-  const inited = await init.end();
-  assert.equal(inited.code, 0, inited.stdout);
-  assert.match(inited.stdout, /git repository: made here, on main, with 3 file\(s\); \.gitignore leaves out node_modules\//);
+  const inited = await answered(d, [['as its first commit? [Y/n] ', ''], ['Enter takes "npm run dev"; none: it has no page): ', ''], [BY_ITSELF, '']]);
+  assert.match(inited, /git repository: made here, on main, with 3 file\(s\); \.gitignore leaves out node_modules\//);
   const config = (await runCli(sb, project, ['config', '--json'])).json<ConfigView>();
   assert.deepEqual([config.delivery, config.page], [{ way: 'branch', mainLine: 'main' }, 'npm run dev']);
   const rules = await policy(d);
@@ -114,14 +122,28 @@ test.skipIf(!hasScript)('Enter at every question of init makes a project without
   await until(d, orderId, 'the result on its branch', pendingKind('take_in'));
   assert.equal(trials().length, 2);
 
-  const again = openTerminal(sb, project, ['init']);
-  for (const [question, answer] of [['Enter to finish): ', ''], [/Use these sources [^?]*\? \[Y\/n\] /, ''], [/1\. this machine: [^]*2\. straight into this directory[^]*\(Enter takes 1\): /, ''], ['Enter takes "npm run dev"; none: it has no page): ', 'none'], ['It does now. Keep it so? [Y/n] ', 'n']] as const) {
-    await again.waitFor(question);
-    again.send(`${answer}\n`);
-  }
-  assert.equal((await again.end()).code, 0);
+  await answered(d, [[/1\. this machine: [^]*2\. straight into this directory[^]*\(Enter takes 1\): /, ''], ['Enter takes "npm run dev"; none: it has no page): ', 'none'], ['It does now. Keep it so? [Y/n] ', 'n']]);
   const asked = await policy(d);
   assert.deepEqual([asked.accepted?.digest, asked.accepted?.rules.gates.start, asked.upToDate], [asked.asking?.digest, 'shadow', true]);
   assert.match((await runCli(sb, project, ['policy'])).stdout, /with nobody asked instead: vigivela policy accept --basic --digest /);
   assert.equal((await runCli(sb, project, ['config', '--json'])).json<ConfigView>().page, '');
+
+  // A repository Vigivela cannot work in is told with the reason, and where results go is not asked.
+  gitAt(project, 'config', 'core.sparseCheckout', 'true');
+  const cannot = await answered(d, [['(Enter: it has no page): ', ''], [BY_ITSELF, 'n']]);
+  assert.match(cannot, /cannot have a git branch of their own now: The repository is checked out in part \(a sparse checkout\), which is not supported yet\.\s+Where results go stays as you chose it/);
+  assert.doesNotMatch(cannot, /Where do finished orders go/);
+  gitAt(project, 'config', '--unset', 'core.sparseCheckout');
+  // The name of a host that does not say which service it is: that is asked. Who has no login can read what is there.
+  const there = bareRepository(join(sb.base, 'srv/owner/app.git'));
+  const server = httpGit(join(sb.base, 'srv'), null);
+  addCleanup(() => Promise.resolve(server.stop()));
+  withoutStoredLogins(project);
+  gitAt(project, 'remote', 'add', 'origin', there);
+  gitAt(project, 'push', '-q', '-u', 'origin', 'main');
+  gitAt(project, 'remote', 'set-url', 'origin', `${server.web}/owner/app.git`);
+  const told = await answered(d, [[/1\. 127\.0\.0\.1, owner\/app: each order [^]*\(Enter takes 2\): /, '1'], [/Which service is 127\.0\.0\.1\?[^]*\(Enter takes 3\): /, '1'], ['(Enter: it has no page): ', ''], [BY_ITSELF, 'n']]);
+  assert.match(told, /owner\/app at GitHub can be read by anybody, and so can every pull request made there/);
+  const { delivery } = (await runCli(sb, project, ['config', '--json'])).json<ConfigView>();
+  assert.deepEqual([delivery.way, delivery.way === 'request' ? [delivery.mainLine, delivery.remote.name, delivery.remote.service] : null], ['request', ['main', 'origin', 'github']]);
 });
