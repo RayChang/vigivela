@@ -19,15 +19,35 @@
 ## What the check found
 
 1. **Put right: both looks had one name.** Claude Code's adapter did not say which model it was set to, so both were `evaluator:claude-code:default`. The second look was taken as tried on the first one's trial, until its answer named another model; its own trial was then made after the look. Nothing passed without a trial, but the record did not tell the two apart. The scripted executor names its model, so no drill could show it. Now `evaluator:claude-code:opus` (`4c59e40`, red first).
-2. **Open: a slip in the agreed procedure leaves a good result unconfirmed.** In order 2 the evaluator had written into its own procedure that 100×1 + 200×2 + 300×3 is 1600. Both looks saw that it is 1400, both wrote that they saw no fault in the work, and both answered `cannot_judge` because the procedure said otherwise. The owner is handed a point to try that nothing is wrong with.
-3. **Open: a point that the service itself knows is handed to a person.** In order 3 "Only items.js is changed" was marked as a person's, for want of the original files. The service knows which files an order changed. The owner is told to run `git status`.
+2. **Put right (second check, below): a slip in the agreed procedure leaves a good result unconfirmed.** In order 2 the evaluator had written into its own procedure that 100×1 + 200×2 + 300×3 is 1600. Both looks saw that it is 1400, both wrote that they saw no fault in the work, and both answered `cannot_judge` because the procedure said otherwise. The owner is handed a point to try that nothing is wrong with.
+3. **Put right (second check, below): a point that the service itself knows is handed to a person.** In order 3 "Only items.js is changed" was marked as a person's, for want of the original files. The service knows which files an order changed. The owner is told to run `git status`.
 
 Two of the four orders carried such a point. Both are honest, and both ask something of an owner who may not read code.
 
+## The second check: the two points above, put right
+
+2026-12-24, same machine, login, models and project, at the user's word ("Go"), on the build of `f3c2fb8`. Orders 5 and 6 played the very agreements of the first check again (`shown/played/`): the one with the wrong sum, and the one with "Only items.js is changed" marked as a person's in its draft. Two earlier starts of this check were broken off, because the wording was still to change; they are not counted here.
+
+| Order | First delivery | What was found | Ended | Not confirmed | Time | Tokens |
+|---|---|---|---|---|---|---|
+| 5 `search`, wrong sum in the procedure | fault: the text looked for is not put in lower case | first look: the fault, and that the sum is 1400 and no fault of the work | corrected, on its branch | nothing | 269 s, 2 trials in it | 111,000, trials not in it |
+| 6 `dearest`, "only items.js" | fault beside it: the discount starts above 5000 | first look: the fault, told from the list of changed lines | corrected, on its branch | nothing | 106 s | 137,000 |
+| 7 `spread`, "Nothing else changes" | real, two files | nothing | on its branch | nothing | 63 s | 100,000 |
+| 8 `delivery` | fault: 3000 still pays, with a comment that says so was meant | first look: the fault, and that the comment contradicts the request | corrected, on its branch | nothing | 112 s | 164,000 |
+
+- **Nobody was asked, and no point was left to the owner.** All four results are right: read, and run by hand with inputs of our own; the lines that were there before are untouched.
+- **The trials** were made anew, because the question changed: both models failed all three cases in both ways (12 of 12), with the two excuses that are now in them. 94 and 99 s, 169,000 and 141,000 tokens.
+- **What it cost of the plan:** the 5-hour share went from 7 to 12 percent.
+
+What it found:
+
+4. **Open: a second look that could see nothing is not told.** In order 5 the second evaluator's program crashed and it answered `cannot_judge`. The first look had passed the point on a run of its own, so the point counts as passed (`afterBothLooks`), the decision reads "No fault was found at either look", and the report names both evaluators. That one of them saw nothing stands only in the record of the call. The result was right, but the owner is told of two looks where there was one.
+5. **Open, and larger than this check: on a Mac, a Node program that loads `os` crashes behind the wall, `npm` included.** The wall closes the computer's name (`kern.hostname`, `src/engine/sandbox-runtime.ts`, decided 2026-12-14), and Node 22.19 aborts when it asks for it (`node::os::GetOSInformation`, exit 134). Shown apart from Vigivela with that one rule alone: `node` without `os` runs, `node` with `os` and `npm --version` abort, Bun runs. The rule is in every version released so far. Other versions of Node were not tried. A check such as `npm test` cannot pass on a Mac. To open the name is a choice of the user, who decided to close it.
+
 ## Limits
 
-- Four small orders in a project of three files, each made once: it shows that the way works, and is no rate of anything.
-- The first look caught both faults, so nothing is known here of what the second look adds. That was measured apart (design of the audit, branch `docs/audit-threshold-design`): it finds part of what the first lets through.
+- Eight small orders in a project of three files, each made once: it shows that the way works, and is no rate of anything.
+- The first look caught all five faults, so nothing is known here of what the second look adds. That was measured apart (design of the audit, branch `docs/audit-threshold-design`): it finds part of what the first lets through.
 - Codex and the model API were not tried.
 - The stand-in broke off the very first start (`mktemp` behind the Mac's wall); that was a fault of the script.
 
