@@ -10,7 +10,7 @@ Arranged on 2026-12-23 at the user's word ("既然這樣就把剩下的 open ite
 
 | Version | Theme | Items | Before it starts |
 |---|---|---|---|
-| 0.2.2 | Two small faults | The two of section 5 found in the live check of 0.2.1 | Agreed; under way (`tasks/2026-12-23-release-0.2.2/`) |
+| 0.2.2 | Two small faults | The two of section 5 found in the live check of 0.2.1 | Released 2026-12-23 (`tasks/2026-12-23-release-0.2.2/`) |
 | 0.2.3 | What exists works alike everywhere, and loose ends | A correction run for Codex and the model API; the limits that a role or a canary run still does not wait out; the follow-ups of section 6; the machine key of the test budget; unused code (`openai-responses.ts`) | The user's agreement to the sentences of `docs/` that are behind (section 6) |
 | 0.3.0 | Can acceptance without a person be trusted | First a command with which the owner records a defect found later (section 6, 1): without it nothing can be counted. Then 13 with `tasks/2026-12-23-audit-thresholds/` (branch `docs/audit-threshold-design`): the second look by a stronger model and the two rates. Canaries replayed when the evaluator, the policy or the checks change, and a case that says what its order changed | The user's agreement to the plan and the sentences of `docs/` |
 | 0.4.0 | A new project is ready quickly | 11, 10, 31; a command that withdraws a policy; more kinds of tool check; a rule of the policy that marks a criterion as a person's | A design |

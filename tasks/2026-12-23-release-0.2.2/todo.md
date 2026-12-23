@@ -9,4 +9,4 @@ Agreed by the user on 2026-12-23: small faults go out as 0.2.2 and nothing new c
 - [x] Built, unit test red before and green after
 - [x] Verifier PASS on `a34fd4b`
 - [x] Whole suites at `51b39cd`: Linux 1508 pass, 25 skip, 0 fail, 289.53 s; Mac 1483 pass, 50 skip, 0 fail, 142.92 s; both exit 0
-- [ ] Release, on the user's word
+- [x] Release, on the user's word of 2026-12-23 ("好，發佈 0.2.2")
