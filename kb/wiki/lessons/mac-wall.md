@@ -5,9 +5,9 @@ category: lessons
 tags: [lessons, wall, macos, testing]
 aliases: ["Mac round lessons", "sandbox-exec lessons"]
 status: seedling
-sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md]
+sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-release-0.2.3/experiments/results.md]
 created: 2026-12-14
-updated: 2026-12-15
+updated: 2026-12-23
 ---
 
 # Mac wall lessons
@@ -31,6 +31,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The first reaper ended the processes of its sandbox with `kill -KILL -1` and then could not report the program's status: on macOS the signal reaches the caller too.
 - **Signal.** The prototype's supervisor saw the reaper end by `SIGKILL` every time; a trap on `SIGURG` confirmed it.
 - **Tripwire.** The reaper writes the status to the supervisor, which runs outside the sandbox, before it sweeps. The three leftover drills fail when the sweep or the lifeline is removed (todo.md, "New drills").
+
+## Opening the rule for signals turns the sweep on the whole machine
+
+- **Failure mode.** To find what a browser lacks behind the wall, an experiment on 2026-12-23 opened several kinds of rules at once, `signal` among them. The reaper's `kill -KILL -1` was kept inside the sandbox by that one rule, `(allow signal (target same-sandbox))`, and by nothing else. It ended every process of the user on a Mac that was in daily use.
+- **Signal.** The SSH connection closed in the middle of the run, and every process of the user had a new start time.
+- **Tripwire.** The reaper first tries whether it may signal its supervisor, outside the sandbox, and starts nothing unless the system refuses that (unit test "the reaper of a Mac starts nothing where a signal reaches a process outside the sandbox"). Before loosening any rule of a wall, read what the wall runs when it ends; never do it on a machine or an account in use.
 
 ## A witness written from behind the wall into a read-only directory proves nothing
 

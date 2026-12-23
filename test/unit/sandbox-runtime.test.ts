@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { additions, endLeftoverBridges, hardened, linkNeeded, linuxOffline, macAdditions, macOffline, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, srtFilesystem, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
+import { additions, endLeftoverBridges, hardened, linkNeeded, linuxOffline, macAdditions, MAC_REAPER, macOffline, macCommandParts, macEnvironment, runProcesses, sandboxRuntimeWall, shellQuote, shellWords, srtFilesystem, type SandboxQuery } from '../../src/engine/sandbox-runtime.ts';
 import { detectWall, findProgram, WallRefusal } from '../../src/engine/wall.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 import { startChild, stopGroup } from '../../src/executor/process.ts';
@@ -350,6 +350,29 @@ const form = (inner: string): string[] => ['/bin/sh', '-c', inner];
 
 test('the runtime\'s command on a Mac is taken apart into its variables and its profile', () => {
   assert.deepEqual(macCommandParts(form(GOOD), COMMAND), { assignments: { A: '1', B: 'two words' }, profile: '(version 1)' });
+});
+
+// The reaper ends with `kill -KILL -1`, which only the sandbox's rule for signals keeps from every process of the user
+// (on 2026-12-23 an experiment that had opened that rule ended all of a user's programs). So this test never runs the
+// command: it is taken out of the script first, and nothing runs while a trace of it is left.
+test('the reaper of a Mac starts nothing where a signal reaches a process outside the sandbox', async () => {
+  const dir = await makeTempDir('vgv-reaper-');
+  const harmless = MAC_REAPER.replaceAll('kill -KILL -1', 'true');
+  assert.notEqual(harmless, MAC_REAPER);
+  assert.doesNotMatch(harmless, /KILL|-9|-1\b/);
+  const reap = (outside: string, mark: string) => {
+    const ran = spawnSync('/bin/sh', ['-c', `exec 3>&1 1>/dev/null\n${harmless}`, 'reaper', '/dev/null', outside, '/bin/sh', '-c', `echo ran > ${shellQuote(join(dir, mark))}; exit 7`], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    return { told: ran.stdout.trim(), said: ran.stderr, started: existsSync(join(dir, mark)) };
+  };
+  // A process this one may signal: the sandbox does not hold, and a process that is gone proves nothing.
+  const gone = spawnSync('/bin/sh', ['-c', 'echo $$'], { encoding: 'utf8' }).stdout.trim();
+  for (const [outside, mark] of [[String(process.pid), 'open'], [gone, 'gone'], ['', 'none']] as const) {
+    const { told, said, started } = reap(outside, mark);
+    assert.deepEqual({ told, started }, { told: '126', started: false }, mark);
+    assert.match(said, /Nothing was started: a signal from this sandbox could reach processes outside it/);
+  }
+  // The system refuses a signal to a process of another user as the sandbox refuses one to a process outside it.
+  if (process.getuid?.() !== 0) assert.deepEqual(reap('1', 'held'), { told: '7', said: '', started: true });
 });
 
 test('a command of the runtime in any other form is refused', () => {

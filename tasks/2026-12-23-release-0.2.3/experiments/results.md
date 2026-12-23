@@ -25,4 +25,4 @@ Not tried yet: a command tool that the agent calls and the service carries out b
 
 To find the rule Chromium lacks on the Mac, a run opened several kinds of rules at once, `signal` among them. The wall ends a process tree with `kill -KILL -1` (`MAC_REAPER` in `src/engine/sandbox-runtime.ts`), which only the profile keeps inside the sandbox. With `signal` open it reached every process of the user on that Mac, at 17:20:41: the open applications, the terminal and Herdr. The option that let rules be added is gone from `walled.ts`, and nothing more was run there.
 
-For the product: the profile as shipped does not open `signal`, so this does not happen in use. But one rule stands between the wall's end and everything the user has open, and that is worth a guard of its own.
+For the product: the profile as shipped does not open `signal`, so this does not happen in use. But one rule stands between the wall's end and everything the user has open, so the user agreed the same day to a guard of its own in 0.2.3: the reaper starts nothing where a signal reaches a process outside the sandbox.

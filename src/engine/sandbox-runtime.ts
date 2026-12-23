@@ -622,8 +622,25 @@ export function macOffline(ports: readonly number[]): string {
 // asked to stop (the service's time limit or a cancelled call), and its
 // watcher does it when the lifeline ends: the lifeline is a FIFO that only
 // the service holds open for writing, so it reaches its end when the service
-// closes it or is gone. Arguments: the lifeline, then the program.
-export const MAC_REAPER = `life=$1; shift
+// closes it or is gone.
+//
+// One rule of the profile keeps that command inside the sandbox: a signal
+// goes to processes of the same sandbox only. Without it the command ends
+// every process of the user (an experiment that had opened the rule did, on
+// 2026-12-23). So the reaper first asks whether it may signal a process
+// outside, the supervisor, which waits for it: only where the system says
+// that this is not permitted is anything started, and so anything swept.
+// That there is no such process, or an answer it does not know, proves
+// nothing and starts nothing. Arguments: the lifeline, the supervisor's
+// process ID, then the program.
+export const MAC_REAPER = `life=$1; outside=$2; shift 2
+case $(LC_ALL=C; export LC_ALL; kill -0 "$outside" 2>&1) in
+*'not permitted'*) ;;
+*)
+  echo 'Nothing was started: a signal from this sandbox could reach processes outside it.' >&2
+  printf '126\\n' >&3
+  exit 126 ;;
+esac
 sweep() { kill -KILL -1 2>/dev/null; exit 137; }
 ( read -r _ <"$life"; sweep ) </dev/null >/dev/null 2>&1 3>&- &
 trap sweep TERM INT HUP
@@ -644,7 +661,7 @@ sweep
 // reaper, then the program.
 export const MAC_SUPERVISOR = `life=$1; profile=$2; reaper=$3; shift 3
 exec 4>&1
-status=$(/usr/bin/sandbox-exec -p "$profile" /bin/sh -c "$reaper" reaper "$life" "$@" 3>&1 1>&4 4>&-)
+status=$(/usr/bin/sandbox-exec -p "$profile" /bin/sh -c "$reaper" reaper "$life" "$$" "$@" 3>&1 1>&4 4>&-)
 exec 4>&-
 case $status in ''|*[!0-9]*) kill -KILL $$ ;; esac
 if [ "$status" -gt 128 ] && [ "$status" -lt 160 ]; then trap - $((status - 128)) 2>/dev/null; kill -$((status - 128)) $$; fi

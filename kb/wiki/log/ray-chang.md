@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-23] capture | Opening the rule for signals turns the Mac wall's sweep on the whole machine
+- An experiment ended every process of the user on a Mac; the reaper now checks that the sandbox holds a signal before it starts anything
+- Pages updated: [[lessons/mac-wall]], [[decisions/sandbox-runtime-wall]]
+
 ## [2026-12-23] capture | Why Codex cannot be used, and two slips of the session
 - One lesson on a status reported only while Codex worked, so the reason was hidden when it was needed; two on the session's own slips: a shortened listing read as a deleted file, and a reviewer's unrun claim. The drill time-limit lesson recorded a repeat.
 - Pages updated: [[lessons/real-executors]], [[lessons/agent-coordination]]
