@@ -194,10 +194,13 @@ test('where git needs a password the owner is asked in their terminal; a token o
   for (const [what, text] of [['a check', ran], ['a call', calls], ['the log', d.service.log()], ['the status', JSON.stringify(sent)]] as const) assert.equal(text.includes(TOKEN), false, `${what} holds no token`);
 });
 
-test('a secret in the change goes back to be taken out; what still looks like one is sent only on the owner\'s word', async () => {
+test('a secret in the change goes back to be taken out; what still looks like one is sent only on the owner\'s word; and their word closes an order whose merge cannot be seen', async () => {
   const SECRET = 'p8Qz-41kd-Lr77-vN';
   const d = await withRemote([{ match: 'connect', intake: [drafted('app.txt', 'connect')], execute: [writes('app.txt', `connect with ${SECRET}\n`), writes('app.txt', `connect, still with ${SECRET}\n`)] }]);
   await writeFiles(d.project, { '.env': `DATABASE_PASSWORD=${SECRET}\n` });
+  git(d.project, 'branch', 'only-here');
+  const nowhere = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'request', '--main-line', 'only-here', '--json']);
+  assert.match(nowhere.json<ErrorRecord>().error.message, /^Nothing was saved: there is no branch only-here at origin\. Push it there first/);
   await choose(d);
   const orderId = await approved(d, 'Have it connect');
   const held = await waits(d, orderId, 'secret_found');
@@ -214,6 +217,17 @@ test('a secret in the change goes back to be taken out; what still looks like on
   const anyway = (await runCli(d.sb, d.project, ['push', orderId, '--anyway', '--at', String(held.stateVersion), '--json'])).json<PushResult>();
   assert.equal(anyway.sent, true, JSON.stringify(anyway));
   assert.equal(commitThere(d, `vigivela/${orderId}`), held.place?.commit);
+
+  // Merged with more in it and under a text of its own: git cannot see that, and once the branch is gone the owner is asked.
+  writeFileSync(join(d.other, 'app.txt'), 'connect, by hand\n');
+  git(d.other, 'commit', '-q', '-a', '-m', 'All of it');
+  git(d.other, 'push', '-q', 'origin', 'main', `:vigivela/${orderId}`);
+  const gone = await waits(d, orderId, 'request_gone');
+  assert.match(gone.nextAction.description, new RegExp(`^Was it merged\\? If so: vigivela take ${orderId} --at ${gone.stateVersion} --merged\\.`));
+  const said = await runCli(d.sb, d.project, ['take', orderId, '--merged', '--at', String(gone.stateVersion)]);
+  assert.equal(said.code, 0, said.stderr);
+  const { report: r } = await report(d, orderId);
+  assert.deepEqual([r?.outcome, r?.delivery?.request?.seen], ['succeeded', 'said']);
 });
 
 test('stopped hard after the push, the order finds its branch there; it goes back to work with what somebody added, and cancelled it says what stays there', async () => {

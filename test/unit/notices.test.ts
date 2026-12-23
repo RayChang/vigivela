@@ -35,6 +35,7 @@ test('each kind of wait has a sentence of its own', () => {
     { ...wait, decision: 'approve_revision' },
     { ...wait, decision: 'approve_change' },
     { ...wait, decision: 'take_in' },
+    ...['request_open', 'request_to_open', 'push_needs_login', 'push_refused', 'secret_found', 'request_clash', 'request_gone'].map((cause) => ({ ...wait, decision: 'take_in' as const, cause })),
     wait,
     { ...wait, state: 'blocked', decision: 'resolve_block' },
     { ...wait, state: 'waiting_for_executor', decision: 'resolve_block' },

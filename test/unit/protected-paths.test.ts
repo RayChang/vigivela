@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, ChecksFile, Criterion, Deliverable, RegisteredCheck } from '../../src/core/contracts.ts';
 import { landingPath, reachOf, WorkspacePathError } from '../../src/core/workspace.ts';
-import { checkWarnings, commandCheckFrom, draftProblems, protectedReason, resolveCriteria, restedOn, standingChecks, withinDeliverables, writeRefusal } from '../../src/engine/registered.ts';
+import { checkWarnings, commandCheckFrom, draftProblems, pipelinesTouched, pipelineWarnings, protectedReason, resolveCriteria, restedOn, standingChecks, withinDeliverables, writeRefusal } from '../../src/engine/registered.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -53,6 +53,12 @@ test('a check stands for an order when one of its paths overlaps a deliverable',
   const order = (checks: RegisteredCheck[]): string[] => standingChecks({ ...set, checks }, deliver('src/a.ts')).map((c) => c.name);
   assert.deepEqual(order([unit, more, lint]), ['build', 'unit']);
   assert.deepEqual(order([more, lint, unit]), ['build', 'unit']);
+});
+
+test('what a service at the remote runs by itself is named when an order may change it, however the path is written', () => {
+  assert.deepEqual(pipelinesTouched(deliver('.github/workflows/ci.yml', 'src/a.ts', '.GitLab-ci.yml', '.githubby', 'docs/Jenkinsfile')), ['.github/workflows/ci.yml', '.GitLab-ci.yml']);
+  assert.deepEqual(pipelineWarnings([]), []);
+  assert.match(pipelineWarnings(['.github'])[0] ?? '', /what the service at the remote runs by itself, with the project's secrets, as soon as the branch arrives: \.github\.$/);
 });
 
 test('standing checks come last under IDs a proposal cannot use, and are not doubled', () => {

@@ -103,7 +103,7 @@ function trialLines(d: Extract<DeliveryChoice, { way: 'request' }>, t: RemoteTri
   const lines = [
     t.problem === null
       ? `tried: ${place} lets a branch in, with ${d.credential === null ? "the login your git uses" : `the token kept at ${d.credential}`}; nothing was sent`
-      : `tried: ${place} did not let a branch in (${t.problem.replace(/[.\s]*$/, '')}). An order that is done then waits for you: vigivela push <order> sends it from your terminal, where git can ask you. A token of the project's own does it without you: vigivela config delivery --credential <store>:<name>`,
+      : `tried: sending a result to ${place} does not work by itself now (${t.problem.replace(/[.\s]*$/, '')}). An order that is done then waits for you: vigivela push <order> sends it from your terminal, where git can ask you. A token of the project's own does it without you: vigivela config delivery --credential <store>:<name>`,
   ];
   if (t.asksAPerson) lines.push(`your login asks you each time it is used, so Vigivela uses it only to send a result, and sees a merge once you have fetched it (git fetch)`);
   if (t.pipelines.length > 0) lines.push(`${t.pipelines.join(', ')}: what this says runs at ${place} on the branch of an order too, as soon as that arrives, with the secrets it is given there`);

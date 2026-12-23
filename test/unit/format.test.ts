@@ -338,6 +338,11 @@ test('an order with a branch of its own: what it starts from and lacks, where it
   ]);
   assert.deepEqual(told({ takenIn: null }, { branchKept: true }), ['  delivered:      not taken in; what main lacks of it is on the branch vigivela/ord_x']);
   assert.deepEqual(told({ takenIn: null }), ['  delivered:      not taken in; its branch held nothing that main lacks, and is removed']);
+  const request = { remote: { name: 'origin', host: 'gitlab.com', path: 'o/a', web: 'https://gitlab.com', service: 'gitlab' as const }, sent: 'c'.repeat(40), added: 0, address: 'https://gitlab.com/o/a/-/merge_requests/7', opens: 'request' as const, seen: 'merged' as const };
+  assert.deepEqual(told({ request }), ['  delivered:      merged into main at GitLab as commit dddddddddddd (https://gitlab.com/o/a/-/merge_requests/7)']);
+  assert.deepEqual(told({ request: { ...request, seen: 'named', added: 2, opens: 'form' } }), ['  delivered:      merged into main at GitLab as commit dddddddddddd, changed on the way; 2 commit(s) by somebody else are in it, which Vigivela did not check']);
+  assert.deepEqual(told({ takenIn: null, request: { ...request, seen: 'said', opens: 'form' } }), ['  delivered:      merged into main at GitLab, as its owner said']);
+  assert.deepEqual(told({ takenIn: null, request: { ...request, seen: null } }, { branchKept: true }), ['  delivered:      not taken in; what main lacks of it is on the branch vigivela/ord_x; it was sent to GitLab (https://gitlab.com/o/a/-/merge_requests/7)']);
   assert.deepEqual(told({ takenIn: null }, { branchKept: null, directory: '/s/tree' }), ['  delivered:      not taken in; what it made is on the branch vigivela/ord_x, and its files are in /s/tree']);
 });
 
