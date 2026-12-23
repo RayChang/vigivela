@@ -18,6 +18,9 @@ afterEach(cleanup);
 
 const git = (dir: string, ...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 const read = (dir: string, path: string): string => readFileSync(join(dir, path), 'utf8');
+// On a Mac /usr/bin/git only starts the one of Apple's developer tools, which lie where the wall shows nothing by
+// itself: a check that calls git needs that directory named by the machine's owner.
+const DEVELOPER_TOOLS: Record<string, string> = process.platform === 'darwin' ? { VIGIVELA_WALL_READ: execFileSync('xcode-select', ['-p'], { encoding: 'utf8' }).trim() } : {};
 const branches = (d: Drill): string[] => git(d.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/vigivela').split('\n').filter((b) => b !== '');
 const treeOf = (d: Drill, orderId: string): string => join(d.sb.stateDir, 'orders', orderId, 'tree');
 
@@ -33,7 +36,7 @@ const FILES = { 'app.txt': 'one\ntwo\nthree\n', 'old.txt': 'old\n', 'notes.txt':
 
 // A project under git, its files committed, whose results go to branches.
 async function onBranches(scenarios: unknown[], more: Record<string, string> = {}, prefix = ''): Promise<Drill> {
-  const d = await setup(agent(scenarios), {}, prefix === '' ? 'project' : `repo/${prefix}`);
+  const d = await setup(agent(scenarios), {}, prefix === '' ? 'project' : `repo/${prefix}`, DEVELOPER_TOOLS);
   const top = prefix === '' ? d.project : join(d.sb.base, 'repo');
   git(top, 'init', '--quiet', '--initial-branch=main');
   git(top, 'config', 'user.name', 'Owner');
