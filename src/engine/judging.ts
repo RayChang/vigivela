@@ -181,11 +181,24 @@ export const bySecondLook = (c: CriterionReview): boolean => c.evidence?.tool ==
 // The points of an accepted result that nothing confirmed.
 export const openPoints = (review: Pick<Review, 'criteria'> | null | undefined): string[] => (review?.criteria ?? []).filter((c) => c.result !== 'pass').map((c) => c.criterionId);
 
+// The points that pass though a look at them could settle nothing, by the look: two looks were made, and one says nothing of them.
+export const halfSettled = (review: Pick<Review, 'criteria' | 'looks'> | null | undefined): { look: 1 | 2; points: string[] }[] =>
+  (review?.looks ?? []).flatMap((l) => {
+    const points = (l.unsettled ?? []).filter((id) => review?.criteria.find((c) => c.criterionId === id)?.result === 'pass');
+    return points.length > 0 ? [{ look: l.look, points }] : [];
+  });
+
+export const halfSeen = (review: Parameters<typeof halfSettled>[0]): string[] => halfSettled(review).map(({ look, points }) => `the ${look === 1 ? 'first' : 'second'} look could not settle ${points.join(', ')}`);
+
 // How an accepted result is spoken of, in the two forms the sentences take.
-export function acceptedWords(review: Pick<Review, 'criteria'> | null | undefined): { passes: string; passed: string } {
+export function acceptedWords(review: Pick<Review, 'criteria' | 'looks'> | null | undefined): { passes: string; passed: string } {
   const open = openPoints(review);
-  if (open.length === 0) return { passes: 'Every criterion passes', passed: 'The result passed every criterion' };
-  const but = `(not confirmed: ${open.join(', ')})`;
+  const once = halfSeen(review);
+  if (open.length === 0) {
+    const but = once.length > 0 ? ` (${once.join('; ')})` : '';
+    return { passes: `Every criterion passes${but}`, passed: `The result passed every criterion${but}` };
+  }
+  const but = `(not confirmed: ${[open.join(', '), ...once].join('; ')})`;
   return { passes: `Everything that could be checked passes ${but}`, passed: `The result passed everything that could be checked ${but}` };
 }
 

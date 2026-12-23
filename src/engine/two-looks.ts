@@ -6,7 +6,7 @@ import type { CriterionReview, Review, ReviewLook, WorkOrder } from '../core/con
 import { writersOf } from '../executor/looks.ts';
 import type { JudgeCriterion, JudgeResponse } from '../executor/roles.ts';
 import type { RoleCallRow } from '../store/roles.ts';
-import { afterBothLooks, evaluatorCriteria, judgeFailureSentence, secondLookCriteria, type JudgmentConclusion } from './judging.ts';
+import { afterBothLooks, evaluatorCriteria, halfSeen, judgeFailureSentence, secondLookCriteria, type JudgmentConclusion } from './judging.ts';
 import { passingOf } from './limit-wait.ts';
 import { evaluatorActor, type Evaluator, type Standing } from './trials.ts';
 
@@ -96,7 +96,11 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
         const model = wrote[0] ?? null;
         if (response?.kind === 'verdicts') {
           const not = who.weaker(model) ? { why: `${model} answered, which is weaker than the model that did the work.`, unfit: false } : await fit(who, wrote);
-          if (not === null) return { look: { look: number, evaluator: evaluatorActor(who.adapter, who.effort), model, why: null }, call, reviews: input.reviews(call, response, who), unfit: false };
+          if (not === null) {
+            const reviews = input.reviews(call, response, who);
+            const unsettled = reviews.filter((r) => r.result === 'pending').map((r) => r.criterionId);
+            return { look: { look: number, evaluator: evaluatorActor(who.adapter, who.effort), model, why: null, ...(unsettled.length > 0 ? { unsettled } : {}) }, call, reviews, unfit: false };
+          }
           if ('callId' in not) return { kind: 'waits', calls: [...calls, not], on: not };
           last = { who, model, call, ...not };
           continue ways;
@@ -121,25 +125,27 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
   const made = [first, second].flatMap((d) => (d?.reviews ? [d] : []));
   const criteria = second?.reviews ? afterBothLooks(input.checked, first?.reviews ?? [], second.reviews, input.workOrder, input.before) : after;
   const asks = made.length === 0 || first?.unfit === true || second?.unfit === true;
+  const looks = [first, second].flatMap((d) => (d ? [d.look] : []));
   return {
     kind: 'looked',
     calls,
     criteria,
-    looks: [first, second].flatMap((d) => (d ? [d.look] : [])),
+    looks,
     asks,
-    conclusion: conclusionOf(criteria, asks, made.length, [first, second].flatMap((d) => (d?.look.why ? [`${d.look.look === 1 ? 'First' : 'Second'} look: ${d.look.why}`] : []))),
+    conclusion: conclusionOf({ criteria, looks }, asks, made.length, looks.flatMap((l) => (l.why ? [`${l.look === 1 ? 'First' : 'Second'} look: ${l.why}`] : []))),
     by: made.at(-1)?.call ?? second?.call ?? first?.call ?? null,
   };
 }
 
 // What is not confirmed does not keep the result back; what fails does, and so does a look nobody fit could make.
-function conclusionOf(criteria: readonly CriterionReview[], asks: boolean, made: number, missing: readonly string[]): JudgmentConclusion {
+function conclusionOf(review: Pick<Review, 'criteria' | 'looks'>, asks: boolean, made: number, missing: readonly string[]): JudgmentConclusion {
+  const { criteria } = review;
   const failed = criteria.filter((c) => c.result === 'fail');
   if (failed.length > 0) return { verdict: 'deny', reason: `An evaluator failed ${failed.map((c) => `${c.criterionId}: ${c.evidence?.observed ?? ''}`).join('; ')}` };
   if (asks) return { verdict: 'escalate', reason: `${made === 0 ? 'No evaluator looked at the result' : 'Only one of the two evaluators may look at the result'}, so a person decides. ${missing.join(' ')}` };
   const open = criteria.filter((c) => c.result !== 'pass').map((c) => c.criterionId);
   return {
     verdict: 'allow',
-    reason: `No fault was found${missing.length > 0 ? ', by one evaluator only' : ' at either look'}.${open.length > 0 ? ` Not confirmed: ${open.join(', ')}.` : ''}${missing.length > 0 ? ` ${missing.join(' ')}` : ''}`,
+    reason: `No fault was found${missing.length > 0 ? ', by one evaluator only' : ' at either look'}.${open.length > 0 ? ` Not confirmed: ${open.join(', ')}.` : ''}${halfSeen(review).map((words) => ` T${words.slice(1)}.`).join('')}${missing.length > 0 ? ` ${missing.join(' ')}` : ''}`,
   };
 }

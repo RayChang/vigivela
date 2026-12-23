@@ -388,6 +388,12 @@ test('report: the owner\'s text and the tool sentence follow the criterion; none
   assert.equal(lines.filter((l) => l.includes('does not show:')).length, 2);
 });
 
+test('report: a look that was made and could not settle a point says so in its line', () => {
+  const looks = [{ look: 1 as const, evaluator: 'evaluator:x:a', model: 'a', why: null }, { look: 2 as const, evaluator: 'evaluator:x:b', model: 'b', why: null, unsettled: ['C', 'D'] }];
+  const lines = reportWith({}, [], {}, null, null, { finalReview: { reviewId: 'rev_x', revision: 1, attempt: 1, candidate: 1, artifacts: [], criteria: [], passed: 0, total: 0, createdAt: 't', looks } });
+  assert.deepEqual(lines.filter((l) => / look: /.test(l)).map((l) => l.trim().replace(/ +/g, ' ')), ['first look: evaluator:x:a (a answered)', 'second look: evaluator:x:b (b answered); it could not settle C, D']);
+});
+
 test('checks view: a check with the owner\'s text shows it after the time limit', () => {
   const base = { expected: 'It passes.', run: ['bun', 'test'], timeoutSeconds: 9, unstable: false, appliesTo: [], dependsOn: [], hidden: [] };
   const set: CheckSet = { path: '.vigivela/checks.json', digest: 'sha256:d', acceptedBy: 'person:o', acceptedAt: 't', checks: [{ name: 'unit', ...base, doesNotCover: 'Not the screen.' }, { name: 'plain', ...base }] };

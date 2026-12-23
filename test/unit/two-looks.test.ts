@@ -4,7 +4,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { CriterionReview, WorkOrder } from '../../src/core/contracts.ts';
 import type { JudgeCriterion, JudgeResponse } from '../../src/executor/roles.ts';
-import { judgedReviews, type CallRun } from '../../src/engine/judging.ts';
+import { acceptedWords, judgedReviews, type CallRun } from '../../src/engine/judging.ts';
 import { reviewStop } from '../../src/engine/ladder.ts';
 import { agreementOf, SHIPPED_CASES, type ShippedCase } from '../../src/engine/shipped-cases.ts';
 import type { Evaluator, Standing } from '../../src/engine/trials.ts';
@@ -120,6 +120,18 @@ test('a point neither could judge stays open, one the second could is settled, a
   const ways = (first: Said, second: Said): Way[] => [{ model: 'mid', says: [first] }, { model: 'big', says: [second] }];
   assert.equal(results((await play(WORK, ways('cannot_judge', 'cannot_judge'))).looks).J, 'pending');
   assert.equal(results((await play(WORK, ways('cannot_judge', 'pass'))).looks).J, 'pass');
+
+  // A point that one look settled and the other could not is told as one: two looks were made, and one of them says nothing of it.
+  for (const [first, second, which] of [['cannot_judge', 'pass', 'first'], ['pass', 'cannot_judge', 'second']] as const) {
+    const one = looked((await play(WORK, ways(first, second))).looks);
+    assert.deepEqual(one.looks.map((l) => l.unsettled), which === 'first' ? [['J'], undefined] : [undefined, ['J']]);
+    assert.equal(one.conclusion.reason, `No fault was found at either look. The ${which} look could not settle J.`);
+    assert.equal(acceptedWords(one).passed, `The result passed every criterion (the ${which} look could not settle J)`);
+  }
+  assert.equal(looked((await play(WORK, ways('pass', 'pass'))).looks).conclusion.reason, 'No fault was found at either look.');
+  const neither = looked((await play(WORK, ways('cannot_judge', 'cannot_judge'))).looks);
+  assert.equal(neither.conclusion.reason, 'No fault was found at either look. Not confirmed: J.', 'said once, as what nobody confirmed');
+  assert.equal(acceptedWords(neither).passed, 'The result passed everything that could be checked (not confirmed: J)');
 
   const tools = await play(agreed([byProgram]), [{ model: 'mid', says: [] }, { model: 'big', says: ['cannot_judge'] }]);
   assert.deepEqual(tools.asked, ['2:big'], 'the first has no question');

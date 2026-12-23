@@ -58,6 +58,10 @@ test('what nothing confirmed comes with how to try it and what the second look s
   assert.match(text, /^## Please note\n\nOnly one AI looked at this result; the second look could not be made\.\n\n## What this does/);
   assert.match(text, /## Not confirmed\n\n- It looks right on a phone: To try it: Open the menu on a phone\. The second AI that looked holds it for a fault, the first does not: The last line is cut; see @\u200bsomeone\.\n/);
   assert.match(asMarkdown(requestText(open, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n這份成果只有一個 AI 看過[\s\S]*- It looks right on a phone：怎麼試：Open the menu on a phone。第二個看的 AI 認為這裡有問題，第一個認為沒有：/);
+
+  const half = { ...report, finalReview: { ...report.finalReview, looks: [{ look: 1, evaluator: 'evaluator:a:m', model: null, why: null }, { look: 2, evaluator: 'evaluator:a:n', model: null, why: null, unsettled: ['B'] }] } } as unknown as DeliveryReport;
+  assert.match(asMarkdown(requestText(half, order('Let the menu close.'), 'x')), /^## Please note\n\nOne AI that looked at this result could not settle: It looks right on a phone\n\n## What this does/);
+  assert.match(asMarkdown(requestText(half, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n有一個看過這份成果的 AI 無法判斷：It looks right on a phone\n\n/);
 });
 
 test('for a push option it is one line of HTML; nothing in it is read as markup', () => {

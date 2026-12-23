@@ -1354,6 +1354,8 @@ export interface ReviewLook {
   // The model that answered, as the agent reported it.
   model: string | null;
   why: string | null;
+  // The criteria that a look which was made could settle neither way. Absent where there is none.
+  unsettled?: string[];
 }
 
 // The first four are the worker's and the service's. The last four are the
