@@ -54,7 +54,7 @@ Round 5 (2026-12-23, "都好"):
 26. **Several orders at once.** Each in its own worktree from the newest main line; an order may start while another waits to be merged. Where a merge brings a conflict, Vigivela puts the other order right and accepts it again. An order that builds on another waits for its merge.
 27. **Three numbers over the last ten orders:** how many never disturbed the owner after the start; how many were taken in at the first delivery with no fault told within two weeks; what an order used on average. **The aim: 8 of 10 for each of the first two.** Reaching it is what makes the first version a success.
 
-Every branch is decided. The order of versions that follows from it is in [plan.md](plan.md), which waits for the user's confirmation.
+Every branch is decided. What follows from it is in [plan.md](plan.md), made slim on the user's question whether it had become a burden (2026-12-23). That puts off parts of 20 (one report, not a note and a report), 24 (no retiring yet) and 26 (a conflict is only told). What can go is in [removal.md](removal.md).
 
 Fact found: `accept` in `auto` acts only after a clean canary run (`src/engine/ladder.ts`, `acceptStanding`), and a project without a case gets `inconclusive` (`src/engine/canaries.ts`). A new project can therefore not be automatic today, whatever its policy says.
 

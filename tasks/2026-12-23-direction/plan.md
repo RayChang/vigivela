@@ -1,36 +1,43 @@
-# Order of versions, after the direction of 2026-12-23
+# Plan, after the direction of 2026-12-23 (slim version)
 
-**Proposed, not confirmed by the user.** The decisions are numbered in [todo.md](todo.md). Once confirmed, this replaces the "Versions" table of `tasks/open-items.md`, and the documents named below are changed.
+**Agreed in this form by the user on 2026-12-23 ("好，照瘦身版改計劃"); what is removed waits for their word ([removal.md](removal.md)).** The first form held ten versions laid out ahead and only added. The user asked whether it had become a burden; it had.
 
-## Versions
+Three rules: only the next version is promised; a version that adds also takes away; what comes after is chosen by what real orders show.
 
-| Version | Theme | Holds | Decisions |
-|---|---|---|---|
-| 0.2.3 | Small faults, and two experiments | A key without a known prefix is masked in a provider's error; `vigivela wait` says a fault of its own as such. Experiments, no product change: a command in the agents' own sandbox inside Vigivela's wall; a browser and a local web server inside the wall | 8, 23 |
-| 0.3.0 | From the order to taking it in | The form of an order and the start by itself; a worktree for each order, a commit, the request with a delivery note, closing at the merge with the report; an accepted order goes on by itself; a command to tell a fault found later; the three numbers counted from here | 1, 2, 11, 12, 18 to 21, 27; the first half of 26 |
-| 0.4.0 | A project is made ready | `init` finds the mechanical checks and runs them once, compares the rules of the project, the owner and Vigivela, and lists the owner's own rules and skills; Vigivela's own habits written with the providers' guides at hand; skills given by name and summary | 9, 16, 17, 22 |
-| 0.5.0 | The agent works with all it can do | Codex with its own instructions and tools; both agents may run commands behind an inner wall. Takes in what 0.2.3 had planned for Codex (asking again, its preparation) | 5, 8 |
-| 0.6.0 | Acceptance uses the result | A browser at two sizes, pictures in the note; accounts for pages behind a login | 4, 23 |
-| 0.7.0 | Evolution | Reports counted, the bumpy ones analysed; lessons that take effect, are limited and retired | 6, 7, 10, 13, 24, 25 |
-| 0.8.0 | Many orders, and a place to see them | The dashboard; progress while an agent works; a project put away; conflicts between orders put right | 14, 15, 26 |
-| 0.9.0 | Easy to install and to order from a conversation | Built programs, an install script, starting with the machine; plugins for Claude Code and Codex | |
-| 1.0.0 | The aim is reached | 8 of 10 orders undisturbed and 8 of 10 taken in at once, over real orders | 27 |
-| 1.1.0 | Taking in by itself | A project may let an accepted delivery merge by itself. First the second look by a stronger model, cases for the evaluator that ship with Vigivela, and a model for each role | 19 |
+## Promised
 
-After 0.3.0 the first ten real orders give the starting numbers. Each later version is held against them; where they do not move, the order of versions is looked at again before more is built.
+**0.2.3: small faults and two experiments.** A key without a known prefix is masked in a provider's error; `vigivela wait` says a fault of its own as such. Experiments without a change of the product: a command in the agents' own sandbox inside Vigivela's wall; a browser with a local web server inside the wall.
 
-## Conclusions of mine that the user has not said
+**0.3.0: from the order to taking it in, the bare way.**
 
-- **Acceptance acts by itself from 0.3.0 without the evaluator's exam first.** Its answer now leads to a request the owner takes in, not to a change of the project. The exam stays the condition for merging by itself (1.1.0).
-- A model for each role moves behind 1.0.0, and so does the second look, whose design the user agreed to in direction.
-- The unused client for OpenAI's API stays as it is.
+- The form of an order: goal, context, done looks like (each with how it is checked), avoid. One sentence is enough to begin; the agent fills it and asks for the rest while the owner is there. Filled, checkable, no open question: it starts by itself.
+- A worktree for each order, the work, acceptance, a commit, a request. Without a remote, a local branch and a command to take it in.
+- **One report.** The `DeliveryReport` is drafted for the request (what was done, what was not confirmed, how to try it) and completed when the order closes. No second document.
+- The owner merges, or declines; both close the order.
+- A command to tell a fault found later, and the three numbers.
+- Another order may start while one waits to be merged. A conflict is told to the owner, no more.
+- What [removal.md](removal.md) names goes.
 
-## To settle in the design of its version
+Then **ten real orders**, and the three numbers from them.
 
-- 0.3.0: with whose permission Vigivela pushes a branch and opens a request, on GitHub and GitLab, and how it learns of a merge.
-- 0.5.0 and 0.6.0: both rest on the experiments of 0.2.3. If a sandbox cannot be nested, another inner wall has to be designed.
-- 0.6.0: what a page behind a login, or one that calls a service outside, is tried with.
+## Candidates, in no order
 
-## Documents that say otherwise
+Chosen by where the ten orders went wrong:
 
-`docs/vigivela-PRD.md` ("A person as the last resort", "Product independence" on a directory outside Git, the web UI left out of M1), `docs/vigivela-implementation-spec.md` (the basic policy, import before the review, closing at acceptance, `init` accepts no checks), `docs/vigivela-implementation-plan.md` (the phases), and the design of 2026-12-12 (sections 11.2 and 12). They are changed only with the user's agreement, each with the version that needs it.
+| If they went wrong because | Then |
+|---|---|
+| the screen was wrong and acceptance did not see it | acceptance opens the result in a browser |
+| the agent did not know the project | `init` finds the checks and compares the rules; better instructions of Vigivela's own |
+| the agent could not try its own work, or Codex did worse | commands for the agent; Codex with its own harness |
+| the same fault came twice | lessons, at first only kept, used and deleted by hand |
+| several orders were hard to keep in view | the dashboard |
+
+Later, when the numbers are good: an install script and built programs, the plugins for Claude Code and Codex, merging by itself with a stronger second look, a model for each role, lessons that retire, conflicts put right by themselves.
+
+## What Vigivela is not for
+
+A change so small that filling an order takes longer than the work. The README is to say so: it is for work worth walking away from.
+
+## To settle in the design of 0.3.0
+
+With whose permission a branch is pushed and a request opened, and how a merge is noticed; what the agent sees of git; the documents in `docs/` that say otherwise (a directory outside Git, closing at acceptance, import before the review, a person for what cannot be judged), changed with the user's agreement.
