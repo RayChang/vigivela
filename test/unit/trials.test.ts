@@ -118,6 +118,9 @@ test('one that lets a known fault through is not believed, and is tried again on
   assert.equal(b.asked.length, 2, 'the trial ends there');
   assert.equal((await b.look()).kind, 'not_clean');
   assert.equal(b.asked.length, 2);
+  // It starts as soon as the policy is accepted, which can be within the same millisecond.
+  assert.equal((await b.look({ acceptedAt: new Date(b.clock.at).toISOString() })).kind, 'not_clean');
+  assert.equal(b.asked.length, 2);
   b.clock.at += HOUR;
   assert.equal((await b.look({ acceptedAt: '2026-12-23T10:30:00.000Z' })).kind, 'clean');
 });

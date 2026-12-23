@@ -84,7 +84,7 @@ export class Trials {
     const recent = (at: string): boolean => Date.parse(this.o.now()) - Date.parse(at) < A_DAY_MS;
     const trial = listTrials(this.o.db, SHIPPED_DIGEST, actor).find((t) => sameWriters(answered, t.answered));
     if (trial?.outcome === 'clean') return { kind: 'clean', trial };
-    if (trial?.outcome === 'miss' && trial.startedAt > by.acceptedAt) return { kind: 'not_clean', trial };
+    if (trial?.outcome === 'miss' && trial.startedAt >= by.acceptedAt) return { kind: 'not_clean', trial };
     if (trial?.notOffered && trial.accountFingerprint === this.o.accountOf(evaluator) && recent(trial.startedAt)) return { kind: 'not_offered', why: trial.reason };
     const other = (tried: Trial): Standing => ({
       kind: 'other_model',
