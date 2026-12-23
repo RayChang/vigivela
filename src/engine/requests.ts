@@ -35,6 +35,8 @@ const TRY_AGAIN_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 const START_TIMEOUT_MS = 20_000;
 // The owner sits before a trial, and a remote that answers takes a few seconds.
 const TRIAL_TIMEOUT_MS = 30_000;
+// Whoever cancels an order waits for its request to be closed no longer than this.
+const CLOSE_TIMEOUT_MS = 20_000;
 const MAX_ENV_BYTES = 256 * 1024;
 
 // An order whose request was merged: how that was seen, the branch as it was then, and how many of its commits are somebody else's.
@@ -366,7 +368,8 @@ export class Requests {
       if (!row || row.sent === null || row.seen !== null) return null;
       const program = await this.programOf(this.rootOf(order.projectId), row.remote, this.withNow(order.projectId, row.remote));
       if (program === null) return null;
-      const done = 'problem' in program ? program : await closeRequest(program, this.treeOf(order.orderId).branch);
+      const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(CLOSE_TIMEOUT_MS)]);
+      const done = 'problem' in program ? program : await closeRequest({ ...program, signal }, this.treeOf(order.orderId).branch);
       if ('closed' in done) return done.closed;
       this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not closed: ${done.problem}`);
       return null;

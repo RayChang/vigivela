@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConfigView, ErrorRecord, InitResult, OrderStatus, PushResult, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
-import { addCleanup, cleanup, hasScript, makeTempDir, openTerminal, runCli, startService } from '../helpers/harness.ts';
+import { addCleanup, cleanup, hasScript, makeTempDir, openTerminal, queryDb, runCli, startService } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { bareRepository, gitAt as git, httpGit, programStandIn, type BareOptions } from '../helpers/remote.ts';
 
@@ -122,14 +122,22 @@ test('the accepted result goes out as a merge request; somebody adds to it and m
 
 test('where git needs a password the owner is asked in their terminal; a token of the project is used without them, and no agent sees it', async () => {
   const TOKEN = 'tok-3f9c1e77a2';
+  // What the owner's own login could rest on: an agent's socket, a token in the environment, and files of their home.
+  const home = await makeTempDir('vgv-home-');
+  await writeFiles(home, { '.git-credentials': `https://owner:${TOKEN}@example.com\n`, '.ssh/id_ed25519': `${TOKEN}\n` });
+  const LOGIN = { HOME: home, SSH_AUTH_SOCK: '/nowhere/agent.sock', GH_TOKEN: 'tok-of-gh' };
   const check = { name: 'looks', expected: 'it runs', run: ['sh', '-c', 'env; cat .vigivela/secrets/keys.env 2>&1; true'], timeoutSeconds: 20 };
+  // Ends in an error, and with it the attempt, where the one who works finds any of it.
+  const finds = ['sh', '-c', 'test -z "$SSH_AUTH_SOCK$GH_TOKEN" && ! grep -rqs tok-3f9 .vigivela/secrets "$0"', home];
   const withCheck = { criteria: [{ id: 'A', expected: 'app.txt says TWO', check: { kind: 'tool', tool: 'text_contains', path: 'app.txt', text: 'TWO' } }, { id: 'B', expected: 'it runs', check: { kind: 'command', name: 'looks' } }] };
   const d = await withRemote(
     [
       { match: 'line', intake: [drafted('app.txt', 'TWO')], execute: [writes('app.txt', 'one\nTWO\nthree\n')] },
-      { match: 'token', intake: [drafted('app.txt', 'TWO', withCheck)], execute: [{ ...writes('app.txt', 'one\nTWO again\nthree\n'), spawn: ['env'] }] },
+      { match: 'token', intake: [drafted('app.txt', 'TWO', withCheck)], execute: [{ ...writes('app.txt', 'one\nTWO again\nthree\n'), spawn: finds }] },
     ],
     { '.vigivela/checks.json': checksFile([check]) },
+    {},
+    LOGIN,
   );
   await acceptChecks(d);
   let server = httpGit(join(d.sb.base, 'srv'), TOKEN);
@@ -187,6 +195,8 @@ test('where git needs a password the owner is asked in their terminal; a token o
   assert.equal(waiting.nextAction.actor, 'service');
   const ran = waiting.latestReview?.criteria.find((c) => c.criterionId === 'B')?.evidence?.runs?.[0]?.outputTail ?? '';
   assert.match(ran, /PATH=/);
+  assert.doesNotMatch(ran, /SSH_AUTH_SOCK|GH_TOKEN|tok-/, 'a check sees nothing of a login');
+  assert.deepEqual(queryDb<{ n: number }>(d.sb, 'SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = \'execute\'', second), [{ n: 1 }], 'the one who worked found no login either');
   server = httpGit(join(d.sb.base, 'srv'), TOKEN, port);
   const sent = await waits(d, second, 'request_to_open');
   assert.equal(commitThere(d, `vigivela/${second}`), sent.place?.commit);
