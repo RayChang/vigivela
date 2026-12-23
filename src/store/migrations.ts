@@ -1276,8 +1276,8 @@ export const MIGRATIONS: readonly Migration[] = [
     // is or the page that makes it, and not_opened why gh or glab could not make it. problem_* says why a branch was not sent and when it is tried again. clash (JSON) and
     // gone hold what the last look at the remote showed, and seen how the main line was seen to hold the order.
     // A run of canary_runs with cases_digest is a trial of an evaluator with the cases that ship with Vigivela: it speaks for
-    // the machine, and project_id names the project whose order it was made for. answered is the model that answered in it,
-    // as the agent reported it, and not_offered marks one that ended because the model asked for is not to be had.
+    // the machine, and project_id names the project whose order it was made for. answered (JSON) lists the models that wrote in it,
+    // the one that wrote most first, as the agent reported it, and not_offered marks one that ended because the model asked for is not to be had.
     // role_calls.look says which of the two looks at a result a call was, and effort what was asked for beside the model.
     // reviews.looks (JSON) says who looked, where the order is delivered without its owner being asked.
     version: 31,

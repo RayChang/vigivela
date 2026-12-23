@@ -23,7 +23,7 @@ const open = (id: string): CriterionReview => ({ criterionId: id, result: 'pendi
 type Said = 'pass' | 'fail' | 'cannot_judge' | { beside: string } | { response: Record<string, unknown> };
 type Way = { model: string; answers?: string; says: Said[]; standing?: Standing; again?: Standing; weak?: boolean };
 
-const trial = { runId: 'cnr_t', startedAt: T, outcome: 'clean' as const, reason: 'fine', answered: null, notOffered: false, accountFingerprint: null };
+const trial = { runId: 'cnr_t', startedAt: T, outcome: 'clean' as const, reason: 'fine', answered: [], notOffered: false, accountFingerprint: null };
 const CLEAN: Standing = { kind: 'clean', trial };
 const OTHER: Standing = { kind: 'other_model', why: 'small looked, and mid answered in the trial.' };
 const MISSED: Standing = { kind: 'not_clean', trial: { ...trial, outcome: 'miss', reason: 'it passed a known fault' } };
@@ -41,7 +41,7 @@ async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[]
     before: before ? { criteria: before } : null,
     first: looker(ways[0] as Way),
     second: async () => ways.slice(1).map(looker),
-    standing: async (who, answered) => (answered === null ? (wayOf(who).standing ?? CLEAN) : (wayOf(who).again ?? CLEAN)),
+    standing: async (who, answered) => (answered.length === 0 ? (wayOf(who).standing ?? CLEAN) : (wayOf(who).again ?? CLEAN)),
     ask: async (look, who, list) => {
       asked.push(`${look}:${who.adapter.model}`);
       criteria.push(list);

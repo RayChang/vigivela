@@ -3,7 +3,7 @@
 // stronger model where it has one. Who is asked, in which order, and what
 // becomes of a look that fails. The engine makes the calls (`ask`).
 import type { CriterionReview, Review, ReviewLook, WorkOrder } from '../core/contracts.ts';
-import { answeredBy } from '../executor/looks.ts';
+import { writersOf } from '../executor/looks.ts';
 import type { JudgeCriterion, JudgeResponse } from '../executor/roles.ts';
 import type { RoleCallRow } from '../store/roles.ts';
 import { afterBothLooks, evaluatorCriteria, judgeFailureSentence, secondLookCriteria, type JudgmentConclusion } from './judging.ts';
@@ -26,7 +26,7 @@ export interface LooksInput {
   first: Looker;
   // The ways to look a second time, in the order they are tried.
   second: () => Promise<Looker[]>;
-  standing: (who: Looker, answered: string | null) => Promise<Standing>;
+  standing: (who: Looker, answered: readonly string[]) => Promise<Standing>;
   // One call; null where the order was decided meanwhile, a sentence where it may make none.
   ask: (look: 1 | 2, who: Looker, asked: JudgeCriterion[]) => Promise<RoleCallRow | string | null>;
   // What the answer of a call makes of the criteria it was asked about.
@@ -67,7 +67,7 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
   const look = async (number: 1 | 2, ways: readonly Looker[], asked: JudgeCriterion[]): Promise<Done | Extract<Looks, { kind: 'overtaken' | 'waits' }>> => {
     let last: { who: Looker | null; model: string | null; why: string; call: RoleCallRow | null; unfit?: boolean } = { who: null, model: null, why: 'The agent has no model to look with.', call: null };
     // Null where its trial is clean; the refused call where the limit stopped the trial.
-    const fit = async (who: Looker, answered: string | null): Promise<{ why: string; unfit: boolean } | RoleCallRow | null> => {
+    const fit = async (who: Looker, answered: readonly string[]): Promise<{ why: string; unfit: boolean } | RoleCallRow | null> => {
       const standing = await input.standing(who, answered);
       if (standing.kind === 'clean') return null;
       if (standing.kind === 'limit') return input.refused(number, who, standing);
@@ -76,7 +76,7 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
       return { why: `Its trial with the cases that ship with Vigivela was not clean (${standing.trial.runId}): ${standing.trial.reason}`, unfit: true };
     };
     ways: for (const who of ways) {
-      const unfit = await fit(who, null);
+      const unfit = await fit(who, []);
       if (unfit !== null) {
         if ('callId' in unfit) return { kind: 'waits', calls: [...calls, unfit], on: unfit };
         last = { who, model: null, call: last.call, ...unfit };
@@ -92,9 +92,10 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
         }
         calls.push(call);
         const response = call.response as JudgeResponse | null;
-        const model = answeredBy(response?.usage ?? []);
+        const wrote = writersOf(response?.usage ?? []);
+        const model = wrote[0] ?? null;
         if (response?.kind === 'verdicts') {
-          const not = who.weaker(model) ? { why: `${model} answered, which is weaker than the model that did the work.`, unfit: false } : await fit(who, model);
+          const not = who.weaker(model) ? { why: `${model} answered, which is weaker than the model that did the work.`, unfit: false } : await fit(who, wrote);
           if (not === null) return { look: { look: number, evaluator: evaluatorActor(who.adapter, who.effort), model, why: null }, call, reviews: input.reviews(call, response, who), unfit: false };
           if ('callId' in not) return { kind: 'waits', calls: [...calls, not], on: not };
           last = { who, model, call, ...not };

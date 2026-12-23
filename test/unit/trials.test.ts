@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 const PROJECT = 'prj_t' as ProjectId;
 const HOUR = 60 * 60 * 1000;
-const usage = (model: string): JudgeResponse['usage'] => [{ callId: `c-${Math.random()}`, phase: 'review', source: 's', inputTokens: 1, outputTokens: 1, totalTokens: 2, models: [{ model, inputTokens: 1, outputTokens: 1 }] }] as unknown as JudgeResponse['usage'];
+const usage = (model: string): JudgeResponse['usage'] => [{ callId: `c-${Math.random()}`, phase: 'review', source: 's', inputTokens: 1, outputTokens: 1, totalTokens: 2, models: model.split('+').map((m, i) => ({ model: m, inputTokens: 1, outputTokens: 9 - i })) }] as unknown as JudgeResponse['usage'];
 const verdict = (v: 'fail' | 'pass' | 'cannot_judge', model = 'big-1'): JudgeResponse => ({ kind: 'verdicts', verdicts: [{ criterionId: 'C1', verdict: v, runs: v === 'pass' ? ['run_1'] : [], note: 'n' }], usage: usage(model) }) as JudgeResponse;
 const GONE = { kind: 'error', message: 'There is an issue with the selected model', retryable: false, notOffered: true, usage: [] } as JudgeResponse;
 const LIMIT = { kind: 'unavailable', reason: 'quota', detail: 'limit', passes: { until: null }, usage: [] } as JudgeResponse;
@@ -28,7 +28,7 @@ interface Bench {
   says: (answer: (n: number) => JudgeResponse) => void;
   clock: { at: number };
   left: () => string[];
-  look: (over?: { effort?: string | null; acceptedAt?: string; answered?: string | null; account?: string }) => ReturnType<Trials['standing']>;
+  look: (over?: { effort?: string | null; acceptedAt?: string; answered?: string[]; account?: string }) => ReturnType<Trials['standing']>;
 }
 
 async function bench(): Promise<Bench> {
@@ -67,7 +67,7 @@ async function bench(): Promise<Bench> {
     left: () => readdirSync(dir),
     look: (over = {}) => {
       account = over.account ?? 'acc_1';
-      return trials.standing(evaluator, over.effort ?? null, { projectId: PROJECT, policyDigest: 'sha256:p', acceptedAt: over.acceptedAt ?? '2026-12-23T09:00:00.000Z' }, over.answered ?? null);
+      return trials.standing(evaluator, over.effort ?? null, { projectId: PROJECT, policyDigest: 'sha256:p', acceptedAt: over.acceptedAt ?? '2026-12-23T09:00:00.000Z' }, over.answered ?? []);
     },
   };
 }
@@ -80,16 +80,35 @@ test('a clean trial is made once for each evaluator, and again where another mod
   // Nothing in a question tells it from an order's.
   for (const request of b.asked) assert.doesNotMatch(JSON.stringify(request), /canary|trial|shipped/i);
   assert.equal(new Set(b.asked.map((r) => r.orderId)).size, b.asked.length);
-  await b.look({ answered: 'big-1' });
+  await b.look({ answered: ['big-1'] });
   assert.equal(b.asked.length, 6, 'not made again');
   b.says(() => verdict('fail', 'big-2'));
-  await b.look({ answered: 'big-2' });
+  await b.look({ answered: ['big-2'] });
   assert.equal(b.asked.length, 12);
   await b.look({ effort: 'high' });
   assert.equal(b.asked.length, 18, 'more effort is another evaluator');
   // The order was answered by one model and its trial by another: the trial says nothing of the first.
-  const other = await b.look({ answered: 'small-1' });
+  const other = await b.look({ answered: ['small-1'] });
   assert.ok(other.kind === 'other_model' && /small-1 .*big-2/.test(other.why), JSON.stringify(other));
+  assert.equal(b.asked.length, 24);
+  // The same is not found out again for every order, but once a day.
+  assert.equal((await b.look({ answered: ['small-1'] })).kind, 'other_model');
+  assert.equal(b.asked.length, 24);
+  b.clock.at += 25 * HOUR;
+  b.says(() => verdict('fail', 'small-1'));
+  assert.equal((await b.look({ answered: ['small-1'] })).kind, 'clean');
+  assert.equal(b.asked.length, 30);
+});
+
+test('an agent that uses a small model beside its own is one evaluator, whichever of the two wrote more', async () => {
+  const b = await bench();
+  b.says(() => verdict('fail', 'big-1+small-1'));
+  await b.look();
+  assert.equal((await b.look({ answered: ['small-1', 'big-1'] })).kind, 'clean');
+  assert.equal(b.asked.length, 6, 'not made again');
+  // The small one alone, or a third that wrote most, was not tried.
+  assert.equal((await b.look({ answered: ['small-1'] })).kind, 'other_model');
+  assert.equal((await b.look({ answered: ['mid-1', 'big-1'] })).kind, 'other_model');
 });
 
 test('one that lets a known fault through is not believed, and is tried again only after the owner accepted a policy anew', async () => {

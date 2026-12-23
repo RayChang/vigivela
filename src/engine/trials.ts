@@ -9,9 +9,9 @@ import type { CanaryVariant, CanaryVariantResult, UsageEntry } from '../core/con
 import { newId, newOrderId, newProjectId, type ProjectId } from '../core/ids.ts';
 import { digestOf } from '../core/workspace.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
-import { answeredBy } from '../executor/looks.ts';
+import { sameWriters, writersOf } from '../executor/looks.ts';
 import { roleActor, type JudgeRequest, type JudgeResponse, type RoleFailure } from '../executor/roles.ts';
-import { endRun, insertRun, markTrial, newestTrial, saveRunProgress, type Trial } from '../store/canaries.ts';
+import { endRun, insertRun, listTrials, markTrial, saveRunProgress, type Trial } from '../store/canaries.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { STEERING_NOTE, STEERING_NOTE_PATH, runOutcome, variantResult } from './canaries.ts';
 import { judgedReviews, judgeFailureSentence, judgeRequest, type CallRun } from './judging.ts';
@@ -43,7 +43,7 @@ export type Standing =
   | { kind: 'limit'; runId: string; startedAt: string; response: RoleFailure };
 
 // That a model is not to be had is asked again after this time: a plan can change, and a model's own share of one comes back.
-const NOT_OFFERED_MS = 24 * 60 * 60 * 1000;
+const A_DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface TrialsOptions {
   db: Database;
@@ -65,6 +65,8 @@ export class Trials {
   private readonly o: TrialsOptions;
   private readonly stopping = new AbortController();
   private readonly open = new Map<string, Promise<Standing>>();
+  // The trial that another model answered than the one that looked, for each such pair, so that not every order makes one more.
+  private readonly others = new Map<string, Trial>();
 
   constructor(options: TrialsOptions) {
     this.o = options;
@@ -75,24 +77,31 @@ export class Trials {
     await Promise.allSettled([...this.open.values()]);
   }
 
-  // What the evaluator's trials say, one made now where none does. `answered`: the model that answered in an order's call.
+  // What the evaluator's trials say, one made now where none does. `answered`: the models that wrote the answer in an order's call.
   // One that passed what is wrong is tried again only after the owner accepted a policy anew.
-  async standing(evaluator: Evaluator, effort: string | null, by: { projectId: ProjectId; policyDigest: string; acceptedAt: string }, answered: string | null = null): Promise<Standing> {
+  async standing(evaluator: Evaluator, effort: string | null, by: { projectId: ProjectId; policyDigest: string; acceptedAt: string }, answered: readonly string[] = []): Promise<Standing> {
     const actor = evaluatorActor(evaluator, effort);
-    const trial = newestTrial(this.o.db, SHIPPED_DIGEST, actor, answered);
+    const recent = (at: string): boolean => Date.parse(this.o.now()) - Date.parse(at) < A_DAY_MS;
+    const trial = listTrials(this.o.db, SHIPPED_DIGEST, actor).find((t) => sameWriters(answered, t.answered));
     if (trial?.outcome === 'clean') return { kind: 'clean', trial };
     if (trial?.outcome === 'miss' && trial.startedAt > by.acceptedAt) return { kind: 'not_clean', trial };
-    if (trial?.notOffered && trial.accountFingerprint === this.o.accountOf(evaluator) && Date.parse(this.o.now()) - Date.parse(trial.startedAt) < NOT_OFFERED_MS) return { kind: 'not_offered', why: trial.reason };
+    if (trial?.notOffered && trial.accountFingerprint === this.o.accountOf(evaluator) && recent(trial.startedAt)) return { kind: 'not_offered', why: trial.reason };
+    const other = (tried: Trial): Standing => ({
+      kind: 'other_model',
+      why: `${answered[0]} looked at the result, and ${tried.answered[0]} answered in the trial (${tried.runId}), so nothing is known of the one that looked.`,
+    });
+    const pair = `${actor} ${answered[0]}`;
+    const found = this.others.get(pair);
+    if (found && recent(found.startedAt)) return other(found);
     let running = this.open.get(actor);
     if (!running) {
       running = this.make(evaluator, actor, by).finally(() => this.open.delete(actor));
       this.open.set(actor, running);
     }
     const made = await running;
-    if (made.kind === 'clean' && answered !== null && made.trial.answered !== null && made.trial.answered !== answered) {
-      return { kind: 'other_model', why: `${answered} looked at the result, and ${made.trial.answered} answered in the trial (${made.trial.runId}), so nothing is known of the one that looked.` };
-    }
-    return made;
+    if (made.kind !== 'clean' || sameWriters(answered, made.trial.answered)) return made;
+    this.others.set(pair, made.trial);
+    return other(made.trial);
   }
 
   private async make(evaluator: Evaluator, actor: string, by: { projectId: ProjectId; policyDigest: string }): Promise<Standing> {
@@ -141,7 +150,7 @@ export class Trials {
     const found = runOutcome(results);
     const end = found.outcome === 'miss' || failed === null ? found : { outcome: 'inconclusive' as const, reason: judgeFailureSentence(failed) };
     const notOffered = failed?.notOffered === true;
-    const answered = answeredBy(used.entries);
+    const answered = writersOf(used.entries);
     transaction(db, () => {
       endRun(db, runId, { ...end, ...progress() }, now());
       markTrial(db, runId, { answered, notOffered });

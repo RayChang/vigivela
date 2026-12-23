@@ -54,12 +54,22 @@ export function lookChoices(wish: LookWish, table: ModelTable): LookChoice[] {
   return choices;
 }
 
-// The model that answered: the one that wrote most, since an agent may use a small one beside it. Null where none is named.
-export function answeredBy(usage: readonly UsageEntry[]): string | null {
+// The models that wrote an answer, the one that wrote most first. Empty where none is named.
+export function writersOf(usage: readonly UsageEntry[]): string[] {
   const wrote = new Map<string, number>();
   for (const m of usage.flatMap((u) => u.models ?? [])) wrote.set(m.model, (wrote.get(m.model) ?? 0) + (m.outputTokens ?? 0));
-  return [...wrote].reduce<[string, number] | null>((best, one) => (best === null || one[1] > best[1] ? one : best), null)?.[0] ?? null;
+  return [...wrote].sort((a, b) => b[1] - a[1]).map(([model]) => model);
 }
+
+// The model that answered: the one that wrote most, since an agent may use a small one beside it. Null where none is named.
+export const answeredBy = (usage: readonly UsageEntry[]): string | null => writersOf(usage)[0] ?? null;
+
+// Whether two answers came from the same: the one that wrote most in each had a part in the other. With a small model beside the
+// main one it is chance which of the two writes more. Not known is not another.
+export const sameWriters = (a: readonly string[], b: readonly string[]): boolean => {
+  const [mostA, mostB] = [a[0], b[0]];
+  return mostA === undefined || mostB === undefined || (b.includes(mostA) && a.includes(mostB));
+};
 
 // Whether an answer came from a model weaker than the work's, which is no second look. Not known is not weaker.
 export function weakerThanWork(answered: string | null, work: readonly string[], table: ModelTable): boolean {

@@ -196,27 +196,32 @@ export interface Trial {
   startedAt: string;
   outcome: CanaryOutcome;
   reason: string;
-  // The model that answered; null where the agent named none.
-  answered: string | null;
+  // The models that answered, the one that wrote most first; empty where the agent named none.
+  answered: string[];
   notOffered: boolean;
   accountFingerprint: string | null;
 }
 
-// The newest ended trial of the evaluator, made on this machine for whatever project. With `answered`, one in which another model answered is passed over.
-export function newestTrial(db: Database, casesDigest: string, evaluator: string, answered: string | null): Trial | undefined {
-  const row = db
-    .query<{ run_id: string; started_at: string; outcome: string; reason: string | null; answered: string | null; not_offered: number; account_fingerprint: string | null }, [string, string, string | null, string | null]>(
-      `SELECT run_id, started_at, outcome, reason, answered, not_offered, account_fingerprint FROM canary_runs
-       WHERE cases_digest = ? AND evaluator = ? AND ended_at IS NOT NULL AND (? IS NULL OR answered IS NULL OR answered = ?) ORDER BY rowid DESC LIMIT 1`,
+// The ended trials of the evaluator, made on this machine for whatever project, newest first.
+export function listTrials(db: Database, casesDigest: string, evaluator: string): Trial[] {
+  return db
+    .query<{ run_id: string; started_at: string; outcome: string; reason: string | null; answered: string | null; not_offered: number; account_fingerprint: string | null }, [string, string]>(
+      'SELECT run_id, started_at, outcome, reason, answered, not_offered, account_fingerprint FROM canary_runs WHERE cases_digest = ? AND evaluator = ? AND ended_at IS NOT NULL ORDER BY rowid DESC',
     )
-    .get(casesDigest, evaluator, answered, answered);
-  if (!row) return undefined;
-  const outcome = CANARY_OUTCOMES.find((o) => o === row.outcome) ?? 'inconclusive';
-  return { runId: row.run_id, startedAt: row.started_at, outcome, reason: row.reason ?? '', answered: row.answered, notOffered: row.not_offered === 1, accountFingerprint: row.account_fingerprint };
+    .all(casesDigest, evaluator)
+    .map((row) => ({
+      runId: row.run_id,
+      startedAt: row.started_at,
+      outcome: CANARY_OUTCOMES.find((o) => o === row.outcome) ?? 'inconclusive',
+      reason: row.reason ?? '',
+      answered: JSON.parse(row.answered ?? '[]') as string[],
+      notOffered: row.not_offered === 1,
+      accountFingerprint: row.account_fingerprint,
+    }));
 }
 
-export function markTrial(db: Database, runId: string, found: { answered: string | null; notOffered: boolean }): void {
-  db.query('UPDATE canary_runs SET answered = ?, not_offered = ? WHERE run_id = ?').run(found.answered, found.notOffered ? 1 : 0, runId);
+export function markTrial(db: Database, runId: string, found: { answered: readonly string[]; notOffered: boolean }): void {
+  db.query('UPDATE canary_runs SET answered = ?, not_offered = ? WHERE run_id = ?').run(JSON.stringify(found.answered), found.notOffered ? 1 : 0, runId);
 }
 
 // Runs a restart found open: the service that made them is gone.

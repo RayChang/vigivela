@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { UsageEntry } from '../../src/core/contracts.ts';
-import { answeredBy, claudeTable, codexTable, lookChoices, weakerThanWork, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
+import { answeredBy, claudeTable, codexTable, lookChoices, sameWriters, weakerThanWork, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
 
 const shown = (wish: Partial<LookWish>, table: ModelTable): string[] => lookChoices({ work: [], named: null, ...wish }, table).map((c) => `${c.step}: ${c.model ?? 'default'}${c.effort ? ` ${c.effort}` : ''}`);
 
@@ -48,6 +48,8 @@ test('Codex: the tiers are looked up in the list of the account, the newest of a
 test('the model that answered is the one that wrote most, and a weaker one than the work\'s is no second look', () => {
   const entry = (...models: [string, number | null][]): UsageEntry => ({ models: models.map(([model, outputTokens]) => ({ model, outputTokens })) }) as unknown as UsageEntry;
   assert.equal(answeredBy([entry(['claude-haiku-5-5', 40], ['claude-opus-5-6', 900]), entry(['claude-opus-5-6', 100])]), 'claude-opus-5-6');
+  assert.deepEqual(writersOf([entry(['claude-haiku-5-5', 40], ['claude-opus-5-6', 900])]), ['claude-opus-5-6', 'claude-haiku-5-5']);
+  assert.deepEqual([sameWriters(['a', 'b'], ['b', 'a']), sameWriters(['a'], []), sameWriters(['b'], ['a', 'b']), sameWriters(['c', 'a'], ['a'])], [true, true, false, false]);
   assert.equal(answeredBy([entry(['a', null])]), 'a');
   assert.equal(answeredBy([{ models: null } as unknown as UsageEntry]), null);
   const table = claudeTable({ mayFable: false });

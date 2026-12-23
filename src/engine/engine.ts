@@ -162,7 +162,7 @@ import type { ClaudeLoginCheck } from '../executor/claude-login.ts';
 import { callBounds, openCall, type CallBounds, type CallOwner, type OpenCall } from '../store/calls.ts';
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutAccount, recordTryoutProcess, recordTryoutWalls, tryoutProcessOpen } from '../store/tryouts.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
-import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, markCaseRemoved, markRunProcessEnded, newestTrial, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
+import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, listTrials, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
 import { baselineWarnings, changedSinceReview, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
@@ -4012,7 +4012,7 @@ export class Engine {
       evaluator: executor?.judge ? roleActor('judge', executor.name, executor.model ?? null) : null,
       holds: listHolds(this.db, projectId, 'accept'),
       newestRun: run ? { runId: run.runId, startedAt: run.startedAt, outcome: run.outcome, checkSetDigest: run.checkSetDigest, evaluator: run.evaluator } : null,
-      trial: executor?.judge ? (newestTrial(this.db, SHIPPED_DIGEST, evaluatorActor(executor, null), null) ?? null) : null,
+      trial: executor?.judge ? (listTrials(this.db, SHIPPED_DIGEST, evaluatorActor(executor, null))[0] ?? null) : null,
     });
   }
 
