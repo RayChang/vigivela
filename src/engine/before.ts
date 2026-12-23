@@ -45,12 +45,14 @@ export function keepBefore(base: string, orderId: string, root: string, path: st
   renameSync(`${kept}.part`, `${kept}.${end}`);
 }
 
-// The file as the order found it; null where there was none, or nothing is known of it. Two names that may be one file
-// were each kept at their own time, so neither is known.
-export function readBefore(base: string, orderId: string, path: string): Uint8Array | null {
+// The file as the order found it; `none` where there was none, null where nothing is known of it. Two names that may be one
+// file were each kept at their own time, so neither is known.
+export function readBefore(base: string, orderId: string, path: string): Uint8Array | 'none' | null {
   try {
     const names = readdirSync(join(base, orderId)).filter((name) => name.startsWith(`${alike(path)}.`) && !name.endsWith('.part'));
-    return names.length > 1 ? null : readFileSync(`${at(base, orderId, path)}.file`);
+    if (names.length > 1) return null;
+    const kept = at(base, orderId, path);
+    return existsSync(`${kept}.none`) ? 'none' : readFileSync(`${kept}.file`);
   } catch {
     return null;
   }

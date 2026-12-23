@@ -892,6 +892,14 @@ test('the first message of each role renders its request field by field', () => 
   assert.match(judge, /- \[A\] pass \(by reviewer:vigivela\): the entry holds the text/);
   assert.match(judge, /You may run commands with run_command\./);
   assert.match(roleBrief(judgeRequest(false)), /You may not run commands\./);
+  // What the order did to each file is said for every one of them, and that it is not known where it is not.
+  const file = { digest: 'sha256:aa', size: 12 };
+  const candidate = roleBrief({
+    ...judgeRequest(true),
+    artifacts: [{ path: 'a.md', ...file }, { path: 'b.md', ...file, made: true }, { path: 'c.md', ...file, changed: { lines: [[2, 4]], removedAfter: [] } }, { path: 'd.md', ...file, changed: { lines: [], removedAfter: [] } }],
+    removed: ['e.md'],
+  });
+  assert.match(candidate, /a\.md \(12 bytes, sha256:aa\): what this work changed in it is not known\n- b\.md [^\n]*: this work made the file\n- c\.md [^\n]*changed or added lines 2-4\n- d\.md [^\n]*left it as it was\n- e\.md: this work took the file out/);
   const resolve = roleBrief(resolveRequest(false, 5000));
   assert.match(resolve, /Kind: no_progress\nAttempt: 2/);
   assert.match(resolve, /- rung 1, 2026-12-14T00:00:00\.000Z: The worker was told again\./);
@@ -912,7 +920,7 @@ test('the four system texts are the product text word for word, each ends in the
   assert.match(negotiate, /a criterion that other files, or other parts of a file, stay as they were needs no person/);
   const judge = roleSystem(judgeRequest(true));
   assert.ok(judge.startsWith("You are the evaluator of Vigivela, a service that has work done and then checks it itself. The work on the order below is done and the service's own checks passed."));
-  assert.match(judge, /the list of the candidate is the service's own record of it, and nothing from outside the deliverables is brought into the project\./);
+  assert.match(judge, /Nothing from outside the deliverables is brought into the project\. .*where the list says that the changes in a file are not known, it does not settle what else was changed there\./);
   // A slip in the procedure does not stand against good work, and does not excuse bad work.
   assert.match(judge, /A procedure can be wrong itself[^\n]* judge the criterion by that[^\n]* That the work does otherwise is never the reason to call a procedure wrong\./);
   assert.match(judge, /A wrong pass costs the person more than a "cannot_judge"\.\n\nThen look beyond the criteria\. .* Give an empty list when you found nothing\.\n\nAnswer with one JSON object and nothing else, one entry for each criterion you were given: /);

@@ -51,6 +51,7 @@ export interface JudgeInput {
   workOrder: WorkOrder;
   criteria: JudgeCriterion[];
   artifacts: JudgeArtifact[];
+  removed?: string[];
   // The results of the review's other criteria.
   evidence: CriterionReview[];
   mayRun: boolean;
@@ -72,7 +73,8 @@ export function judgeRequest(input: JudgeInput): JudgeRequest {
     originalRequest: input.order.originalRequest,
     workOrder: input.workOrder,
     criteria: input.criteria.map((c) => ({ criterionId: c.criterionId, expected: c.expected, procedure: c.procedure })),
-    artifacts: input.artifacts.map((a) => ({ path: a.path, digest: a.digest, size: a.size, ...(a.changed ? { changed: a.changed } : {}) })),
+    artifacts: input.artifacts.map((a) => ({ path: a.path, digest: a.digest, size: a.size, ...(a.changed ? { changed: a.changed } : {}), ...(a.made ? { made: a.made } : {}) })),
+    ...(input.removed?.length ? { removed: input.removed } : {}),
     evidence: input.evidence,
     mayRun: input.mayRun,
     context: input.context,

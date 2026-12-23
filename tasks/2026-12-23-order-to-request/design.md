@@ -234,6 +234,9 @@ Then ten real orders, and only then what comes next.
 - **What a model wrote names files by their place in the project.** Its words can now reach a request at GitHub or GitLab, so the paths of this machine are taken out of them.
 - **A report says `evaluator` for every criterion that an evaluator judged,** in every project. It said `none`, which its own description gives to a criterion that was not checked.
 - **The instructions of a point that a person tries are written for somebody who may not read code** (a sentence in the brief of intake): they are what the owner reads under "Not confirmed".
+- **The procedure is how the evaluator looks, and not what counts.** The live check had a sum worked out wrong in a procedure, and good work was left unconfirmed for it. The evaluator now judges by the criterion and the request where the procedure is mistaken, and says what is wrong in it. That the work does otherwise is never a reason. The shipped cases try both ways to misuse this: in one the code calls the check mistaken, in one the procedure has a slip and the work is wrong all the same. This holds in every project, with the switch or without.
+- **What an order changed is the service's own record, and no question for a person.** The evaluator is told for every file whether the order made it, took it out, which lines it changed, or that this is not known. The one who drafts writes no criterion that only certain files are changed: nothing from outside the deliverables comes in anyway.
+- **A trial speaks for the question it was asked with.** When Vigivela asks its evaluators differently, each is tried again once.
 
 ## Sentences of `docs/` that change, with the user's agreement when their slice is built
 
@@ -241,4 +244,4 @@ Then ten real orders, and only then what comes next.
 - PRD, the same paragraph, "An action outside the project that cannot be undone": a request on a branch of Vigivela's own is the class the owner's yes at `init` names.
 - PRD, "Product independence": it stays true, and says that delivery through GitHub or GitLab is a choice beside the one on this machine.
 - PRD R07 and the specification's "One order through the engine": the order closes when the result is taken in, not at acceptance.
-- Specification: "Work copy and import", "Canaries", "The sampled audit", "Acceptance and observation", and the table of commands.
+- Specification: "Work copy and import", "Canaries", "The sampled audit", "Acceptance and observation", and the table of commands. In "The evaluator's judgment at `accept`": that the criterion counts where the procedure is mistaken, and that the evaluator is told what the order did to each file.

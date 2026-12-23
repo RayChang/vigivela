@@ -57,7 +57,7 @@ test('a file is kept once, as the order first found it, and goes with the order'
   const [base, root] = [join(dir, 'before'), join(dir, 'project')];
   mkdirSync(root);
   const keep = (path: string): void => keepBefore(base, 'ord_1', root, path);
-  const kept = (path: string): string | null => { const b = readBefore(base, 'ord_1', path); return b === null ? null : new TextDecoder().decode(b); };
+  const kept = (path: string): string | null => { const b = readBefore(base, 'ord_1', path); return b === null || b === 'none' ? b : new TextDecoder().decode(b); };
   writeFileSync(join(root, 'a'), 'first');
   keep('a');
   writeFileSync(join(root, 'a'), 'second');
@@ -67,7 +67,7 @@ test('a file is kept once, as the order first found it, and goes with the order'
   keep('new');
   writeFileSync(join(root, 'new'), 'made');
   keep('new');
-  assert.equal(kept('new'), null);
+  assert.equal(kept('new'), 'none');
   // Nothing is known of a link or of a large file.
   symlinkSync(join(root, 'a'), join(root, 'link'));
   writeFileSync(join(root, 'large'), new Uint8Array(BEFORE_MAX_BYTES + 1));

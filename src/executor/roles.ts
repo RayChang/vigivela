@@ -144,8 +144,8 @@ export interface ChangedLines {
   removedAfter: number[];
 }
 
-// `changed` is absent for a file the order made, and where the service does not know what the file was before.
-export type JudgeArtifact = ArtifactRef & { changed?: ChangedLines };
+// `made`: the order made the file. Without it and without `changed`, the service does not know what the file was before.
+export type JudgeArtifact = ArtifactRef & { changed?: ChangedLines; made?: true };
 
 export interface JudgeRequest extends RoleRequestBase {
   purpose: 'judge';
@@ -153,6 +153,8 @@ export interface JudgeRequest extends RoleRequestBase {
   criteria: JudgeCriterion[];
   // The candidate: the versions of the submitted files the review read, and what the order changed in each.
   artifacts: JudgeArtifact[];
+  // The files the order took out and that are gone from the candidate. Absent where there are none.
+  removed?: string[];
   // What the service established about the other criteria in this review.
   evidence: CriterionReview[];
   // Whether the owner's rules let the evaluator run commands on the candidate.

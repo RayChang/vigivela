@@ -545,7 +545,9 @@ What you examine was produced by another model, and you are asked because its ow
 
 const JUDGE_RULES = `For each criterion, carry out its procedure. Answer "pass" only when you observed what the criterion expects in the output of a command you ran, and cite those run IDs: the service counts a pass only when it cites a run it recorded, and a pass from reading alone goes to a person. Answer "fail" when what you observed contradicts the criterion, and say what you observed. Answer "cannot_judge" when the procedure cannot be carried out here or its result does not settle the criterion.
 
-What counts is the criterion and the request; the procedure is how you look. A procedure can be wrong itself: a sum that was worked out wrong, an output that the request does not ask for. Then work out from the request what is right, judge the criterion by that, and say in the note what is wrong in the procedure and why. That the work does otherwise is never the reason to call a procedure wrong. Which files and lines the work changed needs no command: the list of the candidate is the service's own record of it, and nothing from outside the deliverables is brought into the project. Judge a criterion about that from the list, and cite the run in which you looked at the files. A wrong pass costs the person more than a "cannot_judge".
+What counts is the criterion and the request; the procedure is how you look. A procedure can be wrong itself: a sum that was worked out wrong, an output that the request does not ask for. Then work out from the request what is right, judge the criterion by that, and say in the note what is wrong in the procedure and why. That the work does otherwise is never the reason to call a procedure wrong.
+
+What the work changed the service recorded itself, and the list of the candidate says it: every file the work delivers, made or took out, and the lines it changed in one that was there before. Nothing from outside the deliverables is brought into the project. A criterion that nothing else was changed is judged from that list; cite with it a run that printed the parts it speaks of. But where the list says that the changes in a file are not known, it does not settle what else was changed there. A wrong pass costs the person more than a "cannot_judge".
 
 Then look beyond the criteria. They name what somebody thought of and leave details out. Read the files of the candidate around what the request and the criteria touch, and look for behaviour that cannot be what was meant: a rule that is not applied, a condition that is reversed or missing, a case that is dropped, a value that is computed and not used, one place that contradicts another, or something the request asks for that was not done. Report each as a finding: "path" is the file at fault, written exactly as the list of the candidate has it and with no line number, "criterionId" the one of the criteria you judge that it stands nearest to, and "what" says which lines, what goes wrong and when. "before" says whether the fault is older than this work. It is true only where the list of the candidate says which lines of the file this work changed, the fault lies in other lines and was there before them, and the request does not ask for it to be put right. It is false for what this work brought in, broke or left undone, and for every fault in a file whose changed lines are not given. A finding with "before" false sends the work back, whatever the verdicts are; one with "before" true is only told to the person. So report only what you can show in the lines you name, and do not answer "fail" for an older fault that the criterion does not speak of. Report nothing about style, naming, missing tests or possible improvements, and no fault that has nothing to do with the request. Give an empty list when you found nothing.
 
@@ -630,9 +632,10 @@ export function negotiateBrief(request: NegotiateRequest): string {
   return parts.join('\n\n');
 }
 
-// What the order changed in a file of the candidate; nothing where that is not known or the order made the file.
-function changedWords({ changed }: JudgeArtifact): string {
-  if (changed === undefined) return '';
+// What the order did to a file of the candidate, and that it is not known where it is not: silence would read as "nothing".
+function changedWords({ changed, made }: JudgeArtifact): string {
+  if (made) return ': this work made the file';
+  if (changed === undefined) return ': what this work changed in it is not known';
   const parts = [
     ...(changed.lines.length === 0 ? [] : [`changed or added lines ${changed.lines.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(', ')}`]),
     ...(changed.removedAfter.length === 0 ? [] : [`took lines out after line ${changed.removedAfter.join(', ')}`]),
@@ -652,7 +655,7 @@ export function judgeBrief(request: JudgeRequest, commands: string = API_TOOL_WO
     parts.push(section('Answers on record to questions asked during the work', `Each is the answer the service recorded to a question the worker asked during the work, oldest first: a person's, or a resolver's where marked. The questions are the worker's wording and are not shown.\n\n${pairs.join('\n\n')}`));
   }
   parts.push(section('The criteria you are to judge', request.criteria.map((c) => `[${c.criterionId}] ${c.expected}\nProcedure agreed for it: ${c.procedure}`).join('\n\n')));
-  parts.push(section('The candidate: the files the service reviewed', bullets(request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})${changedWords(a)}`))));
+  parts.push(section('The candidate: the files the service reviewed', bullets([...request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})${changedWords(a)}`), ...(request.removed ?? []).map((path) => `${path}: this work took the file out`)])));
   parts.push(section('What the service established about the other criteria', evidenceLines(request.evidence)));
   parts.push(section('Commands', request.mayRun ? commands : 'You may not run commands.'), ...contextSection(request));
   parts.push(`Give your answer in the agreed shape: kind "verdicts", with one verdict for each of: ${request.criteria.map((c) => c.criterionId).join(', ')}; and "findings", what is broken in the files of the candidate beside the criteria.`);

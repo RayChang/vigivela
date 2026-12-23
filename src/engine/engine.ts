@@ -2572,6 +2572,7 @@ export class Engine {
       try {
         const before = readBefore(this.beforeBase, orderId, landingPath(root, a.path));
         if (before === null) return a;
+        if (before === 'none') return { ...a, made: true };
         const now = readFileSync(resolveForRead(root, a.path));
         const changed = digestOf(now) === a.digest ? changedLines(before, now) : null;
         return changed === null ? a : { ...a, changed };
@@ -2579,6 +2580,12 @@ export class Engine {
         return a;
       }
     });
+  }
+
+  // The files the order took out, as far as they are still gone.
+  private takenOut(orderId: string, root: string): string[] {
+    const paths = new Set(listOrderAttempts(this.db, orderId, 'execute').flatMap((a) => a.import?.removed ?? []));
+    return [...paths].filter((path) => !existsSync(join(root, path)));
   }
 
   // What was kept for an order that is closed goes.
@@ -4100,6 +4107,7 @@ export class Engine {
             workOrder: { ...workOrder, authorization: grant },
             criteria: asked,
             artifacts: told,
+            removed: this.takenOut(row.orderId, root),
             evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
             mayRun,
             context: documents,
