@@ -25,6 +25,6 @@ The user's word, 2026-12-23: "好，開始把新問法加進檢查步驟". Branc
 ## Checklist
 
 - [x] Built, with unit tests and one step in the drill of a failed judgment
-- [ ] Verifier (fresh context)
-- [ ] Whole suites on Linux and the Mac
+- [x] Verifier (fresh context): FAIL on `9bd28ba` with the two faults of D6; PASS on the fix `d04f84b`. Left as remarks: a project directory that vanishes while its path is resolved loses that judgment (from reading, not reproduced); "src/a.ts (line 3)" and "src/a.ts#L4" are only noted
+- [x] Whole suites at `d04f84b`: Linux 1499 pass, 25 skip, 0 fail, 302.6 s of 350.7 s; Mac 1474 pass, 50 skip, 0 fail, 146.39 s of 156.3 s; both exit 0
 - [ ] The sentence of the specification agreed; a live check; push: each on the user's word
