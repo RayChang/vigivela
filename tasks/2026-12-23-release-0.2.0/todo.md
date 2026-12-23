@@ -26,7 +26,7 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 - [x] The start of the service slowed by Codex (Results): the owner's word on the remedy, "好，照建議修，放進 0.2.0"; built (`4af3659`)
 - [x] Upgrade tried: a `v0.1.0` state opened by 0.2.0, and the old program refusing the new database
 - [x] Verifier (fresh context) on `4af3659`: PASS; the new tests are red with the source before it. Its one remark: a Codex that never answers holds the lists of all coding agents up for the 30 s of the check
-- [ ] Whole suites on Linux and the Mac at the release commit, budget green
+- [x] Whole suites on Linux and the Mac at `5c106df` (only task records after it), budget green
 - [ ] Pre-push scan; push to `develop`; on the owner's word: tag, `main`, GitHub release
 
 ## Results
@@ -38,3 +38,5 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 - **Codex prepared beside the work (2026-12-23, `4af3659`), measured the same way.** To "listening" with Codex: the Mac 192 and 194 ms, Linux 195 and 180 ms; without it 193 ms on the Mac (the first run of the new build, 1407 ms, left out) and 149 to 184 ms on Linux. `vigivela doctor` right after the start of a service on the Mac took 3.1 s, the next 0.02 s, and both gave the same true answer about Codex.
   - What waits in those seconds: a call to Codex, its sign-in and sign-out, the look for a wall, and whatever lists every coding agent (`doctor`, `config`, and Claude Code's own sign-in, which asks the same list for its program).
   - The version check may take 30 s; a stop of the service breaks it off, with its process and its copy gone.
+- **Whole suites at `5c106df` (2026-12-23), exit 0 on both.** Linux: 1496 pass, 25 skip, 0 fail, 278.22 s (ceiling 350.7). The Mac: 1471 pass, 50 skip, 0 fail, 125.31 s (ceiling 156.3). The Mac's first run, at `4af3659`, had one failure: the registry of drills counted 3 services in `drill-codex.test.ts` and there are 4.
+- **Pre-push scan** of the outgoing diff: no key, private address or home path; the only matches are the repository's own public address.
