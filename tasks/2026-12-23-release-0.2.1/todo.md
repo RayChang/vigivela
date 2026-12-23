@@ -22,7 +22,7 @@ Left for 0.3.0, each a feature of its own: the second look by a stronger model (
 - Both answers are in the kept text and way of the call (the audit trail); `vigivela status` does not show them, as it shows a worker's.
 - Codex and the model API have no correction run, for the worker neither.
 
-Proposed for the specification (**to be agreed before it is written to `docs/`**), in *The roles at the executor boundary* after "An answer out of shape is no answer.": "Claude Code is asked once more in the same call for such an answer, in a correction run as the worker's: with no tools, for the same answer with only what the reason names corrected. It may change no kind and no verdict of the arbiter, may not lift a failed criterion or drop a finding, and may pass only what the first answer passed; otherwise the call fails."
+Written to the specification with the user's word of 2026-12-23, in *The roles at the executor boundary* after "An answer out of shape is no answer.": "Claude Code is asked once more in the same call for such an answer, in a correction run as the worker's: with no tools, for the same answer with only what the reason names corrected. It may change no kind and no verdict of the arbiter, may not lift a failed criterion or drop a finding, and may pass only what the first answer passed; otherwise the call fails."
 
 ## Item 5: `config` while Codex works
 
@@ -31,3 +31,9 @@ Found in the live check, in 0.2.0 too: a Codex call holds the login for its whol
 ## Proposed after the live check, agreed 2026-12-23 (`tasks/2026-12-23-older-faults/`)
 
 A fault that was in the file before the order is only noted in the report, and does not return the work; one the order brought in, or that breaks what was asked, returns it as now. For that the evaluator has to be told what the order changed. Why: with Codex the wider question returned 5 of 8 clean files where 0.2.0 returned 2, three of them with every criterion passed.
+
+Built, verified and tried live again the same day.
+
+## Release
+
+The user's word, 2026-12-23: "Approve", to pushing `develop`, moving `main` and releasing 0.2.1 on GitHub. Notes: `release-notes.md`.
