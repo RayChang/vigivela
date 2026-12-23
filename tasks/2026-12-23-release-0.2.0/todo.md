@@ -22,7 +22,8 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 - [x] `package.json` 0.2.0; `dist/vigivela --version` → `0.2.0`; Codex's `initialize` sends `VERSION`
 - [x] README opening; usage of `setup`, `login`, `logout`
 - [x] Release notes drafted (`release-notes.md`), the other branch's fixes marked as pending
-- [ ] The other branch on `develop`; rebase; its fixes into the notes
+- [x] The other branch on `develop` (`5acf427`, the owner's word); rebase; its fixes into the notes
+- [ ] The start of the service slowed by Codex (Results): the owner decides on the remedy before the release
 - [x] Upgrade tried: a `v0.1.0` state opened by 0.2.0, and the old program refusing the new database
 - [ ] Verifier (fresh context)
 - [ ] Whole suites on Linux and the Mac at the release commit, budget green
@@ -31,3 +32,6 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 ## Results
 
 - **Upgrade (2026-12-23 ~09:05, this machine, no model call).** `v0.1.0` built from `git archive v0.1.0` in the job scratchpad; state and runtime in `~/vigivela-codex-trial/upgrade/`. With 0.1.0: `init` of a throwaway project (`prj_01MAG6VH0KNX683STKJ8Z6XEZG`) and one order submitted (`ord_01MAG6VH5VEB3KPZBACZDKX2KJ`, left `received`: no executor is set up there); the database at migration 27 with 1 project and 1 order. With 0.2.0 (`003142a`): the service logged `service 0.2.0 listening`, `list` and `status` showed the same order; after its stop the database is at migration 30 with 1 project and 1 order. 0.1.0 again: the service exited at start with "The database … has migration version 30, but this build of vigivela supports up to 27. Install a newer vigivela; the database was not changed.", and the database's SHA-256 was the same before and after.
+- **Codex slows the start of the service (2026-12-23 ~09:30, measured).** From the start of the built service to "listening", its state isolated, two runs each: the Mac 191 to 194 ms without Codex and 3265 to 3306 ms with it; Linux 160 to 189 ms and 409 to 417 ms. On the Mac the copy itself takes 0 ms (a clone); the first run of the copy takes 3.0 to 3.2 s and the second 20 ms, while the installed program takes 12 to 15 ms. So the time goes with the first run of a new file, most likely macOS's own check of it (not proved). On Linux it is the copy of 299 MB (196 ms).
+  - The version check has a limit of 5 s (`stageNativeCodexPolicy`), so a slower or busy Mac could pass it, and Codex would then be reported as unusable. Not seen, only read.
+  - Proposed: the service listens first and prepares Codex beside it, and whatever needs Codex waits for the preparation; the limit of the check goes up. Not chosen: keeping one copy between starts, which leaves about 300 MB on Linux and needs a check that the copy is still the installed program.

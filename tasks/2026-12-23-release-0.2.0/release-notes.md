@@ -15,7 +15,9 @@ Vigivela now works with a second coding agent: besides Claude Code, Codex CLI ca
 - A Ctrl-C during `vigivela login` or `vigivela logout` that the command saw only after the sign-in had ended left the new login's place reserved until the reservation lapsed. It is now given up at once.
 - The answer to `vigivela service stop` reaches its client before the service's Codex account stops.
 - Journal entries written in the same millisecond keep the order they were written in.
-- (To be added when branch `bugfix/tryout-stop-doctor-wording` is on `develop`: a try-out whose end could not be recorded no longer holds the service's stop; a process whose start could not be recorded is waited for; and after a sign-out on a Mac, `doctor` points to `vigivela login`.)
+- A try-out whose end could not be recorded no longer leaves its program running or keeps the service from stopping.
+- A process whose start could not be recorded has ended before its call returns and its directory is removed.
+- After a sign-out on a Mac, `vigivela doctor` points to `vigivela login` instead of proposing the model API.
 
 ## Requirements
 
