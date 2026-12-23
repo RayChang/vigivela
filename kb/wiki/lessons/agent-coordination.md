@@ -68,6 +68,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Signal.** The whole suite on this machine, before any push.
 - **Tripwire.** When a change alters what a record or a list carries, the brief names the field and asks for `grep -rn "<field>" test` and a run of every file that compares it whole (`deepEqual` on the record or the list). The whole suites on both machines stay the gate before a push.
 
+## A Mac suite was reported green from its whole-run line
+
+- **Failure mode.** The Mac's whole suite at `35a7cd7` passed every test, and its whole-run line read "ok". Below that line, two RED lines named a file and a test over their ceilings, and `bun run test` ended with exit 1. The report read the counts and the whole-run line, said "budget ok", and the push to `develop` was asked for on it.
+- **Signal.** Another session read the same output and found the RED lines.
+- **Tripwire.** A whole suite is green only on its exit code. On each machine, read `exit` and `grep -E "^  RED:|exited with code"` from the saved output before reporting, and quote them in the report. The Mac pane's output is saved with `tee`, and `; echo "exit $?"` is appended to the command.
+
 ## An open item was fixed a second time beside a session that had it in hand
 
 - **Failure mode.** Asked to fix open item 33, this session read `tasks/open-items.md` on `develop`, found the row open, and fixed it on a branch of its own, with a test fault, a drill and a verifier under way. Another session on the same machine had fixed the same item, and more, two hours earlier on a branch not yet pushed. The list on `develop` cannot show work on a branch nobody has pushed.
