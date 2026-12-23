@@ -21,8 +21,8 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - [x] An order sent, waited for and closed by itself; `vigivela push`, `vigivela config delivery`, `take --merged`
 - [x] `gh` and `glab` where the owner names them, against stand-ins only
 - [x] A fresh verifier: FAIL, five findings, all answered. The worst: a commit that only spoke of an order ("We spoke of Vigivela-Order: … yesterday") closed it as merged. Now the ID must stand on a line of its own, in a commit that changes every file of the order. The others: the time budget had no entries for the new files; a password with an `@` in it was cut only in part; the same change by somebody else, made before the branch was sent, counted as the merge; the finding of a slow look could close a newer result
-- [ ] Its second look
-- [ ] The whole suite on Linux, on the commit after these corrections (the run before them: 1568 pass, 25 skip, 0 fail, 285.54 s)
+- [x] Its second look: PASS. It ran the token over HTTP and `gh`/`glab` against stand-ins as well. What stays open by its word: the same change by somebody else, made at the remote between the last fetch and the first push, still counts as the merge; the scrub of a password was read and not run by it (`test/unit/remote.test.ts` runs it)
+- [x] The whole suite on Linux at `e900e11`: 1569 pass, 25 skip, 0 fail, 282.94 s, time budget ok, exit 0
 - [ ] The whole suite on the Mac, for slices 1 and 2 together, with its time budget entries
 - [ ] One try at GitHub and one at GitLab, each with a private throwaway project of the user's and their word. Until then both count as not tried
 
@@ -31,5 +31,6 @@ Started on the user's word of 2026-12-23 ("開始", to writing the design of 0.3
 - `glab` is on neither machine, and on the Mac `gh` says that its login is invalid when asked over SSH (both looked at 2026-12-23). Neither is needed for the default way any more.
 - Not tried: a push from the service on the Mac, where the SSH key may be held by 1Password.
 - Slice 1 was run on Linux only. The Mac's suite comes at the end of slice 2, and its time budget needs entries for `drill-order-branch.test.ts` and `repository.test.ts` then.
+- **On a Mac a check that calls git fails behind the wall as it is set up**: `/usr/bin/git` starts the one under `/Library/Developer`, which the wall does not show, and says "No developer tools were found". Found by the Mac's first run of slice 1 (2026-12-23); the wall's list is the one of 2026-12-14. Probably the same for the other programs Apple ships this way (`make`, `cc`, `python3`); not tried. The machine's owner can name the directory today (`VIGIVELA_WALL_READ`, tried). `vigivela setup` does not offer it, because the wall itself comes up. Proposed: setup looks for it on a Mac and asks the owner whether the wall may show it, to be read only. Needs the user's word, since it touches what the wall shows on their machine.
 - Not measured: making an order's directory on the Mac.
 - Which command is the right one for `open` in a project of several parts (a web page and an API).

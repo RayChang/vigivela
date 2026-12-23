@@ -74,7 +74,7 @@ vigivela config delivery [git|gh|glab] [--credential <store>:<name>]
 **Settled while it was built (slice 1):**
 
 - The setting is `vigivela init --deliver branch [--main-line <branch>]`, and `--deliver directory` goes back. A project that says neither stays as it is. `init` refuses, and saves nothing, where git cannot do it: no repository, no commit, no name and e-mail for commits, submodules, LFS, a sparse checkout.
-- A registered check may ask git, as it can in the project itself: the repository is shown to it, to be read only. The agent and the evaluators still see nothing of git.
+- A registered check may ask git, as it can in the project itself: the repository is shown to it, to be read only. The agent and the evaluators still see nothing of git. **On a Mac this needs one directory more** (tried 2026-12-23): `/usr/bin/git` only starts the git of Apple's developer tools under `/Library/Developer`, which the wall does not show by itself, so that a check that calls git ends with "No developer tools were found". With that directory among the machine's wall directories it works. The wall's own list is left as it is.
 - Only what was accepted is committed. If the commit fails and is made again later, the files are first compared with what was reviewed; changed ones are reviewed again.
 - What somebody changed in the order's directory after the delivery is not taken in. `take` names it, and it is committed on the branch before the directory goes.
 - Files of the result that git ignores cannot be on the branch. When the directory goes they are put beside it, in `orders/<order>/not-in-git` of the state directory, and `status` names the place.
