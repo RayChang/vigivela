@@ -20,7 +20,7 @@ Three rules: only the next version is promised; a version that adds also takes a
 - Another order may start while one waits to be merged. A conflict is told to the owner, no more.
 - What [removal.md](removal.md) names goes.
 
-Then **ten real orders**, and the three numbers from them. Whether a result is right is found out apart from the product and from the owner: the main session opens each one in a browser and tries it. The second number is therefore not "the owner took it in" but **"no fault was found in it"**, by that trial, by the second look after the request, or in use within two weeks.
+Then **ten real orders**, and the three numbers from them. Whether a result is right is found out apart from the product and from the owner: the main session opens each one in a browser and tries it. The second number is therefore not "the owner took it in" but **"no fault was found in it"**, by that trial or in use within two weeks.
 
 ## Candidates, in no order
 
