@@ -44,13 +44,38 @@ What it found:
 4. **Put right (`600ed8b`): a second look that could see nothing was not told.** In order 5 the second evaluator's program crashed and it answered `cannot_judge`. The first look had passed the point on a run of its own, so the point counts as passed (`afterBothLooks`), the decision reads "No fault was found at either look", and the report names both evaluators. That one of them saw nothing stands only in the record of the call. The result was right, but the owner was told of two looks where there was one. Now the wait, the report and the text of the request say which look could not settle which point.
 5. **Put right (`7219659`), and larger than this check: on a Mac, a Node program that loads `os` crashed behind the wall, `npm` included.** The wall closed the computer's name (`kern.hostname`, `src/engine/sandbox-runtime.ts`, decided 2026-12-14), and Node 22.19 aborts when it asks for it (`node::os::GetOSInformation`, exit 134). Shown apart from Vigivela with that one rule alone: `node` without `os` runs, `node` with `os` and `npm --version` abort, Bun runs. The rule is in every version released so far. Other versions of Node were not tried. A check such as `npm test` could not pass on a Mac. The user opened the name on 2026-12-24, and nothing else: addresses, routes, hardware identity, the process list and shared memory stay closed (drill "names the machine"). Tried once in the product's own wall on the Mac: `node` with `os`, `npm --version` and `npm test` with one test all ran. No order was run on the subscription after this.
 
+## The check of slice 4: placing an order as its owner does
+
+2026-12-24, same machine and login, at the user's word ("Go"), by hand in a terminal, with nothing played: `vigivela setup`, `vigivela init` with Enter at every question, `vigivela submit`. Orders 1 to 4 on the build of `ef928c2`, order 5 on `6be32c1`. Claude Code 2.1.355 with the model it takes by itself; the second look by `claude-opus-5-6` with more effort. The project is a throwaway page with a shopping list (three small files), without git, with a `.env` that holds a made-up key and a directory of installed packages.
+
+| Order, as it was written | Asked | Until "Started" | Until it could be taken in | Not confirmed | Tokens |
+|---|---|---|---|---|---|
+| 1 "清單是空的時候，畫面上要寫「還沒有東西，先加一項吧」。" | nothing | 40 s | 252 s, 124 s of it waiting for the trials | nothing | 188,000 |
+| 2 "結帳的時候給熟客打折。" | who is a regular, how much, how far the checkout goes: all at once | 65 s, the answer in it | 295 s | nothing | 250,000 |
+| 3 the form: mark as bought, `style.css` and a path that is not there under "Do not touch" | nothing | 42 s | 249 s | nothing | 230,000 |
+| 4 "網頁看起來很亂，幫我弄整齊一點" | nothing; what it took for granted is in the draft | 42 s | 166 s | D, E, G: how it looks | 226,000 |
+| 5 order 2 again, with the answers in one sentence | nothing | 51 s | 244 s | nothing | 270,000 |
+
+- **`init`:** Enter at every question took 27 s. The first commit holds six files; `.env` and `node_modules` are left out. The trials began in the same minute with no order placed and took 97 and 115 s; neither model let a shipped case through.
+- **After the start nobody was asked in any order.** Of what the drafts asked, nothing could have been found in the project.
+- **All results are right.** Each was opened in a browser on another machine and worked by hand: added, ticked, deleted, loaded again, and shown at the width of a phone. 105 becomes 95. `style.css` is untouched in order 3, though the line through a bought item would have been easiest there.
+- **What it cost of the plan:** the 5-hour share went from 0 to 15 percent, the trials and one message of `setup` included.
+
+What it found:
+
+6. **Put right (`6be32c1`): an order that clashed with one taken in before sent its owner to git.** All four orders began from the same main line and changed the same two files. Orders 1 and 3 were taken in, the second of them joined by git; 2 and 4 clashed, and the message said "Bring main into … yourself", which an owner who does not write code cannot do. To return the order does not help either: it goes on from where it was. The message now names the way that needs no git first: cancel it, and place it again. Tried with order 5: it began from the main line with orders 1 and 3 in it, was taken in without a clash, and the three work together in the page. **That Vigivela puts such a clash right by itself was set aside by the user on 2026-12-23** (`tasks/2026-12-23-direction/plan.md`); two of four orders is a reason to ask again.
+7. **Put right (`6be32c1`): four words of the terminal.** A draft that was changed was shown whole again, and the owner had to look for the difference; now only what is different is shown. "Make the order's own copy of the project." read as an order to the owner. The line of the evaluator's review came twice. The further lines of a longer procedure lost their indent.
+8. **Put right in the brief (`6be32c1`), seen once:** the path under "Do not touch" that is not in the project was in the list, and the draft said beside it that it was left out.
+9. **Open: the points that are not confirmed are named by their letters** ("not confirmed: D, E, G") where the order waits to be taken in. What they are stands further down in `vigivela status`, and in the report and the request in words. Goes with `vigivela open` in slice 5.
+10. **Open: the program speaks English and the draft the owner's language,** so a form reads "Done looks like" over a line in Chinese. As in every version so far.
+
 ## Limits
 
-- Eight small orders in a project of three files, each made once: it shows that the way works, and is no rate of anything.
+- Thirteen small orders in two projects of three files, each made once: it shows that the way works, and is no rate of anything.
 - The first look caught all five faults, so nothing is known here of what the second look adds. That was measured apart (design of the audit, branch `docs/audit-threshold-design`): it finds part of what the first lets through.
 - Codex and the model API were not tried.
 - The stand-in broke off the very first start (`mktemp` behind the Mac's wall); that was a fault of the script.
 
 ## Run it again
 
-`run.ts` with `shown/real` holding the path of the real program and `VIGIVELA_CLAUDE_LOGIN_DIR` naming the login; see its head.
+The check of slice 4 was made by hand and has no script. For the first two: `run.ts` with `shown/real` holding the path of the real program and `VIGIVELA_CLAUDE_LOGIN_DIR` naming the login; see its head.
