@@ -41,7 +41,7 @@ import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
 import { runPage } from './open.ts';
-import { plain, stayUntilStarted } from './placing.ts';
+import { stayUntilStarted } from './placing.ts';
 import { askInit, type WhereAnswers } from './where.ts';
 import { pushHere } from './push.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
@@ -267,7 +267,8 @@ Usage:
       does, what nothing could confirm and how you try it, then start the
       project's page (the command you gave at "vigivela init") in the
       directory of the order, and name its address. It runs as your own
-      programs do, outside the wall. Ctrl+C ends it and all it started.
+      programs do, outside the wall. Ctrl+C ends it with what it started; a
+      program that detached itself from it goes on.
       Outside a terminal it starts nothing (exit 1).
   vigivela fault <orderId> "<what is wrong>" [--request-id <id>] [--json]
       Tell a fault you found in a result after you took it in. It is counted
@@ -322,7 +323,7 @@ function parse<T>(fn: () => T): T {
 }
 
 function emit(json: boolean, value: unknown, human: () => string): void {
-  process.stdout.write(json ? `${JSON.stringify(value, null, 2)}\n` : `${human()}\n`);
+  process.stdout.write(json ? `${JSON.stringify(value, null, 2)}\n` : `${format.plain(human())}\n`);
 }
 
 // How long an answer may take where the service asks a remote first: a trial of one, and a push.
@@ -453,7 +454,7 @@ async function cmdChecks(args: string[]): Promise<number> {
     }
     const view = await call<ChecksView>('checks.show', { cwd: process.cwd() });
     if (view.file.status !== 'ok') {
-      process.stdout.write(`${format.checksView(view)}\n`);
+      process.stdout.write(`${format.plain(format.checksView(view))}\n`);
       throw new VigivelaError('usage', 'There is no valid checks file to accept.');
     }
     const confirmed = await confirmDecision(format.checksView(view), `Let the service run these commands as acceptance checks (${view.file.digest})?`);
@@ -555,7 +556,7 @@ async function cmdPolicy(args: string[]): Promise<number> {
     const view = await call<PolicyView>('policy.show', { cwd: process.cwd() });
     const offered = basic ? (view.file.status === 'missing' ? view.basic.digest : null) : view.file.status === 'ok' ? view.file.digest : null;
     if (offered === null) {
-      process.stdout.write(`${format.policyView(view)}\n`);
+      process.stdout.write(`${format.plain(format.policyView(view))}\n`);
       throw new VigivelaError('usage', basic ? 'The project has a policy file, so the basic policy does not apply.' : 'There is no valid policy file to accept.');
     }
     const confirmed = await confirmDecision(format.policyView(view), `Let the service decide by these rules without asking you (${offered})?`);
@@ -650,7 +651,7 @@ async function cmdConfig(args: string[]): Promise<number> {
         }
       }
       if (source === null) {
-        process.stdout.write(`${format.configView(view)}\n`);
+        process.stdout.write(`${format.plain(format.configView(view))}\n`);
         throw new VigivelaError('usage', `${name} cannot be chosen now.`);
       }
       const confirmed = await confirmDecision(format.configView(view), `Let ${name} work this project's orders, paid for by ${source}?`);
@@ -842,7 +843,7 @@ async function cmdOpen(args: string[]): Promise<number> {
     emit(true, view, () => '');
     return EXIT.ok;
   }
-  const say = (...lines: string[]): void => void process.stdout.write(`${plain(lines.join('\n'))}\n`);
+  const say = (...lines: string[]): void => void process.stdout.write(`${format.plain(lines.join('\n'))}\n`);
   say(format.openView(view), '');
   if (!view.page) {
     say(
@@ -889,7 +890,7 @@ async function cmdFault(args: string[]): Promise<number> {
 async function cmdNumbers(args: string[]): Promise<number> {
   const { values } = parse(() => parseArgs({ args, strict: true, options: { json: { type: 'boolean' } } }));
   const view = await call<NumbersView>('numbers.show', { cwd: process.cwd() });
-  emit(values.json ?? false, view, () => plain(format.numbersView(view)));
+  emit(values.json ?? false, view, () => format.numbersView(view));
   return EXIT.ok;
 }
 
@@ -1069,7 +1070,7 @@ main(argv).then(
       };
       process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
     } else {
-      process.stderr.write(`vigivela: ${err.message}\n`);
+      process.stderr.write(`vigivela: ${format.plain(err.message)}\n`);
     }
     process.exitCode = exitCodeFor(err.code);
   },

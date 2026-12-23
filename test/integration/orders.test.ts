@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { ErrorRecord, OrderList, OrderStatus, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, makeProject, makeSandbox, runCli, startService, type Sandbox } from '../helpers/harness.ts';
@@ -69,6 +71,18 @@ test('human-readable output shows the order and its waiting reason', async () =>
   assert.match(status.stdout, /state:\s+received/);
   assert.match(status.stdout, /request:\s+Check the links/);
   assert.match(status.stdout, /waiting:\s+intake_not_started/);
+
+  // An agent, a file of the project or a paste can hold characters that steer a terminal. They are kept in the record and never reach the screen.
+  const steering = 'Check\u001b[2A\u001b[2K the \u009b1Apage\r';
+  const second = (await runCli(sb, project, ['submit', steering, '--json'])).json<SubmissionResult>();
+  await mkdir(join(project, '.vigivela'), { recursive: true });
+  await writeFile(join(project, '.vigivela', 'checks.json'), JSON.stringify({ schemaVersion: 1, checks: [{ name: 'lint', expected: 'It is\u001b[8m clean.', run: ['sh', '-c', 'true\u001b[8m; false'] }] }));
+  for (const args of [['status', second.orderId], ['list'], ['checks'], ['\u001b[2Jnone']]) {
+    const shown = await runCli(sb, project, args);
+    assert.doesNotMatch(shown.stdout + shown.stderr, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/, args.join(' '));
+    assert.match(shown.stdout + shown.stderr, /\[(2A|8m|2J)/, 'what is left of it can be read');
+  }
+  assert.equal((await runCli(sb, project, ['status', second.orderId, '--json'])).json<OrderStatus>().originalRequest, steering);
   const missing = await runCli(sb, project, ['status', 'ord_DOES_NOT_EXIST']);
   assert.equal(missing.code, EXIT.notFound);
   assert.match(missing.stderr, /^vigivela: No order ord_DOES_NOT_EXIST in this project\./);

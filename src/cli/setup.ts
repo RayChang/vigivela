@@ -31,7 +31,7 @@ import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { ask, yesNo } from './interactive.ts';
-import { signInCommand } from './format.ts';
+import { plain, signInCommand } from './format.ts';
 import { codexChoice } from './codex-choice.ts';
 import { signInAndExchange } from './login.ts';
 import { promptSecret } from './secret-prompt.ts';
@@ -81,7 +81,7 @@ async function call<T>(method: RpcMethod, params: unknown, timeoutMs?: number): 
   return rpc<T>(paths.socketPath, method, params, timeoutMs, { via: 'cli', token: readControlToken(paths) });
 }
 
-const out = (text = ''): void => void process.stdout.write(`${text}\n`);
+const out = (text = ''): void => void process.stdout.write(`${plain(text)}\n`);
 
 // Who pays, in words.
 export function payer(billing: string): string {

@@ -16,7 +16,7 @@ import type { LoginAgent, LoginEnding, LoginShowResult, RpcMethod } from '../cor
 import { runCodexDeviceLogin } from '../executor/codex-launch.ts';
 import { RENEWAL_CLOSE_SERVICES } from '../executor/claude-code.ts';
 import { codexChoice } from './codex-choice.ts';
-import { keychainClosedProfile, signInCommand } from './format.ts';
+import { keychainClosedProfile, plain, signInCommand } from './format.ts';
 import { ask, yesNo } from './interactive.ts';
 
 const SIGN_IN_PROFILE_WORDS = 'On a Mac it runs under a profile that closes the keychain, so that the login is kept as a file.';
@@ -27,7 +27,7 @@ export const askEveryMs = (): number => {
   return Number.isFinite(named) && named > 0 ? named : 5000;
 };
 
-export const out = (text = ''): void => void process.stdout.write(`${text}\n`);
+export const out = (text = ''): void => void process.stdout.write(`${plain(text)}\n`);
 
 export function currentUser(): string | null {
   try {

@@ -38,9 +38,6 @@ export function stageOf(s: OrderStatus): Stage {
   return s.workOrder?.authorization ? { kind: 'started' } : { kind: 'held' };
 }
 
-// Text without the characters that steer a terminal.
-export const plain = (text: string): string => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-
 export interface Placing {
   cwd: string;
   requester: string | null;
@@ -49,7 +46,7 @@ export interface Placing {
 
 export async function stayUntilStarted(orderId: string, { cwd, requester, call }: Placing): Promise<void> {
   // Much of it was written by an agent: nothing in it may move the cursor or rewrite what stands above.
-  const say = (text: string): void => void process.stdout.write(`${plain(text)}\n`);
+  const say = (text: string): void => void process.stdout.write(`${format.plain(text)}\n`);
   const everyMs = testTimes(process.env).wait_look_ms ?? LOOK_EVERY_MS;
   const leaving = new AbortController();
   const leave = (): void => leaving.abort();

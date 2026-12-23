@@ -3,7 +3,8 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { changedForm, filledForm } from '../../src/cli/format.ts';
-import { plain, stageOf } from '../../src/cli/placing.ts';
+import { plain } from '../../src/cli/format.ts';
+import { stageOf } from '../../src/cli/placing.ts';
 import type { OrderStatus, WorkOrder } from '../../src/core/contracts.ts';
 import { EMPTY_FORM, FormError, pathsNotToTouch, requestFromForm } from '../../src/core/order-form.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';

@@ -3,6 +3,7 @@
 import type { HostingService, InitOffer } from '../core/contracts.ts';
 import type { InitParams } from '../core/protocol.ts';
 import { placeWord, requestWord } from '../core/words.ts';
+import { plain } from './format.ts';
 import { ask, yesNo } from './interactive.ts';
 
 export type WhereAnswers = Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page'>;
@@ -14,7 +15,7 @@ export interface WhereOption {
   unknown?: string;
 }
 
-const out = (text = ''): void => void process.stdout.write(`${text}\n`);
+const out = (text = ''): void => void process.stdout.write(`${plain(text)}\n`);
 
 // What can be chosen where the project lies in a repository, and which of it is proposed: what was chosen before, else
 // the remote the main line follows, else this machine. Pure.

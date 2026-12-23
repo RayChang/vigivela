@@ -6,6 +6,7 @@ import { SCHEMA_VERSION, type DoctorFinding, type DoctorView } from '../core/con
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import { VERSION } from '../core/version.ts';
+import { plain } from './format.ts';
 
 const STOP_REMEDY = 'Stop it with "vigivela service stop"; the next command starts the new one.';
 
@@ -53,6 +54,6 @@ export async function cmdDoctor(args: string[]): Promise<number> {
   if (health.version !== VERSION && view.findings.length > 1) {
     view = { ...view, findings: view.findings.map((f) => (f.check === 'service' ? otherVersion(health.version, true) : f)) };
   }
-  process.stdout.write(parsed.values.json ? `${JSON.stringify(view, null, 2)}\n` : `${renderDoctor(view)}\n`);
+  process.stdout.write(parsed.values.json ? `${JSON.stringify(view, null, 2)}\n` : `${plain(renderDoctor(view))}\n`);
   return view.ready ? EXIT.ok : EXIT.failure;
 }

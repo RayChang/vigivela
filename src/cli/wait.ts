@@ -90,7 +90,7 @@ export async function cmdWait(args: string[]): Promise<number> {
       answeredAt = Date.now();
       const result = found(list, orderId);
       if (result) {
-        process.stdout.write(parsed.values.json ? `${JSON.stringify(result, null, 2)}\n` : `${format.ordersFound(result)}\n`);
+        process.stdout.write(parsed.values.json ? `${JSON.stringify(result, null, 2)}\n` : `${format.plain(format.ordersFound(result))}\n`);
         return EXIT.ok;
       }
       if (orderId === undefined && list.orders.every((o) => o.state === 'closed')) {

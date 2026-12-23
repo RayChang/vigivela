@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { createInterface, type Interface } from 'node:readline';
 import type { InitPreview } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import { numberedSources, preview as formatPreview } from './format.ts';
+import { numberedSources, plain, preview as formatPreview } from './format.ts';
 
 export interface InitChoices {
   exclude: string[];
@@ -45,7 +45,7 @@ function lineReader(rl: Interface): (prompt: string) => Promise<string | null> {
 // Let a person review what init found: leave sources out by number, add paths,
 // then confirm. Returns null when they decline or end the input.
 export async function reviewSources(preview: InitPreview): Promise<InitChoices | null> {
-  process.stdout.write(`${formatPreview(preview)}\n\n`);
+  process.stdout.write(`${plain(formatPreview(preview))}\n\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask = lineReader(rl);
   try {
@@ -87,7 +87,7 @@ export async function reviewSources(preview: InitPreview): Promise<InitChoices |
 export async function confirmDecision(summary: string, question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
   try {
-    process.stdout.write(`${summary}\n`);
+    process.stdout.write(`${plain(summary)}\n`);
     const answer = await lineReader(rl)(`${question} [y/N] `);
     return answer !== null && /^y(es)?$/i.test(answer.trim());
   } finally {
