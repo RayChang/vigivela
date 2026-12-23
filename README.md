@@ -9,12 +9,24 @@ This is version 0.2.3: it runs fully with Claude Code or Codex CLI signed in on 
 ## How it works
 
 1. **You submit a request.** `vigivela submit` stores it and prints an order ID. From then on the service has the order; your terminal or conversation can end.
-2. **The order is agreed before any work.** The coding agent reads the project and drafts an agreement: the criteria the result must meet, the files it may deliver and a budget. A question that would change the scope, the permissions or the result comes to you (`vigivela reply`), and nothing starts until you approve the agreement (`vigivela approve`).
+2. **The order is agreed before any work.** The coding agent reads the project and drafts an agreement: the criteria the result must meet, the files it may deliver and a budget. What is unclear is asked at once, in your terminal or later with `vigivela reply`. Nothing starts until you approve the agreement, or it meets the rules you accepted.
 3. **The work runs behind a wall.** The agent reads and edits a copy of the project inside a sandbox; it runs no commands and never sees your keys. Only changes inside the agreed deliverables are brought back; the review lists anything left out and why.
 4. **The result is checked against the agreement.** The service runs the checks you registered for the project (commands in `.vigivela/checks.json`, used only after you accept them) on the delivered version. A criterion that needs a judgment comes to you, or, where your project's policy allows it, goes to an evaluator, a separate call that did not do the work. Work that fails a criterion goes back with the reason.
-5. **The order closes with a report.** It closes successfully only when every required criterion passes on the final result. The report shows which criteria passed on the first delivery and on the final one, how often the work went back, what the order cost in tokens, and what remains open.
+5. **You take the result in.** In a project under git each order works on a branch of its own, and nothing of yours changes meanwhile. The finished result waits on that branch, or goes to GitHub, GitLab or another git host as a request that you merge. Its text says what was done, what could not be confirmed and how to try it. Without git, results are written into the project.
+6. **The order closes with a report.** The report shows which criteria passed on the first delivery and on the final one, how often the work went back, what the order cost in tokens, and what remains open.
 
-By default you decide at each of these points. A project policy (`.vigivela/policy.json`, in force only after you accept it) can let the service decide some of them under your rules and record each decision; accepting checks or a policy, a change of billing, a login and anything beyond what the policy allows still come to you.
+### Without you between the start and the result
+
+At `vigivela init` you can say yes to one question: may Vigivela start, check and deliver by itself? From then on you place an order, answer what is unclear, and meet it again as a finished result.
+
+- **A second look at every order.** After the first evaluator, a second one looks at the result: a stronger model where your plan has one, else the same with more effort. What it finds goes back to the worker.
+- **What cannot be confirmed is said.** A point that needs your eyes or a device does not stop the order. It is delivered as not confirmed, with how to try it.
+- **What is known to fail is never delivered.** Then, and where a login ended, more money would be spent, or something protected would change, the order stops and asks you.
+- **The merge is always yours.** It says that you took the result in. Whether it is right you find out by trying it (`vigivela open`), and a fault you find later is counted (`vigivela fault`, `vigivela numbers`).
+
+Two evaluators can miss the same fault, and neither opens your page in a browser. Try what matters before you merge it.
+
+Without that yes you decide at each of these points. A project policy (`.vigivela/policy.json`, in force only after you accept it) can let the service decide some of them under your rules and record each decision; accepting checks or a policy, a change of billing, a login and anything beyond what the policy allows still come to you.
 
 ## When to use it
 
@@ -28,9 +40,10 @@ It suits less well work you want to steer step by step, or a change whose succes
 
 - **Linux or macOS.**
 - **Bun** in the range `package.json` names: 1.3.14 up to the last 1.4 release, except 1.4.0. On the Mac where releases were measured, Bun 1.3.11 lost its environment behind the wall, and 1.3.12, 1.3.13 and 1.4.0 built executables that macOS stopped at once. Bun 1.5 is not supported yet: 1.5.0 fails three of the tests on Linux and on a Mac.
-- **Claude Code**, installed so that the service finds the program `claude` on its `PATH` (or names it with `VIGIVELA_CLAUDE`). A Claude subscription is enough; no API key is needed. Vigivela can also call the Anthropic API directly with a key of yours instead.
+- **Claude Code**, installed so that the service finds the program `claude` on its `PATH` (or names it with `VIGIVELA_CLAUDE`). A Claude subscription is enough; no API key is needed. Vigivela can also call the Anthropic API directly with a key of yours instead; results may be poorer that way, since no coding agent does the work.
 - **Codex CLI**, if you choose it instead: exactly version 0.179.0 (`codex --version` prints `codex-cli 0.179.0`), found on the service's `PATH` (or named with `VIGIVELA_CODEX`). It is paid for by a ChatGPT subscription (Plus or one of the Pro plans). It works only behind the sandbox wall, which is the default on both systems.
 - **On Linux**, for the default sandbox wall: `bubblewrap`, `socat` and `ripgrep`, and a kernel that allows unprivileged user namespaces. `vigivela setup` names what is missing and the command that installs it on your system.
+- **git**, for orders with a branch of their own and for requests. A project without git works too, and `vigivela init` can make a repository for it. Submodules and Git LFS are not supported yet.
 - **On macOS**, nothing more: the wall uses the system's `sandbox-exec`.
 
 ## Build from source
@@ -64,14 +77,22 @@ vigivela init
 vigivela submit "On the settings page, the Save button stays disabled after a valid change."
 ```
 
-`submit` prints the order ID. Keep it to follow the order:
+`init` shows what it found and asks where results go, which command starts the project's page, and whether Vigivela may deliver by itself. Each question has an answer proposed. For requests, plain `git` with the login you already have is enough; `gh` and `glab` are used only if you name them (`vigivela config delivery`).
+
+In a terminal `submit` stays until the work starts: it asks what is unclear and shows you the order as a form. Ctrl+C leaves earlier, and the order goes on. `vigivela submit --form` prints an empty form to fill in yourself. Keep the order ID to follow the order:
 
 ```sh
 vigivela list                 # the orders of this project
 vigivela status <orderId>     # state, the question or decision waiting for you, the next action
 vigivela wait <orderId>       # returns when the order needs you or is closed
+vigivela open <orderId>       # start the page of a finished result and look at it before you take it in
+vigivela take <orderId>       # take it into your main line on this machine, where it was not sent anywhere
 vigivela report <orderId>     # the closure report
+vigivela fault <orderId> "…"  # tell a fault you found after you took it in
+vigivela numbers              # how many of the last ten orders went without you, and how many had no fault
 ```
+
+`vigivela open` runs what the order made as your own programs run, outside the sandbox, and ends it with Ctrl+C.
 
 When an order waits for you, answer with `vigivela reply`, or decide with `approve`, `return`, `cancel`, `retry` or `fail`. `vigivela doctor` changes nothing and says what would block an order. `vigivela help` lists every command and option.
 
