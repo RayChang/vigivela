@@ -23,7 +23,7 @@ The user's word, 2026-12-23: "好，補上舊錯只提醒的規則，用 Mac 重
 - [x] Built, with unit tests and the drill of a returned work extended
 - [x] First verifier round: FAIL, three ways in which a fault of the order could be taken for an older one (two names for one file, text that is not UTF-8, an order open before the update), and "older" was taken without the changed lines having been told. All four closed.
 - [x] Second verifier round: PASS. Its remark that a correction run could move the mark from one finding to another is closed; a copy that fails together with a crash before the write is recorded stays open (both at once are needed)
-- [ ] Live: the 16 cases as orders that change a file (`live/build.py`), Claude Code and Codex
+- [x] Live: the 16 cases as orders that change a file (`live/build.py`), Claude Code and Codex
 - [x] The specification: this rule and the correction run of a role
 - [x] Whole suites at `885f172`: Linux 1508 pass, 25 skip, 0 fail, 283.73 s; Mac 1483 pass, 50 skip, 0 fail, 146.87 s; both exit 0
 
@@ -33,4 +33,6 @@ The 16 cases as orders that fill in one function of a file that is there (`live/
 
 What this does not show: before the rule 5 of the 8 clean ones were returned, but those orders wrote the whole file, so the smaller task has its part in the difference. No finding was marked as older in any answer, so that path has run only in the tests.
 
-The first 11 cases with Claude Code ended at the plan's 5-hour limit; the rest follow after it resets.
+## Live with Claude Code, 2026-12-23
+
+The same 16 (`live/claude.jsonl`, 68k tokens an order; the plan's 5-hour limit came after 11, the other 5 followed once it was reset). Bad: 8 of 8 returned, each for the planted fault. Clean: 5 allowed, 3 to a person (the criterion asks for behaviour no run had shown), none returned. No finding was marked as older here either.
