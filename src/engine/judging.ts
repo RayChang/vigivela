@@ -6,7 +6,7 @@
 import type { ArtifactRef, CheckEvidence, CommandRun, Criterion, CriterionReview, HumanCheck, WorkOrder } from '../core/contracts.ts';
 import type { ContextDocument } from '../executor/adapter.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
-import type { CriterionVerdict, JudgeAnswer, JudgeCriterion, JudgeFinding, JudgeRequest, JudgeResponse } from '../executor/roles.ts';
+import type { CriterionVerdict, JudgeAnswer, JudgeArtifact, JudgeCriterion, JudgeFinding, JudgeRequest, JudgeResponse } from '../executor/roles.ts';
 import type { CheckRunOutcome } from '../store/checks.ts';
 
 // The limits of the `run` tool.
@@ -50,7 +50,7 @@ export interface JudgeInput {
   roleCallId: string;
   workOrder: WorkOrder;
   criteria: JudgeCriterion[];
-  artifacts: ArtifactRef[];
+  artifacts: JudgeArtifact[];
   // The results of the review's other criteria.
   evidence: CriterionReview[];
   mayRun: boolean;
@@ -72,7 +72,7 @@ export function judgeRequest(input: JudgeInput): JudgeRequest {
     originalRequest: input.order.originalRequest,
     workOrder: input.workOrder,
     criteria: input.criteria.map((c) => ({ criterionId: c.criterionId, expected: c.expected, procedure: c.procedure })),
-    artifacts: input.artifacts.map((a) => ({ path: a.path, digest: a.digest, size: a.size })),
+    artifacts: input.artifacts.map((a) => ({ path: a.path, digest: a.digest, size: a.size, ...(a.changed ? { changed: a.changed } : {}) })),
     evidence: input.evidence,
     mayRun: input.mayRun,
     context: input.context,
@@ -138,11 +138,20 @@ function candidatePath(path: string, candidate: ReadonlySet<string>): string | n
   return null;
 }
 
+interface Placed {
+  faults: JudgeFinding[];
+  older: JudgeFinding[];
+  noted: JudgeFinding[];
+}
+
 // A finding counts when it lies in a file of the candidate. The worker may not
 // change another file, so a fault there would send the work back without end: it is only noted.
-function placed(findings: readonly JudgeFinding[], candidate: ReadonlySet<string>): { faults: JudgeFinding[]; noted: JudgeFinding[] } {
+// So is one that the evaluator says is older than the work, in a file that was there before it (`existed`).
+function placed(findings: readonly JudgeFinding[], candidate: ReadonlySet<string>, existed: ReadonlySet<string>): Placed {
   const own = findings.map((f) => ({ ...f, path: candidatePath(f.path, candidate) ?? f.path }));
-  return { faults: own.filter((f) => candidate.has(f.path)), noted: own.filter((f) => !candidate.has(f.path)) };
+  const older = (f: JudgeFinding): boolean => f.before === true && existed.has(f.path);
+  const inside = own.filter((f) => candidate.has(f.path));
+  return { faults: inside.filter((f) => !older(f)), older: inside.filter(older), noted: own.filter((f) => !candidate.has(f.path)) };
 }
 
 const told = (findings: readonly JudgeFinding[]): string => findings.map((f) => `${f.path}: ${f.what}`).join(' ');
@@ -158,16 +167,17 @@ export function judgedReviews(
   verdicts: readonly CriterionVerdict[],
   callRuns: readonly CallRun[],
   by: { actor: string; version: string | null; now: string },
-  beside: { findings: readonly JudgeFinding[]; candidate: readonly string[] } = { findings: [], candidate: [] },
+  beside: { findings: readonly JudgeFinding[]; candidate: readonly string[]; existed?: readonly string[] } = { findings: [], candidate: [] },
 ): { reviews: CriterionReview[]; judged: Judged[] } {
   const candidate = new Set(beside.candidate);
+  const existed = new Set(beside.existed ?? []);
   // One that names a criterion with no verdict here goes to the first: the fault is there whatever it was filed under.
   const judgedIds = new Set(verdicts.map((v) => v.criterionId));
-  const found = verdicts.map((v, i) => placed(beside.findings.filter((f) => f.criterionId === v.criterionId || (i === 0 && !judgedIds.has(f.criterionId))), candidate));
+  const found = verdicts.map((v, i) => placed(beside.findings.filter((f) => f.criterionId === v.criterionId || (i === 0 && !judgedIds.has(f.criterionId))), candidate, existed));
   const judged = verdicts.map((v, i): Judged => {
     const own = judgeVerdict(v, callRuns);
-    const { faults, noted } = found[i] as { faults: JudgeFinding[]; noted: JudgeFinding[] };
-    const aside = noted.length > 0 ? ` Seen outside the files of this work: ${told(noted)}` : '';
+    const { faults, older, noted } = found[i] as Placed;
+    const aside = `${older.length > 0 ? ` There before this work, and not held against it: ${told(older)}` : ''}${noted.length > 0 ? ` Seen outside the files of this work: ${told(noted)}` : ''}`;
     if (faults.length === 0) return { ...own, note: `${own.note}${aside}` };
     return { criterionId: v.criterionId, kind: 'fail', note: `${own.kind === 'fail' ? `${v.note} ` : ''}Broken beside the criterion: ${told(faults)}${aside}` };
   });

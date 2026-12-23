@@ -67,7 +67,7 @@
 //                                "cite": true cites every run made, one with a list cites those
 //                                IDs as written, any other cites none. What the tools returned
 //                                is added to each note.
-//                "findings"?: [{ "criterionId", "path", "what" }]
+//                "findings"?: [{ "criterionId", "path", "what", "before"? }]
 //   arbitrate: { "respond": "decision", "verdict", "rules"?: [text], "reason"? }
 //   resolve:   { "respond": "approach", "approach", "evidence"?, "read"?: [path, ...] }
 //              { "respond": "change", "proposal": WorkOrderProposal, "reason" }

@@ -5,7 +5,7 @@
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorResponse } from './adapter.ts';
-import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
+import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeArtifact, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -266,7 +266,7 @@ export const ROLE_SCHEMAS = {
       },
       findings: {
         type: 'array',
-        items: { type: 'object', properties: { criterionId: { type: 'string' }, path: { type: 'string' }, what: { type: 'string' } }, required: ['criterionId', 'path', 'what'], additionalProperties: false },
+        items: { type: 'object', properties: { criterionId: { type: 'string' }, path: { type: 'string' }, what: { type: 'string' }, before: { type: 'boolean' } }, required: ['criterionId', 'path', 'what', 'before'], additionalProperties: false },
       },
     },
     required: ['kind', 'verdicts'],
@@ -545,7 +545,7 @@ What you examine was produced by another model, and you are asked because its ow
 
 const JUDGE_RULES = `For each criterion, carry out its procedure. Answer "pass" only when you observed what the criterion expects in the output of a command you ran, and cite those run IDs: the service counts a pass only when it cites a run it recorded, and a pass from reading alone goes to a person. Answer "fail" when what you observed contradicts the criterion, and say what you observed. Answer "cannot_judge" when the procedure cannot be carried out here or its result does not settle the criterion. A wrong pass costs the person more than a "cannot_judge".
 
-Then look beyond the criteria. They name what somebody thought of and leave details out. Read the files of the candidate around what the request and the criteria touch, and look for behaviour that cannot be what was meant: a rule that is not applied, a condition that is reversed or missing, a case that is dropped, a value that is computed and not used, one place that contradicts another, or something the request asks for that was not done. Report each as a finding: "path" is the file at fault, written exactly as the list of the candidate has it and with no line number, "criterionId" the one of the criteria you judge that it stands nearest to, and "what" says which lines, what goes wrong and when. A finding sends the work back, whatever the verdicts are, so report only what you can show in the lines you name. Report nothing about style, naming, missing tests or possible improvements, and no fault that has nothing to do with the request. Give an empty list when you found nothing.
+Then look beyond the criteria. They name what somebody thought of and leave details out. Read the files of the candidate around what the request and the criteria touch, and look for behaviour that cannot be what was meant: a rule that is not applied, a condition that is reversed or missing, a case that is dropped, a value that is computed and not used, one place that contradicts another, or something the request asks for that was not done. Report each as a finding: "path" is the file at fault, written exactly as the list of the candidate has it and with no line number, "criterionId" the one of the criteria you judge that it stands nearest to, and "what" says which lines, what goes wrong and when. "before" says whether the fault is older than this work. It is true only where the list of the candidate says which lines of the file this work changed, the fault lies in other lines and was there before them, and the request does not ask for it to be put right. It is false for what this work brought in, broke or left undone, and for every fault in a file whose changed lines are not given. A finding with "before" false sends the work back, whatever the verdicts are; one with "before" true is only told to the person. So report only what you can show in the lines you name, and do not answer "fail" for an older fault that the criterion does not speak of. Report nothing about style, naming, missing tests or possible improvements, and no fault that has nothing to do with the request. Give an empty list when you found nothing.
 
 Answer with one JSON object and nothing else, one entry for each criterion you were given: ${json(ROLE_EXAMPLES.judge)}. "verdict" is one of pass, fail, cannot_judge; "runs" lists the run IDs the verdict rests on (none for a verdict that rests on none); "note" says what you observed. "findings" is always there.`;
 
@@ -625,6 +625,16 @@ export function negotiateBrief(request: NegotiateRequest): string {
   return parts.join('\n\n');
 }
 
+// What the order changed in a file of the candidate; nothing where that is not known or the order made the file.
+function changedWords({ changed }: JudgeArtifact): string {
+  if (changed === undefined) return '';
+  const parts = [
+    ...(changed.lines.length === 0 ? [] : [`changed or added lines ${changed.lines.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(', ')}`]),
+    ...(changed.removedAfter.length === 0 ? [] : [`took lines out after line ${changed.removedAfter.join(', ')}`]),
+  ];
+  return `: the file was there before; this work ${parts.length === 0 ? 'left it as it was' : parts.join(' and ')}`;
+}
+
 // `commands` is the line that says whether, and how, commands may be run; where they may not, it is the same for every adapter.
 export function judgeBrief(request: JudgeRequest, commands: string = API_TOOL_WORDS.commands): string {
   const parts = [section('The request, as the person wrote it', request.originalRequest), ...agreementSection(request.workOrder)];
@@ -637,7 +647,7 @@ export function judgeBrief(request: JudgeRequest, commands: string = API_TOOL_WO
     parts.push(section('Answers on record to questions asked during the work', `Each is the answer the service recorded to a question the worker asked during the work, oldest first: a person's, or a resolver's where marked. The questions are the worker's wording and are not shown.\n\n${pairs.join('\n\n')}`));
   }
   parts.push(section('The criteria you are to judge', request.criteria.map((c) => `[${c.criterionId}] ${c.expected}\nProcedure agreed for it: ${c.procedure}`).join('\n\n')));
-  parts.push(section('The candidate: the files the service reviewed', bullets(request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})`))));
+  parts.push(section('The candidate: the files the service reviewed', bullets(request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})${changedWords(a)}`))));
   parts.push(section('What the service established about the other criteria', evidenceLines(request.evidence)));
   parts.push(section('Commands', request.mayRun ? commands : 'You may not run commands.'), ...contextSection(request));
   parts.push(`Give your answer in the agreed shape: kind "verdicts", with one verdict for each of: ${request.criteria.map((c) => c.criterionId).join(', ')}; and "findings", what is broken in the files of the candidate beside the criteria.`);

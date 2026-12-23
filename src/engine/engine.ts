@@ -76,6 +76,7 @@ import {
   type ArbitrateRequest,
   type ArbitrateResponse,
   type ArbiterTools,
+  type JudgeArtifact,
   type JudgeRequest,
   type JudgeResponse,
   type JudgeTools,
@@ -180,6 +181,7 @@ import { realPath, recordedWalls, within, type Wall, type WallView } from './wal
 import { checkWarnings, draftProblems, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
+import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { closeOrder } from './report.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -430,6 +432,8 @@ export class Engine {
   private readonly faults: ReadonlySet<Fault>;
   private readonly workBase: string;
   private readonly canaryBase: string;
+  // The files of open orders as each order found them (before.ts).
+  private readonly beforeBase: string;
   private readonly wall: Wall;
   // The service's own directories, which no executor is given.
   private readonly serviceDirs: readonly string[];
@@ -492,6 +496,7 @@ export class Engine {
     this.faults = options.faults ?? new Set();
     this.workBase = options.workBase;
     this.canaryBase = options.canaryBase ?? join(dirname(options.workBase), 'canaries');
+    this.beforeBase = join(dirname(options.workBase), 'before');
     this.wall = options.wall;
     this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
@@ -702,6 +707,7 @@ export class Engine {
   // in: the attempt of an open order that was not applied yet. Any other is
   // left over (its attempt is unknown, was applied, or its order closed).
   private removeStaleWorkCopies(): void {
+    this.dropStaleBefores();
     if (!existsSync(this.workBase)) return;
     const open = new Set(listOpenOrderIds(this.db));
     for (const name of readdirSync(this.workBase)) {
@@ -1438,7 +1444,10 @@ export class Engine {
 
   private async advance(orderId: string): Promise<void> {
     const row = getOrderById(this.db, orderId);
-    if (!row || row.state === 'closed') return;
+    if (!row || row.state === 'closed') {
+      this.dropStaleBefores();
+      return;
+    }
     const config = { configurable: { thread_id: threadId(row.orderId, row.revision) }, recursionLimit: 200 };
     const saved = await this.saver.getTuple(config);
     if (!saved) {
@@ -2394,6 +2403,7 @@ export class Engine {
       this.log(`order ${order.orderId}: refused a write of ${rel} by claim ${claim.claimId} (fence ${claim.fence}): ${(error as Error).message}`);
       throw error;
     }
+    this.keepBefore(order.orderId, root, rel);
     try {
       const target = resolveForWrite(root, rel);
       const temp = join(dirname(target), `.${basename(target)}.${newId('tmp')}`);
@@ -2439,6 +2449,44 @@ export class Engine {
       });
     });
     return ref;
+  }
+
+  // Keep a file as the order found it, before the order first changes it. The work does not fail for it: without the
+  // copy, the evaluator is not told what the order changed there.
+  private keepBefore(orderId: string, root: string, rel: string): void {
+    try {
+      keepBefore(this.beforeBase, orderId, root, rel);
+    } catch (error) {
+      this.log(`order ${orderId}: ${rel} could not be kept as it was before the work: ${(error as Error).message}`);
+    }
+  }
+
+  // The files of the candidate with what the order changed in each, as far as that is known.
+  private withChanges(orderId: string, root: string, artifacts: readonly ArtifactRef[]): JudgeArtifact[] {
+    return artifacts.map((a) => {
+      const before = readBefore(this.beforeBase, orderId, a.path);
+      if (before === null) return a;
+      try {
+        const now = readFileSync(resolveForRead(root, a.path));
+        const changed = digestOf(now) === a.digest ? changedLines(before, now) : null;
+        return changed === null ? a : { ...a, changed };
+      } catch {
+        return a;
+      }
+    });
+  }
+
+  // What was kept for an order that is closed goes.
+  private dropStaleBefores(): void {
+    for (const orderId of keptOrders(this.beforeBase)) {
+      const order = getOrderById(this.db, orderId);
+      if (order && order.state !== 'closed') continue;
+      try {
+        dropBefore(this.beforeBase, orderId);
+      } catch (error) {
+        this.log(`order ${orderId}: what was kept of its files could not be removed: ${(error as Error).message}`);
+      }
+    }
   }
 
   // Whether an executor's write to `rel` is allowed under the approved
@@ -2645,6 +2693,7 @@ export class Engine {
         continue;
       }
       transaction(this.db, () => checkWriteClaim(this.db, claim.claimId));
+      this.keepBefore(row.orderId, root, path);
       try {
         unlinkSync(resolveForRead(root, path));
       } catch (error) {
@@ -3483,6 +3532,7 @@ export class Engine {
         });
       }
     });
+    if (loadOrder(this.db, row.orderId).state === 'closed') this.dropStaleBefores();
     return {};
   }
 
@@ -3561,6 +3611,7 @@ export class Engine {
       const askedIds = new Set(asked.map((c) => c.criterionId));
       const mayRun = rules.acceptance.evaluatorMayRun;
       let roots = (): string[] => [];
+      const told = this.withChanges(row.orderId, root, artifacts);
       const call = await this.callRole({
         row,
         executor,
@@ -3573,7 +3624,7 @@ export class Engine {
             roleCallId,
             workOrder: { ...workOrder, authorization: grant },
             criteria: asked,
-            artifacts,
+            artifacts: told,
             evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
             mayRun,
             context: documents,
@@ -3609,7 +3660,7 @@ export class Engine {
       const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
         .filter((r) => r.roleCallId === call.callId)
         .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
-      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path) });
+      const { reviews, judged } = judgedReviews(response.verdicts, runs, { actor: roleActor('judge', call.executor, call.model), version: versionLabel(artifacts), now }, { findings: response.findings ?? [], candidate: artifacts.map((a) => a.path), existed: artifacts.map((a) => a.path).filter((path) => readBefore(this.beforeBase, call.orderId, path) !== null) });
       // The criteria the evaluator judged take its results; every other keeps what the checks gave.
       return { criteria: mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null, conclusion: judgmentConclusion(judged, leftToPerson(workOrder)), failure: null };
     }

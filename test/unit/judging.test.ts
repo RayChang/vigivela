@@ -165,6 +165,15 @@ test('a finding in a file of the candidate fails the criterion it stands nearest
   assert.deepEqual(reviews.map(failedBeside), [true, true, false, false, false]);
 });
 
+test('a finding older than the work is told and does not fail the criterion, but only in a file known to have been there', () => {
+  const old = (path: string) => ({ criterionId: 'P', path, what: 'Line 3.', before: true as const });
+  const became = (existed: string[], ...findings: (Omit<ReturnType<typeof old>, 'before'> & { before?: true })[]) =>
+    judgedReviews([verdict('P', 'pass', ['run_ok'])], [done('run_ok')], { actor: 'e', version: 'v', now: '' }, { findings, candidate: ['src/a.ts', 'src/new.ts'], existed }).judged[0];
+  assert.deepEqual(became(['src/a.ts'], old('src/a.ts:3')), { criterionId: 'P', kind: 'pass', runs: 1, note: 'P noted There before this work, and not held against it: src/a.ts: Line 3.' });
+  assert.equal(became(['src/a.ts'], old('src/new.ts'))?.kind, 'fail');
+  assert.equal(became(['src/a.ts'], old('src/a.ts'), { criterionId: 'P', path: 'src/a.ts', what: 'Line 9.' })?.kind, 'fail');
+});
+
 test('a finding still counts when its path is whole, quoted or followed by a line number, and when it is filed under a criterion that was not judged', () => {
   const answer = (...paths: string[]) => ({ kind: 'verdicts' as const, verdicts: [verdict('P', 'pass', ['run_ok'])], findings: paths.map((path) => ({ criterionId: 'A', path, what: 'x' })), usage: [] });
   const pathsOf = (...paths: string[]) => {

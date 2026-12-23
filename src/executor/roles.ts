@@ -137,12 +137,22 @@ export interface JudgeCriterion {
   procedure: string;
 }
 
+// What the order changed in a file that was there before it, in the lines of the file as it is now: from and to, both
+// counted, and the lines after which something was taken out (0: at the start).
+export interface ChangedLines {
+  lines: [number, number][];
+  removedAfter: number[];
+}
+
+// `changed` is absent for a file the order made, and where the service does not know what the file was before.
+export type JudgeArtifact = ArtifactRef & { changed?: ChangedLines };
+
 export interface JudgeRequest extends RoleRequestBase {
   purpose: 'judge';
   workOrder: WorkOrder;
   criteria: JudgeCriterion[];
-  // The candidate: the versions of the submitted files the review read.
-  artifacts: ArtifactRef[];
+  // The candidate: the versions of the submitted files the review read, and what the order changed in each.
+  artifacts: JudgeArtifact[];
   // What the service established about the other criteria in this review.
   evidence: CriterionReview[];
   // Whether the owner's rules let the evaluator run commands on the candidate.
@@ -180,6 +190,8 @@ export interface JudgeFinding {
   criterionId: string;
   path: string;
   what: string;
+  // The fault was in the file before the order. Counted only where the service knows the file was there.
+  before?: true;
 }
 
 // `findings` is absent in an answer stored before the evaluator was asked for them.
@@ -468,10 +480,12 @@ export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>, c
   // Several findings may stand nearest to one criterion.
   const findings = list(value.findings, 'findings').map((item, i): JudgeFinding => {
     if (!isRecord(item)) fail(`findings[${i}] must be an object`);
+    if (item.before !== undefined && item.before !== null && typeof item.before !== 'boolean') fail(`findings[${i}].before must be true or false`);
     return {
       criterionId: text(item.criterionId, `findings[${i}].criterionId`),
       path: text(item.path, `findings[${i}].path`),
       what: text(item.what, `findings[${i}].what`),
+      ...(item.before === true ? { before: true as const } : {}),
     };
   });
   return { kind: 'verdicts', verdicts, ...(findings.length > 0 ? { findings } : {}), usage };
@@ -570,5 +584,7 @@ export function changedByCorrection(first: Record<string, unknown>, second: Reco
     if (now !== 'fail' && before.includes('fail')) return `the corrected answer no longer fails ${JSON.stringify(verdict.criterionId)}`;
   }
   if (records(second.findings).length < records(first.findings).length) return 'the corrected answer dropped a finding';
+  const old = (answer: Record<string, unknown>): number => records(answer.findings).filter((f) => f.before === true).length;
+  if (old(second) > old(first)) return 'the corrected answer calls a finding older than the work, which the first did not';
   return null;
 }

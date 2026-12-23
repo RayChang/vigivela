@@ -8,7 +8,7 @@
 import { afterEach, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ErrorRecord, OrderStatus } from '../../src/core/contracts.ts';
@@ -323,18 +323,19 @@ test('the run tool refuses an empty command and a twenty-first run in one call; 
 
 // --- 3. A fail returns the work ------------------------------------------------------------------
 
-test('a fail returns the work with the evaluator\'s note in the worker\'s next request, and so does a finding beside the criteria that pass; the next candidate passes and the order closes', async () => {
+test('a fail returns the work with the evaluator\'s note in the worker\'s next request, and so does a finding beside the criteria that pass; one older than the work does not: the candidate passes and the order closes', async () => {
   const { executorScript, requests } = await recording([
     scenario('fail then pass', {
-      execute: [artifacts('alpha rude\n'), artifacts('alpha torn\n'), artifacts('alpha kind\n')],
+      execute: [artifacts('older\nalpha rude\n'), artifacts('older\nalpha torn\n'), artifacts('older\nalpha kind\n')],
       judge: [
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor({ criterionId: 'H', verdict: 'fail', cite: true, note: 'It is rude.' }) },
         { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'result.txt', what: 'Line 1 breaks off.' }] },
-        { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()) },
+        { respond: 'verdicts', run: CAT, verdicts: verdictsFor(passH()), findings: [{ criterionId: 'H', path: 'result.txt', what: 'Line 1 is misspelt.', before: true }] },
       ],
     }),
   ]);
   const d = await setup(executorScript, rules());
+  writeFileSync(join(d.project, 'result.txt'), 'older\n');
   const orderId = await submit(d, 'fail then pass');
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');
@@ -371,6 +372,11 @@ test('a fail returns the work with the evaluator\'s note in the worker\'s next r
   assert.deepEqual(failed, { result: 'fail', reviewer: 'evaluator:scripted:default' });
   // The evaluator is told, in each call, what it is judging now (a new call number).
   assert.deepEqual(judgeRequests(requests).map((r) => r.call), [1, 2, 3]);
+  // And what the order changed since it began, not since the candidate before. The person reads of the older fault in the report.
+  assert.deepEqual(judgeRequests(requests).map((r) => (r.artifacts as { changed?: unknown }[]).map((a) => a.changed)), Array(3).fill([{ lines: [[2, 2]], removedAfter: [] }]));
+  assert.match(review?.finalReview?.criteria.find((c) => c.criterionId === 'H')?.evidence?.observed ?? '', /There before this work, and not held against it: result\.txt: Line 1 is misspelt\./);
+  // What was kept of the file for that goes with the order.
+  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'before')), []);
 });
 
 // --- 4. What stays with a person --------------------------------------------------------------------

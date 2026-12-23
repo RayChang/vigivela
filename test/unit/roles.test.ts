@@ -84,6 +84,10 @@ test('the evaluator at acceptance gives a verdict for criteria it was asked abou
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [finding, finding] }, asked), { kind: 'verdicts', verdicts: [], findings: [finding, finding], usage: [] });
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [] }, asked), { kind: 'verdicts', verdicts: [], usage: [] });
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [{ ...finding, criterionId: 'A' }] }, asked), { kind: 'verdicts', verdicts: [], findings: [{ ...finding, criterionId: 'A' }], usage: [] });
+  // Only a plain "true" makes a fault older than the work.
+  const older = (before: unknown) => parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [{ ...finding, before }] }, asked);
+  assert.deepEqual([true, false, null].map((b) => { const r = older(b); return r.kind === 'verdicts' && r.findings?.[0]?.before; }), [true, undefined, undefined]);
+  assert.throws(() => older('yes'), /findings\[0\]\.before must be true or false/);
   assert.throws(() => parseJudgeResponse({ kind: 'verdicts', verdicts: [], findings: [{ ...finding, what: ' ' }] }, asked), /findings\[0\]\.what must not be empty/);
   // A criterion it leaves out has no verdict: that is in shape.
   assert.deepEqual(parseJudgeResponse({ kind: 'verdicts', verdicts: [] }, asked), { kind: 'verdicts', verdicts: [], usage: [] });
@@ -571,6 +575,7 @@ test('a corrected answer may put right how something was said, and decide nothin
     [said([v('A', 'pass'), v('A', 'fail')]), said([v('A', 'pass')]), /passes "A"/],
     [said([v('A', 'fail')]), said([v('A', 'cannot_judge')]), /no longer fails "A"/],
     [said([v('A', 'pass')], [{}, {}]), said([v('A', 'pass')], [{}]), /dropped a finding/],
+    [said([v('A', 'pass')], [{ before: false }]), said([v('A', 'pass')], [{ before: true }]), /older than the work/],
     [{ kind: 'agree' }, { kind: 'object' }, /changed the kind from "agree" to "object"/],
     [{ kind: 'decision', verdict: 'Deny' }, { kind: 'decision', verdict: 'deny' }, null],
     [{ kind: 'decision', verdict: 'perhaps' }, { kind: 'decision', verdict: 'allow' }, /changed the verdict from "perhaps" to "allow"/],
