@@ -23,9 +23,9 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 - [x] README opening; usage of `setup`, `login`, `logout`
 - [x] Release notes drafted (`release-notes.md`), the other branch's fixes marked as pending
 - [x] The other branch on `develop` (`5acf427`, the owner's word); rebase; its fixes into the notes
-- [ ] The start of the service slowed by Codex (Results): the owner decides on the remedy before the release
+- [x] The start of the service slowed by Codex (Results): the owner's word on the remedy, "好，照建議修，放進 0.2.0"; built (`4af3659`)
 - [x] Upgrade tried: a `v0.1.0` state opened by 0.2.0, and the old program refusing the new database
-- [ ] Verifier (fresh context)
+- [x] Verifier (fresh context) on `4af3659`: PASS; the new tests are red with the source before it. Its one remark: a Codex that never answers holds the lists of all coding agents up for the 30 s of the check
 - [ ] Whole suites on Linux and the Mac at the release commit, budget green
 - [ ] Pre-push scan; push to `develop`; on the owner's word: tag, `main`, GitHub release
 
@@ -35,3 +35,6 @@ The owner's word, 2026-12-23: "好，先修試跑問題然後去查看 vigivela-
 - **Codex slows the start of the service (2026-12-23 ~09:30, measured).** From the start of the built service to "listening", its state isolated, two runs each: the Mac 191 to 194 ms without Codex and 3265 to 3306 ms with it; Linux 160 to 189 ms and 409 to 417 ms. On the Mac the copy itself takes 0 ms (a clone); the first run of the copy takes 3.0 to 3.2 s and the second 20 ms, while the installed program takes 12 to 15 ms. So the time goes with the first run of a new file, most likely macOS's own check of it (not proved). On Linux it is the copy of 299 MB (196 ms).
   - The version check has a limit of 5 s (`stageNativeCodexPolicy`), so a slower or busy Mac could pass it, and Codex would then be reported as unusable. Not seen, only read.
   - Proposed: the service listens first and prepares Codex beside it, and whatever needs Codex waits for the preparation; the limit of the check goes up. Not chosen: keeping one copy between starts, which leaves about 300 MB on Linux and needs a check that the copy is still the installed program.
+- **Codex prepared beside the work (2026-12-23, `4af3659`), measured the same way.** To "listening" with Codex: the Mac 192 and 194 ms, Linux 195 and 180 ms; without it 193 ms on the Mac (the first run of the new build, 1407 ms, left out) and 149 to 184 ms on Linux. `vigivela doctor` right after the start of a service on the Mac took 3.1 s, the next 0.02 s, and both gave the same true answer about Codex.
+  - What waits in those seconds: a call to Codex, its sign-in and sign-out, the look for a wall, and whatever lists every coding agent (`doctor`, `config`, and Claude Code's own sign-in, which asks the same list for its program).
+  - The version check may take 30 s; a stop of the service breaks it off, with its process and its copy gone.

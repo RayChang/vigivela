@@ -8,7 +8,7 @@ Vigivela now works with a second coding agent: besides Claude Code, Codex CLI ca
 - **An audit trail of each call.** The service keeps what each call was sent, with every context document named by its path and digest, and the agent's way through it: its messages, its tool calls with their input, and the size of each tool's result and whether it failed. What it keeps is masked and compressed. The store is kept within 2 GiB on a machine, and the oldest closed work goes first. Each sign-in and sign-out records what it did, and the account before and after it as a keyed fingerprint.
 - **What a check does not cover.** A registered check may carry `doesNotCover`: what passing it does not show, in the owner's words. `vigivela checks`, `status` and `report` show it.
 - **How an order was closed.** Every delivery report says who closed the order: accepted by the service's review, or approved, cancelled or failed by a person. It also names what held the order at that moment.
-- **A faster start.** The executable is compiled with bytecode.
+- **A faster start.** The executable is compiled with bytecode. Codex is made ready while the service already works: only what needs Codex waits for it, about 3 s after a start on a Mac.
 
 ## Fixes
 
