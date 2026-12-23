@@ -63,6 +63,18 @@ async function choose(d: Drill, ...more: string[]): Promise<InitResult> {
   return init.json<InitResult>();
 }
 
+// `vigivela init` in a terminal, each question met with its answer. What it showed.
+async function answered(d: Drill, answers: readonly (readonly [string | RegExp, string])[]): Promise<string> {
+  const session = openTerminal(d.sb, d.project, ['init']);
+  for (const [question, answer] of answers) {
+    await session.waitFor(question);
+    session.send(`${answer}\n`);
+  }
+  const ended = await session.end();
+  assert.equal(ended.code, 0, ended.stdout);
+  return ended.stdout;
+}
+
 async function approved(d: Drill, request: string): Promise<string> {
   const orderId = await submit(d, request);
   const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
@@ -286,7 +298,20 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   const server = httpGit(join(d.sb.base, 'srv'), null);
   addCleanup(() => Promise.resolve(server.stop()));
   git(d.project, 'remote', 'set-url', 'origin', `${server.web}/owner/app.git`);
-  await choose(d, '--service', 'github');
+  if (hasScript) {
+    // The owner answers init in a terminal. A repository Vigivela cannot work in is told with the reason, and nothing about branches is asked.
+    const SOURCES = [['Enter to finish): ', ''], [/Use these sources [^?]*\? \[Y\/n\] /, '']] as const;
+    git(d.project, 'config', 'core.sparseCheckout', 'true');
+    const cannot = await answered(d, SOURCES);
+    assert.match(cannot, /cannot have a git branch of their own now: The repository is checked out in part \(a sparse checkout\), which is not supported yet\.\s+So results go straight into this directory/);
+    assert.doesNotMatch(cannot, /Where do finished orders go|Which command starts/);
+    git(d.project, 'config', '--unset', 'core.sparseCheckout');
+    // The name of the host does not say which service it is, so that is asked. Who has no login can read what is there.
+    const told = await answered(d, [...SOURCES, [/1\. 127\.0\.0\.1, owner\/app: each order [^]*\(Enter takes 1\): /, ''], [/Which service is 127\.0\.0\.1\?[^]*\(Enter takes 3\): /, '1'], ['(Enter: it has no page): ', ''], [/May Vigivela start, check and deliver[^]*\[Y\/n\] /, 'n']]);
+    assert.match(told, /owner\/app at GitHub can be read by anybody, and so can every pull request made there/);
+    const { delivery } = (await runCli(d.sb, d.project, ['config', '--json'])).json<ConfigView>();
+    assert.deepEqual([delivery.way, delivery.way === 'request' ? [delivery.mainLine, delivery.remote.name, delivery.remote.service] : null], ['request', ['main', 'origin', 'github']]);
+  } else await choose(d, '--service', 'github');
   gh.fail('To get started with GitHub CLI, please run:  gh auth login');
   const named = (...args: string[]): ReturnType<typeof runCli> => runCli(d.sb, d.project, ['config', 'delivery', ...args, '--json']);
   assert.match((await named('gh')).json<ErrorRecord>().error.message, /^Nothing was changed: gh: To get started with GitHub CLI, please run: {2}gh auth login\.$/);
