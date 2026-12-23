@@ -12,6 +12,7 @@ import { execFile } from 'node:child_process';
 import { constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
+import type { Found } from './secret-search.ts';
 import { samePath } from './wall.ts';
 
 const TIMEOUT_MS = 120_000;
@@ -157,17 +158,20 @@ export interface NotInOrder {
   fileCount: number;
   // The branch the owner is on where it is not the main line; null on the main line. '' when they are on no branch.
   otherBranch: string | null;
+  // How many commits of the main line on this machine the order's start lacks.
+  commits: number;
 }
 
-// What of the owner's work an order placed now does not see. Vigivela's own
+// What of the owner's work an order that starts from the commit `base` does not see. Vigivela's own
 // files are not named: they are read in the project itself.
-export async function notInOrder(root: string, mainLine: string, limit = 20): Promise<NotInOrder> {
+export async function notInOrder(root: string, mainLine: string, base: string, limit = 20): Promise<NotInOrder> {
   const listed = parts(await gitOrThrow(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal', '--', '.', ':(exclude).vigivela']));
   const prefix = (await gitOrThrow(root, ['rev-parse', '--show-prefix'])).trim();
   const files = listed.map((line) => line.slice(3)).map((path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path));
   const on = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
   const branch = on.code === 0 ? on.stdout.trim() : '';
-  return { files: files.slice(0, limit), fileCount: files.length, otherBranch: branch === mainLine ? null : branch };
+  const commits = Number((await gitOrThrow(root, ['rev-list', '--count', `${base}..${branchRef(mainLine)}`])).trim());
+  return { files: files.slice(0, limit), fileCount: files.length, otherBranch: branch === mainLine ? null : branch, commits };
 }
 
 // --- The directory of an order ----------------------------------------------------
@@ -226,12 +230,17 @@ const samePlace = (a: string, b: string): boolean => {
 };
 
 // Delete the branch of an order that holds nothing of its own: it is where the order
-// started, or the main line holds all of it. Whether it was deleted.
-export async function dropEmptyBranch(root: string, branch: string, base: string, mainLine: string): Promise<boolean> {
+// started, one of `lines` (refs of the main line) holds all of it, or it is at `merged`, a commit whose changes the main
+// line was seen to hold under another ID. Whether it was deleted.
+export async function dropEmptyBranch(root: string, branch: string, base: string, lines: readonly string[], merged: string | null = null): Promise<boolean> {
   const at = await commitOf(root, branchRef(branch));
   if (at === null) return true;
-  const main = await commitOf(root, branchRef(mainLine));
-  if (at !== base && !(main !== null && (await isAncestor(root, at, main)))) return false;
+  let held = at === base || at === merged;
+  for (const line of lines) {
+    const main = held ? null : await commitOf(root, line);
+    held ||= main !== null && (await isAncestor(root, at, main));
+  }
+  if (!held) return false;
   // With the commit that was looked at: a branch that moved meanwhile stays.
   return (await git(root, ['update-ref', '-d', branchRef(branch), at])).code === 0;
 }
@@ -305,12 +314,16 @@ export interface CommitResult {
   made: boolean;
   // Files among them that git ignores, which are therefore not in the branch.
   ignored: string[];
+  // What `inspect` found in the change; nothing was committed then.
+  found: Found[];
 }
+
+export type Inspect = (patch: string) => Promise<Found[]>;
 
 // Commit `paths` (relative to the project, written or removed by the order) on
 // the order's branch, and nothing else that may lie in the tree. A second call
-// with nothing new makes no commit.
-export async function commitPaths(project: string, paths: readonly string[], message: string): Promise<CommitResult> {
+// with nothing new makes no commit. `inspect` is shown the change first (as a patch), and may stop it.
+export async function commitPaths(project: string, paths: readonly string[], message: string, inspect: Inspect | null = null): Promise<CommitResult> {
   const wanted = [...new Set(paths)].sort();
   const ignored = wanted.length === 0 ? [] : parts((await git(project, ['check-ignore', '-z', '--stdin'], { input: wanted.map((p) => `${p}\0`).join('') })).stdout);
   const tracked = new Set(wanted.length === 0 ? [] : parts(await gitOrThrow(project, ['--literal-pathspecs', 'ls-files', '-z', '--', ...wanted])));
@@ -320,8 +333,20 @@ export async function commitPaths(project: string, paths: readonly string[], mes
     await gitOrThrow(project, ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'], known.map((p) => `${p}\0`).join(''));
   }
   const staged = (await git(project, ['diff', '--cached', '--quiet'])).code !== 0;
-  if (staged) await gitOrThrow(project, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
-  return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged, ignored: ignored.filter((path) => existsAsEntry(join(project, path))) };
+  const found = staged && inspect !== null ? await inspect(await gitOrThrow(project, ['diff', '--cached', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames'])) : [];
+  if (found.length > 0) await gitOrThrow(project, ['reset', '--quiet']);
+  else if (staged) await gitOrThrow(project, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
+  return { commit: (await gitOrThrow(project, ['rev-parse', 'HEAD'])).trim(), made: staged && found.length === 0, ignored: ignored.filter((path) => existsAsEntry(join(project, path))), found };
+}
+
+// Take back the commits of an order's branch that nobody else has, down to `to`; their changes stay in the files. The
+// next commit then holds them all, and nothing that was put right later is sent along. Where one of them is a merge,
+// it holds work of others too, and nothing is taken back.
+export async function rollUp(tree: string, to: string): Promise<void> {
+  const head = await commitOf(tree, 'HEAD');
+  if (head === null || head === to || !(await isAncestor(tree, to, head))) return;
+  if ((await gitOrThrow(tree, ['rev-list', '--merges', '--max-count=1', `${to}..${head}`])).trim() !== '') return;
+  await gitOrThrow(tree, ['reset', '--soft', to]);
 }
 
 // What was changed in an order's tree and is in no commit: the owner may have
@@ -348,6 +373,35 @@ export type TakeResult =
   // git refused to move the main line. Nothing was changed.
   | { kind: 'refused'; detail: string };
 
+export type JoinResult = { kind: 'joined'; commit: string } | { kind: 'conflict'; files: string[] } | { kind: 'refused'; detail: string };
+
+// Merge a commit into an order's branch, in the order's own directory. A conflict is undone.
+export async function joinInto(at: OrderTree, commit: string, called: string): Promise<JoinResult> {
+  const merge = await git(at.tree, ['merge', '--no-edit', '--ff', '--no-gpg-sign', '--no-verify', '-m', `Merge ${called} into ${at.branch}`, commit]);
+  if (merge.code === 0) return { kind: 'joined', commit: (await gitOrThrow(at.tree, ['rev-parse', 'HEAD'])).trim() };
+  const files = parts((await git(at.tree, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout);
+  await git(at.tree, ['merge', '--abort']);
+  return files.length > 0 ? { kind: 'conflict', files } : { kind: 'refused', detail: `${called} could not be brought into the order: ${sentence(merge)}` };
+}
+
+// The files in which two commits clash, asked of git without a directory to try it in; none where it cannot tell.
+// git before 2.38 tells only of clashes inside a file.
+export async function clashBetween(root: string, ours: string, theirs: string): Promise<string[]> {
+  const full = await git(root, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs]);
+  if (full.code === 0) return [];
+  if (full.code === 1) return [...new Set(parts(full.stdout).slice(1))];
+  const base = await git(root, ['merge-base', ours, theirs]);
+  if (base.code !== 0) return [];
+  const old = await git(root, ['merge-tree', base.stdout.trim(), ours, theirs]);
+  const files = new Set<string>();
+  let path = '';
+  for (const line of old.code === 0 ? old.stdout.split('\n') : []) {
+    path = /^ {2}(?:base|our|their|result) +\d+ [0-9a-f]+ (.+)$/.exec(line)?.[1] ?? path;
+    if (/^[ +]<<<<<<< /.test(line)) files.add(path);
+  }
+  return [...files];
+}
+
 // Bring the order's branch into the main line on this machine. If the main line
 // moved on since the order began, it is merged into the order's branch first,
 // in the order's own directory; a conflict there is undone. Then the main line
@@ -367,14 +421,9 @@ export async function takeIn(root: string, at: OrderTree, mainLine: string, base
   if (held !== null) return { kind: 'refused', detail: `${mainLine} is being rebased in ${held}. Finish or abort that first.` };
 
   if (!(await isAncestor(root, main, head))) {
-    const merge = await git(at.tree, ['merge', '--no-edit', '--no-ff', '--no-gpg-sign', '--no-verify', '-m', `Merge ${mainLine} into ${at.branch}`, main]);
-    if (merge.code !== 0) {
-      const files = parts((await git(at.tree, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout);
-      await git(at.tree, ['merge', '--abort']);
-      if (files.length > 0) return { kind: 'conflict', files };
-      return { kind: 'refused', detail: `${mainLine} could not be brought into the order: ${sentence(merge)}` };
-    }
-    head = (await gitOrThrow(at.tree, ['rev-parse', 'HEAD'])).trim();
+    const join = await joinInto(at, main, mainLine);
+    if (join.kind !== 'joined') return join;
+    head = join.commit;
   }
 
   const merged = await joined(head);

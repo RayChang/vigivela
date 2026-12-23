@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addOrderTree, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, takeIn, type OrderTree } from '../../src/engine/repository.ts';
+import { addOrderTree, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, rollUp, takeIn, type OrderTree } from '../../src/engine/repository.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -97,7 +97,7 @@ test('an order starts from the main line and not from what the owner has open, w
   const p = await place();
   put(p.root, { 'a.txt': 'mine\n', 'new.txt': 'mine too\n', '.vigivela/policy.json': '{}' });
   owner(p.top, 'checkout', '-q', '-b', 'mine');
-  assert.deepEqual(await notInOrder(p.root, 'main'), { files: ['a.txt', 'new.txt'], fileCount: 2, otherBranch: 'mine' });
+  assert.deepEqual(await notInOrder(p.root, 'main', p.base), { files: ['a.txt', 'new.txt'], fileCount: 2, otherBranch: 'mine', commits: 0 });
   assert.equal(read(p.files, 'a.txt'), 'one\ntwo\nthree\n');
   assert.equal(existsSync(join(p.files, 'new.txt')), false);
   assert.equal(statSync(join(p.files, '.git')).isFile(), true);
@@ -225,7 +225,7 @@ test("what somebody changed in the order's directory and did not commit is named
   await commitLeft(p.at.tree, 'Left');
   await commitLeft(p.at.tree, 'Left');
   assert.equal(owner(p.top, 'diff', '--name-only', `main..${p.at.branch}`), 'b.txt\nnew/try.txt');
-  assert.equal(await dropEmptyBranch(p.root, p.at.branch, p.base, 'main'), false);
+  assert.equal(await dropEmptyBranch(p.root, p.at.branch, p.base, ['refs/heads/main']), false);
 });
 
 test('a main line under a rebase is left alone', async () => {
@@ -251,7 +251,7 @@ test('a project that is a part of its repository: only that part is seen, commit
   put(p.root, { 'a.txt': 'mine\n', '.env': 'KEY=1\n' });
   const look = await lookAtRepository(p.root);
   assert.equal(look.ok && look.repository.prefix, 'apps/web app');
-  assert.deepEqual((await notInOrder(p.root, 'main')).files, ['a.txt']);
+  assert.deepEqual((await notInOrder(p.root, 'main', p.base)).files, ['a.txt']);
   assert.equal(await copyIgnored(p.root, p.files, []), 1);
   await commit(p, { 'c.txt': 'c\n' });
   assert.equal(owner(p.top, 'show', '--name-only', '--format=', p.at.branch), 'apps/web app/c.txt');
@@ -269,10 +269,58 @@ test('the directory of an order goes and its branch stays, unless it holds nothi
   await commit(p, { 'c.txt': 'c\n' });
   assert.equal(await removeOrderTree(p.root, p.at.tree), true);
   assert.equal(existsSync(p.at.tree), false);
-  assert.equal(await dropEmptyBranch(p.root, p.at.branch, base, 'main'), false);
+  assert.equal(await dropEmptyBranch(p.root, p.at.branch, base, ['refs/heads/main']), false);
   await assert.rejects(addOrderTree(p.root, p.at, base), /other commits/);
   owner(p.top, '-c', 'core.hooksPath=/dev/null', 'branch', '-f', p.at.branch, base);
-  assert.equal(await dropEmptyBranch(p.root, p.at.branch, base, 'main'), true);
+  assert.equal(await dropEmptyBranch(p.root, p.at.branch, base, ['refs/heads/nowhere', 'refs/heads/main']), true);
   assert.equal(owner(p.top, 'branch', '--list', 'vigivela/*'), '');
   assert.equal(owner(p.top, 'worktree', 'list').split('\n').length, 1);
+});
+
+test('a change is shown before it is committed, and one that is stopped stays in the files; commits nobody else has become one', async () => {
+  const p = await place();
+  put(p.files, { 'a.txt': 'one\ntwo\nTHREE\n', 'b.txt': 'b\n' });
+  let shown = '';
+  const stopped = await commitPaths(p.files, ['a.txt', 'b.txt'], 'The order', (patch) => {
+    shown = patch;
+    return Promise.resolve([{ path: 'a.txt', line: 3, what: 'a key' }]);
+  });
+  assert.deepEqual([stopped.made, stopped.commit, stopped.found.length], [false, p.base, 1]);
+  assert.match(shown, /^diff --git a\/a\.txt b\/a\.txt\n[\s\S]*\n@@ -3 \+3 @@.*\n-three\n\+THREE\n$/);
+  assert.equal(owner(p.at.tree, 'status', '--porcelain'), 'M a.txt');
+  assert.equal(read(p.files, 'a.txt'), 'one\ntwo\nTHREE\n');
+
+  await commit(p, { 'a.txt': 'with a key\n' }, 'first');
+  await commit(p, { 'a.txt': 'without\n' }, 'second');
+  await rollUp(p.at.tree, p.base);
+  assert.equal(read(p.files, 'a.txt'), 'without\n');
+  const one = await commitPaths(p.files, ['a.txt'], 'The order', () => Promise.resolve([]));
+  assert.equal(owner(p.root, 'log', '--format=%s', `${p.base}..${one.commit}`), 'The order');
+  // A merge holds work of others: it stays as it is.
+  owner(p.top, 'commit', '-q', '--allow-empty', '-m', 'moved on');
+  assert.equal((await joinInto(p.at, owner(p.top, 'rev-parse', 'main'), 'main')).kind, 'joined');
+  const merged = owner(p.at.tree, 'rev-parse', 'HEAD');
+  await rollUp(p.at.tree, p.base);
+  assert.equal(owner(p.at.tree, 'rev-parse', 'HEAD'), merged);
+});
+
+test('two lines that clash are told by the files, with nothing written; what somebody added to the branch comes in', async () => {
+  const p = await place();
+  const ours = await commit(p, { 'a.txt': 'ONE\ntwo\nthree\n' });
+  put(p.root, { 'a.txt': 'eins\ntwo\nthree\n', 'b.txt': 'b, changed\n' });
+  owner(p.top, 'commit', '-q', '-a', '-m', 'the same line');
+  const main = owner(p.top, 'rev-parse', 'main');
+  assert.deepEqual(await clashBetween(p.root, main, ours), ['a.txt']);
+  assert.deepEqual(await clashBetween(p.root, main, p.base), []);
+  assert.deepEqual(await joinInto(p.at, main, 'main'), { kind: 'conflict', files: ['a.txt'] });
+  assert.equal(owner(p.at.tree, 'status', '--porcelain'), '');
+  // Somebody's commit on top of the order's, though the owner's settings allow no merge that is none.
+  owner(p.top, 'config', 'merge.ff', 'only');
+  owner(p.top, 'switch', '-q', '--detach', ours);
+  put(p.root, { 'c.txt': 'c\n' });
+  owner(p.top, 'add', '-A');
+  owner(p.top, 'commit', '-q', '-m', 'theirs');
+  const theirs = owner(p.top, 'rev-parse', 'HEAD');
+  assert.deepEqual(await joinInto(p.at, theirs, 'what was added there'), { kind: 'joined', commit: theirs });
+  assert.equal(read(p.files, 'c.txt'), 'c\n');
 });

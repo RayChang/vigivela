@@ -1,0 +1,69 @@
+// The text of a request, and the three forms it goes out in: Markdown, one line of HTML for a push option, and the
+// address of GitHub's page for a new request.
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import type { DeliveryReport, WorkOrder } from '../../src/core/contracts.ts';
+import { asHtmlLine, asMarkdown, githubForm, gitlabOptions, opensRequest, requestText } from '../../src/engine/request-text.ts';
+
+const order = (goal: string, more: Partial<WorkOrder> = {}): WorkOrder =>
+  ({
+    goal,
+    deliverables: [{ path: 'src/menu.tsx', description: 'The menu closes; see @someone and #12' }],
+    criteria: [
+      { id: 'A', expected: 'The menu closes.', check: { kind: 'tool', tool: 'text_contains', path: 'src/menu.tsx', text: 'close' } },
+      { id: 'B', expected: 'It looks right on a phone', check: { kind: 'judged', procedure: 'look' } },
+      { id: 'C', expected: 'The tests pass', check: { kind: 'command', name: 'tests', run: ['x'], doesNotCover: 'the menu on a phone' } },
+    ],
+    ...more,
+  }) as unknown as WorkOrder;
+
+const report = {
+  orderId: 'ord_1',
+  delivery: { branch: 'vigivela/ord_1' },
+  finalReview: { criteria: [{ criterionId: 'A', result: 'pass' }, { criterionId: 'B', result: 'pass' }, { criterionId: 'C', result: 'pass' }] },
+  autonomy: { verification: [{ criterionId: 'A', by: 'tool' }, { criterionId: 'B', by: 'evaluator' }, { criterionId: 'C', by: 'command' }], assumptions: [] },
+} as unknown as DeliveryReport;
+
+test('the text says what it does, what was not confirmed before what was, and names the order; it calls nobody', () => {
+  const text = requestText(report, order('Let the menu close on a phone.'), 'x');
+  assert.equal(text.title, 'Let the menu close on a phone');
+  assert.equal(
+    asMarkdown(text),
+    [
+      '## What this does\n\n- Let the menu close on a phone.\n- `src/menu.tsx`: The menu closes; see @\u200bsomeone and #\u200b12',
+      '## Not confirmed\n\n- The menu closes: it was checked that the text is in the file, not that it works.\n- The tests pass: the menu on a phone',
+      "## Confirmed\n\n- The menu closes (checked by the program)\n- It looks right on a phone (judged by a second AI)\n- The tests pass (checked by the project's own check)",
+      '## How to have a look\n\nGet the branch `vigivela/ord_1` and start the project as you always do.',
+      'Vigivela-Order: ord_1',
+    ].join('\n\n'),
+  );
+});
+
+test('an order in Chinese gets its headings in Traditional Chinese; a failed point stands first among the open ones', () => {
+  const failed = { ...report, finalReview: { criteria: [{ criterionId: 'A', result: 'pass' }, { criterionId: 'B', result: 'fail' }, { criterionId: 'C', result: 'pass' }] } } as unknown as DeliveryReport;
+  const text = requestText(failed, order('讓選單在手機上可以關閉。'), 'x');
+  assert.deepEqual(text.parts.map((p) => p.heading), ['這次做了什麼', '還沒確認的', '確認過的', '怎麼看成果']);
+  assert.equal(text.parts[1]?.lines[0], 'It looks right on a phone');
+  assert.equal(text.title, '讓選單在手機上可以關閉');
+  assert.equal(requestText(report, order('メニューを閉じる'), 'x').parts[0]?.heading, 'What this does');
+});
+
+test('for a push option it is one line of HTML; nothing in it is read as markup', () => {
+  const text = requestText(report, order('Close <b>it</b> & go\non'), 'x');
+  const options = gitlabOptions('main', text);
+  assert.deepEqual(options.slice(0, 3), ['merge_request.create', 'merge_request.target=main', 'merge_request.title=Close <b>it</b> & go on']);
+  assert.equal(options.some((o) => o.includes('\n')), false);
+  assert.match(asHtmlLine(text), /^<h2>What this does<\/h2><ul><li>Close &lt;b&gt;it&lt;\/b&gt; &amp; go on<\/li><li><code>src\/menu\.tsx<\/code>: /);
+  assert.match(asMarkdown(text), /Close \\<b\\>it\\<\/b\\> & go on/);
+});
+
+test("GitHub's page is opened with everything filled in; a text too long for an address is cut, and names the order still", () => {
+  const short = new URL(githubForm('https://github.com', 'owner/my app', 'release/1', 'vigivela/ord_1', requestText(report, order('Close it'), 'x')));
+  assert.equal(short.pathname, '/owner/my%20app/compare/release/1...vigivela/ord_1');
+  assert.deepEqual([short.searchParams.get('quick_pull'), short.searchParams.get('title')], ['1', 'Close it']);
+  assert.match(short.searchParams.get('body') ?? '', /^## What this does[\s\S]*\n\nVigivela-Order: ord_1$/);
+  const long = githubForm('https://github.com', 'owner/app', 'main', 'vigivela/ord_1', requestText(report, order(`讓選單可以關閉${'，然後再試一次😀'.repeat(300)}`), 'x'));
+  assert.ok(long.length <= 7_000);
+  assert.match(new URL(long).searchParams.get('body') ?? '', /…\n\nVigivela-Order: ord_1$/);
+  assert.deepEqual(['https://gitlab.com/o/a/-/merge_requests/7', 'https://gitlab.com/o/a/-/merge_requests/new?x=1', 'https://github.com/o/a/pull/3', 'https://github.com/o/a/pull/new/b'].map(opensRequest), [true, false, true, false]);
+});

@@ -1,0 +1,128 @@
+// The text of a request: what the owner reads at the hosting service before they
+// merge. It is drawn from the report of the order (engine/report.ts), of which it
+// is the draft, and holds what it does, what could not be confirmed and how to
+// try it, what was confirmed and by what, how to have a look, and the order's ID.
+// No path of the machine, no usage and no account is in it.
+import type { DeliveryReport, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+
+export interface RequestText {
+  title: string;
+  parts: TextPart[];
+  // The line that names the order, in the form its commits have it.
+  trailer: string;
+}
+
+export interface TextPart {
+  heading: string;
+  lines: string[];
+}
+
+const WORDS = {
+  en: {
+    does: 'What this does',
+    unconfirmed: 'Not confirmed',
+    confirmed: 'Confirmed',
+    look: 'How to have a look',
+    all: 'Every point that was agreed on was checked. The program checks that ran show no more than what they look at, and nobody has opened the result in a browser or on a device.',
+    limit: (expected: string, limit: string): string => `${expected}: ${limit}`,
+    limits: {
+      file_exists: 'it was checked that the file is there, not what it holds.',
+      sha256: 'it was checked that the file is exactly as expected, not what it does.',
+      text_contains: 'it was checked that the text is in the file, not that it works.',
+      text_absent: 'it was checked that the text is not in the file, not what became of what it stood for.',
+    } as Record<string, string>,
+    by: { tool: 'checked by the program', command: "checked by the project's own check", evaluator: 'judged by a second AI', person: 'judged by a person', none: 'not checked' } satisfies Record<VerifiedBy, string>,
+    lookAt: (branch: string): string => `Get the branch \`${branch}\` and start the project as you always do.`,
+  },
+  zh: {
+    does: '這次做了什麼',
+    unconfirmed: '還沒確認的',
+    confirmed: '確認過的',
+    look: '怎麼看成果',
+    all: '說好的每一點都檢查過。不過程式檢查只看得到它檢查的那一點，也還沒有人在瀏覽器或裝置上打開成果看過。',
+    limit: (expected: string, limit: string): string => `${expected}：${limit}`,
+    limits: {
+      file_exists: '只檢查了檔案在不在，沒有檢查內容。',
+      sha256: '只檢查了檔案內容和預期完全一樣，沒有檢查它的作用。',
+      text_contains: '只檢查了檔案裡有這段文字，沒有檢查實際能不能用。',
+      text_absent: '只檢查了檔案裡已經沒有這段文字，沒有檢查它原本的作用後來怎樣了。',
+    } as Record<string, string>,
+    by: { tool: '由程式檢查', command: '由專案自己的檢查確認', evaluator: '由另一個 AI 判斷', person: '由人判斷', none: '沒有檢查' } satisfies Record<VerifiedBy, string>,
+    lookAt: (branch: string): string => `取得分支 \`${branch}\`，照平常的方式啟動專案。`,
+  },
+};
+
+// Chinese where the order is: Han characters, and no kana or hangul beside them.
+export const languageOf = (text: string): 'en' | 'zh' => (/\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text) ? 'zh' : 'en');
+
+const oneLine = (text: string): string => text.trim().replace(/\s+/g, ' ');
+
+// Words that came from a model or the owner must not call a person or close an issue at the service: "@name", "#12" and the like are only shown.
+const quiet = (text: string): string => oneLine(text).replace(/@(?=[\w-])/g, '@\u200b').replace(/([#!&%])(?=\d)/g, '$1\u200b');
+
+export function titleOf(goal: string): string {
+  const line = oneLine(goal).replace(/[.。]$/, '');
+  return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line;
+}
+
+export function requestText(report: DeliveryReport, workOrder: WorkOrder, originalRequest: string): RequestText {
+  const words = WORDS[languageOf(`${workOrder.goal ?? ''} ${originalRequest}`)];
+  const goal = workOrder.goal ?? originalRequest;
+  const criteria = workOrder.criteria.map((criterion) => {
+    const checked = report.autonomy?.verification.find((v) => v.criterionId === criterion.id);
+    const reviewed = report.finalReview?.criteria.find((c) => c.criterionId === criterion.id);
+    const limit = criterion.check.kind === 'tool' ? words.limits[criterion.check.tool] : criterion.check.kind === 'command' ? criterion.check.doesNotCover : undefined;
+    return { expected: quiet(criterion.expected).replace(/[.。]$/, ''), result: reviewed?.result ?? null, by: words.by[checked?.by ?? 'none'], limit: limit === undefined ? undefined : quiet(limit) };
+  });
+  const open = [...criteria.filter((c) => c.result !== 'pass').map((c) => c.expected), ...criteria.flatMap((c) => (c.result === 'pass' && c.limit !== undefined ? [words.limit(c.expected, c.limit)] : []))];
+  const assumed = (report.autonomy?.assumptions ?? []).map(quiet);
+  return {
+    title: quiet(titleOf(goal)),
+    parts: [
+      { heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`)] },
+      { heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
+      { heading: words.confirmed, lines: criteria.filter((c) => c.result === 'pass').map((c) => `${c.expected} (${c.by})`) },
+      { heading: words.look, lines: report.delivery ? [words.lookAt(report.delivery.branch)] : [] },
+    ].filter((part) => part.lines.length > 0),
+    trailer: `Vigivela-Order: ${report.orderId}`,
+  };
+}
+
+const markdownLine = (text: string): string => text.replace(/([<>])/g, '\\$1');
+
+const markdownPart = ({ heading, lines }: TextPart): string => `## ${heading}\n\n${lines.length === 1 ? markdownLine(lines[0] ?? '') : lines.map((line) => `- ${markdownLine(line)}`).join('\n')}`;
+
+export const asMarkdown = (text: RequestText): string => [...text.parts.map(markdownPart), text.trailer].join('\n\n');
+
+// The same in one line, for a server that takes the text as the value of a push option: that can hold no line break.
+export function asHtmlLine(text: RequestText): string {
+  const escaped = (line: string): string => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/`([^`]*)`/g, '<code>$1</code>');
+  const part = ({ heading, lines }: TextPart): string => `<h2>${escaped(heading)}</h2>${lines.length === 1 ? `<p>${escaped(lines[0] ?? '')}</p>` : `<ul>${lines.map((line) => `<li>${escaped(line)}</li>`).join('')}</ul>`}`;
+  return `${text.parts.map(part).join('')}<p>${escaped(text.trailer)}</p>`;
+}
+
+// GitHub's page for a new request, with everything filled in: the owner presses the button. A long text is cut, since the
+// address itself has a limit there; the order's ID stays.
+const MAX_ADDRESS = 7_000;
+
+export function githubForm(web: string, path: string, mainLine: string, branch: string, text: RequestText): string {
+  const ref = (name: string): string => name.split('/').map(encodeURIComponent).join('/');
+  const address = (body: string): string => `${web}/${ref(path)}/compare/${ref(mainLine)}...${ref(branch)}?quick_pull=1&title=${encodeURIComponent(text.title)}&body=${encodeURIComponent(body)}`;
+  const whole = asMarkdown(text);
+  if (address(whole).length <= MAX_ADDRESS) return address(whole);
+  const end = `…\n\n${text.trailer}`;
+  let kept = [...text.parts.map(markdownPart).join('\n\n')];
+  while (kept.length > 0 && address(kept.join('') + end).length > MAX_ADDRESS) kept = kept.slice(0, Math.floor(kept.length * 0.9));
+  return address(kept.join('') + end);
+}
+
+// What GitLab is asked for with the push.
+export const gitlabOptions = (mainLine: string, text: RequestText): string[] => [
+  'merge_request.create',
+  `merge_request.target=${mainLine}`,
+  `merge_request.title=${text.title}`,
+  `merge_request.description=${asHtmlLine(text)}`,
+];
+
+// Whether an address is that of a request, or of the page that makes one.
+export const opensRequest = (address: string): boolean => /\/(?:merge_requests|pulls?|pull-requests)\/\d+/.test(address);

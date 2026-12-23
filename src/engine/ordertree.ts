@@ -18,7 +18,7 @@ import { getRevision, listOrderAttempts } from '../store/engine.ts';
 import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
-import { addOrderTree, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, takeIn, type CommitResult, type TakeResult } from './repository.ts';
+import { addOrderTree, branchRef, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, takeIn, type CommitResult, type TakeResult } from './repository.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
 
@@ -106,7 +106,7 @@ export class OrderTrees {
       throw new VigivelaError('invalid_request', `The order was not saved: it cannot have a branch of its own. ${look.reason} To have orders write into the project itself instead: vigivela init --deliver directory.`, { reason: look.reason });
     }
     const base = await mainLineCommit(root, mainLine);
-    const left = await notInOrder(root, mainLine);
+    const left = await notInOrder(root, mainLine, base);
     const branch = branchOf(orderId);
     return {
       tree: { orderId, ...look.repository, mainLine, base, branch, tree: join(this.base, orderId, 'tree') },
@@ -185,7 +185,7 @@ export class OrderTrees {
     await this.inTurn(tree.gitDir, async () => {
       if (stands) await commitLeft(tree.tree, `Left in the directory of the order when it closed\n\nVigivela-Order: ${order.orderId}\n`);
       if (!(await removeOrderTree(root, tree.tree))) throw new Error(`${tree.tree} could not be removed`);
-      branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, tree.mainLine));
+      branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, [branchRef(tree.mainLine)]));
     });
     markTreeRemoved(this.db, order.orderId, branchKept, this.now());
   }
