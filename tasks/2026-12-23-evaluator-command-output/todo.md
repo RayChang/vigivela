@@ -17,7 +17,7 @@ The user's word, 2026-12-23: "好" to improving that the evaluator sees only the
 ## Checklist
 
 - [x] Built, with unit tests and the drill of the run tool extended
-- [ ] Verifier (fresh context)
+- [x] Verifier (fresh context): FAIL on `b8a182e`: output that is not UTF-8 could be cut without the evaluator being told. Fixed with a test: `runCommand` says itself whether it dropped anything
 - [ ] Live: the 16 cases of the wider question again, on the user's word
 - [ ] Whole suites on Linux and the Mac
 - [ ] Push, on the user's word

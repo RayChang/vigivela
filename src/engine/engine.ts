@@ -3910,8 +3910,7 @@ export class Engine {
         recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
       }
       if (result.stopped) throw new Error(over ? 'The run was stopped: the call ended while it ran.' : 'The run was stopped: the order was cancelled or the service is stopping.');
-      const cut = Buffer.byteLength(result.outputTail) < result.outputBytes;
-      return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: result.outputTail, ...(cut ? { outputCut: true } : {}) };
+      return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: result.outputTail, ...(result.outputCut ? { outputCut: true } : {}) };
     };
     return {
       // Where the project stood for the call, as a process of it may have named it: links resolved too.

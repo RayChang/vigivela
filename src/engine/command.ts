@@ -47,6 +47,8 @@ export type CommandResult =
       outputBytes: number;
       outputDigest: string;
       outputTail: string;
+      // The command printed more than `outputTail` holds.
+      outputCut: boolean;
       // False when a process of the group could not be stopped.
       groupGone: boolean;
       // True when the output was still open after the command and its group
@@ -131,7 +133,10 @@ export async function runCommand(argv: readonly string[], options: CommandOption
   ]);
   clearTimeout(waiting);
   if (!closed) child.release();
-  const text = Buffer.concat(tail).toString('utf8').replace(/^�+/, '');
+  // Where chunks were dropped, the first kept one may start inside a character: at most three bytes of it.
+  const dropped = tailBytes < outputBytes;
+  const decoded = Buffer.concat(tail).toString('utf8');
+  const text = dropped ? decoded.replace(/^�{1,3}/, '') : decoded;
   tail = [];
   return {
     kind: 'ended',
@@ -144,6 +149,7 @@ export async function runCommand(argv: readonly string[], options: CommandOption
     outputBytes,
     outputDigest: `sha256:${hash.digest('hex')}`,
     outputTail: text.length > tailChars ? text.slice(-tailChars) : text,
+    outputCut: dropped || text.length > tailChars,
     groupGone,
     outputOpen: !closed,
   };

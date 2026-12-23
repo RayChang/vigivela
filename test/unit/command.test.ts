@@ -86,7 +86,11 @@ test('only the end of a long output is kept, and the digest covers all of it', a
   assert.equal(result.outputTail.includes('�'), false, 'no character is cut in half');
   // A caller may ask for more of it.
   const more = ended(await runCommand(['seq', '1', '10000'], { ...options(dir), tailChars: 16_000 }));
-  assert.deepEqual([more.outputTail.length, more.outputTail.endsWith('\n9999\n10000\n')], [16_000, true]);
+  assert.deepEqual([more.outputTail.length, more.outputTail.endsWith('\n9999\n10000\n'), more.outputCut, result.outputCut], [16_000, true, true, true]);
+  // Whether something is missing is told of output that is no text too.
+  const junk = async (bytes: number) => ended(await runCommand(['sh', '-c', `head -c ${bytes} /dev/zero | tr '\\0' '\\377'`], options(dir)));
+  const [long, short] = [await junk(20_000), await junk(100)];
+  assert.deepEqual([long.outputTail.length, long.outputCut, short.outputTail.length, short.outputCut], [OUTPUT_TAIL_CHARS, true, 100, false]);
 });
 
 test('a command that runs past its time limit is stopped with everything it started', async () => {
