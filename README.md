@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.2.1: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.2.1); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.2.2: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.2.2); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 

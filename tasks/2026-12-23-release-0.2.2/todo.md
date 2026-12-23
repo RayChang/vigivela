@@ -7,6 +7,6 @@ Agreed by the user on 2026-12-23: small faults go out as 0.2.2 and nothing new c
 2. **What the baseline calls unread.** The program leaves out a deliverable that a command check applies to; the specification said "no tool criterion reads". The specification, two comments and the evaluator's heading at negotiation now say both. The behaviour did not change.
 
 - [x] Built, unit test red before and green after
-- [ ] Verifier
+- [x] Verifier PASS on `a34fd4b`
 - [ ] Whole suites on Linux and the Mac
 - [ ] Release, on the user's word
