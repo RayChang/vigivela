@@ -46,9 +46,19 @@ It suits less well work you want to steer step by step, or a change whose succes
 - **git**, for orders with a branch of their own and for requests. A project without git works too, and `vigivela init` can make a repository for it. Submodules and Git LFS are not supported yet.
 - **On macOS**, nothing more: the wall uses the system's `sandbox-exec`.
 
-## Build from source
+## Install
 
-There is no installer or released program yet. Build the executable with Bun:
+There is no installer or released program yet: you build Vigivela yourself, which takes a few commands.
+
+**1. Bun.** If `bun --version` names no version, or one outside the range above, install one that fits. Without a version, Bun's script installs the newest one, which may be too new. On a Mac, run `touch ~/.zshrc` first: a new Mac has no such file, and the script then leaves it to you to put `bun` on your `PATH`.
+
+```sh
+curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5"
+```
+
+Open a new terminal afterwards, so that it finds `bun`.
+
+**2. Vigivela.** Download it and build the program. Keep the directory; updates are made in it:
 
 ```sh
 git clone https://github.com/RayChang/vigivela.git
@@ -57,7 +67,34 @@ bun install
 bun run build
 ```
 
-The executable is `dist/vigivela`, the CLI and the service in one file. Put it, or a link to it, in a directory on your `PATH`.
+The program is `dist/vigivela`, the CLI and the service in one file.
+
+**3. The command `vigivela`.** Still in that directory, put a link to the program where your terminal looks for commands:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf "$PWD/dist/vigivela" ~/.local/bin/vigivela
+```
+
+Then try `vigivela version` in a new terminal. If it says "command not found", `~/.local/bin` is not on your `PATH` yet. Add it, and open a new terminal again (`~/.zshrc` is the file of zsh, which macOS uses; for bash it is `~/.bashrc`):
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+```
+
+### Update
+
+Do it while no order is at work (`vigivela list`, in each project). In the directory you downloaded:
+
+```sh
+git checkout main
+git pull
+bun install
+bun run build
+vigivela service stop
+```
+
+`main` holds the latest release. The next command starts the new service; if systemd runs it for you, use `systemctl --user restart vigivela.service` in place of the last line. Your projects, orders and logins stay. The [release notes](https://github.com/RayChang/vigivela/releases) say what is new.
 
 ## First steps
 
