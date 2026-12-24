@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.4.0: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.4.0); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.5.0: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.0); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -131,6 +131,18 @@ vigivela numbers              # how many of the last ten orders went without you
 
 `vigivela open` runs what the order made as your own programs run, outside the sandbox, and ends it with Ctrl+C.
 
+**One feature, several orders.** Orders that build on each other are placed at once, each as a filled form in a file, in the order they are to be worked:
+
+```sh
+vigivela series submit "Work offline" store.md page.md sync.md --look-after 1
+vigivela series                       # where each series stands, and what it needs from you
+vigivela series go-on <seriesId>      # after you had your look
+vigivela series add <seriesId> "…"    # have something changed that an earlier order made
+vigivela series cancel <seriesId> "…" # give it up
+```
+
+They are worked one after another, each from the result of the one before, and go in together: one pull or merge request when the last has passed. What an earlier order was checked for is checked again after each later one, so that nothing built before breaks unnoticed. The series stops where an order needs you, where one ends without a result, and where you asked for a look. It needs orders with a branch of their own (`vigivela init` asks where results go). A worker installs nothing, so have the packages a feature needs in your main line before you place it.
+
 When an order waits for you, answer with `vigivela reply`, or decide with `approve`, `return`, `cancel`, `retry` or `fail`. `vigivela doctor` changes nothing and says what would block an order. `vigivela help` lists every command and option.
 
 When Claude Code reaches a usage limit of the subscription (the five-hour or the weekly one), the order uses none of its attempts: the service waits until the limit resets and goes on by itself.
@@ -139,9 +151,9 @@ When Claude Code reaches a usage limit of the subscription (the five-hour or the
 
 ## Orders from a conversation
 
-`vigivela skill`, run once in a project, lets Claude Code and Codex CLI place orders there for you. Talk about what you want, then type `/vigivela` (in Codex CLI `$vigivela`), or say "place an order with Vigivela". The agent asks what is still unclear, shows you each order as it understood it, and places it after your yes. It passes on Vigivela's questions until the work starts; then you can close the conversation. A large request becomes several orders, and one that needs another's result first is saved until then: say "place the next one", also in a later conversation.
+`vigivela skill`, run once in a project, lets Claude Code and Codex CLI place orders there for you. Talk about what you want, then type `/vigivela` (in Codex CLI `$vigivela`), or say "place an order with Vigivela". The agent asks what is still unclear, shows you each order as it understood it, and places it after your yes. It passes on Vigivela's questions until the work starts; then you can close the conversation. A large request becomes several orders; those that build on each other are placed together as a series and come back as one request. Without git there is no series: an order that needs another's result first is saved until then, and you say "place the next one", also in a later conversation.
 
-It places, starts, sends back or cancels an order only at your word, and never merges. The skill is updated with the program and stays on your machine: git leaves it out, and your colleagues do not get it. `vigivela skill --remove` takes it away.
+It places, starts, sends back or cancels an order or a series only at your word, and never merges. The skill is updated with the program and stays on your machine: git leaves it out, and your colleagues do not get it. `vigivela skill --remove` takes it away.
 
 Codex CLI runs commands in a sandbox that keeps them from the service, so it asks you to let `vigivela` run outside of it.
 
