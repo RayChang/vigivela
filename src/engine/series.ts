@@ -8,11 +8,8 @@
 import type { ClosureCode, ClosureOutcome, OrderState, WaitingReason } from '../core/contracts.ts';
 import type { Database } from '../store/database.ts';
 import { orderRequestOf, orderTreeOf, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
-import { getRevision } from '../store/engine.ts';
-import { listReviews } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getSeries, placeInSeries, placesOf, type SeriesPlace, type SeriesRow } from '../store/series.ts';
-import { acceptedTogether } from './judging.ts';
 import { closeOrder } from './report.ts';
 
 // The name the results of a series are sent under.
@@ -116,10 +113,6 @@ export function heldBy(db: Database, order: OrderRow): OrderRow[] {
     return row ? [row] : [];
   });
 }
-
-// How the results that an order offers are spoken of.
-export const passedWords = (db: Database, order: OrderRow): string =>
-  acceptedTogether(heldBy(db, order).map((o) => ({ review: listReviews(db, o.orderId, o.revision).at(-1), criteria: getRevision(db, o.orderId, o.revision)?.workOrder.criteria ?? [] }))).passed;
 
 // Why an order of a series that waits for nothing of its own does wait, and what the owner does about it; null where that
 // is not so. The words follow from where the series stands now, not from what was so when the order began to wait.

@@ -191,7 +191,7 @@ import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
-import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, type AgreementCriteria } from './earlier.ts';
+import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, type AgreementCriteria } from './earlier.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
@@ -199,7 +199,7 @@ import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManife
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
 import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
-import { closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, passedWords, seriesOf, standingOf, type Standing as SeriesStanding } from './series.ts';
+import { closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, seriesOf, standingOf, type Standing as SeriesStanding } from './series.ts';
 import { foundWords } from './secret-search.ts';
 import type { CommitResult, TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -1578,7 +1578,8 @@ export class Engine {
       throw typeof reason === 'string' ? new Error(`its turn in the series has come, but it cannot have a branch of its own: ${reason}`) : error;
     }
     return transaction(this.db, () => {
-      if (turn()?.after?.orderId !== now.after?.orderId || loadOrder(this.db, row.orderId).state === 'closed') return false;
+      const still = turn();
+      if (still === null || still.after?.orderId !== now.after?.orderId || loadOrder(this.db, row.orderId).state === 'closed') return false;
       // What was merged already went in under the name of the series: what is left goes by itself.
       const apart = now.after === null && membersOf(this.db, series.seriesId).some((m) => m.joined);
       insertOrderTree(this.db, { ...plan.tree, ...(remote && !apart ? { goesTo: series.branch } : {}) });
@@ -3893,9 +3894,7 @@ export class Engine {
     let made: CommitResult;
     let secret: string | null = null;
     try {
-      // What the owner cleared is not looked at again.
-      const cleared = request != null && request.cleared !== null && request.cleared === tree.delivered;
-      made = await this.trees.commit(row, { inspect: request && !cleared ? await this.requests.inspector(row) : null });
+      made = await this.trees.commit(row, { inspect: request ? await this.requests.inspector(row) : null });
       if (made.found.length > 0) {
         const words = foundWords(made.found);
         // The one who wrote it takes it out, once; after that the owner looks. It is committed then, and stays on this machine.

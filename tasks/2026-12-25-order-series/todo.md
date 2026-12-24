@@ -22,4 +22,13 @@ Design: `design.md`. Branch `feature/order-series`, from `52287f3`.
   - A program in the home directory (`~/.bun/bin/bun`) is found when it is the command of a check itself, and not when a shell or another program starts it: the evaluator got status 127. `doctor` says nothing of it; `setup --wall-dir` helps.
   - A check sees the project read-only, so one that writes beside the sources fails there (`react-router typegen`, the logs of `turbo run`). It would have to run in a copy that is thrown away.
 
+- Found by the two verifiers and put right, each with a test that was red first or that shows the case:
+  - A clash at `vigivela take` advised `cancel`, which is refused for an order of a series; a joined order could be revoked.
+  - `replaces` without a reason was accepted.
+  - Points judged only by the evaluator, or whose check was taken away, were said to be confirmed though a later order may have changed them.
+  - The points of an order that found everything there already were dropped when it was the first.
+  - After `push --anyway` and a return, new content was not searched for secrets (this branch only).
+- Found on the way, **released since 0.3.0**: a result committed and not sent yet, then returned, was sent as it had been before the return (`rolledUp`, `src/engine/repository.ts`), the secret that had been taken out included. Shown with the drill against 0.4.0. Lesson: `kb/wiki/lessons/sending-results.md`.
+- Left as it is: in a change during the work, a check whose registration changed since the draft goes to the owner, as it does for an order by itself; the answer schema offers `replaces` to orders outside a series too, where it does nothing.
+
 ## Results

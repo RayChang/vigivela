@@ -4,7 +4,7 @@
 //
 // A later order may be meant to undo such a point. It then names it under `replaces`, with the reason, and the point is
 // carried no further.
-import type { CheckSet, Criterion, Deliverable, GivenUp, WorkOrder } from '../core/contracts.ts';
+import type { CheckSet, Criterion, CriterionReview, Deliverable, GivenUp, WorkOrder } from '../core/contracts.ts';
 import type { WorkOrderProposal } from '../executor/adapter.ts';
 import { overlaps } from '../project/checks-file.ts';
 import type { Database } from '../store/database.ts';
@@ -13,11 +13,14 @@ import { listReviews } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { placeInSeries } from '../store/series.ts';
 import { hiddenPathsOf, hiddenToolProblems } from './holdout.ts';
-import { evaluatorCriteria } from './judging.ts';
+import { acceptedTogether, evaluatorCriteria } from './judging.ts';
 import { commandCheckFrom, resolveCriteria, type ResolvedCriteria } from './registered.ts';
-import { membersOf } from './series.ts';
+import { heldBy, membersOf, type Member } from './series.ts';
 
 export const EARLIER_PREFIX = 'earlier:';
+
+// The ID under which a point of the order at a place goes on.
+export const earlierId = (place: number, criterionId: string): string => `${EARLIER_PREFIX}${place}:${criterionId}`;
 
 // The points an agreement has of its own.
 export const ownCriteria = (agreement: { criteria: readonly Criterion[] }): Criterion[] => agreement.criteria.filter((c) => c.from === undefined);
@@ -36,8 +39,32 @@ export interface EarlierPoint {
   where: string[] | null;
 }
 
+export const passedIn = (criteria: readonly Pick<CriterionReview, 'criterionId' | 'result'>[]): Set<string> => new Set(criteria.filter((c) => c.result === 'pass').map((c) => c.criterionId));
+
 const paths = (deliverables: readonly Deliverable[]): string[] => deliverables.map((d) => d.path);
 const meet = (some: readonly string[], others: readonly string[]): boolean => some.some((a) => others.some((b) => overlaps(a, b)));
+
+// Whether two criteria are one check: the same command, or the same look into the same file.
+const sameCheck = (a: Criterion, b: Criterion): boolean =>
+  b.check.kind === 'command' ? a.check.kind === 'command' && a.check.name === b.check.name : b.check.kind === 'tool' && JSON.stringify(a.check) === JSON.stringify(b.check);
+
+// The points that passed in their own order and that nothing looked at after a later order may have changed what they
+// speak of: the evaluator judged one, and the order that was to be the last ended without a result; or the owner took a
+// check away. They were true then, and nobody knows now. `results`: those that are offered together.
+export function notSeenSince(results: readonly Shown[]): Set<string> {
+  return new Set(
+    results.flatMap((s, i) =>
+      ownCriteria(s.workOrder).flatMap((c) => {
+        if (!s.passed.has(c.id)) return [];
+        const id = earlierId(s.place, c.id);
+        const seen = results.findLastIndex((later, j) => j === i || (j > i && later.workOrder.criteria.some((o) => o.id === id || sameCheck(o, c))));
+        const since = results.slice(seen + 1);
+        const own = paths(s.workOrder.deliverables);
+        return since.some((later) => c.check.kind !== 'human' || meet(own, paths(later.workOrder.deliverables))) ? [id] : [];
+      }),
+    ),
+  );
+}
 
 // `last`: no other order of the series comes after the one these points are for.
 export function pointsOf(shown: readonly Shown[], last: boolean): EarlierPoint[] {
@@ -47,7 +74,7 @@ export function pointsOf(shown: readonly Shown[], last: boolean): EarlierPoint[]
     const own = paths(s.workOrder.deliverables);
     const since = shown.slice(i + 1).flatMap((later) => paths(later.workOrder.deliverables));
     return ownCriteria(s.workOrder).flatMap((c): EarlierPoint[] => {
-      const id = `${EARLIER_PREFIX}${s.place}:${c.id}`;
+      const id = earlierId(s.place, c.id);
       // What nobody could confirm then is no point to hold a later order to.
       if (!s.passed.has(c.id) || givenUp.has(id)) return [];
       const byProgram = c.check.kind !== 'human';
@@ -57,20 +84,38 @@ export function pointsOf(shown: readonly Shown[], last: boolean): EarlierPoint[]
   });
 }
 
-// The points of the orders before this one in its series that no main line holds yet; none for an order by itself.
+// The orders before a place whose points still count there: those that joined and that no main line holds yet. One that
+// found everything there already changed nothing and closed: what it showed counts like the rest.
+export const heldTo = (members: readonly Member[], place: number): Member[] =>
+  members.slice(members.findLastIndex((m) => m.joined && m.state === 'closed') + 1).filter((m) => m.place < place && (m.joined || (m.began && m.outcome === 'succeeded')));
+
+function shownBy(db: Database, order: OrderRow, place: number): Shown | null {
+  const workOrder = getRevision(db, order.orderId, order.revision)?.workOrder;
+  const criteria = listReviews(db, order.orderId, order.revision).at(-1)?.criteria ?? [];
+  return workOrder ? { orderId: order.orderId, place, workOrder, passed: passedIn(criteria) } : null;
+}
+
+// How the results that an order offers are spoken of.
+export function passedWords(db: Database, order: OrderRow): string {
+  const held = heldBy(db, order);
+  const shown = held.flatMap((o) => shownBy(db, o, placeInSeries(db, o.orderId)?.place ?? 0) ?? []);
+  const stale = notSeenSince(shown);
+  return acceptedTogether(
+    held.map((o) => ({ review: listReviews(db, o.orderId, o.revision).at(-1), criteria: getRevision(db, o.orderId, o.revision)?.workOrder.criteria ?? [] })),
+    shown.flatMap((s) => ownCriteria(s.workOrder).filter((c) => stale.has(earlierId(s.place, c.id))).map((c) => c.expected)),
+  ).passed;
+}
+
+// The points of the orders before this one in its series; none for an order by itself.
 export function earlierPoints(db: Database, row: Pick<OrderRow, 'orderId'>): EarlierPoint[] {
   const place = placeInSeries(db, row.orderId);
   if (!place) return [];
   const members = membersOf(db, place.seriesId);
   const shown: Shown[] = [];
-  for (const m of members.filter((x) => x.place < place.place)) {
-    // One that found everything there already changed nothing and closed: what it showed counts like the rest.
-    if (!(m.joined ? m.state !== 'closed' : shown.length > 0 && m.began && m.outcome === 'succeeded')) continue;
+  for (const m of heldTo(members, place.place)) {
     const order = getOrderById(db, m.orderId);
-    const workOrder = order && getRevision(db, order.orderId, order.revision)?.workOrder;
-    if (!workOrder) continue;
-    const passed = (listReviews(db, order.orderId, order.revision).at(-1)?.criteria ?? []).filter((c) => c.result === 'pass').map((c) => c.criterionId);
-    shown.push({ orderId: m.orderId, place: m.place, workOrder, passed: new Set(passed) });
+    const it = order && shownBy(db, order, m.place);
+    if (it) shown.push(it);
   }
   return pointsOf(shown, !members.some((m) => m.place > place.place && m.state !== 'closed'));
 }
@@ -119,8 +164,7 @@ export function criteriaOf(
   const deliverables = paths(proposal.deliverables);
   const carried: Criterion[] = [];
   const mine = current ? own.criteria.filter((c) => commandOf(c) === null || !agreed.some((a) => commandOf(a) === commandOf(c) && !replaces.some((r) => r.criterion === a.id))) : own.criteria;
-  const there = (c: Criterion, among: readonly Criterion[]): boolean =>
-    among.some((o) => (c.check.kind === 'command' ? commandOf(o) === c.check.name : c.check.kind === 'tool' && JSON.stringify(o.check) === JSON.stringify(c.check)));
+  const there = (c: Criterion, among: readonly Criterion[]): boolean => among.some((o) => sameCheck(o, c));
   for (const { criterion, where } of current ? agreed.map((c): EarlierPoint => ({ criterion: c, where: null })) : points) {
     if (replaces.some((r) => r.criterion === criterion.id) || (where !== null && !meet(where, deliverables))) continue;
     if (!current && (there(criterion, mine) || there(criterion, carried))) continue;

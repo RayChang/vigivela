@@ -566,7 +566,9 @@ export function parseProposal(value: unknown): WorkOrderProposal {
   if (value.replaces !== undefined && !Array.isArray(value.replaces)) fail('proposal.replaces must be an array');
   const replaces = (value.replaces ?? []).map((r: unknown, i: number) => {
     if (!isRecord(r)) fail(`proposal.replaces[${i}] must be an object`);
-    return { criterion: str(r.criterion, `proposal.replaces[${i}].criterion`), reason: str(r.reason, `proposal.replaces[${i}].reason`) };
+    const reason = str(r.reason, `proposal.replaces[${i}].reason`);
+    if (reason.trim() === '') fail(`proposal.replaces[${i}].reason must say why`);
+    return { criterion: str(r.criterion, `proposal.replaces[${i}].criterion`), reason };
   });
   return {
     goal: str(value.goal, 'proposal.goal'),

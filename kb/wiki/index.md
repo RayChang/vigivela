@@ -58,6 +58,7 @@
 - [[lessons/agent-coordination|Agent coordination lessons]] — Pitfalls found while the main session waited on workers, verifiers and the agent on the Mac, each with its signal and a tripwire.
 - [[lessons/subscription-login|Subscription login lessons]] — Pitfalls found while finding out how Claude Code's subscription login can stay alive behind the wall, each with its signal and a tripwire.
 - [[lessons/owner-notices|Owner notices lessons]] — Pitfalls found while telling the owner of a waiting order and handing them one that an error stopped, each with its signal and a tripwire.
+- [[lessons/sending-results|Sending results lessons]] — Pitfalls found where an accepted result is committed, searched for secrets and sent, each with its signal and a tripwire.
 
 ## Sources (4)
 

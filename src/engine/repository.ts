@@ -88,6 +88,9 @@ export async function commitOf(cwd: string, ref: string): Promise<string | null>
   return code === 0 ? stdout.trim() : null;
 }
 
+// The content of a commit, all files together: the same for two commits that hold the same.
+export const contentOf = async (cwd: string, commit: string): Promise<string> => (await gitOrThrow(cwd, ['rev-parse', '--verify', '--quiet', `${commit}^{tree}`])).trim();
+
 export async function isAncestor(cwd: string, older: string, newer: string): Promise<boolean> {
   return (await git(cwd, ['merge-base', '--is-ancestor', older, newer])).code === 0;
 }
@@ -350,7 +353,7 @@ export async function rolledUp(tree: string, to: string, commit: () => Promise<C
   if ((await gitOrThrow(tree, ['rev-list', '--merges', '--max-count=1', `${to}..${head}`])).trim() !== '') return commit();
   await gitOrThrow(tree, ['reset', '--soft', to]);
   const made = await commit();
-  const [was, is, before] = await Promise.all([`${head}^{tree}`, `${made.commit}^{tree}`, `${head}^`].map((name) => commitOf(tree, name)));
+  const [was, is, before] = await Promise.all([contentOf(tree, head), contentOf(tree, made.commit), commitOf(tree, `${head}^`)]);
   if (made.found.length > 0 || was !== is || before !== to) return made;
   await gitOrThrow(tree, ['reset', '--soft', head]);
   return { ...made, commit: head, made: false };

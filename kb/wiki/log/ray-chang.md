@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-25] capture | What was put right was not what was sent
+- `lessons/sending-results.md` (new): a comparison that always said "the same", and a permission taken for content it was not given for.
+
+## [2026-12-24] capture | Codex was held to one exact version
+- `lessons/real-executors.md`: a program that updates itself gets a lowest version, never an exact one; what a call needs is checked in the call.
+
+## [2026-12-24] update | A program on a Mac may read the computer's name
+- `decisions/sandbox-runtime-wall.md`: the host name is no longer closed, by the user's decision; Node and npm end at once without it.
+
 ## [2026-12-23] capture | Opening the rule for signals turns the Mac wall's sweep on the whole machine
 - An experiment ended every process of the user on a Mac; the reaper now checks that the sandbox holds a signal before it starts anything
 - Pages updated: [[lessons/mac-wall]], [[decisions/sandbox-runtime-wall]]
@@ -740,7 +749,3 @@
 - Created the schema, empty index, and overview stub.
 - Registered categories: product, contracts, delivery, integrations, decisions.
 - Registered the KB in AGENTS.md.
-## [2026-12-24] update | A program on a Mac may read the computer's name
-- `decisions/sandbox-runtime-wall.md`: the host name is no longer closed, by the user's decision; Node and npm end at once without it.
-## [2026-12-24] capture | Codex was held to one exact version
-- `lessons/real-executors.md`: a program that updates itself gets a lowest version, never an exact one; what a call needs is checked in the call.

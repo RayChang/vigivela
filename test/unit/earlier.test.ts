@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, Criterion, RegisteredCheck, WorkOrder } from '../../src/core/contracts.ts';
-import { criteriaOf, pointsOf, type EarlierPoint, type Shown } from '../../src/engine/earlier.ts';
+import { criteriaOf, heldTo, notSeenSince, pointsOf, type EarlierPoint, type Shown } from '../../src/engine/earlier.ts';
+import type { Member } from '../../src/engine/series.ts';
 import { takeBaseline } from '../../src/engine/checks.ts';
 import type { ProposedCriterion, WorkOrderProposal } from '../../src/executor/adapter.ts';
 
@@ -52,6 +53,32 @@ test('a judged point is looked at again only where files of its order may have c
   assert.deepEqual(last(pointsOf([one], true), 'src/store/db.ts'), ['earlier:1:J']);
   // An order between them changed it, whatever the last one does.
   assert.deepEqual(last(pointsOf([one, shown(2, [says('B', 'b.txt')], ['src/store/db.ts'])], true), 'src/page.ts'), ['earlier:1:J', 'earlier:2:B']);
+});
+
+test('a point counts from the orders since the last merge, and from one that found everything there; not from one that ended without a result', () => {
+  const at = (place: number, state: string, more: Partial<Member> = {}): Member => ({ orderId: `ord_${place}`, place, joined: false, began: true, state, outcome: null, ...more }) as Member;
+  const nothingToDo = { outcome: 'succeeded' } as const;
+  const places = (...members: Member[]): number[] => heldTo(members, 4).map((m) => m.place);
+  assert.deepEqual(places(at(1, 'closed', nothingToDo), at(2, 'waiting_for_person', { joined: true }), at(3, 'closed', { outcome: 'failed' }), at(4, 'draft')), [1, 2]);
+  assert.deepEqual(places(at(1, 'closed', nothingToDo), at(2, 'closed', { joined: true, outcome: 'succeeded' }), at(3, 'closed', nothingToDo), at(4, 'draft')), [3], 'what came before the merge is in the main line');
+  assert.deepEqual(places(at(1, 'closed', { outcome: 'cancelled', began: false }), at(2, 'waiting_for_person', { joined: true }), at(4, 'draft'), at(5, 'received', { began: false })), [2]);
+});
+
+test('what held once is named where nothing looked at it after a later order may have changed it', () => {
+  const store = shown(1, [judged('J'), says('A', 'a.txt'), runs('U', 'unit')], ['src/store']);
+  const later = (place: number, path: string, ...carries: Criterion[]): Shown => shown(place, [says(`N${place}`, 'n.txt'), ...carries], [path]);
+  const [a, unit, look] = [{ ...says('A', 'a.txt'), id: 'earlier:1:A', from: {} }, { ...runs('U', 'unit'), id: 'earlier:1:U', from: {} }, { ...judged('J'), id: 'earlier:1:J', from: {} }] as unknown as [Criterion, Criterion, Criterion];
+  const stale = (...results: Shown[]): string[] => [...notSeenSince(results)];
+  assert.deepEqual(stale(store), []);
+  // The last one was cancelled, so the evaluator was never asked again; the second had changed the same files.
+  assert.deepEqual(stale(store, later(2, 'src/store/db.ts', a, unit)), ['earlier:1:J']);
+  assert.deepEqual(stale(store, later(2, 'src/store/db.ts', a, unit, look)), []);
+  assert.deepEqual(stale(store, later(2, 'src/page.ts', a, unit)), [], 'no later order worked on its files');
+  // One more was added after the last look.
+  assert.deepEqual(stale(store, later(2, 'src/store/db.ts', a, unit, look), later(3, 'src/store/db.ts', a, unit, says('N2', 'n.txt'))), ['earlier:1:J']);
+  // The owner took the check away. One that an order runs under a name of its own is the same check.
+  assert.deepEqual(stale(store, later(2, 'src/page.ts', a)), ['earlier:1:U']);
+  assert.deepEqual(stale(store, later(2, 'src/page.ts', a, runs('mine', 'unit'))), []);
 });
 
 test('the service adds the points to a draft: no check runs twice, none runs that the owner no longer has, and no proposal can take their IDs', () => {

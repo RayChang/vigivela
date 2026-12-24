@@ -4,7 +4,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { CriterionReview, WorkOrder } from '../../src/core/contracts.ts';
 import type { JudgeCriterion, JudgeResponse } from '../../src/executor/roles.ts';
-import { acceptedWords, judgedReviews, type CallRun } from '../../src/engine/judging.ts';
+import { acceptedTogether, acceptedWords, judgedReviews, type CallRun } from '../../src/engine/judging.ts';
 import { reviewStop } from '../../src/engine/ladder.ts';
 import { agreementOf, SHIPPED_CASES, type ShippedCase } from '../../src/engine/shipped-cases.ts';
 import type { Evaluator, Standing } from '../../src/engine/trials.ts';
@@ -135,6 +135,7 @@ test('a point neither could judge stays open, one the second could is settled, a
   assert.equal(neither.conclusion.reason, 'No fault was found at either look. Not confirmed: J.', 'said once, as what nobody confirmed');
   assert.equal(acceptedWords(neither, NAMED).passed, 'The result passed everything that could be checked (not confirmed: "It reads well")', 'in words: a letter says nothing to the owner');
   assert.match(acceptedWords(neither, []).passed, /\(not confirmed: J\)$/);
+  assert.match(acceptedTogether([{ review: neither, criteria: NAMED }], ['It is quick.']).passed, /\(not confirmed: "It reads well", "It is quick" after the later orders\)$/);
 
   const tools = await play(agreed([byProgram]), [{ model: 'mid', says: [] }, { model: 'big', says: ['cannot_judge'] }]);
   assert.deepEqual(tools.asked, ['2:big'], 'the first has no question');

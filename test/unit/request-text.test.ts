@@ -90,6 +90,14 @@ test('the request of a series says what each order did, each point once, and wha
   assert.deepEqual(lines('unconfirmed'), ['It is quick']);
   assert.deepEqual(lines('confirmed'), ['The store is there (not checked)', 'It opens offline (not checked)']);
   assert.match(lines('look').join(), /vigivela open ord_2.*vigivela\/ser_1/);
+
+  // The second changed the same files, and nobody looked at the first's point again.
+  const files = { deliverables: [{ path: 'src', description: 'src' }] };
+  const unseen = seriesText('Work offline', 'vigivela/ser_1', [result(1, 'Keep a store.', [tool('A', 'It is quick.')], files), result(2, 'Open offline.', [tool('A', 'It opens offline.')], files)]);
+  assert.deepEqual(unseen.parts.filter((p) => p.about === 'unconfirmed' || p.about === 'confirmed').map((p) => p.lines), [
+    ['It is quick: it held when its order was done. Later orders may have changed it, and it was not looked at again.'],
+    ['It opens offline (not checked)'],
+  ]);
 });
 
 test('for a push option it is one line of HTML; nothing in it is read as markup', () => {

@@ -6,7 +6,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { OrderList, PushResult, SeriesList, SeriesResult, SeriesView } from '../../src/core/contracts.ts';
+import type { ErrorRecord, OrderList, PushResult, SeriesList, SeriesResult, SeriesView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, makeTempDir, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { decide, decideOk, inState, pendingKind, proposal, report, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
@@ -213,6 +213,16 @@ test('a series stops where the owner wants to look and where an order ends witho
   const whole = await until(d, last, 'the result', pendingKind('take_in'));
   assert.equal((await status(d, third)).waiting?.cause, 'in_series', 'one order offers it all');
   await stands(d, seriesId, 'offered');
+
+  // The main line changed the same place: what is said to do about it can be done for a series.
+  writeFileSync(join(d.project, 'store.txt'), 'ANOTHER\n');
+  git(d.project, 'add', '-A');
+  git(d.project, 'commit', '-q', '-m', 'meanwhile');
+  const clash = (await decide(d, 'take', last, whole.stateVersion)).json<ErrorRecord>().error;
+  assert.equal(clash.code, 'not_taken_in');
+  assert.match(clash.message, new RegExp(`changed the same place in store\\.txt\\. .*vigivela series cancel ${seriesId} `));
+  assert.doesNotMatch(clash.message, /vigivela (cancel|return) /);
+  git(d.project, 'reset', '-q', '--keep', 'HEAD~1');
 
   await decideOk(d, 'take', last, whole.stateVersion);
   assert.equal(git(d.project, 'log', '--reverse', '--format=%s', 'main'), 'first\nKeep a store\nShow a plain view\nSync the two\nGive it a colour');

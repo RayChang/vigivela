@@ -40,6 +40,7 @@ test('only a request in the shape of the form names paths by its headings', () =
 
 test('a proposal says what is not to be touched, and is refused where it delivers just that', () => {
   assert.deepEqual(parseProposal(proposal({ doNotTouch: ['src/', 'src', 'docs/a.md'], context: 'Since May.' })).doNotTouch, ['src', 'docs/a.md']);
+  assert.throws(() => parseProposal(proposal({ replaces: [{ criterion: 'earlier:1:A', reason: ' ' }] })), /replaces\[0\]\.reason must say why/);
   assert.equal('doNotTouch' in parseProposal(proposal()), false, 'a change that does not speak of it is not one that empties it');
   const deliver = (path: string) => proposal({ deliverables: [{ path, description: 'd' }], doNotTouch: ['src/old'] });
   assert.throws(() => parseProposal(deliver('src/old/a.ts')), /deliverables names src\/old\/a\.ts, and doNotTouch says that src\/old stays as it is/);

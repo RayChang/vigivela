@@ -200,16 +200,17 @@ export interface Accepted {
   criteria: readonly Pick<Criterion, 'id' | 'expected'>[];
 }
 
-// The same for results that are offered as one.
-export function acceptedTogether(results: readonly Accepted[]): { passes: string; passed: string } {
+// The same for results that are offered as one. `since`: what held once and was not looked at again.
+export function acceptedTogether(results: readonly Accepted[], since: readonly string[] = []): { passes: string; passed: string } {
+  const quoted = (expected: string): string => `"${expected.trim().replace(/\s+/g, ' ').replace(/[.。]$/, '')}"`;
   const each = results.map(({ review, criteria }) => {
     const named = (id: string): string => {
-      const expected = criteria.find((c) => c.id === id)?.expected.trim().replace(/\s+/g, ' ').replace(/[.。]$/, '');
-      return expected ? `"${expected}"` : id;
+      const expected = criteria.find((c) => c.id === id)?.expected ?? '';
+      return expected.trim() === '' ? id : quoted(expected);
     };
     return { open: openPoints(review).map(named), once: halfSeen(review, named) };
   });
-  const open = each.flatMap((e) => e.open);
+  const open = [...each.flatMap((e) => e.open), ...since.map((expected) => `${quoted(expected)} after the later orders`)];
   const once = each.flatMap((e) => e.once);
   if (open.length === 0) {
     const but = once.length > 0 ? ` (${once.join('; ')})` : '';

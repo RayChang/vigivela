@@ -211,9 +211,9 @@ test('where git needs a password the owner is asked in their terminal; a token o
 });
 
 test('a secret in the change goes back to be taken out; what still looks like one is sent only on the owner\'s word; and their word closes an order whose merge cannot be seen', async () => {
-  const SECRET = 'p8Qz-41kd-Lr77-vN';
-  const d = await withRemote([{ match: 'connect', intake: [drafted('app.txt', 'connect')], execute: [writes('app.txt', `connect with ${SECRET}\n`), writes('app.txt', `connect, still with ${SECRET}\n`)] }]);
-  await writeFiles(d.project, { '.env': `DATABASE_PASSWORD=${SECRET}\n` });
+  const [SECRET, OTHER] = ['p8Qz-41kd-Lr77-vN', 'm3Xw-90ht-Bq21-cJ'];
+  const d = await withRemote([{ match: 'connect', intake: [drafted('app.txt', 'connect', { budget: { maxTokens: null, maxAttempts: 4 } })], execute: [writes('app.txt', `connect with ${SECRET}\n`), writes('app.txt', `connect, still with ${SECRET}\n`), writes('app.txt', `connect with ${SECRET}\nand ${OTHER}\n`), writes('app.txt', 'connect, by mail\n')] }]);
+  await writeFiles(d.project, { '.env': `DATABASE_PASSWORD=${SECRET}\nMAIL_PASSWORD=${OTHER}\n` });
   git(d.project, 'branch', 'only-here');
   const nowhere = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'request', '--main-line', 'only-here', '--json']);
   assert.match(nowhere.json<ErrorRecord>().error.message, /^Nothing was saved: there is no branch only-here at origin\. Push it there first/);
@@ -233,6 +233,19 @@ test('a secret in the change goes back to be taken out; what still looks like on
   const anyway = (await runCli(d.sb, d.project, ['push', orderId, '--anyway', '--at', String(held.stateVersion), '--json'])).json<PushResult>();
   assert.equal(anyway.sent, true, JSON.stringify(anyway));
   assert.equal(commitThere(d, `vigivela/${orderId}`), held.place?.commit);
+
+  // Their word was for that content: what is made after a return is searched like any other.
+  const sent = await waits(d, orderId, 'request_to_open');
+  await decideOk(d, 'return', orderId, sent.stateVersion, 'Mail too');
+  const again = await waits(d, orderId, 'secret_found');
+  assert.match(again.waiting?.detail ?? '', /app\.txt line 2 holds the value of MAIL_PASSWORD in \.env/);
+  assert.equal(commitThere(d, `vigivela/${orderId}`), held.place?.commit);
+  // Returned, it is taken out: what is sent then is what was put right, and not the commit that was held back.
+  await decideOk(d, 'return', orderId, again.stateVersion, 'Take it out');
+  const right = await waits(d, orderId, 'request_to_open');
+  assert.equal(commitThere(d, `vigivela/${orderId}`), right.place?.commit);
+  assert.equal(git(d.there, 'show', `vigivela/${orderId}:app.txt`), 'connect, by mail');
+  assert.equal(git(d.there, 'log', '--format=%H', `-S${OTHER}`, `vigivela/${orderId}`), '');
 
   // Merged with more in it and under a text of its own: git cannot see that, and once the branch is gone the owner is asked.
   writeFileSync(join(d.other, 'app.txt'), 'connect, by hand\n');

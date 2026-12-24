@@ -296,6 +296,12 @@ test('a change is shown before it is committed, and one that is stopped stays in
   const one = await again();
   assert.equal(read(p.files, 'a.txt'), 'without\n');
   assert.deepEqual(await again(), { ...one, made: false }, 'made again with nothing new, it is the same commit');
+  // One commit that nobody has yet, and new content: what was put right takes its place.
+  put(p.files, { 'a.txt': 'put right\n' });
+  const right = await again();
+  assert.deepEqual([right.made, owner(p.root, 'show', `${right.commit}:a.txt`)], [true, 'put right']);
+  put(p.files, { 'a.txt': 'without\n' });
+  await again();
   assert.equal(owner(p.root, 'log', '--format=%s', `${p.base}..${one.commit}`), 'The order');
   // A merge holds work of others: it stays as it is.
   owner(p.top, 'commit', '-q', '--allow-empty', '-m', 'moved on');

@@ -4,7 +4,7 @@
 // try it, what was confirmed and by what, how to have a look, and the order's ID.
 // No path of the machine, no usage and no account is in it.
 import type { Criterion, DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
-import { EARLIER_PREFIX } from './earlier.ts';
+import { EARLIER_PREFIX, earlierId, notSeenSince, passedIn } from './earlier.ts';
 import { halfSettled } from './judging.ts';
 
 export interface RequestText {
@@ -32,6 +32,7 @@ const WORDS = {
     does: 'What this does',
     undone: (expected: string, reason: string): string => `No longer so, on purpose: ${expected} (${reason})`,
     unconfirmed: 'Not confirmed',
+    since: 'it held when its order was done. Later orders may have changed it, and it was not looked at again.',
     confirmed: 'Confirmed',
     look: 'How to have a look',
     all: 'Every point that was agreed on was checked. The program checks that ran show no more than what they look at, and nobody has opened the result in a browser or on a device.',
@@ -56,6 +57,7 @@ const WORDS = {
     does: '這次做了什麼',
     undone: (expected: string, reason: string): string => `刻意不再如此：${expected}（${reason}）`,
     unconfirmed: '還沒確認的',
+    since: '做那張訂單時確認過，之後的訂單可能改到它，沒有再檢查一次。',
     confirmed: '確認過的',
     look: '怎麼看成果',
     all: '說好的每一點都檢查過。不過程式檢查只看得到它檢查的那一點，也還沒有人在瀏覽器或裝置上打開成果看過。',
@@ -128,10 +130,15 @@ export function seriesText(title: string, branch: string, results: readonly { re
     ...(r.workOrder.replaces ?? []).map((g) => g.criterion),
     ...(r.report.finalReview?.criteria ?? []).filter((c) => c.result !== 'pass' && c.criterionId.startsWith(EARLIER_PREFIX)).map((c) => c.criterionId),
   ]));
-  const each = results.map((r) => requestText(r.report, r.workOrder, r.originalRequest, null, new Set(r.workOrder.criteria.filter((c) => undone.has(`${EARLIER_PREFIX}${r.place}:${c.id}`)).map((c) => c.id))));
+  const stale = notSeenSince(results.map((r) => ({ orderId: r.report.orderId, place: r.place, workOrder: r.workOrder, passed: passedIn(r.report.finalReview?.criteria ?? []) })));
+  const named = (r: { workOrder: WorkOrder; place: number }, among: ReadonlySet<string>): Criterion[] => r.workOrder.criteria.filter((c) => among.has(earlierId(r.place, c.id)));
+  const each = results.map((r) => requestText(r.report, r.workOrder, r.originalRequest, null, new Set([...named(r, undone), ...named(r, stale)].map((c) => c.id))));
   const all = (about: TextPart['about']): string[] => [...new Set(each.flatMap((text) => text.parts.filter((p) => p.about === about).flatMap((p) => p.lines)))];
   // Said of one result, and true of all only where nothing else is open.
-  const open = all('unconfirmed').filter((line) => line !== WORDS.en.all && line !== WORDS.zh.all);
+  const open = [
+    ...all('unconfirmed').filter((line) => line !== WORDS.en.all && line !== WORDS.zh.all),
+    ...results.flatMap((r) => named(r, stale).filter((c) => !undone.has(earlierId(r.place, c.id))).map((c) => words.limit(quiet(c.expected).replace(/[.。]$/, ''), words.since))),
+  ];
   return {
     title: quiet(titleOf(title)),
     parts: [

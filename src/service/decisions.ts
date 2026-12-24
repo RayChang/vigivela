@@ -459,6 +459,8 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
 
   'order.revoke': (ctx, row, params, actor, now) => {
     if (row.state === 'closed') throw notPending(row, 'revoke');
+    const series = joinedSeries(ctx.db, row.orderId);
+    if (series !== null) throw joinedAlready(row, series, 'revoked');
     const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
     if (!grant) throw new VigivelaError('decision_not_pending', `Order ${row.orderId} has no grant in force to revoke.`, { orderId: row.orderId, state: row.state });
     revokeAuthorization(ctx.db, grant.authorizationId, params.text ?? '', now);
@@ -508,7 +510,7 @@ function handleReturn(ctx: ServiceContext, params: DecisionParams, via: Interfac
   const row = getOrder(ctx.db, project.projectId, params.orderId);
   const request = row && orderRequestOf(ctx.db, row.orderId);
   const pending = row?.stateVersion === params.at ? row.pendingDecision : null;
-  if (!row || !request || request.there === null || pending?.kind !== 'take_in' || findRequest(ctx.db, project.projectId, params.requestId)) return decide(ctx, 'order.return', params, via, act, null);
+  if (!row || !request || request.there === null || pending?.kind !== 'take_in' || !pending.commands.includes('return') || findRequest(ctx.db, project.projectId, params.requestId)) return decide(ctx, 'order.return', params, via, act, null);
   return ctx.engine.requests.bringIn(row).then((why) => {
     if (why === null) return decide(ctx, 'order.return', params, via, act, null);
     if (act) Object.assign(act, { projectId: project.projectId, orderId: row.orderId });
@@ -553,10 +555,15 @@ async function handleTake(ctx: ServiceContext, params: DecisionParams, via: Inte
     if (result.kind === 'taken') return decide(ctx, 'order.take', params, via, act, result);
     if (act) Object.assign(act, { projectId: project.projectId, orderId: row.orderId });
     const { branch, mainLine } = pending;
+    const series = joinedSeries(ctx.db, row.orderId);
+    const files = filesOf(ctx.db, row);
+    const clash = result.kind !== 'conflict' ? '' : `${mainLine} has moved on, and it and the ${series === null ? 'order' : 'series'} changed the same place in ${result.files.join(', ')}.`;
     const why =
       result.kind === 'conflict'
-        ? `${mainLine} has moved on, and it and the order changed the same place in ${result.files.join(', ')}. The simplest way: vigivela cancel ${row.orderId} "it clashes with ${mainLine}" --at ${row.stateVersion}, and then place the same order again; it starts from ${mainLine} as it is now. Whoever knows git can bring ${mainLine} into ${branch} in ${filesOf(ctx.db, row)} instead, commit, and take the order in again.`
-        : `git did not do it: ${result.detail.replace(/[.\s]*$/, '')}. Put that right and take the order in again; or return it, or cancel it.`;
+        ? series === null
+          ? `${clash} The simplest way: vigivela cancel ${row.orderId} "it clashes with ${mainLine}" --at ${row.stateVersion}, and then place the same order again; it starts from ${mainLine} as it is now. Whoever knows git can bring ${mainLine} into ${branch} in ${files} instead, commit, and take the order in again.`
+          : `${clash} Bring ${mainLine} into ${branch} in ${files}, commit, and take it in again: a coding agent can do that for you there. Or give the series up (vigivela series cancel ${series} "it clashes with ${mainLine}") and place its orders again; they start from ${mainLine} as it is now.`
+        : `git did not do it: ${result.detail.replace(/[.\s]*$/, '')}. Put that right and take the order in again; or ${series === null ? 'return it, or cancel it' : inSeriesInstead(series)}.`;
     throw new VigivelaError('not_taken_in', `Order ${row.orderId} was not taken into ${mainLine}, and nothing was changed. ${why} Its commit stays on ${branch} either way.`, {
       orderId: row.orderId,
       state: row.state,

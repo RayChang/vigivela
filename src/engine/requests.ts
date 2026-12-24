@@ -23,7 +23,7 @@ import { branchOf, type OrderTrees } from './ordertree.ts';
 import { closeRequest, findRequest, openRequest, type Program } from './programs.ts';
 import { PIPELINES } from './registered.ts';
 import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, readByAnybody, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
-import { clashBetween, commitOf, git, gitOrThrow, isAncestor } from './repository.ts';
+import { clashBetween, commitOf, contentOf, git, gitOrThrow, isAncestor } from './repository.ts';
 import { reportDraft } from './report.ts';
 import { heldBy, seriesOf } from './series.ts';
 import { asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, seriesText, type RequestText } from './request-text.ts';
@@ -262,11 +262,18 @@ export class Requests {
     return values.filter((v) => !open.has(v.value));
   }
 
-  // Looks at the change of an order before it is committed.
+  // Looks at the change of an order before it is committed. The owner's word that it holds no secret is for the very
+  // content they saw: what differs from it is searched like any other.
   async inspector(order: OrderRow): Promise<(patch: string) => Promise<Found[]>> {
     const tree = this.treeOf(order.orderId);
     const known = await this.known(this.rootOf(order.projectId), tree.base);
-    return (patch) => Promise.resolve(searchPatch(patch, known));
+    const cleared = orderRequestOf(this.db, order.orderId)?.cleared ?? null;
+    return async (patch) => {
+      const found = searchPatch(patch, known);
+      if (found.length === 0 || cleared === null) return found;
+      const [now, then] = await Promise.all([gitOrThrow(tree.tree, ['write-tree']), contentOf(tree.tree, cleared)]);
+      return now.trim() === then ? [] : found;
+    };
   }
 
   // --- Sending ---------------------------------------------------------------------
