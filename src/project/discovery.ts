@@ -7,6 +7,7 @@ import type { ContextSource, SkillSource, SkippedSource, SourceSet } from '../co
 import { isWithin } from './resolve.ts';
 import { foldPath } from '../engine/wall.ts';
 import { secretsDirOf } from './secrets.ts';
+import { SKILL_NAME } from './skill.ts';
 
 export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'] as const;
 export const SKILL_DIRS = ['.agents/skills', '.claude/skills'] as const;
@@ -76,7 +77,8 @@ export function skillName(content: string, fallback: string): string {
 
 function listSkillEntries(root: string, skillDir: string): string[] {
   try {
-    return readdirSync(join(root, skillDir)).sort();
+    // Not the one with which an owner's agent places orders: the worker of an order must not place any.
+    return readdirSync(join(root, skillDir)).filter((name) => name !== SKILL_NAME).sort();
   } catch {
     return [];
   }

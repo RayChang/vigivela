@@ -110,6 +110,7 @@ test.skipIf(!canTalk)('(1) a working wall and a signed-in Claude Code: setup ask
   assert.equal(questions(inited.stdout), 2, 'the review confirms, and one question is the executor');
   // Nothing is accepted: init names where, and accepts none.
   assert.match(inited.stdout, /Until you set these, orders ask you:\r?\n {2}checks it may run {9}vigivela checks\r?\n {2}what it may decide alone {2}vigivela policy/);
+  assert.match(inited.stdout, /in Claude Code or Codex CLI: vigivela skill\r?\n$/);
   const d = { sb: m.sb, project };
   assert.equal((await config(d)).executor?.billingSource, BILLING);
 

@@ -38,6 +38,29 @@ export function stageOf(s: OrderStatus): Stage {
   return s.workOrder?.authorization ? { kind: 'started' } : { kind: 'held' };
 }
 
+// Where an order stands for one who is not at a terminal (`vigivela wait <order> --started`): what there is to do now,
+// with the command for it. Null while there is nothing: the draft is being made.
+export function stageWords(s: OrderStatus): string | null {
+  const { orderId, stateVersion: at } = s;
+  const stage = stageOf(s);
+  const form = s.workOrder?.goal ? `This is what will be done:\n${format.filledForm(s.workOrder)}\n` : '';
+  const why = s.waiting ? `${s.waiting.detail}\n` : '';
+  switch (stage.kind) {
+    case 'busy':
+      return null;
+    case 'question':
+      return `Order ${orderId} has a question:\n${stage.text}\n  (${stage.expected})\nTo answer: vigivela reply ${orderId} "<answer>" --at ${at}`;
+    case 'approve':
+      return `Order ${orderId} waits for a yes before it starts. ${why}${form}To start it: vigivela approve ${orderId} --at ${at}\nTo give it up: vigivela cancel ${orderId} "<reason>" --at ${at}`;
+    case 'started':
+      return `Order ${orderId} has started. ${form}How far it is: vigivela status ${orderId}`;
+    case 'held':
+      return `Order ${orderId} has not started. ${why}${s.nextAction.description}`;
+    case 'closed':
+      return `Order ${orderId} is closed (${s.outcome ?? 'no outcome'}). What came of it: vigivela report ${orderId}`;
+  }
+}
+
 export interface Placing {
   cwd: string;
   requester: string | null;

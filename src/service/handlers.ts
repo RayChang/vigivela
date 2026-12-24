@@ -412,6 +412,11 @@ export function checksView(db: Database, project: ProjectRow): ChecksView {
   };
 }
 
+export function handleProjectShow(ctx: ServiceContext, params: ListParams): ProjectRecord {
+  const project = requireProject(ctx.db, params.cwd);
+  return projectRecord(ctx.db, project, getSources(ctx.db, project.projectId));
+}
+
 export function handleChecksShow(ctx: ServiceContext, params: ListParams): ChecksView {
   return checksView(ctx.db, requireProject(ctx.db, params.cwd));
 }

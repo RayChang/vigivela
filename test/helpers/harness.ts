@@ -12,7 +12,7 @@ import pkg from '../../package.json' with { type: 'json' };
 import { ancestors } from '../../src/project/resolve.ts';
 import { bridgePrefix } from './wall.ts';
 
-const ROOT = join(import.meta.dir, '..', '..');
+export const ROOT = join(import.meta.dir, '..', '..');
 export const CLI = join(ROOT, 'dist', 'vigivela');
 const TIMEOUT_MS = 20_000;
 

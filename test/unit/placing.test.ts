@@ -4,7 +4,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { changedForm, filledForm } from '../../src/cli/format.ts';
 import { plain } from '../../src/cli/format.ts';
-import { stageOf } from '../../src/cli/placing.ts';
+import { stageOf, stageWords } from '../../src/cli/placing.ts';
 import type { OrderStatus, WorkOrder } from '../../src/core/contracts.ts';
 import { EMPTY_FORM, FormError, pathsNotToTouch, requestFromForm } from '../../src/core/order-form.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';
@@ -87,4 +87,22 @@ test('where an order stands for its owner until the work starts', () => {
     kind: 'busy',
     doing: 'Claude Code is drafting the work order from the request.',
   });
+});
+
+test('one who has no terminal is told what there is to do, with the command for it, and nothing while the draft is made', () => {
+  const words = (over: Record<string, unknown>): string | null =>
+    stageWords({ orderId: 'ord_1', stateVersion: 7, state: 'draft', outcome: null, waiting: null, pendingQuestion: null, pendingDecision: null, workOrder: null, nextAction: { actor: 'executor', description: 'x' }, ...over } as unknown as OrderStatus);
+  const workOrder = { goal: 'A list.', context: null, scope: null, criteria: [], constraints: [], deliverables: [], stopConditions: [], authorization: {} };
+  assert.equal(words({}), null);
+  assert.equal(
+    words({ state: 'waiting_for_person', pendingQuestion: { text: 'Which colour?', expectedDecision: 'A colour.' } }),
+    'Order ord_1 has a question:\nWhich colour?\n  (A colour.)\nTo answer: vigivela reply ord_1 "<answer>" --at 7',
+  );
+  assert.equal(
+    words({ state: 'waiting_for_person', pendingDecision: { kind: 'approve_revision' }, waiting: { detail: 'You start each order.' }, workOrder }),
+    'Order ord_1 waits for a yes before it starts. You start each order.\nThis is what will be done:\n  Goal\n    A list.\nTo start it: vigivela approve ord_1 --at 7\nTo give it up: vigivela cancel ord_1 "<reason>" --at 7',
+  );
+  assert.equal(words({ state: 'running', workOrder }), 'Order ord_1 has started. This is what will be done:\n  Goal\n    A list.\nHow far it is: vigivela status ord_1');
+  assert.equal(words({ state: 'received', nextAction: { actor: 'person', description: 'Choose one.' }, waiting: { detail: 'No executor.' } }), 'Order ord_1 has not started. No executor.\nChoose one.');
+  assert.equal(words({ state: 'closed', outcome: 'succeeded' }), 'Order ord_1 is closed (succeeded). What came of it: vigivela report ord_1');
 });

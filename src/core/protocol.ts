@@ -23,6 +23,8 @@ export const RPC_METHODS = [
   'health',
   'shutdown',
   'project.init',
+  // The registered project a directory lies in: `ProjectRecord`.
+  'project.show',
   'checks.show',
   'checks.accept',
   'policy.show',
@@ -72,7 +74,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.

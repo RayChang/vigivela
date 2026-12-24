@@ -1,0 +1,37 @@
+# A skill that places orders from a coding agent (0.4.0)
+
+Asked for by the user on 2026-12-24, settled in two rounds of questions the same day; what was decided and why is in `design.md`. Branch `feature/agent-order-skill` in `.worktrees/feature-agent-order-skill`, from `c494ab1`.
+
+Not split among workers: each step rests on the one before it. Written in the main session, verified by `dispatch-verifier`.
+
+## Steps
+
+- [x] The text of the skill, embedded in the program (`src/project/skill.md`)
+- [x] `vigivela skill`, `--replace`, `--remove` (`src/project/skill.ts`, `src/cli/skill.ts`), `project.show`
+- [x] `vigivela wait <order> --started` (`src/cli/wait.ts`, `stageWords` in `src/cli/placing.ts`)
+- [x] Workers are not shown the skill or the saved orders (`apartDirs` in `src/engine/engine.ts`); `init` does not offer it as a source, and names the command at its end
+- [x] Tests: `test/unit/skill.test.ts`; more in `placing`, `drill-wait`, `drill-order-branch`, `drill-key-file`, `setup`
+- [x] README, `vigivela help`
+- [ ] Live on the Mac: one small order from Claude Code and one from Codex CLI
+- [ ] Verifier
+- [ ] Whole suites on Linux and on the Mac
+- [ ] `docs/`: the specification names the two commands. Proposed in `docs-proposal.md`; needs the user's word
+- [ ] Release 0.4.0; needs the user's word
+
+## Acceptance
+
+- In a registered project `vigivela skill` makes the skill visible to both agents, `git status` shows nothing new, and a second run changes nothing.
+- A text that was changed by hand is never lost and never replaced unasked.
+- No worker of an order finds the skill or a saved order, in its copy or behind the wall.
+- From a conversation in Claude Code and in Codex CLI: the agent asks, shows the order in the user's language, places it in English after a yes, and stays until it has started.
+
+## Notes
+
+- Facts found first: Codex CLI's own sandbox does not let a command reach the service, nor start one (tried on the Mac with 0.179.0: read-only, and workspace-write without network). So the skill says to run it outside, which Codex asks the user for.
+- Claude Code reads `allowed-tools` of a skill: the commands that only read are named there, so that they are not asked about while the skill runs; whatever places or decides is asked about as usual.
+- `disable-model-invocation` is not used: with it Claude Code does not know the skill when the user asks for it in words.
+- A running service of an earlier version would show a worker the skill and the saved orders. `vigivela skill` asks for `project.show`, which such a service does not know, and says to stop it.
+
+## Results
+
+(open)

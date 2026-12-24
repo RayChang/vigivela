@@ -7,10 +7,11 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ErrorRecord, InitResult, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
+import { DRAFTS_DIR, OWNER_PLACES, SKILL_FILE } from '../../src/project/skill.ts';
 import { canTalk, cleanup, openTerminal, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
@@ -234,11 +235,18 @@ test('two orders at once, for a project in a subdirectory whose owner is on anot
   git(top, 'switch', '--quiet', '--create', 'mine');
   // Only the owner's own files have it: the draft is written from the order's.
   await writeFiles(d.project, { 'mine.txt': 'mine\n' });
+  // And their agent places the orders: git does not see what that takes, and no order is given it.
+  const skill = await runCli(d.sb, d.project, ['skill']);
+  assert.equal(skill.code, 0, skill.stderr);
+  assert.match(skill.stdout, /^The skill is in this project now[^]*git leaves it out[^]*\nOrders saved and not placed yet: none\.\n$/);
+  await writeFiles(d.project, { [`${DRAFTS_DIR}/later.md`]: '<!-- after: first -->\n# Goal\nLater.\n' });
+  assert.match((await runCli(d.sb, d.project, ['skill'])).stdout, /^The skill is up to date\.\n[^]*\n {2}later, after first\n$/);
   const one = await approved(d, 'The first line');
   const oneWaits = await until(d, one, 'the first result', pendingKind('take_in'));
   const two = await approved(d, 'The last line');
   const twoWaits = await until(d, two, 'the second result', pendingKind('take_in'));
   assert.equal(twoWaits.place?.directory, join(treeOf(d, two), 'apps/web'));
+  for (const place of OWNER_PLACES) assert.deepEqual([existsSync(join(d.project, place)), existsSync(join(treeOf(d, two), 'apps/web', place))], [true, false], place);
 
   // The owner tried something in the first one's directory.
   await writeFiles(join(treeOf(d, one), 'apps/web'), { 'notes.txt': 'tried here\n' });
@@ -256,6 +264,10 @@ test('two orders at once, for a project in a subdirectory whose owner is on anot
   const { report: r } = await report(d, two);
   assert.equal(r?.delivery?.merged, true);
   assert.match(r?.reason ?? '', /the checks were not run on the joined files/);
+  // A text the owner changed stays when the skill goes, as the saved order does, and git sees neither.
+  writeFileSync(join(d.project, SKILL_FILE), 'mine\n', { flag: 'a' });
+  assert.match((await runCli(d.sb, d.project, ['skill', '--remove'])).stdout, /^The skill was removed from this project\.\nIt was changed by hand[^]*\n {2}later, after first\n$/);
+  assert.equal(git(top, 'status', '--porcelain'), '?? apps/web/mine.txt');
   await gone(d, one);
   await gone(d, two);
   assert.match((await report(d, one)).report?.reason ?? '', /Not taken in, because it was changed in the order's directory after the result was delivered: apps\/web\/notes\.txt\. It is kept on the branch/);

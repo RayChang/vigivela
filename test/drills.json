@@ -188,7 +188,7 @@
       "raisedLimits": []
     },
     "test/integration/drill-key-file.test.ts": {
-      "covers": "A project's key file `.vigivela/secrets/keys.env` works an order's calls, is refused with its reason when others can read it, git tracks it or it is a link, and no executor is given the directory.",
+      "covers": "A project's key file `.vigivela/secrets/keys.env` works an order's calls, is refused with its reason when others can read it, git tracks it or it is a link, and no executor is given the directory, nor what the owner's own agent places orders with.",
       "whyNotUnit": "Each case needs the built service, a model listener, the wall and separate processes, and reads what the model received and the files on disk.",
       "services": 8,
       "raisedLimits": []
@@ -260,7 +260,7 @@
       "raisedLimits": []
     },
     "test/integration/drill-order-branch.test.ts": {
-      "covers": "An order whose owner chose branches works in a git worktree of its own and is taken in, returned, refused on a conflict, cancelled, refused by git at the commit, or stopped hard at each step, with the owner's own files as they left them. The owner looks at the waiting result with `vigivela open` in a terminal, and Ctrl+C ends its page and all it started.",
+      "covers": "An order whose owner chose branches works in a git worktree of its own and is taken in, returned, refused on a conflict, cancelled, refused by git at the commit, or stopped hard at each step, with the owner's own files as they left them. The owner looks at the waiting result with `vigivela open` in a terminal, and Ctrl+C ends its page and all it started. `vigivela skill` in a project below the top of its repository is seen by neither git nor an order, and leaves on request.",
       "whyNotUnit": "It needs the built service with its workflow, checks that run git behind the wall, the owner's repository on disk, and a service killed between git's step and the record of it; what git does step by step is in test/unit/repository.test.ts.",
       "services": 3,
       "raisedLimits": []
@@ -374,7 +374,7 @@
       "raisedLimits": []
     },
     "test/integration/drill-wait.test.ts": {
-      "covers": "`vigivela wait` ends for each kind of decision that waits for the owner and exits 5 for a service that stays stopped; the list marks the order \"needs you\" until it is decided.",
+      "covers": "`vigivela wait` ends for each kind of decision that waits for the owner and exits 5 for a service that stays stopped; the list marks the order \"needs you\" until it is decided. With `--started` it stays until the order has started or cannot without the owner, and names the command that answers.",
       "whyNotUnit": "It needs a `vigivela wait` process of its own, the service restarted or stopped under it, and a socket in front of the service that counts the looks it makes.",
       "services": 10,
       "raisedLimits": []

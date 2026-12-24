@@ -100,6 +100,14 @@ When Claude Code reaches a usage limit of the subscription (the five-hour or the
 
 **Extra usage costs money.** If usage credits (extra usage) are turned on for your Claude account, Claude Code goes on past the plan's limits at pay-as-you-go prices, and Vigivela cannot tell from Claude Code when that happens. Turn them off, or set a monthly spending limit, in your Claude account if you want a subscription's work never to cost more.
 
+## Orders from a conversation
+
+`vigivela skill`, run once in a project, lets Claude Code and Codex CLI place orders there for you. Talk about what you want, then type `/vigivela` (in Codex CLI `$vigivela`), or say "place an order with Vigivela". The agent asks what is still unclear, shows you each order as it understood it, and places it after your yes. It passes on Vigivela's questions until the work starts; then you can close the conversation. A large request becomes several orders, and one that needs another's result first is saved until then: say "place the next one", also in a later conversation.
+
+It places, starts, sends back or cancels an order only at your word, and never merges. The skill is updated with the program and stays on your machine: git leaves it out, and your colleagues do not get it. `vigivela skill --remove` takes it away.
+
+Codex CLI runs commands in a sandbox that keeps them from the service, so it asks you to let `vigivela` run outside of it.
+
 ## The service
 
 The CLI starts the service when it is needed. To keep it running under systemd on Linux:
@@ -128,7 +136,7 @@ Vigivela is at 0.x: its commands and records may still change between versions. 
 Not in this version, and planned:
 
 - A model of its own for each role, within one coding agent.
-- The Claude Code plugin, for submitting orders from a Claude Code conversation.
+- A plugin for Claude Code and one for Codex CLI. (Orders from a conversation are there already: `vigivela skill`.)
 - An installer and released programs.
 - Learning from closed orders.
 

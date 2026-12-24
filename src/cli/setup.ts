@@ -2,7 +2,7 @@
 // change it later. Everything is a request to the service; two things are done here: writing a key the owner types
 // into the machine's key file, because a key goes through no socket, and starting Claude Code's own sign-in in the
 // owner's terminal. Setup reads nothing of that sign-in: it looks again through the service. Each confirmed step is saved by itself, so a setup that was broken off goes on.
-import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { userInfo } from 'node:os';
 import { parseArgs } from 'node:util';
@@ -30,6 +30,7 @@ import { executorName } from '../core/words.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
+import { SKILL_FILE } from '../project/skill.ts';
 import { ask, yesNo } from './interactive.ts';
 import { plain, signInCommand } from './format.ts';
 import { codexChoice } from './codex-choice.ts';
@@ -730,7 +731,10 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
   if (policy.accepted === null) left.push('  what it may decide alone  vigivela policy');
   const alone = policy.accepted?.rules.deliversByItself === true && config.delivery.way !== 'directory';
   if (left.length > 0) out(`\n${alone ? 'You can add:' : 'Until you set these, orders ask you:'}\n${left.join('\n')}`);
-  if (asks && config.executor !== null) out('\nTo place an order: vigivela submit "<what you want>"');
+  if (asks && config.executor !== null) {
+    out('\nTo place an order: vigivela submit "<what you want>"');
+    if (!existsSync(join(root, SKILL_FILE))) out('To place orders from a conversation in Claude Code or Codex CLI: vigivela skill');
+  }
 }
 
 // Whether Vigivela may start, check and deliver by itself. Asked where that can be: the results have a place of their own

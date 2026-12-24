@@ -86,6 +86,7 @@ import {
   handleCanariesShow,
   handleChecksAccept,
   handleChecksShow,
+  handleProjectShow,
   handleConfigExecutor,
   handleConfigShow,
   handlePolicyAccept,
@@ -267,6 +268,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       if (params.mode === 'accept') admit();
       return handleInit(ctx, params, params.mode === 'accept' ? act : null);
     }
+    case 'project.show':
+      return handleProjectShow(ctx, parseListParams(body));
     case 'checks.show':
       return handleChecksShow(ctx, parseListParams(body));
     case 'checks.accept':

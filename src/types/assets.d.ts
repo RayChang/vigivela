@@ -12,3 +12,8 @@ declare module '@anthropic-ai/sandbox-runtime/vendor/java-proxy-agent/srt-proxy-
   const path: string;
   export default path;
 }
+// A text of this program that is embedded in it (`with { type: 'text' }`).
+declare module '*.md' {
+  const text: string;
+  export default text;
+}

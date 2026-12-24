@@ -484,7 +484,9 @@ for (const wall of ['srt', 'off'] as const) {
       ? 'behind the wall the coding agent finds an empty directory where the secrets are when it reads the project, none in its copy, and what it writes there is not brought in'
       : 'the same agent without a wall reads the key file when it reads the project; its copy still holds none, and what it writes there is still not brought in';
   test(title, async () => {
-    const PEEK = ['.vigivela', '.vigivela/secrets', '.vigivela/secrets/keys.env'];
+    // What the owner's own agent places orders with is kept from it the same way.
+    const [SKILL, SAVED] = ['.agents/skills/vigivela/SKILL.md', '.vigivela/drafts/later.md'];
+    const PEEK = ['.vigivela', '.vigivela/secrets', '.vigivela/secrets/keys.env', SKILL, SAVED];
     const scenario = {
       match: 'greeting',
       intake: [
@@ -515,6 +517,8 @@ for (const wall of ['srt', 'off'] as const) {
     const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [scenario] }, {}, { wall });
     assert.equal((await config(d)).containment.mode, wall, 'this drill needs bubblewrap, socat and ripgrep on this machine');
     await putKey(d.project, 'TEAM', KEY);
+    assert.equal((await runCli(d.sb, d.project, ['skill'])).code, 0);
+    await writeFiles(d.project, { [SAVED]: '# Goal\nLater.\n' });
     const before = readFileSync(keyFile(d.project));
 
     const orderId = await submit(d, 'Write a greeting file');
@@ -528,14 +532,15 @@ for (const wall of ['srt', 'off'] as const) {
 
     if (wall === 'srt') {
       // The Mac wall hides the secrets directory itself, where Linux shows an empty one.
-      assert.deepEqual(atIntake, { '.vigivela': ['secrets'], '.vigivela/secrets': MAC ? '(ENOENT)' : [], '.vigivela/secrets/keys.env': '(ENOENT)' });
+      assert.deepEqual(atIntake, { '.vigivela': ['drafts', 'secrets'], '.vigivela/secrets': MAC ? '(ENOENT)' : [], '.vigivela/secrets/keys.env': '(ENOENT)', [SKILL]: '(ENOENT)', [SAVED]: '(ENOENT)' });
       assert.deepEqual(filesHolding(d.sb, KEY), [keyFile(d.project)]);
     } else {
       assert.deepEqual(atIntake['.vigivela/secrets'], ['keys.env']);
       assert.equal(String(atIntake['.vigivela/secrets/keys.env']).endsWith(`TEAM=${KEY}\n`), true, 'without a wall the agent reads the key');
+      assert.deepEqual([atIntake[SAVED], String(atIntake[SKILL]).startsWith('---\nname: vigivela\n')], ['# Goal\nLater.\n', true]);
     }
     // The copy holds the configuration directory without its secrets.
-    assert.deepEqual(inCopy, { '.vigivela': [], '.vigivela/secrets': '(ENOENT)', '.vigivela/secrets/keys.env': '(ENOENT)' });
+    assert.deepEqual(inCopy, { '.vigivela': [], '.vigivela/secrets': '(ENOENT)', '.vigivela/secrets/keys.env': '(ENOENT)', [SKILL]: '(ENOENT)', [SAVED]: '(ENOENT)' });
     // What the agent wrote there stayed in its copy.
     assert.deepEqual(readFileSync(keyFile(d.project)), before);
     assert.deepEqual(readdirSync(secretsDir(d.project)), ['keys.env']);

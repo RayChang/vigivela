@@ -10,6 +10,7 @@ import type { RpcMethod } from '../core/protocol.ts';
 import { testTimes } from '../core/test-times.ts';
 import { waitsForOwner } from '../core/words.ts';
 import * as format from './format.ts';
+import { stageWords } from './placing.ts';
 
 const LOOK_EVERY_MS = 2_000;
 // A service that is restarted is back well within this; one that was stopped stays so.
@@ -60,21 +61,31 @@ async function isBack(paths: VigivelaPaths): Promise<boolean> {
   }
 }
 
-// The orders that end the wait, or undefined while it goes on.
-function found(list: OrderList, orderId: string | undefined): OrderList | undefined {
+// What ends the wait, as a record and in words; undefined while it goes on.
+type Found = { record: OrderList | OrderStatus; words: string } | undefined;
+
+function found(list: OrderList, orderId: string | undefined): Found {
   const orders = orderId === undefined ? list.orders.filter(waitsForOwner) : list.orders.filter((o) => o.orderId === orderId && (waitsForOwner(o) || o.state === 'closed'));
-  return orders.length > 0 ? { ...list, orders } : undefined;
+  return orders.length > 0 ? { record: { ...list, orders }, words: format.ordersFound({ ...list, orders }) } : undefined;
+}
+
+// The same for the start of one order: `vigivela submit` outside a terminal does not stay for it.
+function settled(status: OrderStatus): Found {
+  const words = stageWords(status);
+  return words === null ? undefined : { record: status, words };
 }
 
 export async function cmdWait(args: string[]): Promise<number> {
   let parsed;
   try {
-    parsed = parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } });
+    parsed = parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' }, started: { type: 'boolean' } } });
   } catch (error) {
     throw new VigivelaError('usage', `${(error as Error).message} Run "vigivela help".`);
   }
   if (parsed.positionals.length > 1) throw new VigivelaError('usage', 'Usage: vigivela wait [<orderId>].');
   const orderId = parsed.positionals[0];
+  const started = parsed.values.started ?? false;
+  if (started && orderId === undefined) throw new VigivelaError('usage', 'Usage: vigivela wait <orderId> --started.');
   const times = waitTimes(process.env);
   const paths = resolvePaths();
   const cwd = process.cwd();
@@ -84,16 +95,16 @@ export async function cmdWait(args: string[]): Promise<number> {
 
   let answeredAt = Date.now();
   for (let first = true; ; ) {
-    const asked = await ask<OrderList>(paths, 'order.list', { cwd });
+    const asked = started ? await ask<OrderStatus>(paths, 'order.status', { cwd, orderId }) : await ask<OrderList>(paths, 'order.list', { cwd });
     if ('answer' in asked) {
-      const list = asked.answer;
+      const { answer } = asked;
       answeredAt = Date.now();
-      const result = found(list, orderId);
+      const result = 'orders' in answer ? found(answer, orderId) : settled(answer);
       if (result) {
-        process.stdout.write(parsed.values.json ? `${JSON.stringify(result, null, 2)}\n` : `${format.plain(format.ordersFound(result))}\n`);
+        process.stdout.write(parsed.values.json ? `${JSON.stringify(result.record, null, 2)}\n` : `${format.plain(result.words)}\n`);
         return EXIT.ok;
       }
-      if (orderId === undefined && list.orders.every((o) => o.state === 'closed')) {
+      if (orderId === undefined && 'orders' in answer && answer.orders.every((o) => o.state === 'closed')) {
         throw new VigivelaError('nothing_to_wait_for', first ? 'No order of this project is open: there is nothing to wait for.' : 'Every order of this project is closed now, and none needed you: there is nothing left to wait for.');
       }
       first = false;

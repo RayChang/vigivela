@@ -165,6 +165,7 @@ import { callBounds, openCall, type CallBounds, type CallOwner, type OpenCall } 
 import { endTryout, listOpenProcessTryouts, listOpenTryouts, markTryoutProcessEnded, recordTryoutAccount, recordTryoutProcess, recordTryoutWalls, tryoutProcessOpen } from '../store/tryouts.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, listTrials, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
+import { OWNER_PLACES } from '../project/skill.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
 import { baselineWarnings, changedSinceReview, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
@@ -533,7 +534,7 @@ export class Engine {
     this.wall = options.wall;
     this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
-    this.trees = new OrderTrees({ db: this.db, base: join(dirname(options.workBase), 'orders'), hidden: () => [...this.serviceDirs, ...this.secretsDirs()], now: this.now });
+    this.trees = new OrderTrees({ db: this.db, base: join(dirname(options.workBase), 'orders'), hidden: () => [...this.serviceDirs, ...this.apartDirs()], now: this.now });
     this.requests = new Requests({
       db: this.db,
       trees: this.trees,
@@ -903,6 +904,13 @@ export class Engine {
     return [...new Set([...projectRoots(this.db), ...standingFiles(this.db)].flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
   }
 
+  // What no executor is shown of a project: its secrets, and what the owner's own agent places orders with
+  // (`vigivela skill`): a worker must place none, nor take an order that waits for a part of its own.
+  private apartDirs(): string[] {
+    const own = [...projectRoots(this.db), ...standingFiles(this.db)].flatMap((root) => OWNER_PLACES.map((place) => join(root, place)));
+    return [...this.secretsDirs(), ...new Set(own.filter((path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined).flatMap((path) => [path, realPath(path)]))];
+  }
+
   // What a role that reads the order's files through the service is kept from.
   private keptOf(row: Pick<OrderRow, 'orderId' | 'projectId'>): { root: string; dirs: readonly string[]; holdout: readonly string[] } {
     const root = filesOf(this.db, row);
@@ -916,7 +924,7 @@ export class Engine {
   // is kept from at every root it reads (the worker, the resolver and the
   // evaluator); only a check's own command is not.
   private kept(projectId: ProjectId | null, ...roots: string[]): { dirs: readonly string[]; holdout: readonly string[] } {
-    return { dirs: [...this.serviceDirs, ...this.secretsDirs()], holdout: this.holdoutAt(projectId, roots) };
+    return { dirs: [...this.serviceDirs, ...this.apartDirs()], holdout: this.holdoutAt(projectId, roots) };
   }
 
   // The places the hidden paths of the project's accepted checks cover, at
@@ -937,7 +945,7 @@ export class Engine {
   // under the state directory (an order's worktree is one) lies in one of them itself; what it holds is a
   // copy of the project, so that one is not kept from its own reader.
   private dirsAt(tree: string, copy: boolean): string[] {
-    const dirs = [...this.serviceDirs, ...this.secretsDirs()];
+    const dirs = [...this.serviceDirs, ...this.apartDirs()];
     return copy ? dirs.filter((dir) => !within(realPath(tree), realPath(dir))) : dirs;
   }
 
@@ -945,7 +953,7 @@ export class Engine {
   // directories itself; the view adds the secrets directories and, for a
   // process of the worker, the hidden paths of holdout checks.
   private view(root: string, source: string, writable: boolean, holdout: readonly string[] = []): WallView {
-    return { root, source, writable, hidden: [...this.secretsDirs(), ...holdout] };
+    return { root, source, writable, hidden: [...this.apartDirs(), ...holdout] };
   }
 
   private async spawnFor(orderId: string, attemptId: string, view: WallView, argv: readonly string[], options: SpawnOptions = {}): Promise<ExecutorChild> {

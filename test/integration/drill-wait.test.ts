@@ -167,10 +167,15 @@ test('the wait ends for each kind of decision, with the sentence of the status, 
   const asked = await submit(d, 'ask first');
   let s = await until(d, asked, 'the question', pendingKind('answer_question'));
   await announces(d, s, 'a question');
+  // One who placed it without a terminal stays by asking for its start: each time it ends with the command that answers.
+  const start = async (): Promise<string> => (await ends(wait(d, [asked, '--started']), 'the start')).stdout;
+  assert.match(await start(), new RegExp(`has a question:\\nWhich of the two\\?\\n[^]*vigivela reply ${asked} "<answer>" --at ${s.stateVersion}\\n$`));
   await decideOk(d, 'reply', asked, s.stateVersion, 'The first.');
+  assert.match(await start(), new RegExp(`This is what will be done:\\n[^]*vigivela approve ${asked} --at `), 'it went on while the draft was made');
   s = await until(d, asked, 'the proposal', pendingKind('approve_revision'));
   await announces(d, s, 'a revision to approve');
   await decideOk(d, 'approve', asked, s.stateVersion);
+  assert.match(await start(), new RegExp(`^Order ${asked} has started\\. `));
   s = await until(d, asked, 'the judgment', pendingKind('judge_criteria'));
   await announces(d, s, 'a judgment');
 
@@ -292,6 +297,7 @@ test('nothing to wait for: an unknown order, and no open order at the start', as
   const theirs = await submit({ sb: d.sb, project: other }, 'theirs');
   assert.equal((await ends(wait(d, [theirs]), 'an order of another project')).code, EXIT.notFound);
   assert.equal((await ends(wait(d, ['one', 'two']), 'two orders')).code, EXIT.usage);
+  assert.equal((await ends(wait(d, ['--started']), 'the start of no order')).code, EXIT.usage);
   const outside = await ends(wait({ sb: d.sb, project: d.sb.base }), 'no project');
   assert.equal(outside.code, EXIT.notRegistered);
 });

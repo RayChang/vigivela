@@ -44,6 +44,7 @@ import { runPage } from './open.ts';
 import { stayUntilStarted } from './placing.ts';
 import { askInit, type WhereAnswers } from './where.ts';
 import { pushHere } from './push.ts';
+import { cmdSkill } from './skill.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
 import { cmdWait } from './wait.ts';
@@ -208,6 +209,14 @@ Usage:
       this machine (the service, the wall, each coding agent) and, inside a
       project, of that project's orders. Each line is ok, attention or problem,
       with one thing to do. Exit 0 when orders can run, 1 when they cannot.
+  vigivela skill [--replace | --remove]
+      Put a skill into the current project with which Claude Code and Codex CLI
+      place orders for you: say what you want in a conversation, then
+      /vigivela (Codex CLI: $vigivela). Run again, it brings the skill up to
+      date and lists the orders saved and not placed yet; the skill does that
+      by itself. What you changed in it is left, unless --replace is given,
+      which keeps your text beside it. --remove takes it away. It stays on
+      this machine: git leaves it out.
   vigivela submit "<request>" [--request-id <id>] [--json]
   vigivela submit --file <path> [--request-id <id>] [--json]
   vigivela submit --form
@@ -224,12 +233,15 @@ Usage:
   vigivela list [--json]
       Show the current project's orders, newest first, and mark the ones that
       need you.
-  vigivela wait [<orderId>] [--json]
+  vigivela wait [<orderId>] [--started] [--json]
       End when an order of the current project needs you, or when the named
       order does or is closed, and show what to do: "vigivela wait && <any
       command>" tells you in your own way. It only reads. Exit 3 when nothing
       is left to wait for; exit 5 when the service has been gone for 30
-      seconds (it is not started again).
+      seconds (it is not started again). With --started it ends as soon as
+      the named order has started, or cannot without you, and prints the
+      command that answers: for a script or an agent, which has no terminal
+      for "submit" to stay in.
   vigivela status <orderId> [--json]
       Show one order of the current project: state, versions, waiting reason,
       pending question or decision, and the next action.
@@ -1022,6 +1034,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdLogin(rest);
     case 'logout':
       return cmdLogout(rest);
+    case 'skill':
+      return cmdSkill(rest);
     case 'submit':
       return cmdSubmit(rest);
     case 'list':
