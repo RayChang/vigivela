@@ -587,6 +587,10 @@
           "measured": 1.19,
           "ceiling": 6.2
         },
+        "test/unit/skill.test.ts": {
+          "measured": 0.05,
+          "ceiling": 5.1
+        },
         "test/unit/start-look.test.ts": {
           "measured": 0.41,
           "ceiling": 5.5
@@ -1227,6 +1231,10 @@
         "test/unit/service-error.test.ts": {
           "measured": 0.68,
           "ceiling": 5.7
+        },
+        "test/unit/skill.test.ts": {
+          "measured": 0.05,
+          "ceiling": 5.1
         },
         "test/unit/start-look.test.ts": {
           "measured": 0.65,
