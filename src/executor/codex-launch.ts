@@ -1,6 +1,6 @@
 // The launch policy for the pinned first-party local Codex CLI. No native
 // launcher is selected until the owner has accepted the remaining live gates.
-import { chmodSync, constants, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, type Stats } from 'node:fs';
+import { chmodSync, constants, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, type Stats } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -8,7 +8,7 @@ import type { CodexLoginGrant } from '../core/contracts.ts';
 import { detectWall, findProgram, isExecutableFile, realPath, SYSTEM_DIRS, within, type Wall, type WallNeeds, type WalledCommand } from '../engine/wall.ts';
 import { RENEWAL_CLOSE_SERVICES } from './claude-code.ts';
 import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, codexLoginEnvironment } from './codex-login.ts';
-import { CODEX_VERSION } from './codex-protocol.ts';
+import { codexTooOld } from './codex-protocol.ts';
 import { startChild, stopGroup, type StartedChild } from './process.ts';
 
 // Released on 2026-12-23 after the live qualification passed on Linux and macOS
@@ -38,6 +38,17 @@ export function findCodexProgram(env: NodeJS.ProcessEnv): { ok: true; program: s
   return found === null ? { ok: false, reason: CODEX_NOT_ON_PATH } : { ok: true, program: found };
 }
 
+// Tells one Codex program from another without starting it: an update puts another file behind the name, or writes it anew.
+export function codexProgramMark(env: NodeJS.ProcessEnv): string {
+  const found = findCodexProgram(env);
+  if (!found.ok) return found.reason;
+  try {
+    const program = realpathSync(found.program);
+    const { ino, size, mtimeMs } = statSync(program);
+    return [program, ino, size, mtimeMs].join('\n');
+  } catch { return ''; }
+}
+
 // The longest reason of a failed preparation that is kept; it reaches logs, setup and an order's waiting reason.
 const PROBLEM_LIMIT = 400;
 const STOPPING = 'The service is stopping.';
@@ -54,14 +65,18 @@ export class CodexPolicyHolder {
   private held: CodexLaunchPolicy | null = null;
   private pending: Promise<CodexLaunchPolicy | null> | null = null;
   private failure: string | null = null;
+  // The mark of the program the last preparation was for.
+  private tried = '';
   private readonly fixture: CodexLaunchPolicy | null;
   private readonly native: (signal: AbortSignal) => Promise<CodexLaunchPolicy>;
   private readonly stopped = new AbortController();
   private readonly released: boolean;
-  constructor(fixture: CodexLaunchPolicy | null, native: (signal: AbortSignal) => Promise<CodexLaunchPolicy>, released: boolean = CODEX_NATIVE_RELEASED) {
+  private readonly mark: () => string;
+  constructor(fixture: CodexLaunchPolicy | null, native: (signal: AbortSignal) => Promise<CodexLaunchPolicy>, released: boolean = CODEX_NATIVE_RELEASED, mark: () => string = () => '') {
     this.fixture = fixture;
     this.native = native;
     this.released = released;
+    this.mark = mark;
   }
   get current(): CodexLaunchPolicy | null { return this.held; }
   // The gate is closed (`released` false, as tests pass it) and no test fixture stands in.
@@ -76,6 +91,7 @@ export class CodexPolicyHolder {
   prepare(): Promise<CodexLaunchPolicy | null> {
     if (this.held) return Promise.resolve(this.held);
     if (this.stopped.signal.aborted) return Promise.reject(new Error(STOPPING));
+    if (!this.pending) this.tried = this.mark();
     this.pending ??= (this.fixture ? Promise.resolve(this.fixture) : this.released ? this.native(this.stopped.signal) : Promise.resolve(null))
       .then(policy => { this.held = policy; this.failure = null; return policy; }, (error: unknown) => {
         // Vigivela's own sentences name no directory; a system error's message names paths, so only its code is kept.
@@ -91,6 +107,12 @@ export class CodexPolicyHolder {
   // Waits for a preparation under way, however it ends; returns at once when none is.
   async settled(): Promise<void> {
     await this.pending?.catch(() => {});
+  }
+  // As `settled`, and where the last preparation failed for a program that is another one by now (its owner updated it), one
+  // for that is made first. A policy that is held stays: calls run on it until the service stops.
+  async refreshed(): Promise<void> {
+    await this.settled();
+    if (this.held === null && this.failure !== null && !this.stopped.signal.aborted && this.mark() !== this.tried) await this.prepare().catch(() => {});
   }
   // Breaks off a preparation under way and starts none again. A held policy stays until `release`: calls may still run on it.
   async stop(): Promise<void> {
@@ -166,13 +188,13 @@ export async function stageNativeCodexPolicy(source: string, hidden: readonly st
       { hosts: [], read: [program], inherit: ['CODEX_HOME'], closeServices: RENEWAL_CLOSE_SERVICES, refuseKeychainWrites: true });
     try {
       const answer = await versionAnswer(wrapped, signal);
-      if (answer !== `codex-cli ${CODEX_VERSION}`) {
-        // The answer comes from the program: only a plain version number is repeated.
-        const found = /^codex-cli (\d+\.\d+\.\d+[\w.-]{0,24})$/.exec(answer ?? '')?.[1];
-        throw new Error(`Codex CLI ${found ?? 'of an unknown version'} is not the qualified version ${CODEX_VERSION}.`);
-      }
+      // The answer comes from the program: only a plain version number is repeated.
+      const version = /^codex-cli (\d+\.\d+\.\d+(?:-[\w.-]{1,24})?)$/.exec(answer ?? '')?.[1];
+      if (version === undefined) throw new Error('Codex CLI did not say its version when asked for it.');
+      const old = codexTooOld(version);
+      if (old !== null) throw new Error(old);
+      return { kind: 'native', program, version, read: [program], release };
     } finally { wrapped.release(); }
-    return { kind: 'native', program, version: CODEX_VERSION, read: [program], release };
   } catch (error) {
     release();
     throw error;

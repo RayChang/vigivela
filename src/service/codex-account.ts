@@ -10,8 +10,8 @@ import type { Turns } from '../engine/turns.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { CODEX_AUTH_ARGS, CODEX_LOGIN_PENDING, privateCodexAuth, codexLoginEnvironment, type CodexHome } from '../executor/codex-login.ts';
 import { codexLoginBridgeRead, codexOperationPlan, findCodexProgram, type CodexLaunchPolicy, type CodexOperation } from '../executor/codex-launch.ts';
-import { CODEX_VERSION, CodexFailure, CodexProtocol, modelList, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
-import type { CodexLaunch } from '../executor/codex.ts';
+import { CODEX_MINIMUM_VERSION, codexTooOld, CodexFailure, CodexProtocol, modelList, payerOf, PASSIVE_LIMITS } from '../executor/codex-protocol.ts';
+import type { CodexFacts, CodexLaunch } from '../executor/codex.ts';
 import type { OfferedModel } from '../executor/looks.ts';
 import { startChild, stopGroup, type StartedChild } from '../executor/process.ts';
 import type { LoginShowResult } from '../core/protocol.ts';
@@ -41,7 +41,7 @@ export function fixtureCodexPolicy(fixture: CodexAccountFixture): CodexLaunchPol
   return {
     kind: 'fixture',
     program: fixture.program,
-    version: CODEX_VERSION,
+    version: CODEX_MINIMUM_VERSION,
     read: [fixture.program, fixture.runtime, dirname(fixture.script)],
     release: () => {},
   };
@@ -60,15 +60,14 @@ export function codexUnusableReason(state: {
   if (!state.walled) return 'Codex requires the sandbox runtime wall.';
   if (state.stopping) return 'The service is stopping.';
   if (state.policy === null) return state.unprepared ?? 'The Codex executable has not been prepared yet.';
-  if (state.policy.version !== CODEX_VERSION) return `Codex CLI ${state.policy.version} is not the qualified version ${CODEX_VERSION}.`;
-  return null;
+  return codexTooOld(state.policy.version);
 }
 
 interface Deps {
   home: CodexHome;
   recheck: () => CodexHome;
   policy: () => CodexLaunchPolicy | null;
-  // Waits for a preparation of the executable under way.
+  // Waits for a preparation of the executable under way, and for one of a program that was updated since the last one failed.
   prepared: () => Promise<void>;
   // Whether the release gate is closed, and why no policy is held (the preparation's reason).
   closed: () => boolean;
@@ -102,7 +101,10 @@ export class CodexAccount {
   }
   // The release gate is closed and no test fixture stands in: nothing about Codex is reported.
   get closed(): boolean { return this.deps.closed(); }
-  get enabled(): boolean { return !this.stopping && !this.blocked && this.deps.recovered && this.deps.policy()?.version === CODEX_VERSION && this.deps.home.ok && this.walled; }
+  get enabled(): boolean {
+    const policy = this.deps.policy();
+    return !this.stopping && !this.blocked && this.deps.recovered && policy !== null && codexTooOld(policy.version) === null && this.deps.home.ok && this.walled;
+  }
   private home(): CodexHome {
     const current = this.deps.recheck();
     if (current.ok && this.deps.home.ok && current.dir === this.deps.home.dir) return current;
@@ -146,14 +148,15 @@ export class CodexAccount {
   }
 
   private plan(dir: string, operation: CodexOperation) {
-    return codexOperationPlan(this.policy(), dir, operation);
+    const policy = this.policy();
+    return { ...codexOperationPlan(policy, dir, operation), version: policy.version };
   }
 
   // A look's account name stays inside the probe. Only the keyed digest
   // is returned to the adapter for the call's audit circumstances.
-  async prepareFingerprint(): Promise<string | null> {
+  async facts(): Promise<CodexFacts> {
     const found = await this.probe();
-    return this.fingerprints.get(found) ?? null;
+    return { version: found.version, fingerprint: this.fingerprints.get(found) ?? null };
   }
 
   // The models the account can ask for, for a second look; none where they cannot be told now.
@@ -196,7 +199,7 @@ export class CodexAccount {
       if (account.status !== 'ready') throw new CodexFailure(account.status === 'login_required' ? 'login' : 'other', account.detail ?? 'Codex account preflight failed.');
       const plan = this.plan(home.dir, 'inference');
       this.serving.set(home.dir, account);
-      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], options: { ...plan.needs, environment: plan.environment }, accountFingerprint: this.fingerprints.get(account) ?? null, release: () => { this.serving.delete(home.dir); release(); } };
+      return { argv: [this.program, ...CODEX_AUTH_ARGS, 'app-server'], version: plan.version, options: { ...plan.needs, environment: plan.environment }, accountFingerprint: this.fingerprints.get(account) ?? null, release: () => { this.serving.delete(home.dir); release(); } };
     } catch (error) {
       release();
       throw error;

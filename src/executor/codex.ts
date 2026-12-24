@@ -7,7 +7,7 @@ import { INTAKE_ASKS, INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, fa
 import { relaxed, strict } from './codex-schema.ts';
 import { codexTable, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
-import { CODEX_VERSION, CodexFailure, CodexFault, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
+import { CodexFailure, CodexFault, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
 import { PHASE_OF, type ArbiterTools, type ArbitrateRequest, type ArbitrateResponse, type JudgeRequest, type JudgeResponse, type JudgeTools, type NegotiateRequest, type NegotiateResponse, type ResolveRequest, type ResolveResponse, type RoleRequest, type RoleResponse, type RoleTools } from './roles.ts';
 
 export const CODEX_CLI = 'codex-cli';
@@ -37,18 +37,21 @@ export interface CodexSettings {
 
 export interface CodexLaunch {
   argv: readonly string[];
+  // The version of the client these arguments start.
+  version: string;
   options?: AgentSpawnOptions;
   accountFingerprint?: string | null;
   release?: () => void;
 }
 
 type Start = () => Promise<CodexLaunch>;
+// What a call's record says of the client and the account behind it, each null where it cannot be told.
+export interface CodexFacts { version: string | null; fingerprint: string | null }
 type Failed = Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }>;
 type CallResult = { answer: Record<string, unknown>; seen: TurnObservation } | { failure: Failed; seen: TurnObservation };
 
 export class CodexExecutor implements ExecutorAdapter {
   readonly name = CODEX_CLI;
-  readonly version = CODEX_VERSION;
   readonly agentTools = true;
   readonly writes = 'work_copy';
   readonly capabilities = CAPABILITIES;
@@ -58,11 +61,11 @@ export class CodexExecutor implements ExecutorAdapter {
 
   private readonly settings: CodexSettings;
   private readonly launch: Start;
-  private readonly look: (() => Promise<string | null>) | undefined;
+  private readonly look: (() => Promise<CodexFacts>) | undefined;
   private readonly offered: (() => Promise<OfferedModel[]>) | undefined;
-  private fingerprint: string | null = null;
+  private facts: CodexFacts = { version: null, fingerprint: null };
   // `offered` asks for the models the account has.
-  constructor(settings: CodexSettings, launch: Start, look?: () => Promise<string | null>, offered?: () => Promise<OfferedModel[]>) {
+  constructor(settings: CodexSettings, launch: Start, look?: () => Promise<CodexFacts>, offered?: () => Promise<OfferedModel[]>) {
     this.offered = offered;
     this.settings = settings;
     this.launch = launch;
@@ -72,11 +75,13 @@ export class CodexExecutor implements ExecutorAdapter {
     this.usageSource = CODEX_CLI + ':' + settings.billingSource;
   }
 
-  get accountFingerprint(): string | null { return this.fingerprint; }
+  // The version of the program as last found; "unknown" before it was looked for or when it cannot be used.
+  get version(): string { return this.facts.version ?? 'unknown'; }
+  get accountFingerprint(): string | null { return this.facts.fingerprint; }
 
   async prepare(): Promise<void> {
-    this.fingerprint = null;
-    if (this.look) this.fingerprint = await this.look();
+    this.facts = { version: null, fingerprint: null };
+    if (this.look) this.facts = await this.look();
   }
 
   // `kept` is the copy of the first turn's input the service keeps (each document given as context in place of its path
@@ -99,7 +104,7 @@ export class CodexExecutor implements ExecutorAdapter {
       if (signal.aborted) throw new Error('stopped');
       const launch = await this.launch();
       release = launch.release;
-      this.fingerprint = launch.accountFingerprint ?? null;
+      this.facts = { version: launch.version, fingerprint: launch.accountFingerprint ?? null };
       if (signal.aborted || timedOut) throw new Error('stopped');
       child = await agent.start(launch.argv, launch.options);
       kept.record?.sent(kept.text);
@@ -117,7 +122,7 @@ export class CodexExecutor implements ExecutorAdapter {
         await checkAccount(protocol, this.settings.billingSource);
         if (cancellation.signal.aborted) throw new Error('stopped');
         const said = kept.record === undefined ? undefined : (text: string): void => kept.record?.step({ kind: 'message', text });
-        const answer = await runTurn(protocol, agent, { ...input, schema: strict(input.schema), model: this.settings.model, effort: this.settings.effort ?? null, payer: this.settings.billingSource }, seen, cancellation.signal, said);
+        const answer = await runTurn(protocol, agent, { ...input, schema: strict(input.schema), model: this.settings.model, effort: this.settings.effort ?? null, payer: this.settings.billingSource, version: launch.version }, seen, cancellation.signal, said);
         active.channel.closeInput();
         const exit = await active.exited;
         if (exit.code !== 0 || cancellation.signal.aborted) throw new Error('An incomplete Codex process.');

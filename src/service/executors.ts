@@ -123,7 +123,7 @@ export class ExecutorRegistry {
     if (known?.choiceId === choice.choiceId) return known.adapter;
     let adapter: ExecutorAdapter;
     if (choice.executor === CLAUDE_CODE) adapter = new ClaudeCodeExecutor({ ...choice.settings, callTimeoutSeconds: callLimitSeconds(choice.settings.callTimeoutSeconds, this.env) }, this.probeClaudeCode);
-    else if (choice.executor === CODEX_CLI && this.codex) adapter = new CodexExecutor(choice.settings, async () => this.codex!.launch(), () => this.codex!.prepareFingerprint(), () => this.codex!.models());
+    else if (choice.executor === CODEX_CLI && this.codex) adapter = new CodexExecutor(choice.settings, async () => this.codex!.launch(), () => this.codex!.facts(), () => this.codex!.models());
     else if (choice.executor === MODEL_API && choice.settings.credential !== undefined) {
       // A role call reads the key from the project's own files: the adapter is made for this project and given its root, which never changes.
       const root = getProjectById(this.db, projectId)?.root;

@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.3.0: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.3.0); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.3.1: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.3.1); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -41,7 +41,7 @@ It suits less well work you want to steer step by step, or a change whose succes
 - **Linux or macOS.**
 - **Bun** in the range `package.json` names: 1.3.14 up to the last 1.4 release, except 1.4.0. On the Mac where releases were measured, Bun 1.3.11 lost its environment behind the wall, and 1.3.12, 1.3.13 and 1.4.0 built executables that macOS stopped at once. Bun 1.5 is not supported yet: 1.5.0 fails three of the tests on Linux and on a Mac.
 - **Claude Code**, installed so that the service finds the program `claude` on its `PATH` (or names it with `VIGIVELA_CLAUDE`). A Claude subscription is enough; no API key is needed. Vigivela can also call the Anthropic API directly with a key of yours instead; results may be poorer that way, since no coding agent does the work.
-- **Codex CLI**, if you choose it instead: exactly version 0.179.0 (`codex --version` prints `codex-cli 0.179.0`), found on the service's `PATH` (or named with `VIGIVELA_CODEX`). It is paid for by a ChatGPT subscription (Plus or one of the Pro plans). It works only behind the sandbox wall, which is the default on both systems.
+- **Codex CLI**, if you choose it instead: version 0.179.0 or later (`codex --version`), found on the service's `PATH`. `VIGIVELA_CODEX` names another program, for example an older one should a new version of Codex not work with Vigivela. It is paid for by a ChatGPT subscription (Plus or one of the Pro plans). It works only behind the sandbox wall, which is the default on both systems.
 - **On Linux**, for the default sandbox wall: `bubblewrap`, `socat` and `ripgrep`, and a kernel that allows unprivileged user namespaces. `vigivela setup` names what is missing and the command that installs it on your system.
 - **git**, for orders with a branch of their own and for requests. A project without git works too, and `vigivela init` can make a repository for it. Submodules and Git LFS are not supported yet.
 - **On macOS**, nothing more: the wall uses the system's `sandbox-exec`.

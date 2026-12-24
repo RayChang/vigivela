@@ -4,9 +4,9 @@ summary: Pitfalls found while connecting Claude Code, the model API and Codex as
 category: lessons
 tags: [lessons, executors, testing]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md, tasks/2026-12-23-codex-live-qualification/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md, tasks/2026-12-23-codex-live-qualification/todo.md, tasks/2026-12-23-codex-live-faults/todo.md, tasks/2026-12-24-codex-minimum-version/todo.md]
 created: 2026-12-13
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Real executor lessons
@@ -275,7 +275,13 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** Codex 0.179.0 sends `turn/moderationMetadata` during every turn. The protocol fails a turn on any method it does not know, which is the safe default, but the list of known methods had been written from what the stand-in sends, not from the version that is pinned.
 - **Signal.** The try-out of the live qualification failed with "Codex did not return a verified result."; the method appeared only once the disposable copy recorded the last message received.
-- **Tripwire.** The stand-in sends `turn/moderationMetadata`, and a unit test runs a turn through each informational notification of 0.179.0. The list comes from the pinned binary itself: `codex app-server generate-json-schema --out <dir>` writes `ServerNotification.json` (88 kinds in 0.179.0). Before the pinned version changes, generate it for the new version and compare.
+- **Tripwire.** The stand-in sends `turn/moderationMetadata`, and a unit test runs a turn through each informational notification of 0.179.0. The list comes from the pinned binary itself: `codex app-server generate-json-schema --out <dir>` writes `ServerNotification.json` (88 kinds in 0.179.0). Since 2026-12-24 no version is pinned (next entry): an unknown notification is passed over, unless its name says that something acts.
+
+## Codex was held to the one version it had been tried with
+
+- **Failure mode.** Vigivela took Codex 0.179.0 and no other. Codex updates itself, and does so every few days, so an owner who kept it up to date could not use it, one day after the release that brought it. The version stood in for what a call really needs, though each call checks that itself: the isolated thread, the kinds of item in a turn, the requests of the server. Beside it, the running service went on naming the version it had found at its start.
+- **Signal.** The user, setting up a second Mac on 2026-12-24: "Codex CLI 0.172.0 is not the qualified version 0.179.0", seen after an update to 0.180.0.
+- **Tripwire.** `test/unit/codex-launch.test.ts` takes versions above the lowest one and tries again once the program behind the name is another; `test/unit/codex.test.ts` passes over a notification no version had before, and still refuses one that tells of an action. A program that updates itself gets a lowest version, never an exact one. To compare a new version by hand: its schema from `codex app-server generate-json-schema --experimental --out <dir>`, and a whole turn of the real client against a stand-in for the provider (`openai_base_url`), which needs no login and no quota.
 
 ## Every Codex failure was told as one sentence
 

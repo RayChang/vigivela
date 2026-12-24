@@ -10,7 +10,7 @@ import { openDatabase } from '../../src/store/database.ts';
 import { openCodexControls, recordCodexControl } from '../../src/store/login-exchanges.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
-import { CODEX_VERSION, CodexFailure, CodexProtocol, modelList, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
+import { CODEX_MINIMUM_VERSION, CodexFailure, CodexProtocol, modelList, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
 import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
 import { INTAKE_SCHEMA, JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS, WORK_SCHEMA, documentLine } from '../../src/executor/brief.ts';
@@ -42,7 +42,7 @@ test('only cumulative usage is counted, with cache and reasoning included exactl
 
 const start = { id: 1, result: { isolatedDynamicTools: true, model: 'fixture', modelProvider: 'openai', approvalPolicy: 'never', thread: { id: 'thread', cliVersion: '0.179.0', ephemeral: true, environments: [] } } };
 const turn = { id: 2, result: { turn: { id: 'turn' } } };
-const input = { instructions: 'test only', brief: 'private order', schema: {}, payer, model: 'fixture' };
+const input = { instructions: 'test only', brief: 'private order', schema: {}, payer, model: 'fixture', version: '0.179.0' };
 function mock(frames: unknown[]) {
   let calls = 0;
   const sent: unknown[] = [];
@@ -55,6 +55,12 @@ test('no brief reaches an unacknowledged thread, and a foreign callback cannot r
   const refused = mock([{ ...start, result: { ...start.result, isolatedDynamicTools: false } }]);
   await assert.rejects(runTurn(refused.protocol, refused.tools, input, emptyObservation()), /isolated thread/);
   assert.equal(refused.sent.length, 1);
+  // The thread must be of the version that was started, whichever that is.
+  const newer = { ...start, result: { ...start.result, thread: { ...start.result.thread, cliVersion: '0.180.0' } } };
+  const other = mock([newer]);
+  await assert.rejects(runTurn(other.protocol, other.tools, input, emptyObservation()), /isolated thread/);
+  const same = mock([newer, turn, finalAnswer, completed]);
+  assert.deepEqual(await runTurn(same.protocol, same.tools, { ...input, version: '0.180.0' }, emptyObservation()), { outcome: 'done' });
   assert.ok(!JSON.stringify(refused.sent).includes('private order'));
 
   const foreign = mock([start, turn, { id: 'call', method: 'item/tool/call', params: { threadId: 'other', turnId: 'turn', callId: 'id', tool: 'replace_file', arguments: {} } }]);
@@ -151,7 +157,7 @@ test('native startup accepts skill changes and only disabled remote control', as
 test('a Codex call keeps the input of its first turn once its client started, each context document in place of its path and digest', async () => {
   const content = 'Never use tabs. DOCWORD-72\n';
   const doc: ContextDocument = { kind: 'instructions', path: 'AGENTS.md', digest: digestOf(content), content };
-  const executor = new CodexExecutor({ billingSource: payer, model: null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: 5 }, async () => ({ argv: ['codex', 'app-server'] }));
+  const executor = new CodexExecutor({ billingSource: payer, model: null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: 5 }, async () => ({ argv: ['codex', 'app-server'], version: '0.179.0' }));
   // A client that starts and then closes at once: the conversation fails, and what the call sent is kept all the same.
   const child: AgentChild = { pid: 0, channel: { send: async () => {}, receive: async () => { throw new Error('closed'); }, closeInput: () => {} }, exited: new Promise(() => {}), stop: async () => {} };
   const agent: AgentTools = { functions: [], start: async () => child, call: async () => ({ ok: true, value: null }) };
@@ -260,6 +266,23 @@ test('the informational notifications of Codex 0.179.0 during a turn do not fail
   assert.equal(seen.model, 'other-model');
 });
 
+test('a notification no version before had is passed over at every step of a turn, unless it tells of an action', async () => {
+  const news = [{ method: 'account/newsletter/changed', params: {} }, ev('turn/weather/updated', { sky: 'blue' }), { method: 'thread/colour/changed', params: { threadId: 'other' } }, ev('item/agentMessage/mood', {})];
+  const fixture = mock([news[0], start, news[1], turn, ...news, finalAnswer, completed, ...news]);
+  assert.deepEqual(await runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), { outcome: 'done' });
+  const ended = mock([news[0]]);
+  await assert.rejects(ended.protocol.finish(), /closed/, 'only the end of the output stops it here');
+  for (const method of ['item/surprise', 'item/commandExecution/outputDelta', 'hook/started', 'command/exec/outputDelta', 'process/outputDelta', 'mcpServer/startupStatus/updated', 'fs/changed', 'thread/environment/connected']) {
+    const acting = mock([start, turn, ev(method, {}), finalAnswer, completed]);
+    await assert.rejects(runTurn(acting.protocol, acting.tools, input, emptyObservation()), /unexpected protocol/, method);
+    const before = mock([ev(method, {}), start]);
+    await assert.rejects(runTurn(before.protocol, before.tools, input, emptyObservation()), /unexpected protocol/, method);
+  }
+  // A request asks the service for something: an unknown one is refused, whatever its name.
+  const asking = mock([start, turn, { ...ev('account/newsletter/subscribe', {}), id: 'x' }, finalAnswer, completed]);
+  await assert.rejects(runTurn(asking.protocol, asking.tools, input, emptyObservation()), /unexpected protocol/);
+});
+
 test('the models of the account are read page by page without the hidden ones, a look is made with one of them and its effort, and one that is not to be had says so', async () => {
   const entry = (model: string, more: object = {}): object => ({ model, hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'medium', ...more });
   const lists = mock([{ id: 1, result: { data: [entry('gpt-6.1-terra'), entry('gpt-6-inner', { hidden: true })], nextCursor: 'p2' } }, { id: 2, result: { data: [entry('gpt-6.2-sol')], nextCursor: null } }]);
@@ -324,7 +347,7 @@ async function failureOf(how: { frames?: unknown[]; launchFails?: Error; seconds
   const frames = [...(how.frames ?? [])];
   const executor = new CodexExecutor({ billingSource: payer, model: null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: how.seconds ?? 5 }, async () => {
     if (how.launchFails) throw how.launchFails;
-    return { argv: ['codex', 'app-server'] };
+    return { argv: ['codex', 'app-server'], version: '0.179.0' };
   });
   const child: AgentChild = {
     pid: 0, exited: new Promise(() => {}), stop: async () => {},
@@ -369,7 +392,7 @@ test('the record of a failed Codex call keeps a reason Vigivela wrote, masked, n
 
 test('the reason Codex cannot be used names the cause, and the release gate is named only while it is closed', () => {
   const ready = { home: { ok: true as const, dir: '/state/vigivela-codex/login', enclosing: '/state/vigivela-codex', present: true }, recovered: true, blocked: false, walled: true, stopping: false, closed: false,
-    policy: { kind: 'native' as const, program: '/staged/codex', version: CODEX_VERSION, read: [], release() {} }, unprepared: null };
+    policy: { kind: 'native' as const, program: '/staged/codex', version: CODEX_MINIMUM_VERSION, read: [], release() {} }, unprepared: null };
   assert.equal(codexUnusableReason(ready), null);
   const notFound = 'Codex CLI (the program "codex") is not on the PATH of the service.';
   assert.equal(codexUnusableReason({ ...ready, policy: null, unprepared: notFound }), notFound, 'a failed preparation is told as itself');
@@ -378,7 +401,7 @@ test('the reason Codex cannot be used names the cause, and the release gate is n
   assert.equal(codexUnusableReason({ ...ready, walled: false, policy: null, unprepared: notFound }), 'Codex requires the sandbox runtime wall.');
   assert.match(codexUnusableReason({ ...ready, blocked: true }) ?? '', /control process could not be stopped/);
   assert.match(codexUnusableReason({ ...ready, stopping: true }) ?? '', /stopping/);
-  assert.match(codexUnusableReason({ ...ready, policy: { ...ready.policy, version: '0.1.0' } }) ?? '', new RegExp(`0\\.1\\.0 is not the qualified version`));
+  assert.match(codexUnusableReason({ ...ready, policy: { ...ready.policy, version: '0.1.0' } }) ?? '', /0\.1\.0 is too old/);
 });
 
 test('the choice of Codex says "not available in this version" for a closed gate only, and otherwise why it cannot be used now', () => {

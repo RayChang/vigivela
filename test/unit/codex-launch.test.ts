@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { CODEX_NOT_ON_PATH, CodexPolicyHolder, codexOperationPlan, codexOwnerPaths, findCodexProgram, loginBridgeRead, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
-import { CODEX_VERSION } from '../../src/executor/codex-protocol.ts';
+import { CODEX_NOT_ON_PATH, CodexPolicyHolder, codexOperationPlan, codexOwnerPaths, codexProgramMark, findCodexProgram, loginBridgeRead, stageNativeCodexPolicy, trustedSystemCa, type CodexLaunchPolicy, type CodexOperation } from '../../src/executor/codex-launch.ts';
+import { CODEX_MINIMUM_VERSION } from '../../src/executor/codex-protocol.ts';
 import { CODEX_LOGIN_PENDING, codexLoginEnvironment } from '../../src/executor/codex-login.ts';
 import { detectWall, walledEnvironment, type Wall, type WallNeeds } from '../../src/engine/wall.ts';
 import { bridgePrefix } from '../helpers/wall.ts';
@@ -40,14 +40,14 @@ async function executable(version: string): Promise<{ source: string; owner: str
 }
 
 test('the Codex fixture is offline: none of its operations reaches a host', async () => {
-  const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: ['/fixture/codex'], release() {} };
+  const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_MINIMUM_VERSION, read: ['/fixture/codex'], release() {} };
   for (const operation of ['login', 'account', 'inference', 'logout'] as const) {
     assert.deepEqual(codexOperationPlan(fixture, '/fixture/login', operation).needs.hosts, []);
   }
 });
 
 test('the native executable is staged apart from the private home and version-checked with an offline wall', async () => {
-  const { source, owner } = await executable(`codex-cli ${CODEX_VERSION}`);
+  const { source, owner } = await executable(`codex-cli ${CODEX_MINIMUM_VERSION}`);
   const calls: Parameters<typeof versionWall>[0] = [];
   const before = readFileSync(source);
   const alias = join(dirname(owner), 'codex-on-path');
@@ -55,7 +55,7 @@ test('the native executable is staged apart from the private home and version-ch
   const policy = await stageNativeCodexPolicy(alias, [owner], versionWall(calls));
   try {
     assert.equal(policy.kind, 'native');
-    assert.equal(policy.version, CODEX_VERSION);
+    assert.equal(policy.version, CODEX_MINIMUM_VERSION);
     assert.notEqual(policy.program, source);
     assert.equal(policy.program.startsWith(owner + '/'), false);
     assert.deepEqual(readFileSync(policy.program), before);
@@ -72,25 +72,34 @@ test('the native executable is staged apart from the private home and version-ch
 });
 
 test('the staged executable can be verified by the actual offline wall while its source home stays hidden', async () => {
-  const { source, owner } = await executable(`codex-cli ${CODEX_VERSION}`);
+  const { source, owner } = await executable(`codex-cli ${CODEX_MINIMUM_VERSION}`);
   const helpers = await makeTempDir('vgv-codex-program-wall-');
   const wall = await detectWall({ mode: 'srt', read: bridgePrefix().join(':'), hidden: [owner], path: process.env.PATH, helperDir: helpers, log: () => {} });
   try {
     const policy = await stageNativeCodexPolicy(source, [owner], wall);
-    try { assert.equal(policy.version, CODEX_VERSION); }
+    try { assert.equal(policy.version, CODEX_MINIMUM_VERSION); }
     finally { policy.release(); }
   } finally { await wall.close(); }
 });
 
-test('a wrong version or unavailable wall never yields a native launch policy', async () => {
-  const { source, owner } = await executable('codex-cli 0.1.0');
+test('a version below the lowest one or an unavailable wall never yields a native launch policy, and any version from it on does', async () => {
   const calls: Parameters<typeof versionWall>[0] = [];
-  await assert.rejects(stageNativeCodexPolicy(source, [owner], versionWall(calls)), new RegExp(`Codex CLI 0\\.1\\.0 is not the qualified version ${CODEX_VERSION.replaceAll('.', '\\.')}`));
-  assert.equal(calls.length, 1);
-  assert.equal(existsSync(calls[0]!.argv[0]!), false);
-  const wall = versionWall(calls);
-  await assert.rejects(stageNativeCodexPolicy(source, [owner], { ...wall, containment: { mode: 'off', detail: null } }), /sandbox runtime/);
-  assert.equal(calls.length, 1);
+  const lowest = CODEX_MINIMUM_VERSION.replaceAll('.', '\\.');
+  for (const [said, told] of [['codex-cli 0.172.0', `Codex CLI 0\\.172\\.0 is too old: Vigivela needs ${lowest} or later`], ['codex-cli 0.179.0-alpha.9', 'too old'], ['codex-cli of today', 'did not say its version']] as const) {
+    const { source, owner } = await executable(said);
+    await assert.rejects(stageNativeCodexPolicy(source, [owner], versionWall(calls)), new RegExp(told));
+    assert.equal(existsSync(calls.at(-1)!.argv[0]!), false);
+  }
+  for (const version of ['0.180.0', '0.181.0-alpha.13', '1.0.0']) {
+    const { source, owner } = await executable(`codex-cli ${version}`);
+    const policy = await stageNativeCodexPolicy(source, [owner], versionWall(calls));
+    assert.equal(policy.version, version, 'the version in use is the one the program says');
+    policy.release();
+  }
+  const made = calls.length;
+  const { source, owner } = await executable(`codex-cli ${CODEX_MINIMUM_VERSION}`);
+  await assert.rejects(stageNativeCodexPolicy(source, [owner], { ...versionWall(calls), containment: { mode: 'off', detail: null } }), /sandbox runtime/);
+  assert.equal(calls.length, made);
 });
 
 test('each native operation has only its own hosts, private grant, and explicit platform trust environment', () => {
@@ -151,7 +160,7 @@ test('an external bridge receives only its installation directory already approv
 });
 
 function policyOf(released: { count: number }): CodexLaunchPolicy {
-  return { kind: 'native', program: '/staged/codex', version: CODEX_VERSION, read: ['/staged/codex'], release() { released.count += 1; } };
+  return { kind: 'native', program: '/staged/codex', version: CODEX_MINIMUM_VERSION, read: ['/staged/codex'], release() { released.count += 1; } };
 }
 
 test('a Codex executable that could not be prepared is prepared again on request, kept once held, and freed once', async () => {
@@ -177,6 +186,39 @@ test('a Codex executable that could not be prepared is prepared again on request
   holder.release();
   assert.equal(freed.count, 1);
   assert.equal(holder.current, null);
+});
+
+test('a Codex that could not be prepared is tried again once its program is another one, and not before', async () => {
+  const { source } = await executable('codex-cli 0.172.0');
+  const link = join(dirname(dirname(source)), 'codex-on-path');
+  symlinkSync(source, link);
+  let calls = 0;
+  const holder = new CodexPolicyHolder(null, async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('too old');
+    return policyOf({ count: 0 });
+  }, true, () => codexProgramMark({ VIGIVELA_CODEX: link }));
+  await holder.refreshed();
+  assert.equal(calls, 0, 'the first preparation is the service\'s own');
+  await assert.rejects(holder.prepare(), /too old/);
+  await holder.refreshed();
+  assert.equal(calls, 1);
+  assert.equal(holder.problem, 'too old');
+  // The owner updates Codex: the name on the PATH leads to another program now.
+  const newer = await executable('codex-cli 0.180.0');
+  unlinkSync(link);
+  symlinkSync(newer.source, link);
+  await Promise.all([holder.refreshed(), holder.refreshed()]);
+  assert.equal(calls, 2, 'two that ask at once share one preparation');
+  assert.equal(holder.problem, null);
+  assert.ok(holder.current);
+  // Written over in place counts as another one too, and a program that is gone is told apart from one that is there.
+  const before = codexProgramMark({ VIGIVELA_CODEX: link });
+  writeFileSync(newer.source, '#!/bin/sh\necho codex-cli 0.181.0\n');
+  const after = codexProgramMark({ VIGIVELA_CODEX: link });
+  assert.notEqual(after, before);
+  unlinkSync(newer.source);
+  assert.notEqual(codexProgramMark({ VIGIVELA_CODEX: link }), after);
 });
 
 test('whoever needs Codex can wait for a preparation under way, whether it succeeds or fails; a stop breaks it off and starts none again', async () => {
@@ -246,7 +288,7 @@ test('a look at the Codex account waits for the preparation under way', async ()
   policy = policyOf({ count: 0 });
   ready();
   const [found, launch] = await looks;
-  assert.equal(found.version, CODEX_VERSION);
+  assert.equal(found.version, CODEX_MINIMUM_VERSION);
   assert.equal(found.status, 'login_required');
   assert.match(launch, /no usable Codex login/);
 });
@@ -262,7 +304,7 @@ test('a look at the Codex account does not wait for the call that holds the logi
   try {
     const home = { ok: true as const, dir: login, enclosing: join(dir, 'state'), present: true };
     const account = new CodexAccount({
-      home, recheck: () => home, policy: () => ({ kind: 'fixture', program, version: CODEX_VERSION, read: [], release() {} }), prepared: async () => {}, closed: () => false, unprepared: () => null,
+      home, recheck: () => home, policy: () => ({ kind: 'fixture', program, version: CODEX_MINIMUM_VERSION, read: [], release() {} }), prepared: async () => {}, closed: () => false, unprepared: () => null,
       env: process.env, scratch: join(dir, 'work'), accountKeyPath: join(dir, 'key'), hidden: [], wall: versionWall([]), turns: new Turns(), db, recovered: true,
     });
     const call = await account.launch();
@@ -285,7 +327,7 @@ test('with native Codex not released, preparing again never stages anything, and
   assert.equal(holder.current, null);
   assert.equal(holder.closed, true);
   assert.equal(holder.problem, CODEX_LOGIN_PENDING);
-  const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_VERSION, read: [], release() {} };
+  const fixture: CodexLaunchPolicy = { kind: 'fixture', program: '/fixture/codex', version: CODEX_MINIMUM_VERSION, read: [], release() {} };
   const withFixture = new CodexPolicyHolder(fixture, never, false);
   assert.equal(await withFixture.prepare(), fixture);
   assert.equal(withFixture.current, fixture);
@@ -309,7 +351,7 @@ test('a failed preparation keeps a short reason, a system error only its code, a
 });
 
 test('VIGIVELA_CODEX names the Codex program, else the service looks on its PATH, and each miss says what to do', async () => {
-  const { source } = await executable(`codex-cli ${CODEX_VERSION}`);
+  const { source } = await executable(`codex-cli ${CODEX_MINIMUM_VERSION}`);
   const dir = dirname(source);
   assert.deepEqual(findCodexProgram({ VIGIVELA_CODEX: source, PATH: '/nowhere' }), { ok: true, program: source });
   for (const named of [join(dir, 'missing'), 'codex', dir]) {

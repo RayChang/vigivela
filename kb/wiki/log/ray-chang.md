@@ -742,3 +742,5 @@
 - Registered the KB in AGENTS.md.
 ## [2026-12-24] update | A program on a Mac may read the computer's name
 - `decisions/sandbox-runtime-wall.md`: the host name is no longer closed, by the user's decision; Node and npm end at once without it.
+## [2026-12-24] capture | Codex was held to one exact version
+- `lessons/real-executors.md`: a program that updates itself gets a lowest version, never an exact one; what a call needs is checked in the call.

@@ -59,7 +59,8 @@ import { credentialReader } from '../executor/credentials.ts';
 import { ScriptedExecutor } from '../executor/scripted.ts';
 import { CODEX_CLI, CodexExecutor } from '../executor/codex.ts';
 import { checkCodexHome, CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
-import { CODEX_NATIVE_RELEASED, CodexPolicyHolder, codexOwnerPaths, findCodexProgram, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
+import { CODEX_NATIVE_RELEASED, CodexPolicyHolder, codexOwnerPaths, codexProgramMark, findCodexProgram, stageNativeCodexPolicy } from '../executor/codex-launch.ts';
+import { CODEX_MINIMUM_VERSION } from '../executor/codex-protocol.ts';
 import { CodexAccount, fixtureCodexPolicy, recoverCodexControls, type CodexAccountFixture } from './codex-account.ts';
 import { isRecord } from '../executor/brief.ts';
 import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
@@ -447,7 +448,7 @@ function loadExecutor(log: Logger): ExecutorAdapter | null {
     }
     log('using the offline Codex protocol fixture');
     return new CodexExecutor({ billingSource: 'subscription:plus', model: 'fixture-model', budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
-      async () => ({ argv: fixture, options: { read: [fixture[0]!, dirname(fixture[1]!)] } }));
+      async () => ({ argv: fixture, version: CODEX_MINIMUM_VERSION, options: { read: [fixture[0]!, dirname(fixture[1]!)] } }));
   }
   const executor = ScriptedExecutor.load(script);
   log(`using the scripted test executor from ${script}`);
@@ -778,12 +779,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     const source = findCodexProgram(process.env);
     if (!source.ok) throw new Error(source.reason);
     return stageNativeCodexPolicy(source.program, hidden, wall, signal);
-  });
+  }, CODEX_NATIVE_RELEASED, () => codexProgramMark(process.env));
   const releaseCodexPolicy = (): void => {
     try { codexPolicy.release(); }
     catch { log('codex: the disposable executable could not be removed'); }
   };
-  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, prepared: () => codexPolicy.settled(), closed: () => codexPolicy.closed, unprepared: () => codexPolicy.problem, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
+  const codexAccount = new CodexAccount({ home: codexHome, recheck: recheckCodex, policy: () => codexPolicy.current, prepared: () => codexPolicy.refreshed(), closed: () => codexPolicy.closed, unprepared: () => codexPolicy.problem, env: process.env, scratch: join(paths.stateDir, 'work'), accountKeyPath: paths.accountKeyPath, hidden, wall, turns: codexTurns, db, recovered: codexControlsRecovered });
   const executors = new ExecutorRegistry(db, loadExecutor(log), probe, readCredential, process.env, codexAccount);
   let engine: Engine;
   // The test faults, the engine's and one of the requests' (request_error).
@@ -823,8 +824,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       // The wall may only now be in force: prepare the Codex executable again if it could not be.
       if (codexPolicy.current === null) {
         await codexPolicy.prepare().then(
-          policy => { if (policy) log('codex: the qualified executable was prepared'); },
-          () => log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`),
+          policy => { if (policy) log('codex: the executable was prepared'); },
+          () => log(`codex: the executable could not be prepared: ${codexPolicy.problem}`),
         );
       }
     },
@@ -833,7 +834,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // same probe and the same way to read a key. The model API has no project, so its key is never a project's.
   const adapterFor = (executor: string, settings: ChoiceSettings): ExecutorAdapter | null => {
     if (executor === CLAUDE_CODE) return new ClaudeCodeExecutor({ ...settings, callTimeoutSeconds: callLimitSeconds(settings.callTimeoutSeconds, process.env) }, probe);
-    if (executor === CODEX_CLI) return new CodexExecutor(settings, async () => codexAccount.launch(), () => codexAccount.prepareFingerprint());
+    if (executor === CODEX_CLI) return new CodexExecutor(settings, async () => codexAccount.launch(), () => codexAccount.facts());
     if (executor === MODEL_API && settings.credential !== undefined) return new ModelApiExecutor({ ...settings, credential: settings.credential }, '', readCredential, process.env);
     return null;
   };
@@ -1025,8 +1026,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       }
       // A test fault: an error nobody foresaw in a person's submission, once it was admitted and read.
       if (method === 'order.submit' && faults.has('request_error')) throw new Error('test fault: request_error');
-      // A request about Codex is answered once its executable is prepared, or could not be.
-      if ((body as { agent?: unknown } | null)?.agent === CODEX_CLI) await codexPolicy.settled();
+      // A request about Codex is answered once its executable is prepared, or could not be; one updated since is tried again.
+      if ((body as { agent?: unknown } | null)?.agent === CODEX_CLI) await codexPolicy.refreshed();
       return { ok: true, result: await dispatch(ctx, method, body, admit, via, act, keeper) };
     } catch (error) {
       if (act && counts) keeper.refused(act, error);
@@ -1183,7 +1184,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   log(`service ${VERSION} listening on ${paths.socketPath} (pid ${process.pid}, state ${paths.stateDir})`);
   // Only now, and beside the work: a Mac takes about 3 s over it, and most of the work needs no Codex. What does waits for it.
   const codexPrepared = codexPolicy.prepare().catch(() => {
-    if (closing === undefined) log(`codex: the qualified executable could not be prepared: ${codexPolicy.problem}`);
+    if (closing === undefined) log(`codex: the executable could not be prepared: ${codexPolicy.problem}`);
   });
   engine.recover();
   // An exchange the repair found made, with its orders not yet retried: they go on now that the engine is running, and the

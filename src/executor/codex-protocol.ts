@@ -1,4 +1,4 @@
-// The pinned, local Codex 0.179.0 app-server stdio protocol. The service
+// The local Codex app-server stdio protocol, as 0.179.0 and later speak it. The service
 // never forwards raw provider responses, account identities or error text.
 import { isRecord } from './brief.ts';
 import { maskedError } from './masking.ts';
@@ -9,7 +9,12 @@ import type { TryoutTokens } from './adapter.ts';
 import type { OfferedModel } from './looks.ts';
 import { VERSION } from '../core/version.ts';
 
-export const CODEX_VERSION = '0.179.0';
+// The lowest version of Codex that Vigivela works with. Codex updates itself, so no highest one is set: what a call needs of it
+// (the isolated thread, the items of a turn, its requests) is checked in each call instead.
+export const CODEX_MINIMUM_VERSION = '0.179.0';
+// Why this version cannot be used, or null when it can.
+export const codexTooOld = (version: string): string | null => Bun.semver.order(version, CODEX_MINIMUM_VERSION) >= 0 ? null
+  : `Codex CLI ${version} is too old: Vigivela needs ${CODEX_MINIMUM_VERSION} or later. Update Codex CLI and try again.`;
 export const PASSIVE_LIMITS = { supportsLunaReserve: false, excludeResetCreditDetails: true } as const;
 
 type ObjectValue = Record<string, unknown>;
@@ -48,13 +53,24 @@ const passiveNotifications = new Set([
   'warning', 'deprecationNotice', 'configWarning', 'serverRequest/resolved', 'skills/changed',
 ]);
 
+// What a turn may tell of. A notification outside both lists is news of a later version: it asks nothing of the service, so
+// it is passed over, unless its name says that something acts beside the service's own tools.
+const turnNotifications = new Set([
+  'thread/tokenUsage/updated', 'item/started', 'item/completed', 'error', 'model/rerouted', 'turn/started', 'turn/completed',
+  'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
+  'item/reasoning/summaryPartAdded', 'item/reasoning/textDelta', 'turn/plan/updated',
+  'turn/moderationMetadata', 'model/safetyBuffering/updated', 'model/verification',
+  'modelProvider/authRecoveryStarted', 'modelProvider/authRecoveryCompleted', 'thread/compacted',
+]);
+const ACTING = /^(item\/(?!agentMessage\/|plan\/|reasoning\/)|(hook|command|process|mcpServer|fs|externalAgentConfig|autoApprovalReview|windowsSandbox)\/|turn\/diff\/|thread\/(environment|realtime)\/|thread\/(closed|deleted|reverted)$)/;
+
 function passive(frame: ObjectValue): boolean {
   if (Object.hasOwn(frame, 'id') || typeof frame.method !== 'string') return false;
   if (frame.method === 'remoteControl/status/changed') {
     if (object(frame.params).status !== 'disabled') throw new CodexFailure('confinement', 'Codex reported active remote control.');
     return true;
   }
-  return passiveNotifications.has(frame.method);
+  return passiveNotifications.has(frame.method) || (!turnNotifications.has(frame.method) && !ACTING.test(frame.method));
 }
 
 export class CodexProtocol {
@@ -199,6 +215,8 @@ export interface TurnInput {
   // Null or absent leaves the model's own.
   effort?: string | null;
   payer: string;
+  // The version of the client that was started; the thread must be of it.
+  version: string;
 }
 
 export interface TurnUsage extends TryoutTokens {
@@ -231,13 +249,6 @@ export interface TurnObservation {
 export const emptyObservation = (): TurnObservation => ({ began: false, model: null, usage: usageOfTotal(null), end: 'no_result', durationMs: null });
 
 const allowedItems = new Set(['userMessage', 'agentMessage', 'reasoning', 'plan', 'dynamicToolCall', 'contextCompaction']);
-const turnNotifications = new Set([
-  'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
-  'item/reasoning/summaryPartAdded', 'item/reasoning/textDelta', 'turn/plan/updated',
-  // Informational notifications Codex 0.179.0 may send during a turn.
-  'turn/moderationMetadata', 'model/safetyBuffering/updated', 'model/verification',
-  'modelProvider/authRecoveryStarted', 'modelProvider/authRecoveryCompleted', 'thread/compacted',
-]);
 
 // Fresh isolated thread, acknowledged before any order data is sent.
 // `said` is told each message of the agent's own as it completes, for the way of the call (the audit trail, slice 3).
@@ -251,7 +262,7 @@ export async function runTurn(protocol: CodexProtocol, tools: AgentTools, input:
     dynamicTools: tools.functions.map(fn => ({ ...fn, type: 'function', deferLoading: false })),
   });
   const thread = object(started.thread);
-  if (started.isolatedDynamicTools !== true || thread.ephemeral !== true || thread.cliVersion !== CODEX_VERSION ||
+  if (started.isolatedDynamicTools !== true || thread.ephemeral !== true || thread.cliVersion !== input.version ||
       started.modelProvider !== 'openai' || started.approvalPolicy !== 'never' ||
       !Array.isArray(thread.environments) || thread.environments.length !== 0) {
     throw new CodexFailure('confinement', 'Codex did not acknowledge the required isolated thread.');
