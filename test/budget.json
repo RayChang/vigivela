@@ -904,6 +904,10 @@
           "measured": 4.13,
           "ceiling": 9.2
         },
+        "test/integration/drill-series.test.ts": {
+          "measured": 16.13,
+          "ceiling": 24.2
+        },
         "test/integration/drill-service-error.test.ts": {
           "measured": 15.12,
           "ceiling": 22.7
@@ -1062,6 +1066,10 @@
         },
         "test/unit/drill-registry.test.ts": {
           "measured": 0.05,
+          "ceiling": 5.1
+        },
+        "test/unit/earlier.test.ts": {
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/executors.test.ts": {
@@ -1239,6 +1247,10 @@
         "test/unit/secrets.test.ts": {
           "measured": 0.65,
           "ceiling": 5.7
+        },
+        "test/unit/series.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
         },
         "test/unit/service-error.test.ts": {
           "measured": 0.68,
