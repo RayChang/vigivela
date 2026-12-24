@@ -1,7 +1,7 @@
 ---
 name: vigivela
 description: Place orders with Vigivela, which has work done in the background, from what was talked about here, and tell how those orders are doing. Use only when the user names Vigivela or asks for this skill by name.
-allowed-tools: Bash(vigivela skill) Bash(vigivela config) Bash(vigivela submit --form) Bash(vigivela list) Bash(vigivela list *) Bash(vigivela status *) Bash(vigivela wait *) Bash(vigivela report *)
+allowed-tools: Bash(vigivela skill) Bash(vigivela config) Bash(vigivela submit --form) Bash(vigivela list) Bash(vigivela list *) Bash(vigivela status *) Bash(vigivela wait *) Bash(vigivela report *) Bash(vigivela reply *)
 ---
 
 # Orders for Vigivela
@@ -36,7 +36,7 @@ The first line of an order that waits for another says for which: `<!-- after: <
 
 Look at `vigivela config` (its line "Results" says where an order works) and at `git status --short --branch`. Where orders have a branch of their own, they do not see what is not committed, nor what is only on another branch than the main line: tell the user what of that an order would need.
 
-Show the user every order in their language, part by part as you wrote it, and which one waits for which. Ask whether to place them. Their yes is what places them; when they want something changed, change it and show it again.
+Show the user every order whole, translated into their language: each part of the form with every line you wrote in it, and which order waits for which. This is where a misunderstanding is caught, and the file itself is in English, so neither a summary nor a link to it will do. Point out what you decided without them. Ask whether to place them. Their yes is what places them; when they want something changed, change it and show it again.
 
 Then, for each order that waits for nothing:
 

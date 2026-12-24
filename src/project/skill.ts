@@ -2,7 +2,7 @@
 // into a project, where Claude Code and Codex CLI each look for skills. What lies in these places is the owner's side of
 // the counter: no worker of an order is shown it.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { VigivelaError } from '../core/errors.ts';
 import { VERSION } from '../core/version.ts';
@@ -41,6 +41,8 @@ export function skillState(found: string, shipped: string = TEXT): SkillState {
 
 const present = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
+const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+
 const realOf = (path: string): string | null => {
   try {
     return realpathSync.native(path);
@@ -49,17 +51,14 @@ const realOf = (path: string): string | null => {
   }
 };
 
-// Make a directory of the project, and refuse one that a link leads out of it: what lies there is not the project's.
-function directoryIn(root: string, rel: string): string {
-  const path = join(root, rel);
-  let standing = path;
+// Refuse a directory that a link leads out of the project: what lies there is not the project's.
+function mustLieIn(root: string, rel: string): void {
+  let standing = join(root, rel);
   while (!present(standing)) standing = dirname(standing);
   const real = realOf(standing);
   if (real === null || !isWithin(realOf(root) ?? root, real)) {
     throw new VigivelaError('unsafe_directory', `Nothing was written: ${relative(root, standing)} is a link that leads ${real === null ? 'nowhere' : 'out of the project'}.`);
   }
-  mkdirSync(path, { recursive: true });
-  return path;
 }
 
 export interface Installed {
@@ -76,7 +75,10 @@ export interface Installed {
 
 // Put the text in, or bring it up to date. One that was changed by hand is replaced only where that was asked for.
 export function installSkill(root: string, replace: boolean, shipped: string = TEXT, version: string = VERSION): Installed {
-  const file = join(directoryIn(root, SKILL_DIR), 'SKILL.md');
+  const file = join(root, SKILL_FILE);
+  for (const dir of [SKILL_DIR, dirname(SKILL_LINK)]) mustLieIn(root, dir);
+  if (present(file) && !isFile(file)) throw new VigivelaError('invalid_request', `Nothing was written: ${SKILL_FILE} is no file.`);
+  mkdirSync(join(root, SKILL_DIR), { recursive: true });
   const write = (): void => {
     const next = `${file}.new`;
     writeFileSync(next, marked(shipped, version));
@@ -108,7 +110,8 @@ function linkForClaude(root: string): boolean {
   const link = join(root, SKILL_LINK);
   // Also where the two directories of skills are one already.
   if (present(link)) return realOf(link) === own;
-  const dir = directoryIn(root, dirname(SKILL_LINK));
+  const dir = join(root, dirname(SKILL_LINK));
+  mkdirSync(dir, { recursive: true });
   symlinkSync(relative(realpathSync.native(dir), own), link);
   return true;
 }
@@ -124,6 +127,7 @@ export interface Removed {
 export function removeSkill(root: string): Removed {
   const file = join(root, SKILL_FILE);
   if (!present(file)) return { did: 'absent', kept: null };
+  if (!isFile(file)) return { did: 'left', kept: null };
   const found = skillState(readFileSync(file, 'utf8'));
   if (found.was === null) return { did: 'left', kept: null };
   const link = join(root, SKILL_LINK);
@@ -160,19 +164,12 @@ export function savedOrders(root: string): SavedOrder[] {
 
 const COMMENT = '# Vigivela: its skill for coding agents, and orders not placed yet, stay on this machine (vigivela skill).';
 
-// The text of a repository's info/exclude with the lines of `places` in it, and none of the others this program writes
-// there. `prefix` is where the project lies in the repository, as git gives it ("" or "app/"). Pure.
-export function excludeText(text: string, prefix: string, places: readonly string[]): string {
-  const line = (place: string): string => `/${prefix.replace(/[\\*?[\]]/g, '\\$&')}${place}`;
-  const own = new Set(OWNER_PLACES.map(line));
-  const kept: string[] = [];
-  const lines = text.split('\n');
-  lines.forEach((l, i) => {
-    // The comment goes with the lines below it: that of another project in the same repository stays.
-    if (own.has(l) || (l === COMMENT && own.has(lines[i + 1] ?? ''))) return;
-    kept.push(l);
-  });
-  const rest = kept.join('\n').replace(/\n*$/, '');
-  if (places.length === 0) return rest === '' ? '' : `${rest}\n`;
-  return `${rest === '' ? '' : `${rest}\n`}${[COMMENT, ...places.map(line)].join('\n')}\n`;
+// The text of a repository's info/exclude with what is still missing of the lines that keep the places out of git.
+// `prefix` is where the project lies in the repository, as git gives it ("" or "app/"). No line is ever taken out: the
+// file is that of every checkout of the repository, and the owner may have written one of these lines. Pure.
+export function excludeText(text: string, prefix: string): string {
+  const there = new Set(text.split(/\r?\n/));
+  const missing = OWNER_PLACES.map((place) => `/${prefix.replace(/[\\*?[\]]/g, '\\$&')}${place}`).filter((line) => !there.has(line));
+  if (missing.length === 0) return text;
+  return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${[COMMENT, ...missing].join('\n')}\n`;
 }

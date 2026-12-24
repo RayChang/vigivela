@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { discoverSources, skillName } from '../../src/project/discovery.ts';
-import { DRAFTS_DIR, excludeText, installSkill, marked, OWNER_PLACES, removeSkill, savedOrders, SKILL_DIR, SKILL_FILE, SKILL_LINK } from '../../src/project/skill.ts';
+import { DRAFTS_DIR, excludeText, installSkill, marked, removeSkill, savedOrders, SKILL_DIR, SKILL_FILE, SKILL_LINK } from '../../src/project/skill.ts';
 import SHIPPED from '../../src/project/skill.md' with { type: 'text' };
 import { cleanup, makeTempDir, ROOT } from '../helpers/harness.ts';
 
@@ -61,10 +61,18 @@ test('one directory of skills for both agents needs no link; what else lies ther
   assert.equal(installSkill(taken, false).forClaude, false);
   assert.deepEqual(readdirSync(join(taken, SKILL_LINK)), []);
 
-  const [out, elsewhere] = [await project(), await project()];
-  symlinkSync(elsewhere, join(out, '.agents'));
-  assert.throws(() => installSkill(out, false), /Nothing was written: \.agents is a link that leads out of the project\./);
-  assert.deepEqual(readdirSync(elsewhere), []);
+  for (const link of ['.agents', '.claude/skills']) {
+    const [out, elsewhere] = [await project(), await project()];
+    mkdirSync(join(out, '.claude'));
+    symlinkSync(elsewhere, join(out, link));
+    assert.throws(() => installSkill(out, false), (e: Error) => e.message === `Nothing was written: ${link} is a link that leads out of the project.`);
+    assert.deepEqual([readdirSync(elsewhere), existsSync(join(out, SKILL_FILE))], [[], false]);
+  }
+
+  const odd = await project();
+  mkdirSync(join(odd, SKILL_FILE), { recursive: true });
+  assert.throws(() => installSkill(odd, true), /^VigivelaError: Nothing was written: \.agents\/skills\/vigivela\/SKILL\.md is no file\.$/);
+  assert.deepEqual(removeSkill(odd), { did: 'left', kept: null });
 });
 
 test('taking the skill away leaves no trace of it, and keeps a changed text, a skill of somebody else and the saved orders', async () => {
@@ -86,16 +94,17 @@ test('taking the skill away leaves no trace of it, and keeps a changed text, a s
   assert.equal(text(root), 'of somebody else\n');
 });
 
-test('git is told once what stays on this machine, in a project at the top of a repository or below it', () => {
-  const theirs = '# git ls-files --others\n*.log\n';
-  const one = excludeText(theirs, '', OWNER_PLACES);
+test('git is told once what stays on this machine, in a project at the top of a repository or below it, and nothing of the owner is touched', () => {
+  const theirs = '# git ls-files --others\n*.log';
+  const one = excludeText(theirs, '');
   assert.match(one, /^# git ls-files --others\n\*\.log\n# Vigivela: [^\n]+\n\/\.agents\/skills\/vigivela\n\/\.claude\/skills\/vigivela\n\/\.vigivela\/drafts\n$/);
-  assert.equal(excludeText(one, '', OWNER_PLACES), one);
-  const two = excludeText(one, 'apps/[web]/', OWNER_PLACES);
+  assert.equal(excludeText(one, ''), one);
+  const two = excludeText(one, 'apps/[web]/');
   assert.ok(two.startsWith(one) && two.endsWith('\n/apps/\\[web\\]/.vigivela/drafts\n'), two);
-  assert.equal(excludeText(two, 'apps/[web]/', []), one, 'the lines of another project in the repository stay');
-  assert.equal(excludeText(one, '', []), theirs);
-  assert.equal(excludeText(excludeText('', '', OWNER_PLACES), '', []), '');
+  const crlf = one.replaceAll('\n', '\r\n');
+  assert.equal(excludeText(crlf, ''), crlf);
+  // A line the owner wrote before is not written again.
+  assert.equal(excludeText('/.agents/skills/vigivela\n', '').match(/agents/g)?.length, 2, 'the line itself, and the word in the comment');
 });
 
 test('orders that are saved and not placed yet are named, with the one each waits for', async () => {

@@ -27,9 +27,9 @@ Asked for on 2026-12-24: a skill that Claude Code and Codex CLI can use, install
 - The last line of the installed file is a mark: the version, and the digest of the text above it. So the command can tell its own text from one that was changed by hand.
 - Current: says so. Written by an earlier or later version and untouched: replaced, and it says that an agent working by the old text has to read it again. Changed by hand, and there is a newer text: left, and it says how to replace it. Changed by hand, and there is no newer text: left, nothing to ask.
 - `--replace` puts the shipped text in, and keeps the changed one beside it as `SKILL.md.old`. `--remove` takes the skill away; orders not placed yet stay, and it says where.
-- Something else in one of the two places (a skill of the project's own called `vigivela`, a directory that leads outside the project) is left alone, and named.
-- Three lines in the repository's `info/exclude` keep both places and the saved orders out of git.
-- A project that is not registered is refused, with `vigivela init` as what to do. `vigivela init` names the command in its last lines, and asks nothing more.
+- Something else in one of the two places (a skill of the project's own called `vigivela`) is left alone, and named. A directory of skills that leads outside the project is refused before anything is written.
+- Three lines in the repository's `info/exclude` keep both places and the saved orders out of git. Only what is missing is added, and nothing is ever taken out, not by `--remove` either: the file is shared by all checkouts of the repository, and the owner may have written such a line. Left behind they do no harm.
+- A project that is not registered is refused, with `vigivela init` as what to do. `vigivela init` in a terminal names the command in its last line, once an AI is chosen, and asks nothing more.
 
 **`vigivela wait <order> --started`** ends when the order has started, needs an answer or a decision, is held up or is closed, and prints what to do next with the state version filled in. `vigivela submit` stays until then only in a terminal; an agent has none, and would otherwise ask for the status again and again. It is the same reading of an order as in the terminal (`stageOf`, `src/cli/placing.ts`).
 
@@ -42,6 +42,11 @@ Asked for on 2026-12-24: a skill that Claude Code and Codex CLI can use, install
 ## What a worker of Vigivela is not shown
 
 An order's agent must not place orders itself, and must not take a saved order for a part of its own. So the two places of the skill and the drafts are left out of every copy of the project and hidden behind the wall, as the secrets directory is, and `vigivela init` does not offer the skill as a source.
+
+## What each agent asks its user
+
+- **Claude Code**: `allowed-tools` in the head of the skill names what decision 6 lets the agent do by itself, the commands that read and `reply`. `submit`, `approve`, `return` and `cancel` are not in it.
+- **Codex CLI** has no such list. Its sandbox keeps every `vigivela` command that needs the service from it, so each is run outside, as Codex and its user have settled that.
 
 ## Left out on purpose
 

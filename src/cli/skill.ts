@@ -1,7 +1,7 @@
 // `vigivela skill`: put the skill with which a coding agent places orders into a project, bring it up to date, or take it
 // away. The skill runs it first each time, so what it prints is read by an agent as often as by a person.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { connect, readControlToken, rpc } from '../client/client.ts';
 import type { ProjectRecord } from '../core/contracts.ts';
@@ -9,7 +9,7 @@ import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import { VERSION } from '../core/version.ts';
 import { git } from '../engine/repository.ts';
-import { DRAFTS_DIR, excludeText, installSkill, OWNER_PLACES, removeSkill, savedOrders, SKILL_DIR, SKILL_FILE, SKILL_LINK, type Installed, type SavedOrder } from '../project/skill.ts';
+import { DRAFTS_DIR, excludeText, installSkill, removeSkill, savedOrders, SKILL_FILE, SKILL_LINK, type Installed, type SavedOrder } from '../project/skill.ts';
 import { plain } from './format.ts';
 
 // The registered project this directory lies in. A service of an earlier version does not know the question, and would
@@ -28,9 +28,9 @@ async function projectHere(): Promise<ProjectRecord> {
   }
 }
 
-// Keep `places` of the project out of git on this machine, and nothing else this program kept out before. Null where the
-// project is not in a repository; else whether git leaves them out now, or why not.
-async function keepOutOfGit(root: string, places: readonly string[]): Promise<{ file: string; problem: string | null } | null> {
+// Keep the skill and the saved orders out of git on this machine. Null where the project is not in a repository; else
+// whether git leaves them out now, or why not.
+async function keepOutOfGit(root: string): Promise<{ file: string; problem: string | null } | null> {
   const asked = await git(root, ['rev-parse', '--show-prefix', '--git-path', 'info/exclude']).catch(() => null);
   if (asked === null || asked.code !== 0) return null;
   const [prefix = '', path = ''] = asked.stdout.split('\n');
@@ -42,7 +42,7 @@ async function keepOutOfGit(root: string, places: readonly string[]): Promise<{ 
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const wanted = excludeText(text, prefix, places);
+    const wanted = excludeText(text, prefix);
     if (wanted !== text) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, wanted);
@@ -91,8 +91,6 @@ export async function cmdSkill(args: string[]): Promise<number> {
     const removed = removeSkill(root);
     if (removed.did === 'left') throw new VigivelaError('invalid_request', `Nothing was removed: Vigivela did not write ${SKILL_FILE}.`);
     const saved = savedOrders(root);
-    // What stays, changed texts and saved orders, is still nobody else's.
-    await keepOutOfGit(root, [SKILL_DIR, DRAFTS_DIR].filter((place) => existsSync(join(root, place))));
     say([
       removed.did === 'removed' ? 'The skill was removed from this project.' : 'The skill is not in this project.',
       ...(removed.kept === null ? [] : [`It was changed by hand, and that text is kept: ${removed.kept}`]),
@@ -102,7 +100,7 @@ export async function cmdSkill(args: string[]): Promise<number> {
   }
 
   // Kept out of git before anything is there to be seen by it.
-  const git = await keepOutOfGit(root, OWNER_PLACES);
+  const git = await keepOutOfGit(root);
   const installed = installSkill(root, values.replace ?? false);
   say([
     ...installedWords(installed),

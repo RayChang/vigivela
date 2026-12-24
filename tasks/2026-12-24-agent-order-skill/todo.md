@@ -13,7 +13,7 @@ Not split among workers: each step rests on the one before it. Written in the ma
 - [x] Tests: `test/unit/skill.test.ts`; more in `placing`, `drill-wait`, `drill-order-branch`, `drill-key-file`, `setup`
 - [x] README, `vigivela help`
 - [ ] Live on the Mac: one small order from Claude Code and one from Codex CLI
-- [ ] Verifier
+- [ ] Verifier. First look, on `6a9aea8`: FAIL, with no text lost and nothing written outside the project. Put right: `--remove` in one git worktree took the lines out of `info/exclude` that another checkout needed, and a line the owner had written; CRLF there; a directory in the place of `SKILL.md`; a link at `.claude/skills` was refused after the skill had been written. Left: a directory that may not be written to is told in the words of the system
 - [ ] Whole suites on Linux and on the Mac
 - [ ] `docs/`: the specification names the two commands. Proposed in `docs-proposal.md`; needs the user's word
 - [ ] Release 0.4.0; needs the user's word
