@@ -18,9 +18,9 @@ type Obj = Record<string, unknown>;
 
 const says = (id: string, path: string, text: string): Obj => ({ id, expected: `${path} says ${text}`, check: { kind: 'tool', tool: 'text_contains', path, text } });
 // An order that writes one file, and may count on what another one wrote.
-const writes = (match: string, goal: string, path: string, content: string, counts: [string, string][] = []): Obj => ({
+const writes = (match: string, goal: string, path: string, content: string, counts: [string, string][] = [], more: Obj = {}): Obj => ({
   match,
-  intake: [{ respond: 'proposal', proposal: proposal({ goal, deliverables: [{ path, description: path }], criteria: [says('A', path, content.trim()), ...counts.map(([p, text], i) => says(`B${i + 1}`, p, text))] }) }],
+  intake: [{ respond: 'proposal', proposal: proposal({ goal, deliverables: [{ path, description: path }], criteria: [says('A', path, content.trim()), ...counts.map(([p, text], i) => says(`B${i + 1}`, p, text))], ...more }) }],
   execute: [{ respond: 'artifacts', edits: [{ path, content }] }],
 });
 
@@ -87,12 +87,19 @@ const act = async (d: Drill, ...args: string[]): Promise<SeriesResult> => {
   return ran.json<SeriesResult>();
 };
 
-test('three orders are worked one after another, each from the result before it, and one merge closes them all', async () => {
+test('three orders are worked one after another, each from the result before it and held to what that was checked for, and one merge closes them all', async () => {
   const there = bareRepository(join((await makeTempDir('vgv-srv-')), 'app.git'), { says: 'View merge request for $branch: https://git.example.com/owner/app/-/merge_requests/7' });
   const d = await project(
     [
       writes('store', 'Keep a store', 'store.txt', 'STORE\n'),
-      writes('page', 'Show a page', 'page.txt', 'PAGE\n', [['store.txt', 'STORE']]),
+      // It breaks what the first made, and is told so.
+      {
+        ...writes('page', 'Show a page', 'page.txt', 'PAGE\n', [], { deliverables: [{ path: 'page.txt', description: 'the page' }, { path: 'store.txt', description: 'the store' }] }),
+        execute: [
+          { respond: 'artifacts', edits: [{ path: 'page.txt', content: 'PAGE\n' }, { path: 'store.txt', content: 'EMPTY\n' }] },
+          { respond: 'artifacts', edits: [{ path: 'page.txt', content: 'PAGE\n' }, { path: 'store.txt', content: 'STORE of the page\n' }] },
+        ],
+      },
       writes('sync', 'Sync the two', 'sync.txt', 'SYNC\n', [['store.txt', 'STORE'], ['page.txt', 'PAGE']]),
     ],
     there,
@@ -128,6 +135,14 @@ test('three orders are worked one after another, each from the result before it,
   await d.service.kill();
   d.service = await startService(d.sb);
   await start(d, second);
+  const held = await until(d, second, 'to have joined', causeIs('in_series'));
+  assert.deepEqual(held.workOrder?.criteria.map((c) => [c.id, c.from?.place]), [['A', undefined], ['earlier:1:A', 1]]);
+  const asked = readFileSync(d.asked, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { request: { orderId: string; purpose: string; earlier?: Obj[]; priorReview: { criteria: { criterionId: string; result: string }[] } | null } }).request);
+  assert.deepEqual(asked.filter((a) => a.orderId === second).map((a) => [a.purpose, a.earlier?.map((e) => e.id), a.priorReview?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId)]), [
+    ['intake', ['earlier:1:A'], undefined],
+    ['execute', undefined, undefined],
+    ['execute', undefined, ['earlier:1:A']],
+  ]);
   await start(d, third);
 
   const offered = await until(d, third, 'the request', causeIs('request_open'));
@@ -212,6 +227,25 @@ test('a series stops where the owner wants to look and where an order ends witho
   await until(d, other.orders[0]?.orderId ?? '', 'the proposal', pendingKind('approve_revision'));
   const given = await act(d, 'cancel', other.seriesId, 'No longer wanted');
   assert.deepEqual([given.series.standing, given.series.orders.map((o) => o.outcome)], ['over', ['cancelled', 'cancelled']]);
+
+  // What cannot be placed is refused as a whole, and says why.
+  const form = join(await makeTempDir('vgv-form-'), 'one.md');
+  writeFileSync(form, '# Goal\n\nBuild it\n');
+  const refused = async (why: RegExp, ...args: string[]): Promise<void> => {
+    const ran = await runCli(d.sb, d.project, ['series', ...args]);
+    assert.notEqual(ran.code, 0, args.join(' '));
+    assert.match(ran.stdout + ran.stderr, why);
+  };
+  await Promise.all([
+    refused(/One order alone: vigivela submit --file/, 'submit', 'One', form),
+    refused(/--look-after takes the number of an order that another one follows \(1 to 1\)/, 'submit', 'Two', form, form, '--look-after', '2'),
+    refused(/The form could not be read/, 'submit', 'Two', form, `${form}.gone`),
+    refused(/Usage: vigivela series go-on/, 'go-on'),
+    refused(/ser_none/, 'ser_none'),
+  ]);
+  assert.equal((await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'directory', '--json'])).code, 0);
+  await refused(/^[\s\S]*Nothing was placed: [\s\S]*vigivela init --deliver branch/, 'submit', 'Two', form, form);
+  assert.equal((await runCli(d.sb, d.project, ['series', '--json'])).json<SeriesList>().series.length, 2);
 }, 30_000);
 
 test('a result that may hold a secret joins its series on the owner\'s word; an order added later goes into the same request; a series given up closes it', async () => {
@@ -226,7 +260,8 @@ test('a result that may hold a secret joins its series on the owner\'s word; an 
     [
       { ...writes('store', 'Keep a store', 'store.txt', 'STORE'), execute: [leaks('with'), leaks('still with')] },
       writes('page', 'Show a page', 'page.txt', 'PAGE\n', [['store.txt', 'STORE']]),
-      writes('colour', 'Give it a colour', 'colour.txt', 'BLUE\n', [['page.txt', 'PAGE']]),
+      // It is meant to undo what the page said.
+      writes('colour', 'Give it a colour', 'page.txt', 'BLUE\n', [], { replaces: [{ criterion: 'earlier:2:A', reason: 'The colour takes its place' }] }),
     ],
     there,
     `${server.web}/owner/app.git`,
@@ -247,10 +282,15 @@ test('a result that may hold a secret joins its series on the owner\'s word; an 
   assert.deepEqual(gh.requests().map((r) => [r.title, r.branch, r.state]), [['Work offline', `vigivela/${seriesId}`, 'OPEN']]);
 
   const { added = '' } = await act(d, 'add', seriesId, 'Give it a colour');
+  const undoes = await until(d, added, 'the proposal', pendingKind('approve_revision'));
+  assert.deepEqual(undoes.workOrder?.replaces, [{ criterion: 'earlier:2:A', expected: 'page.txt says PAGE', reason: 'The colour takes its place' }]);
+  assert.match((await runCli(d.sb, d.project, ['status', added])).stdout, /given up: +earlier:2:A: page\.txt says PAGE \(The colour takes its place\)/);
   await start(d, added);
   const open = await until(d, added, 'the same request', causeIs('request_open'));
   assert.deepEqual([gh.requests().length, open.place?.request?.address, open.place?.request?.added], [1, 'https://service.example/owner/app/pull/1', 0]);
-  assert.match(gh.requests()[0]?.body ?? '', /Keep a store[\s\S]*Show a page[\s\S]*Give it a colour/);
+  const { body = '' } = gh.requests()[0] ?? {};
+  assert.match(body, /Keep a store[\s\S]*Show a page[\s\S]*Give it a colour\n- No longer so, on purpose: page\.txt says PAGE \(The colour takes its place\)/);
+  assert.equal(body.match(/page\.txt says PAGE/g)?.length, 1, 'it is not among what was confirmed');
   assert.equal(git(there, 'rev-parse', `vigivela/${seriesId}`), open.place?.commit ?? '');
 
   const given = await act(d, 'cancel', seriesId, 'No longer wanted');

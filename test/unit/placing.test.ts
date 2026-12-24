@@ -6,7 +6,7 @@ import { changedForm, filledForm } from '../../src/cli/format.ts';
 import { plain } from '../../src/cli/format.ts';
 import { stageOf, stageWords } from '../../src/cli/placing.ts';
 import type { OrderStatus, WorkOrder } from '../../src/core/contracts.ts';
-import { EMPTY_FORM, FormError, pathsNotToTouch, requestFromForm } from '../../src/core/order-form.ts';
+import { EMPTY_FORM, FormError, goalIn, pathsNotToTouch, requestFromForm } from '../../src/core/order-form.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';
 import { proposal } from '../helpers/orders.ts';
 
@@ -58,6 +58,11 @@ test('a draft is shown as the form, and one that was changed by what is differen
     '  Limits\n    The page and its style.\n  Done looks like\n    - It adds.\n      for you to try: Add one.\n    - It is neat.\n      looked at: Look.\n  Avoid, and taken for granted\n    no longer: No packages.',
   );
   assert.equal(changedForm(draft({ constraints: ['One.\nTwo.'] }), draft({ constraints: [] })), '  Avoid, and taken for granted\n    no longer: One.\n      Two.');
+});
+
+test('an order is named by the goal of its form, or by the whole of a request without one', () => {
+  assert.equal(goalIn('# Goal\n\nThe menu closes.\n\n# Avoid\n\n- New packages\n'), 'The menu closes.');
+  assert.equal(goalIn('Let the menu close'), 'Let the menu close');
 });
 
 test('what an agent wrote cannot steer the terminal it is shown in', () => {

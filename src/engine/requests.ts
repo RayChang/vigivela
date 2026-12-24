@@ -542,7 +542,7 @@ export function textOf(db: Database, order: OrderRow, now: string): RequestText 
   const results = heldBy(db, order).map((o) => {
     const workOrder = getRevision(db, o.orderId, o.revision)?.workOrder;
     if (!workOrder) throw new Error(`Order ${o.orderId} has no work order.`);
-    return { report: reportDraft(db, o), workOrder, originalRequest: o.originalRequest };
+    return { report: reportDraft(db, o), workOrder, originalRequest: o.originalRequest, place: seriesOf(db, o.orderId)?.place.place ?? 0 };
   });
   const [only] = results;
   const recent = recentFaults(db, order.projectId, now);

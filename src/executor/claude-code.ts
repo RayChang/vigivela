@@ -31,6 +31,7 @@ import { count as factCount, readModels, type UsageFacts } from './usage-facts.t
 import {
   AnswerError,
   checksSection,
+  earlierSection,
   CLAUDE_TOOL_WORDS,
   commandOutcomesSection,
   commandsSystem,
@@ -1406,7 +1407,7 @@ ${INTAKE_ASKS}`,
   if (request.workOrder?.goal) {
     parts.push(section('The draft so far', `Goal: ${request.workOrder.goal}\nDeliverables:\n${bullets(request.workOrder.deliverables.map((d) => `${d.path}: ${d.description}`))}`));
   }
-  parts.push(...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push(...earlierSection(request), ...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer as the structured output: outcome "proposal" with "proposal", or outcome "question" with "question".');
   return parts.join('\n\n');
 }

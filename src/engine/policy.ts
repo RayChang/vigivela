@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { AdmissionRule, Budget, WorkOrder, WorkOrderField } from '../core/contracts.ts';
 import { covers } from '../project/checks-file.ts';
 import { touchesConfig, within } from '../project/policy-file.ts';
+import { givenUpWords, ownCriteria } from './earlier.ts';
 import { evaluatorCriteria } from './judging.ts';
 import { gateMode, type Rules } from './ladder.ts';
 
@@ -27,7 +28,7 @@ const persons = (reason: string): GateVerdict => ({ ...escalate(reason), persons
 
 // Where results are delivered with nobody asked, what the evaluator judges by a procedure agreed before the work is a check like a
 // program's: it is given every file of the result, and is asked what is wrong beside its criteria.
-const evaluatorChecks = (rules: Rules, draft: WorkOrder): boolean => rules.deliversByItself && evaluatorCriteria(draft).length > 0;
+const evaluatorChecks = (rules: Rules, draft: WorkOrder): boolean => rules.deliversByItself && evaluatorCriteria({ ...draft, criteria: ownCriteria(draft) }).length > 0;
 
 // What the service computed about a draft before the rules are asked.
 export interface DraftFacts {
@@ -157,8 +158,12 @@ export type Negotiation = { agreed: true; round: number; rounds: number } | { ag
 // (`limits.negotiationRounds` of at least 1), an `allow` stands only with its
 // agreement; without one a person decides. A verdict that is already a
 // person's keeps its own reason.
-export function negotiatedVerdict(verdict: GateVerdict, rounds: number, negotiation: Negotiation | null): GateVerdict {
-  if (rounds < 1 || negotiation === null || verdict.verdict !== 'allow') return verdict;
+// `givenUp`: what the draft gives up of the earlier orders of its series, in
+// words. Whether the request means that is for the evaluator to say, or a person.
+export function negotiatedVerdict(verdict: GateVerdict, rounds: number, negotiation: Negotiation | null, givenUp: string | null = null): GateVerdict {
+  if (verdict.verdict !== 'allow') return verdict;
+  if (givenUp !== null && !negotiation?.agreed) return persons(givenUp);
+  if (rounds < 1 || negotiation === null) return verdict;
   if (negotiation.agreed) return { ...verdict, reason: `${verdict.reason} ${agreedSentence(negotiation)}` };
   return escalate(`The evaluator did not agree to the contract: ${negotiation.sentence}`);
 }
@@ -192,6 +197,7 @@ export interface ChangeFacts extends DraftFacts {
 // and room to work; it cannot take an obligation away.
 export function changeVerdict(rules: Rules, current: WorkOrder, proposed: WorkOrder, changed: readonly WorkOrderField[], facts: ChangeFacts): GateVerdict {
   if (facts.obstacles.length > 0) return escalate(`The proposal cannot be approved as it stands: ${list(facts.obstacles)}.`);
+  if (changed.includes('replaces')) return persons(givenUpWords((proposed.replaces ?? []).filter((r) => !current.replaces?.some((old) => old.criterion === r.criterion))));
   const other = changed.filter((field) => !WIDENABLE.includes(field));
   if (other.length > 0) return (other.includes('budget') ? persons : escalate)(`It changes ${other.join(', ')}; the system may only add deliverables and criteria.`);
 

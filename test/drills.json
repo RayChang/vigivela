@@ -325,6 +325,12 @@
       "services": 11,
       "raisedLimits": []
     },
+    "test/integration/drill-series.test.ts": {
+      "covers": "Orders placed at once as a series are worked one after another, each from the result before it and held to what that was checked for, also over a hard stop of the service, and are sent once, as one request, whose merge closes them all. The series stops for a look and at an order that ended without a result; `series go-on`, `add` and `cancel` go past that, bring one more order into the same request or take, and give it all up.",
+      "whyNotUnit": "It needs the built service taking one order after another by itself, git branches that start from each other, a remote that is pushed to and merged, and a service killed between two orders; where a series stands is in test/unit/series.test.ts and what an order is held to in test/unit/earlier.test.ts.",
+      "services": 2,
+      "raisedLimits": []
+    },
     "test/integration/drill-service-error.test.ts": {
       "covers": "An error inside the service stops an order's step twice, then the order waits for its owner with a `wait` entry and goes on after `retry`, with no call left open, as status, wait and report show.",
       "whyNotUnit": "It needs a fault switched on by the environment, a settable time before the second try, service kills and restarts, and the journal and attempts on disk.",

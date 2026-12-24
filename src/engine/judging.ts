@@ -222,16 +222,18 @@ export function acceptedTogether(results: readonly Accepted[]): { passes: string
 // What the second look is asked about: the evaluator's criteria, as at the first. Where there is none, what programs
 // checked, with what they found; and where there is none of that either, what is left to a person, of which only a fault counts.
 export function secondLookCriteria(workOrder: WorkOrder, checked: readonly CriterionReview[]): JudgeCriterion[] {
-  const own = evaluatorCriteria(workOrder);
-  if (own.length > 0) return own;
-  const byProgram = workOrder.criteria.filter((c) => !isHuman(c));
-  return (byProgram.length > 0 ? byProgram : workOrder.criteria).map((c) => ({
+  const judged = evaluatorCriteria(workOrder);
+  const own = workOrder.criteria.filter((c) => c.from === undefined);
+  if (judged.some((j) => own.some((c) => c.id === j.criterionId))) return judged;
+  const byProgram = own.filter((c) => !isHuman(c));
+  const mine = (byProgram.length > 0 ? byProgram : own).map((c) => ({
     criterionId: c.id,
     expected: c.expected,
     procedure: isHuman(c)
       ? c.check.instructions
       : `A program checked this and reported: ${checked.find((r) => r.criterionId === c.id)?.evidence?.observed ?? 'it passes'} Find out whether the work does what was expected, and not only what the program looked at.`,
   }));
+  return [...mine, ...judged];
 }
 
 // A review's criteria after both looks. `before` is the review before it of the same agreement.

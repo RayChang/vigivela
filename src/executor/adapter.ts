@@ -114,6 +114,8 @@ export interface ExecutorRequest {
   // Stop conditions of the agreement that a person decided to go on past, for
   // this call only: the executor does not stop on them. Empty otherwise.
   overriddenStopConditions: string[];
+  // At intake, for an order of a series: what the orders before it were checked for, which the service adds to the draft.
+  earlier?: { id: string; expected: string }[];
 }
 
 // A criterion as an executor proposes it. For a check that runs a command the
@@ -141,6 +143,8 @@ export interface WorkOrderProposal {
   doNotTouch?: string[];
   deliverables: Deliverable[];
   criteria: ProposedCriterion[];
+  // The points of earlier orders of the series that this one is meant to undo, by the IDs they were given with.
+  replaces?: { criterion: string; reason: string }[];
   requiredCapabilities: string[];
   budget: Budget;
   stopConditions: string[];
@@ -559,6 +563,11 @@ export function parseProposal(value: unknown): WorkOrderProposal {
   const doNotTouch = value.doNotTouch === undefined ? null : [...new Set(strList(value.doNotTouch, 'proposal.doNotTouch').map((p, i) => relPath(p.replace(/\/+$/, ''), `proposal.doNotTouch[${i}]`)))];
   const clash = notToBeTouched(deliverables, doNotTouch ?? []);
   if (clash !== null) fail(`proposal.${clash}`);
+  if (value.replaces !== undefined && !Array.isArray(value.replaces)) fail('proposal.replaces must be an array');
+  const replaces = (value.replaces ?? []).map((r: unknown, i: number) => {
+    if (!isRecord(r)) fail(`proposal.replaces[${i}] must be an object`);
+    return { criterion: str(r.criterion, `proposal.replaces[${i}].criterion`), reason: str(r.reason, `proposal.replaces[${i}].reason`) };
+  });
   return {
     goal: str(value.goal, 'proposal.goal'),
     ...(value.context === undefined ? {} : { context: nullableStr(value.context, 'proposal.context') }),
@@ -567,6 +576,7 @@ export function parseProposal(value: unknown): WorkOrderProposal {
     ...(doNotTouch === null ? {} : { doNotTouch }),
     deliverables,
     criteria,
+    ...(replaces.length > 0 ? { replaces } : {}),
     requiredCapabilities: strList(value.requiredCapabilities, 'proposal.requiredCapabilities'),
     budget: { maxTokens: tokenCount(budget.maxTokens, 'proposal.budget.maxTokens'), maxAttempts },
     stopConditions: strList(value.stopConditions, 'proposal.stopConditions'),

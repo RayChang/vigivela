@@ -5,7 +5,7 @@
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorResponse } from './adapter.ts';
-import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeArtifact, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
+import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, judgmentIds, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeArtifact, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,6 +59,7 @@ export function toProposal(proposal: Record<string, unknown>, limits: { budget: 
       if (!isRecord(c)) throw new AnswerError('a criterion is not an object');
       return { id: c.id, expected: c.expected, check: toCheck(c) };
     }),
+    ...(proposal.replaces === undefined ? {} : { replaces: list(proposal.replaces) }),
     requiredCapabilities: [...capabilities],
     budget: limits.budget,
     stopConditions: list(proposal.stopConditions),
@@ -193,6 +194,10 @@ const PROPOSAL_SCHEMA = {
         required: ['id', 'expected', 'check'],
         additionalProperties: false,
       },
+    },
+    replaces: {
+      type: 'array',
+      items: { type: 'object', properties: { criterion: { type: 'string' }, reason: { type: 'string' } }, required: ['criterion', 'reason'], additionalProperties: false },
     },
     stopConditions: { type: 'array', items: { type: 'string' } },
   },
@@ -408,6 +413,13 @@ export function checksSection(request: Pick<ExecutorRequest, 'checks'>): string 
   return section('Registered checks you may name', lines.length === 0 ? 'None are registered for this project.' : lines.join('\n'));
 }
 
+const EARLIER_RULE = `This work is one of a series and starts from what the orders before it made. The service checks the points of those orders again after this one, under the IDs that start with "earlier:", so what they say has to stay true. Write no criterion under such an ID. Only where the request itself is meant to undo one of them, or cannot be done without that, does the proposal name it under "replaces", with the reason.`;
+
+// What the orders before this one were checked for, for the one who drafts.
+export function earlierSection(request: Pick<ExecutorRequest, 'earlier'>): string[] {
+  return request.earlier?.length ? [section('What the earlier orders of the series were checked for', `${EARLIER_RULE}\n\n${bullets(request.earlier.map((e) => `[${e.id}] ${e.expected}`))}`)] : [];
+}
+
 // The agreement the work is done under.
 export function orderSection(request: ExecutorRequest): string[] {
   return request.workOrder ? agreementSection(request.workOrder, request.overriddenStopConditions) : [];
@@ -427,6 +439,8 @@ export function agreementSection(order: WorkOrder, overriddenStops: readonly str
         ...(order.doNotTouch?.length ? [`Not to be touched (the service refuses every change there):\n${bullets(order.doNotTouch)}`] : []),
         `Deliverables:\n${bullets(order.deliverables.map((d) => `${d.path}: ${d.description}`))}`,
         `Criteria:\n${bullets(order.criteria.map((c) => `[${c.id}] ${c.expected} (${describeCheck(c)})`))}`,
+        ...(order.criteria.some((c) => c.from) ? [EARLIER_RULE] : []),
+        ...(order.replaces?.length ? [`Given up on purpose, of what the earlier orders were checked for:\n${bullets(order.replaces.map((r) => `[${r.criterion}] ${r.expected} (why: ${r.reason})`))}`] : []),
         `Stop conditions:\n${bullets(order.stopConditions.map((c) => (overridden.has(c) ? `${c} (the person decided to go on past this one for this call: do not stop on it)` : c)))}`,
       ].join('\n\n'),
     ),
@@ -632,9 +646,9 @@ function evidenceLines(criteria: readonly { criterionId: string; result: string;
 
 export function negotiateBrief(request: NegotiateRequest): string {
   const draft = request.draft;
-  const human = draft.criteria.filter((c) => c.check.kind === 'human').map((c) => c.id);
+  const human = [...judgmentIds(draft)];
   const parts = [section('The request, as the person wrote it', request.originalRequest), ...agreementSection(draft)];
-  parts.push(section('Where this stands', `This is round ${request.round} of at most ${request.rounds} in which the draft may be revised.\nCriteria whose check is of kind "human" (the only ones you may write a procedure for, or mark for a person): ${human.length === 0 ? '(none)' : human.join(', ')}.`));
+  parts.push(section('Where this stands', `This is round ${request.round} of at most ${request.rounds} in which the draft may be revised.\nCriteria whose check is of kind "human" (the only ones you may write a procedure for, or mark for a person): ${human.length === 0 ? '(none)' : human.join(', ')}.${draft.replaces?.length ? '\nThe draft gives up points of earlier orders. Object to the field "replaces" where the request does not ask for that and the work can be done without it.' : ''}`));
   const baseline = draft.baseline;
   parts.push(
     section(

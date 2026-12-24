@@ -3,7 +3,8 @@
 // is the draft, and holds what it does, what could not be confirmed and how to
 // try it, what was confirmed and by what, how to have a look, and the order's ID.
 // No path of the machine, no usage and no account is in it.
-import type { DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+import type { Criterion, DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+import { EARLIER_PREFIX } from './earlier.ts';
 import { halfSettled } from './judging.ts';
 
 export interface RequestText {
@@ -29,6 +30,7 @@ const WORDS = {
     try: (how: string): string => `To try it: ${how}`,
     doubt: (seen: string): string => `The second AI that looked holds it for a fault, the first does not: ${seen}`,
     does: 'What this does',
+    undone: (expected: string, reason: string): string => `No longer so, on purpose: ${expected} (${reason})`,
     unconfirmed: 'Not confirmed',
     confirmed: 'Confirmed',
     look: 'How to have a look',
@@ -52,6 +54,7 @@ const WORDS = {
     try: (how: string): string => `怎麼試：${how}`,
     doubt: (seen: string): string => `第二個看的 AI 認為這裡有問題，第一個認為沒有：${seen}`,
     does: '這次做了什麼',
+    undone: (expected: string, reason: string): string => `刻意不再如此：${expected}（${reason}）`,
     unconfirmed: '還沒確認的',
     confirmed: '確認過的',
     look: '怎麼看成果',
@@ -81,11 +84,16 @@ export function titleOf(goal: string): string {
   return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line;
 }
 
-// `recent`: how the last orders of the project went.
-export function requestText(report: DeliveryReport, workOrder: WorkOrder, originalRequest: string, recent: FaultShare | null = null): RequestText {
+// What an order gave up of the earlier ones of its series.
+const undoneLines = (workOrder: WorkOrder, words: (typeof WORDS)['en' | 'zh']): string[] => (workOrder.replaces ?? []).map((r) => words.undone(quiet(r.expected).replace(/[.。]$/, ''), quiet(r.reason).replace(/[.。]$/, '')));
+
+// What an order was checked for again of the earlier ones is said with those, and here only where it could not be confirmed.
+// `recent`: how the last orders of the project went. `undone`: the points of this order that a later one gave up, or says itself.
+export function requestText(report: DeliveryReport, workOrder: WorkOrder, originalRequest: string, recent: FaultShare | null = null, undone: ReadonlySet<string> = new Set()): RequestText {
   const words = WORDS[languageOf(`${workOrder.goal ?? ''} ${originalRequest}`)];
   const goal = workOrder.goal ?? originalRequest;
-  const criteria = workOrder.criteria.map((criterion) => {
+  const again = (c: Criterion): boolean => c.from !== undefined && report.finalReview?.criteria.find((r) => r.criterionId === c.id)?.result === 'pass';
+  const criteria = workOrder.criteria.filter((c) => !undone.has(c.id) && !again(c)).map((criterion) => {
     const checked = report.autonomy?.verification.find((v) => v.criterionId === criterion.id);
     const reviewed = report.finalReview?.criteria.find((c) => c.criterionId === criterion.id);
     const limit = criterion.check.kind === 'tool' ? words.limits[criterion.check.tool] : criterion.check.kind === 'command' ? criterion.check.doesNotCover : undefined;
@@ -101,7 +109,7 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
     title: quiet(titleOf(goal)),
     parts: [
       { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : [])] },
-      { about: 'does' as const, heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`)] },
+      { about: 'does' as const, heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`), ...undoneLines(workOrder, words)] },
       { about: 'unconfirmed' as const, heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
       { about: 'confirmed' as const, heading: words.confirmed, lines: criteria.filter((c) => c.result === 'pass').map((c) => `${c.expected} (${c.by})`) },
       { about: 'look' as const, heading: words.look, lines: report.delivery ? [words.lookAt(report.delivery.branch, report.orderId)] : [] },
@@ -111,11 +119,16 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
 }
 
 // The text of the request of a series, whose last order is the last of `results`: what each did, and what is confirmed over all.
-export function seriesText(title: string, branch: string, results: readonly { report: DeliveryReport; workOrder: WorkOrder; originalRequest: string }[], recent: FaultShare | null = null): RequestText {
+export function seriesText(title: string, branch: string, results: readonly { report: DeliveryReport; workOrder: WorkOrder; originalRequest: string; place: number }[], recent: FaultShare | null = null): RequestText {
   const last = results.at(-1);
   if (!last) throw new Error('A series without a result has no request.');
   const words = WORDS[languageOf(`${title} ${last.workOrder.goal ?? ''} ${last.originalRequest}`)];
-  const each = results.map((r) => requestText(r.report, r.workOrder, r.originalRequest));
+  // What an order made, and a later one gave up or could not confirm again. One that was cancelled is not among the results.
+  const undone = new Set(results.flatMap((r) => [
+    ...(r.workOrder.replaces ?? []).map((g) => g.criterion),
+    ...(r.report.finalReview?.criteria ?? []).filter((c) => c.result !== 'pass' && c.criterionId.startsWith(EARLIER_PREFIX)).map((c) => c.criterionId),
+  ]));
+  const each = results.map((r) => requestText(r.report, r.workOrder, r.originalRequest, null, new Set(r.workOrder.criteria.filter((c) => undone.has(`${EARLIER_PREFIX}${r.place}:${c.id}`)).map((c) => c.id))));
   const all = (about: TextPart['about']): string[] => [...new Set(each.flatMap((text) => text.parts.filter((p) => p.about === about).flatMap((p) => p.lines)))];
   // Said of one result, and true of all only where nothing else is open.
   const open = all('unconfirmed').filter((line) => line !== WORDS.en.all && line !== WORDS.zh.all);
@@ -123,7 +136,7 @@ export function seriesText(title: string, branch: string, results: readonly { re
     title: quiet(titleOf(title)),
     parts: [
       { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...all('note')] },
-      { about: 'does' as const, heading: words.does, lines: results.map((r) => quiet(r.workOrder.goal ?? r.originalRequest)) },
+      { about: 'does' as const, heading: words.does, lines: results.flatMap((r) => [quiet(r.workOrder.goal ?? r.originalRequest), ...undoneLines(r.workOrder, words)]) },
       { about: 'unconfirmed' as const, heading: words.unconfirmed, lines: open.length > 0 ? open : [words.all] },
       { about: 'confirmed' as const, heading: words.confirmed, lines: all('confirmed') },
       { about: 'look' as const, heading: words.look, lines: [words.lookAt(branch, last.report.orderId)] },

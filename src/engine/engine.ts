@@ -71,6 +71,7 @@ import {
   EVALUATOR_OUTPUT_CHARS,
   parseArbitrateResponse,
   parseJudgeResponse,
+  judgmentIds,
   parseNegotiateResponse,
   parseResolveResponse,
   PHASE_OF,
@@ -178,7 +179,7 @@ import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
 import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
-import { carryOver, judgmentIds, objectionText, withAgreement } from './negotiation.ts';
+import { carryOver, objectionText, withAgreement } from './negotiation.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
 import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
@@ -189,7 +190,8 @@ import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from '.
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
-import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, resolveCriteria, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal, type ResolvedCriteria } from './registered.ts';
+import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
+import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, type AgreementCriteria } from './earlier.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
@@ -1739,6 +1741,7 @@ export class Engine {
           this.attemptCircumstances(executor, row.projectId),
         ),
       );
+      const earlier = earlierPoints(this.db, row).map(({ criterion: c }) => ({ id: c.id, expected: c.expected }));
       const request: ExecutorRequest = {
         ...this.baseRequest(row, project.root, documents),
         purpose: 'intake',
@@ -1753,6 +1756,7 @@ export class Engine {
         priorResolution: null,
         objections: this.objectionsOf(row),
         overriddenStopConditions: [],
+        ...(earlier.length > 0 ? { earlier } : {}),
       };
       const kept = this.keptOf(row);
       const tools: ExecutorTools = {
@@ -1774,11 +1778,16 @@ export class Engine {
     });
   }
 
-  // `criteria` are the proposal's criteria as resolveCriteria() returned them:
+  // The criteria a proposal makes, for a draft or as a change of `current`.
+  private criteriaOf(row: OrderRow, proposal: WorkOrderProposal, current: WorkOrder | null = null): AgreementCriteria {
+    return criteriaOf(proposal, current ? [] : earlierPoints(this.db, row), current, latestCheckSet(this.db, row.projectId), this.reach(row, proposal.deliverables), filesOf(this.db, row));
+  }
+
+  // `criteria` and `replaces` are the proposal's as criteriaOf() returned them:
   // a check that runs a command carries the definition the owner accepted.
   // A change of `current` keeps its context, and what is not to be touched where the proposal does not speak of it; a draft
   // holds the paths the owner wrote into the form, whatever the proposal says.
-  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, criteria: Criterion[], contextVersions: ContextVersion[], revision = row.revision, current: WorkOrder | null = null): WorkOrder {
+  private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, { criteria, replaces }: Pick<AgreementCriteria, 'criteria' | 'replaces'>, contextVersions: ContextVersion[], revision = row.revision, current: WorkOrder | null = null): WorkOrder {
     const doNotTouch = current ? (proposal.doNotTouch ?? current.doNotTouch ?? []) : [...new Set([...pathsNotToTouch(row.originalRequest), ...(proposal.doNotTouch ?? [])])];
     return {
       schemaVersion: SCHEMA_VERSION,
@@ -1794,6 +1803,7 @@ export class Engine {
       doNotTouch,
       deliverables: proposal.deliverables,
       criteria,
+      ...(replaces.length > 0 ? { replaces } : {}),
       requiredCapabilities: proposal.requiredCapabilities,
       authorization: null,
       budget: proposal.budget,
@@ -1851,9 +1861,8 @@ export class Engine {
             blockOrder(this.db, row, { kind: 'blocked', reason: 'Intake returned no work order proposal.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, now);
             break;
           }
-          const accepted = latestCheckSet(this.db, row.projectId);
-          const resolved = resolveCriteria(response.proposal.criteria, accepted, response.proposal.deliverables, this.reach(row, response.proposal.deliverables), filesOf(this.db, row));
-          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved.criteria, attempt.contextVersions), now);
+          const resolved = this.criteriaOf(row, response.proposal);
+          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved, attempt.contextVersions), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
           // The parser refuses a proposal that contradicts itself; here it is held against what the owner wrote.
@@ -1979,7 +1988,7 @@ export class Engine {
     const gate = this.gateOf(row, 'start');
     const asked = negotiated;
     const base = gate ? admissionVerdict(gate.rules, workOrder, this.draftFacts(row, workOrder), this.spendFacts(row, now)) : null;
-    const verdict = base ? negotiatedVerdict(base, rounds, asked) : null;
+    const verdict = base ? negotiatedVerdict(base, rounds, asked, workOrder.replaces?.length ? givenUpWords(workOrder.replaces) : null) : null;
     const call = agreement ? { callId: agreement.callId, inputDigest: agreement.inputDigest } : null;
     if (gate && verdict && gate.mode === 'auto' && verdict.verdict === 'allow' && this.executorFor(row.projectId)) {
       const grant = this.grantByRule(row, row.revision, workOrder, verdict, gate.rules, now);
@@ -2143,7 +2152,7 @@ export class Engine {
       .map((a) => a.response)
       .filter((r): r is Extract<ExecutorResponse, { kind: 'result' }> => r?.kind === 'result' && r.proposal !== null)
       .at(-1)?.proposal;
-    return proposal ? resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row, proposal.deliverables), filesOf(this.db, row)).notes : [];
+    return proposal ? this.criteriaOf(row, proposal).notes : [];
   }
 
   // Act on what the evaluator answered, once. Only an order that is still a
@@ -3077,11 +3086,11 @@ export class Engine {
 
   // The agreement an execution result proposes, and the fields in which it
   // differs from the one in force (none: the proposal restates the agreement).
-  private readProposal(row: OrderRow, contextVersions: ContextVersion[], proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: ResolvedCriteria } {
+  private readProposal(row: OrderRow, contextVersions: ContextVersion[], proposal: WorkOrderProposal): { proposed: WorkOrder; changed: WorkOrderField[]; resolved: AgreementCriteria } {
     const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
-    const resolved = resolveCriteria(proposal.criteria, latestCheckSet(this.db, row.projectId), proposal.deliverables, this.reach(row, proposal.deliverables), filesOf(this.db, row));
+    const resolved = this.criteriaOf(row, proposal, current ?? null);
     // A judgment criterion that did not change keeps its procedure and its mark.
-    const proposed = this.workOrderFrom(row, proposal, current ? carryOver(current.criteria, resolved.criteria) : resolved.criteria, contextVersions, row.revision + 1, current ?? null);
+    const proposed = this.workOrderFrom(row, proposal, current ? { ...resolved, criteria: carryOver(current.criteria, resolved.criteria) } : resolved, contextVersions, row.revision + 1, current ?? null);
     const changed = current ? changedFields(current, proposed) : [...WORK_ORDER_FIELDS];
     // A criterion that could not be resolved was left out of `proposed`,
     // so the criteria may look unchanged: it is a change all the same.
@@ -4806,7 +4815,8 @@ export class Engine {
   ): { verdict: 'allow'; reason: string; ruleId: null; budget: Budget; rules: Rules } | { verdict: 'escalate'; reason: string; ruleId: null } {
     const rules = this.rules(row.projectId);
     const current: WorkOrder = { ...agreement, budget: agreement.budget ?? grant.limits };
-    const passes = (r: Review): string[] => r.criteria.filter((c) => c.result === 'pass').map((c) => c.criterionId);
+    const own = new Set(ownCriteria(current).map((c) => c.id));
+    const passes = (r: Review): string[] => r.criteria.filter((c) => c.result === 'pass' && own.has(c.criterionId)).map((c) => c.criterionId);
     // The review before this one, of the same order; for the first, the baseline of the revision.
     const before = listReviews(this.db, row.orderId).at(-2);
     const already = before ? passes(before) : (current.baseline?.alreadyPassing ?? []);

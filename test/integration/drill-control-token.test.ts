@@ -92,6 +92,8 @@ test('without the token a request made for a person is refused and changes nothi
     ['order.fail', decision],
     ['order.revoke', decision],
     ['order.submit', { cwd: d.project, request: 'Write another result', requestId: 'req-sub', requester: 'worker' }],
+    ['series.submit', { cwd: d.project, title: 't', orders: [{ request: 'a', lookAfter: false }, { request: 'b', lookAfter: false }], requestId: 'req-ser', requester: 'worker' }],
+    ['series.cancel', { cwd: d.project, seriesId: 'ser_1', text: 'x', requestId: 'req-can', requester: 'worker' }],
     ['checks.accept', { cwd: d.project, digest: checks.file.digest, requester: 'worker' }],
     ['order.observe', { cwd: d.project, orderId, kind: 'missed_defect', reviewId: null, criterionId: null, value: null, note: 'n', requestId: 'req-obs', requester: 'worker' }],
     ['project.init', { cwd: d.project, path: null, mode: 'accept', add: [], exclude: [] }],

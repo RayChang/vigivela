@@ -175,7 +175,9 @@ function formParts(w: WorkOrder): { name: string; items: FormItem[] }[] {
     one('Goal', w.goal),
     one('Context', w.context),
     one('Limits', w.scope),
-    list('Done looks like', w.criteria.map((c) => [c.expected, `\n${checkedBy(c).replaceAll('\n', '\n  ')}`])),
+    list('Done looks like', w.criteria.filter((c) => !c.from).map((c) => [c.expected, `\n${checkedBy(c).replaceAll('\n', '\n  ')}`])),
+    list('Stays as the earlier orders of the series made it', w.criteria.filter((c) => c.from).map((c) => [c.expected, ` (order ${c.from?.place ?? ''})`])),
+    list('Given up of what the earlier orders made', (w.replaces ?? []).map((r) => [r.expected, `: ${r.reason}`])),
     list('May change', w.deliverables.map((d) => [d.path, `: ${d.description}`])),
     list('Do not touch', (w.doNotTouch ?? []).map((path) => [path, ''])),
     list('Avoid, and taken for granted', w.constraints.map((c) => [c, ''])),
@@ -294,6 +296,7 @@ export function orderStatus(s: OrderStatus): string {
           ...(s.workOrder.context ? [['context', s.workOrder.context]] : []),
           ...(s.workOrder.doNotTouch?.length ? [['not to touch', s.workOrder.doNotTouch.join(', ')]] : []),
           ['criteria', s.workOrder.criteria.map(criterionLine).join('; ') || 'none'],
+          ...(s.workOrder.replaces?.length ? [['given up', s.workOrder.replaces.map((r) => `${r.criterion}: ${r.expected} (${r.reason})`).join('; ')]] : []),
           ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),
           // A proposed revision shows its criteria: approving it approves the commands they run.
           ...(s.proposedWorkOrder

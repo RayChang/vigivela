@@ -200,10 +200,12 @@ export function versionsOnDisk(root: string, submitted: readonly ArtifactRef[]):
 // Run the tool criteria on the project as it is, before any work, and note
 // which deliverables no check looks at: no tool criterion names the deliverable
 // or a file under it, and no command check applies to it.
+// The points of the earlier orders of a series are left out: they hold already,
+// and say nothing of the work to be done.
 // Command checks are not run for the baseline: a command can take minutes, and
 // the baseline is taken inside the decision that approves the revision.
 export function takeBaseline(root: string, agreement: { criteria: readonly Criterion[]; deliverables: readonly Deliverable[] }, now: string, hidden: readonly HiddenPath[]): Baseline {
-  const tool = agreement.criteria.filter((c) => c.check.kind === 'tool');
+  const tool = agreement.criteria.filter((c) => c.check.kind === 'tool' && c.from === undefined);
   const criteria = reviewCriteria(root, tool, now, new Map(), null, hidden).criteria;
   const read = tool.flatMap((c) => (c.check.kind === 'tool' ? [c.check.path] : []));
   const applied = agreement.criteria.flatMap((c) => (c.check.kind === 'command' ? c.check.appliesTo : []));

@@ -50,7 +50,8 @@ No new order state: `orders.state` has a constraint that cannot be widened addit
 - **Waiting for its turn:** `received`, with the waiting cause `series_turn` (or `series_held`), and no directory yet. No call is made for it.
 - **Joined, and others follow:** `waiting_for_person` with no pending decision and the cause `in_series`; who acts next is the service, so it does not count as needing the owner and no notice goes out. The time spent so does not count as the owner's.
 - **A look was asked for after it:** the same with the cause `series_look`; the owner acts, and a notice goes out.
-- **The last one:** `take_in`, exactly as an order today.
+- **The last one:** `take_in`, as an order today, but with `take` alone (`vigivela take`, or the merge at the remote): `return` and `cancel` would speak of one order where the branch holds all.
+- **A stop** is worked out from the orders whenever it is asked for, and has no event. That the owner had the series go on is one (`series_go_on`, on the order the stop was told at), so a later stop there is told anew.
 
 A joined order cannot be returned or cancelled by itself: later work stands on it. Whoever wants something corrected adds an order to the series (`series add`), also after the request was opened: its commit then comes into the same request. An added order comes last, or, where the series is held, right after the order it is held at; after a stop for a look, the next look is then after the added one. This replaces `return` for a series, whose last order could only have changed the files it was itself given. (Decided here.)
 
@@ -66,8 +67,9 @@ A joined order cannot be returned or cancelled by itself: later work stands on i
 The user was promised that all earlier checks run again before the request. They run after **each** order instead (decided here): it costs little, and the one who broke something is still at work and may write those files.
 
 - When an order of a series is drafted, the service adds the criteria of the joined orders to it, as it does with the project's standing checks, under the IDs `earlier:<place>:<id>`, which no proposal can use.
+- A point is carried where it passed in its own order. The order's own check of the same name, or the same look into the same file, stands for it, so nothing runs twice. A check the owner no longer has registered is left out, with a note.
 - Criteria a program checks are added to every order. Those the evaluator judges are added to the last order only, and only where files of that earlier order may have changed since; their procedure is already agreed. Those marked for a person stay with their own order and are listed as not confirmed.
-- A later order may be **meant** to undo an earlier point ("offline is not built yet"). The draft then names it under `replaces` with the reason, and the evaluator that reviews the draft objects where the request does not ask for that. A replaced criterion is not carried any further.
+- A later order may be **meant** to undo an earlier point ("offline is not built yet"). The draft then names it under `replaces` with the reason, and the evaluator that reviews the draft objects where the request does not ask for that. Without the evaluator's agreement the owner is asked before the work starts. A replaced criterion is not carried any further, and the request says that it was given up, and why.
 - Where that shows only during the work, the worker proposes the change, and it always reaches the owner, in the words of the point it gives up.
 
 ## The request's text
@@ -82,6 +84,7 @@ Title: the title of the series. Then for each order what it does; what is not co
 - Every order is drafted when its turn comes, since the draft reads the code it builds on. A question can therefore come late. The skill settles what it can while writing the orders, and does first what a worker cannot: installing packages.
 - A series runs without a person only where the project delivers by itself. Elsewhere each order waits for its approval as before.
 - A main line that moved on is met once, at the request, as today.
+- The baseline leaves the earlier points out: they hold already, and say nothing of the work to be done.
 - An added order that is at work while the request is squash-merged brings the earlier changes along once more in its own request.
 
 ## Records

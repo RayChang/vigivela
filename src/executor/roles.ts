@@ -123,6 +123,10 @@ export interface PersonMark {
   reason: string;
 }
 
+// The IDs of the criteria a procedure is agreed for before the work: those only a judgment settles. One that repeats a
+// point of an earlier order of the series has its procedure already.
+export const judgmentIds = (draft: WorkOrder): Set<string> => new Set(draft.criteria.filter((c) => c.check.kind === 'human' && c.from === undefined).map((c) => c.id));
+
 export type NegotiateResponse =
   | { kind: 'agree'; procedures: CriterionProcedure[]; needsPerson: PersonMark[]; usage: UsageEntry[] }
   | { kind: 'object'; objections: Objection[]; usage: UsageEntry[] }
@@ -561,7 +565,7 @@ export const RESOLVABLE_CATEGORIES: readonly NeedsDecisionCategory[] = NEEDS_DEC
 export function parseRoleResponse(request: RoleRequest, value: unknown): RoleResponse {
   switch (request.purpose) {
     case 'negotiate':
-      return parseNegotiateResponse(value, new Set(request.draft.criteria.filter((c) => c.check.kind === 'human').map((c) => c.id)));
+      return parseNegotiateResponse(value, judgmentIds(request.draft));
     case 'judge':
       return parseJudgeResponse(value, new Set(request.criteria.map((c) => c.criterionId)), true);
     case 'arbitrate':

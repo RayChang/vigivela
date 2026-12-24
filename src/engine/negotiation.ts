@@ -8,11 +8,6 @@ export const WORKER_MARK = 'The worker said a person must judge it.';
 // A judgment criterion: only a person or the evaluator can settle it.
 const isJudgment = (c: Criterion): c is Criterion & { check: HumanCheck } => c.check.kind === 'human';
 
-// The IDs of the criteria the evaluator may name: those only a judgment settles.
-export function judgmentIds(draft: WorkOrder): Set<string> {
-  return new Set(draft.criteria.filter(isJudgment).map((c) => c.id));
-}
-
 // "FIELD: MUST SAY; FIELD: MUST SAY", as the evaluator's objections are recorded and shown.
 export function objectionText(objections: readonly Objection[]): string {
   return objections.map((o) => `${o.field}: ${o.mustSay}`).join('; ');
@@ -27,7 +22,7 @@ export function withAgreement(draft: WorkOrder, response: Extract<NegotiateRespo
   return {
     ...draft,
     criteria: draft.criteria.map((c): Criterion => {
-      if (!isJudgment(c)) return c;
+      if (!isJudgment(c) || c.from) return c;
       const mark = c.check.needsPerson ?? (marks.has(c.id) ? { by: 'evaluator' as const, reason: marks.get(c.id) ?? '' } : undefined);
       const { procedure: _earlier, needsPerson: _mark, ...base } = c.check;
       if (mark) return { ...c, check: { ...base, needsPerson: mark } };

@@ -6,8 +6,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Criterion, WorkOrder } from '../../src/core/contracts.ts';
-import { carryOver, judgmentIds, objectionText, withAgreement } from '../../src/engine/negotiation.ts';
+import { carryOver, objectionText, withAgreement } from '../../src/engine/negotiation.ts';
 import { parseProposal } from '../../src/executor/adapter.ts';
+import { judgmentIds } from '../../src/executor/roles.ts';
 import { resolveCriteria } from '../../src/engine/registered.ts';
 
 // A project with nothing in it: no criterion here reads a file.
@@ -19,8 +20,11 @@ const tool: Criterion = { id: 'T', expected: 'a.txt exists', check: { kind: 'too
 const draftOf = (criteria: Criterion[]): WorkOrder => ({ criteria }) as WorkOrder;
 const agree = (procedures: { criterionId: string; procedure: string }[], needsPerson: { criterionId: string; reason: string }[] = []) => ({ kind: 'agree' as const, procedures, needsPerson, usage: [] });
 
-test('only the criteria a judgment settles can be named by the evaluator', () => {
-  assert.deepEqual([...judgmentIds(draftOf([tool, human('H'), human('J')]))], ['H', 'J']);
+test('only the criteria a judgment settles can be named by the evaluator, and not one whose procedure an earlier order of the series agreed', () => {
+  const earlier = { ...human('earlier:1:H', 'Look.', { procedure: 'As agreed.' }), from: { orderId: 'ord_1', place: 1, criterionId: 'H' } };
+  const draft = draftOf([tool, human('H'), human('J'), earlier]);
+  assert.deepEqual([...judgmentIds(draft)], ['H', 'J']);
+  assert.deepEqual(withAgreement(draft, agree([{ criterionId: 'H', procedure: 'Read.' }])).criteria[3], earlier);
 });
 
 test('objections are written as field and what it must say', () => {

@@ -408,6 +408,15 @@ test('a change that takes anything agreed away, or alters it, is a person\'s', (
     assert.equal(verdict.ruleId, null);
     assert.match(verdict.reason, why);
   }
+  // A point of an earlier order of the series is given up by the owner alone, also where nobody is asked otherwise.
+  const old = { criterion: 'earlier:1:B', expected: 'b.txt is there', reason: 'Asked for.' };
+  const less = { ...next, replaces: [old, { criterion: 'earlier:1:A', expected: 'Offline is not built.', reason: 'It is built now.' }] };
+  assert.deepEqual(changeVerdict(rules, { ...current, replaces: [old] }, less, ['criteria', 'replaces'], NO_HISTORY), {
+    verdict: 'escalate',
+    ruleId: null,
+    persons: true,
+    reason: 'It gives up what earlier orders of its series were checked for: "Offline is not built" (It is built now).',
+  });
   // A proposal that cannot be approved as it stands is never the system's.
   assert.match(changeVerdict(rules, current, next, BOTH, { ...NO_HISTORY, obstacles: ['it lacks a budget'] }).reason, /^The proposal cannot be approved as it stands: it lacks a budget\.$/);
 });
@@ -841,6 +850,10 @@ test('after negotiation an allow stands only with the evaluator\'s agreement; a 
   assert.deepEqual(negotiatedVerdict(allow, 3, none), { verdict: 'escalate', ruleId: null, reason: 'The evaluator did not agree to the contract: The evaluator still objects after 2 round(s): criteria: Name the file.' });
   assert.deepEqual(negotiatedVerdict(person, 3, agreed), person);
   assert.deepEqual(negotiatedVerdict(person, 3, none), person);
+  // What gives up a point of an earlier order starts by itself only where the evaluator read that the request means it.
+  const words = 'It gives up "a.txt says A".';
+  assert.equal(negotiatedVerdict(allow, 3, agreed, words).verdict, 'allow');
+  for (const [rounds, asked] of [[0, null], [3, none]] as const) assert.deepEqual(negotiatedVerdict(allow, rounds, asked, words), { verdict: 'escalate', ruleId: null, reason: words, persons: true });
 });
 
 // --- The evaluator at the accept gate -------------------------------------------------------

@@ -27,6 +27,7 @@ import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, 
 import {
   AnswerError,
   checksSection,
+  earlierSection,
   contextSection,
   INTAKE_ASKS,
   INTAKE_SCHEMA,
@@ -759,7 +760,7 @@ export function intakeBrief(request: ExecutorRequest): string {
   if (request.workOrder?.goal) {
     parts.push(section('The draft so far', `Goal: ${request.workOrder.goal}\nDeliverables:\n${bullets(request.workOrder.deliverables.map((d) => `${d.path}: ${d.description}`))}`));
   }
-  parts.push(...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push(...earlierSection(request), ...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer in the agreed shape: outcome "proposal" with "proposal", or outcome "question" with "question".');
   return parts.join('\n\n');
 }

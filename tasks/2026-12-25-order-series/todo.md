@@ -8,7 +8,7 @@ Design: `design.md`. Branch `feature/order-series`, from `52287f3`.
       Shown by: unit tests of `standing`; a drill that places three orders and merges once.
 - [x] **2. Stops and changes.** `--look-after`, `go-on`, `add`, `series cancel`; a joined order is not returned or cancelled; the notice at a stop.
       Shown by: a drill with a stop, a cancelled order and an added one, in one series.
-- [ ] **3. The earlier checks.** `earlier:` criteria, `replaces`, the last order's judged ones, a change that gives one up reaches the owner.
+- [x] **3. The earlier checks.** `earlier:` criteria, `replaces`, the last order's judged ones, a change that gives one up reaches the owner.
       Shown by: unit tests of the merge of criteria; a drill in which the second order breaks the first one's file and has to put it right.
 - [ ] **4. The skill, README, spec wording, version 0.5.0.**
 - [ ] Verifier (fresh context), one round of fixes, then the whole suite on Linux and on the Mac, once each.

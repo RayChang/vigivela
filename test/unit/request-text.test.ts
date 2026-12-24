@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { DeliveryReport, WorkOrder } from '../../src/core/contracts.ts';
-import { asHtmlLine, asMarkdown, githubForm, gitlabOptions, opensRequest, requestText } from '../../src/engine/request-text.ts';
+import { asHtmlLine, asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, seriesText } from '../../src/engine/request-text.ts';
 
 const order = (goal: string, more: Partial<WorkOrder> = {}): WorkOrder =>
   ({
@@ -69,6 +69,27 @@ test('where more than 1 in 10 of the last results had a fault, each request says
   assert.match(text('Let the menu close.', true), /^## Please note\n\nOf the last 12 results taken in here, 2 had a fault: more than 1 in 10\.\n\n## What this does/);
   assert.match(text('讓選單可以關閉', true), /^## 請注意\n\n這個專案最近收下的 12 份成果裡，有 2 份被發現有錯，超過十分之一。\n\n/);
   assert.match(text('Let the menu close.', false), /^## What this does/);
+});
+
+test('the request of a series says what each order did, each point once, and what a later order undid on purpose', () => {
+  const tool = (id: string, expected: string, more = {}): object => ({ id, expected, check: { kind: 'human', instructions: 'Look.' }, ...more });
+  const result = (place: number, goal: string, criteria: object[], more = {}, open: string[] = []) => ({
+    place,
+    originalRequest: 'x',
+    workOrder: { goal, deliverables: [], criteria, ...more } as unknown as WorkOrder,
+    report: { ...report, orderId: `ord_${place}`, finalReview: { criteria: (criteria as { id: string }[]).map((c) => ({ criterionId: c.id, result: open.includes(c.id) ? 'pending' : 'pass' })) }, autonomy: { verification: [], assumptions: [] } } as unknown as DeliveryReport,
+  });
+  const from = { from: { orderId: 'ord_1', place: 1, criterionId: 'B' } };
+  const first = result(1, 'Keep a store.', [tool('A', 'Offline is not built.'), tool('B', 'The store is there.'), tool('C', 'It is quick.')]);
+  const second = result(2, 'Open offline.', [tool('A', 'It opens offline.'), tool('earlier:1:B', 'The store is there.', from), tool('earlier:1:C', 'It is quick.', from)], { replaces: [{ criterion: 'earlier:1:A', expected: 'Offline is not built.', reason: 'It is built now.' }] }, ['earlier:1:C']);
+  const text = seriesText('Work offline', 'vigivela/ser_1', [first, second]);
+  assert.equal(text.title, 'Work offline');
+  assert.equal(text.trailer, 'Vigivela-Order: ord_2');
+  const lines = (about: string): string[] => text.parts.find((p) => p.about === about)?.lines ?? [];
+  assert.deepEqual(lines('does'), ['Keep a store.', 'Open offline.', 'No longer so, on purpose: Offline is not built (It is built now)']);
+  assert.deepEqual(lines('unconfirmed'), ['It is quick']);
+  assert.deepEqual(lines('confirmed'), ['The store is there (not checked)', 'It opens offline (not checked)']);
+  assert.match(lines('look').join(), /vigivela open ord_2.*vigivela\/ser_1/);
 });
 
 test('for a push option it is one line of HTML; nothing in it is read as markup', () => {

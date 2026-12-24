@@ -521,6 +521,15 @@ export interface Criterion {
   id: string;
   expected: string;
   check: CriterionCheck;
+  // The point of an earlier order of its series that this one repeats, so that it stays true. Only the service sets it.
+  from?: { orderId: string; place: number; criterionId: string };
+}
+
+// A point of an earlier order of its series that an order is meant to undo: the ID it would be carried under, its words, and why.
+export interface GivenUp {
+  criterion: string;
+  expected: string;
+  reason: string;
 }
 
 export interface Deliverable {
@@ -592,6 +601,8 @@ export interface WorkOrder {
   doNotTouch?: string[];
   deliverables: Deliverable[];
   criteria: Criterion[];
+  // Absent where the order gives nothing up, as one outside a series always does.
+  replaces?: GivenUp[];
   requiredCapabilities: string[];
   authorization: Authorization | null;
   budget: Budget | null;
@@ -608,7 +619,7 @@ export interface WorkOrder {
 export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry' | 'fail' | 'take';
 
 // The agreement fields a proposed change can alter.
-export const WORK_ORDER_FIELDS = ['goal', 'context', 'scope', 'constraints', 'doNotTouch', 'deliverables', 'criteria', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
+export const WORK_ORDER_FIELDS = ['goal', 'context', 'scope', 'constraints', 'doNotTouch', 'deliverables', 'criteria', 'replaces', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
 export type WorkOrderField = (typeof WORK_ORDER_FIELDS)[number];
 
 // The one decision an order is waiting for, and the commands that answer it.
