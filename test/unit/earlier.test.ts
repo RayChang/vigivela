@@ -79,6 +79,10 @@ test('what held once is named where nothing looked at it after a later order may
   // The owner took the check away. One that an order runs under a name of its own is the same check.
   assert.deepEqual(stale(store, later(2, 'src/page.ts', a)), ['earlier:1:U']);
   assert.deepEqual(stale(store, later(2, 'src/page.ts', a, runs('mine', 'unit'))), []);
+  // Given up on purpose, or looked at again and not confirmed there: that is said where it happened.
+  const undoes = shown(2, [unit, look], ['src/store'], { replaces: [{ criterion: 'earlier:1:A', expected: 'a.txt says A', reason: 'Asked for.' }] });
+  assert.deepEqual(stale(store, undoes, later(3, 'src/page.ts', unit)), []);
+  assert.deepEqual(stale(store, shown(2, [a, unit, look], ['src/store'], {}, ['earlier:1:J']), later(3, 'src/store', a, unit)), []);
 });
 
 test('the service adds the points to a draft: no check runs twice, none runs that the owner no longer has, and no proposal can take their IDs', () => {

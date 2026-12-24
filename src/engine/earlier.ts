@@ -44,20 +44,28 @@ export const passedIn = (criteria: readonly Pick<CriterionReview, 'criterionId' 
 const paths = (deliverables: readonly Deliverable[]): string[] => deliverables.map((d) => d.path);
 const meet = (some: readonly string[], others: readonly string[]): boolean => some.some((a) => others.some((b) => overlaps(a, b)));
 
+const givenUpIn = (shown: readonly Shown[]): Set<string> => new Set(shown.flatMap((s) => (s.workOrder.replaces ?? []).map((r) => r.criterion)));
+
 // Whether two criteria are one check: the same command, or the same look into the same file.
 const sameCheck = (a: Criterion, b: Criterion): boolean =>
   b.check.kind === 'command' ? a.check.kind === 'command' && a.check.name === b.check.name : b.check.kind === 'tool' && JSON.stringify(a.check) === JSON.stringify(b.check);
 
 // The points that passed in their own order and that nothing looked at after a later order may have changed what they
 // speak of: the evaluator judged one, and the order that was to be the last ended without a result; or the owner took a
-// check away. They were true then, and nobody knows now. `results`: those that are offered together.
+// check away. They were true then, and nobody knows now. One that was given up, or was not confirmed when it was looked at
+// again, is said by the order that did so. `results`: those that are offered together.
 export function notSeenSince(results: readonly Shown[]): Set<string> {
+  const givenUp = givenUpIn(results);
   return new Set(
     results.flatMap((s, i) =>
       ownCriteria(s.workOrder).flatMap((c) => {
-        if (!s.passed.has(c.id)) return [];
         const id = earlierId(s.place, c.id);
-        const seen = results.findLastIndex((later, j) => j === i || (j > i && later.workOrder.criteria.some((o) => o.id === id || sameCheck(o, c))));
+        if (!s.passed.has(c.id) || givenUp.has(id)) return [];
+        const looks = (r: Shown): Criterion | undefined => r.workOrder.criteria.find((o) => o.id === id || sameCheck(o, c));
+        const seen = results.findLastIndex((later, j) => j === i || (j > i && looks(later) !== undefined));
+        const last = results[seen];
+        const look = last && seen > i ? looks(last) : undefined;
+        if (look && !last?.passed.has(look.id)) return [];
         const since = results.slice(seen + 1);
         const own = paths(s.workOrder.deliverables);
         return since.some((later) => c.check.kind !== 'human' || meet(own, paths(later.workOrder.deliverables))) ? [id] : [];
@@ -68,7 +76,7 @@ export function notSeenSince(results: readonly Shown[]): Set<string> {
 
 // `last`: no other order of the series comes after the one these points are for.
 export function pointsOf(shown: readonly Shown[], last: boolean): EarlierPoint[] {
-  const givenUp = new Set(shown.flatMap((s) => (s.workOrder.replaces ?? []).map((r) => r.criterion)));
+  const givenUp = givenUpIn(shown);
   return shown.flatMap((s, i) => {
     const judged = new Set(evaluatorCriteria(s.workOrder).map((c) => c.criterionId));
     const own = paths(s.workOrder.deliverables);
