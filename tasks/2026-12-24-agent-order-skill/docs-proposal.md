@@ -1,6 +1,6 @@
 # Proposed for the product documents (0.4.0)
 
-`docs/` changes only with the user's agreement. Nothing here is in `docs/` yet.
+`docs/` changes only with the user's agreement, given on 2026-12-24. All of it is in `docs/`.
 
 ## `docs/vigivela-implementation-spec.md`, table of commands
 

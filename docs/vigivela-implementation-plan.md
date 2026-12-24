@@ -61,6 +61,8 @@ These tests should work with a small verifiable local artifact. The PRD's member
 
 **Gate.** Run scenario C. Initialize the same directory from the CLI and the plugin. Submit through the plugin, close the conversation, answer a pending question from the CLI and retrieve the same report from both interfaces. Confirm one project, one order and the same tested artifact. Reject a stale reply with the current state. Run scenario E against a second project, including identically named artifacts, a known-bad result, a valid result and an executor that omits token usage.
 
+Since 0.4.0 `vigivela skill` installs a skill that places orders from a conversation in Claude Code and in Codex CLI through the CLI (the user, 2026-12-24). A plugin would carry the same skill; gate C stays the plugin's.
+
 ## 5. Acme pilot and M1 handoff
 
 **Entry.** The reusable core, both executors and the Claude Code plugin pass their gates. Run the first product pilot in an isolated Acme worktree based on `639025b`. Follow Acme's own worktree, project and review instructions. Use its historic fix `4d2897d` as a reviewer reference after the trial. Give the executor the user request, approved project context and authorized workspace.

@@ -15,8 +15,8 @@ Not split among workers: each step rests on the one before it. Written in the ma
 - [x] Live on the Mac: one small order from Claude Code and one from Codex CLI (Results)
 - [x] Verifier. Second look, on `15543c9`: PASS. First look, on `6a9aea8`: FAIL, with no text lost and nothing written outside the project. Put right: `--remove` in one git worktree took the lines out of `info/exclude` that another checkout needed, and a line the owner had written; CRLF there; a directory in the place of `SKILL.md`; a link at `.claude/skills` was refused after the skill had been written. Left: a directory that may not be written to is told in the words of the system
 - [x] Whole suites on Linux and on the Mac
-- [ ] `docs/`: the specification names the two commands. Proposed in `docs-proposal.md`; needs the user's word
-- [ ] Release 0.4.0; needs the user's word
+- [x] `docs/`: the specification names the two commands. Proposed in `docs-proposal.md`, put in on the user's word of 2026-12-24
+- [x] Release 0.4.0, on the user's word of 2026-12-24
 
 ## Acceptance
 
@@ -51,7 +51,7 @@ Starting commit `c494ab1`. On `c7eedac`, 2026-12-24:
 - `bunx tsc -p tsconfig.json`: exit 0.
 - `bun run test`, Linux: exit 0; 1631 pass, 0 fail; the checkpointer gives the same results as the reference; time budget ok (301.39 s, ceiling 350.7 s).
 - `bun run test`, the Mac: exit 0; 1606 pass, 0 fail; the same; time budget ok (133.79 s, ceiling 156.3 s).
-- After that only files under `tasks/` changed.
+- After that only files under `tasks/` and `docs/` changed.
 
 ### Left
 
