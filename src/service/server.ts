@@ -33,6 +33,9 @@ import {
   parseMachineKeyParams,
   parseMachineShowParams,
   parseStatusParams,
+  parseSeriesActParams,
+  parseSeriesShowParams,
+  parseSeriesSubmitParams,
   parseSubmitParams,
   parseTryoutRunParams,
   parseRequestLine,
@@ -115,6 +118,7 @@ import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { handleConfigDelivery, handlePush } from './delivery.ts';
+import { handleSeriesAdd, handleSeriesCancel, handleSeriesGoOn, handleSeriesShow, handleSeriesSubmit } from './series.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { RequestKeeper } from './requests.ts';
 import { acquireServiceLock } from './lock.ts';
@@ -366,6 +370,16 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleTryoutRun(ctx, parseTryoutRunParams(body), act);
     case 'order.submit':
       return handleSubmit(ctx, parseSubmitParams(body), via, act);
+    case 'series.submit':
+      return handleSeriesSubmit(ctx, parseSeriesSubmitParams(body), via, act);
+    case 'series.show':
+      return shownNow(ctx, parseSeriesShowParams(body), handleSeriesShow);
+    case 'series.go-on':
+      return handleSeriesGoOn(ctx, parseSeriesActParams(method, body), via, act);
+    case 'series.add':
+      return handleSeriesAdd(ctx, parseSeriesActParams(method, body), via, act);
+    case 'series.cancel':
+      return handleSeriesCancel(ctx, parseSeriesActParams(method, body), via, act);
     case 'order.list':
       return shownNow(ctx, parseListParams(body), handleList);
     case 'order.status':

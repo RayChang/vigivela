@@ -42,6 +42,8 @@ export interface OrderTreeRow {
   // The commit the order starts from.
   base: string;
   branch: string;
+  // The name its branch is sent under: its own, or that of its series (engine/series.ts).
+  goesTo: string;
   // The order's worktree: a checkout of the whole repository.
   tree: string;
   // When the worktree stood, with what git ignores copied into it; null until then.
@@ -68,6 +70,7 @@ interface RawTree {
   main_line: string;
   base: string;
   branch: string;
+  goes_to: string | null;
   tree: string;
   ready_at: string | null;
   delivered: string | null;
@@ -87,6 +90,7 @@ const toTree = (r: RawTree): OrderTreeRow => ({
   mainLine: r.main_line,
   base: r.base,
   branch: r.branch,
+  goesTo: r.goes_to ?? r.branch,
   tree: r.tree,
   readyAt: r.ready_at,
   delivered: r.delivered,
@@ -98,10 +102,10 @@ const toTree = (r: RawTree): OrderTreeRow => ({
   removedAt: r.removed_at,
 });
 
-export type NewOrderTree = Pick<OrderTreeRow, 'orderId' | 'top' | 'prefix' | 'gitDir' | 'mainLine' | 'base' | 'branch' | 'tree'>;
+export type NewOrderTree = Pick<OrderTreeRow, 'orderId' | 'top' | 'prefix' | 'gitDir' | 'mainLine' | 'base' | 'branch' | 'tree'> & { goesTo?: string };
 
 export function insertOrderTree(db: Database, t: NewOrderTree): void {
-  db.query('INSERT INTO order_trees (order_id, top, prefix, git_dir, main_line, base, branch, tree) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+  db.query('INSERT INTO order_trees (order_id, top, prefix, git_dir, main_line, base, branch, tree, goes_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
     t.orderId,
     t.top,
     t.prefix,
@@ -110,6 +114,7 @@ export function insertOrderTree(db: Database, t: NewOrderTree): void {
     t.base,
     t.branch,
     t.tree,
+    t.goesTo === undefined || t.goesTo === t.branch ? null : t.goesTo,
   );
 }
 

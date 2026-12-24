@@ -77,6 +77,8 @@ test('a new database is migrated to the latest version, and reopening changes no
       'reports',
       'reviews',
       'role_calls',
+      'series',
+      'series_orders',
       'sqlite_sequence',
       'system_decisions',
       'tryouts',

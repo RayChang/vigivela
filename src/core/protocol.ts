@@ -54,6 +54,12 @@ export const RPC_METHODS = [
   'logout.cancel',
   'tryout.run',
   'order.submit',
+  // Orders that build on each other (engine/series.ts): placed at once, shown, and what the owner does about them.
+  'series.submit',
+  'series.show',
+  'series.go-on',
+  'series.add',
+  'series.cancel',
   'order.list',
   'order.status',
   'order.report',
@@ -74,7 +80,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -200,6 +206,33 @@ export interface PushParams {
 export interface SubmitParams {
   cwd: string;
   request: string;
+  requestId: string;
+  requester: string | null;
+}
+
+export const MAX_TITLE_CHARS = 200;
+export const MIN_SERIES_ORDERS = 2;
+export const MAX_SERIES_ORDERS = 20;
+
+export interface SeriesSubmitParams {
+  cwd: string;
+  title: string;
+  orders: { request: string; lookAfter: boolean }[];
+  requestId: string;
+  requester: string | null;
+}
+
+export interface SeriesShowParams {
+  cwd: string;
+  // Null for all of the project.
+  seriesId: string | null;
+}
+
+// What the owner does about a series. `text` is the request of an added order, or the reason of a cancellation; null for go-on.
+export interface SeriesActParams {
+  cwd: string;
+  seriesId: string;
+  text: string | null;
   requestId: string;
   requester: string | null;
 }
@@ -452,13 +485,53 @@ export function parsePushParams(raw: unknown): PushParams {
   return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), anyway, at, pushed, requester: requesterOf(obj) };
 }
 
-export function parseSubmitParams(raw: unknown): SubmitParams {
-  const obj = asObject(raw);
-  const request = str(obj, 'request');
+function requestOf(obj: Record<string, unknown>, key: string): string {
+  const request = str(obj, key);
   if (request.trim() === '') throw invalid('The request is empty.');
   if (request.length > MAX_REQUEST_CHARS) {
     throw invalid(`The request is longer than ${MAX_REQUEST_CHARS} characters.`);
   }
+  return request;
+}
+
+export function parseSeriesSubmitParams(raw: unknown): SeriesSubmitParams {
+  const obj = asObject(raw);
+  const title = str(obj, 'title').trim().replace(/\s+/g, ' ');
+  if (title === '' || title.length > MAX_TITLE_CHARS) throw invalid(`The title of a series must be 1-${MAX_TITLE_CHARS} characters.`);
+  const { orders } = obj;
+  if (!Array.isArray(orders) || orders.length < MIN_SERIES_ORDERS || orders.length > MAX_SERIES_ORDERS) throw invalid(`A series has ${MIN_SERIES_ORDERS} to ${MAX_SERIES_ORDERS} orders.`);
+  return {
+    cwd: absPath(obj, 'cwd'),
+    title,
+    orders: orders.map((o: unknown) => {
+      const order = asObject(o);
+      return { request: requestOf(order, 'request'), lookAfter: order.lookAfter === true };
+    }),
+    requestId: clientId(obj, 'requestId'),
+    requester: requesterOf(obj),
+  };
+}
+
+export function parseSeriesShowParams(raw: unknown): SeriesShowParams {
+  const obj = asObject(raw);
+  return { cwd: absPath(obj, 'cwd'), seriesId: (obj.seriesId ?? null) === null ? null : clientId(obj, 'seriesId') };
+}
+
+export function parseSeriesActParams(method: 'series.go-on' | 'series.add' | 'series.cancel', raw: unknown): SeriesActParams {
+  const obj = asObject(raw);
+  if (method === 'series.cancel' && (optionalStr(obj, 'text') ?? '').trim() === '') throw invalid('The reason is empty.');
+  return {
+    cwd: absPath(obj, 'cwd'),
+    seriesId: clientId(obj, 'seriesId'),
+    text: method === 'series.go-on' ? null : requestOf(obj, 'text'),
+    requestId: clientId(obj, 'requestId'),
+    requester: requesterOf(obj),
+  };
+}
+
+export function parseSubmitParams(raw: unknown): SubmitParams {
+  const obj = asObject(raw);
+  const request = requestOf(obj, 'request');
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) {
     throw invalid('"requester" must be 1-256 characters.');

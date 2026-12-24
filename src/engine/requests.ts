@@ -25,7 +25,8 @@ import { PIPELINES } from './registered.ts';
 import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, readByAnybody, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
 import { clashBetween, commitOf, git, gitOrThrow, isAncestor } from './repository.ts';
 import { reportDraft } from './report.ts';
-import { asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, type RequestText } from './request-text.ts';
+import { heldBy, seriesOf } from './series.ts';
+import { asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, seriesText, type RequestText } from './request-text.ts';
 import { envValues, foundWords, searchPatch, searchText, type Found, type KnownValue } from './secret-search.ts';
 
 type RequestChoice = Extract<DeliveryChoice, { way: 'request' }>;
@@ -179,6 +180,11 @@ export class Requests {
     return { commit, notFetched: problem?.detail ?? null };
   }
 
+  // The same for an order that begins later than it was placed: at the remote it goes to, with what the project's requests are made with now.
+  startAt(root: string, projectId: string, remote: ProjectRemote, mainLine: string): Promise<{ commit: string; notFetched: string | null }> {
+    return this.start(root, { way: 'request', remote, mainLine, ...this.withNow(projectId, remote) });
+  }
+
   // Whether the main line can be fetched and a branch would be let in, found out without sending anything.
   async trial(root: string, choice: RequestChoice): Promise<Trial> {
     const [tried, open] = await Promise.all([this.tryRemote(root, choice), readByAnybody(choice.remote, TRIAL_TIMEOUT_MS, this.stopping.signal)]);
@@ -272,9 +278,12 @@ export class Requests {
   }
 
   private textOf(order: OrderRow): RequestText {
-    const workOrder = getRevision(this.db, order.orderId, order.revision)?.workOrder;
-    if (!workOrder) throw new Error(`Order ${order.orderId} has no work order.`);
-    return requestText(reportDraft(this.db, order), workOrder, order.originalRequest, recentFaults(this.db, order.projectId, this.o.now()));
+    return textOf(this.db, order, this.o.now());
+  }
+
+  // Where what an order offers starts: where the order did, or, in a series, the first one it holds that is not in the main line.
+  private startOf(order: OrderRow): string {
+    return this.treeOf(heldBy(this.db, order)[0]?.orderId ?? order.orderId).base;
   }
 
   // What the server is asked to do with the branch; nothing where a program makes the request afterwards.
@@ -287,7 +296,8 @@ export class Requests {
     return this.inTurn(order.orderId, async () => {
       const row = orderRequestOf(this.db, order.orderId);
       let tip = this.treeOf(order.orderId).delivered;
-      const { branch, mainLine, base } = this.treeOf(order.orderId);
+      const { goesTo: branch, mainLine } = this.treeOf(order.orderId);
+      const base = this.startOf(order);
       if (!row || tip === null || tip === base || (row.sent === tip && row.problem === null && !row.gone)) return;
       const root = this.rootOf(order.projectId);
       const text = this.textOf(order);
@@ -339,7 +349,7 @@ export class Requests {
   private async sent(order: OrderRow, tip: string, named: string | null, text: RequestText): Promise<void> {
     const row = orderRequestOf(this.db, order.orderId);
     if (!row) return;
-    const { branch, mainLine } = this.treeOf(order.orderId);
+    const { goesTo: branch, mainLine } = this.treeOf(order.orderId);
     const { remote } = row;
     const made = await this.opened(order, row, text);
     let address = made?.address ?? (named === null ? null : { address: named, opens: opensRequest(named) ? ('request' as const) : ('form' as const) });
@@ -365,7 +375,7 @@ export class Requests {
 
   // The request, made or renewed by the program the owner named. Null with plain git.
   private async opened(order: OrderRow, row: OrderRequestRow, text: RequestText): Promise<{ address: { address: string; opens: 'request' } | null; problem: string | null } | null> {
-    const { branch, mainLine } = this.treeOf(order.orderId);
+    const { goesTo: branch, mainLine } = this.treeOf(order.orderId);
     const program = await this.programOf(this.rootOf(order.projectId), row.remote, this.withNow(order.projectId, row.remote));
     if (program === null) return null;
     const made = 'problem' in program ? program : await openRequest(program, branch, mainLine, text);
@@ -382,18 +392,19 @@ export class Requests {
       const program = await this.programOf(this.rootOf(order.projectId), row.remote, this.withNow(order.projectId, row.remote));
       if (program === null) return null;
       const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(CLOSE_TIMEOUT_MS)]);
-      const done = 'problem' in program ? program : await closeRequest({ ...program, signal }, this.treeOf(order.orderId).branch);
+      const done = 'problem' in program ? program : await closeRequest({ ...program, signal }, this.treeOf(order.orderId).goesTo);
       if ('closed' in done) return done.closed;
       this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not closed: ${done.problem}`);
       return null;
     });
   }
 
-  // The commits on the branch that are neither the order's (those carry its name) nor the main line's, which is at `line`.
+  // The commits on the branch that are neither of the orders it holds (those carry their names) nor the main line's, which is at `line`.
   private async addedBySomebody(order: OrderRow, tip: string, line: string | null): Promise<number> {
-    const { base } = this.treeOf(order.orderId);
+    const base = this.startOf(order);
+    const names = heldBy(this.db, order).map((o) => `--grep=Vigivela-Order: ${o.orderId}`);
     const root = this.rootOf(order.projectId);
-    const listed = await gitOrThrow(root, ['rev-list', '--count', '--no-merges', '--invert-grep', '--fixed-strings', `--grep=Vigivela-Order: ${order.orderId}`, tip, `^${base}`, ...(line === null ? [] : [`^${line}`])]);
+    const listed = await gitOrThrow(root, ['rev-list', '--count', '--no-merges', '--invert-grep', '--fixed-strings', ...names, tip, `^${base}`, ...(line === null ? [] : [`^${line}`])]);
     return Number(listed.trim());
   }
 
@@ -403,7 +414,7 @@ export class Requests {
     const tree = this.treeOf(order.orderId);
     if (!row || row.problem !== 'login' || tree.delivered === null) return null;
     if (this.hasToken(order.projectId)) return null;
-    const args = pushArguments(row.remote.name, { commit: tree.delivered, branch: tree.branch }, this.optionsFor(order.projectId, row.remote, tree.mainLine, this.textOf(order))).filter((a) => a !== '--porcelain');
+    const args = pushArguments(row.remote.name, { commit: tree.delivered, branch: tree.goesTo }, this.optionsFor(order.projectId, row.remote, tree.mainLine, this.textOf(order))).filter((a) => a !== '--porcelain');
     return { cwd: this.rootOf(order.projectId), args, commit: tree.delivered };
   }
 
@@ -440,7 +451,7 @@ export class Requests {
 
   // The owner pushed the branch in their own way: their git noted that here.
   private async sentByHand(order: OrderRow, row: OrderRequestRow): Promise<void> {
-    const { branch, delivered } = this.treeOf(order.orderId);
+    const { goesTo: branch, delivered } = this.treeOf(order.orderId);
     if (delivered === null || (await commitOf(this.rootOf(order.projectId), mainThere(row.remote, branch))) !== delivered) return;
     await this.pushedByOwner(order, delivered, null);
   }
@@ -457,11 +468,11 @@ export class Requests {
     if (!this.closed.has(projectId)) {
       const reach = await this.reachOf(root, projectId, row.remote);
       // The branch first: one that is merged and deleted in between is then seen in the main line.
-      const branch = 'kind' in reach ? reach : await branchThere(root, reach, tree.branch);
+      const branch = 'kind' in reach ? reach : await branchThere(root, reach, tree.goesTo);
       let problem: RemoteProblem | null = 'kind' in branch ? branch : null;
       if (!('kind' in reach) && !('kind' in branch)) {
         if (branch.commit !== null && branch.commit !== there) {
-          const fetched = await fetchBranch(root, reach, tree.branch);
+          const fetched = await fetchBranch(root, reach, tree.goesTo);
           if ('kind' in fetched) problem = fetched;
           else there = fetched.commit;
         }
@@ -478,7 +489,7 @@ export class Requests {
     const line = mainThere(row.remote, tree.mainLine);
     const at = await commitOf(root, line);
     for (const commit of at === null ? [] : new Set([there, tip])) {
-      const seen = await mergedInto(root, line, { tip: commit, base: tree.base, before: row.mainBefore, orderId, once: row.offers <= 1 });
+      const seen = await mergedInto(root, line, { tip: commit, base: this.startOf(order), before: row.mainBefore, orderId, once: row.offers <= 1 });
       if (seen === null) continue;
       // Once it is merged, the main line holds their commits too: they are counted against what it was before the merge.
       const before = seen.how === 'merged' ? (seen.commit === commit ? null : await commitOf(root, `${seen.commit}^`)) : at;
@@ -487,7 +498,7 @@ export class Requests {
     // What the content does not show, the service says where the owner's program asks it.
     const program = await this.programOf(root, row.remote, this.withNow(projectId, row.remote));
     if (program !== null) {
-      const told = 'problem' in program ? program : await findRequest(program, tree.branch);
+      const told = 'problem' in program ? program : await findRequest(program, tree.goesTo);
       if (told !== null && 'problem' in told) this.o.log(`order ${orderId}: its request at ${row.remote.name} could not be looked at: ${told.problem}`);
       else if (told?.state === 'merged') return { commit: told.commit ?? at ?? there, how: 'told', there, added: there === row.there || at === null ? row.added : await this.addedBySomebody(order, there, at) };
       else if (told?.state === 'closed') return 'closed';
@@ -526,6 +537,19 @@ export class Requests {
   }
 }
 
+// The text of the request of an order, or of all the orders its branch holds.
+export function textOf(db: Database, order: OrderRow, now: string): RequestText {
+  const results = heldBy(db, order).map((o) => {
+    const workOrder = getRevision(db, o.orderId, o.revision)?.workOrder;
+    if (!workOrder) throw new Error(`Order ${o.orderId} has no work order.`);
+    return { report: reportDraft(db, o), workOrder, originalRequest: o.originalRequest };
+  });
+  const [only] = results;
+  const recent = recentFaults(db, order.projectId, now);
+  if (results.length === 1 && only) return requestText(only.report, only.workOrder, only.originalRequest, recent);
+  return seriesText(seriesOf(db, order.orderId)?.series.title ?? order.originalRequest, orderTreeOf(db, order.orderId)?.goesTo ?? '', results, recent);
+}
+
 // --- In words -------------------------------------------------------------------------
 
 // Why an order waits whose result goes to a remote, from what is on record.
@@ -550,18 +574,27 @@ export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: str
   }
   if (row.sent === null) return { cause: 'not_taken_in', detail: `${here}${lacks}` };
   const others = row.added > 0 ? ` ${row.added} commit(s) by somebody else are on that branch too; Vigivela did not check them.` : '';
-  if (row.gone) return { cause: 'request_gone', detail: `The branch ${tree.branch} is no longer at ${place}, and ${tree.mainLine} there does not show the order.${lacks}` };
-  if (row.clash.length > 0) return { cause: 'request_clash', detail: `${passed}, but ${tree.mainLine} at ${place} has moved on: it and the branch ${tree.branch} change the same place in ${row.clash.join(', ')}.${others}${lacks}` };
+  if (row.gone) return { cause: 'request_gone', detail: `The branch ${tree.goesTo} is no longer at ${place}, and ${tree.mainLine} there does not show the order.${lacks}` };
+  if (row.clash.length > 0) return { cause: 'request_clash', detail: `${passed}, but ${tree.mainLine} at ${place} has moved on: it and the branch ${tree.goesTo} change the same place in ${row.clash.join(', ')}.${others}${lacks}` };
   if (row.opens === 'request') return { cause: 'request_open', detail: `${passed}. Its ${word} at ${place} waits for you to merge it.${others}${lacks}` };
-  return { cause: 'request_to_open', detail: `${passed} and is on the branch ${tree.branch} ${commit} at ${place}. Its ${word} is not opened yet${row.notOpened === null ? '' : ` (${ended(row.notOpened)})`}.${others}${lacks}` };
+  return { cause: 'request_to_open', detail: `${passed} and is on the branch ${tree.goesTo} ${commit} at ${place}. Its ${word} is not opened yet${row.notOpened === null ? '' : ` (${ended(row.notOpened)})`}.${others}${lacks}` };
 }
 
+// What stands in the place of return and cancel for a result that later ones may stand on.
+export const inSeriesInstead = (series: string): string => `vigivela series add ${series} "<what to change>" to have something changed, or vigivela series cancel ${series} "<reason>"`;
+
 // What the owner does then.
-export function requestNext(cause: string, facts: { orderId: string; at: string; row: OrderRequestRow; mainLine: string; branch: string; looksByItself: boolean; hasToken: boolean }): string {
-  const { orderId, at, row, mainLine, branch, looksByItself, hasToken } = facts;
+// `commands`: what may be decided on the result. `series`: the one it is the last of, whose orders go in together.
+export function requestNext(cause: string, facts: { orderId: string; at: string; row: OrderRequestRow; mainLine: string; branch: string; looksByItself: boolean; hasToken: boolean; commands: readonly string[]; series: string | null }): string {
+  const { orderId, at, row, mainLine, branch, looksByItself, hasToken, commands, series } = facts;
   const word = requestWord(row.remote.service);
   const place = placeWord(row.remote);
-  const back = `vigivela return ${orderId} "<reason>" ${at} to have it worked on again, or vigivela cancel ${orderId} "<reason>" ${at}`;
+  const cancel = `vigivela cancel ${orderId} "<reason>" ${at}`;
+  const back = commands.includes('return')
+    ? `vigivela return ${orderId} "<reason>" ${at} to have it worked on again, or ${cancel}`
+    : series !== null
+      ? inSeriesInstead(series)
+      : cancel;
   const here = `vigivela take ${orderId} ${at} to bring it into ${mainLine} on this machine instead`;
   const notices = looksByItself ? 'Vigivela notices the merge and closes the order.' : `Vigivela sees the merge once you have fetched it (git fetch), since the login at ${place} needs you.`;
   switch (cause) {

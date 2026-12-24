@@ -1385,6 +1385,74 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE reviews ADD COLUMN looks TEXT CHECK (looks IS NULL OR json_valid(looks));
     `,
   },
+  {
+    // A series of orders (0.5.0): orders of one feature that build on each other, worked one after another and merged as
+    // one request. series is one row for each; where it goes (branch, its name at the remote; main_line; remote, null
+    // where results stay on this machine) is kept as it was when the series was placed. series_orders gives each order
+    // its place. joined_at: when its result had passed and was committed, for the next one to start from; passed_at:
+    // when the owner had the series go on past it, after a look they asked for or an end without success.
+    // order_trees.goes_to is the name an order's branch is sent under, null for the order's own.
+    version: 32,
+    sql: `
+      CREATE TABLE series (
+        series_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        title TEXT NOT NULL CHECK (length(title) > 0),
+        requester TEXT,
+        branch TEXT NOT NULL,
+        main_line TEXT NOT NULL,
+        remote TEXT CHECK (remote IS NULL OR json_valid(remote)),
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX series_by_project ON series (project_id);
+
+      CREATE TRIGGER series_are_kept
+      BEFORE UPDATE ON series
+      BEGIN
+        SELECT RAISE(ABORT, 'a series is kept as it was placed');
+      END;
+
+      CREATE TRIGGER series_are_not_deleted
+      BEFORE DELETE ON series
+      BEGIN
+        SELECT RAISE(ABORT, 'a series is kept with its orders');
+      END;
+
+      CREATE TABLE series_orders (
+        order_id TEXT PRIMARY KEY REFERENCES orders(order_id),
+        series_id TEXT NOT NULL REFERENCES series(series_id),
+        place INTEGER NOT NULL CHECK (place >= 1),
+        look_after INTEGER NOT NULL DEFAULT 0 CHECK (look_after IN (0, 1)),
+        joined_at TEXT,
+        passed_at TEXT
+      );
+      CREATE INDEX series_orders_by_series ON series_orders (series_id, place);
+
+      CREATE TRIGGER series_orders_keep_what_happened
+      BEFORE UPDATE ON series_orders
+      WHEN NEW.order_id IS NOT OLD.order_id OR NEW.series_id IS NOT OLD.series_id
+        OR (OLD.joined_at IS NOT NULL AND (NEW.joined_at IS NOT OLD.joined_at OR NEW.place IS NOT OLD.place))
+        OR (OLD.passed_at IS NOT NULL AND NEW.passed_at IS NOT OLD.passed_at)
+      BEGIN
+        SELECT RAISE(ABORT, 'the place of an order whose result is in the series is kept');
+      END;
+
+      CREATE TRIGGER series_orders_are_not_deleted
+      BEFORE DELETE ON series_orders
+      BEGIN
+        SELECT RAISE(ABORT, 'an order stays in its series');
+      END;
+
+      ALTER TABLE order_trees ADD COLUMN goes_to TEXT;
+
+      CREATE TRIGGER order_trees_keep_where_they_go
+      BEFORE UPDATE ON order_trees
+      WHEN NEW.goes_to IS NOT OLD.goes_to
+      BEGIN
+        SELECT RAISE(ABORT, 'where an order goes is kept as it was when it was placed');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

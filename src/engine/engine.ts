@@ -155,7 +155,8 @@ import {
   type ClaimRow,
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
-import { deliveryOf, orderRequestOf, orderTreeOf, recordDelivered, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
+import { deliveryOf, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, recordDelivered, recordTakenIn, updateOrderRequest, type OrderTreeRow } from '../store/deliveries.ts';
+import { markJoined, placeInSeries } from '../store/series.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
@@ -194,8 +195,9 @@ import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFi
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
-import { closeOrder, resultWords, type CloseInput } from './report.ts';
+import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
+import { closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, passedWords, seriesOf, standingOf, type Standing as SeriesStanding } from './series.ts';
 import { foundWords } from './secret-search.ts';
 import type { CommitResult, TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -602,6 +604,7 @@ export class Engine {
         try {
           await this.advance(orderId);
           this.runErrors.delete(orderId);
+          await this.goOnInSeries(orderId);
         } catch (error) {
           if (!this.stopping) {
             this.log(`order ${orderId}: engine error: ${(error as Error).stack ?? String(error)}`);
@@ -1530,6 +1533,7 @@ export class Engine {
     }
     const closed = (): boolean => getOrderById(this.db, orderId)?.state === 'closed';
     try {
+      if (nodeFor(row.state) === 'intake' && notBegun(this.db, orderId) && !(await this.beginTurn(row))) return null;
       await this.trees.make(row, () => {
         if (this.stopping) throw new Error('The service is stopping.');
         if (closed()) throw new Error('The order was closed.');
@@ -1547,10 +1551,77 @@ export class Engine {
     return now.state === 'closed' ? null : now;
   }
 
-  // Remove the directory of a closed order. What cannot be removed stays on record and is tried again at the next start.
-  private async release(order: OrderRow): Promise<void> {
+  // --- A series of orders (series.ts) ---------------------------------------------
+
+  // Give an order of a series its place in the repository when its turn has come: it starts from the commit of the last
+  // one that joined, or from the main line. False where its turn has not come.
+  private async beginTurn(row: OrderRow): Promise<boolean> {
+    const found = seriesOf(this.db, row.orderId);
+    if (!found) return false;
+    const { series } = found;
+    const turn = (): Extract<SeriesStanding, { kind: 'turn' }> | null => {
+      const now = standingOf(this.db, series.seriesId);
+      return now.kind === 'turn' && now.order.orderId === row.orderId ? now : null;
+    };
+    const now = turn();
+    if (now === null) return false;
+    // With what somebody added to the branch at the remote, where that is known.
+    const from = now.after && (orderRequestOf(this.db, now.after.orderId)?.there ?? orderTreeOf(this.db, now.after.orderId)?.delivered);
+    const { remote, mainLine } = series;
+    let plan: Awaited<ReturnType<OrderTrees['plan']>>;
     try {
-      await this.trees.release(order);
+      plan = await this.trees.plan(row.projectId, mainLine, row.orderId, from ? () => Promise.resolve(from) : remote ? async (root) => (await this.requests.startAt(root, row.projectId, remote, mainLine)).commit : undefined);
+    } catch (error) {
+      const reason = error instanceof VigivelaError ? error.details?.reason : undefined;
+      throw typeof reason === 'string' ? new Error(`its turn in the series has come, but it cannot have a branch of its own: ${reason}`) : error;
+    }
+    return transaction(this.db, () => {
+      if (turn()?.after?.orderId !== now.after?.orderId || loadOrder(this.db, row.orderId).state === 'closed') return false;
+      // What was merged already went in under the name of the series: what is left goes by itself.
+      const apart = now.after === null && membersOf(this.db, series.seriesId).some((m) => m.joined);
+      insertOrderTree(this.db, { ...plan.tree, ...(remote && !apart ? { goesTo: series.branch } : {}) });
+      if (remote) insertOrderRequest(this.db, row.orderId, remote);
+      return true;
+    });
+  }
+
+  // After a run of an order of a series: the series goes on as its orders stand now.
+  private async goOnInSeries(orderId: string): Promise<void> {
+    const seriesId = placeInSeries(this.db, orderId)?.seriesId;
+    if (seriesId === undefined || this.stopping) return;
+    const next = transaction(this.db, () => {
+      const now = standingOf(this.db, seriesId);
+      // Its own run has just looked at that.
+      if (now.kind === 'turn') return now.order.orderId === orderId ? null : now.order.orderId;
+      if (now.kind === 'deliver') {
+        const last = loadOrder(this.db, now.order.orderId);
+        transition(
+          this.db,
+          { orderId: last.orderId, expectedVersion: last.stateVersion, from: ['waiting_for_person'], to: 'running', kind: 'series_done', actor: SERVICE_ACTOR, reason: 'Every order of the series is done.', payload: { seriesId }, step: 'deliver' },
+          this.now(),
+        );
+        return last.orderId;
+      }
+      return null;
+    });
+    if (next !== null) this.kick(next);
+    await this.clearBehind(seriesId);
+  }
+
+  // The newest order that joined keeps its directory, so that there is always a finished state to look at. Those of the
+  // ones before it go: their results are in its branch.
+  private async clearBehind(seriesId: string): Promise<void> {
+    const joined = membersOf(this.db, seriesId).filter((m) => m.joined && m.state !== 'closed');
+    const newest = joined.pop();
+    const branch = newest && orderTreeOf(this.db, newest.orderId)?.branch;
+    if (branch === undefined) return;
+    for (const m of joined) if (!this.runners.has(m.orderId)) await this.release(loadOrder(this.db, m.orderId), branch);
+  }
+
+  // Remove the directory of an order that is closed, or whose result the branch `heldIn` holds. What cannot be removed stays on record and is tried again at the next start.
+  private async release(order: OrderRow, heldIn: string | null = null): Promise<void> {
+    try {
+      await this.trees.release(order, heldIn);
     } catch (error) {
       const what = `the order's own directory was not removed: ${(error as Error).message}`;
       this.log(`order ${order.orderId}: ${what}`);
@@ -3783,10 +3854,12 @@ export class Engine {
   }
 
   // Commit the accepted result on the order's branch, and have its owner take it in. Made again after a restart, it finds
-  // the commit there and makes no second one.
+  // the commit there and makes no second one. In a series the commit waits for the next order, and the last one offers all of them.
   private async runDelivery(row: OrderRow): Promise<void> {
     const tree = orderTreeOf(this.db, row.orderId);
     if (!tree) throw new Error(`Order ${row.orderId} has no branch to deliver on.`);
+    const inSeries = placeInSeries(this.db, row.orderId);
+    if (inSeries?.joinedAt != null && tree.delivered !== null) return this.offer(row, tree, { commit: tree.delivered, made: false, ignored: tree.ignored, found: [] }, null);
     // Only what was accepted is committed. A commit that is made again may come long after: its files may have changed since.
     const review = listReviews(this.db, row.orderId, row.revision).at(-1);
     const changed = review ? changedSinceReview(filesOf(this.db, row), review) : [];
@@ -3808,10 +3881,12 @@ export class Engine {
       return;
     }
     const request = orderRequestOf(this.db, row.orderId);
-    let made: CommitResult | Error;
+    let made: CommitResult;
     let secret: string | null = null;
     try {
-      made = await this.trees.commit(row, { inspect: request ? await this.requests.inspector(row) : null });
+      // What the owner cleared is not looked at again.
+      const cleared = request != null && request.cleared !== null && request.cleared === tree.delivered;
+      made = await this.trees.commit(row, { inspect: request && !cleared ? await this.requests.inspector(row) : null });
       if (made.found.length > 0) {
         const words = foundWords(made.found);
         // The one who wrote it takes it out, once; after that the owner looks. It is committed then, and stays on this machine.
@@ -3820,28 +3895,87 @@ export class Engine {
         made = await this.trees.commit(row);
       }
     } catch (error) {
-      made = error as Error;
+      const now = this.now();
+      transaction(this.db, () => {
+        // Cancelled meanwhile.
+        if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+        const why = `The result was accepted, but it could not be committed on ${tree.branch}: ${(error as Error).message}. It lies in ${filesOf(this.db, row)}.`;
+        blockOrder(this.db, row, { kind: 'delivery_failed', reason: why, step: 'deliver', commands: ['retry', 'fail', 'cancel'] }, now);
+      });
+      return;
     }
     if (this.faults.has('crash_after_order_commit')) {
       this.log('test fault: stopping hard after the commit of an order');
       process.kill(process.pid, 'SIGKILL');
     }
-    if (request && !(made instanceof Error) && made.commit !== tree.base) {
-      const found = secret;
+    if (made.commit === tree.base && made.ignored.length === 0) {
+      // Everything asked for was there already.
+      const now = this.now();
+      transaction(this.db, () => {
+        if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+        recordDelivered(this.db, row.orderId, made.commit, made.ignored);
+        closeOrder(
+          this.db,
+          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: `${resultWords(this.db, row).passes}, and the order changed no file: there is nothing to take in.` },
+          now,
+        );
+        this.markForAudit(row, now);
+      });
+      return;
+    }
+    if (inSeries && secret === null) this.joinSeries(row, made);
+    else await this.offer(row, tree, made, secret);
+  }
+
+  // The result of an order of a series passed and is committed: the next one may start from it. What becomes of the
+  // series is decided after this run (goOnInSeries).
+  private joinSeries(row: OrderRow, made: CommitResult): void {
+    const now = this.now();
+    transaction(this.db, () => {
+      // Cancelled meanwhile: the commit stays on the branch.
+      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+      recordDelivered(this.db, row.orderId, made.commit, made.ignored);
+      markJoined(this.db, row.orderId, now);
+      transition(
+        this.db,
+        {
+          orderId: row.orderId,
+          expectedVersion: row.stateVersion,
+          from: ['running'],
+          to: 'waiting_for_person',
+          kind: JOINED,
+          actor: SERVICE_ACTOR,
+          payload: { commit: made.commit, ignored: made.ignored },
+          waiting: { cause: 'in_series', detail: `${resultWords(this.db, row).passed}.` },
+          step: 'deliver',
+        },
+        now,
+      );
+    });
+  }
+
+  // Offer a commit to the owner: sent to the project's remote where the results go there, else to be taken in on this
+  // machine. `secret`: what in it may be one, so that it is not sent.
+  private async offer(row: OrderRow, tree: OrderTreeRow, result: CommitResult, secret: string | null): Promise<void> {
+    let made = result;
+    const joined = hasJoined(this.db, row.orderId);
+    if (joined) await this.takeOver(row);
+    const request = orderRequestOf(this.db, row.orderId);
+    if (request && (joined || made.commit !== tree.base)) {
       // On record before it leaves the machine.
       const { commit, ignored } = made;
       const goesOn = transaction(this.db, () => {
         if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return false;
         recordDelivered(this.db, row.orderId, commit, ignored);
-        const anew = commit !== tree.delivered;
+        const anew = joined ? request.sent !== commit : commit !== tree.delivered;
         updateOrderRequest(this.db, row.orderId, {
           offers: request.offers + (anew ? 1 : 0),
-          ...(found !== null ? { problem: 'secret', problemDetail: found, nextTry: null } : anew ? { problem: null, problemDetail: null, problemTries: 0, nextTry: null } : {}),
+          ...(secret !== null ? { problem: 'secret', problemDetail: secret, nextTry: null } : anew ? { problem: null, problemDetail: null, problemTries: 0, nextTry: null } : {}),
         });
         return true;
       });
       if (!goesOn) return;
-      if (found === null) await this.requests.send(row);
+      if (secret === null) await this.requests.send(row);
       if (this.faults.has('crash_after_push')) {
         this.log('test fault: stopping hard after the branch of an order was sent');
         process.kill(process.pid, 'SIGKILL');
@@ -3853,29 +3987,13 @@ export class Engine {
     transaction(this.db, () => {
       // Cancelled meanwhile: the commit stays on the branch.
       if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
-      if (made instanceof Error) {
-        blockOrder(
-          this.db,
-          row,
-          { kind: 'delivery_failed', reason: `The result was accepted, but it could not be committed on ${tree.branch}: ${made.message}. It lies in ${filesOf(this.db, row)}.`, step: 'deliver', commands: ['retry', 'fail', 'cancel'] },
-          now,
-        );
-        return;
-      }
       recordDelivered(this.db, row.orderId, made.commit, made.ignored);
       const lacks = made.ignored.length > 0 ? ` Not on the branch, because git ignores them: ${made.ignored.join(', ')}. When the order closes they are kept on this machine, and its status names the place.` : '';
-      if (made.commit === tree.base && lacks === '') {
-        // Everything asked for was there already.
-        closeOrder(
-          this.db,
-          { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: `${resultWords(this.db, row).passes}, and the order changed no file: there is nothing to take in.` },
-          now,
-        );
-        this.markForAudit(row, now);
-        return;
-      }
       const sent = request ? orderRequestOf(this.db, row.orderId) : undefined;
       const offered = orderTreeOf(this.db, row.orderId) ?? tree;
+      // An order of a series is not worked on again once others may stand on it, and does not go in without them.
+      const commands: DecisionCommand[] = joined ? ['take'] : placeInSeries(this.db, row.orderId) ? ['return', 'cancel'] : ['take', 'return', 'cancel'];
+      const passed = passedWords(this.db, row);
       transition(
         this.db,
         {
@@ -3886,12 +4004,35 @@ export class Engine {
           kind: 'delivered',
           actor: SERVICE_ACTOR,
           payload: { branch: tree.branch, commit: made.commit, ignored: made.ignored },
-          pendingDecision: { kind: 'take_in', branch: tree.branch, commit: made.commit, mainLine: tree.mainLine, commands: ['take', 'return', 'cancel'] },
+          pendingDecision: { kind: 'take_in', branch: tree.branch, commit: made.commit, mainLine: tree.mainLine, commands },
           waiting: sent
-            ? requestWait(offered, sent, filesOf(this.db, row), resultWords(this.db, row).passed)
-            : { cause: 'not_taken_in', detail: `${resultWords(this.db, row).passed} and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
+            ? requestWait(offered, sent, filesOf(this.db, row), passed)
+            : { cause: 'not_taken_in', detail: `${passed} and is on the branch ${tree.branch} (commit ${made.commit.slice(0, 12)}). Its files are in ${filesOf(this.db, row)}.${lacks}` },
           step: 'deliver',
         },
+        now,
+      );
+    });
+  }
+
+  // An order was added to a series whose request is open already: its result goes into the same one, and it waits for the
+  // merge in the place of the order that did so far. What became of the request meanwhile is looked at first.
+  private async takeOver(row: OrderRow): Promise<void> {
+    const former = heldBy(this.db, row).find((o) => o.orderId !== row.orderId && o.pendingDecision?.kind === 'take_in');
+    if (!former) return;
+    await this.lookAtRequest(former.orderId);
+    const now = this.now();
+    transaction(this.db, () => {
+      const order = loadOrder(this.db, former.orderId);
+      if (order.pendingDecision?.kind !== 'take_in' || this.takes.has(order.orderId) || loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+      const request = orderRequestOf(this.db, order.orderId);
+      if (request) {
+        const { sent, there, added, address, opens, notOpened, offers, mainBefore, gone } = request;
+        updateOrderRequest(this.db, row.orderId, { sent, there, added, address, opens, notOpened, offers, mainBefore, gone });
+      }
+      transition(
+        this.db,
+        { orderId: order.orderId, expectedVersion: order.stateVersion, from: ['waiting_for_person'], to: 'waiting_for_person', kind: JOINED, actor: SERVICE_ACTOR, payload: { commit: orderTreeOf(this.db, order.orderId)?.delivered ?? null, offeredBy: row.orderId }, waiting: { cause: 'in_series', detail: `${resultWords(this.db, order).passed}.` }, step: 'deliver' },
         now,
       );
     });
@@ -3942,21 +4083,16 @@ export class Engine {
       // The look took its time, and another result was delivered meanwhile: that one is looked at next.
       const news = seen?.of === tree.delivered ? seen.became : null;
       if (news === 'closed') {
-        closeOrder(
-          this.db,
-          {
-            orderId,
-            expectedVersion: row.stateVersion,
-            from: ['waiting_for_person'],
-            outcome: 'cancelled',
-            kind: 'request_closed',
-            code: 'cancelled',
-            actor: SERVICE_ACTOR,
-            reason: `The ${requestWord(request.remote.service)} was closed at ${placeWord(request.remote)} without a merge${request.opens === 'request' ? ` (${request.address})` : ''}. Every criterion had passed.`,
-            payload: { branch: tree.branch, commit: tree.delivered },
-          },
-          now,
-        );
+        const how = {
+          outcome: 'cancelled',
+          kind: 'request_closed',
+          code: 'cancelled',
+          actor: SERVICE_ACTOR,
+          reason: `The ${requestWord(request.remote.service)} was closed at ${placeWord(request.remote)} without a merge${request.opens === 'request' ? ` (${request.address})` : ''}. Every criterion had passed.`,
+          payload: { branch: tree.branch, commit: tree.delivered },
+        } as const;
+        this.closedTogether(closeWithCarrier(this.db, row, { ...how, reason: () => how.reason, payload: () => how.payload }, now), now);
+        closeOrder(this.db, { orderId, expectedVersion: row.stateVersion, from: ['waiting_for_person'], ...how }, now);
         return;
       }
       if (news !== null) {
@@ -3965,25 +4101,15 @@ export class Engine {
         updateOrderRequest(this.db, orderId, { there: merged.there, added: merged.added, seen: merged.how, gone: false, clash: [] });
         const others = merged.added > 0 ? ` ${merged.added} commit(s) by somebody else went in with it; Vigivela did not check them.` : '';
         const changed = merged.how === 'named' ? ' It was changed on the way: the merge names the order, and holds other changes than the order made.' : '';
-        closeOrder(
-          this.db,
-          {
-            orderId,
-            expectedVersion: row.stateVersion,
-            from: ['waiting_for_person'],
-            outcome: 'succeeded',
-            kind: 'merged',
-            code: 'taken_in',
-            actor: SERVICE_ACTOR,
-            reason: `${resultWords(this.db, row).passes}, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`,
-            payload: { branch: tree.branch, mainLine: tree.mainLine, commit: merged.commit, how: merged.how, added: merged.added },
-          },
-          now,
-        );
+        const how = { outcome: 'succeeded', kind: 'merged', code: 'taken_in', actor: SERVICE_ACTOR } as const;
+        const reason = (of: OrderRow): string => `${resultWords(this.db, of).passes}, and the result was merged into ${tree.mainLine} at ${placeWord(request.remote)} (commit ${merged.commit.slice(0, 12)}).${changed}${others}`;
+        const payload = { branch: tree.branch, mainLine: tree.mainLine, commit: merged.commit, how: merged.how, added: merged.added };
+        this.closedTogether(closeWithCarrier(this.db, row, { ...how, reason, payload: () => payload, takenIn: { commit: merged.commit, merged: false } }, now), now);
+        closeOrder(this.db, { orderId, expectedVersion: row.stateVersion, from: ['waiting_for_person'], ...how, reason: reason(row), payload }, now);
         this.markForAudit(row, now);
         return;
       }
-      const waiting = requestWait(tree, request, filesOf(this.db, row), resultWords(this.db, row).passed);
+      const waiting = requestWait(tree, request, filesOf(this.db, row), passedWords(this.db, row));
       if (waiting.cause === row.waiting?.cause) return;
       transition(
         this.db,
@@ -4003,6 +4129,14 @@ export class Engine {
       );
     });
     if (seen !== null) this.kick(orderId);
+  }
+
+  // The orders of a series that closed with the one that offered them: each counts for the audit, and its directory goes.
+  // Call inside the transaction that closed them.
+  closedTogether(orders: readonly OrderRow[], now: string): void {
+    for (const order of orders) if (order.outcome === 'succeeded') this.markForAudit(order, now);
+    // After the transaction.
+    if (orders.length > 0) queueMicrotask(() => orders.forEach((order) => this.kick(order.orderId)));
   }
 
   // Have git take the order into the main line, and `then` write down what came of it. One take of an order at a time;

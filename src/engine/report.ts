@@ -28,6 +28,7 @@ import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from '../store/database.ts';
 import { blockRecord, listBlocks } from '../store/blocks.ts';
 import { getRevision, listAttempts, listEvents, listOrderAttempts, listResolverAnswers, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
+import { withSeries } from '../store/series.ts';
 import { endActiveClaim, insertReport, latestAuthorization, listArtifacts, listIntents, listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
@@ -85,7 +86,13 @@ export function interventionsFrom(events: readonly OrderEvent[], callerOf: (actI
   };
 }
 
-// Time spent in each kind of state, from the event log.
+// The event of an order of a series whose result passed and waits for the others (series.ts).
+export const JOINED = 'joined';
+// The owner had a series go on that had stopped, at the order the stop was told at (toldAt). `why` is of the stop.
+export const GONE_ON = 'series_go_on';
+
+// Time spent in each kind of state, from the event log. A result that waits for the other orders of its series does not
+// wait for a person, unless they had asked for a look at it.
 export function timingFrom(createdAt: string, events: readonly OrderEvent[], closedAt: string): Timing {
   const timing: Timing = { createdAt, closedAt, queueMs: 0, executionMs: 0, hostWaitMs: 0, humanWaitMs: 0, retries: 0 };
   const add = (state: OrderState, from: string, to: string): void => {
@@ -97,8 +104,11 @@ export function timingFrom(createdAt: string, events: readonly OrderEvent[], clo
   };
   let state: OrderState = 'received';
   let since = createdAt;
+  let joined = false;
   for (const event of events) {
-    add(state, since, event.createdAt);
+    const looked = event.kind === GONE_ON && (event.payload as { why?: unknown } | null)?.why === 'look';
+    if (!joined || looked) add(state, since, event.createdAt);
+    joined = event.kind === JOINED || (joined && event.kind === GONE_ON);
     state = event.toState;
     since = event.createdAt;
     if (event.kind === 'retry') timing.retries += 1;
@@ -293,6 +303,7 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
     delivery: deliveryFrom(db, row.orderId),
     ...(outcome === 'succeeded' && finalReview?.looks ? { unconfirmed: unconfirmedOf(finalReview, workOrder) } : {}),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
+    ...withSeries(db, row.orderId),
     closedAt,
   };
 }

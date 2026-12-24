@@ -1,0 +1,259 @@
+// Drill "A series of orders". The owner places orders that build on each other at once. They are worked one after
+// another, each from the result of the one before, and go in together: one request, or one take. Where the owner asked
+// for a look, or an order ends without a result, nothing after it begins before they say so.
+// Where a series stands in each case is in test/unit/series.test.ts.
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { OrderList, PushResult, SeriesList, SeriesResult, SeriesView } from '../../src/core/contracts.ts';
+import { EXIT } from '../../src/core/errors.ts';
+import { addCleanup, cleanup, makeTempDir, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { decide, decideOk, inState, pendingKind, proposal, report, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { bareRepository, gitAt as git, httpGit, programStandIn, withoutStoredLogins } from '../helpers/remote.ts';
+
+afterEach(cleanup);
+
+type Obj = Record<string, unknown>;
+
+const says = (id: string, path: string, text: string): Obj => ({ id, expected: `${path} says ${text}`, check: { kind: 'tool', tool: 'text_contains', path, text } });
+// An order that writes one file, and may count on what another one wrote.
+const writes = (match: string, goal: string, path: string, content: string, counts: [string, string][] = []): Obj => ({
+  match,
+  intake: [{ respond: 'proposal', proposal: proposal({ goal, deliverables: [{ path, description: path }], criteria: [says('A', path, content.trim()), ...counts.map(([p, text], i) => says(`B${i + 1}`, p, text))] }) }],
+  execute: [{ respond: 'artifacts', edits: [{ path, content }] }],
+});
+
+interface Place extends Drill {
+  // What the executor was asked, one request a line.
+  asked: string;
+}
+
+// `web`: the address the remote is reached at, by the service `github`. The first push goes to the directory: it is made
+// and waited for in the process that serves the address.
+async function project(scenarios: Obj[], remote: string | null, web: string | null = null, env: Record<string, string> = {}): Promise<Place> {
+  const asked = join(await makeTempDir('vgv-asked-'), 'asked.jsonl');
+  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', record: asked, scenarios }, {}, 'project', { VIGIVELA_TEST_TIMES: 'request_look_ms=200,push_again_ms=300', ...env });
+  mkdirSync(d.project, { recursive: true });
+  git(d.project, 'init', '-q', '-b', 'main');
+  git(d.project, 'config', 'user.name', 'Owner');
+  git(d.project, 'config', 'user.email', 'one@example.com');
+  withoutStoredLogins(d.project);
+  await writeFiles(d.project, { 'app.txt': 'app\n', '.gitignore': '.env\n.vigivela/secrets/\n' });
+  git(d.project, 'add', '-A');
+  git(d.project, 'commit', '-q', '-m', 'first');
+  if (remote !== null) {
+    git(d.project, 'remote', 'add', 'origin', remote);
+    git(d.project, 'push', '-q', '-u', 'origin', 'main');
+    if (web !== null) git(d.project, 'remote', 'set-url', 'origin', web);
+  }
+  const init = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', remote === null ? 'branch' : 'request', ...(remote === null ? [] : ['--service', web === null ? 'gitlab' : 'github']), '--json']);
+  assert.equal(init.code, 0, init.stdout + init.stderr);
+  return { ...d, asked };
+}
+
+// The forms of the orders, as files, and the series placed from them.
+async function placed(d: Drill, title: string, goals: string[], ...more: string[]): Promise<SeriesResult> {
+  const dir = await makeTempDir('vgv-forms-');
+  const forms = goals.map((goal, i) => {
+    const path = join(dir, `${i + 1}.md`);
+    writeFileSync(path, `# Goal\n\n${goal}\n`);
+    return path;
+  });
+  const ran = await runCli(d.sb, d.project, ['series', 'submit', title, ...forms, ...more, '--json']);
+  assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+  return ran.json<SeriesResult>();
+}
+
+const shown = async (d: Drill, seriesId: string): Promise<SeriesView> => {
+  const [one] = (await runCli(d.sb, d.project, ['series', seriesId, '--json'])).json<SeriesList>().series;
+  assert.ok(one);
+  return one;
+};
+const stands = (d: Drill, seriesId: string, standing: SeriesView['standing']): Promise<SeriesView> =>
+  waitFor(`the series to be ${standing}`, async () => {
+    const now = await shown(d, seriesId);
+    return now.standing === standing ? now : undefined;
+  });
+const start = async (d: Drill, orderId: string): Promise<void> => {
+  const { stateVersion } = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', orderId, stateVersion);
+};
+const causeIs = (cause: string) => (s: { waiting: { cause: string } | null }): boolean => s.waiting?.cause === cause;
+const directories = (d: Drill, ids: string[]): boolean[] => ids.map((id) => existsSync(join(d.sb.stateDir, 'orders', id, 'tree')));
+const act = async (d: Drill, ...args: string[]): Promise<SeriesResult> => {
+  const ran = await runCli(d.sb, d.project, ['series', ...args, '--json']);
+  assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+  return ran.json<SeriesResult>();
+};
+
+test('three orders are worked one after another, each from the result before it, and one merge closes them all', async () => {
+  const there = bareRepository(join((await makeTempDir('vgv-srv-')), 'app.git'), { says: 'View merge request for $branch: https://git.example.com/owner/app/-/merge_requests/7' });
+  const d = await project(
+    [
+      writes('store', 'Keep a store', 'store.txt', 'STORE\n'),
+      writes('page', 'Show a page', 'page.txt', 'PAGE\n', [['store.txt', 'STORE']]),
+      writes('sync', 'Sync the two', 'sync.txt', 'SYNC\n', [['store.txt', 'STORE'], ['page.txt', 'PAGE']]),
+    ],
+    there,
+  );
+  const { series, startsFrom } = await placed(d, 'Work offline', ['Build the store', 'Build the page', 'Build the sync']);
+  const { seriesId } = series;
+  // The public shapes.
+  assert.deepEqual(Object.keys(series).sort(), ['createdAt', 'mainLine', 'needs', 'orders', 'remote', 'seriesId', 'standing', 'title']);
+  assert.deepEqual(Object.keys(series.orders[0] ?? {}).sort(), ['done', 'goal', 'lookAfter', 'nextAction', 'orderId', 'outcome', 'place', 'state', 'stateVersion', 'waiting']);
+  const branch = `vigivela/${seriesId}`;
+  const ids = series.orders.map((o) => o.orderId);
+  const [first = '', second = '', third = ''] = ids;
+  assert.deepEqual([startsFrom?.branch, startsFrom?.mainLine, ids.length], [branch, 'main', 3]);
+
+  // Only the first is asked about; the others wait for their turn, and need nobody.
+  const drafted = await until(d, first, 'the proposal', pendingKind('approve_revision'));
+  assert.deepEqual(drafted.series, { seriesId, title: 'Work offline', place: 1, of: 3 });
+  const waits = await status(d, second);
+  assert.deepEqual([waits.state, waits.waiting?.cause, waits.nextAction.actor, waits.place], ['received', 'series_turn', 'service', null]);
+  assert.equal(readFileSync(d.asked, 'utf8').trim().split('\n').length, 1);
+  assert.match((await runCli(d.sb, d.project, ['series'])).stdout, new RegExp(`^Series ${seriesId}: Work offline\\n  waits for you\\n +1 +${first} +waiting_for_person +Keep a store\\n +2 +${second} +waits for its turn +Build the page\\n`));
+
+  await start(d, first);
+  // Done, and nothing for the owner to do about it: it waits for the others.
+  const done = await until(d, first, 'to have joined', causeIs('in_series'));
+  assert.deepEqual([done.state, done.pendingDecision, done.nextAction.actor], ['waiting_for_person', null, 'service']);
+  const back = await decide(d, 'return', first, done.stateVersion, 'I want it otherwise');
+  assert.equal(back.code, EXIT.conflict);
+  assert.match(back.stdout, new RegExp(`vigivela series add ${seriesId}`));
+  // The service is stopped hard in the middle of the series: the next one goes on from where it was.
+  await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  assert.equal(git(d.project, 'rev-parse', `vigivela/${second}`), done.place?.commit ?? '');
+  await d.service.kill();
+  d.service = await startService(d.sb);
+  await start(d, second);
+  await start(d, third);
+
+  const offered = await until(d, third, 'the request', causeIs('request_open'));
+  assert.deepEqual([(await shown(d, seriesId)).standing, offered.pendingDecision?.commands], ['offered', ['take']]);
+  // One branch there, sent once, with a commit of each order.
+  assert.equal(git(there, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/vigivela'), branch);
+  assert.equal(git(there, 'log', '--reverse', '--format=%s|%(trailers:key=Vigivela-Order,valueonly,separator=)', `main..${branch}`), `Keep a store|${first}\nShow a page|${second}\nSync the two|${third}`);
+  const pushes = readFileSync(join(there, 'pushes'), 'utf8').split('\n').filter((l) => l.startsWith('vigivela/'));
+  assert.equal(pushes.length, 1);
+  assert.match(pushes[0] ?? '', /\tmerge_request\.title=Work offline\tmerge_request\.description=.*Keep a store.*Show a page.*Sync the two/);
+  // Only the last directory stands: it holds all of it.
+  await waitFor('the earlier directories to go', () => Promise.resolve(directories(d, ids).join() === 'false,false,true' ? true : undefined));
+
+  const other = join(d.sb.base, 'other');
+  git(d.sb.base, 'clone', '-q', there, other);
+  git(other, '-c', 'user.name=Else', '-c', 'user.email=e@example.com', 'merge', '-q', '--no-ff', '-m', 'Merge it', `origin/${branch}`);
+  git(other, 'push', '-q', 'origin', 'main');
+  for (const id of ids) {
+    assert.equal((await until(d, id, 'closure', inState('closed'))).outcome, 'succeeded');
+    const { report: r } = await report(d, id);
+    assert.deepEqual([r?.closure?.code, r?.delivery?.takenIn, r?.series?.of], ['taken_in', git(other, 'rev-parse', 'main'), 3]);
+  }
+  assert.equal((await shown(d, seriesId)).standing, 'over');
+  await until(d, third, 'the directory to go', (s) => s.place?.branchKept === false);
+  assert.equal(git(d.project, 'for-each-ref', 'refs/heads/vigivela', 'refs/vigivela'), '');
+}, 30_000);
+
+test('a series stops where the owner wants to look and where an order ends without a result, takes an added order, and comes in with one take', async () => {
+  const d = await project(
+    [
+      writes('store', 'Keep a store', 'store.txt', 'STORE\n'),
+      writes('page', 'Show a page', 'page.txt', 'PAGE\n'),
+      writes('plain view', 'Show a plain view', 'view.txt', 'VIEW\n', [['store.txt', 'STORE']]),
+      writes('sync', 'Sync the two', 'sync.txt', 'SYNC\n', [['view.txt', 'VIEW']]),
+      writes('colour', 'Give it a colour', 'colour.txt', 'BLUE\n', [['sync.txt', 'SYNC']]),
+    ],
+    null,
+  );
+  const { series } = await placed(d, 'Work offline', ['Build the store', 'Build the page', 'Build the sync'], '--look-after', '1');
+  const { seriesId } = series;
+  const [first = '', second = '', third = ''] = series.orders.map((o) => o.orderId);
+  await start(d, first);
+
+  // The look: nothing after it begins, and the owner is told what to do.
+  const look = await until(d, first, 'the stop for a look', causeIs('series_look'));
+  assert.equal(look.nextAction.actor, 'person');
+  assert.match(look.nextAction.description, new RegExp(`vigivela open ${first}\\. Then go on with order 2: vigivela series go-on ${seriesId}`));
+  assert.deepEqual((await shown(d, seriesId)).needs, { orderId: first, description: look.nextAction.description });
+  assert.match((await runCli(d.sb, d.project, ['open', first])).stdout, /Keep a store/);
+  assert.match((await runCli(d.sb, d.project, ['list'])).stdout, new RegExp(`${first}  waiting_for_person +needs you`));
+  await act(d, 'go-on', seriesId);
+
+  // The second is cancelled at work: the third may count on it, so it does not begin.
+  const { stateVersion } = await until(d, second, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'cancel', second, stateVersion, 'Not this way');
+  const held = await until(d, third, 'the stop', causeIs('series_held'));
+  assert.deepEqual([held.nextAction.actor, held.place], ['person', null]);
+
+  // Another one takes its place, and starts from the first.
+  const { added = '', series: longer } = await act(d, 'add', seriesId, 'Build a plain view instead');
+  assert.deepEqual(longer.orders.map((o) => o.orderId), [first, second, added, third]);
+  await start(d, added);
+  await start(d, third);
+  await until(d, third, 'the result', pendingKind('take_in'));
+  // One more, while the whole result waits already.
+  const { added: last = '' } = await act(d, 'add', seriesId, 'Give it a colour');
+  await start(d, last);
+  const whole = await until(d, last, 'the result', pendingKind('take_in'));
+  assert.equal((await status(d, third)).waiting?.cause, 'in_series', 'one order offers it all');
+  await stands(d, seriesId, 'offered');
+
+  await decideOk(d, 'take', last, whole.stateVersion);
+  assert.equal(git(d.project, 'log', '--reverse', '--format=%s', 'main'), 'first\nKeep a store\nShow a plain view\nSync the two\nGive it a colour');
+  assert.equal(existsSync(join(d.project, 'colour.txt')), true);
+  const list = (await runCli(d.sb, d.project, ['list', '--json'])).json<OrderList>().orders;
+  assert.deepEqual(list.map((o) => [o.orderId, o.outcome]).sort(), [[first, 'succeeded'], [second, 'cancelled'], [added, 'succeeded'], [third, 'succeeded'], [last, 'succeeded']].sort());
+  const late = await runCli(d.sb, d.project, ['series', 'add', seriesId, 'One more']);
+  assert.equal(late.code, EXIT.conflict);
+
+  // A series that is given up closes all it has left, also what has not begun.
+  const other = (await placed(d, 'Again', ['Build the store', 'Build the page'])).series;
+  await until(d, other.orders[0]?.orderId ?? '', 'the proposal', pendingKind('approve_revision'));
+  const given = await act(d, 'cancel', other.seriesId, 'No longer wanted');
+  assert.deepEqual([given.series.standing, given.series.orders.map((o) => o.outcome)], ['over', ['cancelled', 'cancelled']]);
+}, 30_000);
+
+test('a result that may hold a secret joins its series on the owner\'s word; an order added later goes into the same request; a series given up closes it', async () => {
+  const SECRET = 'p8Qz-41kd-Lr77-vN';
+  const srv = join(await makeTempDir('vgv-srv-'), 'srv');
+  const there = bareRepository(join(srv, 'owner/app.git'));
+  const server = httpGit(srv, null);
+  addCleanup(() => Promise.resolve(server.stop()));
+  const gh = programStandIn(join(await makeTempDir('vgv-bin-'), 'bin'), 'gh');
+  const leaks = (words: string): Obj => ({ respond: 'artifacts', edits: [{ path: 'store.txt', content: `STORE ${words} ${SECRET}\n` }] });
+  const d = await project(
+    [
+      { ...writes('store', 'Keep a store', 'store.txt', 'STORE'), execute: [leaks('with'), leaks('still with')] },
+      writes('page', 'Show a page', 'page.txt', 'PAGE\n', [['store.txt', 'STORE']]),
+      writes('colour', 'Give it a colour', 'colour.txt', 'BLUE\n', [['page.txt', 'PAGE']]),
+    ],
+    there,
+    `${server.web}/owner/app.git`,
+    { PATH: `${gh.dir}:${process.env.PATH ?? ''}` },
+  );
+  await writeFiles(d.project, { '.env': `DATABASE_PASSWORD=${SECRET}\n` });
+  assert.equal((await runCli(d.sb, d.project, ['config', 'delivery', 'gh', '--json'])).code, 0);
+  const { series } = await placed(d, 'Work offline', ['Build the store', 'Build the page']);
+  const { seriesId } = series;
+  const [first = '', second = ''] = series.orders.map((o) => o.orderId);
+  await start(d, first);
+  const held = await until(d, first, 'the secret to be found', causeIs('secret_found'));
+  assert.deepEqual([held.pendingDecision?.commands, (await status(d, second)).waiting?.cause], [['return', 'cancel'], 'series_turn']);
+  const pushed = await runCli(d.sb, d.project, ['push', first, '--anyway', '--at', String(held.stateVersion), '--json']);
+  assert.deepEqual([pushed.code, pushed.json<PushResult>().joins, pushed.json<PushResult>().sent], [0, true, false]);
+  await start(d, second);
+  await until(d, second, 'the request', causeIs('request_open'));
+  assert.deepEqual(gh.requests().map((r) => [r.title, r.branch, r.state]), [['Work offline', `vigivela/${seriesId}`, 'OPEN']]);
+
+  const { added = '' } = await act(d, 'add', seriesId, 'Give it a colour');
+  await start(d, added);
+  const open = await until(d, added, 'the same request', causeIs('request_open'));
+  assert.deepEqual([gh.requests().length, open.place?.request?.address, open.place?.request?.added], [1, 'https://service.example/owner/app/pull/1', 0]);
+  assert.match(gh.requests()[0]?.body ?? '', /Keep a store[\s\S]*Show a page[\s\S]*Give it a colour/);
+  assert.equal(git(there, 'rev-parse', `vigivela/${seriesId}`), open.place?.commit ?? '');
+
+  const given = await act(d, 'cancel', seriesId, 'No longer wanted');
+  assert.match(given.note ?? '', /^Its pull request at GitHub is closed: https:\/\/service\.example\/owner\/app\/pull\/1\./);
+  assert.deepEqual([gh.requests()[0]?.state, given.series.orders.map((o) => o.outcome)], ['CLOSED', ['cancelled', 'cancelled', 'cancelled']]);
+}, 30_000);

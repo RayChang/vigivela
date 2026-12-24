@@ -71,6 +71,9 @@ export function requestFromForm(text: string): string {
   return HEADINGS.flatMap((h) => (filled.get(h) ? [`# ${h}\n\n${filled.get(h)}`] : [])).join('\n\n');
 }
 
+// What a request asks for, to name the order by: the goal of one in the shape of the form, else all of it.
+export const goalIn = (request: string): string => partsOf(request).parts.find((p) => known(p.heading) === 'Goal')?.body || request;
+
 // The paths that a request in the shape of the form says are not to be touched; none for any other request.
 export function pathsNotToTouch(request: string): string[] {
   const { parts } = partsOf(request);

@@ -42,6 +42,8 @@ test('each kind of wait has a sentence of its own', () => {
     { ...wait, state: 'waiting_for_retry', decision: 'resolve_block' },
     { ...wait, state: 'received', decision: null, cause: 'intake_not_started' },
     { ...wait, state: 'queued', decision: null, cause: 'executor_not_authorized' },
+    { ...wait, decision: null, cause: 'series_look' },
+    { ...wait, state: 'received', decision: null, cause: 'series_held' },
   ] as const;
   const texts = cases.map((c) => noticeOf(c, '/p').text);
   assert.equal(new Set(texts).size, cases.length, texts.join('\n'));

@@ -20,9 +20,9 @@ All orders are placed at once. The first starts; each next one starts by itself 
 
 ## The branch
 
-- A series has a branch, `vigivela/<series>`. It moves forward only, and only to a result that passed. It is the branch that is sent and merged.
-- Each order still works in a directory and on a branch of its own (`vigivela/<order>`), made when its turn comes, from the tip of the series' branch. What it leaves unfinished never reaches the series, so an order can be thrown away without touching the ones before it. This is why the directory is not shared, which the user had asked about.
-- An order has **joined** when its accepted commit is on the series' branch. Everything below hangs on that word.
+- Each order still works in a directory and on a branch of its own (`vigivela/<order>`), made when its turn comes, from the commit of the last order that passed. So the branch of the newest one holds the whole series, and no branch has to be kept in step on this machine. At the project's remote it is sent under one name, `vigivela/<series>`, whichever order sends it.
+- What an order leaves unfinished never reaches the ones after it, so an order can be thrown away without touching those before it. This is why the directory is not shared, which the user had asked about.
+- An order has **joined** when its result passed and is committed for the next one to start from. Everything below hangs on that word. A result that may hold a secret has not joined: it waits for its owner first.
 - The directory of the newest joined order stays until the next one joins, so that `vigivela open` always has a finished state to show. Older ones are removed then.
 - The first order starts from the main line as an order does today. An order whose predecessors were all merged already starts from the main line too, and is sent on its own branch.
 
@@ -52,7 +52,7 @@ No new order state: `orders.state` has a constraint that cannot be widened addit
 - **A look was asked for after it:** the same with the cause `series_look`; the owner acts, and a notice goes out.
 - **The last one:** `take_in`, exactly as an order today.
 
-A joined order cannot be returned or cancelled by itself: later work stands on it. Whoever wants something corrected adds an order to the series (`series add`), also after the request was opened: its commit then comes into the same request. This replaces `return` for a series, whose last order could only have changed the files it was itself given. (Decided here.)
+A joined order cannot be returned or cancelled by itself: later work stands on it. Whoever wants something corrected adds an order to the series (`series add`), also after the request was opened: its commit then comes into the same request. An added order comes last, or, where the series is held, right after the order it is held at; after a stop for a look, the next look is then after the added one. This replaces `return` for a series, whose last order could only have changed the files it was itself given. (Decided here.)
 
 ## The end
 
@@ -86,6 +86,6 @@ Title: the title of the series. Then for each order what it does; what is not co
 
 ## Records
 
-Migration 32, additive: `series` (ID, project, title, requester, branch, main line, remote, created) and `series_orders` (series, order, place, `look_after`, `joined` commit, `passed_at` when the owner said to go on past it); `order_trees.goes_to`, the branch an order's result is sent and merged as, null for its own.
+Migration 32, additive: `series` (ID, project, title, requester, branch, main line, remote, created) and `series_orders` (series, order, place, `look_after`, `joined_at`, `passed_at` when the owner had the series go on past it); `order_trees.goes_to`, the name an order's branch is sent under, null for its own.
 
 `order.list`, `order.status` and `order.report` gain an optional `series` (ID, title, place, of). A work order gains optional `replaces`, a criterion an optional `from`.

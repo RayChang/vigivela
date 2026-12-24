@@ -110,6 +110,28 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
   };
 }
 
+// The text of the request of a series, whose last order is the last of `results`: what each did, and what is confirmed over all.
+export function seriesText(title: string, branch: string, results: readonly { report: DeliveryReport; workOrder: WorkOrder; originalRequest: string }[], recent: FaultShare | null = null): RequestText {
+  const last = results.at(-1);
+  if (!last) throw new Error('A series without a result has no request.');
+  const words = WORDS[languageOf(`${title} ${last.workOrder.goal ?? ''} ${last.originalRequest}`)];
+  const each = results.map((r) => requestText(r.report, r.workOrder, r.originalRequest));
+  const all = (about: TextPart['about']): string[] => [...new Set(each.flatMap((text) => text.parts.filter((p) => p.about === about).flatMap((p) => p.lines)))];
+  // Said of one result, and true of all only where nothing else is open.
+  const open = all('unconfirmed').filter((line) => line !== WORDS.en.all && line !== WORDS.zh.all);
+  return {
+    title: quiet(titleOf(title)),
+    parts: [
+      { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...all('note')] },
+      { about: 'does' as const, heading: words.does, lines: results.map((r) => quiet(r.workOrder.goal ?? r.originalRequest)) },
+      { about: 'unconfirmed' as const, heading: words.unconfirmed, lines: open.length > 0 ? open : [words.all] },
+      { about: 'confirmed' as const, heading: words.confirmed, lines: all('confirmed') },
+      { about: 'look' as const, heading: words.look, lines: [words.lookAt(branch, last.report.orderId)] },
+    ].filter((part) => part.lines.length > 0),
+    trailer: `Vigivela-Order: ${last.report.orderId}`,
+  };
+}
+
 const markdownLine = (text: string): string => text.replace(/([<>])/g, '\\$1');
 
 const markdownPart = ({ heading, lines }: TextPart): string => `## ${heading}\n\n${lines.length === 1 ? markdownLine(lines[0] ?? '') : lines.map((line) => `- ${markdownLine(line)}`).join('\n')}`;

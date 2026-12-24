@@ -22,7 +22,7 @@ afterEach(cleanup);
 
 const GITHUB: ProjectRemote = { name: 'origin', host: 'github.com', path: 'owner/app', web: 'https://github.com', service: 'github' };
 const GITLAB: ProjectRemote = { ...GITHUB, host: 'gitlab.com', web: 'https://gitlab.com', service: 'gitlab' };
-const TREE: OrderTreeRow = { orderId: 'ord_1', top: '/p', prefix: '', gitDir: '/p/.git', mainLine: 'main', base: 'b'.repeat(40), branch: 'vigivela/ord_1', tree: '/s/tree', readyAt: 't', delivered: 'c'.repeat(40), ignored: [], takenIn: null, merged: false, keptIn: null, removedAt: null, branchKept: null };
+const TREE: OrderTreeRow = { orderId: 'ord_1', top: '/p', prefix: '', gitDir: '/p/.git', mainLine: 'main', base: 'b'.repeat(40), branch: 'vigivela/ord_1', goesTo: 'vigivela/ord_1', tree: '/s/tree', readyAt: 't', delivered: 'c'.repeat(40), ignored: [], takenIn: null, merged: false, keptIn: null, removedAt: null, branchKept: null };
 const ROW: OrderRequestRow = {
   orderId: 'ord_1', remote: GITHUB, offers: 1, secretFinds: 0, cleared: null, mainBefore: null, sent: 'c'.repeat(40), there: 'c'.repeat(40), added: 0, address: null, opens: null, notOpened: null,
   problem: null, problemDetail: null, problemTries: 0, nextTry: null, clash: [], gone: false, seen: null,
@@ -33,7 +33,7 @@ test('each way an order can wait at the remote has a cause of its own, says why,
   const told = (row: Partial<OrderRequestRow>, facts: { looksByItself?: boolean; hasToken?: boolean } = {}): [string, string, string] => {
     const now = { ...ROW, ...row };
     const wait = requestWait(TREE, now, '/s/tree');
-    return [wait.cause, wait.detail, requestNext(wait.cause, { orderId: 'ord_1', at, row: now, mainLine: 'main', branch: TREE.branch, looksByItself: true, hasToken: false, ...facts })];
+    return [wait.cause, wait.detail, requestNext(wait.cause, { orderId: 'ord_1', at, row: now, mainLine: 'main', branch: TREE.branch, looksByItself: true, hasToken: false, commands: ['take', 'return', 'cancel'], series: null, ...facts })];
   };
   const PR = 'https://github.com/owner/app/pull/3';
   const cases: [Partial<OrderRequestRow>, { looksByItself?: boolean; hasToken?: boolean }, string, RegExp, RegExp][] = [

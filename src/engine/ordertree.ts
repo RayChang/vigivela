@@ -121,7 +121,8 @@ export class OrderTrees {
   // Make the order's worktree, unless it stands or the order has none. One that was half made is made anew.
   async make(order: OrderRow, halt: () => void): Promise<void> {
     const tree = orderTreeOf(this.db, order.orderId);
-    if (!tree) return;
+    // It is gone where a later order of its series holds the result.
+    if (!tree || tree.removedAt !== null) return;
     if (tree.readyAt !== null) {
       if (!existsSync(filesIn(tree))) throw new Error(`the order's directory ${filesIn(tree)} is gone`);
       return;
@@ -189,15 +190,17 @@ export class OrderTrees {
   // The order is closed: what it brought in and never committed goes to its
   // branch, and after it what anybody else changed there; what git ignores is
   // put beside it, so that nothing made is lost. Then the worktree goes, and
-  // the branch too where it holds nothing the main line lacks.
-  async release(order: OrderRow): Promise<void> {
+  // the branch too where it holds nothing the main line lacks. An open order whose
+  // result is in the branch `heldIn`, of a later order of its series, is let go of in the same way.
+  async release(order: OrderRow, heldIn: string | null = null): Promise<void> {
     const tree = orderTreeOf(this.db, order.orderId);
     if (!tree || tree.removedAt !== null) return;
     const root = projectRoot(this.db, order.projectId);
     const stands = tree.readyAt !== null && existsSync(filesIn(tree));
-    if (stands && tree.takenIn === null) await this.keepIgnored(tree, (await this.commit(order, { unfinished: true })).ignored);
+    if (stands && heldIn !== null) await this.keepIgnored(tree, tree.ignored);
+    else if (stands && tree.takenIn === null) await this.keepIgnored(tree, (await this.commit(order, { unfinished: true })).ignored);
     const request = orderRequestOf(this.db, order.orderId);
-    const lines = [branchRef(tree.mainLine), ...(request ? [mainThere(request.remote, tree.mainLine)] : [])];
+    const lines = [branchRef(tree.mainLine), ...(request ? [mainThere(request.remote, tree.mainLine)] : []), ...(heldIn === null ? [] : [branchRef(heldIn)])];
     // Seen by its content in the main line there, though under other commits: the branch holds nothing more.
     const merged = request?.seen === 'rebased' || request?.seen === 'squashed' ? tree.delivered : null;
     let branchKept = true;
@@ -207,7 +210,7 @@ export class OrderTrees {
       // The order's own directory goes with it, unless it holds what git ignored: only an empty one can be removed so.
       await rmdir(dirname(tree.tree)).catch(() => {});
       branchKept = !(await dropEmptyBranch(root, tree.branch, tree.base, lines, merged));
-      if (request) await git(root, ['update-ref', '-d', seenThere(tree.branch)]);
+      if (request?.sent != null && heldIn === null) await git(root, ['update-ref', '-d', seenThere(tree.goesTo)]);
     });
     markTreeRemoved(this.db, order.orderId, branchKept, this.now());
   }

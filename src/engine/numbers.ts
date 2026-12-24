@@ -8,6 +8,7 @@ import type { Database } from '../store/database.ts';
 import { getRevision, listEvents, listUsage, type OrderEvent } from '../store/engine.ts';
 import { listObservations } from '../store/execution.ts';
 import { listOrders, type OrderRow } from '../store/orders.ts';
+import { JOINED } from './report.ts';
 import { titleOf } from './request-text.ts';
 import { summarizeUsage } from './usage.ts';
 
@@ -31,13 +32,16 @@ export interface EndedOrder {
 
 const byPerson = (e: { actor: string }): boolean => e.actor.startsWith('person:');
 
+// The result was done: offered to the owner, or kept for the next order of its series.
+const delivered = (e: { kind: string }): boolean => e.kind === 'delivered' || e.kind === JOINED;
+
 // What stopped an order for its owner before its first delivery. A wait the service ended by itself, as at the limit of a
 // subscription, is none.
 function stopsOf({ order, events }: EndedOrder): string[] {
   const start = events.findIndex((e) => e.toState === 'queued');
   if (start < 0) return order.outcome === 'failed' ? ['it could not be started'] : [];
-  const delivered = events.findIndex((e, i) => i > start && e.kind === 'delivered');
-  return events.slice(start + 1, delivered < 0 ? undefined : delivered).flatMap((e) => {
+  const end = events.findIndex((e, i) => i > start && delivered(e));
+  return events.slice(start + 1, end < 0 ? undefined : end).flatMap((e) => {
     if (e.toState === 'waiting_for_person') return [STOPS[e.kind] ?? 'a decision'];
     if (e.toState === 'blocked') return ['it could not go on by itself'];
     return (e.fromState === 'waiting_for_executor' || e.fromState === 'waiting_for_retry') && byPerson(e) ? ['the AI could not be used, or a call failed'] : [];
@@ -57,7 +61,7 @@ export function numbered(ended: EndedOrder, now: string): NumberedOrder | null {
   const { order, events, usage } = ended;
   if (order.outcome === null || order.closedAt === null) return null;
   const stops = stopsOf(ended);
-  if (order.outcome === 'cancelled' && stops.length === 0 && !events.some((e) => e.kind === 'delivered')) return null;
+  if (order.outcome === 'cancelled' && stops.length === 0 && !events.some(delivered)) return null;
   const fault = faultOf(ended);
   return {
     orderId: order.orderId,

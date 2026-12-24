@@ -269,6 +269,16 @@ export interface PushResult extends OrderView {
   request: Pick<OrderRequest, 'remote' | 'address' | 'opens'> | null;
   // The push for the owner's own terminal, where the login needs them; null where that would not help.
   terminal: { cwd: string; args: string[]; commit: string } | null;
+  // What the owner cleared has its place in its series now, and is sent with the other orders of it. Not there else.
+  joins?: true;
+}
+
+// The place of an order in the series it was placed in.
+export interface SeriesPlaceView {
+  seriesId: string;
+  title: string;
+  place: number;
+  of: number;
 }
 
 export interface OrderView {
@@ -286,6 +296,8 @@ export interface OrderView {
   nextAction: NextAction;
   createdAt: string;
   updatedAt: string;
+  // Not there on an order by itself.
+  series?: SeriesPlaceView;
 }
 
 // An answer of an executor's call that the service could not read, kept as given (masked, cut) with the reason.
@@ -342,6 +354,54 @@ export interface OrderList {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
   orders: OrderView[];
+}
+
+// How a series stands. working: an order of it is at work, or waits for its owner by itself. turn: the next one begins.
+// held: nothing goes on before the owner says so. deliver, offered: every order is done, and the result is being sent,
+// or waits for the owner. over: every order is closed.
+export type SeriesStanding = 'working' | 'turn' | 'held' | 'deliver' | 'offered' | 'over';
+
+export interface SeriesOrderView extends Pick<OrderView, 'orderId' | 'stateVersion' | 'state' | 'waiting' | 'outcome' | 'nextAction'> {
+  place: number;
+  goal: string;
+  // The owner looks at the result once this one is done, before the series goes on.
+  lookAfter: boolean;
+  // Its result passed, and the next ones build on it.
+  done: boolean;
+}
+
+export interface SeriesView {
+  seriesId: string;
+  title: string;
+  mainLine: string;
+  // Where its results are sent; null where they stay on this machine.
+  remote: ProjectRemote | null;
+  standing: SeriesStanding;
+  // What the owner has to do now; null while there is nothing.
+  needs: { orderId: string; description: string } | null;
+  orders: SeriesOrderView[];
+  createdAt: string;
+}
+
+// `vigivela series`: the series of a project, the newest first, or the one asked for.
+export interface SeriesList {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  series: SeriesView[];
+}
+
+// What a request about a series came to: placed, gone on with, added to, or given up.
+export interface SeriesResult {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  series: SeriesView;
+  // The order that was added.
+  added?: OrderId;
+  // As for an order placed by itself.
+  startsFrom?: OrderStart;
+  notFound?: string[];
+  // What is left open at the remote.
+  note?: string;
 }
 
 export interface ErrorRecord {
@@ -1572,6 +1632,8 @@ export interface DeliveryReport {
   delivery?: ReportedDelivery | null;
   // What the order was handed over with though nothing confirmed it, where its owner is not asked before that; not there on any other report.
   unconfirmed?: UnconfirmedPoint[];
+  // Not there on an order by itself.
+  series?: SeriesPlaceView;
   closedAt: string;
 }
 

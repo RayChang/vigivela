@@ -3,10 +3,11 @@
 import { SCHEMA_VERSION, type NumbersView, type OpenView } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ListParams, StatusParams } from '../core/protocol.ts';
-import { numbersOf, recentFaults } from '../engine/numbers.ts';
+import { numbersOf } from '../engine/numbers.ts';
 import { placeOf } from '../engine/ordertree.ts';
-import { reportDraft } from '../engine/report.ts';
-import { requestText, titleOf } from '../engine/request-text.ts';
+import { titleOf } from '../engine/request-text.ts';
+import { textOf } from '../engine/requests.ts';
+import { joinedSeries } from '../engine/series.ts';
 import { pageCommandOf } from '../project/page.ts';
 import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
@@ -22,9 +23,10 @@ export function handleOpen(ctx: ServiceContext, params: StatusParams): OpenView 
   const no = (why: string): VigivelaError => new VigivelaError('invalid_request', `Nothing was opened: ${why}`, { orderId: row.orderId, state: row.state });
   if (place === null) throw no(`order ${row.orderId} works in the project itself. Start the project as you always do.`);
   if (row.state === 'closed') throw no(closedAs(row, place));
-  if (row.pendingDecision?.kind !== 'take_in' || !workOrder) throw no(`order ${row.orderId} has no finished result yet: vigivela status ${row.orderId}`);
-  if (place.directory === null) throw no(`the directory of order ${row.orderId} is gone. Its result is on the branch ${place.branch}.`);
-  const text = requestText(reportDraft(ctx.db, row), workOrder, row.originalRequest, recentFaults(ctx.db, row.projectId, ctx.now()));
+  const series = joinedSeries(ctx.db, row.orderId);
+  if ((row.pendingDecision?.kind !== 'take_in' && series === null) || !workOrder) throw no(`order ${row.orderId} has no finished result yet: vigivela status ${row.orderId}`);
+  if (place.directory === null) throw no(series === null ? `the directory of order ${row.orderId} is gone. Its result is on the branch ${place.branch}.` : `a later order of the series holds the result of order ${row.orderId} too, and has the directory to look at: vigivela series ${series}`);
+  const text = textOf(ctx.db, row, ctx.now());
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,

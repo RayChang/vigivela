@@ -19,6 +19,8 @@ import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
 import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
 import { filesOf } from '../engine/ordertree.ts';
+import { inSeriesInstead } from '../engine/requests.ts';
+import { closeWithCarrier, joinedSeries } from '../engine/series.ts';
 import type { TakeResult } from '../engine/repository.ts';
 import { draftProblems, restedOn } from '../engine/registered.ts';
 import { closeOrder, resultWords } from '../engine/report.ts';
@@ -57,7 +59,7 @@ const COMMAND: Record<DecisionMethod, DecisionCommand | 'revoke'> = {
   'order.revoke': 'revoke',
 };
 
-const OPEN_STATES = ['received', 'draft', 'waiting_for_person', 'queued', 'running', 'review', 'waiting_for_executor', 'waiting_for_retry', 'blocked'] as const;
+export const OPEN_STATES = ['received', 'draft', 'waiting_for_person', 'queued', 'running', 'review', 'waiting_for_executor', 'waiting_for_retry', 'blocked'] as const;
 
 function notPending(row: OrderRow, command: string): VigivelaError {
   const pending = row.pendingDecision;
@@ -69,6 +71,15 @@ function notPending(row: OrderRow, command: string): VigivelaError {
     { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, pendingDecision: pending },
   );
 }
+
+// Later orders of the series may stand on it.
+const joinedAlready = (row: OrderRow, series: string, what: string): VigivelaError =>
+  new VigivelaError('decision_not_pending', `Order ${row.orderId} cannot be ${what} by itself: it is done, and it goes in together with the other orders of its series. Use ${inSeriesInstead(series)}.`, {
+    orderId: row.orderId,
+    state: row.state,
+    stateVersion: row.stateVersion,
+    seriesId: series,
+  });
 
 // The artifact versions a person judged, as one string for the criterion record.
 function testedVersions(refs: { path: string; digest: string }[]): string {
@@ -266,6 +277,8 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
 
   'order.return': (ctx, row, params, actor, now) => {
     const pending = row.pendingDecision;
+    const series = joinedSeries(ctx.db, row.orderId);
+    if (series !== null) throw joinedAlready(row, series, 'returned');
     if (pending?.kind === 'approve_change') {
       // Keep the revision in force: the executor continues under it and is told why.
       const reason = params.text ?? '';
@@ -381,18 +394,19 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         throw new VigivelaError('decision_not_pending', `The branch of order ${row.orderId} was not sent to a remote, so it cannot have been merged there. To take it in: vigivela take ${row.orderId} --at ${row.stateVersion}.`, { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion });
       }
       updateOrderRequest(ctx.db, row.orderId, { seen: 'said' });
+      const saidOf = (of: OrderRow): string => `${resultWords(ctx.db, of).passes}, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`;
+      const how = { outcome: 'succeeded', kind: 'taken_in', code: 'taken_in', actor } as const;
+      const payload = { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, how: 'said' };
+      ctx.engine.closedTogether(closeWithCarrier(ctx.db, row, { ...how, reason: saidOf, payload: () => payload }, now), now);
       const said = closeOrder(
         ctx.db,
         {
           orderId: row.orderId,
           expectedVersion: params.at,
           from: ['waiting_for_person'],
-          outcome: 'succeeded',
-          kind: 'taken_in',
-          code: 'taken_in',
-          actor,
-          reason: `${resultWords(ctx.db, row).passes}, and the owner said that the result was merged into ${tree.mainLine} at ${placeWord(request.remote)}. Vigivela did not see it there.`,
-          payload: { branch: tree.branch, mainLine: tree.mainLine, commit: tree.delivered, how: 'said' },
+          ...how,
+          reason: saidOf(row),
+          payload,
         },
         now,
       );
@@ -402,31 +416,24 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     recordTakenIn(ctx.db, row.orderId, taken.commit, taken.merged);
     const how = taken.merged ? ` ${tree.mainLine} had moved on meanwhile: git joined the two without a conflict, and the checks were not run on the joined files.` : '';
     const left = taken.left.length > 0 ? ` Not taken in, because it was changed in the order's directory after the result was delivered: ${taken.left.slice(0, 10).join(', ')}${taken.left.length > 10 ? ` and ${taken.left.length - 10} more` : ''}. It is kept on the branch ${tree.branch}.` : '';
-    const closed = closeOrder(
-      ctx.db,
-      {
-        orderId: row.orderId,
-        expectedVersion: params.at,
-        from: ['waiting_for_person'],
-        outcome: 'succeeded',
-        kind: 'taken_in',
-        code: 'taken_in',
-        actor,
-        reason: `${resultWords(ctx.db, row).passes}, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`,
-        payload: { branch: tree.branch, mainLine: tree.mainLine, commit: taken.commit, already: taken.already, merged: taken.merged, left: taken.left },
-      },
-      now,
-    );
+    const closing = { outcome: 'succeeded', kind: 'taken_in', code: 'taken_in', actor } as const;
+    const reason = (of: OrderRow): string => `${resultWords(ctx.db, of).passes}, and the owner took the result into ${tree.mainLine}${request ? ' on this machine' : ''} (commit ${taken.commit.slice(0, 12)}).${how}${left}`;
+    const payload = { branch: tree.branch, mainLine: tree.mainLine, commit: taken.commit, already: taken.already, merged: taken.merged, left: taken.left };
+    ctx.engine.closedTogether(closeWithCarrier(ctx.db, row, { ...closing, reason, payload: () => payload, takenIn: { commit: taken.commit, merged: taken.merged } }, now), now);
+    const closed = closeOrder(ctx.db, { orderId: row.orderId, expectedVersion: params.at, from: ['waiting_for_person'], ...closing, reason: reason(row), payload }, now);
     ctx.engine.markForAudit(row, now);
     return closed;
   },
 
-  'order.cancel': (ctx, row, params, actor, now) =>
-    closeOrder(
+  'order.cancel': (ctx, row, params, actor, now) => {
+    const series = joinedSeries(ctx.db, row.orderId);
+    if (series !== null) throw joinedAlready(row, series, 'cancelled');
+    return closeOrder(
       ctx.db,
       { orderId: row.orderId, expectedVersion: params.at, from: OPEN_STATES, outcome: 'cancelled', kind: 'cancelled', actor, reason: params.text ?? '' },
       now,
-    ),
+    );
+  },
 
   // Resume from the recorded step. At the review step this reviews the
   // submitted candidate again, on the files as they are now: after a block the
@@ -523,12 +530,12 @@ function handleCancel(ctx: ServiceContext, params: DecisionParams, via: Interfac
 }
 
 // What a decision leaves open at the remote.
-function leftThere(ctx: ServiceContext, orderId: string): string | undefined {
+export function leftThere(ctx: ServiceContext, orderId: string): string | undefined {
   const request = orderRequestOf(ctx.db, orderId);
   const tree = orderTreeOf(ctx.db, orderId);
   if (!request || !tree || request.sent === null || request.seen !== null || request.gone) return undefined;
   const place = placeWord(request.remote);
-  const what = request.opens === 'request' ? `its ${requestWord(request.remote.service)} (${request.address ?? ''})` : `its branch ${tree.branch}`;
+  const what = request.opens === 'request' ? `its ${requestWord(request.remote.service)} (${request.address ?? ''})` : `its branch ${tree.goesTo}`;
   return tree.takenIn !== null ? `Still at ${place}: ${what}. It counts as merged there once ${tree.mainLine} is pushed.` : `Still at ${place}: ${what}. Close it there if nobody is to merge it.`;
 }
 

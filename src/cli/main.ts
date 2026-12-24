@@ -30,12 +30,14 @@ import {
   type OrderStatus,
   type PolicyView,
   type PushResult,
+  type SeriesList,
+  type SeriesResult,
   type SubmissionResult,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
 import { EMPTY_FORM, FormError, requestFromForm } from '../core/order-form.ts';
 import { resolvePaths } from '../core/paths.ts';
-import type { DecisionMethod, RpcMethod } from '../core/protocol.ts';
+import { MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
@@ -230,6 +232,26 @@ Usage:
       leaves earlier, and the order goes on. Outside a terminal it returns at
       once. Reusing --request-id with the same request returns the original
       order.
+  vigivela series submit "<title>" <form> <form>... [--look-after <n>]...
+          [--request-id <id>] [--json]
+      Place orders that build on each other, each a filled form in a file (see
+      "submit --form"), in the order they are to be worked. They are worked one
+      after another, each from the result of the one before, and what they made
+      goes in together: one pull or merge request, or one "take", when the last
+      has passed. --look-after <n> stops the series after the nth order, for you
+      to look. Only where results go to branches (vigivela init --deliver).
+  vigivela series [<seriesId>] [--json]
+      Show the series of the current project, or one of them: where it stands,
+      its orders, and what it needs from you.
+  vigivela series go-on <seriesId>
+      Have a series go on that stopped for your look, or because an order ended
+      without a result.
+  vigivela series add <seriesId> "<request>" | --file <form>
+      Add an order: to have something changed that an earlier one made, or to
+      take the place of one that ended without a result. It comes last, or next
+      where the series has stopped.
+  vigivela series cancel <seriesId> "<reason>"
+      Give the series up: each of its open orders closes as cancelled.
   vigivela list [--json]
       Show the current project's orders, newest first, and mark the ones that
       need you.
@@ -708,6 +730,56 @@ async function cmdSubmit(args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
+const SERIES_USAGE = 'Usage: vigivela series [<seriesId>], or vigivela series submit | go-on | add | cancel (see "vigivela help").';
+
+async function cmdSeries(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() =>
+    parseArgs({
+      args,
+      allowPositionals: true,
+      strict: true,
+      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, file: { type: 'string' }, 'look-after': { type: 'string', multiple: true } },
+    }),
+  );
+  const json = values.json ?? false;
+  const [action, ...rest] = positionals;
+  const cwd = process.cwd();
+  const requester = currentUser();
+  const requestId = values['request-id'] ?? `cli-${randomUUID()}`;
+  const looks = values['look-after'];
+  if (looks !== undefined && action !== 'submit') throw new VigivelaError('usage', '--look-after belongs to "vigivela series submit".');
+  if (values.file !== undefined && action !== 'add') throw new VigivelaError('usage', '--file belongs to "vigivela series add". "series submit" takes the forms by their paths.');
+  if (action === 'submit') {
+    const [title, ...forms] = rest;
+    if (title === undefined || forms.length < MIN_SERIES_ORDERS || forms.length > MAX_SERIES_ORDERS) {
+      throw new VigivelaError('usage', `Usage: vigivela series submit "<title>" <form> <form>..., with ${MIN_SERIES_ORDERS} to ${MAX_SERIES_ORDERS} forms. One order alone: vigivela submit --file <form>.`);
+    }
+    const after = new Set((looks ?? []).map((n) => wholeNumber(n, '--look-after') ?? 0));
+    const beyond = [...after].find((n) => n >= forms.length);
+    if (beyond !== undefined) throw new VigivelaError('usage', `--look-after takes the number of an order that another one follows (1 to ${forms.length - 1}). After the last one you look at the whole result anyway.`);
+    const orders = forms.map((path, i) => ({ request: formIn(path), lookAfter: after.has(i + 1) }));
+    const result = await call<SeriesResult>('series.submit', { cwd, title, orders, requestId, requester });
+    emit(json, result, () => format.seriesPlaced(result));
+    const first = result.series.orders[0];
+    if (!json && first && process.stdin.isTTY && process.stdout.isTTY) await stayUntilStarted(first.orderId, { cwd, requester, call });
+    return EXIT.ok;
+  }
+  if (action === 'go-on' || action === 'add' || action === 'cancel') {
+    const [seriesId, said, ...more] = rest;
+    const text = action === 'add' && values.file !== undefined && said === undefined ? formIn(values.file) : said;
+    if (seriesId === undefined || more.length > 0 || (action === 'go-on') !== (text === undefined) || (values.file !== undefined && said !== undefined)) {
+      throw new VigivelaError('usage', action === 'go-on' ? 'Usage: vigivela series go-on <seriesId>.' : action === 'add' ? 'Usage: vigivela series add <seriesId> "<request>", or --file <form>.' : 'Usage: vigivela series cancel <seriesId> "<reason>".');
+    }
+    const result = await call<SeriesResult>(`series.${action}`, { cwd, seriesId, text: text ?? null, requestId, requester }, action === 'cancel' ? PUSH_CALL_MS : undefined);
+    emit(json, result, () => format.seriesChanged(action, result));
+    return EXIT.ok;
+  }
+  if (rest.length > 0) throw new VigivelaError('usage', SERIES_USAGE);
+  const list = await call<SeriesList>('series.show', { cwd, seriesId: action ?? null });
+  emit(json, list, () => format.seriesList(list));
+  return EXIT.ok;
+}
+
 // The request a filled form in a file makes.
 function formIn(path: string): string {
   let text: string;
@@ -793,7 +865,7 @@ async function cmdPush(args: string[]): Promise<number> {
     if (pushed) result = await call<PushResult>('order.push', { ...base, pushed }, PUSH_CALL_MS);
   }
   emit(json, result, () => format.pushed(result));
-  return result.sent || result.state === 'closed' ? EXIT.ok : EXIT.failure;
+  return result.sent || result.joins || result.state === 'closed' ? EXIT.ok : EXIT.failure;
 }
 
 async function cmdDecision(command: DecisionCommand, args: string[]): Promise<number> {
@@ -1038,6 +1110,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdSkill(rest);
     case 'submit':
       return cmdSubmit(rest);
+    case 'series':
+      return cmdSeries(rest);
     case 'list':
       return cmdList(rest);
     case 'wait':

@@ -76,6 +76,7 @@ import {
   type ProjectRow,
 } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
+import { withSeries } from '../store/series.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
 import type { Engine } from '../engine/engine.ts';
 import { filesOf, placeOf } from '../engine/ordertree.ts';
@@ -83,7 +84,8 @@ import { makeRepository, NotMade, repositoryAt } from '../engine/new-repository.
 import { lookAtRemote } from '../engine/remote.ts';
 import { gitOrThrow, lookAtRepository } from '../engine/repository.ts';
 import { pageCommandOf } from '../project/page.ts';
-import { requestChoice, requestNext, requestWait } from '../engine/requests.ts';
+import { inSeriesInstead, requestChoice, requestNext, requestWait } from '../engine/requests.ts';
+import { joinedSeries, passedWords, seriesWait } from '../engine/series.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { resultWords } from '../engine/report.ts';
@@ -468,17 +470,26 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
   const orderId = newOrderId();
   // A request that was answered before gets its answer again, whatever became of the repository since.
   if (delivery.way === 'directory' || findRequest(db, project.projectId, params.requestId)) return placeOrder(ctx, params, via, act, project, orderId, null);
-  if (delivery.way === 'branch') return ctx.engine.trees.plan(project.projectId, delivery.mainLine, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
-  // It starts from the main line as it is at the remote.
+  return planOrder(ctx, project.projectId, delivery, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+}
+
+export interface OrderPlan {
+  tree: NewOrderTree;
+  start: OrderStart;
+  remote?: ProjectRemote;
+}
+
+// Where a new order is to work: a branch of its own from the main line, as it is at the remote where the results go to one.
+export async function planOrder(ctx: ServiceContext, projectId: ProjectId, delivery: Exclude<DeliveryChoice, { way: 'directory' }>, orderId: OrderId): Promise<OrderPlan> {
+  if (delivery.way === 'branch') return ctx.engine.trees.plan(projectId, delivery.mainLine, orderId);
   let notFetched: string | null = null;
   const from = async (root: string): Promise<string> => {
     const start = await ctx.engine.requests.start(root, delivery);
     notFetched = start.notFetched;
     return start.commit;
   };
-  return ctx.engine.trees
-    .plan(project.projectId, delivery.mainLine, orderId, from)
-    .then(({ tree, start }) => placeOrder(ctx, params, via, act, project, orderId, { tree, start: { ...start, notFetched }, remote: delivery.remote }));
+  const { tree, start } = await ctx.engine.trees.plan(projectId, delivery.mainLine, orderId, from);
+  return { tree, start: { ...start, notFetched }, remote: delivery.remote };
 }
 
 function placeOrder(
@@ -488,7 +499,7 @@ function placeOrder(
   act: Act | null,
   project: ProjectRow,
   orderId: OrderId,
-  plan: { tree: NewOrderTree; start: OrderStart; remote?: ProjectRemote } | null,
+  plan: OrderPlan | null,
 ): SubmissionResult {
   const { db } = ctx;
   const paramsDigest = digest(['order.submit', params.request]);
@@ -509,24 +520,11 @@ function placeOrder(
     }
 
     const now = ctx.now();
-    const order: NewOrder = {
-      orderId,
-      projectId: project.projectId,
-      revision: 1,
-      stateVersion: 1,
-      state: 'received',
-      sourceKind: 'direct',
-      sourceInterface: via ?? 'cli',
-      requester: params.requester,
-      originalRequest: params.request,
-      createdAt: now,
-      updatedAt: now,
-    };
-    insertOrder(db, order);
+    const order = receiveOrder(db, { orderId, projectId: project.projectId, requester: params.requester, request: params.request, via }, now);
     if (plan) insertOrderTree(db, plan.tree);
     if (plan?.remote) insertOrderRequest(db, orderId, plan.remote);
     act?.record(db, { requestId: params.requestId }, { orderId: order.orderId });
-    const notFound = pathsNotToTouch(params.request).filter((path) => !existsSync(join(project.root, path)));
+    const notFound = notInProject(project.root, params.request);
     const response: SubmissionResult = {
       schemaVersion: SCHEMA_VERSION,
       projectId: order.projectId,
@@ -543,6 +541,28 @@ function placeOrder(
   ctx.engine.kick(result.orderId);
   return result;
 }
+
+// Put a new order on record. Call inside transaction().
+export function receiveOrder(db: Database, from: { orderId: OrderId; projectId: ProjectId; requester: string | null; request: string; via: Interface | null }, now: string): NewOrder {
+  const order: NewOrder = {
+    orderId: from.orderId,
+    projectId: from.projectId,
+    revision: 1,
+    stateVersion: 1,
+    state: 'received',
+    sourceKind: 'direct',
+    sourceInterface: from.via ?? 'cli',
+    requester: from.requester,
+    originalRequest: from.request,
+    createdAt: now,
+    updatedAt: now,
+  };
+  insertOrder(db, order);
+  return order;
+}
+
+// The paths a form says are not to be touched that the project does not have.
+export const notInProject = (root: string, request: string): string[] => pathsNotToTouch(request).filter((path) => !existsSync(join(root, path)));
 
 // The project's executor was taken away while the order was under way.
 function executorTakenAway(then: string): { waiting: WaitingReason | null; nextAction: NextAction } {
@@ -572,6 +592,8 @@ function describeState(
   const at = `--at ${row.stateVersion}`;
   const pending = row.pendingDecision;
   const cancel = `vigivela cancel ${id} "<reason>" ${at}`;
+  const inSeries = seriesWait(ctx.db, row);
+  if (inSeries) return { waiting: inSeries.waiting, nextAction: inSeries.person === null ? { actor: 'service', description: inSeries.service } : { actor: 'person', description: inSeries.person } };
   const chosenName = (): string => executorName(ctx.engine.executorFor(row.projectId)?.name ?? 'the executor');
   // The order's own directory is made first; with many installed packages that takes a while.
   if ((row.state === 'received' || row.state === 'draft') && ctx.engine.executorFor(row.projectId) && orderTreeOf(ctx.db, id)?.readyAt === null) {
@@ -631,15 +653,16 @@ function describeState(
       if (pending?.kind === 'take_in') {
         const request = orderRequestOf(ctx.db, id);
         const tree = orderTreeOf(ctx.db, id);
+        const series = joinedSeries(ctx.db, id);
         if (request && tree) {
           // From what is on record now, which a look at the remote may have changed since the order began to wait.
-          const waiting = requestWait(tree, request, filesOf(ctx.db, row), resultWords(ctx.db, row).passed);
+          const waiting = requestWait(tree, request, filesOf(ctx.db, row), passedWords(ctx.db, row));
           const { requests } = ctx.engine;
           return {
             waiting,
             nextAction: {
               actor: waiting.cause === 'push_waits' ? 'service' : 'person',
-              description: requestNext(waiting.cause, { orderId: id, at, row: request, mainLine: tree.mainLine, branch: tree.branch, looksByItself: requests.looksByItself(row.projectId), hasToken: requests.hasToken(row.projectId) }),
+              description: requestNext(waiting.cause, { orderId: id, at, row: request, mainLine: tree.mainLine, branch: tree.goesTo, looksByItself: requests.looksByItself(row.projectId), hasToken: requests.hasToken(row.projectId), commands: pending.commands, series }),
             },
           };
         }
@@ -647,7 +670,7 @@ function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Look at the result if you like (vigivela open ${id}), then vigivela take ${id} ${at} to bring it into ${pending.mainLine} on this machine, vigivela return ${id} "<reason>" ${at} to have it worked on again, or ${cancel}.`,
+            description: `Look at the result if you like (vigivela open ${id}), then vigivela take ${id} ${at} to bring it into ${pending.mainLine} on this machine, ${series === null ? `vigivela return ${id} "<reason>" ${at} to have it worked on again, or ${cancel}` : inSeriesInstead(series)}.`,
           },
         };
       }
@@ -799,6 +822,7 @@ export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
     nextAction,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    ...withSeries(ctx.db, row.orderId),
   };
 }
 

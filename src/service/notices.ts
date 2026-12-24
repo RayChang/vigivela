@@ -91,6 +91,8 @@ function whyItWaits(state: OrderState, decision: PendingDecision['kind'] | null,
       if (state === 'waiting_for_retry') return 'a call failed, and the next try is up to you';
       return 'it is blocked, and only you can take it further';
     case null:
+      if (cause === 'series_look') return 'its series is done up to here, and you wanted to look at it before it goes on';
+      if (cause === 'series_held') return 'an order of its series ended without a result, and nothing after it begins before you say so';
       if (cause === 'executor_not_authorized') return 'it was approved for another AI than the one chosen now';
       return 'no AI is chosen to work on it';
   }

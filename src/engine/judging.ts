@@ -193,13 +193,24 @@ export const halfSeen = (review: Parameters<typeof halfSettled>[0], named: (id: 
 
 // How an accepted result is spoken of, in the two forms the sentences take. A point is told in the words of `criteria`:
 // its letter says nothing to the owner.
-export function acceptedWords(review: Pick<Review, 'criteria' | 'looks'> | null | undefined, criteria: readonly Pick<Criterion, 'id' | 'expected'>[]): { passes: string; passed: string } {
-  const named = (id: string): string => {
-    const expected = criteria.find((c) => c.id === id)?.expected.trim().replace(/\s+/g, ' ').replace(/[.。]$/, '');
-    return expected ? `"${expected}"` : id;
-  };
-  const open = openPoints(review).map(named);
-  const once = halfSeen(review, named);
+export const acceptedWords = (review: Accepted['review'], criteria: Accepted['criteria']): { passes: string; passed: string } => acceptedTogether([{ review, criteria }]);
+
+export interface Accepted {
+  review: Pick<Review, 'criteria' | 'looks'> | null | undefined;
+  criteria: readonly Pick<Criterion, 'id' | 'expected'>[];
+}
+
+// The same for results that are offered as one.
+export function acceptedTogether(results: readonly Accepted[]): { passes: string; passed: string } {
+  const each = results.map(({ review, criteria }) => {
+    const named = (id: string): string => {
+      const expected = criteria.find((c) => c.id === id)?.expected.trim().replace(/\s+/g, ' ').replace(/[.。]$/, '');
+      return expected ? `"${expected}"` : id;
+    };
+    return { open: openPoints(review).map(named), once: halfSeen(review, named) };
+  });
+  const open = each.flatMap((e) => e.open);
+  const once = each.flatMap((e) => e.once);
   if (open.length === 0) {
     const but = once.length > 0 ? ` (${once.join('; ')})` : '';
     return { passes: `Every criterion passes${but}`, passed: `The result passed every criterion${but}` };

@@ -38,11 +38,17 @@ import type {
   RemoteTrial,
   ReportView,
   Review,
+  SeriesList,
+  SeriesOrderView,
+  SeriesResult,
+  SeriesStanding,
+  SeriesView,
   UsageSummary,
   SourceSet,
   SubmissionResult,
   WorkOrder,
 } from '../core/contracts.ts';
+import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
 import { briefRows, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
 
@@ -130,7 +136,7 @@ export function submission(s: SubmissionResult): string {
     `Order ${s.orderId} saved in project ${s.projectId}.`,
     `  state: ${s.state} (revision ${s.revision}, state version ${s.stateVersion})`,
     ...(s.startsFrom ? startLines(s.startsFrom) : []),
-    ...(s.notFound ? [`  not to be touched, and not in the project: ${s.notFound.join(', ')}. Is it spelled right?`] : []),
+    ...notThere(s.notFound),
   ].join('\n');
 }
 
@@ -199,6 +205,50 @@ function startLines(s: NonNullable<SubmissionResult['startsFrom']>): string[] {
   return lines;
 }
 
+const SERIES_STANDS: Record<SeriesStanding, string> = {
+  working: 'under way',
+  turn: 'under way',
+  held: 'stopped, and waits for you',
+  deliver: 'all orders are done; the result is being handed over',
+  offered: 'all orders are done, and the result waits for you',
+  over: 'over',
+};
+
+function seriesLines(s: SeriesView): string[] {
+  const mark = (o: SeriesOrderView): string => (o.state === 'closed' ? (o.outcome ?? 'closed') : o.done ? 'done' : o.waiting?.cause === 'series_turn' ? 'waits for its turn' : o.state);
+  const width = Math.max(...s.orders.map((o) => mark(o).length));
+  const stands = s.needs !== null && (s.standing === 'working' || s.standing === 'turn') ? 'waits for you' : SERIES_STANDS[s.standing];
+  return [
+    `Series ${s.seriesId}: ${s.title}`,
+    `  ${stands}`,
+    ...s.orders.map((o) => `  ${String(o.place).padStart(2)}  ${o.orderId}  ${mark(o).padEnd(width)}  ${oneLine(o.goal, 70)}${o.lookAfter ? '  (you look after it)' : ''}`),
+    ...(s.needs ? [`  next: ${s.needs.description}`] : []),
+  ];
+}
+
+export function seriesList(l: SeriesList): string {
+  if (l.series.length === 0) return `No series in project ${l.projectId}. To place orders that build on each other: vigivela series submit "<title>" <form> <form>...`;
+  return l.series.map((s) => seriesLines(s).join('\n')).join('\n\n');
+}
+
+const notThere = (paths: readonly string[] | undefined): string[] => (paths ? [`  not to be touched, and not in the project: ${paths.join(', ')}. Is it spelled right?`] : []);
+
+export function seriesPlaced(r: SeriesResult): string {
+  const { series } = r;
+  return [
+    ...seriesLines(series),
+    ...(r.startsFrom ? startLines(r.startsFrom) : []),
+    ...notThere(r.notFound),
+    `Each order begins by itself when the one before is done. How far it is: vigivela series ${series.seriesId}`,
+  ].join('\n');
+}
+
+export function seriesChanged(action: 'go-on' | 'add' | 'cancel', r: SeriesResult): string {
+  const place = r.series.orders.find((o) => o.orderId === r.added)?.place;
+  const did = action === 'go-on' ? 'The series goes on.' : action === 'cancel' ? 'The series is given up. What its orders made stays on their branches.' : `Order ${r.added ?? ''} was added as number ${place ?? ''}.`;
+  return [did, ...notThere(r.notFound), ...(r.note ? [r.note] : []), ...seriesLines(r.series)].join('\n');
+}
+
 const NEEDS_YOU = 'needs you';
 
 export function orderList(l: OrderList): string {
@@ -209,7 +259,7 @@ export function orderList(l: OrderList): string {
   const width = waiting > 0 ? NEEDS_YOU.length + 2 : 0;
   const mark = (o: OrderList['orders'][number]): string => (waitsForOwner(o) ? NEEDS_YOU : '');
   for (const o of l.orders) {
-    lines.push(`  ${o.orderId}  ${o.state.padEnd(20)}  ${mark(o).padEnd(width)}${o.createdAt}  ${oneLine(o.originalRequest, 60)}`);
+    lines.push(`  ${o.orderId}  ${o.state.padEnd(20)}  ${mark(o).padEnd(width)}${o.createdAt}  ${o.series ? `[${o.series.place}/${o.series.of} ${oneLine(o.series.title, 30)}] ` : ''}${oneLine(goalIn(o.originalRequest), 60)}`);
     // An order that waits out a limit can stand still for days: the list says why, and when it goes on.
     if (o.waiting?.cause === 'executor_quota' && o.nextAction.actor === 'service') lines.push(`    ${o.waiting.detail}`);
   }
@@ -229,6 +279,7 @@ export function orderStatus(s: OrderStatus): string {
     ['revision', String(s.revision)],
     ['state version', String(s.stateVersion)],
     ['request', s.originalRequest],
+    ...(s.series ? ([['series', `${s.series.title} (${s.series.seriesId}), number ${s.series.place} of ${s.series.of}`]] as [string, string][]) : []),
     ['waiting', s.waiting ? `${s.waiting.cause}: ${s.waiting.detail}` : 'no'],
     ['question', s.pendingQuestion ? `${s.pendingQuestion.text} (expected: ${s.pendingQuestion.expectedDecision})` : 'none'],
     ['decision', s.pendingDecision ? `${s.pendingDecision.kind} (${s.pendingDecision.commands.join(', ')})` : 'none'],
@@ -703,6 +754,7 @@ function requestNow(r: OrderRequest): string {
 
 export function pushed(r: PushResult): string {
   const place = r.request ? placeWord(r.request.remote) : 'the remote';
+  if (r.joins) return `Order ${r.orderId}: its result goes to ${place} together with the other orders of its series. How that stands: vigivela series ${r.series?.seriesId ?? ''}`;
   return [
     r.state === 'closed' ? `Order ${r.orderId} is closed: its result is merged.` : r.sent ? `Order ${r.orderId}: its result is at ${place}.` : `Order ${r.orderId}: its result was not sent to ${place}.`,
     ...(r.sent && r.request?.address ? [`  request: ${r.request.address}`] : []),

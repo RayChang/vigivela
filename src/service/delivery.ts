@@ -6,10 +6,12 @@ import { newId } from '../core/ids.ts';
 import { placeWord } from '../core/words.ts';
 import type { ConfigDeliveryParams, PushParams } from '../core/protocol.ts';
 import { addressIn, takesToken } from '../engine/remote.ts';
+import { transition } from '../engine/transitions.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
 import { transaction } from '../store/database.ts';
 import { deliveryOf, insertDelivery, orderRequestOf, orderTreeOf, updateOrderRequest } from '../store/deliveries.ts';
 import type { Act } from '../store/journal.ts';
+import { placeInSeries } from '../store/series.ts';
 import { getOrder, type OrderRow } from '../store/orders.ts';
 import { configView, orderView, requireProject, statusOf, type ServiceContext } from './handlers.ts';
 
@@ -89,13 +91,19 @@ export async function handlePush(ctx: ServiceContext, params: PushParams, act: A
       throw new VigivelaError('stale_state', `Order ${row.orderId} has moved on: you decided on state version ${params.at ?? 'none'}, it is now ${row.stateVersion}. Look at it again.`, { latest: statusOf(ctx, row) });
     }
   }
+  // Held back before it joined its series: what the owner cleared joins now, and is sent with the others.
+  const joins = params.anyway && placeInSeries(db, row.orderId)?.joinedAt === null;
   transaction(db, () => {
     act?.record(db, { commit, anyway: params.anyway, byOwnGit: params.pushed !== null });
     if (params.anyway) updateOrderRequest(db, row.orderId, { cleared: commit, problem: null, problemDetail: null });
+    if (joins) {
+      transition(db, { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['waiting_for_person'], to: 'running', kind: 'secret_cleared', actor: `person:${params.requester ?? 'unknown'}`, payload: { commit }, step: 'deliver' }, ctx.now());
+    }
   });
   if (params.pushed) {
     if (params.pushed.commit === commit) await engine.requests.pushedByOwner(row, commit, addressIn(params.pushed.said));
-  } else if (params.anyway || request.problem !== 'secret') await engine.requests.send(row);
+  } else if (joins) engine.kick(row.orderId);
+  else if (params.anyway || request.problem !== 'secret') await engine.requests.send(row);
   engine.requestNews(row.orderId);
   const after = order();
   const now = orderRequestOf(db, row.orderId);
@@ -107,5 +115,6 @@ export async function handlePush(ctx: ServiceContext, params: PushParams, act: A
     sent: now?.sent === commit && now.problem === null,
     request: now ? { remote: now.remote, address: now.address, opens: now.opens } : null,
     terminal: now?.problem === 'login' ? engine.requests.terminalPush(after) : null,
+    ...(joins ? { joins } : {}),
   };
 }
