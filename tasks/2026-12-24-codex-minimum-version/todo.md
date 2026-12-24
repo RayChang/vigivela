@@ -22,9 +22,15 @@ Started on the user's word of 2026-12-24: "這樣不對吧 應該是最低支援
 - [x] `thread/start` of both real programs, without a login: the same acknowledgment
 - [x] A whole turn of both real programs through `runTurn`, against a stand-in for the provider: one tool call, the answer, exit 0; the tools the model is offered are the same, Vigivela's own only
 - [x] Unit tests; each of the three changes undone in turn, and a test went red each time
-- [x] The built program with a state directory of its own: 0.172.0 behind the name (a stand-in that only says its version), then the real 0.180.0, the same service process: "too old", then only the login missing
+- [x] The built program with a state directory of its own: 0.172.0 behind the name (a stand-in that only says its version), then the real 0.180.0, the same service process: "too old", then only the login missing. On Linux and on a Mac
 - [x] Verifier: PASS on `7299ab8`. Put right after it: a second look refused before its call was recorded with the version "unknown"; notices of an archived thread or of changed settings, goals and queues are refused as before; a version of endless digits. Left: `wall.look` prepares an unusable Codex anew each time it is asked for, as it did before
-- [ ] Whole suites on Linux and on the Mac
+- [x] Whole suites on Linux and on the Mac, at `8aa2616`
+- [x] Release 0.3.1, on the user's word of 2026-12-24 ("如果測試都過了確認 0.180.0 (0.179.0 以上) 那就發佈 0.3.1")
 - [ ] A real order with 0.180.0 on a subscription: not run; needs the user's sign-in
 
 ## Results
+
+- Starting commit `38fb758`; the change is `7299ab8` and `8aa2616`. What follows them is a record only.
+- `bun run test` at `8aa2616`: Linux 1622 pass, 25 skip, 0 fail, 295.8 s, time budget ok, exit 0; Mac 1597 pass, 50 skip, 0 fail, 129.75 s, time budget ok, exit 0. `bunx tsc -p tsconfig.json`: exit 0.
+- Verifier: PASS on `7299ab8`, PASS on the corrections in `8aa2616`.
+- Pending: a real order with Codex 0.180.0 on a subscription. It needs a sign-in by a person: `vigivela setup`, choose Codex CLI, then `vigivela submit`.
