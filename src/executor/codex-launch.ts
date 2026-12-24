@@ -189,7 +189,7 @@ export async function stageNativeCodexPolicy(source: string, hidden: readonly st
     try {
       const answer = await versionAnswer(wrapped, signal);
       // The answer comes from the program: only a plain version number is repeated.
-      const version = /^codex-cli (\d+\.\d+\.\d+(?:-[\w.-]{1,24})?)$/.exec(answer ?? '')?.[1];
+      const version = /^codex-cli (\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[\w.-]{1,24})?)$/.exec(answer ?? '')?.[1];
       if (version === undefined) throw new Error('Codex CLI did not say its version when asked for it.');
       const old = codexTooOld(version);
       if (old !== null) throw new Error(old);

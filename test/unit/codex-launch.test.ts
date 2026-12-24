@@ -85,7 +85,7 @@ test('the staged executable can be verified by the actual offline wall while its
 test('a version below the lowest one or an unavailable wall never yields a native launch policy, and any version from it on does', async () => {
   const calls: Parameters<typeof versionWall>[0] = [];
   const lowest = CODEX_MINIMUM_VERSION.replaceAll('.', '\\.');
-  for (const [said, told] of [['codex-cli 0.172.0', `Codex CLI 0\\.172\\.0 is too old: Vigivela needs ${lowest} or later`], ['codex-cli 0.179.0-alpha.9', 'too old'], ['codex-cli of today', 'did not say its version']] as const) {
+  for (const [said, told] of [['codex-cli 0.172.0', `Codex CLI 0\\.172\\.0 is too old: Vigivela needs ${lowest} or later`], ['codex-cli 0.179.0-alpha.9', 'too old'], ['codex-cli of today', 'did not say its version'], [`codex-cli ${'9'.repeat(20)}.0.0`, 'did not say its version']] as const) {
     const { source, owner } = await executable(said);
     await assert.rejects(stageNativeCodexPolicy(source, [owner], versionWall(calls)), new RegExp(told));
     assert.equal(existsSync(calls.at(-1)!.argv[0]!), false);

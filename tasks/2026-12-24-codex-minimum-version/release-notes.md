@@ -3,7 +3,7 @@ Codex CLI works again after it updates itself. 0.3.0 took version 0.179.0 of Cod
 ## Fixes
 
 - **Codex CLI 0.179.0 or later is taken**, not only 0.179.0. Reports and records name the version that did the work.
-- **An update of Codex is noticed without a restart.** The service went on naming the version it had found when it started.
+- **A Codex that was too old is looked at again once you have updated it.** The service went on naming the version it had found when it started, until it was restarted.
 - **News from a later Codex no longer ends an order.** A message that only informs is passed over. One that tells of an action beside the tools Vigivela gives is refused as before.
 
 ## Known limits

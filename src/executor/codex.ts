@@ -197,10 +197,17 @@ export class CodexExecutor implements ExecutorAdapter {
     return {
       list: lookChoices({ ...wish, work }, table).map((choice) => ({
         ...choice,
-        adapter: new CodexExecutor({ ...this.settings, model: choice.model, effort: choice.effort }, this.launch, this.look, this.offered),
+        adapter: this.another(choice.model, choice.effort),
       })),
       weaker: (answered) => weakerThanWork(answered, work, table),
     };
+  }
+
+  // The same client for another model or effort, with what is known of it now: a look can be recorded before it is prepared.
+  private another(model: string | null, effort: string | null): CodexExecutor {
+    const made = new CodexExecutor({ ...this.settings, model, effort }, this.launch, this.look, this.offered);
+    made.facts = this.facts;
+    return made;
   }
 
   async tryout(limitSeconds: number, tools: TryoutTools, signal: AbortSignal): Promise<TryoutResponse> {

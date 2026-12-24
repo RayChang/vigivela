@@ -272,7 +272,7 @@ test('a notification no version before had is passed over at every step of a tur
   assert.deepEqual(await runTurn(fixture.protocol, fixture.tools, input, emptyObservation()), { outcome: 'done' });
   const ended = mock([news[0]]);
   await assert.rejects(ended.protocol.finish(), /closed/, 'only the end of the output stops it here');
-  for (const method of ['item/surprise', 'item/commandExecution/outputDelta', 'hook/started', 'command/exec/outputDelta', 'process/outputDelta', 'mcpServer/startupStatus/updated', 'fs/changed', 'thread/environment/connected']) {
+  for (const method of ['item/surprise', 'item/commandExecution/outputDelta', 'hook/started', 'command/exec/outputDelta', 'process/outputDelta', 'mcpServer/startupStatus/updated', 'fs/changed', 'thread/environment/connected', 'thread/settings/updated', 'thread/goal/updated', 'thread/queue/changed', 'thread/archived']) {
     const acting = mock([start, turn, ev(method, {}), finalAnswer, completed]);
     await assert.rejects(runTurn(acting.protocol, acting.tools, input, emptyObservation()), /unexpected protocol/, method);
     const before = mock([ev(method, {}), start]);
@@ -290,8 +290,10 @@ test('the models of the account are read page by page without the hidden ones, a
   assert.deepEqual(offered.map((o) => [o.model, o.efforts, o.standard]), [['gpt-6.1-terra', ['medium', 'high'], 'medium'], ['gpt-6.2-sol', ['medium', 'high'], 'medium']]);
   assert.deepEqual(lists.sent.map((s) => (s as { params: object }).params), [{ limit: 100 }, { limit: 100, cursor: 'p2' }]);
 
-  const executor = new CodexExecutor({ model: null, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, undefined, async () => offered);
+  const executor = new CodexExecutor({ model: null, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, async () => ({ version: '0.180.0', fingerprint: 'f' }), async () => offered);
+  await executor.prepare();
   const looks = await executor.looks({ work: ['gpt-6.1-terra'], named: null });
+  assert.deepEqual(looks.list.map((l) => l.adapter.version), ['0.180.0', '0.180.0', '0.180.0'], 'a look that is refused before its call is recorded with the version too');
   assert.deepEqual(looks.list.map((l) => [l.step, l.adapter.model, l.effort]), [['above', 'gpt-6.2-sol', null], ['more_effort', 'gpt-6.1-terra', 'high'], ['same', 'gpt-6.1-terra', null]]);
 
   const effort = mock([start, turn, finalAnswer, completed]);

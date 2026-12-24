@@ -54,7 +54,7 @@ const passiveNotifications = new Set([
 ]);
 
 // What a turn may tell of. A notification outside both lists is news of a later version: it asks nothing of the service, so
-// it is passed over, unless its name says that something acts beside the service's own tools.
+// it is passed over, unless its name says that something acts beside the service's own tools, or changes or ends the thread.
 const turnNotifications = new Set([
   'thread/tokenUsage/updated', 'item/started', 'item/completed', 'error', 'model/rerouted', 'turn/started', 'turn/completed',
   'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
@@ -62,7 +62,7 @@ const turnNotifications = new Set([
   'turn/moderationMetadata', 'model/safetyBuffering/updated', 'model/verification',
   'modelProvider/authRecoveryStarted', 'modelProvider/authRecoveryCompleted', 'thread/compacted',
 ]);
-const ACTING = /^(item\/(?!agentMessage\/|plan\/|reasoning\/)|(hook|command|process|mcpServer|fs|externalAgentConfig|autoApprovalReview|windowsSandbox)\/|turn\/diff\/|thread\/(environment|realtime)\/|thread\/(closed|deleted|reverted)$)/;
+const ACTING = /^(item\/(?!agentMessage\/|plan\/|reasoning\/)|(hook|command|process|mcpServer|fs|externalAgentConfig|autoApprovalReview|windowsSandbox)\/|turn\/diff\/|thread\/(environment|realtime|settings|goal|queue)\/|thread\/(closed|deleted|reverted|archived)$)/;
 
 function passive(frame: ObjectValue): boolean {
   if (Object.hasOwn(frame, 'id') || typeof frame.method !== 'string') return false;
