@@ -22,4 +22,18 @@ Design: `design.md`. Branch `feature/order-relations`, from `bd6d8b9`.
 
 ## Results
 
-Starting commit `bd6d8b9`. Pending: the verifier, the whole suite on both machines, the user's word on `docs-proposal.md` and on publishing.
+Starting commit `bd6d8b9`.
+
+Two verifiers with a fresh context (2026-12-25), one for the engine and one for placing, CLI and texts:
+
+- Red: the list of tables in `test/unit/database.test.ts` lacked `agreement_points`. Put right.
+- Put right: a form sent as a text with its hints still in it was refused, since the hint of "Part of" was read as a name (`partIn`); a series of several beginnings printed the branch of the first as if it were the whole feature's; a "no" to the start did not say that others wait for the order; an unknown name did not say "one on a line"; the skill said "all of them" where some wait behind an "after" line.
+- Suspected and tried: a result that may hold a secret while another order joins. The owner's word has it put on top, reviewed again and joined, one commit for each order.
+- Left: only `.md`, `.markdown` and `.txt` are taken off a file's name; the message lists the names there are.
+
+What they could not try, tried by hand:
+
+- An upgrade in the middle of a series: two series placed and worked with the released 0.5.0, one of them merged, the other with its first order done and the second drafted; the service stopped and started again as 0.5.1. The rest was worked to the end and taken in, one commit for each order.
+- A file against a directory of the same name, and a file moved by one order and changed by the other: **the other order's file was lost from the result** (`putOnto`). Red test first, then fixed; the rename option of git was tried on 2.34 (Linux), 2.52 and 2.54 (Mac).
+
+Pending: the whole suite on both machines, the user's word on `docs-proposal.md` and on publishing.
