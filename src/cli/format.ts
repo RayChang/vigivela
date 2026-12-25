@@ -267,7 +267,7 @@ export function ordersPlaced(r: OrdersPlaced): string {
     ...r.series.flatMap((s) => [...seriesLines(s.series, names), ...(s.startsFrom ? [startsLine(s.startsFrom)] : []), ...notThere(s.notFound), `  ${howFar(s.series)}`]),
     ...r.orders.flatMap((o) => [`Order ${o.orderId}: ${names.get(o.orderId) ?? ''}, by itself`, ...(o.startsFrom ? [startsLine(o.startsFrom)] : []), ...notThere(o.notFound)]),
     // All of them start from the same place, and lack the same.
-    ...(first ? lackLines(first).map((line) => line.trimStart()).map((line) => `${line.charAt(0).toUpperCase()}${line.slice(1)}`) : []),
+    ...(first ? lackLines(first).map((line) => line.trimStart().replace(/^not in it/, 'not in any of these orders')).map((line) => `${line.charAt(0).toUpperCase()}${line.slice(1)}`) : []),
   ].join('\n');
 }
 

@@ -283,6 +283,8 @@ test('a series stops where the owner wants to look and where an order ends witho
       writes('plain view', 'Show a plain view', 'view.txt', 'VIEW\n', [['store.txt', 'STORE']]),
       writes('sync', 'Sync the two', 'sync.txt', 'SYNC\n', [['view.txt', 'VIEW']]),
       writes('colour', 'Give it a colour', 'colour.txt', 'BLUE\n', [['sync.txt', 'SYNC']]),
+      ...['left', 'right'].map((side) => writes(side, `Go ${side}`, 'way.txt', `${side}\n`, [], { budget: { maxTokens: null, maxAttempts: 1 } })),
+      writes('end', 'Arrive', 'end.txt', 'END\n'),
     ],
     null,
   );
@@ -337,11 +339,27 @@ test('a series stops where the owner wants to look and where an order ends witho
   const late = await runCli(d.sb, d.project, ['series', 'add', seriesId, 'One more']);
   assert.equal(late.code, EXIT.conflict);
 
+  // Two that change the same place, and the second has no attempt left to put it right: that is the owner's.
+  const dir = await makeTempDir('vgv-forms-');
+  const paths = [['left', ''], ['right', ''], ['end', 'left\nright']].map(([name = '', needs = '']) => {
+    writeFileSync(join(dir, `${name}.md`), `# Goal\n${name}\n# Part of\nThe way\n# Depends on\n${needs}\n`);
+    return join(dir, `${name}.md`);
+  });
+  const both = await runCli(d.sb, d.project, ['submit', '--file', ...paths, '--json']);
+  assert.equal(both.code, 0, both.stdout + both.stderr);
+  const [other] = both.json<OrdersPlaced>().series.map((s) => s.series);
+  assert.ok(other);
+  const [left = '', right = ''] = other.orders.map((o) => o.orderId);
+  await start(d, left);
+  await until(d, left, 'to have joined', causeIs('in_series'));
+  await start(d, right);
+  const stuck = await until(d, right, 'the owner to be asked', pendingKind('resolve_block'));
+  assert.match(stuck.waiting?.detail ?? '', /^Order 1 of the series was done while this one was at work, and both changed the same place in way\.txt\. The attempt limit of 1 is used up\.$/);
+  assert.equal(git(d.project, 'show', `vigivela/${right}:way.txt`), 'right', 'what it made is still on its branch');
+  assert.equal((await shown(d, other.seriesId)).needs?.orderId, right);
   // A series that is given up closes all it has left, also what has not begun.
-  const other = (await placed(d, 'Again', ['Build the store', 'Build the page'])).series;
-  await until(d, other.orders[0]?.orderId ?? '', 'the proposal', pendingKind('approve_revision'));
   const given = await act(d, 'cancel', other.seriesId, 'No longer wanted');
-  assert.deepEqual([given.series.standing, given.series.orders.map((o) => o.outcome)], ['over', ['cancelled', 'cancelled']]);
+  assert.deepEqual([given.series.standing, given.series.orders.map((o) => o.outcome)], ['over', ['cancelled', 'cancelled', 'cancelled']]);
 
   // What cannot be placed is refused as a whole, and says why.
   const form = join(await makeTempDir('vgv-form-'), 'one.md');
