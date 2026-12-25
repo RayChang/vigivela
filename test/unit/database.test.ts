@@ -39,6 +39,7 @@ test('a new database is migrated to the latest version, and reopening changes no
   assert.deepEqual(
     tables.map((r) => r.name),
     [
+      'agreement_points',
       'artifacts',
       'attempts',
       'audits',

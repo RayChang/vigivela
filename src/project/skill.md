@@ -48,7 +48,7 @@ Show the user every order whole, translated into their language: each part of th
 
 Then:
 
-1. `vigivela submit --file <file> <file> ...` with all of them, related or not, in any order; `--look-after <short-name>` for each one the user wants to look at. It places all or none: when it refuses, put right what it names and run it again. Tell the user what it says is not in the orders or not in the project.
+1. `vigivela submit --file <file> <file> ...` with every order that has no "after" line, related or not, in any order; `--look-after <short-name>` for each one the user wants to look at. It places all or none: when it refuses, put right what it names and run it again. Tell the user what it says is not in the orders or not in the project.
 2. It printed the IDs: delete the files. Put the ID into the first line of an order that waits for it: `<!-- after: <short-name> (<order ID>) -->`.
    It printed none: look in `vigivela series` and `vigivela list` before you place anything again.
 

@@ -73,7 +73,7 @@ function related(forms: readonly NamedForm[]): Node[] {
       const says = `"${name}" depends on "${need}"`;
       if (node.partOf === null) throw new FormError(`${says} and does not say what the two are part of. Write the name of the feature under "Part of" in each of its orders.`);
       const found = nodes.find((n) => sameWords(n.form.name, nameOfForm(need)));
-      if (found === undefined) throw new FormError(`${says}, which is not among the orders placed here: ${listed(forms.map((f) => f.name))}. An order is called by the name of its file.`);
+      if (found === undefined) throw new FormError(`${says}, which is not among the orders placed here: ${listed(forms.map((f) => f.name))}. An order is called by the name of its file, one on a line.`);
       if (found === node) throw new FormError(`${says}, which is itself.`);
       if (found.partOf === null || !sameWords(found.partOf, node.partOf)) {
         throw new FormError(`${says}, and the two are not part of the same feature: "${name}" is part of "${node.partOf}", and "${found.form.name}" ${found.partOf === null ? 'names none' : `of "${found.partOf}"`}. Each feature goes in by itself, so an order can only depend on one of its own feature.`);

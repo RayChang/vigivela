@@ -25,6 +25,8 @@ export const EMPTY_FORM = `${HEADINGS.map((h) => `# ${h}\n\n<!-- ${HINTS[h]} -->
 
 export class FormError extends Error {}
 
+const withoutHints = (text: string): string => text.replace(/<!--[\s\S]*?-->/g, '');
+
 // The parts under each top heading. A line that looks like a heading inside a fenced block is none.
 function partsOf(text: string): { before: string; parts: { heading: string; body: string }[] } {
   const parts: { heading: string; lines: string[] }[] = [];
@@ -62,7 +64,7 @@ function pathsIn(body: string): { paths: string[]; not: string[] } {
 
 // The request a filled form makes: the form without its hints and its empty parts. Throws a FormError with what is wrong.
 export function requestFromForm(text: string): string {
-  const { before, parts } = partsOf(text.replace(/<!--[\s\S]*?-->/g, ''));
+  const { before, parts } = partsOf(withoutHints(text));
   if (parts.length === 0) throw new FormError('It has no heading of the form. "vigivela submit --form" prints an empty one.');
   if (before !== '') throw new FormError(`There is text before its first heading: ${before.split('\n')[0]}`);
   const filled = new Map<Heading, string>();
@@ -102,9 +104,9 @@ export function relationIn(request: string): Relation {
   return { partOf, dependsOn: lines('Depends on') };
 }
 
-// A part of a request in the shape of the form; empty for any other request.
+// A part of a request in the shape of the form; empty for any other request. A form that was sent as a text has its hints still.
 function partIn(request: string, heading: Heading): string {
-  const { parts } = partsOf(request);
+  const { parts } = partsOf(withoutHints(request));
   if (!parts.some((p) => known(p.heading) === 'Goal')) return '';
   return parts.find((p) => known(p.heading) === heading)?.body ?? '';
 }

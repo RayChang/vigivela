@@ -198,7 +198,10 @@ function checkedBy({ check }: Criterion): string {
 // What the order starts from, and what of the owner's work it does not see: said when it is placed, while it can still be put right.
 const startLines = (s: OrderStart): string[] => [startsLine(s), ...lackLines(s)];
 
-const startsLine = (s: OrderStart): string => `  works on the branch ${s.branch}, from ${s.mainLine}${s.notFetched === undefined ? '' : ' at the remote'} (commit ${s.commit.slice(0, 12)})`;
+const startsLine = (s: OrderStart): string => `  works on the branch ${s.branch}, ${fromLine(s)}`;
+// A series has a branch of its own where its result is sent; else each of its orders has one.
+const seriesStarts = (s: OrderStart, { seriesId }: SeriesView): string => `  ${s.branch.endsWith(seriesId) ? `goes to the branch ${s.branch}` : 'each order works on a branch of its own'}, ${fromLine(s)}`;
+const fromLine = (s: OrderStart): string => `from ${s.mainLine}${s.notFetched === undefined ? '' : ' at the remote'} (commit ${s.commit.slice(0, 12)})`;
 
 function lackLines(s: OrderStart): string[] {
   const lines: string[] = [];
@@ -248,7 +251,7 @@ export function seriesPlaced(r: SeriesResult): string {
   const { series } = r;
   return [
     ...seriesLines(series),
-    ...(r.startsFrom ? startLines(r.startsFrom) : []),
+    ...(r.startsFrom ? [seriesStarts(r.startsFrom, series), ...lackLines(r.startsFrom)] : []),
     ...notThere(r.notFound),
     howFar(series),
   ].join('\n');
@@ -264,7 +267,7 @@ export function ordersPlaced(r: OrdersPlaced): string {
   const starts = [...r.series, ...r.orders].flatMap((o) => (o.startsFrom ? [o.startsFrom] : []));
   const [first] = starts;
   return [
-    ...r.series.flatMap((s) => [...seriesLines(s.series, names), ...(s.startsFrom ? [startsLine(s.startsFrom)] : []), ...notThere(s.notFound), `  ${howFar(s.series)}`]),
+    ...r.series.flatMap((s) => [...seriesLines(s.series, names), ...(s.startsFrom ? [seriesStarts(s.startsFrom, s.series)] : []), ...notThere(s.notFound), `  ${howFar(s.series)}`]),
     ...r.orders.flatMap((o) => [`Order ${o.orderId}: ${names.get(o.orderId) ?? ''}, by itself`, ...(o.startsFrom ? [startsLine(o.startsFrom)] : []), ...notThere(o.notFound)]),
     // All of them start from the same place, and lack the same.
     ...(first ? lackLines(first).map((line) => line.trimStart().replace(/^not in it/, 'not in any of these orders')).map((line) => `${line.charAt(0).toUpperCase()}${line.slice(1)}`) : []),

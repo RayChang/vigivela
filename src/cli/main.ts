@@ -754,8 +754,13 @@ async function cmdSubmit(args: string[]): Promise<number> {
   }
   const result = await call<OrdersPlaced>('orders.submit', { ...common, forms });
   emit(json, result, () => format.ordersPlaced(result));
-  const later = new Set<string>(result.series.flatMap((s) => s.series.orders.filter((o) => o.dependsOn.length > 0).map((o) => o.orderId)));
-  await stay(json, result.named.filter(({ orderId }) => !later.has(orderId)), common);
+  // Those that begin now, and which of them others wait for.
+  const inSeries = result.series.flatMap(({ series: { orders } }) => orders.map((o) => ({ ...o, needed: orders.some((other) => other.dependsOn.includes(o.place)) })));
+  const begins = result.named.flatMap(({ name, orderId }): PlacedOrder[] => {
+    const o = inSeries.find((one) => one.orderId === orderId);
+    return o && o.dependsOn.length > 0 ? [] : [{ orderId, name, neededByOthers: o?.needed ?? false }];
+  });
+  await stay(json, begins, common);
   return EXIT.ok;
 }
 
@@ -796,7 +801,7 @@ async function cmdSeries(args: string[]): Promise<number> {
     const result = await call<SeriesResult>('series.submit', { cwd, title, orders, requestId, requester });
     emit(json, result, () => format.seriesPlaced(result));
     const first = result.series.orders[0];
-    if (first) await stay(json, [first], { cwd, requester });
+    if (first) await stay(json, [{ orderId: first.orderId, neededByOthers: true }], { cwd, requester });
     return EXIT.ok;
   }
   if (action === 'go-on' || action === 'add' || action === 'cancel') {

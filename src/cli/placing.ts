@@ -71,6 +71,8 @@ export interface PlacedOrder {
   orderId: string;
   // What it was called when it was placed with others.
   name?: string;
+  // Others of its series wait for it.
+  neededByOthers?: boolean;
 }
 
 // Stay with each of the orders until it has started, one after the other: the drafts of the others are made meanwhile.
@@ -81,7 +83,7 @@ export async function stayUntilStarted(orders: readonly PlacedOrder[], placing: 
 }
 
 // False where the owner left, or the service could not be asked: then there is no use in looking at the next one.
-async function stayWith({ orderId, name }: PlacedOrder, next: readonly PlacedOrder[], further: boolean, { cwd, requester, call }: Placing): Promise<boolean> {
+async function stayWith({ orderId, name, neededByOthers }: PlacedOrder, next: readonly PlacedOrder[], further: boolean, { cwd, requester, call }: Placing): Promise<boolean> {
   // Much of it was written by an agent: nothing in it may move the cursor or rewrite what stands above.
   const say = (text: string): void => void process.stdout.write(`${format.plain(text)}\n`);
   const everyMs = testTimes(process.env).wait_look_ms ?? LOOK_EVERY_MS;
@@ -140,7 +142,7 @@ async function stayWith({ orderId, name }: PlacedOrder, next: readonly PlacedOrd
         case 'approve': {
           if (status.waiting) say(status.waiting.detail);
           const yes = await yesNo('Start the work? [y/N] ', false);
-          if (yes !== true) return (yes === null ? left : done)(`Not started. To start it later: vigivela approve ${orderId}. To give it up: vigivela cancel ${orderId} "<reason>".`);
+          if (yes !== true) return (yes === null ? left : done)(`Not started${neededByOthers ? ', and what depends on it waits for it' : ''}. To start it later: vigivela approve ${orderId}. To give it up: vigivela cancel ${orderId} "<reason>".`);
           if (await decide('order.approve', status.stateVersion, null)) return started();
           continue;
         }

@@ -2,7 +2,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { arrange, nameOfForm, type NamedForm } from '../../src/core/arrange.ts';
-import { FormError, requestFromForm } from '../../src/core/order-form.ts';
+import { EMPTY_FORM, FormError, relationIn, requestFromForm } from '../../src/core/order-form.ts';
 
 const form = (name: string, partOf = '', dependsOn = '', lookAfter = false): NamedForm => ({
   name,
@@ -27,9 +27,14 @@ test('the orders of a feature are a graph that may branch and come together, wha
   assert.deepEqual(['a/b/two-words.md', 'x.MARKDOWN', 'v1.2', 'notes.txt'].map(nameOfForm), ['two-words', 'x', 'v1.2', 'notes']);
 });
 
+test('only a filled part says something: the hints of an empty form that was sent as a text are none', () => {
+  assert.deepEqual(relationIn(EMPTY_FORM.replace('# Goal', '# Goal\n\nA page.')), { partOf: null, dependsOn: [] });
+  assert.deepEqual(relationIn('Write a page.\n\n# Part of\n\nx'), { partOf: null, dependsOn: [] }, 'a request that is no form');
+});
+
 test('what cannot be worked is refused, with the orders meant and what to write', () => {
   refused('"b" depends on "a" and does not say what the two are part of. Write the name of the feature under "Part of" in each of its orders.', form('a'), form('b', '', 'a'));
-  refused('"b" depends on "x", which is not among the orders placed here: "a", "b" and "c". An order is called by the name of its file.', form('a', 'P'), form('b', 'P', 'x'), form('c'));
+  refused('"b" depends on "x", which is not among the orders placed here: "a", "b" and "c". An order is called by the name of its file, one on a line.', form('a', 'P'), form('b', 'P', 'x'), form('c'));
   refused('Two of the orders are called "A". An order is called by the name of its file, so give each file a name of its own.', form('a', 'P'), form('A'), form('b', 'P', 'a'));
   refused('"b" depends on "b", which is itself.', form('a', 'P'), form('b', 'P', 'b'));
   const apart = 'Each feature goes in by itself, so an order can only depend on one of its own feature.';
