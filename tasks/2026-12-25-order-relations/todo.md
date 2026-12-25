@@ -10,7 +10,7 @@ Design: `design.md`. Branch `feature/order-relations`, from `bd6d8b9`.
 - [x] 5. Several stops; `go-on` and `add` with `--order`.
 - [x] 6. `submit --file` with several forms, all or none; refusals.
 - [x] 7. The skill writes the two parts and places everything with one command (asked for by the user on 2026-12-25); README; help; version 0.5.1; `docs-proposal.md`.
-- [ ] 8. Verifier (fresh context), one round of fixes, then the whole suite on Linux and on the Mac, once each.
+- [x] 8. Verifier (fresh context), one round of fixes, then the whole suite on Linux and on the Mac, once each.
 
 ## Notes
 
@@ -36,4 +36,20 @@ What they could not try, tried by hand:
 - An upgrade in the middle of a series: two series placed and worked with the released 0.5.0, one of them merged, the other with its first order done and the second drafted; the service stopped and started again as 0.5.1. The rest was worked to the end and taken in, one commit for each order.
 - A file against a directory of the same name, and a file moved by one order and changed by the other: **the other order's file was lost from the result** (`putOnto`). Red test first, then fixed; the rename option of git was tried on 2.34 (Linux), 2.52 and 2.54 (Mac).
 
-Pending: the whole suite on both machines, the user's word on `docs-proposal.md` and on publishing.
+A third verifier with a fresh context looked at that fix alone: PASS. 21 cases under three sets of git settings (both moved, both deleted, links, modes, binary files, odd names, a project in a part of its repository), and nothing of the other order was lost without being named. A clash outside the project is named by its path in the repository. Two orders that move the same file to different names leave both files there, which is not named.
+
+Whole suite (`bun run test`), Linux:
+
+- on `5b1ae01`: exit 1, one failure, `drill-canaries` "keeps its 20 newest cases": the service did not answer within 2 s. Another project's programs were busy on the machine (load above 10). Alone it passed three times out of three.
+- on `56dcab2`: exit 0, 1652 passed, 25 skipped, 0 failed; 332 s against a ceiling of 350.7 s. `drill-series` and `drill-order-branch` were over their ceilings in the run and within them alone (9.14 s of 10.9, 12.21 s of 14.1).
+
+Whole suite, Mac:
+
+- on `5b1ae01`: exit 1, 1627 passed, 0 failed, but `repository.test.ts` over its time budget (19.28 s alone, ceiling 16.8 s). Its new test now makes its clashes in one repository: 13.3 s alone.
+- on `56dcab2`: exit 1, 1626 passed, one failure in `drill-claude-login-renewal` "a hold met in the resolver's call": the service was not ready within 20 s. The Mac had gone to sleep in the middle of the run (11:40:01 by `pmset -g log`).
+- on `56dcab2` again: exit 1, 22 failures of unrelated tests at 9 to 89 s each. It slept and woke all through the run: it goes to sleep after a minute without input, and a running suite is no input.
+- on `56dcab2`, started with `caffeinate -is`: **exit 0, 1627 passed, 50 skipped, 0 failed**; 151.1 s against a ceiling of 156.3 s.
+
+Both machines are green on the same commit, `56dcab2`; only this file changed after it.
+
+Pending: the user's word on `docs-proposal.md` and on publishing.
