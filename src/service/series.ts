@@ -1,15 +1,16 @@
 // A series of orders for its owner: placing one, how it stands, and what they do about it. How it goes on by itself is
 // in src/engine/series.ts and in the engine.
-import { SCHEMA_VERSION, type SeriesList, type SeriesOrderView, type SeriesResult, type SeriesView } from '../core/contracts.ts';
+import { arrange, sameWords, type Group, type NamedForm } from '../core/arrange.ts';
+import { SCHEMA_VERSION, type OrdersPlaced, type SeriesList, type SeriesOrderView, type SeriesResult, type SeriesView } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, type OrderId } from '../core/ids.ts';
-import { goalIn } from '../core/order-form.ts';
-import { MAX_SERIES_ORDERS, type Interface, type SeriesActParams, type SeriesShowParams, type SeriesSubmitParams } from '../core/protocol.ts';
+import { FormError, goalIn } from '../core/order-form.ts';
+import { MAX_SERIES_ORDERS, type Interface, type OrdersSubmitParams, type SeriesActParams, type SeriesShowParams, type SeriesSubmitParams } from '../core/protocol.ts';
 import { placeWord, requestWord, waitsForOwner } from '../core/words.ts';
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
 import { closeOrder, GONE_ON } from '../engine/report.ts';
 import { titleOf } from '../engine/request-text.ts';
-import { closeWithCarrier, seriesBranch, standingOf, toldAt, type Standing } from '../engine/series.ts';
+import { closeWithCarrier, seriesBranch, standingOf, toldAt, type Member, type Standing, type Stop } from '../engine/series.ts';
 import { transition } from '../engine/transitions.ts';
 import { transaction, type Database } from '../store/database.ts';
 import { deliveryOf, insertOrderRequest, insertOrderTree, orderRequestOf } from '../store/deliveries.ts';
@@ -18,9 +19,9 @@ import type { Act } from '../store/journal.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import type { ProjectRow } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
-import { getSeries, insertPlace, insertSeries, listSeries, markPassed, placesOf, type SeriesPlace, type SeriesRow } from '../store/series.ts';
+import { getSeries, insertAfter, insertPlace, insertSeries, listSeries, markPassed, placesOf, type SeriesPlace, type SeriesRow } from '../store/series.ts';
 import { leftThere, OPEN_STATES } from './decisions.ts';
-import { digest, notInProject, orderView, planOrder, receiveOrder, requireProject, type ServiceContext } from './handlers.ts';
+import { digest, notInProject, orderView, planOrder, planOrders, putOrder, receiveOrder, relationOf, requireProject, type OrderPlan, type ServiceContext } from './handlers.ts';
 
 const orderAt = (db: Database, orderId: string): OrderRow => {
   const row = getOrderById(db, orderId);
@@ -28,7 +29,7 @@ const orderAt = (db: Database, orderId: string): OrderRow => {
   return row;
 };
 
-function orderIn(ctx: ServiceContext, place: SeriesPlace): SeriesOrderView {
+function orderIn(ctx: ServiceContext, place: SeriesPlace, places: readonly SeriesPlace[]): SeriesOrderView {
   const row = orderAt(ctx.db, place.orderId);
   const { orderId, stateVersion, state, waiting, outcome, nextAction } = orderView(ctx, row);
   return {
@@ -39,6 +40,7 @@ function orderIn(ctx: ServiceContext, place: SeriesPlace): SeriesOrderView {
     outcome,
     nextAction,
     place: place.place,
+    dependsOn: places.filter((p) => place.after.includes(p.orderId)).map((p) => p.place),
     goal: titleOf(getRevision(ctx.db, row.orderId, row.revision)?.workOrder.goal ?? goalIn(row.originalRequest)),
     lookAfter: place.lookAfter,
     done: place.joinedAt !== null || row.outcome === 'succeeded',
@@ -46,7 +48,7 @@ function orderIn(ctx: ServiceContext, place: SeriesPlace): SeriesOrderView {
 }
 
 function seriesView(ctx: ServiceContext, series: SeriesRow): SeriesView {
-  const orders = placesOf(ctx.db, series.seriesId).map((place) => orderIn(ctx, place));
+  const orders = placesOf(ctx.db, series.seriesId).map((place, _, places) => orderIn(ctx, place, places));
   const waits = orders.find((o) => o.state !== 'closed' && waitsForOwner(o));
   return {
     seriesId: series.seriesId,
@@ -72,40 +74,48 @@ export function handleSeriesShow(ctx: ServiceContext, params: SeriesShowParams):
   return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, series: series.map((s) => seriesView(ctx, s)) };
 }
 
-type Operation = 'series.submit' | 'series.go-on' | 'series.add' | 'series.cancel';
+type Operation = 'orders.submit' | 'series.submit' | 'series.go-on' | 'series.add' | 'series.cancel';
+
+const once = (ctx: ServiceContext, project: ProjectRow, seriesId: string, operation: Operation, requestId: string, paramsDigest: string, act: Act | null, via: Interface | null, work: (now: string) => SeriesResult): SeriesResult =>
+  onceFor(ctx, project, { operation, requestId, paramsDigest }, { seriesId }, (r: SeriesResult) => ({ seriesId: r.series.seriesId }), act, via, work);
 
 // Do it once: a request that was answered before gets its answer again. The act's entry holds the request ID and what
-// was done to which series; the requests themselves stay in the orders.
-function once(ctx: ServiceContext, project: ProjectRow, seriesId: string, operation: Operation, requestId: string, paramsDigest: string, act: Act | null, via: Interface | null, work: (now: string) => SeriesResult): SeriesResult {
+// was done to which orders or series (`about`, or what a former answer says of it); the requests themselves stay in the
+// orders.
+function onceFor<T>(ctx: ServiceContext, project: ProjectRow, asked: { operation: Operation; requestId: string; paramsDigest: string }, about: object, formerly: (result: T) => object, act: Act | null, via: Interface | null, work: (now: string) => T): T {
   const { db } = ctx;
+  const { operation, requestId, paramsDigest } = asked;
   return transaction(db, () => {
     const prior = findRequest(db, project.projectId, requestId);
     if (prior) {
       if (prior.operation !== operation || prior.paramsDigest !== paramsDigest) {
         throw new VigivelaError('request_id_conflict', `Request ID ${requestId} was already used for a different request in this project.`, { requestId });
       }
-      const result = JSON.parse(prior.response) as SeriesResult;
-      act?.record(db, { requestId, seriesId: result.series.seriesId, replayed: true });
+      const result = JSON.parse(prior.response) as T;
+      act?.record(db, { requestId, ...formerly(result), replayed: true });
       return result;
     }
     const now = ctx.now();
     // First: the events written on the way name it.
-    act?.record(db, { requestId, seriesId });
+    act?.record(db, { requestId, ...about });
     const result = writingFor(db, { actId: act?.entryId ?? null, via }, () => work(now));
     recordRequest(db, project.projectId, requestId, operation, paramsDigest, JSON.stringify(result), now);
     return result;
   });
 }
 
-// Place all orders of a series. The first one is given its place in the repository now, so that what would refuse an
-// order refuses the series; the others get theirs when their turn comes.
+// Place orders that are worked one after another, as they are named here: each depends on the one before.
 export async function handleSeriesSubmit(ctx: ServiceContext, params: SeriesSubmitParams, via: Interface | null = null, act: Act | null = null): Promise<SeriesResult> {
   const { db } = ctx;
   const project = requireProject(db, params.cwd);
   if (act) act.projectId = project.projectId;
   const delivery = deliveryOf(db, project.projectId);
-  if (delivery.way === 'directory') {
-    throw new VigivelaError('invalid_request', 'Nothing was placed: the orders of this project write into the project itself, and those of a series are kept apart until they are all done. To give each order a branch of its own: vigivela init --deliver branch, or --deliver request.');
+  if (delivery.way === 'directory') throw needsBranches();
+  for (const [i, { request }] of params.orders.entries()) {
+    const { partOf, dependsOn } = relationOf(request);
+    if (partOf !== null || dependsOn.length > 0) {
+      throw new VigivelaError('invalid_request', `Nothing was placed: order ${i + 1} says under "${partOf === null ? 'Depends on' : 'Part of'}" how it stands to the others. To have the orders worked as they say themselves: vigivela submit --file <form> <form>...`);
+    }
   }
   const paramsDigest = digest(['series.submit', params.title, ...params.orders.map((o) => [o.request, o.lookAfter])]);
   const ids: OrderId[] = params.orders.map(() => newOrderId());
@@ -115,20 +125,106 @@ export async function handleSeriesSubmit(ctx: ServiceContext, params: SeriesSubm
   const seriesId = newId('ser');
   const result = once(ctx, project, seriesId, 'series.submit', params.requestId, paramsDigest, act, via, (now) => {
     if (plan === null) throw new Error('A series was asked for again and is not on record.');
-    const branch = seriesBranch(seriesId);
-    insertSeries(db, { seriesId, projectId: project.projectId, title: params.title, requester: params.requester, branch, mainLine: delivery.mainLine, remote: plan.remote ?? null, createdAt: now });
-    for (const [i, { request, lookAfter }] of params.orders.entries()) {
-      const orderId = ids[i] as OrderId;
-      receiveOrder(db, { orderId, projectId: project.projectId, requester: params.requester, request, via }, now);
-      insertPlace(db, { seriesId, orderId, place: i + 1, lookAfter });
-    }
-    insertOrderTree(db, { ...plan.tree, ...(plan.remote ? { goesTo: branch } : {}) });
-    if (plan.remote) insertOrderRequest(db, first, plan.remote);
-    const notFound = [...new Set(params.orders.flatMap((o) => notInProject(project.root, o.request)))];
-    return { ...answer(ctx, project, seriesId), startsFrom: { ...plan.start, ...(plan.remote ? { branch } : {}) }, ...(notFound.length > 0 ? { notFound } : {}) };
+    const orders = params.orders.map((o, i) => ({ ...o, dependsOn: i === 0 ? [] : [i - 1] }));
+    return putSeries(ctx, project, delivery.mainLine, { ...params, orders, seriesId, ids, via }, [plan], now);
   });
   for (const o of result.series.orders) ctx.engine.kick(o.orderId);
   return result;
+}
+
+const needsBranches = (): VigivelaError =>
+  new VigivelaError('invalid_request', 'Nothing was placed: the orders of this project write into the project itself, and those of a series are kept apart until they are all done. To give each order a branch of its own: vigivela init --deliver branch, or --deliver request.');
+
+interface NewSeries {
+  seriesId: string;
+  title: string;
+  // Each after all it depends on, which are named by their places here.
+  orders: readonly { request: string; lookAfter: boolean; dependsOn: readonly number[] }[];
+  // The IDs of these orders.
+  ids: readonly OrderId[];
+  requester: string | null;
+  via: Interface | null;
+}
+
+// Put a series on record with its orders. Those that depend on none are given their places in the repository now
+// (`plans`, in their order), so that what would refuse an order refuses the series, and so that all of them begin from
+// the same commit; the others get theirs when their turn comes. Call inside transaction().
+function putSeries(ctx: ServiceContext, project: ProjectRow, mainLine: string, s: NewSeries, plans: readonly OrderPlan[], now: string): SeriesResult {
+  const { db } = ctx;
+  const { seriesId, title, requester, via } = s;
+  const [plan] = plans;
+  if (plan === undefined) throw new Error('A series without a start.');
+  const branch = seriesBranch(seriesId);
+  insertSeries(db, { seriesId, projectId: project.projectId, title, requester, branch, mainLine, remote: plan.remote ?? null, createdAt: now });
+  for (const [i, { request, lookAfter, dependsOn }] of s.orders.entries()) {
+    const orderId = s.ids[i] as OrderId;
+    receiveOrder(db, { orderId, projectId: project.projectId, requester, request, via }, now);
+    insertPlace(db, { seriesId, orderId, place: i + 1, after: dependsOn.map((n) => s.ids[n] as OrderId), lookAfter });
+  }
+  for (const { tree, remote } of plans) {
+    insertOrderTree(db, { ...tree, ...(remote ? { goesTo: branch } : {}) });
+    if (remote) insertOrderRequest(db, tree.orderId, remote);
+  }
+  const notFound = [...new Set(s.orders.flatMap((o) => notInProject(project.root, o.request)))];
+  return { ...answer(ctx, project, seriesId), startsFrom: { ...plan.start, ...(plan.remote ? { branch } : {}) }, ...(notFound.length > 0 ? { notFound } : {}) };
+}
+
+// Place several orders in one go, each as its form says it stands to the others (core/arrange.ts): those of one feature
+// as a series, every other one by itself. All of them or none.
+export async function handleOrdersSubmit(ctx: ServiceContext, params: OrdersSubmitParams, via: Interface | null = null, act: Act | null = null): Promise<OrdersPlaced> {
+  const { db } = ctx;
+  const project = requireProject(db, params.cwd);
+  const { projectId } = project;
+  if (act) act.projectId = projectId;
+  const { requester, requestId } = params;
+  const delivery = deliveryOf(db, projectId);
+  // A request that was answered before gets its answer again, whatever became of the project since.
+  const groups = (findRequest(db, projectId, requestId) ? [] : arranged(ctx, project, params.forms)).map((group) => {
+    const ids = group.forms.map(() => newOrderId());
+    return { ...group, seriesId: newId('ser'), ids, starts: ids.filter((_, i) => group.forms[i]?.dependsOn.length === 0) };
+  });
+  if (delivery.way === 'directory' && groups.some(({ title }) => title !== null)) throw needsBranches();
+  const plans = delivery.way === 'directory' ? [] : await planOrders(ctx, projectId, delivery, groups.flatMap(({ starts }) => starts));
+  const about: Placed = { orders: groups.flatMap(({ ids }) => ids), series: groups.flatMap(({ title, seriesId }) => (title === null ? [] : [seriesId])) };
+  const formerly = (r: OrdersPlaced): Placed => ({ orders: idsIn(r), series: r.series.map((s) => s.series.seriesId) });
+  const asked = { operation: 'orders.submit', requestId, paramsDigest: digest(['orders.submit', ...params.forms.map((f) => [f.name, f.request, f.lookAfter])]) } as const;
+  const result = onceFor<OrdersPlaced>(ctx, project, asked, about, formerly, act, via, (now) => {
+    if (groups.length === 0) throw new Error('Orders were asked for again and are not on record.');
+    const idOf = new Map(groups.flatMap(({ forms, ids }) => forms.map((f, i): [string, OrderId] => [f.name, ids[i] as OrderId])));
+    const named = params.forms.map(({ name }) => ({ name, orderId: idOf.get(name) as OrderId }));
+    const placed: OrdersPlaced = { schemaVersion: SCHEMA_VERSION, projectId, series: [], orders: [], named };
+    for (const { title, forms, ids, starts, seriesId } of groups) {
+      const own = plans.filter(({ tree }) => starts.some((id) => id === tree.orderId));
+      if (title === null) for (const [i, { request }] of forms.entries()) placed.orders.push(putOrder(db, project, { orderId: ids[i] as OrderId, request, requester, via }, own[i] ?? null, now));
+      else if (delivery.way === 'directory') throw needsBranches();
+      else placed.series.push(putSeries(ctx, project, delivery.mainLine, { seriesId, title, orders: forms, ids, requester, via }, own, now));
+    }
+    return placed;
+  });
+  for (const orderId of idsIn(result)) ctx.engine.kick(orderId);
+  return result;
+}
+
+interface Placed {
+  orders: string[];
+  series: string[];
+}
+
+const idsIn = (r: OrdersPlaced): string[] => [...r.series.flatMap((s) => s.series.orders.map((o) => o.orderId)), ...r.orders.map((o) => o.orderId)];
+
+function arranged(ctx: ServiceContext, project: ProjectRow, forms: readonly NamedForm[]): Group[] {
+  const open = listSeries(ctx.db, project.projectId).filter((s) => standingOf(ctx.db, s.seriesId).kind !== 'over');
+  for (const { name, request } of forms) {
+    const { partOf } = relationOf(request);
+    const same = partOf === null ? undefined : open.find((s) => sameWords(s.title, partOf));
+    if (same) throw new VigivelaError('invalid_request', `Nothing was placed: "${name}" is part of "${same.title}", and a series of that name is under way (${same.seriesId}). To add the order to it: vigivela series add ${same.seriesId} --file <form>. Orders of something else need another name under "Part of".`);
+  }
+  try {
+    return arrange(forms);
+  } catch (error) {
+    if (error instanceof FormError) throw new VigivelaError('invalid_request', `Nothing was placed. ${error.message}`);
+    throw error;
+  }
 }
 
 const answer = (ctx: ServiceContext, project: ProjectRow, seriesId: string): SeriesResult => ({
@@ -139,49 +235,66 @@ const answer = (ctx: ServiceContext, project: ProjectRow, seriesId: string): Ser
 
 // Past a stop. The order it was told at gets an event of it, and with that a new state version: a later stop is then told
 // anew, also where it is told at the same order.
-function goPast(db: Database, held: Extract<Standing, { kind: 'held' }>, actor: string, now: string): void {
-  markPassed(db, held.at.orderId, now);
-  const told = toldAt(held);
+function goPast(db: Database, stop: Stop, last: Member | null, actor: string, now: string): void {
+  markPassed(db, stop.at.orderId, now);
+  const told = toldAt(stop, last);
   if (told === null) return;
   const row = orderAt(db, told.orderId);
   transition(
     db,
-    { orderId: row.orderId, expectedVersion: row.stateVersion, from: [row.state], to: row.state, kind: GONE_ON, actor, payload: { at: held.at.orderId, why: held.why }, pendingDecision: row.pendingDecision, waiting: row.waiting },
+    { orderId: row.orderId, expectedVersion: row.stateVersion, from: [row.state], to: row.state, kind: GONE_ON, actor, payload: { at: stop.at.orderId, why: stop.why }, pendingDecision: row.pendingDecision, waiting: row.waiting },
     now,
   );
+}
+
+// The stop that is meant: the one at the order that was named, or the only one. Null where the series has not stopped.
+function stopMeant(seriesId: string, { stops }: Standing, orderId: string | null): Stop | null {
+  const found = orderId === null ? stops[0] : stops.find((s) => s.at.orderId === orderId);
+  const there = stops.map((s) => `${s.at.orderId} (number ${s.at.place})`).join(', ');
+  if (orderId !== null && !found) throw new VigivelaError('decision_not_pending', `Series ${seriesId} has not stopped at order ${orderId}.${there === '' ? '' : ` It has at ${there}.`} How it stands: vigivela series ${seriesId}.`, { seriesId });
+  if (orderId === null && stops.length > 1) throw new VigivelaError('invalid_request', `Series ${seriesId} has stopped at more than one order: ${there}. Name the one you mean: --order <orderId>.`, { seriesId });
+  return found ?? null;
 }
 
 // Have a series that stopped go on: past the order it was to be looked at after, or past one that ended without a result.
 export function handleSeriesGoOn(ctx: ServiceContext, params: SeriesActParams, via: Interface | null = null, act: Act | null = null): SeriesResult {
   const { project, series } = named(ctx, params, act);
   const { seriesId } = series;
-  const result = once(ctx, project, seriesId, 'series.go-on', params.requestId, digest(['series.go-on', seriesId]), act, via, (now) => {
+  const result = once(ctx, project, seriesId, 'series.go-on', params.requestId, digest(['series.go-on', seriesId, ...(params.orderId === null ? [] : [params.orderId])]), act, via, (now) => {
     const standing = standingOf(ctx.db, seriesId);
-    if (standing.kind !== 'held') throw notHeld(seriesId, standing);
-    goPast(ctx.db, standing, `person:${params.requester ?? 'unknown'}`, now);
+    const stop = stopMeant(seriesId, standing, params.orderId);
+    if (stop === null) throw notHeld(seriesId, standing);
+    goPast(ctx.db, stop, standing.last, `person:${params.requester ?? 'unknown'}`, now);
     return answer(ctx, project, seriesId);
   });
   goOn(ctx, seriesId);
   return result;
 }
 
-// Add an order: last, or right after the one the series is held at.
+// Add an order: after all the others, or right after the one the series has stopped at, before what depends on that.
 export function handleSeriesAdd(ctx: ServiceContext, params: SeriesActParams, via: Interface | null = null, act: Act | null = null): SeriesResult {
   const { project, series } = named(ctx, params, act);
   const { seriesId } = series;
   const request = params.text ?? '';
-  const result = once(ctx, project, seriesId, 'series.add', params.requestId, digest(['series.add', seriesId, request]), act, via, (now) => {
+  const { partOf, dependsOn } = relationOf(request);
+  if (partOf !== null && !sameWords(partOf, series.title)) throw new VigivelaError('invalid_request', `Nothing was placed: the order is part of "${partOf}", and series ${seriesId} is "${series.title}".`, { seriesId });
+  if (dependsOn.length > 0) throw new VigivelaError('invalid_request', 'Nothing was placed: an order that is added begins after all the others of its series, or next where the series has stopped. Leave its "Depends on" out.', { seriesId });
+  const result = once(ctx, project, seriesId, 'series.add', params.requestId, digest(['series.add', seriesId, request, ...(params.orderId === null ? [] : [params.orderId])]), act, via, (now) => {
     const { db } = ctx;
     const standing = standingOf(db, seriesId);
     const places = placesOf(db, seriesId);
     if (standing.kind === 'over') throw new VigivelaError('decision_not_pending', `Series ${seriesId} is over, and nothing can be added to it. Place an order by itself: vigivela submit "<request>".`, { seriesId });
     if (places.length >= MAX_SERIES_ORDERS) throw new VigivelaError('invalid_request', `Series ${seriesId} has ${places.length} orders, which is the most there can be.`, { seriesId });
+    const stop = stopMeant(seriesId, standing, params.orderId);
     const orderId = newOrderId();
     receiveOrder(db, { orderId, projectId: project.projectId, requester: params.requester, request, via }, now);
-    const held = standing.kind === 'held' ? standing : null;
+    const ends = places.filter((p) => !places.some((o) => o.after.includes(p.orderId)));
     // Whoever changes what they looked at looks again once that is done.
-    insertPlace(db, { seriesId, orderId, place: (held?.at.place ?? places.length) + 1, lookAfter: held?.why === 'look' });
-    if (held) goPast(db, held, `person:${params.requester ?? 'unknown'}`, now);
+    insertPlace(db, { seriesId, orderId, place: places.length + 1, after: stop ? [stop.at.orderId] : ends.map((p) => p.orderId), lookAfter: stop?.why === 'look' });
+    if (stop) {
+      for (const held of stop.holds) insertAfter(db, held.orderId, orderId);
+      goPast(db, stop, standing.last, `person:${params.requester ?? 'unknown'}`, now);
+    }
     const notFound = notInProject(project.root, request);
     return { ...answer(ctx, project, seriesId), added: orderId, ...(notFound.length > 0 ? { notFound } : {}) };
   });

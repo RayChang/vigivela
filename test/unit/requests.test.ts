@@ -22,7 +22,7 @@ afterEach(cleanup);
 
 const GITHUB: ProjectRemote = { name: 'origin', host: 'github.com', path: 'owner/app', web: 'https://github.com', service: 'github' };
 const GITLAB: ProjectRemote = { ...GITHUB, host: 'gitlab.com', web: 'https://gitlab.com', service: 'gitlab' };
-const TREE: OrderTreeRow = { orderId: 'ord_1', top: '/p', prefix: '', gitDir: '/p/.git', mainLine: 'main', base: 'b'.repeat(40), branch: 'vigivela/ord_1', goesTo: 'vigivela/ord_1', tree: '/s/tree', readyAt: 't', delivered: 'c'.repeat(40), ignored: [], takenIn: null, merged: false, keptIn: null, removedAt: null, branchKept: null };
+const TREE: OrderTreeRow = { orderId: 'ord_1', top: '/p', prefix: '', gitDir: '/p/.git', mainLine: 'main', base: 'b'.repeat(40), branch: 'vigivela/ord_1', goesTo: 'vigivela/ord_1', tree: '/s/tree', movesTo: null, readyAt: 't', delivered: 'c'.repeat(40), ignored: [], takenIn: null, merged: false, keptIn: null, removedAt: null, branchKept: null };
 const ROW: OrderRequestRow = {
   orderId: 'ord_1', remote: GITHUB, offers: 1, secretFinds: 0, cleared: null, mainBefore: null, sent: 'c'.repeat(40), there: 'c'.repeat(40), added: 0, address: null, opens: null, notOpened: null,
   problem: null, problemDetail: null, problemTries: 0, nextTry: null, clash: [], gone: false, seen: null,

@@ -1,11 +1,14 @@
-// A series of orders: orders of one feature that build on each other. They are placed at once, worked strictly one after
-// another, and merged as one. Each has a branch of its own that starts from the commit of the one before, so the branch
-// of the newest one holds them all. An order has joined when its result passed and is committed for the next to start
-// from; the last one that joined offers everything to the owner.
+// A series of orders: the orders of one feature, placed at once and merged as one. Which depends on which is a graph that
+// may branch and come together: an order begins when all it depends on are done, and those that do not depend on each
+// other are worked at the same time.
+//
+// Their results make one line. An order begins from the end of the line as it is then, on a branch of its own. Its result
+// joins at the end: where others joined meanwhile, it is put on top of theirs and checked again first (the engine's
+// `ontoLine`). So the branch of the one that joined last holds them all, and it offers everything to the owner.
 //
 // Where a series stands follows from its orders alone (`standing`). The engine asks for it after each run of one of them
 // and at the start of the service, and nothing about it is kept in memory.
-import type { ClosureCode, ClosureOutcome, OrderState, WaitingReason } from '../core/contracts.ts';
+import type { ClosureCode, ClosureOutcome, OrderState, SeriesStanding, WaitingReason } from '../core/contracts.ts';
 import type { Database } from '../store/database.ts';
 import { orderRequestOf, orderTreeOf, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
@@ -15,11 +18,21 @@ import { closeOrder } from './report.ts';
 // The name the results of a series are sent under.
 export const seriesBranch = (seriesId: string): string => `vigivela/${seriesId}`;
 
+// The event of an order whose result was put on top of those that joined while it was at work, to be checked again; and of
+// one that goes back to its worker, because it changed the same place as one of them.
+export const PUT_ON_TOP = 'put_on_top';
+export const CLASHED = 'clashed';
+
 export interface Member {
   orderId: string;
   place: number;
+  // The orders it depends on.
+  after: readonly string[];
   lookAfter: boolean;
   joined: boolean;
+  // Its number in the line of results, and the last number of it that its own work stands on.
+  line: number | null;
+  upto: number;
   passed: boolean;
   // It was given its own directory: its turn has come.
   began: boolean;
@@ -29,39 +42,57 @@ export interface Member {
   outcome: ClosureOutcome | null;
 }
 
-export type Standing =
-  // An order is at work, or waits for its owner by itself.
-  | { kind: 'working'; order: Member }
-  // The next one may begin, from the result of `after`; null where the main line holds all there is.
-  | { kind: 'turn'; order: Member; after: Member | null }
-  // Nothing goes on before the owner says so: they asked for a look after `at`, or it ended without a result.
-  | { kind: 'held'; at: Member; why: 'look' | 'ended'; next: Member | null; last: Member | null }
-  // All work is done, and the last one that joined is to offer it.
-  | { kind: 'deliver'; order: Member }
-  | { kind: 'offered'; order: Member }
-  | { kind: 'over' };
+// Nothing that depends on `at` goes on before the owner says so: they asked for a look after it, or it ended without a result.
+export interface Stop {
+  at: Member;
+  why: 'look' | 'ended';
+  // The orders that are kept waiting; none where only the whole result is.
+  holds: Member[];
+}
+
+export interface Standing {
+  kind: SeriesStanding;
+  // The orders that may begin now, from the end of the line.
+  turns: Member[];
+  stops: Stop[];
+  // The end of the line: the last one that joined and is in no main line yet. Null where the main line holds all there is.
+  last: Member | null;
+}
+
+export const isClosed = (m: Pick<Member, 'state'>): boolean => m.state === 'closed';
+
+// The orders that joined and are in no main line yet, in the order they did.
+export const openLine = (members: readonly Member[]): Member[] => members.filter((m) => m.joined && !isClosed(m)).sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+
+// The orders that one depends on. One that was cancelled before its turn was only taken off the list: what depended on it
+// waits for what it waited for.
+export const needsOf = (members: readonly Member[], m: Pick<Member, 'after'>): Member[] =>
+  m.after.flatMap((id) => {
+    const it = members.find((n) => n.orderId === id);
+    return it === undefined ? [] : isClosed(it) && !it.began ? needsOf(members, it) : [it];
+  });
 
 export function standing(members: readonly Member[]): Standing {
-  if (members.every((m) => m.state === 'closed')) return { kind: 'over' };
-  // The last one that joined and is in no main line yet.
-  let last: Member | null = null;
-  for (const [i, m] of members.entries()) {
-    const next = members.slice(i + 1).find((n) => n.state !== 'closed') ?? null;
-    if (m.joined) {
-      if (m.state === 'closed') continue;
-      last = m;
-      if (m.lookAfter && !m.passed && next !== null) return { kind: 'held', at: m, why: 'look', next, last };
-    } else if (m.state !== 'closed') {
-      return m.began ? { kind: 'working', order: m } : { kind: 'turn', order: m, after: last };
-    } else if (m.began && m.outcome !== 'succeeded' && !m.passed) {
-      // What comes after it may count on it. One that was cancelled before its turn was only taken off the list.
-      if (next === null && last?.offers) continue;
-      return { kind: 'held', at: m, why: 'ended', next, last };
-    }
-  }
-  if (last === null) return { kind: 'over' };
-  if (last.offers) return { kind: 'offered', order: last };
-  return last.state === 'waiting_for_person' ? { kind: 'deliver', order: last } : { kind: 'working', order: last };
+  const left = members.filter((m) => !isClosed(m) && !m.joined);
+  const last = openLine(members).at(-1) ?? null;
+  const stops = members.flatMap((at): Stop[] => {
+    const why = at.passed ? null : at.joined ? (at.lookAfter && !isClosed(at) ? 'look' : null) : isClosed(at) && at.began && at.outcome !== 'succeeded' ? 'ended' : null;
+    if (why === null) return [];
+    const holds = left.filter((m) => needsOf(members, m).includes(at));
+    // Where nothing depends on one that ended without a result, the owner is asked before the others are offered without it.
+    return holds.length > 0 || (why === 'ended' && left.length === 0 && last !== null && !last.offers) ? [{ at, why, holds }] : [];
+  });
+  const done = (m: Member): boolean => (m.joined || isClosed(m)) && !stops.some((s) => s.at === m);
+  const turns = left.filter((m) => !m.began && needsOf(members, m).every(done));
+  const kind = (): SeriesStanding => {
+    if (turns.length > 0) return 'turn';
+    if (left.some((m) => m.began)) return 'working';
+    if (stops.length > 0) return 'held';
+    if (last === null) return 'over';
+    if (last.offers) return 'offered';
+    return last.state === 'waiting_for_person' ? 'deliver' : 'working';
+  };
+  return { kind: kind(), turns, stops, last };
 }
 
 function memberOf(db: Database, p: SeriesPlace): Member {
@@ -70,8 +101,11 @@ function memberOf(db: Database, p: SeriesPlace): Member {
   return {
     orderId: p.orderId,
     place: p.place,
+    after: p.after,
     lookAfter: p.lookAfter,
     joined: p.joinedAt !== null,
+    line: p.line,
+    upto: p.upto,
     passed: p.passedAt !== null,
     began: orderTreeOf(db, p.orderId) !== undefined,
     offers: order.pendingDecision?.kind === 'take_in',
@@ -102,17 +136,19 @@ export function joinedSeries(db: Database, orderId: string): string | null {
   return place && place.joinedAt !== null ? place.seriesId : null;
 }
 
-// The orders whose results the branch of this one holds and no main line does, itself the last: those of its series that
-// joined up to its place, or the order alone.
+// The orders whose results the branch of this one holds and no main line does, in the order they joined, itself the last;
+// or the order alone.
 export function heldBy(db: Database, order: OrderRow): OrderRow[] {
   const place = placeInSeries(db, order.orderId);
   if (!place || place.joinedAt === null) return [order];
-  return membersOf(db, place.seriesId).flatMap((m) => {
-    if (m.orderId === order.orderId) return [order];
-    const row = m.joined && m.state !== 'closed' && m.place < place.place ? getOrderById(db, m.orderId) : undefined;
-    return row ? [row] : [];
-  });
+  const line = openLine(membersOf(db, place.seriesId)).filter((m) => m.orderId !== order.orderId && (m.line ?? 0) < (place.line ?? 0));
+  return [...line.flatMap((m) => getOrderById(db, m.orderId) ?? []), order];
 }
+
+const listed = (places: readonly number[]): string => (places.length === 1 ? `order ${places[0] ?? ''}` : `orders ${places.slice(0, -1).join(', ')} and ${places.at(-1) ?? ''}`);
+
+// Orders of a series by their numbers, in words.
+export const byPlace = (orders: readonly Pick<Member, 'place'>[]): string => listed(orders.map((o) => o.place).sort((a, b) => a - b));
 
 // Why an order of a series that waits for nothing of its own does wait, and what the owner does about it; null where that
 // is not so. The words follow from where the series stands now, not from what was so when the order began to wait.
@@ -125,30 +161,37 @@ export function seriesWait(db: Database, row: OrderRow): { waiting: WaitingReaso
   const joined = place.joinedAt !== null && row.state === 'waiting_for_person' && row.pendingDecision === null;
   if (!before && !joined) return null;
   const now = standingOf(db, seriesId);
-  if (now.kind === 'turn' && now.order.orderId === row.orderId) return null;
+  if (now.turns.some((m) => m.orderId === row.orderId)) return null;
   const others = `How the series stands: vigivela series ${seriesId}`;
-  if (now.kind === 'held' && toldAt(now)?.orderId === row.orderId) {
-    const go = now.next === null ? 'offer what is done' : `go on with order ${now.next.place}`;
-    const add = `vigivela series add ${seriesId} "<what to do first>"`;
-    return now.why === 'look'
+  const stop = now.stops.find((s) => toldAt(s, now.last)?.orderId === row.orderId);
+  if (stop) {
+    const { at, why, holds } = stop;
+    const which = now.stops.length > 1 ? ` --order ${at.orderId}` : '';
+    const go = holds.length === 0 ? 'offer what is done' : `go on with ${byPlace(holds)}`;
+    const add = `vigivela series add ${seriesId} "<what to do first>"${which}`;
+    return why === 'look'
       ? {
-          waiting: { cause: 'series_look', detail: `The series is done up to here (order ${place.place}), and you wanted to look at it before it goes on.` },
-          person: `Look at it: vigivela open ${row.orderId}. Then ${go}: vigivela series go-on ${seriesId}. To have something changed first: ${add}.`,
+          waiting: { cause: 'series_look', detail: `Order ${at.place} of the series is done, and you wanted to look at it before what depends on it begins.` },
+          person: `Look at it: vigivela open ${row.orderId}. Then ${go}: vigivela series go-on ${seriesId}${which}. To have something changed first: ${add}.`,
           service: '',
         }
       : {
-          waiting: { cause: 'series_held', detail: `Order ${now.at.place} of the series (${now.at.orderId}) ended as ${now.at.outcome ?? 'closed'}, and what comes after it may count on it.` },
-          person: `To have another order do it: ${add}. To ${go} without it: vigivela series go-on ${seriesId}. To give the series up: vigivela series cancel ${seriesId} "<reason>".`,
+          waiting: { cause: 'series_held', detail: `Order ${at.place} of the series (${at.orderId}) ended as ${at.outcome ?? 'closed'}, and ${holds.length === 0 ? 'the others are done' : `${byPlace(holds)} ${holds.length === 1 ? 'depends' : 'depend'} on it`}.` },
+          person: `To have another order do it: ${add}. To ${go} without it: vigivela series go-on ${seriesId}${which}. To give the series up: vigivela series cancel ${seriesId} "<reason>".`,
           service: '',
         };
   }
-  return joined
-    ? { waiting: { cause: 'in_series', detail: 'Its result passed. It is merged together with the other orders of its series.' }, person: null, service: `Offer the whole series when its last order has passed. ${others}` }
-    : { waiting: { cause: 'series_turn', detail: `It is number ${place.place} of its series and begins when the ones before it are done.` }, person: null, service: `Begin when its turn comes. ${others}` };
+  if (joined) return { waiting: { cause: 'in_series', detail: 'Its result passed. It is merged together with the other orders of its series.' }, person: null, service: `Offer the whole series when all its orders are done. ${others}` };
+  const waitsFor = needsOf(membersOf(db, seriesId), place).filter((m) => !m.joined && !isClosed(m));
+  return {
+    waiting: { cause: 'series_turn', detail: waitsFor.length > 0 ? `It depends on ${byPlace(waitsFor)} of its series and begins when ${waitsFor.length === 1 ? 'that is' : 'those are'} done.` : 'What it depends on in its series waits for your word first.' },
+    person: null,
+    service: `Begin when its turn comes. ${others}`,
+  };
 }
 
-// A stop is told once, at the order it is about: the one to look at, or else the one that is kept waiting.
-export const toldAt = (held: Extract<Standing, { kind: 'held' }>): Member | null => (held.why === 'look' ? held.at : (held.next ?? held.last));
+// A stop is told once, at the order it is about: the one to look at, or else one that is kept waiting.
+export const toldAt = (stop: Stop, last: Member | null): Member | null => (stop.why === 'look' ? stop.at : (stop.holds[0] ?? last));
 
 export interface ClosesWith {
   outcome: Extract<ClosureOutcome, 'succeeded' | 'cancelled'>;

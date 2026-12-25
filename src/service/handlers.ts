@@ -47,7 +47,7 @@ import {
 } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type OrderId, type ProjectId } from '../core/ids.ts';
-import { pathsNotToTouch } from '../core/order-form.ts';
+import { FormError, pathsNotToTouch, relationIn, type Relation } from '../core/order-form.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
@@ -469,9 +469,26 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
   if (act) act.projectId = project.projectId;
   const delivery = deliveryOf(db, project.projectId);
   const orderId = newOrderId();
+  standsAlone(params.request);
   // A request that was answered before gets its answer again, whatever became of the repository since.
   if (delivery.way === 'directory' || findRequest(db, project.projectId, params.requestId)) return placeOrder(ctx, params, via, act, project, orderId, null);
   return planOrder(ctx, project.projectId, delivery, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+}
+
+// An order that is placed by itself speaks of no other one: what it says of them would be dropped without a word.
+function standsAlone(request: string): void {
+  const { partOf, dependsOn } = relationOf(request);
+  if (partOf === null && dependsOn.length === 0) return;
+  throw new VigivelaError('invalid_request', `Nothing was placed: the order says under "${partOf === null ? 'Depends on' : 'Part of'}" how it stands to others. Orders of one feature are placed in one go: vigivela submit --file <form> <form>... To add it to a series that is under way: vigivela series add <series> --file <form>.`);
+}
+
+export function relationOf(request: string): Relation {
+  try {
+    return relationIn(request);
+  } catch (error) {
+    if (error instanceof FormError) throw new VigivelaError('invalid_request', `Nothing was placed. ${error.message}`);
+    throw error;
+  }
 }
 
 export interface OrderPlan {
@@ -480,17 +497,34 @@ export interface OrderPlan {
   remote?: ProjectRemote;
 }
 
-// Where a new order is to work: a branch of its own from the main line, as it is at the remote where the results go to one.
-export async function planOrder(ctx: ServiceContext, projectId: ProjectId, delivery: Exclude<DeliveryChoice, { way: 'directory' }>, orderId: OrderId): Promise<OrderPlan> {
-  if (delivery.way === 'branch') return ctx.engine.trees.plan(projectId, delivery.mainLine, orderId);
-  let notFetched: string | null = null;
-  const from = async (root: string): Promise<string> => {
-    const start = await ctx.engine.requests.start(root, delivery);
-    notFetched = start.notFetched;
-    return start.commit;
-  };
-  const { tree, start } = await ctx.engine.trees.plan(projectId, delivery.mainLine, orderId, from);
-  return { tree, start: { ...start, notFetched }, remote: delivery.remote };
+export type BranchDelivery = Exclude<DeliveryChoice, { way: 'directory' }>;
+
+// Where new orders are to work: each on a branch of its own from the main line, as it is at the remote where the results
+// go to one. The remote is asked once for all of them.
+export async function planOrders(ctx: ServiceContext, projectId: ProjectId, delivery: BranchDelivery, orderIds: readonly OrderId[]): Promise<OrderPlan[]> {
+  const { trees, requests } = ctx.engine;
+  let asked: ReturnType<typeof requests.start> | undefined;
+  const plans: OrderPlan[] = [];
+  for (const orderId of orderIds) {
+    if (delivery.way === 'branch') {
+      plans.push(await trees.plan(projectId, delivery.mainLine, orderId));
+      continue;
+    }
+    let notFetched: string | null = null;
+    const { tree, start } = await trees.plan(projectId, delivery.mainLine, orderId, async (root) => {
+      const found = await (asked ??= requests.start(root, delivery));
+      notFetched = found.notFetched;
+      return found.commit;
+    });
+    plans.push({ tree, start: { ...start, notFetched }, remote: delivery.remote });
+  }
+  return plans;
+}
+
+export async function planOrder(ctx: ServiceContext, projectId: ProjectId, delivery: BranchDelivery, orderId: OrderId): Promise<OrderPlan> {
+  const [plan] = await planOrders(ctx, projectId, delivery, [orderId]);
+  if (plan === undefined) throw new Error('An order without a plan.');
+  return plan;
 }
 
 function placeOrder(
@@ -521,26 +555,31 @@ function placeOrder(
     }
 
     const now = ctx.now();
-    const order = receiveOrder(db, { orderId, projectId: project.projectId, requester: params.requester, request: params.request, via }, now);
-    if (plan) insertOrderTree(db, plan.tree);
-    if (plan?.remote) insertOrderRequest(db, orderId, plan.remote);
-    act?.record(db, { requestId: params.requestId }, { orderId: order.orderId });
-    const notFound = notInProject(project.root, params.request);
-    const response: SubmissionResult = {
-      schemaVersion: SCHEMA_VERSION,
-      projectId: order.projectId,
-      orderId: order.orderId,
-      revision: order.revision,
-      stateVersion: order.stateVersion,
-      state: order.state,
-      ...(plan ? { startsFrom: plan.start } : {}),
-      ...(notFound.length > 0 ? { notFound } : {}),
-    };
+    const response = putOrder(db, project, { orderId, request: params.request, requester: params.requester, via }, plan, now);
+    act?.record(db, { requestId: params.requestId }, { orderId });
     recordRequest(db, project.projectId, params.requestId, 'order.submit', paramsDigest, JSON.stringify(response), now);
     return response;
   });
   ctx.engine.kick(result.orderId);
   return result;
+}
+
+// Put an order that stands alone on record, with its place in the repository. Call inside transaction().
+export function putOrder(db: Database, project: ProjectRow, from: { orderId: OrderId; request: string; requester: string | null; via: Interface | null }, plan: OrderPlan | null, now: string): SubmissionResult {
+  const order = receiveOrder(db, { ...from, projectId: project.projectId }, now);
+  if (plan) insertOrderTree(db, plan.tree);
+  if (plan?.remote) insertOrderRequest(db, order.orderId, plan.remote);
+  const notFound = notInProject(project.root, from.request);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId: order.projectId,
+    orderId: order.orderId,
+    revision: order.revision,
+    stateVersion: order.stateVersion,
+    state: order.state,
+    ...(plan ? { startsFrom: plan.start } : {}),
+    ...(notFound.length > 0 ? { notFound } : {}),
+  };
 }
 
 // Put a new order on record. Call inside transaction().

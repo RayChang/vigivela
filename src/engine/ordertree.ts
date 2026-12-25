@@ -13,12 +13,13 @@ import type { OrderPlace, OrderStart } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { landingPath } from '../core/workspace.ts';
 import type { Database } from '../store/database.ts';
-import { markTreeReady, markTreeRemoved, orderRequestOf, orderTreeOf, recordKept, requestView, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
+import { markMoved, markTreeReady, markTreeRemoved, orderRequestOf, orderTreeOf, recordKept, requestView, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
 import { getRevision, listOrderAttempts } from '../store/engine.ts';
 import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
-import { addOrderTree, branchRef, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, rolledUp, takeIn, type CommitResult, type Inspect, type JoinResult, type TakeResult } from './repository.ts';
+import { placeInSeries } from '../store/series.ts';
+import { addOrderTree, branchRef, changeIn, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
 import { mainThere, seenThere } from './remote.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
@@ -125,6 +126,7 @@ export class OrderTrees {
     if (!tree || tree.removedAt !== null) return;
     if (tree.readyAt !== null) {
       if (!existsSync(filesIn(tree))) throw new Error(`the order's directory ${filesIn(tree)} is gone`);
+      await this.settle(order);
       return;
     }
     const root = projectRoot(this.db, order.projectId);
@@ -149,14 +151,36 @@ export class OrderTrees {
     });
   }
 
+  // What the order's commits come to on top of `onto`, the end of its series' line of results. Nothing is moved yet: that
+  // is put on record first (recordMove), and `settle` does it.
+  putOnto(order: OrderRow, commit: string, onto: string): Promise<PutOnto> {
+    const tree = this.treeOf(order.orderId);
+    return this.inTurn(tree.gitDir, () => putOnto(projectRoot(this.db, order.projectId), join(this.base, order.orderId, 'onto'), { base: tree.base, commit, onto, prefix: tree.prefix }));
+  }
+
+  // Set the order's directory to the commit its work was put on record as, where that is still to be done.
+  async settle(order: Pick<OrderRow, 'orderId'>): Promise<void> {
+    const tree = this.treeOf(order.orderId);
+    const { movesTo } = tree;
+    if (movesTo === null) return;
+    await this.inTurn(tree.gitDir, () => setTree(tree.tree, movesTo));
+    markMoved(this.db, order.orderId);
+  }
+
+  // What the commits of an order after `base` changed in some files of the project.
+  changeIn(order: Pick<OrderRow, 'projectId'>, base: string, commit: string, files: readonly string[]): Promise<string> {
+    return changeIn(projectRoot(this.db, order.projectId), base, commit, files);
+  }
+
   // Commit on the order's branch what the order made and nothing else. Where the branch goes to a remote, `inspect`
-  // looks at the change first, and the commits that were not sent yet become one with it.
+  // looks at the change first. There and in a series, the commits that were not sent yet become one with it.
   commit(order: OrderRow, { unfinished = false, inspect = null }: { unfinished?: boolean; inspect?: Inspect | null } = {}): Promise<CommitResult> {
     const tree = this.treeOf(order.orderId);
     const goal = getRevision(this.db, order.orderId, order.revision)?.workOrder.goal ?? order.originalRequest;
     const request = orderRequestOf(this.db, order.orderId);
     const commit = (): Promise<CommitResult> => commitPaths(filesIn(tree), this.written(tree), commitMessage(goal, order.orderId, unfinished), inspect);
-    return this.inTurn(tree.gitDir, () => (request ? rolledUp(tree.tree, request.there ?? request.sent ?? tree.base, commit) : commit()));
+    const asOne = request !== undefined || placeInSeries(this.db, order.orderId) !== undefined;
+    return this.inTurn(tree.gitDir, () => (asOne ? rolledUp(tree.tree, request?.there ?? request?.sent ?? tree.base, commit) : commit()));
   }
 
   // Bring into the order's branch what somebody else added to it at the remote. git refuses where it would touch what

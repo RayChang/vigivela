@@ -36,6 +36,7 @@ test.skipIf(!hasScript)('in a terminal submit asks, shows the form, takes the ye
         ],
         execute: [{ respond: 'artifacts', files: [{ path: 'result.txt', content: 'done\n' }] }],
       },
+      { match: 'A small page', intake: [{ respond: 'proposal', proposal: proposal() }], execute: [] },
       { match: 'Something slow', intake: [{ respond: 'wait' }], execute: [] },
     ]),
     { 'old/a.txt': 'x\n' },
@@ -69,6 +70,20 @@ test.skipIf(!hasScript)('in a terminal submit asks, shows the form, takes the ye
   const left = /Order (ord_\w+) goes on without you/.exec(await slow.waitFor(/Order ord_\w+ goes on without you/))?.[1] ?? '';
   await slow.end();
   assert.equal((await status(d, left)).state, 'draft');
+
+  // Several in one go: it stays with one after the other, by the names of their files.
+  writeFileSync(join(d.project, 'small.md'), '# Goal\nA small page\n');
+  writeFileSync(join(d.project, 'slow.md'), '# Goal\nSomething slow\n');
+  const both = openTerminal(d.sb, d.project, ['submit', '--file', 'small.md', 'slow.md']);
+  await both.waitFor(/Order ord_\w+: small, by itself\r?\nOrder ord_\w+: slow, by itself\r?\nStay for a moment: .* the orders go on\.\)\r?\n\r?\nOrder ord_\w+: small\r?\n/);
+  await both.waitFor('Start the work? [y/N] ');
+  both.send('n\n');
+  await both.waitFor(/Not started\. To start it later: [^]*\r?\nOrder ord_\w+: slow\r?\n[^]*is drafting the work order/);
+  both.send('\x03');
+  await both.waitFor(/Order ord_\w+ goes on without you/);
+  assert.equal((await both.end()).code, 0);
+  const wrong = await runCli(d.sb, d.project, ['submit', '--file', 'small.md', 'slow.md', '--look-after', 'big']);
+  assert.match(wrong.stderr, /"big" is none: small, slow\./);
 
   // Outside a terminal it answers at once, as before; and a form that is not filled in places nothing.
   assert.equal((await runCli(d.sb, d.project, ['submit', 'Something slow again', '--json'])).json<SubmissionResult>().state, 'received');

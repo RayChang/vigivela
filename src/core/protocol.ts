@@ -3,6 +3,7 @@
 // so that the service can ask the kernel which process opened each connection (src/service/peer.ts). Protocol 1 was
 // JSON over HTTP, one POST /rpc/<method> per call: a request that begins as HTTP gets the health, once, in HTTP.
 // Parameters are validated here, at the service boundary.
+import type { NamedForm } from './arrange.ts';
 import { REQUEST_PROGRAMS, type DeliveryChoice, type HostingService, type RequestProgram } from './contracts.ts';
 import { VigivelaError } from './errors.ts';
 import { isClientIdShape } from './ids.ts';
@@ -54,7 +55,9 @@ export const RPC_METHODS = [
   'logout.cancel',
   'tryout.run',
   'order.submit',
-  // Orders that build on each other (engine/series.ts): placed at once, shown, and what the owner does about them.
+  // Several orders in one go, each of which says how it stands to the others (core/arrange.ts): `OrdersPlaced`.
+  'orders.submit',
+  // The orders of one feature (engine/series.ts): placed at once, one after another, shown, and what the owner does about them.
   'series.submit',
   'series.show',
   'series.go-on',
@@ -222,6 +225,16 @@ export interface SeriesSubmitParams {
   requester: string | null;
 }
 
+export const MAX_ORDERS_AT_ONCE = 20;
+const MAX_FORM_NAME_CHARS = 255;
+
+export interface OrdersSubmitParams {
+  cwd: string;
+  forms: NamedForm[];
+  requestId: string;
+  requester: string | null;
+}
+
 export interface SeriesShowParams {
   cwd: string;
   // Null for all of the project.
@@ -229,9 +242,11 @@ export interface SeriesShowParams {
 }
 
 // What the owner does about a series. `text` is the request of an added order, or the reason of a cancellation; null for go-on.
+// `orderId`: which stop is meant, by the order the series has stopped at; null where there is one, or none.
 export interface SeriesActParams {
   cwd: string;
   seriesId: string;
+  orderId: string | null;
   text: string | null;
   requestId: string;
   requester: string | null;
@@ -512,6 +527,23 @@ export function parseSeriesSubmitParams(raw: unknown): SeriesSubmitParams {
   };
 }
 
+export function parseOrdersSubmitParams(raw: unknown): OrdersSubmitParams {
+  const obj = asObject(raw);
+  const { forms } = obj;
+  if (!Array.isArray(forms) || forms.length === 0 || forms.length > MAX_ORDERS_AT_ONCE) throw invalid(`1 to ${MAX_ORDERS_AT_ONCE} orders are placed in one go.`);
+  return {
+    cwd: absPath(obj, 'cwd'),
+    forms: forms.map((f: unknown) => {
+      const form = asObject(f);
+      const name = str(form, 'name').trim();
+      if (name === '' || name.length > MAX_FORM_NAME_CHARS || /[\x00-\x1f\x7f]/.test(name)) throw invalid(`The name of an order must be 1-${MAX_FORM_NAME_CHARS} characters on one line.`);
+      return { name, request: requestOf(form, 'request'), lookAfter: form.lookAfter === true };
+    }),
+    requestId: clientId(obj, 'requestId'),
+    requester: requesterOf(obj),
+  };
+}
+
 export function parseSeriesShowParams(raw: unknown): SeriesShowParams {
   const obj = asObject(raw);
   return { cwd: absPath(obj, 'cwd'), seriesId: (obj.seriesId ?? null) === null ? null : clientId(obj, 'seriesId') };
@@ -523,6 +555,7 @@ export function parseSeriesActParams(method: 'series.go-on' | 'series.add' | 'se
   return {
     cwd: absPath(obj, 'cwd'),
     seriesId: clientId(obj, 'seriesId'),
+    orderId: method === 'series.cancel' || (obj.orderId ?? null) === null ? null : clientId(obj, 'orderId'),
     text: method === 'series.go-on' ? null : requestOf(obj, 'text'),
     requestId: clientId(obj, 'requestId'),
     requester: requesterOf(obj),

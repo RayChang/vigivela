@@ -67,7 +67,21 @@ export interface Placing {
   call: <T>(method: RpcMethod, params: unknown) => Promise<T>;
 }
 
-export async function stayUntilStarted(orderId: string, { cwd, requester, call }: Placing): Promise<void> {
+export interface PlacedOrder {
+  orderId: string;
+  // What it was called when it was placed with others.
+  name?: string;
+}
+
+// Stay with each of the orders until it has started, one after the other: the drafts of the others are made meanwhile.
+export async function stayUntilStarted(orders: readonly PlacedOrder[], placing: Placing): Promise<void> {
+  for (const [i, order] of orders.entries()) {
+    if (!(await stayWith(order, orders.slice(i + 1), i > 0, placing))) return;
+  }
+}
+
+// False where the owner left, or the service could not be asked: then there is no use in looking at the next one.
+async function stayWith({ orderId, name }: PlacedOrder, next: readonly PlacedOrder[], further: boolean, { cwd, requester, call }: Placing): Promise<boolean> {
   // Much of it was written by an agent: nothing in it may move the cursor or rewrite what stands above.
   const say = (text: string): void => void process.stdout.write(`${format.plain(text)}\n`);
   const everyMs = testTimes(process.env).wait_look_ms ?? LOOK_EVERY_MS;
@@ -84,14 +98,23 @@ export async function stayUntilStarted(orderId: string, { cwd, requester, call }
       return false;
     }
   };
-  const started = (): void => say(`Started. You can leave now. How far it is: vigivela status ${orderId}`);
+  const done = (text: string): true => {
+    say(text);
+    return true;
+  };
+  const left = (text: string): false => {
+    say(text);
+    return false;
+  };
+  const started = (): true => done(`Started.${next.length === 0 ? ' You can leave now.' : ''} How far it is: vigivela status ${orderId}`);
   let shown: WorkOrder | null = null;
   let doing = '';
   // Who does it is named once the call is made: that is no other thing being done.
   const nameless = (text: string): string => text.replace(/ \([^()]*\)/, '');
   process.on('SIGINT', leave);
   try {
-    say('Stay for a moment: what is unclear is asked now. (Ctrl+C leaves; the order goes on.)');
+    if (!further) say(`Stay for a moment: what is unclear is asked now. (Ctrl+C leaves; ${next.length === 0 ? 'the order goes' : 'the orders go'} on.)`);
+    if (name !== undefined) say(`\nOrder ${orderId}: ${name}`);
     for (;;) {
       const status = await call<OrderStatus>('order.status', { cwd, orderId });
       const stage = stageOf(status);
@@ -109,7 +132,7 @@ export async function stayUntilStarted(orderId: string, { cwd, requester, call }
         case 'question': {
           say(`\n${stage.text}\n  (${stage.expected})`);
           const answer = await askLines('Your answer, and then an empty line: ');
-          if (answer === null) return say(`\nOrder ${orderId} waits for your answer: vigivela reply ${orderId} "<answer>"`);
+          if (answer === null) return left(`\nOrder ${orderId} waits for your answer: vigivela reply ${orderId} "<answer>"`);
           await decide('order.reply', status.stateVersion, answer);
           doing = '';
           continue;
@@ -117,25 +140,25 @@ export async function stayUntilStarted(orderId: string, { cwd, requester, call }
         case 'approve': {
           if (status.waiting) say(status.waiting.detail);
           const yes = await yesNo('Start the work? [y/N] ', false);
-          if (yes !== true) return say(`Not started. To start it later: vigivela approve ${orderId}. To give it up: vigivela cancel ${orderId} "<reason>".`);
+          if (yes !== true) return (yes === null ? left : done)(`Not started. To start it later: vigivela approve ${orderId}. To give it up: vigivela cancel ${orderId} "<reason>".`);
           if (await decide('order.approve', status.stateVersion, null)) return started();
           continue;
         }
         case 'started':
           return started();
         case 'held':
-          return say(`Not started yet. ${status.waiting?.detail ?? ''}\n${status.nextAction.description}`.replace(/ +\n/, '\n'));
+          return done(`Not started yet. ${status.waiting?.detail ?? ''}\n${status.nextAction.description}`.replace(/ +\n/, '\n'));
         case 'closed':
           // An order can be over before it is looked at again.
-          return say(`The order is closed (${status.outcome ?? 'no outcome'}). What came of it: vigivela report ${orderId}`);
+          return done(`The order is closed (${status.outcome ?? 'no outcome'}). What came of it: vigivela report ${orderId}`);
       }
       await delay(everyMs, undefined, { signal: leaving.signal }).catch(() => {});
-      if (leaving.signal.aborted) return say(`\nOrder ${orderId} goes on without you. What it needs from you: vigivela status ${orderId}`);
+      if (leaving.signal.aborted) return left(`\n${[orderId, ...next.map((o) => o.orderId)].map((id) => `Order ${id} goes on without you. What it needs from you: vigivela status ${id}`).join('\n')}`);
     }
   } catch (error) {
     if (!(error instanceof VigivelaError)) throw error;
     // The order is on record whatever became of this look at it.
-    say(`\nOrder ${orderId} is saved, and could not be looked at further: ${error.message}\nHow far it is: vigivela status ${orderId}`);
+    return left(`\nOrder ${orderId} is saved, and could not be looked at further: ${error.message}\nHow far it is: vigivela status ${orderId}`);
   } finally {
     process.off('SIGINT', leave);
   }

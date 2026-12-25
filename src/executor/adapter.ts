@@ -105,6 +105,8 @@ export interface ExecutorRequest {
   // Set on rework: the review that returned the previous candidate, and why.
   priorReview: Review | null;
   returnReason: string | null;
+  // The worker's own change that did not go in beside another order's, as a patch: what `returnReason` asks to be made again.
+  setAside?: string;
   // Another way a resolver found for the block the work stopped at, for the
   // attempt after it; null otherwise, and during intake.
   priorResolution: { approach: string; evidence: string[] } | null;

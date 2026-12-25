@@ -29,6 +29,8 @@ import type {
   OrderList,
   OrderPlace,
   OrderRequest,
+  OrdersPlaced,
+  OrderStart,
   OrderStatus,
   PolicyRules,
   PolicyView,
@@ -194,8 +196,12 @@ function checkedBy({ check }: Criterion): string {
 }
 
 // What the order starts from, and what of the owner's work it does not see: said when it is placed, while it can still be put right.
-function startLines(s: NonNullable<SubmissionResult['startsFrom']>): string[] {
-  const lines = [`  works on the branch ${s.branch}, from ${s.mainLine}${s.notFetched === undefined ? '' : ' at the remote'} (commit ${s.commit.slice(0, 12)})`];
+const startLines = (s: OrderStart): string[] => [startsLine(s), ...lackLines(s)];
+
+const startsLine = (s: OrderStart): string => `  works on the branch ${s.branch}, from ${s.mainLine}${s.notFetched === undefined ? '' : ' at the remote'} (commit ${s.commit.slice(0, 12)})`;
+
+function lackLines(s: OrderStart): string[] {
+  const lines: string[] = [];
   if (s.notFetched) lines.push(`  that is ${s.mainLine} as it was fetched last: the remote could not be asked now (${s.notFetched.replace(/[.\s]*$/, '')})`);
   if (s.notPushed) lines.push(`  not in it, because you have not pushed them: ${s.notPushed} commit(s) of ${s.mainLine}`);
   if (s.notCommittedCount > 0) {
@@ -216,20 +222,23 @@ const SERIES_STANDS: Record<SeriesStanding, string> = {
   over: 'over',
 };
 
-function seriesLines(s: SeriesView): string[] {
+// `names`: what the orders were called when they were placed, where that was just now.
+function seriesLines(s: SeriesView, names: ReadonlyMap<string, string> = new Map()): string[] {
   const mark = (o: SeriesOrderView): string => (o.state === 'closed' ? (o.outcome ?? 'closed') : o.done ? 'done' : o.waiting?.cause === 'series_turn' ? 'waits for its turn' : o.state);
   const width = Math.max(...s.orders.map((o) => mark(o).length));
+  const called = (o: SeriesOrderView): string => (names.has(o.orderId) ? `${names.get(o.orderId)}: ` : '');
+  const notes = (o: SeriesOrderView): string => [...(o.dependsOn.length > 0 ? [`after ${inWords(o.dependsOn)}`] : []), ...(o.lookAfter ? ['you look after it'] : [])].map((note) => `  (${note})`).join('');
   const stands = s.needs !== null && (s.standing === 'working' || s.standing === 'turn') ? 'waits for you' : SERIES_STANDS[s.standing];
   return [
     `Series ${s.seriesId}: ${s.title}`,
     `  ${stands}`,
-    ...s.orders.map((o) => `  ${String(o.place).padStart(2)}  ${o.orderId}  ${mark(o).padEnd(width)}  ${oneLine(o.goal, 70)}${o.lookAfter ? '  (you look after it)' : ''}`),
+    ...s.orders.map((o) => `  ${String(o.place).padStart(2)}  ${o.orderId}  ${mark(o).padEnd(width)}  ${called(o)}${oneLine(o.goal, 70)}${notes(o)}`),
     ...(s.needs ? [`  next: ${s.needs.description}`] : []),
   ];
 }
 
 export function seriesList(l: SeriesList): string {
-  if (l.series.length === 0) return `No series in project ${l.projectId}. To place orders that build on each other: vigivela series submit "<title>" <form> <form>...`;
+  if (l.series.length === 0) return `No series in project ${l.projectId}. To place orders that build on each other: vigivela submit --file <form> <form>...`;
   return l.series.map((s) => seriesLines(s).join('\n')).join('\n\n');
 }
 
@@ -241,7 +250,24 @@ export function seriesPlaced(r: SeriesResult): string {
     ...seriesLines(series),
     ...(r.startsFrom ? startLines(r.startsFrom) : []),
     ...notThere(r.notFound),
-    `Each order begins by itself when the one before is done. How far it is: vigivela series ${series.seriesId}`,
+    howFar(series),
+  ].join('\n');
+}
+
+const inWords = (places: readonly number[]): string => places.join(', ').replace(/, (\d+)$/, ' and $1');
+
+const howFar = ({ seriesId }: SeriesView): string => `Each order begins by itself once those it depends on are done. How far it is: vigivela series ${seriesId}`;
+
+// Several orders placed in one go: each feature with its orders, and those that stand alone.
+export function ordersPlaced(r: OrdersPlaced): string {
+  const names = new Map(r.named.map(({ orderId, name }) => [orderId, name]));
+  const starts = [...r.series, ...r.orders].flatMap((o) => (o.startsFrom ? [o.startsFrom] : []));
+  const [first] = starts;
+  return [
+    ...r.series.flatMap((s) => [...seriesLines(s.series, names), ...(s.startsFrom ? [startsLine(s.startsFrom)] : []), ...notThere(s.notFound), `  ${howFar(s.series)}`]),
+    ...r.orders.flatMap((o) => [`Order ${o.orderId}: ${names.get(o.orderId) ?? ''}, by itself`, ...(o.startsFrom ? [startsLine(o.startsFrom)] : []), ...notThere(o.notFound)]),
+    // All of them start from the same place, and lack the same.
+    ...(first ? lackLines(first).map((line) => line.trimStart()).map((line) => `${line.charAt(0).toUpperCase()}${line.slice(1)}`) : []),
   ].join('\n');
 }
 

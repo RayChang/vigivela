@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addOrderTree, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, removeOrderTree, rolledUp, takeIn, type OrderTree } from '../../src/engine/repository.ts';
+import { addOrderTree, changeIn, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type OrderTree } from '../../src/engine/repository.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -330,4 +330,50 @@ test('two lines that clash are told by the files, with nothing written; what som
   const theirs = owner(p.top, 'rev-parse', 'HEAD');
   assert.deepEqual(await joinInto(p.at, theirs, 'what was added there'), { kind: 'joined', commit: theirs });
   assert.equal(read(p.files, 'c.txt'), 'c\n');
+});
+
+test('the commits of an order go on top of those of another as one, in a directory of their own; where both changed the same place, the other one\'s stays and the rest goes along', async () => {
+  const p = await place('app', { 'a.txt': 'one\ntwo\nthree\nfour\nfive\n', 'b.txt': 'b\n', 'c.txt': 'c\n', '.gitignore': '.env\n' });
+  const at = dirname(p.top);
+  const scratch = join(at, 'state/orders/ord_1/onto');
+  // Another order, from the same commit.
+  const other = join(at, 'other');
+  owner(p.top, 'worktree', 'add', '-q', '-b', 'other', other, p.at.branch);
+  put(join(other, 'app'), { 'a.txt': 'ONE\ntwo\nthree\nfour\nfive\n', 'b.txt': 'their b\n', 'their.txt': 'their\n' });
+  rmSync(join(other, 'app/c.txt'));
+  owner(other, 'add', '-A');
+  owner(other, 'commit', '-q', '-m', 'theirs');
+  const onto = owner(other, 'rev-parse', 'HEAD');
+  const main = owner(p.top, 'rev-parse', 'main');
+
+  put(p.files, { 'a.txt': 'one\ntwo\nthree\nfour\nFIVE\n' });
+  await commitPaths(p.files, ['a.txt'], 'Mine\n\nVigivela-Order: ord_1\n');
+  put(p.files, { 'mine.txt': 'mine\n' });
+  const { commit } = await commitPaths(p.files, ['mine.txt'], 'Mine\n\nVigivela-Order: ord_1\n');
+  put(p.files, { '.env': 'KEY=1\n', 'left.txt': 'by a check\n', 'b.txt': 'by a check\n' });
+  rmSync(p.hooked, { force: true });
+  const put1 = await putOnto(p.root, scratch, { base: main, commit, onto, prefix: 'app' });
+  assert.deepEqual([put1.clash, existsSync(p.hooked)], [[], false]);
+  assert.equal(owner(p.top, 'log', '--reverse', '--format=%s %(trailers:key=Vigivela-Order,valueonly,separator=)', `main..${put1.commit}`), 'theirs \nMine ord_1');
+  assert.equal(owner(p.top, 'show', `${put1.commit}:app/a.txt`), 'ONE\ntwo\nthree\nfour\nFIVE');
+  assert.deepEqual([existsSync(scratch), owner(p.at.tree, 'rev-parse', 'HEAD')], [false, commit], 'the order itself is where it was');
+  // Its directory follows: what a check left in the way goes, what is in nobody's way stays.
+  await setTree(p.at.tree, put1.commit);
+  assert.deepEqual(['b.txt', '.env', 'left.txt'].map((f) => readFileSync(join(p.files, f), 'utf8')), ['their b\n', 'KEY=1\n', 'by a check\n']);
+  assert.equal(owner(p.top, 'rev-parse', p.at.branch), put1.commit);
+
+  // A clash: in a file both changed, and in one the other removed.
+  owner(p.at.tree, 'reset', '-q', '--hard', main);
+  put(p.files, { 'b.txt': 'my b\n', 'c.txt': 'my c\n', 'mine.txt': 'mine\n' });
+  const mine = (await commitPaths(p.files, ['b.txt', 'c.txt', 'mine.txt'], 'Mine\n')).commit;
+  const put2 = await putOnto(p.root, scratch, { base: main, commit: mine, onto, prefix: 'app' });
+  assert.deepEqual(put2.clash, ['b.txt', 'c.txt']);
+  assert.equal(owner(p.top, 'diff', '--name-status', onto, put2.commit), 'A\tapp/mine.txt');
+  assert.match(await changeIn(p.root, main, mine, put2.clash), /-b\n\+my b\n[\s\S]*-c\n\+my c\n/);
+  // Nothing of it is left, or it was there already.
+  owner(p.at.tree, 'reset', '-q', '--hard', main);
+  put(p.files, { 'b.txt': 'their b\n' });
+  const same = (await commitPaths(p.files, ['b.txt'], 'Mine\n')).commit;
+  assert.deepEqual(await putOnto(p.root, scratch, { base: main, commit: same, onto, prefix: 'app' }), { commit: onto, clash: [] });
+  assert.equal(owner(p.top, 'worktree', 'list', '--porcelain').includes('onto'), false);
 });

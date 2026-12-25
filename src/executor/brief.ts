@@ -402,7 +402,7 @@ export const PROPOSAL_RULES = `A proposal holds:
   - file_exists (give "path"), text_contains or text_absent (give "path" and "text"): the service runs these on the delivered files.
   - command (give "name"): a registered check from the list below, by its name. You cannot define a command.
   - human (give "instructions"): someone looks. Write the instructions for the owner of the project, who may not read code: what to open and do, and what they should see then, in everyday words and in the language of the request. Use it only where nothing above can show it. Set "needsPerson" to true only when a person, and not a reviewer who follows a written procedure, must judge it.
-  The request may be a filled form. Then each line under "Done looks like" becomes at least one criterion, checked as "Check your work" says, and what stands under "Avoid" becomes a constraint.
+  The request may be a filled form. Then each line under "Done looks like" becomes at least one criterion, checked as "Check your work" says, and what stands under "Avoid" becomes a constraint. "Part of" and "Depends on" say how the order stands to others placed with it: the service sees to that, and nothing in the proposal comes of them.
   Prefer checks the service can run, and make them ones that fail on the project as it is now and pass only when the work is done. Write no criterion that only certain files are changed: the service itself brings nothing in from outside the deliverables.
 - stopConditions: conditions under which the work must stop and go back to the person. May be empty.
 
@@ -413,7 +413,7 @@ export function checksSection(request: Pick<ExecutorRequest, 'checks'>): string 
   return section('Registered checks you may name', lines.length === 0 ? 'None are registered for this project.' : lines.join('\n'));
 }
 
-const EARLIER_RULE = `This work is one of a series and starts from what the orders before it made. The service checks the points of those orders again after this one, under the IDs that start with "earlier:", so what they say has to stay true. Write no criterion under such an ID. Only where the request itself is meant to undo one of them, or cannot be done without that, does the proposal name it under "replaces", with the reason.`;
+const EARLIER_RULE = `This work is one of a series and starts from what the orders done before it made. The service checks the points of those orders again after this one, under the IDs that start with "earlier:", so what they say has to stay true. Write no criterion under such an ID. Only where the request itself is meant to undo one of them, or cannot be done without that, does the proposal name it under "replaces", with the reason.`;
 
 // What the orders before this one were checked for, for the one who drafts.
 export function earlierSection(request: Pick<ExecutorRequest, 'earlier'>): string[] {
@@ -465,6 +465,7 @@ export function returnedSection(request: ExecutorRequest): string[] {
   }
   for (const left of request.priorReview?.leftOut ?? []) lines.push(`Your change to ${left.path} was left out (${left.reason}): ${left.detail}`);
   const parts = lines.length > 0 ? [section('Why the previous result was sent back', lines.join('\n'))] : [];
+  if (request.setAside) parts.push(section('The change of yours that is not in those files now', `A patch against what stood there when you began. Use it to see what you meant; the files hold more now.\n\n${request.setAside}`));
   // What a separate look at the block found: another way, to be tried inside the agreement.
   const found = request.priorResolution;
   if (found) {

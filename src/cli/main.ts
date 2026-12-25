@@ -27,6 +27,7 @@ import {
   type ObservationResult,
   type OpenView,
   type OrderList,
+  type OrdersPlaced,
   type OrderStatus,
   type PolicyView,
   type PushResult,
@@ -35,15 +36,16 @@ import {
   type SubmissionResult,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
+import { nameOfForm, sameWords } from '../core/arrange.ts';
 import { EMPTY_FORM, FormError, requestFromForm } from '../core/order-form.ts';
 import { resolvePaths } from '../core/paths.ts';
-import { MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
+import { MAX_ORDERS_AT_ONCE, MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
 import { runPage } from './open.ts';
-import { stayUntilStarted } from './placing.ts';
+import { stayUntilStarted, type PlacedOrder } from './placing.ts';
 import { askInit, type WhereAnswers } from './where.ts';
 import { pushHere } from './push.ts';
 import { cmdSkill } from './skill.ts';
@@ -220,7 +222,8 @@ Usage:
       which keeps your text beside it. --remove takes it away. It stays on
       this machine: git leaves it out.
   vigivela submit "<request>" [--request-id <id>] [--json]
-  vigivela submit --file <path> [--request-id <id>] [--json]
+  vigivela submit --file <form> [<form>...] [--look-after <name>]...
+          [--request-id <id>] [--json]
   vigivela submit --form
       Save a request as a new order in the current project and return its ID.
       One sentence is enough: the AI fills in the form of an order (goal,
@@ -232,21 +235,31 @@ Usage:
       leaves earlier, and the order goes on. Outside a terminal it returns at
       once. Reusing --request-id with the same request returns the original
       order.
+      Several forms are placed in one go, or none of them. The form says how
+      an order stands to the others: "Part of" names the feature it is a part
+      of, "Depends on" the orders that have to be done before it, by the names
+      of their files. An order begins as soon as those are done, from their
+      results; orders that do not depend on each other are worked at the same
+      time. The orders of a feature are a series: what they made goes in
+      together, as one pull or merge request, or one "take". An order that
+      names no feature stands alone. --look-after <name> holds up what depends
+      on that order until you have looked at its result. "Part of" needs
+      orders with a branch of their own (vigivela init --deliver).
   vigivela series submit "<title>" <form> <form>... [--look-after <n>]...
           [--request-id <id>] [--json]
-      Place orders that build on each other, each a filled form in a file (see
-      "submit --form"), in the order they are to be worked. They are worked one
-      after another, each from the result of the one before, and what they made
-      goes in together: one pull or merge request, or one "take", when the last
-      has passed. --look-after <n> stops the series after the nth order, for you
-      to look. Only where results go to branches (vigivela init --deliver).
+      Place a series of which each order depends on the one before, in the
+      order they are to be worked, without saying so in the forms ("submit
+      --file" places orders that say it). --look-after <n> stops the series
+      after the nth order, for you to look.
   vigivela series [<seriesId>] [--json]
       Show the series of the current project, or one of them: where it stands,
       its orders, and what it needs from you.
-  vigivela series go-on <seriesId>
+  vigivela series go-on <seriesId> [--order <orderId>]
       Have a series go on that stopped for your look, or because an order ended
-      without a result.
+      without a result. --order names the order it has stopped at, where it has
+      at more than one.
   vigivela series add <seriesId> "<request>" | --file <form>
+          [--order <orderId>]
       Add an order: to have something changed that an earlier one made, or to
       take the place of one that ended without a result. It comes last, or next
       where the series has stopped.
@@ -707,27 +720,48 @@ async function cmdSubmit(args: string[]): Promise<number> {
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, form: { type: 'boolean' }, file: { type: 'string' } },
+      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, form: { type: 'boolean' }, file: { type: 'string', multiple: true }, 'look-after': { type: 'string', multiple: true } },
     }),
   );
+  const { file, 'look-after': looks = [] } = values;
   if (values.form) {
-    if (positionals.length > 0 || values.file !== undefined || values['request-id'] !== undefined || values.json) throw new VigivelaError('usage', '--form only prints an empty form, and goes with nothing else.');
+    if (positionals.length > 0 || file !== undefined || looks.length > 0 || values['request-id'] !== undefined || values.json) throw new VigivelaError('usage', '--form only prints an empty form, and goes with nothing else.');
     process.stdout.write(EMPTY_FORM);
     return EXIT.ok;
   }
-  if (values.file === undefined ? positionals.length !== 1 : positionals.length !== 0) {
-    throw new VigivelaError('usage', 'Pass the request as one quoted argument, vigivela submit "<request>", or a filled form, vigivela submit --file <path>.');
+  // Every path after --file is a form.
+  const paths = file === undefined ? [] : [...file, ...positionals];
+  if (paths.length === 0 && positionals.length !== 1) {
+    throw new VigivelaError('usage', 'Pass the request as one quoted argument, vigivela submit "<request>", or filled forms, vigivela submit --file <form> [<form>...].');
   }
-  const request = values.file === undefined ? (positionals[0] ?? '') : formIn(values.file);
-  const result = await call<SubmissionResult>('order.submit', {
-    cwd: process.cwd(),
-    request,
-    requestId: values['request-id'] ?? `cli-${randomUUID()}`,
-    requester: currentUser(),
-  });
-  emit(values.json ?? false, result, () => format.submission(result));
-  if (!values.json && process.stdin.isTTY && process.stdout.isTTY) await stayUntilStarted(result.orderId, { cwd: process.cwd(), requester: currentUser(), call });
+  if (paths.length > MAX_ORDERS_AT_ONCE) throw new VigivelaError('usage', `At most ${MAX_ORDERS_AT_ONCE} orders are placed in one go, and these are ${paths.length}.`);
+  if (paths.length < 2 && looks.length > 0) throw new VigivelaError('usage', '--look-after names one of several orders placed in one go: what depends on it waits until you have looked. The result of a single order waits for you anyway.');
+  const json = values.json ?? false;
+  const common = { cwd: process.cwd(), requestId: values['request-id'] ?? `cli-${randomUUID()}`, requester: currentUser() };
+  if (paths.length < 2) {
+    const [path] = paths;
+    const request = path === undefined ? (positionals[0] ?? '') : formIn(path);
+    const result = await call<SubmissionResult>('order.submit', { ...common, request });
+    emit(json, result, () => format.submission(result));
+    await stay(json, [{ orderId: result.orderId }], common);
+    return EXIT.ok;
+  }
+  const forms = paths.map((path) => ({ name: nameOfForm(path), request: formIn(path), lookAfter: false }));
+  for (const look of looks) {
+    const form = forms.find(({ name }) => sameWords(name, nameOfForm(look)));
+    if (form === undefined) throw new VigivelaError('usage', `--look-after takes the name of one of these orders, and "${look}" is none: ${forms.map(({ name }) => name).join(', ')}.`);
+    form.lookAfter = true;
+  }
+  const result = await call<OrdersPlaced>('orders.submit', { ...common, forms });
+  emit(json, result, () => format.ordersPlaced(result));
+  const later = new Set<string>(result.series.flatMap((s) => s.series.orders.filter((o) => o.dependsOn.length > 0).map((o) => o.orderId)));
+  await stay(json, result.named.filter(({ orderId }) => !later.has(orderId)), common);
   return EXIT.ok;
+}
+
+// In a terminal the command stays with what was placed until the work starts.
+async function stay(json: boolean, orders: readonly PlacedOrder[], { cwd, requester }: { cwd: string; requester: string | null }): Promise<void> {
+  if (!json && process.stdin.isTTY && process.stdout.isTTY) await stayUntilStarted(orders, { cwd, requester, call });
 }
 
 const SERIES_USAGE = 'Usage: vigivela series [<seriesId>], or vigivela series submit | go-on | add | cancel (see "vigivela help").';
@@ -738,7 +772,7 @@ async function cmdSeries(args: string[]): Promise<number> {
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, file: { type: 'string' }, 'look-after': { type: 'string', multiple: true } },
+      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, file: { type: 'string' }, 'look-after': { type: 'string', multiple: true }, order: { type: 'string' } },
     }),
   );
   const json = values.json ?? false;
@@ -749,6 +783,7 @@ async function cmdSeries(args: string[]): Promise<number> {
   const looks = values['look-after'];
   if (looks !== undefined && action !== 'submit') throw new VigivelaError('usage', '--look-after belongs to "vigivela series submit".');
   if (values.file !== undefined && action !== 'add') throw new VigivelaError('usage', '--file belongs to "vigivela series add". "series submit" takes the forms by their paths.');
+  if (values.order !== undefined && action !== 'go-on' && action !== 'add') throw new VigivelaError('usage', '--order belongs to "vigivela series go-on" and "vigivela series add": it names the order the series has stopped at.');
   if (action === 'submit') {
     const [title, ...forms] = rest;
     if (title === undefined || forms.length < MIN_SERIES_ORDERS || forms.length > MAX_SERIES_ORDERS) {
@@ -761,16 +796,16 @@ async function cmdSeries(args: string[]): Promise<number> {
     const result = await call<SeriesResult>('series.submit', { cwd, title, orders, requestId, requester });
     emit(json, result, () => format.seriesPlaced(result));
     const first = result.series.orders[0];
-    if (!json && first && process.stdin.isTTY && process.stdout.isTTY) await stayUntilStarted(first.orderId, { cwd, requester, call });
+    if (first) await stay(json, [first], { cwd, requester });
     return EXIT.ok;
   }
   if (action === 'go-on' || action === 'add' || action === 'cancel') {
     const [seriesId, said, ...more] = rest;
     const text = action === 'add' && values.file !== undefined && said === undefined ? formIn(values.file) : said;
     if (seriesId === undefined || more.length > 0 || (action === 'go-on') !== (text === undefined) || (values.file !== undefined && said !== undefined)) {
-      throw new VigivelaError('usage', action === 'go-on' ? 'Usage: vigivela series go-on <seriesId>.' : action === 'add' ? 'Usage: vigivela series add <seriesId> "<request>", or --file <form>.' : 'Usage: vigivela series cancel <seriesId> "<reason>".');
+      throw new VigivelaError('usage', action === 'go-on' ? 'Usage: vigivela series go-on <seriesId> [--order <orderId>].' : action === 'add' ? 'Usage: vigivela series add <seriesId> "<request>", or --file <form>; with --order <orderId> where it has stopped at more than one.' : 'Usage: vigivela series cancel <seriesId> "<reason>".');
     }
-    const result = await call<SeriesResult>(`series.${action}`, { cwd, seriesId, text: text ?? null, requestId, requester }, action === 'cancel' ? PUSH_CALL_MS : undefined);
+    const result = await call<SeriesResult>(`series.${action}`, { cwd, seriesId, orderId: values.order ?? null, text: text ?? null, requestId, requester }, action === 'cancel' ? PUSH_CALL_MS : undefined);
     emit(json, result, () => format.seriesChanged(action, result));
     return EXIT.ok;
   }

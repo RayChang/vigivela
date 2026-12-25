@@ -96,7 +96,7 @@ import {
   type RoleTools,
 } from '../executor/roles.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
-import { placeWord, requestWord } from '../core/words.ts';
+import { capitalized, placeWord, requestWord } from '../core/words.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -108,6 +108,7 @@ import {
   getQuestion,
   questionReturnStep,
   getRevision,
+  insertAgreementPoint,
   insertAttempt,
   insertQuestion,
   resolverAnswerers,
@@ -156,8 +157,8 @@ import {
   type ClaimRow,
 } from '../store/execution.ts';
 import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
-import { deliveryOf, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, recordDelivered, recordTakenIn, updateOrderRequest, type OrderTreeRow } from '../store/deliveries.ts';
-import { markJoined, placeInSeries } from '../store/series.ts';
+import { deliveryOf, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, recordDelivered, recordMove, recordTakenIn, updateOrderRequest, type OrderTreeRow } from '../store/deliveries.ts';
+import { markInLine, markUpto, placeInSeries } from '../store/series.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
@@ -191,7 +192,7 @@ import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
-import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, type AgreementCriteria } from './earlier.ts';
+import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
@@ -199,7 +200,7 @@ import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManife
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
 import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
-import { closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, seriesOf, standingOf, type Standing as SeriesStanding } from './series.ts';
+import { byPlace, CLASHED, closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, openLine, PUT_ON_TOP, seriesOf, standingOf, type Member } from './series.ts';
 import { foundWords } from './secret-search.ts';
 import type { CommitResult, TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -258,6 +259,7 @@ export const FAULTS = [
   // The steps of an order that works on a branch of its own (ordertree.ts), each just before it is recorded.
   'crash_with_half_a_tree',
   'crash_after_order_commit',
+  'crash_before_order_moves',
   'crash_after_take',
   // The branch of an order is at the remote, and nothing is on record of it (requests.ts).
   'crash_after_push',
@@ -353,7 +355,20 @@ interface CallRefusals extends AttemptRefusals {
 }
 
 // Events whose reason tells the next attempt why the work came back.
-const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended', 'secret_found'];
+const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended', 'secret_found', CLASHED];
+
+// What the event of a clash holds: the commit that was made from `base`, and the files of the project in it that did not go on top.
+interface ClashPayload {
+  base: string;
+  commit: string;
+  onto: string;
+  files: string[];
+}
+
+const MAX_SET_ASIDE_CHARS = 20_000;
+
+// The last number of a series' line of results.
+const endOf = (members: readonly Member[]): number => Math.max(0, ...members.map((m) => m.line ?? 0));
 
 // What the worker is told with every change that was refused.
 const INSIDE_THE_AGREEMENT = 'The agreement stays as it is: reach its goal inside it, and leave out what lies beyond it.';
@@ -1555,20 +1570,27 @@ export class Engine {
 
   // --- A series of orders (series.ts) ---------------------------------------------
 
-  // Give an order of a series its place in the repository when its turn has come: it starts from the commit of the last
-  // one that joined, or from the main line. False where its turn has not come.
+  // Where a commit of the line is: with what somebody added to the branch at the remote, where that is known.
+  private inLineAt(m: Member): string {
+    const commit = orderRequestOf(this.db, m.orderId)?.there ?? orderTreeOf(this.db, m.orderId)?.delivered;
+    if (commit == null) throw new Error(`Order ${m.orderId} joined its series without a commit.`);
+    return commit;
+  }
+
+  // Give an order of a series its place in the repository when its turn has come: it starts from the end of the line of
+  // results, or from the main line. False where its turn has not come.
   private async beginTurn(row: OrderRow): Promise<boolean> {
     const found = seriesOf(this.db, row.orderId);
     if (!found) return false;
     const { series } = found;
-    const turn = (): Extract<SeriesStanding, { kind: 'turn' }> | null => {
-      const now = standingOf(this.db, series.seriesId);
-      return now.kind === 'turn' && now.order.orderId === row.orderId ? now : null;
+    // The end of the line, where its turn has come.
+    const turn = (): { after: Member | null } | null => {
+      const { turns, last } = standingOf(this.db, series.seriesId);
+      return turns.some((m) => m.orderId === row.orderId) ? { after: last } : null;
     };
     const now = turn();
     if (now === null) return false;
-    // With what somebody added to the branch at the remote, where that is known.
-    const from = now.after && (orderRequestOf(this.db, now.after.orderId)?.there ?? orderTreeOf(this.db, now.after.orderId)?.delivered);
+    const from = now.after && this.inLineAt(now.after);
     const { remote, mainLine } = series;
     let plan: Awaited<ReturnType<OrderTrees['plan']>>;
     try {
@@ -1581,7 +1603,9 @@ export class Engine {
       const still = turn();
       if (still === null || still.after?.orderId !== now.after?.orderId || loadOrder(this.db, row.orderId).state === 'closed') return false;
       // What was merged already went in under the name of the series: what is left goes by itself.
-      const apart = now.after === null && membersOf(this.db, series.seriesId).some((m) => m.joined);
+      const members = membersOf(this.db, series.seriesId);
+      const apart = now.after === null && members.some((m) => m.joined);
+      markUpto(this.db, row.orderId, endOf(members));
       insertOrderTree(this.db, { ...plan.tree, ...(remote && !apart ? { goesTo: series.branch } : {}) });
       if (remote) insertOrderRequest(this.db, row.orderId, remote);
       return true;
@@ -1594,31 +1618,32 @@ export class Engine {
     if (seriesId === undefined || this.stopping) return;
     const next = transaction(this.db, () => {
       const now = standingOf(this.db, seriesId);
-      // Its own run has just looked at that.
-      if (now.kind === 'turn') return now.order.orderId === orderId ? null : now.order.orderId;
-      if (now.kind === 'deliver') {
-        const last = loadOrder(this.db, now.order.orderId);
+      if (now.kind === 'deliver' && now.last !== null) {
+        const last = loadOrder(this.db, now.last.orderId);
         transition(
           this.db,
           { orderId: last.orderId, expectedVersion: last.stateVersion, from: ['waiting_for_person'], to: 'running', kind: 'series_done', actor: SERVICE_ACTOR, reason: 'Every order of the series is done.', payload: { seriesId }, step: 'deliver' },
           this.now(),
         );
-        return last.orderId;
+        return [last.orderId];
       }
-      return null;
+      // Its own run has just looked at that.
+      return now.turns.map((m) => m.orderId).filter((id) => id !== orderId);
     });
-    if (next !== null) this.kick(next);
+    for (const id of next) this.kick(id);
     await this.clearBehind(seriesId);
   }
 
-  // The newest order that joined keeps its directory, so that there is always a finished state to look at. Those of the
-  // ones before it go: their results are in its branch.
+  // The order that joined last keeps its directory, so that there is always a finished state to look at, and so does one
+  // that the owner wants to look at now. Those of the ones before it go: their results are in its branch.
   private async clearBehind(seriesId: string): Promise<void> {
-    const joined = membersOf(this.db, seriesId).filter((m) => m.joined && m.state !== 'closed');
+    const { stops } = standingOf(this.db, seriesId);
+    const joined = openLine(membersOf(this.db, seriesId));
     const newest = joined.pop();
     const branch = newest && orderTreeOf(this.db, newest.orderId)?.branch;
     if (branch === undefined) return;
-    for (const m of joined) if (!this.runners.has(m.orderId)) await this.release(loadOrder(this.db, m.orderId), branch);
+    const looked = (m: Member): boolean => stops.some((s) => s.why === 'look' && s.at.orderId === m.orderId);
+    for (const m of joined) if (!this.runners.has(m.orderId) && !looked(m)) await this.release(loadOrder(this.db, m.orderId), branch);
   }
 
   // Remove the directory of an order that is closed, or whose result the branch `heldIn` holds. What cannot be removed stays on record and is tried again at the next start.
@@ -2349,6 +2374,7 @@ export class Engine {
       remainingLimits: { tokens: limits.tokensLeft, attempts: limits.attemptsLeft },
       priorReview,
       returnReason: returned?.reason ?? null,
+      ...(await this.setAsideBy(row, returned)),
       priorResolution: this.priorResolution(row.orderId),
       objections: [],
       overriddenStopConditions: this.overriddenStops(row.orderId, attempt.attemptId),
@@ -2369,6 +2395,14 @@ export class Engine {
       list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
+  }
+
+  // For an order that was sent back over a clash: its own change to the files that clashed, which stand as the other left them.
+  private async setAsideBy(row: OrderRow, returned: { kind: string; payload: unknown } | undefined): Promise<Pick<ExecutorRequest, 'setAside'>> {
+    if (returned?.kind !== CLASHED) return {};
+    const { base, commit, files } = returned.payload as ClashPayload;
+    const patch = await this.trees.changeIn(row, base, commit, files);
+    return patch === '' ? {} : { setAside: patch.length > MAX_SET_ASIDE_CHARS ? `${patch.slice(0, MAX_SET_ASIDE_CHARS)}\n[The rest is left out here.]` : patch };
   }
 
   // A running order without a call in flight: the service stopped during the
@@ -3527,8 +3561,10 @@ export class Engine {
     }
     // The criteria only a judgment can settle: the evaluator is asked here, once
     // the checks that need no judgment have passed and before the review is recorded.
-    const twice = this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
-    const judging = twice ? null : await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
+    // One whose files are the ones that were judged already is not judged again for what came in beside them.
+    const judged = this.judgedBefore(row, revision.workOrder, artifacts);
+    const twice = judged ? null : this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
+    const judging = judged || twice ? null : await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
     transaction(this.db, () => {
       const current = loadOrder(this.db, row.orderId);
       if (current.stateVersion !== row.stateVersion) {
@@ -3560,7 +3596,8 @@ export class Engine {
         if (!concluded && twice?.by && rulesNow) this.concludeJudgment({ mode: 'auto', call: twice.by, rules: rulesNow }, twice.conclusion, stateVersion, now);
         concluded = true;
       };
-      const criteria = twice?.criteria ?? judgment?.criteria ?? checks.criteria;
+      const criteria = judged ? checks.criteria.map((c) => (c.result === 'pending' ? (judged.criteria.find((b) => b.criterionId === c.criterionId) ?? c) : c)) : (twice?.criteria ?? judgment?.criteria ?? checks.criteria);
+      const looks = judged?.looks ?? twice?.looks;
       const sequence = listReviews(this.db, row.orderId, row.revision).length + 1;
       const passed = criteria.filter((c) => c.result === 'pass').length;
       const review: Review = {
@@ -3573,14 +3610,14 @@ export class Engine {
         passed,
         total: criteria.length,
         createdAt: now,
-        ...(twice ? { looks: twice.looks } : {}),
+        ...(looks ? { looks } : {}),
       };
       insertReview(this.db, row.orderId, attempt.attemptId, review);
       this.log(`order ${row.orderId}: review ${sequence}: ${passed}/${review.total} criteria pass`);
       const failed = criteria.filter((c) => c.result === 'fail');
       const pending = criteria.filter((c) => c.result === 'pending');
       // Where the owner is not asked, a point that stays open is handed over as one; a result nobody fit looked at is not.
-      const asks = twice ? twice.asks : pending.length > 0;
+      const asks = judged ? false : twice ? twice.asks : pending.length > 0;
       const unseen = twice?.asks ? ` ${twice.conclusion.reason}` : '';
       const grant = activeAuthorization(this.db, row.orderId, row.revision);
       const payload = { reviewId: review.reviewId, passed, total: review.total };
@@ -3856,6 +3893,17 @@ export class Engine {
     return {};
   }
 
+  // The review before this one, where it was accepted and the order was only put on top of the results of others: what was
+  // judged stands, as long as not one of the judged files changed by that and nothing else is to be judged now.
+  private judgedBefore(row: OrderRow, workOrder: WorkOrder, artifacts: readonly ArtifactRef[]): Review | null {
+    const why = listEvents(this.db, row.orderId).filter((e) => e.toState === 'review').at(-1);
+    const before = why?.kind === PUT_ON_TOP ? listReviews(this.db, row.orderId, row.revision).at(-1) : undefined;
+    if (!before) return null;
+    const same = before.artifacts.length === artifacts.length && artifacts.every((a) => before.artifacts.some((b) => b.path === a.path && b.digest === a.digest));
+    const all = workOrder.criteria.every((c) => c.check.kind !== 'human' || before.criteria.some((b) => b.criterionId === c.id));
+    return same && all ? before : null;
+  }
+
   // The result passed every criterion. An order that works in the project itself is done and closes. One with a branch
   // of its own goes on to the commit of its result, which its owner then takes in. Call inside transaction().
   acceptOrder(row: OrderRow, input: Pick<CloseInput, 'expectedVersion' | 'from' | 'kind' | 'actor' | 'reason' | 'payload'>, now: string): OrderRow {
@@ -3864,7 +3912,7 @@ export class Engine {
   }
 
   // Commit the accepted result on the order's branch, and have its owner take it in. Made again after a restart, it finds
-  // the commit there and makes no second one. In a series the commit waits for the next order, and the last one offers all of them.
+  // the commit there and makes no second one. In a series the commit joins the line of results, and the last one offers all of them.
   private async runDelivery(row: OrderRow): Promise<void> {
     const tree = orderTreeOf(this.db, row.orderId);
     if (!tree) throw new Error(`Order ${row.orderId} has no branch to deliver on.`);
@@ -3922,6 +3970,7 @@ export class Engine {
       transaction(this.db, () => {
         if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
         recordDelivered(this.db, row.orderId, made.commit, made.ignored);
+        if (inSeries) markInLine(this.db, row.orderId, null);
         closeOrder(
           this.db,
           { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], outcome: 'succeeded', kind: 'accepted', actor: REVIEWER, reason: `${resultWords(this.db, row).passes}, and the order changed no file: there is nothing to take in.` },
@@ -3931,19 +3980,85 @@ export class Engine {
       });
       return;
     }
-    if (inSeries && secret === null) this.joinSeries(row, made);
-    else await this.offer(row, tree, made, secret);
+    if (!inSeries || secret !== null) return this.offer(row, tree, made, secret);
+    while (!(await this.ontoLine(row, made)) && !this.joinSeries(row, made)) {
+      // Another order joined in between: it is looked at as well.
+    }
   }
 
-  // The result of an order of a series passed and is committed: the next one may start from it. What becomes of the
-  // series is decided after this run (goOnInSeries).
-  private joinSeries(row: OrderRow, made: CommitResult): void {
+  // The orders of a series that joined while this one was at work are not in its result, and nothing joins that was not
+  // checked together with all that is there. So its commit is put on top of theirs, its agreement takes over what they were
+  // checked for, and it is reviewed again; or it goes back to its worker, where it changed the same place as one of them.
+  // False where none joined meanwhile, and it can join as it is.
+  private async ontoLine(row: OrderRow, made: CommitResult): Promise<boolean> {
+    const found = seriesOf(this.db, row.orderId);
+    const tree = orderTreeOf(this.db, row.orderId);
+    const agreed = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    if (!found || !tree || !agreed) throw new Error(`Order ${row.orderId} has no place in a series.`);
+    const members = membersOf(this.db, found.series.seriesId);
+    const newer = members.filter((m) => (m.line ?? 0) > found.place.upto);
+    if (newer.length === 0) return false;
+    const end = openLine(newer).at(-1);
+    const onto = end ? this.inLineAt(end) : tree.base;
+    // One that joined and one that found everything there: the second moved nothing.
+    const put = onto === tree.base ? { commit: made.commit, clash: [] } : await this.trees.putOnto(row, made.commit, onto);
+    const others = byPlace(newer);
+    const points = pointsToTakeOver(this.db, row, endOf(members), agreed, latestCheckSet(this.db, row.projectId), filesOf(this.db, row));
     const now = this.now();
-    transaction(this.db, () => {
+    const moved = transaction(this.db, () => {
       // Cancelled meanwhile: the commit stays on the branch.
-      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return;
+      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return true;
+      const grant = activeAuthorization(this.db, row.orderId, row.revision);
+      const same = `${capitalized(others)} of the series ${newer.length === 1 ? 'was' : 'were'} done while this one was at work, and both changed the same place in ${put.clash.join(', ')}.`;
+      if (put.clash.length > 0) {
+        const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
+        if (!limits || limits.exhausted) {
+          // Its own commit stays on its branch as it was made.
+          const why = limits?.exhausted ? { kind: 'limit_reached' as const, detail: limits.exhausted, block: limitsBlock(limits) } : { kind: 'not_authorized' as const, detail: 'The grant was revoked.' };
+          blockOrder(this.db, row, { kind: why.kind, reason: `${same} ${why.detail}`, step: 'execute', commands: ['fail', 'cancel'], ...('block' in why ? { block: why.block } : {}) }, now);
+          return true;
+        }
+      }
+      markUpto(this.db, row.orderId, endOf(members));
+      for (const id of points.drop) insertAgreementPoint(this.db, row.orderId, row.revision, id, null, now);
+      for (const c of points.add) insertAgreementPoint(this.db, row.orderId, row.revision, c.id, c, now);
+      for (const note of points.notes) this.log(`order ${row.orderId}: ${note}`);
+      if (onto === tree.base && points.add.length === 0) return false;
+      if (onto !== tree.base) {
+        recordMove(this.db, row.orderId, onto, put.commit);
+        // The owner's word that it holds no secret is about the same change.
+        if (put.clash.length === 0 && orderRequestOf(this.db, row.orderId)?.cleared === made.commit) updateOrderRequest(this.db, row.orderId, { cleared: put.commit });
+      }
+      const payload = { base: tree.base, commit: made.commit, onto, files: put.clash } satisfies ClashPayload;
+      const step = { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'] as OrderState[], actor: SERVICE_ACTOR, payload };
+      if (put.clash.length > 0) {
+        const reason = `${same} Those files now stand as they were left there, and your other changes are still in place. Make your change to them again on top of what is there now, so that both hold.`;
+        transition(this.db, { ...step, to: 'queued', kind: CLASHED, reason, step: 'execute' }, now);
+      } else {
+        const reason = `${capitalized(others)} of the series ${newer.length === 1 ? 'was' : 'were'} done while this one was at work. ${onto === tree.base ? '' : 'Its result was put on top of that. '}It is checked again, together with what ${newer.length === 1 ? 'that one was' : 'those were'} checked for.`;
+        transition(this.db, { ...step, to: 'review', kind: PUT_ON_TOP, reason, step: 'review' }, now);
+      }
+      return true;
+    });
+    if (this.faults.has('crash_before_order_moves')) {
+      this.log('test fault: stopping hard before the directory of an order is set to its new commit');
+      process.kill(process.pid, 'SIGKILL');
+    }
+    if (loadOrder(this.db, row.orderId).state !== 'closed') await this.trees.settle(row);
+    return moved;
+  }
+
+  // The result of an order of a series passed and is committed at the end of the line: the next ones may start from it.
+  // What becomes of the series is decided after this run (goOnInSeries). False where another joined first.
+  private joinSeries(row: OrderRow, made: CommitResult): boolean {
+    const now = this.now();
+    return transaction(this.db, () => {
+      // Cancelled meanwhile: the commit stays on the branch.
+      if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return true;
+      const found = seriesOf(this.db, row.orderId);
+      if (!found || endOf(membersOf(this.db, found.series.seriesId)) > found.place.upto) return false;
       recordDelivered(this.db, row.orderId, made.commit, made.ignored);
-      markJoined(this.db, row.orderId, now);
+      markInLine(this.db, row.orderId, now);
       transition(
         this.db,
         {
@@ -3959,6 +4074,7 @@ export class Engine {
         },
         now,
       );
+      return true;
     });
   }
 

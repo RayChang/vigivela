@@ -7,6 +7,7 @@ import type {
   ResolverAnswer,
   ArtifactRef,
   ContextVersion,
+  Criterion,
   LeftOutChange,
   OrderState,
   Question,
@@ -284,10 +285,27 @@ export function getRevision(db: Database, orderId: string, revision: number): Re
     revision: row.revision,
     status: row.status as RevisionStatus,
     // A work order stored before baselines existed has no such field.
-    workOrder: withHidden({ baseline: null, ...(JSON.parse(row.work_order) as Omit<WorkOrder, 'baseline'> & { baseline?: WorkOrder['baseline'] }) }),
+    workOrder: withHidden(withPoints(db, orderId, revision, { baseline: null, ...(JSON.parse(row.work_order) as Omit<WorkOrder, 'baseline'> & { baseline?: WorkOrder['baseline'] }) })),
     createdAt: row.created_at,
     approvedAt: row.approved_at,
   };
+}
+
+// An order of a series takes over what others were checked for that joined while it was at work, after it was agreed
+// (engine/earlier.ts). A criterion of null: one of them gave it up.
+export function insertAgreementPoint(db: Database, orderId: string, revision: number, criterionId: string, criterion: Criterion | null, now: string): void {
+  db.query('INSERT INTO agreement_points (order_id, revision, criterion_id, criterion, added_at) VALUES (?, ?, ?, ?, ?)').run(orderId, revision, criterionId, criterion === null ? null : JSON.stringify(criterion), now);
+}
+
+function withPoints(db: Database, orderId: string, revision: number, workOrder: WorkOrder): WorkOrder {
+  const rows = db.query<{ criterion_id: string; criterion: string | null }, [string, number]>('SELECT criterion_id, criterion FROM agreement_points WHERE order_id = ? AND revision = ? ORDER BY point_id').all(orderId, revision);
+  if (rows.length === 0) return workOrder;
+  const criteria = new Map(workOrder.criteria.map((c) => [c.id, c]));
+  for (const { criterion_id: id, criterion } of rows) {
+    if (criterion === null) criteria.delete(id);
+    else criteria.set(id, JSON.parse(criterion) as Criterion);
+  }
+  return { ...workOrder, criteria: [...criteria.values()] };
 }
 
 // A command check frozen before holdout checks has no `hidden`: it hides nothing.

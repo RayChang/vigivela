@@ -1453,6 +1453,84 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // The orders of a series depend on each other as a graph, and those that do not are worked at the same time. Until
+    // now each one depended on the one before it.
+    // series_after: `order_id` begins when `after_id` is done.
+    // line: the number of an order's result in the line of results of its series, in the order they came in; also of one
+    // that found everything there and changed nothing. upto: the last number of the line that its own work stands on.
+    // base_now: the commit it stands on since it was put on top of a newer end of the line; null where it began.
+    // moves_to: the commit its directory is still to be set to for that.
+    // agreement_points: what an agreement took over from the orders whose results came in while it was at work, and
+    // (criterion null) what one of them gave up. The newest row of a criterion counts.
+    version: 33,
+    sql: `
+      CREATE TABLE series_after (
+        order_id TEXT NOT NULL REFERENCES series_orders(order_id),
+        after_id TEXT NOT NULL REFERENCES series_orders(order_id),
+        PRIMARY KEY (order_id, after_id),
+        CHECK (order_id <> after_id)
+      );
+      INSERT INTO series_after (order_id, after_id)
+        SELECT o.order_id, b.order_id FROM series_orders o JOIN series_orders b ON b.series_id = o.series_id AND b.place = o.place - 1;
+
+      CREATE TRIGGER series_after_is_not_updated
+      BEFORE UPDATE ON series_after
+      BEGIN
+        SELECT RAISE(ABORT, 'what an order depends on is kept as it was placed');
+      END;
+
+      CREATE TRIGGER series_after_is_not_deleted
+      BEFORE DELETE ON series_after
+      BEGIN
+        SELECT RAISE(ABORT, 'what an order depends on is kept as it was placed');
+      END;
+
+      ALTER TABLE series_orders ADD COLUMN line INTEGER;
+      ALTER TABLE series_orders ADD COLUMN upto INTEGER NOT NULL DEFAULT 0;
+      UPDATE series_orders SET line = place
+        WHERE joined_at IS NOT NULL
+          OR order_id IN (SELECT o.order_id FROM orders o JOIN order_trees t ON t.order_id = o.order_id WHERE o.state = 'closed' AND o.outcome = 'succeeded');
+      UPDATE series_orders SET upto = place - 1 WHERE order_id IN (SELECT order_id FROM order_trees);
+
+      DROP TRIGGER series_orders_keep_what_happened;
+      CREATE TRIGGER series_orders_keep_what_happened
+      BEFORE UPDATE ON series_orders
+      WHEN NEW.order_id IS NOT OLD.order_id OR NEW.series_id IS NOT OLD.series_id OR NEW.place IS NOT OLD.place
+        OR (OLD.joined_at IS NOT NULL AND NEW.joined_at IS NOT OLD.joined_at)
+        OR (OLD.line IS NOT NULL AND (NEW.line IS NOT OLD.line OR NEW.upto IS NOT OLD.upto))
+        OR (OLD.passed_at IS NOT NULL AND NEW.passed_at IS NOT OLD.passed_at)
+      BEGIN
+        SELECT RAISE(ABORT, 'the place of an order in its series is kept');
+      END;
+
+      ALTER TABLE order_trees ADD COLUMN base_now TEXT;
+      ALTER TABLE order_trees ADD COLUMN moves_to TEXT;
+
+      CREATE TABLE agreement_points (
+        point_id INTEGER PRIMARY KEY,
+        order_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        criterion_id TEXT NOT NULL,
+        criterion TEXT CHECK (criterion IS NULL OR json_valid(criterion)),
+        added_at TEXT NOT NULL,
+        FOREIGN KEY (order_id, revision) REFERENCES order_revisions(order_id, revision)
+      );
+      CREATE INDEX agreement_points_by_revision ON agreement_points (order_id, revision);
+
+      CREATE TRIGGER agreement_points_are_not_updated
+      BEFORE UPDATE ON agreement_points
+      BEGIN
+        SELECT RAISE(ABORT, 'what an agreement took over is kept as it was');
+      END;
+
+      CREATE TRIGGER agreement_points_are_not_deleted
+      BEFORE DELETE ON agreement_points
+      BEGIN
+        SELECT RAISE(ABORT, 'what an agreement took over is kept as it was');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

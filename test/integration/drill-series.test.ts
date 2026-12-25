@@ -1,12 +1,13 @@
-// Drill "A series of orders". The owner places orders that build on each other at once. They are worked one after
-// another, each from the result of the one before, and go in together: one request, or one take. Where the owner asked
-// for a look, or an order ends without a result, nothing after it begins before they say so.
-// Where a series stands in each case is in test/unit/series.test.ts.
+// Drill "A series of orders". The owner places orders that build on each other at once. Each begins when those it
+// depends on are done, from their results, and beside those it does not depend on; what they made goes in together: one
+// request, or one take. Where the owner asked for a look, or an order ends without a result, nothing that depends on it
+// begins before they say so.
+// Where a series stands in each case is in test/unit/series.test.ts, and what is refused in test/unit/arrange.test.ts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ErrorRecord, OrderList, PushResult, SeriesList, SeriesResult, SeriesView } from '../../src/core/contracts.ts';
+import type { ErrorRecord, OrderList, OrdersPlaced, PushResult, SeriesList, SeriesResult, SeriesView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, makeTempDir, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { decide, decideOk, inState, pendingKind, proposal, report, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
@@ -80,6 +81,16 @@ const start = async (d: Drill, orderId: string): Promise<void> => {
   await decideOk(d, 'approve', orderId, stateVersion);
 };
 const causeIs = (cause: string) => (s: { waiting: { cause: string } | null }): boolean => s.waiting?.cause === cause;
+interface Asked {
+  orderId: string;
+  purpose: string;
+  earlier?: Obj[];
+  setAside?: string;
+  returnReason?: string;
+  priorReview: { criteria: { criterionId: string; result: string }[] } | null;
+}
+// What the executor was asked for one of the orders.
+const askedFor = (d: Place, orderId: string): Asked[] => readFileSync(d.asked, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { request: Asked }).request).filter((a) => a.orderId === orderId);
 const directories = (d: Drill, ids: string[]): boolean[] => ids.map((id) => existsSync(join(d.sb.stateDir, 'orders', id, 'tree')));
 const act = async (d: Drill, ...args: string[]): Promise<SeriesResult> => {
   const ran = await runCli(d.sb, d.project, ['series', ...args, '--json']);
@@ -108,7 +119,7 @@ test('three orders are worked one after another, each from the result before it 
   const { seriesId } = series;
   // The public shapes.
   assert.deepEqual(Object.keys(series).sort(), ['createdAt', 'mainLine', 'needs', 'orders', 'remote', 'seriesId', 'standing', 'title']);
-  assert.deepEqual(Object.keys(series.orders[0] ?? {}).sort(), ['done', 'goal', 'lookAfter', 'nextAction', 'orderId', 'outcome', 'place', 'state', 'stateVersion', 'waiting']);
+  assert.deepEqual(Object.keys(series.orders[0] ?? {}).sort(), ['dependsOn', 'done', 'goal', 'lookAfter', 'nextAction', 'orderId', 'outcome', 'place', 'state', 'stateVersion', 'waiting']);
   const branch = `vigivela/${seriesId}`;
   const ids = series.orders.map((o) => o.orderId);
   const [first = '', second = '', third = ''] = ids;
@@ -120,7 +131,7 @@ test('three orders are worked one after another, each from the result before it 
   const waits = await status(d, second);
   assert.deepEqual([waits.state, waits.waiting?.cause, waits.nextAction.actor, waits.place], ['received', 'series_turn', 'service', null]);
   assert.equal(readFileSync(d.asked, 'utf8').trim().split('\n').length, 1);
-  assert.match((await runCli(d.sb, d.project, ['series'])).stdout, new RegExp(`^Series ${seriesId}: Work offline\\n  waits for you\\n +1 +${first} +waiting_for_person +Keep a store\\n +2 +${second} +waits for its turn +Build the page\\n`));
+  assert.match((await runCli(d.sb, d.project, ['series'])).stdout, new RegExp(`^Series ${seriesId}: Work offline\\n  waits for you\\n +1 +${first} +waiting_for_person +Keep a store\\n +2 +${second} +waits for its turn +Build the page  \\(after 1\\)\\n`));
 
   await start(d, first);
   // Done, and nothing for the owner to do about it: it waits for the others.
@@ -137,8 +148,7 @@ test('three orders are worked one after another, each from the result before it 
   await start(d, second);
   const held = await until(d, second, 'to have joined', causeIs('in_series'));
   assert.deepEqual(held.workOrder?.criteria.map((c) => [c.id, c.from?.place]), [['A', undefined], ['earlier:1:A', 1]]);
-  const asked = readFileSync(d.asked, 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { request: { orderId: string; purpose: string; earlier?: Obj[]; priorReview: { criteria: { criterionId: string; result: string }[] } | null } }).request);
-  assert.deepEqual(asked.filter((a) => a.orderId === second).map((a) => [a.purpose, a.earlier?.map((e) => e.id), a.priorReview?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId)]), [
+  assert.deepEqual(askedFor(d, second).map((a) => [a.purpose, a.earlier?.map((e) => e.id), a.priorReview?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId)]), [
     ['intake', ['earlier:1:A'], undefined],
     ['execute', undefined, undefined],
     ['execute', undefined, ['earlier:1:A']],
@@ -168,6 +178,101 @@ test('three orders are worked one after another, each from the result before it 
   assert.equal((await shown(d, seriesId)).standing, 'over');
   await until(d, third, 'the directory to go', (s) => s.place?.branchKept === false);
   assert.equal(git(d.project, 'for-each-ref', 'refs/heads/vigivela', 'refs/vigivela'), '');
+}, 30_000);
+
+test('orders that name what they depend on: those that can begin work at the same time, the later ones go on top of the earlier and put a clash right by themselves, and one that has nothing to do with them goes its own way', async () => {
+  const menu = (...lines: string[]): Obj => ({ path: 'menu.txt', content: `MENU\n${lines.map((l) => `${l}\n`).join('')}` });
+  // An order that writes a file of its own and a line into the menu.
+  const adds = (match: string, name: string, ...more: string[][]): Obj => ({
+    ...writes(match, `Add the ${name}`, `${name}.txt`, `${name}\n`, [['menu.txt', name]], { deliverables: [{ path: `${name}.txt`, description: name }, { path: 'menu.txt', description: 'the menu' }] }),
+    execute: [[name], ...more].map((lines) => ({ respond: 'artifacts', edits: [{ path: `${name}.txt`, content: `${name}\n` }, menu(...lines)] })),
+  });
+  const d = await project(
+    [
+      writes('Build the menu', 'Keep a menu', 'menu.txt', 'MENU\n'),
+      adds('Build the page', 'page'),
+      writes('Build the help', 'Write a help', 'help.txt', 'HELP\n', [['menu.txt', 'MENU']]),
+      // It changes the place in the menu that the page has changed as well.
+      adds('Build the sync', 'sync', ['page', 'sync']),
+      writes('Build the tour', 'Show a tour', 'tour.txt', 'TOUR\n', [['menu.txt', 'page'], ['menu.txt', 'sync'], ['help.txt', 'HELP']]),
+      writes('Mend a word', 'Mend a word', 'app.txt', 'App\n'),
+    ],
+    null,
+    null,
+    { VIGIVELA_TEST_FAULT: 'crash_before_order_moves' },
+  );
+  const dir = await makeTempDir('vgv-forms-');
+  const form = (name: string, goal: string, dependsOn: string[] | null): string => {
+    const path = join(dir, `${name}.md`);
+    writeFileSync(path, `# Goal\n\n${goal}\n${dependsOn === null ? '' : `\n# Part of\n\nWork offline\n\n# Depends on\n\n${dependsOn.join('\n')}\n`}`);
+    return path;
+  };
+  const submit = (...args: string[]): ReturnType<typeof runCli> => runCli(d.sb, d.project, ['submit', '--file', ...args, '--json']);
+
+  // A cycle: nothing of it is placed, not even the order that has nothing to do with it.
+  const word = form('word', 'Mend a word', null);
+  const cycle = await submit(word, form('menu', 'Build the menu', ['tour']), form('tour', 'Build the tour', ['menu']));
+  assert.match(cycle.json<ErrorRecord>().error.message, /^Nothing was placed\. These orders wait for each other, .*: "menu" depends on "tour", which depends on "menu"\.$/);
+  assert.deepEqual((await runCli(d.sb, d.project, ['list', '--json'])).json<OrderList>().orders, []);
+
+  // In no order at all: the service arranges them.
+  const ran = await submit(form('tour', 'Build the tour', ['page', 'help', 'sync']), form('sync', 'Build the sync', ['menu']), word, form('page', 'Build the page', ['menu']), form('menu', 'Build the menu', []), form('help', 'Build the help', ['menu.md']), '--look-after', 'help');
+  assert.equal(ran.code, 0, ran.stdout + ran.stderr);
+  const placed = ran.json<OrdersPlaced>();
+  assert.deepEqual(Object.keys(placed).sort(), ['named', 'orders', 'projectId', 'schemaVersion', 'series']);
+  const id = Object.fromEntries(placed.named.map(({ name, orderId }) => [name, orderId])) as Record<string, string> as Record<'menu' | 'page' | 'help' | 'sync' | 'tour' | 'word', string>;
+  const series = placed.series[0]?.series;
+  assert.ok(series);
+  const { seriesId } = series;
+  assert.deepEqual([placed.series.length, placed.orders.map((o) => o.orderId), series.title], [1, [id.word], 'Work offline']);
+  assert.deepEqual(series.orders.map((o) => [o.orderId, o.dependsOn, o.lookAfter]), [[id.menu, [], false], [id.sync, [1], false], [id.page, [1], false], [id.help, [1], true], [id.tour, [2, 3, 4], false]]);
+
+  // The menu and the word begin at once; the word is done and taken in while the others are at work.
+  await start(d, id.menu);
+  await start(d, id.word);
+  const mended = await until(d, id.word, 'the result', pendingKind('take_in'));
+  assert.equal(mended.series, undefined);
+  await until(d, id.menu, 'to have joined', causeIs('in_series'));
+  // Three depend on the menu alone: all of them are drafted before one of them is started.
+  await Promise.all([id.page, id.help, id.sync].map((one) => until(d, one, 'the proposal', pendingKind('approve_revision'))));
+  assert.match((await status(d, id.tour)).waiting?.detail ?? '', /^It depends on orders 2, 3 and 4 of its series and begins when those are done\.$/);
+  await decideOk(d, 'take', id.word, mended.stateVersion);
+
+  await start(d, id.page);
+  const page = await until(d, id.page, 'to have joined', causeIs('in_series'));
+  // The help is done after the page, and has not seen it. The service stops hard when that is on record, and before the
+  // files are there.
+  await start(d, id.help);
+  assert.equal(await d.service.exited, null, 'the service was killed by the fault');
+  delete d.sb.env.VIGIVELA_TEST_FAULT;
+  d.service = await startService(d.sb);
+  const help = await until(d, id.help, 'the stop for a look', causeIs('series_look'));
+  assert.equal(git(d.project, 'rev-parse', `${help.place?.commit}^`), page.place?.commit);
+  assert.equal(readFileSync(join(d.sb.stateDir, 'orders', id.help, 'tree', 'page.txt'), 'utf8'), 'page\n');
+  // What the page was checked for holds for the help as well now. (It asks itself for what the menu was checked for.)
+  assert.deepEqual(help.workOrder?.criteria.map((c) => c.id), ['A', 'B1', 'earlier:3:A', 'earlier:3:B1']);
+  assert.deepEqual(help.latestReview?.criteria.map((c) => `${c.criterionId} ${c.result}`), ['A pass', 'B1 pass', 'earlier:3:A pass', 'earlier:3:B1 pass']);
+  assert.equal(askedFor(d, id.help).filter((a) => a.purpose === 'execute').length, 1);
+
+  // The sync changed the line of the menu that the page had changed: its own worker puts it right, and nobody is asked.
+  await start(d, id.sync);
+  const sync = await until(d, id.sync, 'to have joined', causeIs('in_series'));
+  const [before, after] = askedFor(d, id.sync).filter((a) => a.purpose === 'execute');
+  assert.deepEqual([before?.setAside, before?.returnReason ?? null], [undefined, null]);
+  assert.match(after?.setAside ?? '', /^-?.*[\s\S]*\+sync\n/);
+  assert.match(after?.returnReason ?? '', /^Orders 3 and 4 of the series were done while this one was at work, and both changed the same place in menu\.txt\. Those files now stand as they were left there/);
+  assert.equal(git(d.project, 'show', `${sync.place?.commit}:menu.txt`), 'MENU\npage\nsync');
+  assert.equal(git(d.project, 'rev-parse', `${sync.place?.commit}^`), help.place?.commit);
+
+  // The tour waits for the look at the help only.
+  assert.equal((await status(d, id.tour)).waiting?.cause, 'series_turn');
+  await act(d, 'go-on', seriesId, '--order', id.help);
+  await start(d, id.tour);
+  const whole = await until(d, id.tour, 'the result', pendingKind('take_in'));
+  await decideOk(d, 'take', id.tour, whole.stateVersion);
+  assert.equal(git(d.project, 'log', '--format=%s', whole.place?.commit ?? ''), 'Show a tour\nAdd the sync\nWrite a help\nAdd the page\nKeep a menu\nfirst');
+  assert.deepEqual(['app.txt', 'tour.txt', 'menu.txt'].map((f) => readFileSync(join(d.project, f), 'utf8')), ['App\n', 'TOUR\n', 'MENU\npage\nsync\n']);
+  assert.deepEqual((await shown(d, seriesId)).orders.map((o) => o.outcome), Array(5).fill('succeeded'));
 }, 30_000);
 
 test('a series stops where the owner wants to look and where an order ends without a result, takes an added order, and comes in with one take', async () => {
@@ -201,9 +306,9 @@ test('a series stops where the owner wants to look and where an order ends witho
   const held = await until(d, third, 'the stop', causeIs('series_held'));
   assert.deepEqual([held.nextAction.actor, held.place], ['person', null]);
 
-  // Another one takes its place, and starts from the first.
+  // Another one takes its place, and starts from the first. It has the next free number.
   const { added = '', series: longer } = await act(d, 'add', seriesId, 'Build a plain view instead');
-  assert.deepEqual(longer.orders.map((o) => o.orderId), [first, second, added, third]);
+  assert.deepEqual(longer.orders.map((o) => [o.orderId, o.dependsOn]), [[first, []], [second, [1]], [third, [2, 4]], [added, [2]]]);
   await start(d, added);
   await start(d, third);
   await until(d, third, 'the result', pendingKind('take_in'));

@@ -326,9 +326,9 @@
       "raisedLimits": []
     },
     "test/integration/drill-series.test.ts": {
-      "covers": "Orders placed at once as a series are worked one after another, each from the result before it and held to what that was checked for, also over a hard stop of the service, and are sent once, as one request, whose merge closes them all. The series stops for a look and at an order that ended without a result; `series go-on`, `add` and `cancel` go past that, bring one more order into the same request or take, and give it all up.",
-      "whyNotUnit": "It needs the built service taking one order after another by itself, git branches that start from each other, a remote that is pushed to and merged, and a service killed between two orders; where a series stands is in test/unit/series.test.ts and what an order is held to in test/unit/earlier.test.ts.",
-      "services": 2,
+      "covers": "Orders placed at once as a series begin when what they depend on is done, side by side where they do not depend on each other, each from the results there are and held to what those were checked for, also over a hard stop of the service. One that finds others done meanwhile goes on top of them and is reviewed again, and a clash goes back to its own worker. They are sent once, as one request, whose merge closes them all. The series stops for a look and at an order that ended without a result; `series go-on`, `add` and `cancel` go past that, bring one more order into the same request or take, and give it all up.",
+      "whyNotUnit": "It needs the built service beginning one order after another by itself and several at once, git branches that start from each other and move, a remote that is pushed to and merged, and a service killed between two orders and in the middle of a move; where a series stands is in test/unit/series.test.ts, what an order is held to in test/unit/earlier.test.ts, and what is refused in test/unit/arrange.test.ts.",
+      "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-service-error.test.ts": {

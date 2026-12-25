@@ -92,6 +92,7 @@ test('without the token a request made for a person is refused and changes nothi
     ['order.fail', decision],
     ['order.revoke', decision],
     ['order.submit', { cwd: d.project, request: 'Write another result', requestId: 'req-sub', requester: 'worker' }],
+    ['orders.submit', { cwd: d.project, forms: [{ name: 'a', request: 'a', lookAfter: false }], requestId: 'req-ords', requester: 'worker' }],
     ['series.submit', { cwd: d.project, title: 't', orders: [{ request: 'a', lookAfter: false }, { request: 'b', lookAfter: false }], requestId: 'req-ser', requester: 'worker' }],
     ['series.cancel', { cwd: d.project, seriesId: 'ser_1', text: 'x', requestId: 'req-can', requester: 'worker' }],
     ['checks.accept', { cwd: d.project, digest: checks.file.digest, requester: 'worker' }],
@@ -112,9 +113,9 @@ test('without the token a request made for a person is refused and changes nothi
   assert.equal((await serviceRpc<ErrorRecord>(d.sb, 'order.approve', 'not an object', { token: null })).body.error.code, 'not_authorized');
 
   assert.deepEqual(recorded(d), before, 'nothing was changed');
-  // Each refusal is an entry: the method tried, the code, nobody as the actor, and never the value presented.
+  // Each refusal is an entry, up to sixty in a minute (RefusalBound): the method tried, the code, nobody as the actor, and never the value presented.
   const refusals = queryDb<{ kind: string; actor: string; outcome: string; code: string }>(d.sb, "SELECT kind, actor, outcome, code FROM journal WHERE outcome <> 'done' ORDER BY entry_id");
-  assert.equal(refusals.length, 4 * attempts.length + 1);
+  assert.equal(refusals.length, Math.min(4 * attempts.length + 1, 60));
   assert.deepEqual([...new Set(refusals.map((r) => `${r.actor} ${r.outcome} ${r.code}`))], ['unknown refused not_authorized']);
   assert.deepEqual([...new Set(refusals.map((r) => r.kind))].sort(), attempts.map(([method]) => method).sort());
   const journalText = JSON.stringify(queryDb(d.sb, 'SELECT * FROM journal'));

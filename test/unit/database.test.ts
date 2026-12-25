@@ -14,6 +14,9 @@ import { activeHold } from '../../src/store/login-holds.ts';
 import { getTryout } from '../../src/store/tryouts.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings } from '../../src/store/machine.ts';
+import { markInLine, placesOf } from '../../src/store/series.ts';
+import { heldTo } from '../../src/engine/earlier.ts';
+import { membersOf, standingOf } from '../../src/engine/series.ts';
 import { LATEST_MIGRATION, MIGRATIONS } from '../../src/store/migrations.ts';
 import { endNotice, hasNotice, insertNotice, lastNoticeSince, listOpenNotices } from '../../src/store/notices.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -78,6 +81,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'reviews',
       'role_calls',
       'series',
+      'series_after',
       'series_orders',
       'sqlite_sequence',
       'system_decisions',
@@ -959,5 +963,36 @@ test('the Codex account migration preserves old Claude exchanges and adds an emp
   ]);
   assert.deepEqual(db.query('SELECT * FROM codex_control_runs').all(), []);
   assert.deepEqual(db.query("SELECT entry_id, kind FROM journal WHERE entry_id = 'jnl_old'").all(), [{ entry_id: 'jnl_old', kind: 'service.start' }]);
+  db.close();
+});
+
+test('a series placed before orders could depend on each other as a graph goes on: each depends on the one before, and what joined keeps its order', async () => {
+  const path = await dbPath();
+  const old = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 32)) old.run(migration.sql);
+  old.run("INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', 't', 't')");
+  old.run("INSERT INTO series (series_id, project_id, title, branch, main_line, created_at) VALUES ('ser_1', 'prj_1', 'Offline', 'vigivela/ser_1', 'main', 't')");
+  // One joined, one found everything there, one ended without a result and the owner had it go on, one is at work, one waits for its turn.
+  const orders: [state: string, outcome: string | null, began: boolean, joined: boolean][] = [['waiting_for_person', null, true, true], ['closed', 'succeeded', true, false], ['closed', 'failed', true, false], ['running', null, true, false], ['received', null, false, false]];
+  for (const [i, [state, outcome, began, joined]] of orders.entries()) {
+    const id = `ord_${i + 1}`;
+    old.query("INSERT INTO orders (order_id, project_id, revision, state_version, state, outcome, source_kind, source_interface, original_request, created_at, updated_at) VALUES (?, 'prj_1', 1, 1, ?, ?, 'person', 'cli', 'x', 't', 't')").run(id, state, outcome);
+    old.query("INSERT INTO series_orders (order_id, series_id, place, joined_at) VALUES (?, 'ser_1', ?, ?)").run(id, i + 1, joined ? 't' : null);
+    if (began) old.query("INSERT INTO order_trees (order_id, top, prefix, git_dir, main_line, base, branch, tree) VALUES (?, '/p', '', '/p/.git', 'main', 'b', ?, '/t')").run(id, `vigivela/${id}`);
+  }
+  old.run("UPDATE series_orders SET passed_at = 't' WHERE place = 3");
+  old.run('PRAGMA user_version = 32');
+  old.close();
+  const db = openDatabase(path);
+  assert.deepEqual(
+    placesOf(db, 'ser_1').map((p) => [p.place, p.after, p.line, p.upto]),
+    [[1, [], 1, 0], [2, ['ord_1'], 2, 1], [3, ['ord_2'], null, 2], [4, ['ord_3'], null, 3], [5, ['ord_4'], null, 0]],
+  );
+  const { turns, stops } = standingOf(db, 'ser_1');
+  assert.deepEqual([turns, stops], [[], []]);
+  assert.deepEqual(heldTo(membersOf(db, 'ser_1'), 3).map((m) => m.place), [1, 2]);
+  markInLine(db, 'ord_4', 'u');
+  assert.equal(placesOf(db, 'ser_1')[3]?.line, 3);
+  assert.throws(() => db.run('DELETE FROM series_after'), /depends on/);
   db.close();
 });

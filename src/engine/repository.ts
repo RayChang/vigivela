@@ -359,6 +359,45 @@ export async function rolledUp(tree: string, to: string, commit: () => Promise<C
   return { ...made, commit: head, made: false };
 }
 
+// What the commits of an order after `base` come to on top of `onto`, as one commit. `clash`: files that both changed at
+// the same place, relative to the project. The commit has them as `onto` does, and the rest of the order's change.
+export interface PutOnto {
+  commit: string;
+  clash: string[];
+}
+
+// Worked out in a directory of its own, `scratch`, so that the order's stays as it is until the result is on record.
+export async function putOnto(root: string, scratch: string, { base, commit, onto, prefix }: { base: string; commit: string; onto: string; prefix: string }): Promise<PutOnto> {
+  await removeOrderTree(root, scratch);
+  await mkdir(dirname(scratch), { recursive: true, mode: 0o700 });
+  const read = async (cwd: string, ...args: string[]): Promise<string> => (await gitOrThrow(cwd, args)).trim();
+  const message = `${(await gitOrThrow(root, ['log', '-1', '--format=%B', commit])).trimEnd()}\n`;
+  const asOne = async (tree: string, parent: string): Promise<string> => (await gitOrThrow(root, ['commit-tree', '-p', parent, '-F', '-', tree], message)).trim();
+  const own = await asOne(await read(root, 'rev-parse', `${commit}^{tree}`), base);
+  await gitOrThrow(root, ['worktree', 'add', '--quiet', '--detach', scratch, onto]);
+  try {
+    // A new file stays where the order put it, also where the directory was renamed meanwhile.
+    const pick = await git(scratch, ['-c', 'merge.directoryRenames=false', 'cherry-pick', '--no-commit', own]);
+    const clash = pick.code === 0 ? [] : [...new Set(parts((await git(scratch, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout))].sort();
+    if (pick.code !== 0 && clash.length === 0) throw new Error(`it could not be put on top of what was done meanwhile: ${sentence(pick)}`);
+    if (clash.length > 0) await gitOrThrow(scratch, ['--literal-pathspecs', 'reset', '--quiet', onto, '--', ...clash]);
+    const tree = await read(scratch, 'write-tree');
+    const inProject = (path: string): string => (prefix !== '' && path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : path);
+    return { commit: tree === (await read(root, 'rev-parse', `${onto}^{tree}`)) ? onto : await asOne(tree, onto), clash: clash.map(inProject) };
+  } finally {
+    await removeOrderTree(root, scratch);
+  }
+}
+
+// Set an order's worktree and its branch to a commit. What lies there in no commit and is in the way goes: it is what the
+// checks left, since the order's own work is in the commit.
+export const setTree = async (tree: string, commit: string): Promise<void> => void (await gitOrThrow(tree, ['reset', '--quiet', '--hard', commit]));
+
+// What the commits after `base` changed in some files of the project, as a patch; empty where git does not know the commits any more.
+export async function changeIn(root: string, base: string, commit: string, files: readonly string[]): Promise<string> {
+  return (await git(root, ['--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative', base, commit, '--', ...files])).stdout;
+}
+
 // What was changed in an order's tree and is in no commit: the owner may have
 // tried something there. Relative to the top of the repository; what git ignores is not named.
 export async function leftInTree(tree: string): Promise<string[]> {

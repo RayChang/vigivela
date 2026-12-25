@@ -55,13 +55,14 @@ test('a judged point is looked at again only where files of its order may have c
   assert.deepEqual(last(pointsOf([one, shown(2, [says('B', 'b.txt')], ['src/store/db.ts'])], true), 'src/page.ts'), ['earlier:1:J', 'earlier:2:B']);
 });
 
-test('a point counts from the orders since the last merge, and from one that found everything there; not from one that ended without a result', () => {
-  const at = (place: number, state: string, more: Partial<Member> = {}): Member => ({ orderId: `ord_${place}`, place, joined: false, began: true, state, outcome: null, ...more }) as Member;
-  const nothingToDo = { outcome: 'succeeded' } as const;
-  const places = (...members: Member[]): number[] => heldTo(members, 4).map((m) => m.place);
-  assert.deepEqual(places(at(1, 'closed', nothingToDo), at(2, 'waiting_for_person', { joined: true }), at(3, 'closed', { outcome: 'failed' }), at(4, 'draft')), [1, 2]);
-  assert.deepEqual(places(at(1, 'closed', nothingToDo), at(2, 'closed', { joined: true, outcome: 'succeeded' }), at(3, 'closed', nothingToDo), at(4, 'draft')), [3], 'what came before the merge is in the main line');
-  assert.deepEqual(places(at(1, 'closed', { outcome: 'cancelled', began: false }), at(2, 'waiting_for_person', { joined: true }), at(4, 'draft'), at(5, 'received', { began: false })), [2]);
+test('a point counts from the orders since the last merge that the work stands on, and from one that found everything there; not from one that ended without a result', () => {
+  const at = (place: number, line: number | null, state: string, more: Partial<Member> = {}): Member => ({ orderId: `ord_${place}`, place, line, joined: false, state, ...more }) as Member;
+  const places = (upto: number, ...members: Member[]): number[] => heldTo(members, upto).map((m) => m.place);
+  const joined = { joined: true };
+  assert.deepEqual(places(2, at(1, 1, 'closed'), at(2, 2, 'waiting_for_person', joined), at(3, null, 'closed'), at(4, null, 'draft')), [1, 2]);
+  assert.deepEqual(places(3, at(1, 1, 'closed'), at(2, 2, 'closed', joined), at(3, 3, 'closed'), at(4, null, 'draft')), [3], 'what came before the merge is in the main line');
+  const both = [at(1, 1, 'waiting_for_person', joined), at(2, 3, 'waiting_for_person', joined), at(3, 2, 'waiting_for_person', joined), at(4, null, 'draft')];
+  assert.deepEqual([places(3, ...both), places(1, ...both), places(0, ...both)], [[1, 3, 2], [1], []], 'in the order they joined, up to where the work stands');
 });
 
 test('what held once is named where nothing looked at it after a later order may have changed it', () => {

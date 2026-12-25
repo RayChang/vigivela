@@ -1,6 +1,8 @@
-// The earlier checks of a series. What an order was shown to do has to stay true while the ones after it are worked, so
-// its points are criteria of theirs as well: those a program checks of every later order, those the evaluator judged of
-// the last one, where the files they speak of may have changed since. The service gives them their IDs, and no proposal can.
+// The earlier checks of a series. What an order was shown to do has to stay true while the ones that join after it are
+// worked, so its points are criteria of theirs as well: those a program checks of every later order, those the evaluator
+// judged of the last one, where the files they speak of may have changed since. The service gives them their IDs, and no
+// proposal can. An order has the points of those its work stands on from the start, and takes over those of the others
+// that joined while it was at work before it joins itself (`pointsToTakeOver`).
 //
 // A later order may be meant to undo such a point. It then names it under `replaces`, with the reason, and the point is
 // carried no further.
@@ -15,7 +17,7 @@ import { placeInSeries } from '../store/series.ts';
 import { hiddenPathsOf, hiddenToolProblems } from './holdout.ts';
 import { acceptedTogether, evaluatorCriteria } from './judging.ts';
 import { commandCheckFrom, resolveCriteria, type ResolvedCriteria } from './registered.ts';
-import { heldBy, membersOf, type Member } from './series.ts';
+import { heldBy, isClosed, membersOf, type Member } from './series.ts';
 
 export const EARLIER_PREFIX = 'earlier:';
 
@@ -74,7 +76,7 @@ export function notSeenSince(results: readonly Shown[]): Set<string> {
   );
 }
 
-// `last`: no other order of the series comes after the one these points are for.
+// `shown`: in the order they joined. `last`: no other order of the series joins after the one these points are for.
 export function pointsOf(shown: readonly Shown[], last: boolean): EarlierPoint[] {
   const givenUp = givenUpIn(shown);
   return shown.flatMap((s, i) => {
@@ -92,10 +94,12 @@ export function pointsOf(shown: readonly Shown[], last: boolean): EarlierPoint[]
   });
 }
 
-// The orders before a place whose points still count there: those that joined and that no main line holds yet. One that
-// found everything there already changed nothing and closed: what it showed counts like the rest.
-export const heldTo = (members: readonly Member[], place: number): Member[] =>
-  members.slice(members.findLastIndex((m) => m.joined && m.state === 'closed') + 1).filter((m) => m.place < place && (m.joined || (m.began && m.outcome === 'succeeded')));
+// The orders whose points count for work that stands on the line of results up to a number: those of the line that no main
+// line holds yet. One that found everything there already changed nothing and closed: what it showed counts like the rest.
+export function heldTo(members: readonly Member[], upto: number): Member[] {
+  const line = members.filter((m) => m.line !== null && m.line <= upto).sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+  return line.slice(line.findLastIndex((m) => m.joined && isClosed(m)) + 1);
+}
 
 function shownBy(db: Database, order: OrderRow, place: number): Shown | null {
   const workOrder = getRevision(db, order.orderId, order.revision)?.workOrder;
@@ -114,18 +118,34 @@ export function passedWords(db: Database, order: OrderRow): string {
   ).passed;
 }
 
-// The points of the orders before this one in its series; none for an order by itself.
-export function earlierPoints(db: Database, row: Pick<OrderRow, 'orderId'>): EarlierPoint[] {
-  const place = placeInSeries(db, row.orderId);
-  if (!place) return [];
+// The orders of the series that this one's work stands on, or would with the line up to `upto`, and whether it joins last.
+function shownTo(db: Database, orderId: string, upto?: number): { shown: Shown[]; last: boolean } {
+  const place = placeInSeries(db, orderId);
+  if (!place) return { shown: [], last: true };
   const members = membersOf(db, place.seriesId);
-  const shown: Shown[] = [];
-  for (const m of heldTo(members, place.place)) {
+  const shown = heldTo(members, upto ?? place.upto).flatMap((m) => {
     const order = getOrderById(db, m.orderId);
-    const it = order && shownBy(db, order, m.place);
-    if (it) shown.push(it);
-  }
-  return pointsOf(shown, !members.some((m) => m.place > place.place && m.state !== 'closed'));
+    return (order && shownBy(db, order, m.place)) ?? [];
+  });
+  return { shown, last: !members.some((m) => m.orderId !== orderId && !m.joined && !isClosed(m)) };
+}
+
+// The points of the orders of its series that an order's work stands on; none for an order by itself.
+export function earlierPoints(db: Database, row: Pick<OrderRow, 'orderId'>): EarlierPoint[] {
+  const { shown, last } = shownTo(db, row.orderId);
+  return pointsOf(shown, last);
+}
+
+// What the agreement of an order takes over when its work is put on the line up to `upto`: the points of the orders that
+// joined while it was at work, and the IDs of those that one of them gave up.
+export function pointsToTakeOver(db: Database, row: Pick<OrderRow, 'orderId'>, upto: number, agreed: WorkOrder, set: CheckSet | undefined, root: string): { add: Criterion[]; drop: string[]; notes: string[] } {
+  const { shown, last } = shownTo(db, row.orderId, upto);
+  const givenUp = givenUpIn(shown);
+  const drop = agreed.criteria.filter((c) => c.from !== undefined && givenUp.has(c.id)).map((c) => c.id);
+  const stay = agreed.criteria.filter((c) => !drop.includes(c.id));
+  const points = pointsOf(shown, last).filter((p) => !stay.some((c) => c.id === p.criterion.id));
+  const { carried, notes } = carry(points, stay, agreed.replaces ?? [], paths(agreed.deliverables), set, root);
+  return { add: carried, drop, notes };
 }
 
 export interface AgreementCriteria extends ResolvedCriteria {
@@ -133,6 +153,37 @@ export interface AgreementCriteria extends ResolvedCriteria {
 }
 
 const commandOf = (c: Criterion): string | null => (c.check.kind === 'command' ? c.check.name : null);
+
+// The points among `points` that are to be checked again beside the criteria `mine`, each check in its form of now.
+function carry(points: readonly EarlierPoint[], mine: readonly Criterion[], replaces: readonly GivenUp[], deliverables: readonly string[], set: CheckSet | undefined, root: string): { carried: Criterion[]; notes: string[] } {
+  const carried: Criterion[] = [];
+  const notes: string[] = [];
+  const there = (c: Criterion, among: readonly Criterion[]): boolean => among.some((o) => sameCheck(o, c));
+  for (const { criterion, where } of points) {
+    if (replaces.some((r) => r.criterion === criterion.id) || (where !== null && !meet(where, deliverables))) continue;
+    if (there(criterion, mine) || there(criterion, carried)) continue;
+    const name = commandOf(criterion);
+    const registered = name === null ? undefined : set?.checks.find((c) => c.name === name);
+    if (name !== null && !registered) {
+      notes.push(`${criterion.id} is not checked again: the check ${name} is no longer registered.`);
+      continue;
+    }
+    const again = inFormOfNow(criterion, set, root);
+    if (again === null) notes.push(`${criterion.id} ${NOW_HIDDEN}`);
+    else carried.push(again);
+  }
+  return { carried, notes };
+}
+
+const NOW_HIDDEN = 'is not checked again: a check keeps the file it reads hidden now.';
+
+// A point with its check as it is registered now; null where it reads a file that a check keeps hidden now.
+function inFormOfNow(criterion: Criterion, set: CheckSet | undefined, root: string): Criterion | null {
+  const name = commandOf(criterion);
+  const registered = name === null ? undefined : set?.checks.find((c) => c.name === name);
+  const again: Criterion = registered && set ? { ...criterion, check: commandCheckFrom(registered, set.digest, false) } : criterion;
+  return hiddenToolProblems([again], hiddenPathsOf(set), root).length > 0 ? null : again;
+}
 
 // The criteria a proposal makes: its own, as resolveCriteria returns them, and the points of the earlier orders after them.
 // A draft gets those of `points`; a change of `current` keeps those that were agreed. No command runs twice: at a draft the
@@ -169,25 +220,20 @@ export function criteriaOf(
     else notes.push(`${criterion} was named under "replaces" and is no point of an earlier order of the series, so nothing is given up by it.`);
   }
 
-  const deliverables = paths(proposal.deliverables);
-  const carried: Criterion[] = [];
   const mine = current ? own.criteria.filter((c) => commandOf(c) === null || !agreed.some((a) => commandOf(a) === commandOf(c) && !replaces.some((r) => r.criterion === a.id))) : own.criteria;
-  const there = (c: Criterion, among: readonly Criterion[]): boolean => among.some((o) => sameCheck(o, c));
-  for (const { criterion, where } of current ? agreed.map((c): EarlierPoint => ({ criterion: c, where: null })) : points) {
-    if (replaces.some((r) => r.criterion === criterion.id) || (where !== null && !meet(where, deliverables))) continue;
-    if (!current && (there(criterion, mine) || there(criterion, carried))) continue;
-    const name = commandOf(criterion);
-    const registered = name === null ? undefined : set?.checks.find((c) => c.name === name);
-    if (name !== null && !registered && !current) {
-      notes.push(`${criterion.id} is not checked again: the check ${name} is no longer registered.`);
-      continue;
-    }
-    const again: Criterion = registered && set ? { ...criterion, check: commandCheckFrom(registered, set.digest, false) } : criterion;
-    if (hiddenToolProblems([again], hiddenPathsOf(set), root).length > 0) {
-      notes.push(`${criterion.id} is not checked again: a check keeps the file it reads hidden now.`);
-      continue;
-    }
-    carried.push(again);
+  let carried: Criterion[];
+  if (current) {
+    // What was agreed stays, also where its check is no longer registered.
+    carried = agreed.flatMap((c) => {
+      if (replaces.some((r) => r.criterion === c.id)) return [];
+      const again = inFormOfNow(c, set, root);
+      if (again === null) notes.push(`${c.id} ${NOW_HIDDEN}`);
+      return again ?? [];
+    });
+  } else {
+    const found = carry(points, mine, replaces, paths(proposal.deliverables), set, root);
+    carried = found.carried;
+    notes.push(...found.notes);
   }
   return { criteria: [...mine, ...carried], problems: own.problems, notes: [...own.notes, ...notes], replaces };
 }

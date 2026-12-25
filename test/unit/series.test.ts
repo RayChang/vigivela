@@ -5,59 +5,76 @@ import type { OrderState } from '../../src/core/contracts.ts';
 import { GONE_ON, JOINED, timingFrom } from '../../src/engine/report.ts';
 import { standing, toldAt, type Member, type Standing } from '../../src/engine/series.ts';
 
-const NEW: Omit<Member, 'orderId' | 'place'> = { lookAfter: false, joined: false, passed: false, began: false, offers: false, state: 'received', outcome: null };
+const NEW: Omit<Member, 'orderId' | 'place' | 'after'> = { lookAfter: false, joined: false, line: null, upto: 0, passed: false, began: false, offers: false, state: 'received', outcome: null };
 const works: Partial<Member> = { began: true, state: 'running' };
 const joined: Partial<Member> = { began: true, joined: true, state: 'waiting_for_person' };
 const merged: Partial<Member> = { began: true, joined: true, state: 'closed', outcome: 'succeeded' };
 const ended = (outcome: Member['outcome'], began = true): Partial<Member> => ({ began, state: 'closed', outcome });
 
-const series = (...members: Partial<Member>[]): Member[] => members.map((m, i) => ({ ...NEW, orderId: `ord_${i + 1}`, place: i + 1, ...m }));
+// The orders of a series, each with the places of those it depends on. Those that joined did so in the order they stand
+// here, unless `line` says otherwise.
+const graph = (...members: [after: number[], is: Partial<Member>][]): Member[] =>
+  members.map(([after, is], i) => ({ ...NEW, orderId: `ord_${i + 1}`, place: i + 1, after: after.map((n) => `ord_${n}`), ...(is.joined ? { line: i + 1 } : {}), ...is }));
+// Each depends on the one before.
+const chain = (...members: Partial<Member>[]): Member[] => graph(...members.map((is, i): [number[], Partial<Member>] => [i === 0 ? [] : [i], is]));
 
-// In short: what it is, and the numbers of the orders it names.
-function said(s: Standing): string {
-  const n = (m: Member | null): string => (m === null ? '-' : String(m.place));
-  switch (s.kind) {
-    case 'turn':
-      return `turn ${n(s.order)} from ${n(s.after)}`;
-    case 'held':
-      return `held at ${n(s.at)} (${s.why}), then ${n(s.next)}, tell ${n(toldAt(s))}`;
-    case 'over':
-      return 'over';
-    default:
-      return `${s.kind} ${n(s.order)}`;
-  }
+// In short: what it is, and the numbers of the orders that matter for it.
+function said({ kind, turns, stops, last }: Standing): string {
+  const n = (...of: (Member | null)[]): string => of.map((m) => m?.place ?? '-').join('+') || '-';
+  const words = [
+    kind,
+    ...(turns.length > 0 ? [`begin ${n(...turns)} from ${n(last)}`] : []),
+    ...(kind === 'deliver' || kind === 'offered' ? [n(last)] : []),
+    ...stops.map((s) => `stop at ${n(s.at)} (${s.why}) for ${n(...s.holds)}, told at ${n(toldAt(s, last))}`),
+  ];
+  return words.join('; ');
 }
 
-test('a series stands where its orders put it: one after another, held where the owner has to look, delivered once', () => {
+test('a series stands where its orders put it: each begins when what it depends on is done, held where the owner has to look, delivered once', () => {
   const cases: [string, Member[], string][] = [
-    ['placed', series({}, {}, {}), 'turn 1 from -'],
-    ['the first is at work', series(works, {}, {}), 'working 1'],
-    ['the first has passed', series(joined, {}, {}), 'turn 2 from 1'],
-    ['the second has passed', series(joined, joined, {}), 'turn 3 from 2'],
-    ['a question of the second stops only the ones after it', series(joined, { ...works, state: 'waiting_for_person' }, {}), 'working 2'],
-    ['all have passed', series(joined, joined, joined), 'deliver 3'],
-    ['the last one is sending', series(joined, joined, { ...joined, state: 'running' }), 'working 3'],
-    ['the last one offers it', series(joined, joined, { ...joined, offers: true }), 'offered 3'],
-    ['merged', series(merged, merged, merged), 'over'],
+    ['placed', chain({}, {}, {}), 'turn; begin 1 from -'],
+    ['the first is at work', chain(works, {}, {}), 'working'],
+    ['the first has passed', chain(joined, {}, {}), 'turn; begin 2 from 1'],
+    ['the second has passed', chain(joined, joined, {}), 'turn; begin 3 from 2'],
+    ['a question of the second stops only the ones after it', chain(joined, { ...works, state: 'waiting_for_person' }, {}), 'working'],
+    ['all have passed', chain(joined, joined, joined), 'deliver; 3'],
+    ['the last one is sending', chain(joined, joined, { ...joined, state: 'running' }), 'working'],
+    ['the last one offers it', chain(joined, joined, { ...joined, offers: true }), 'offered; 3'],
+    ['merged', chain(merged, merged, merged), 'over'],
 
-    ['an order that changed nothing is passed over', series(joined, ended('succeeded'), {}), 'turn 3 from 1'],
-    ['the last one changed nothing', series(joined, ended('succeeded')), 'deliver 1'],
-    ['none changed anything', series(ended('succeeded'), ended('succeeded')), 'over'],
+    ['an order that changed nothing is passed over', chain(joined, ended('succeeded'), {}), 'turn; begin 3 from 1'],
+    ['the last one changed nothing', chain(joined, ended('succeeded')), 'deliver; 1'],
+    ['none changed anything', chain(ended('succeeded'), ended('succeeded')), 'over'],
 
-    ['a look after the first', series({ ...joined, lookAfter: true }, {}, {}), 'held at 1 (look), then 2, tell 1'],
-    ['the owner had it go on', series({ ...joined, lookAfter: true, passed: true }, {}, {}), 'turn 2 from 1'],
-    ['a look after one that nothing follows any more', series({ ...joined, lookAfter: true }, ended('cancelled', false)), 'deliver 1'],
+    ['a look after the first', chain({ ...joined, lookAfter: true }, {}, {}), 'held; stop at 1 (look) for 2, told at 1'],
+    ['the owner had it go on', chain({ ...joined, lookAfter: true, passed: true }, {}, {}), 'turn; begin 2 from 1'],
+    ['a look after one that nothing follows any more', chain({ ...joined, lookAfter: true }, ended('cancelled', false)), 'deliver; 1'],
 
-    ['the second was cancelled at work', series(joined, ended('cancelled'), {}), 'held at 2 (ended), then 3, tell 3'],
-    ['the second failed, and was the last', series(joined, ended('failed')), 'held at 2 (ended), then -, tell 1'],
-    ['gone on past it', series(joined, { ...ended('failed'), passed: true }, {}), 'turn 3 from 1'],
-    ['the first failed', series(ended('failed'), {}), 'held at 1 (ended), then 2, tell 2'],
-    ['cancelled before its turn: only taken off the list', series(joined, ended('cancelled', false), {}), 'turn 3 from 1'],
+    ['the second was cancelled at work', chain(joined, ended('cancelled'), {}), 'held; stop at 2 (ended) for 3, told at 3'],
+    ['the second failed, and was the last', chain(joined, ended('failed')), 'held; stop at 2 (ended) for -, told at 1'],
+    ['gone on past it', chain(joined, { ...ended('failed'), passed: true }, {}), 'turn; begin 3 from 1'],
+    ['the first failed', chain(ended('failed'), {}), 'held; stop at 1 (ended) for 2, told at 2'],
+    ['cancelled before its turn: only taken off the list', chain(joined, ended('cancelled', false), {}), 'turn; begin 3 from 1'],
+    ['and what depended on it waits for what it waited for', chain(works, ended('cancelled', false), {}), 'working'],
 
-    ['an added one failed while the result is offered: that still waits', series(joined, { ...joined, offers: true }, ended('failed')), 'offered 2'],
-    ['added while the result is offered', series(joined, { ...joined, offers: true }, {}), 'turn 3 from 2'],
-    ['the others were merged meanwhile', series(merged, merged, {}), 'turn 3 from -'],
-    ['and the added one passed', series(merged, merged, joined), 'deliver 3'],
+    ['an added one failed while the result is offered: that still waits', chain(joined, { ...joined, offers: true }, ended('failed')), 'offered; 2'],
+    ['added while the result is offered', chain(joined, { ...joined, offers: true }, {}), 'turn; begin 3 from 2'],
+    ['the others were merged meanwhile', chain(merged, merged, {}), 'turn; begin 3 from -'],
+    ['and the added one passed', chain(merged, merged, joined), 'deliver; 3'],
+
+    // 2 and 3 depend on 1, and 4 on both.
+    ['two that depend on the same one begin together', graph([[], joined], [[1], {}], [[1], {}], [[2, 3], {}]), 'turn; begin 2+3 from 1'],
+    ['one of them is at work already', graph([[], joined], [[1], works], [[1], {}], [[2, 3], {}]), 'turn; begin 3 from 1'],
+    ['one of them is done: what needs both waits', graph([[], joined], [[1], works], [[1], joined], [[2, 3], {}]), 'working'],
+    ['both are done, the second of them first: the end of the line is the one that joined last', graph([[], joined], [[1], { ...joined, line: 3 }], [[1], { ...joined, line: 2 }], [[2, 3], {}]), 'turn; begin 4 from 2'],
+    ['the last to join offers it, whatever its number', graph([[], joined], [[1], { ...joined, line: 3 }], [[1], { ...joined, line: 2 }]), 'deliver; 2'],
+    ['two that depend on nothing', graph([[], {}], [[], {}], [[1], {}]), 'turn; begin 1+2 from -'],
+    ['one ended: only what depends on it is held up', graph([[], joined], [[1], ended('failed')], [[1], works], [[2], {}], [[3], {}]), 'working; stop at 2 (ended) for 4, told at 4'],
+    ['a look at one holds up only what depends on it', graph([[], { ...joined, lookAfter: true }], [[1], {}], [[], {}]), 'turn; begin 3 from 1; stop at 1 (look) for 2, told at 1'],
+    ['one ended that nothing depends on: the owner is asked once the others are done', graph([[], joined], [[1], ended('failed')], [[1], works]), 'working'],
+    ['and they are', graph([[], joined], [[1], ended('failed')], [[1], joined]), 'held; stop at 2 (ended) for -, told at 3'],
+    ['two stops', graph([[], ended('failed')], [[], { ...joined, lookAfter: true }], [[1], {}], [[2], {}]), 'held; stop at 1 (ended) for 3, told at 3; stop at 2 (look) for 4, told at 2'],
+    ['one that depends on both waits for both', graph([[], ended('failed')], [[], { ...joined, lookAfter: true }], [[1, 2], {}]), 'held; stop at 1 (ended) for 3, told at 3; stop at 2 (look) for 3, told at 2'],
   ];
   for (const [what, members, expected] of cases) assert.equal(said(standing(members)), expected, what);
 });

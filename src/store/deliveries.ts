@@ -39,13 +39,15 @@ export interface OrderTreeRow {
   // The directory git keeps the repository in.
   gitDir: string;
   mainLine: string;
-  // The commit the order starts from.
+  // The commit the order's own work stands on: where it began, or the end of its series' line it was put on top of.
   base: string;
   branch: string;
   // The name its branch is sent under: its own, or that of its series (engine/series.ts).
   goesTo: string;
   // The order's worktree: a checkout of the whole repository.
   tree: string;
+  // The commit the worktree is still to be set to, after the order was put on another base; null where it is there.
+  movesTo: string | null;
   // When the worktree stood, with what git ignores copied into it; null until then.
   readyAt: string | null;
   // The commit last offered to the owner.
@@ -69,6 +71,8 @@ interface RawTree {
   git_dir: string;
   main_line: string;
   base: string;
+  base_now: string | null;
+  moves_to: string | null;
   branch: string;
   goes_to: string | null;
   tree: string;
@@ -88,7 +92,8 @@ const toTree = (r: RawTree): OrderTreeRow => ({
   prefix: r.prefix,
   gitDir: r.git_dir,
   mainLine: r.main_line,
-  base: r.base,
+  base: r.base_now ?? r.base,
+  movesTo: r.moves_to,
   branch: r.branch,
   goesTo: r.goes_to ?? r.branch,
   tree: r.tree,
@@ -135,6 +140,11 @@ export const markTreeReady = (db: Database, orderId: string, now: string): void 
 export function recordKept(db: Database, orderId: string, ignored: readonly string[], keptIn: string): void {
   db.query('UPDATE order_trees SET ignored = ?, kept_in = ? WHERE order_id = ?').run(JSON.stringify(ignored), keptIn, orderId);
 }
+
+// The work of an order was put on another base, as the commit `to`. Its worktree follows (markMoved).
+export const recordMove = (db: Database, orderId: string, base: string, to: string): void => void db.query('UPDATE order_trees SET base_now = ?, moves_to = ? WHERE order_id = ?').run(base, to, orderId);
+
+export const markMoved = (db: Database, orderId: string): void => void db.query('UPDATE order_trees SET moves_to = NULL WHERE order_id = ?').run(orderId);
 
 export const markTreeRemoved = (db: Database, orderId: string, branchKept: boolean, now: string): void => void db.query('UPDATE order_trees SET branch_kept = ?, removed_at = ? WHERE order_id = ?').run(branchKept ? 1 : 0, now, orderId);
 

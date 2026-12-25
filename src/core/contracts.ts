@@ -356,15 +356,27 @@ export interface OrderList {
   orders: OrderView[];
 }
 
-// How a series stands. working: an order of it is at work, or waits for its owner by itself. turn: the next one begins.
+// What placing several orders in one go came to: a series for those of one feature, and the others by themselves.
+export interface OrdersPlaced {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  series: SeriesResult[];
+  orders: SubmissionResult[];
+  // Which order came of which form, by the name it was given, in the order of the forms.
+  named: { name: string; orderId: OrderId }[];
+}
+
+// How a series stands. turn: an order of it begins. working: some are at work, or wait for their owner by themselves.
 // held: nothing goes on before the owner says so. deliver, offered: every order is done, and the result is being sent,
 // or waits for the owner. over: every order is closed.
 export type SeriesStanding = 'working' | 'turn' | 'held' | 'deliver' | 'offered' | 'over';
 
 export interface SeriesOrderView extends Pick<OrderView, 'orderId' | 'stateVersion' | 'state' | 'waiting' | 'outcome' | 'nextAction'> {
   place: number;
+  // The orders it begins after, by their places.
+  dependsOn: number[];
   goal: string;
-  // The owner looks at the result once this one is done, before the series goes on.
+  // The owner looks at the result once this one is done, before what depends on it begins.
   lookAfter: boolean;
   // Its result passed, and the next ones build on it.
   done: boolean;
