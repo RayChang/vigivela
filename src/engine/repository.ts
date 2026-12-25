@@ -376,17 +376,34 @@ export async function putOnto(root: string, scratch: string, { base, commit, ont
   const own = await asOne(await read(root, 'rev-parse', `${commit}^{tree}`), base);
   await gitOrThrow(root, ['worktree', 'add', '--quiet', '--detach', scratch, onto]);
   try {
-    // A new file stays where the order put it, also where the directory was renamed meanwhile.
-    const pick = await git(scratch, ['-c', 'merge.directoryRenames=false', 'cherry-pick', '--no-commit', own]);
-    const clash = pick.code === 0 ? [] : [...new Set(parts((await git(scratch, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout))].sort();
-    if (pick.code !== 0 && clash.length === 0) throw new Error(`it could not be put on top of what was done meanwhile: ${sentence(pick)}`);
-    if (clash.length > 0) await gitOrThrow(scratch, ['--literal-pathspecs', 'reset', '--quiet', onto, '--', ...clash]);
+    // A file that one of them moved and the other changed is a clash: git would follow it to its new name, and what the
+    // other one changed would be gone with the old name wherever the two do not fit together. The strategy is named
+    // because the usual one of older versions of git (2.34) does not hear the option.
+    const pick = await git(scratch, ['cherry-pick', '--no-commit', '--strategy=recursive', '--strategy-option=no-renames', own]);
+    const unmerged = pick.code === 0 ? [] : [...new Set(parts((await git(scratch, ['diff', '--name-only', '--diff-filter=U', '-z'])).stdout))];
+    if (pick.code !== 0 && unmerged.length === 0) throw new Error(`it could not be put on top of what was done meanwhile: ${sentence(pick)}`);
+    const clash: string[] = [];
+    for (const path of unmerged) clash.push(await nameBefore(root, path, [onto, own]));
+    clash.sort();
+    if (clash.length > 0) await gitOrThrow(scratch, ['--literal-pathspecs', 'reset', '--quiet', onto, '--', ...unmerged, ...clash]);
     const tree = await read(scratch, 'write-tree');
     const inProject = (path: string): string => (prefix !== '' && path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : path);
     return { commit: tree === (await read(root, 'rev-parse', `${onto}^{tree}`)) ? onto : await asOne(tree, onto), clash: clash.map(inProject) };
   } finally {
     await removeOrderTree(root, scratch);
   }
+}
+
+// Where one side has a file and the other a directory of the same name, git sets the file aside under a name of its own
+// (`name~HEAD`). The name it has in one of the commits; the path itself where it is no such name.
+async function nameBefore(root: string, path: string, commits: readonly string[]): Promise<string> {
+  const there = async (name: string): Promise<boolean> => {
+    for (const commit of commits) if ((await git(root, ['cat-file', '-e', `${commit}:${name}`])).code === 0) return true;
+    return false;
+  };
+  if (await there(path)) return path;
+  for (let at = path.lastIndexOf('~'); at > 0; at = path.lastIndexOf('~', at - 1)) if (await there(path.slice(0, at))) return path.slice(0, at);
+  return path;
 }
 
 // Set an order's worktree and its branch to a commit. What lies there in no commit and is in the way goes: it is what the
