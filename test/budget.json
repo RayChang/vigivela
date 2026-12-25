@@ -331,6 +331,10 @@
           "measured": 0.02,
           "ceiling": 5.1
         },
+        "test/unit/arrange.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.1
+        },
         "test/unit/audit.test.ts": {
           "measured": 0.04,
           "ceiling": 5.1
@@ -986,6 +990,10 @@
         },
         "test/unit/agent-tools.test.ts": {
           "measured": 0.01,
+          "ceiling": 5.1
+        },
+        "test/unit/arrange.test.ts": {
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/audit.test.ts": {
