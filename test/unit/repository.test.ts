@@ -379,31 +379,30 @@ test('the commits of an order go on top of those of another as one, in a directo
 });
 
 test('where a file of one order lies where the other has a directory, or one moved what the other changed, the other one\'s stays and is named', async () => {
-  // What another order did, what this one does, and the two together: what clashed, and the files.
-  const together = async (theirs: (at: string) => void, mine: (at: string) => void): Promise<[string[], string]> => {
-    const p = await place('', { 'a.txt': 'one\ntwo\nthree\nfour\n', 'run.sh': 'x\n' });
-    const main = owner(p.top, 'rev-parse', 'main');
-    const commitOf = (name: string, change: (at: string) => void): string => {
-      const at = join(dirname(p.top), name);
-      owner(p.top, 'worktree', 'add', '-q', '-b', name, at, 'main');
-      change(at);
-      owner(at, 'add', '-A');
-      owner(at, 'commit', '-q', '-m', `${name}~2`);
-      return owner(at, 'rev-parse', 'HEAD');
-    };
-    const onto = commitOf('theirs', theirs);
-    const { clash, commit } = await putOnto(p.root, join(dirname(p.top), 'scratch'), { base: main, commit: commitOf('mine', mine), onto, prefix: '' });
+  const p = await place('', { 'a.txt': 'one\ntwo\nthree\nfour\n', 'run.sh': 'x\n' });
+  const main = owner(p.top, 'rev-parse', 'main');
+  // One change each, as a commit of its own on the main line.
+  const commitOf = (change: () => void): string => {
+    owner(p.at.tree, 'checkout', '-q', '-f', '--detach', 'main');
+    change();
+    owner(p.at.tree, 'add', '-A');
+    owner(p.at.tree, 'commit', '-q', '--no-verify', '-m', 'one~2');
+    return owner(p.at.tree, 'rev-parse', 'HEAD');
+  };
+  const file = commitOf(() => put(p.files, { n: 'file\n' }));
+  const directory = commitOf(() => put(p.files, { 'n/in.txt': 'in\n', 'mine.txt': 'mine\n' }));
+  const change = commitOf(() => put(p.files, { 'a.txt': 'one\nTWO\nthree\nfour\n' }));
+  const move = commitOf(() => {
+    owner(p.files, 'mv', 'a.txt', 'b.txt');
+    chmodSync(join(p.files, 'run.sh'), 0o755);
+  });
+  // What clashed where one of them goes on top of the other, and what it changes there.
+  const together = async (onto: string, mine: string): Promise<[string[], string]> => {
+    const { clash, commit } = await putOnto(p.root, join(dirname(p.top), 'scratch'), { base: main, commit: mine, onto, prefix: '' });
     return [clash, owner(p.top, 'diff', '--name-status', '--no-renames', onto, commit).replaceAll('\t', ' ').replaceAll('\n', ', ')];
   };
-  const file = (at: string): void => put(at, { n: 'file\n' });
-  const directory = (at: string): void => put(at, { 'n/in.txt': 'in\n', 'mine.txt': 'mine\n' });
   assert.deepEqual(await together(file, directory), [['n'], 'A mine.txt']);
   assert.deepEqual(await together(directory, file), [['n'], '']);
-  const change = (at: string): void => put(at, { 'a.txt': 'one\nTWO\nthree\nfour\n' });
-  const move = (at: string): void => {
-    owner(at, 'mv', 'a.txt', 'b.txt');
-    chmodSync(join(at, 'run.sh'), 0o755);
-  };
   assert.deepEqual(await together(change, move), [['a.txt'], 'A b.txt, M run.sh']);
   assert.deepEqual(await together(move, change), [['a.txt'], '']);
 });
