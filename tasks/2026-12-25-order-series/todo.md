@@ -10,7 +10,7 @@ Design: `design.md`. Branch `feature/order-series`, from `52287f3`.
       Shown by: a drill with a stop, a cancelled order and an added one, in one series.
 - [x] **3. The earlier checks.** `earlier:` criteria, `replaces`, the last order's judged ones, a change that gives one up reaches the owner.
       Shown by: unit tests of the merge of criteria; a drill in which the second order breaks the first one's file and has to put it right.
-- [x] **4. The skill, README, spec wording (`docs-proposal.md`, needs the user's agreement), version 0.5.0.**
+- [x] **4. The skill, README, spec wording (`docs-proposal.md`, put in on the user's word of 2026-12-25), version 0.5.0.**
 - [x] Verifier (fresh context), one round of fixes, then the whole suite on Linux and on the Mac, once each.
 
 ## Notes
@@ -33,11 +33,11 @@ Design: `design.md`. Branch `feature/order-series`, from `52287f3`.
 
 ## Results
 
-From `52287f3`; the code as tested is `e293c37`, and only `test/budget.json`, this file and `tasks/open-items.md` changed after it.
+From `52287f3`; the code as tested is `e293c37`, and only `test/budget.json`, `docs/` and files under `tasks/` changed after it.
 
 - Three fresh verifiers: the chain and its stops, the earlier checks with the skill, and the round of fixes. What they found is under Notes; the last finding (a given-up point named as not confirmed) was put right with a test that was red first, and was not looked at by a verifier again.
 - `bunx tsc -p tsconfig.json`: no errors.
 - `bun run test` on Linux: 0 fail, 25 skipped, exit 0; 310 s against a ceiling of 351 s.
 - `bun run test` on the Mac: 1620 pass, 0 fail, 50 skipped (they need bubblewrap); 140 s against 156 s. Exit 1 only because the three new test files had no measured time for a Mac yet. They were entered from that run, and `bun run scripts/test-budget.ts --check dist/test-report.xml --no-rerun` on the same report then said ok.
 - Not tried: a series with a real coding agent on a subscription, and one whose request a real GitHub or GitLab takes. The drills use a scripted executor, a local remote and a stand-in for `gh`.
-- Open for the user: the wording for the specification (`docs-proposal.md`), and the points marked "decided here" in `design.md`.
+- The points marked "decided here" in `design.md` were put to the user on 2026-12-25, with the release; they gave their word for both and changed none.

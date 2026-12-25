@@ -1,6 +1,6 @@
 # A series of orders (0.5.0)
 
-*Agreed with the user on 2026-12-25: worked strictly one after another, a shared branch but no shared directory, one request at the end, the earlier checks run again before it, a stop where the owner asked for one. The points marked "decided here" were not put to them and are in the report.*
+*Agreed with the user on 2026-12-25: worked strictly one after another, a shared branch but no shared directory, one request at the end, the earlier checks run again before it, a stop where the owner asked for one. The points marked "decided here" were put to them with the release, and stand.*
 
 ## The need
 
