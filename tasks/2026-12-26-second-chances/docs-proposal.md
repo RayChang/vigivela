@@ -1,6 +1,6 @@
 # Proposed for the specification (0.5.3)
 
-`docs/` changes only with the user's agreement: **asked for, not given yet**. All in `docs/vigivela-implementation-spec.md`.
+The user agreed on 2026-12-27; it is in `docs/` since then. All in `docs/vigivela-implementation-spec.md`.
 
 1. The commands. `vigivela submit`: add `[--from <orderId>]` and
 
