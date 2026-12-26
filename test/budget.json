@@ -431,6 +431,10 @@
           "measured": 0.03,
           "ceiling": 5.1
         },
+        "test/unit/going-on.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.1
+        },
         "test/unit/holdout.test.ts": {
           "measured": 0.65,
           "ceiling": 5.7
@@ -1090,6 +1094,10 @@
         },
         "test/unit/format.test.ts": {
           "measured": 0.01,
+          "ceiling": 5.1
+        },
+        "test/unit/going-on.test.ts": {
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/holdout.test.ts": {

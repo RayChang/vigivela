@@ -245,8 +245,8 @@ Usage:
       names no feature stands alone. --look-after <name> holds up what depends
       on that order until you have looked at its result. "Part of" needs
       orders with a branch of their own (vigivela init --deliver).
-      --from <orderId> has one new order go on from a closed one that ended
-      without a result: the files that one left on its branch are in place when
+      --from <orderId> has one new order go on from a closed one, as when that
+      ended without a result: the files it left on its branch are in place when
       the work begins, and are checked and delivered with the new order. What
       the main line changed at the same place meanwhile stays as it is there.
   vigivela series submit "<title>" <form> <form>... [--look-after <n>]...

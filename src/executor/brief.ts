@@ -776,7 +776,7 @@ export function arbitrateBrief(request: ArbitrateRequest): string {
       [
         `Changes left out:\n${bullets(facts.leftOut.map((l) => `${l.path}: ${l.reason}`))}`,
         `Criteria that failed:\n${bullets(facts.failedCriteria)}`,
-        `Added paths that the review names where it says what failed:\n${bullets(facts.addedPathsNamed)}`,
+        `Added paths that the review names where it says what failed (the output of a check counts, and the work itself can shape that):\n${bullets(facts.addedPathsNamed)}`,
         `Tokens known to be used: ${facts.knownTokens}`,
         `Attempts used: ${facts.attempts}`,
         `Widenings so far: ${facts.widenings}`,

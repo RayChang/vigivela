@@ -10,7 +10,7 @@ Starts from `4705f82` (0.5.2 on `4097cfd`, and one commit of notes).
 2. **A request for more files gets them.** Where results are delivered with nobody asked:
    - what a request adds (deliverables, criteria) is looked at by itself. Other words of the agreement that differ in it are left as agreed and no longer make the whole request be refused. A request that gives up a criterion of an earlier order or changes the budget is a person's, as before.
    - where an added file may lie is still what the accepted rules say. The policy text that "Vigivela delivers by itself" ships with now says "anywhere in the project" (`widenWithin: ["."]`, three additions, six requests, the arbiter on); up to 0.5.2 it said "beside what the order delivers". The floor (protected paths, what the owner said not to touch, a further capability), both caps and the arbiter stay.
-   - the arbiter is told which of the added paths the last failed review names. It is a fact the service works out; no word of the worker or the evaluator reaches the arbiter.
+   - the arbiter is told which of the added paths the last failed review names. It is a fact the service works out, about paths of the request alone; no text of a review reaches the arbiter. The output of a check counts, and the work itself can shape that, so the arbiter is told so and the fact decides nothing alone.
    - a refusal says what can be asked for.
    - the worker under the changed agreement is given the last review again, for the criteria that did not change. Until now it began without knowing what had failed.
 3. **An owner can give an order more attempts.** Where the attempts are used up, `vigivela retry <id>` gives one more and `--attempts <n>` as many as named (1 to 10). It is a new revision with a higher limit, approved by the person who gave it. Everything else of the agreement stays. Migration 34 offers it to an order that was stopped before the update.
@@ -53,6 +53,8 @@ Not split: the four points meet in `src/engine/engine.ts` and the briefs, one af
 
 - No way out where the **token** limit is used up: only `fail` and `cancel`, as before (`limitCommands`, `src/engine/claims.ts`). Not asked for; the shipped rules set no token limit.
 - `return` at `take_in` with the attempts used up sends an order back that has no attempt left (`src/service/decisions.ts`). It was so before; the owner can now give more after it stops.
+- An order whose `--from` branch is deleted after it was placed blocks with that reason, and each `retry` uses an attempt; the owner cancels it. Seen by the verifier.
+- Migration 34 offers `retry` also where the tokens are used up beside the attempts; `retry` then refuses and says why. Seen by the verifier.
 - The branch of an order that a later one went on from stays after that one is taken in; the owner deletes it.
 
 ## Results
