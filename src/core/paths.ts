@@ -13,6 +13,8 @@ export interface VigivelaPaths {
   logPath: string;
   // The control token of the running service (service/control.ts).
   tokenPath: string;
+  // Where the running service listens (core/service-address.ts).
+  addressPath: string;
   // The key of the accounts' fingerprints (accountFingerprint below).
   accountKeyPath: string;
 }
@@ -71,6 +73,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env, platform: Nod
     socketPath,
     logPath: join(stateDir, 'service.log'),
     tokenPath: join(stateDir, 'control-token'),
+    addressPath: join(stateDir, 'service-address'),
     accountKeyPath: accountKeyPathOf(stateDir),
   };
 }

@@ -7,6 +7,7 @@ import type { Socket, SocketListener } from 'bun';
 import { SCHEMA_VERSION } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
+import { readServiceAddress, removeServiceAddress, writeServiceAddress } from '../core/service-address.ts';
 import {
   DECISION_METHODS,
   isRpcMethod,
@@ -122,7 +123,7 @@ import { handleConfigDelivery, handlePush } from './delivery.ts';
 import { handleOrdersSubmit, handleSeriesAdd, handleSeriesCancel, handleSeriesGoOn, handleSeriesShow, handleSeriesSubmit } from './series.ts';
 import { Notifier, settleNotices } from './notices.ts';
 import { RequestKeeper } from './requests.ts';
-import { acquireServiceLock } from './lock.ts';
+import { acquireServiceLock, type ServiceLock } from './lock.ts';
 import { EXCHANGE_POINTS, LOGIN_RESERVATION_SECONDS, LoginExchanger, LogoutRunner, cancelFacts, longestCallSeconds, finishExchange, newPlaceOf, repairLoginExchange, type ExchangePoint } from './login.ts';
 
 export type Logger = (message: string) => void;
@@ -636,11 +637,22 @@ function removeStaleSocket(socketPath: string): void {
   unlinkSync(socketPath);
 }
 
+// The refusal names the service that holds the lock, where it wrote down where it is.
+function lockFor(paths: VigivelaPaths): ServiceLock {
+  try {
+    return acquireServiceLock(paths.lockPath);
+  } catch (error) {
+    const holder = error instanceof VigivelaError && error.code === 'service_already_running' ? readServiceAddress(paths.addressPath) : null;
+    if (holder === null) throw error;
+    throw new VigivelaError('service_already_running', `${(error as VigivelaError).message} It is process ${holder.pid} and listens on ${holder.socketPath}.`);
+  }
+}
+
 export async function startService(paths: VigivelaPaths, log: Logger): Promise<RunningService> {
   process.umask(0o077);
   ensurePrivateDir(paths.stateDir);
   ensurePrivateDir(paths.runtimeDir);
-  const lock = acquireServiceLock(paths.lockPath);
+  const lock = lockFor(paths);
 
   let db: Database;
   let migrated: { before: number; after: number };
@@ -649,6 +661,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     db = opened.db;
     migrated = { before: opened.before, after: opened.after };
     removeStaleSocket(paths.socketPath);
+    // Of a service that was killed.
+    removeServiceAddress(paths.addressPath);
   } catch (error) {
     lock.release();
     throw error;
@@ -987,6 +1001,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       } catch {
         // Already gone.
       }
+      removeServiceAddress(paths.addressPath);
       control.remove();
       // The stop is the last entry of this run: it names the start, and how the service was stopped.
       const stop: ServiceNote = { kind: 'service.stop', payload: { start: startId, ...reason } };
@@ -1190,6 +1205,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       },
     });
     chmodSync(paths.socketPath, 0o600);
+    writeServiceAddress(paths.addressPath, { pid: process.pid, socketPath: paths.socketPath });
   } catch (error) {
     server?.stop(true);
     startFailed(error);

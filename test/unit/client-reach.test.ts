@@ -4,14 +4,16 @@
 // service and start one of its own beside it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
 import { trialUnsettled } from '../../src/cli/setup.ts';
 import { whyAway } from '../../src/cli/wait.ts';
-import { probe, rpc, ServiceUnreachable } from '../../src/client/client.ts';
+import { notStarted, probe, rpc, ServiceUnreachable } from '../../src/client/client.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import type { VigivelaPaths } from '../../src/core/paths.ts';
+import { PROTOCOL_VERSION, SERVICE_NAME } from '../../src/core/protocol.ts';
+import { readServiceAddress, writeServiceAddress } from '../../src/core/service-address.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
 const servers: Server[] = [];
@@ -23,7 +25,7 @@ afterEach(async () => {
   await cleanup();
 });
 
-const pathsAt = (socketPath: string, stateDir: string): VigivelaPaths => ({ socketPath, stateDir }) as VigivelaPaths;
+const pathsAt = (socketPath: string, stateDir: string): VigivelaPaths => ({ socketPath, stateDir, addressPath: join(stateDir, 'service-address'), logPath: join(stateDir, 'service.log') }) as VigivelaPaths;
 
 async function listening(socketPath: string): Promise<void> {
   const server = createServer((c) => c.end());
@@ -81,6 +83,49 @@ test.skipIf(asRoot)('a socket this process may not connect to is not taken for n
   await listening(socketPath);
   chmodSync(socketPath, 0o000);
   await assert.rejects(probe(pathsAt(socketPath, dir)), (error: Error) => error.name !== 'ServiceUnreachable');
+});
+
+// A service started in another environment listens elsewhere, and says where in the state directory.
+test('a service that is not at this client\'s place is found where it wrote that it listens, if that is its own and of these data', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  const [here, run] = [join(dir, 'here', 'vigivela.sock'), join(dir, 'run')];
+  const there = join(run, 'vigivela.sock');
+  mkdirSync(run, { mode: 0o700 });
+  let stateDir = dir;
+  const server = createServer((c) => c.once('data', () => c.end(`${JSON.stringify({ ok: true, result: { service: SERVICE_NAME, protocolVersion: PROTOCOL_VERSION, stateDir } })}\n`)));
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(there, () => resolve()));
+  const looked = async (): Promise<string | null> => {
+    const paths = pathsAt(here, dir);
+    return (await probe(paths)) === undefined ? null : paths.socketPath;
+  };
+  assert.equal(await looked(), null, 'it wrote nothing');
+  writeServiceAddress(join(dir, 'service-address'), { pid: 7, socketPath: there });
+  assert.equal(statSync(join(dir, 'service-address')).mode & 0o777, 0o600);
+  assert.equal(await looked(), there, 'and the requests that follow go there');
+  stateDir = '/other/state';
+  assert.equal(await looked(), null, 'a service of other data has the place now');
+  stateDir = dir;
+  chmodSync(run, 0o755);
+  assert.equal(await looked(), null, 'others can enter the directory');
+  chmodSync(run, 0o700);
+  writeServiceAddress(join(dir, 'service-address'), { pid: 7, socketPath: join(run, 'gone.sock') });
+  assert.equal(await looked(), null, 'left by a service that was killed');
+  for (const text of ['', 'null', '{"pid":7}', '{"pid":"7","socketPath":"/run/v.sock"}', '{"pid":7,"socketPath":"run/vigivela.sock"}']) {
+    writeFileSync(join(dir, 'service-address'), text);
+    assert.equal(readServiceAddress(join(dir, 'service-address')), null, text);
+  }
+});
+
+test('where a start met the lock, the client says that a service is running and where, not that none started', async () => {
+  const dir = await makeTempDir('vgv-reach-');
+  const paths = pathsAt(join(dir, 'here', 'vigivela.sock'), dir);
+  assert.match(notStarted(paths, false, 10_000).message, /^The service did not start within 10000 ms\. See .*service\.log\.$/);
+  const unnamed = notStarted(paths, true, 10_000).message;
+  assert.ok(unnamed.startsWith(`A Vigivela service is running with the data in ${dir}, but not at ${paths.socketPath}`) && unnamed.includes('XDG_RUNTIME_DIR'), unnamed);
+  mkdirSync(join(dir, 'run'), { mode: 0o700 });
+  writeServiceAddress(paths.addressPath, { pid: 7, socketPath: join(dir, 'run', 'vigivela.sock') });
+  assert.ok(notStarted(paths, true, 10_000).message.startsWith(`A Vigivela service is running (process 7), but it does not answer at ${join(dir, 'run', 'vigivela.sock')}.`));
 });
 
 // `vigivela wait` goes on while the service is away, as it may be restarted. A fault of the wait itself never passes by

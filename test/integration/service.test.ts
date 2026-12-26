@@ -8,6 +8,7 @@ import { Database } from 'bun:sqlite';
 import type { ErrorRecord, InitResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import type { HealthResult } from '../../src/core/protocol.ts';
+import { acquireServiceLock } from '../../src/service/lock.ts';
 import { cleanup, CLI, countRows, isAlive, makeProject, makeSandbox, runCli, startService, useScript, waitFor } from '../helpers/harness.ts';
 
 type ServiceStatus = HealthResult & { running: true };
@@ -43,14 +44,24 @@ test('concurrent clients autostart one service; stop and autostart again keep th
   assert.equal(stopped.code, 0, stopped.stderr);
   assert.equal((await runCli(sb, project, ['service', 'status', '--json'])).code, EXIT.serviceUnavailable);
 
-  const again = await runCli(sb, project, ['init', '--accept-discovered', '--json'], { autostart: true });
-  assert.equal(again.code, 0, again.stderr);
+  // The service that stopped may hold the lock for a moment longer than it answers: the next command tries again.
+  const refused = (): number => readFileSync(join(sb.stateDir, 'service.log'), 'utf8').split('already holds').length;
+  const before = refused();
+  const lock = acquireServiceLock(join(sb.stateDir, 'service.lock'));
+  const starting = runCli(sb, project, ['init', '--accept-discovered', '--json'], { autostart: true });
+  try {
+    await waitFor('a start that met the lock', async () => refused() > before || undefined, 10_000);
+  } finally {
+    lock.release();
+  }
+  const again = await starting;
+  assert.equal(again.code, 0, again.stdout + again.stderr);
   assert.deepEqual(ids, new Set([again.json<InitResult>().projectId]));
   const secondPid = (await runCli(sb, project, ['service', 'status', '--json'])).json<ServiceStatus>().pid;
   assert.notEqual(secondPid, firstPid);
 });
 
-test('a second service for the same state directory exits with code 7', async () => {
+test('a second service for the same state directory exits with code 7, and a client that would look elsewhere finds the first', async () => {
   const sb = await makeSandbox();
   const first = await startService(sb);
   const second = spawn(CLI, ['service', 'run'], { env: sb.env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -58,9 +69,22 @@ test('a second service for the same state directory exits with code 7', async ()
   second.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
   const code = await new Promise<number | null>((resolve) => second.once('exit', resolve));
   assert.equal(code, EXIT.alreadyRunning);
-  assert.match(stderr, /already holds/);
+  assert.ok(stderr.includes(`already holds ${join(sb.stateDir, 'service.lock')}`), stderr);
+  assert.ok(stderr.includes(`process ${first.pid}`) && stderr.includes(join(sb.runtimeDir, 'vigivela.sock')), `it names the one that holds it: ${stderr}`);
   const status = await runCli(sb, sb.base, ['service', 'status', '--json']);
   assert.equal(status.json<ServiceStatus>().pid, first.pid);
+  // A shell whose environment gives the socket another place, such as one with no XDG_RUNTIME_DIR.
+  const elsewhere = { ...sb, env: { ...sb.env, VIGIVELA_RUNTIME_DIR: join(sb.base, 'run-2') } };
+  const found = await runCli(elsewhere, sb.base, ['service', 'status', '--json'], { autostart: true });
+  assert.equal(found.code, 0, found.stdout + found.stderr);
+  assert.equal(found.json<ServiceStatus>().pid, first.pid);
+  assert.equal(found.json<ServiceStatus>().socketPath, join(sb.runtimeDir, 'vigivela.sock'));
+  const project = await makeProject(sb, 'project');
+  const made = await runCli(elsewhere, project, ['init', '--accept-discovered', '--json'], { autostart: true });
+  assert.equal(made.code, 0, `an act in a person's name reaches it too: ${made.stdout}${made.stderr}`);
+  assert.equal((await runCli(elsewhere, sb.base, ['service', 'stop', '--json'])).code, 0);
+  assert.equal(await first.exited, 0);
+  assert.equal(existsSync(join(sb.stateDir, 'service-address')), false, 'a service that stopped leaves no address');
 });
 
 test('a database from a newer build is refused before anything is written', async () => {

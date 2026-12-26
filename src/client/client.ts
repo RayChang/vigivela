@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Socket } from 'bun';
 import { EXIT, isErrorCode, VigivelaError } from '../core/errors.ts';
 import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
+import { readServiceAddress } from '../core/service-address.ts';
 import {
   CALLER_HEADER,
   CONTROL_HEADER,
@@ -261,10 +262,25 @@ export function verifyHealth(health: HealthResult, paths: VigivelaPaths): Health
 // The service that answers at the socket, or undefined where none does. A service of an older protocol is returned as
 // it is, so that `vigivela service status` shows it and `vigivela service stop` can stop it; connect() refuses it. One of
 // a newer protocol is refused here, as before.
+// Where none answers at this client's own place, the service may have been started in another environment: it is looked
+// for where it wrote that it listens. Found there, `paths` names that socket from then on, so that the requests that
+// follow go to it.
 export async function probe(paths: VigivelaPaths): Promise<HealthResult | undefined> {
+  const accepted = (health: HealthResult, at: VigivelaPaths): HealthResult => (health?.protocolVersion < PROTOCOL_VERSION ? verifyIdentity(health, at) : verifyHealth(health, at));
+  const here = await healthAt(paths.socketPath);
+  if (here !== undefined) return accepted(here, paths);
+  const address = readServiceAddress(paths.addressPath);
+  if (address === null || address.socketPath === paths.socketPath) return undefined;
+  const there = await healthAt(address.socketPath);
+  // Left by a service that was killed, and another program or a service of other data has the place now.
+  if (there?.service !== SERVICE_NAME || there.stateDir !== paths.stateDir) return undefined;
+  paths.socketPath = address.socketPath;
+  return accepted(there, paths);
+}
+
+async function healthAt(socketPath: string): Promise<HealthResult | undefined> {
   try {
-    const health = await rpc<HealthResult>(paths.socketPath, 'health', {}, 2000);
-    return health?.protocolVersion < PROTOCOL_VERSION ? verifyIdentity(health, paths) : verifyHealth(health, paths);
+    return await rpc<HealthResult>(socketPath, 'health', {}, 2000);
   } catch (error) {
     if (error instanceof ServiceUnreachable) return undefined;
     throw error;
@@ -294,9 +310,26 @@ function spawnService(paths: VigivelaPaths): ChildProcess {
   }
 }
 
+// How long after a start that met the lock the next one is tried.
+const LOCK_RETRY_MS = 500;
+
+// Why no service answered in time, though one was started. `locked`: a start met the lock, so there is a service.
+export function notStarted(paths: VigivelaPaths, locked: boolean, timeoutMs: number): VigivelaError {
+  const holder = locked ? readServiceAddress(paths.addressPath) : null;
+  return new VigivelaError(
+    'service_unavailable',
+    !locked
+      ? `The service did not start within ${timeoutMs} ms. See ${paths.logPath}.`
+      : holder !== null
+        ? `A Vigivela service is running (process ${holder.pid}), but it does not answer at ${holder.socketPath}. See ${paths.logPath}.`
+        : `A Vigivela service is running with the data in ${paths.stateDir}, but not at ${paths.socketPath}, where this command looks for it. It was probably started with another XDG_RUNTIME_DIR or VIGIVELA_RUNTIME_DIR. The last line with "listening on" in ${paths.logPath} names its process: end that process, and the next command starts the service here.`,
+  );
+}
+
 // Find the running service, or start one and wait until it answers. When two
 // clients start services at once, the loser exits with code 7 and both clients
-// end up talking to the winner.
+// end up talking to the winner. A service that is stopping holds the lock for a
+// moment after it stopped to answer, so a start that met the lock is tried again.
 export async function connect(options: ConnectOptions): Promise<HealthResult> {
   const { paths } = options;
   const running = await probe(paths);
@@ -309,11 +342,18 @@ export async function connect(options: ConnectOptions): Promise<HealthResult> {
     );
   }
 
-  const child = spawnService(paths);
   let exitCode: number | null = null;
-  child.once('exit', (code, signal) => {
-    exitCode = code ?? (signal ? 128 : 1);
-  });
+  let endedAt = 0;
+  let locked = false;
+  const start = (): void => {
+    exitCode = null;
+    spawnService(paths).once('exit', (code, signal) => {
+      exitCode = code ?? (signal ? 128 : 1);
+      endedAt = Date.now();
+      locked ||= exitCode === EXIT.alreadyRunning;
+    });
+  };
+  start();
 
   const timeoutMs = options.startTimeoutMs ?? 10_000;
   const deadline = Date.now() + timeoutMs;
@@ -326,7 +366,8 @@ export async function connect(options: ConnectOptions): Promise<HealthResult> {
         `The service exited with code ${exitCode} while starting. See ${paths.logPath}.`,
       );
     }
+    if (exitCode !== null && Date.now() - endedAt >= LOCK_RETRY_MS) start();
     await delay(50);
   }
-  throw new VigivelaError('service_unavailable', `The service did not start within ${timeoutMs} ms. See ${paths.logPath}.`);
+  throw notStarted(paths, locked, timeoutMs);
 }
