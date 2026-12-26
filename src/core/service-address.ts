@@ -25,6 +25,8 @@ export const removeServiceAddress = (path: string): void => rmSync(path, { force
 // the directory of its socket may be in a shared /tmp: one that is gone by now, or that others can enter, is not used.
 export function readServiceAddress(path: string): ServiceAddress | null {
   try {
+    // Only a plain file is read: a pipe in its place would hold the command for ever.
+    if (!lstatSync(path).isFile()) return null;
     const { pid, socketPath } = JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown; socketPath?: unknown };
     if (typeof pid !== 'number' || !Number.isInteger(pid) || typeof socketPath !== 'string' || !isAbsolute(socketPath)) return null;
     const directory = lstatSync(dirname(socketPath));

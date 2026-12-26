@@ -115,6 +115,11 @@ test('a service that is not at this client\'s place is found where it wrote that
     writeFileSync(join(dir, 'service-address'), text);
     assert.equal(readServiceAddress(join(dir, 'service-address')), null, text);
   }
+  // Only a plain file is read: a pipe in its place would hold every command.
+  writeServiceAddress(join(dir, 'kept'), { pid: 7, socketPath: there });
+  assert.notEqual(readServiceAddress(join(dir, 'kept')), null);
+  symlinkSync(join(dir, 'kept'), join(dir, 'linked'));
+  assert.equal(readServiceAddress(join(dir, 'linked')), null);
 });
 
 test('where a start met the lock, the client says that a service is running and where, not that none started', async () => {
