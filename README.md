@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.5.1: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.1); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.5.2: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.2); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -185,7 +185,7 @@ systemctl --user daemon-reload && systemctl --user enable --now vigivela.service
 | What | Where | Moved by |
 |---|---|---|
 | Database, `service.log`, the machine's key file | `$XDG_STATE_HOME/vigivela` (by default `~/.local/state/vigivela`) | `VIGIVELA_STATE_DIR` |
-| The service's socket | `$XDG_RUNTIME_DIR/vigivela`, or `vigivela-<uid>` in the temporary directory where that is not set | `VIGIVELA_RUNTIME_DIR` |
+| The service's socket | `$XDG_RUNTIME_DIR/vigivela`, or `vigivela-<uid>` in the temporary directory where that is not set. A service that was started in another environment is found where it is | `VIGIVELA_RUNTIME_DIR` |
 | Vigivela's own Claude Code login | `vigivela-claude/login` beside the state directory (by default `~/.local/state/vigivela-claude/login`) | `VIGIVELA_CLAUDE_LOGIN_DIR` |
 | Vigivela's own Codex CLI login | `vigivela-codex/login` beside the state directory (by default `~/.local/state/vigivela-codex/login`) | `VIGIVELA_CODEX_LOGIN_DIR` |
 | A project's keys, never shown to an executor | `.vigivela/secrets/keys.env` in the project | |
