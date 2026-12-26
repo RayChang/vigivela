@@ -12,7 +12,7 @@
 
 2. "The autonomous change by rule (`change`)", instead of its last sentence ("A change request uses an attempt, as before."):
 
-   > Where the owner's rules let Vigivela deliver by itself, what a request adds is looked at by itself: a request that also words another field differently is taken for its added deliverables and criteria, every other word stays as agreed, and the worker is told which fields were kept. One that gives up a criterion or changes the budget is not taken so. An attempt that ended with such a request and submitted nothing uses none of the order's attempts, whether the request was granted or not, for the first three of an order. The first attempt under a changed agreement is given the last review for the criteria that did not change, and the arbiter is told which added paths that review names.
+   > Where the owner's rules let Vigivela deliver by itself, what a request adds is looked at by itself: a request that also words another field differently is taken for its added deliverables and criteria, every other word stays as agreed, and the worker is told which fields were kept. One that gives up a criterion or changes the budget is not taken so. In every project, an attempt that ended with a request to change the agreement and submitted nothing uses none of the order's attempts, whether the request was granted or not, for the first three of an order. The first attempt under a changed agreement is given the last review for the criteria that did not change, and the arbiter is told which added paths that review names.
 
 3. "The basic policy", where it says what the rules for delivering by itself allow a change to add:
 

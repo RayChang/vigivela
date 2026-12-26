@@ -42,8 +42,8 @@ Starts from `4705f82` (0.5.2 on `4097cfd`, and one commit of notes).
 - [x] 4. `--from`
 - [x] 5. README, help, skill, version 0.5.3, `docs-proposal.md`
 - [x] 6. Typecheck, unit tests, the drills concerned
-- [ ] 7. Verifier with fresh context
-- [ ] 8. Whole suite on Linux and on the Mac
+- [x] 7. Verifier with fresh context
+- [x] 8. Whole suite on Linux and on the Mac
 
 ## Dispatch
 
@@ -66,3 +66,8 @@ Commits: `8bdfc57` (points 1 and 2), `0303fbd` (3), `452e944` (4), `9f8e68d` (RE
 - `bun test test/contract` → 11 pass.
 - Drills one by one, all green on Linux: deliver-by-itself, revision, arbiter, policy, stop, resolver, clarify, model-limit, order-branch, series, basic-policy-roles, ladder, status-words, place-order, order-request, recovery, rework, import-scope, orders, claude-code-roles, live-roles-dry, claude-login-renewal, claude-login-exchange, model-roles, live-claude-code-dry, limit-wait, service, init.
 - Migration 34 on a copy of a database in daily use (`VACUUM INTO`, the original only read): 33 → 34, `integrity_check` ok, no foreign key broken; the one order stopped with its attempts used up now offers `retry`, `fail`, `cancel`, every other one is as it was.
+- Verifier with fresh context → PASS, four notes: two put right in `b267b81` (the arbiter is told that the output of a check counts as naming a path; the help), two under Follow-ups. In one of its runs, beside two other groups of tests, one test of drill-order-branch passed the 5 s that `bun test` gives by itself; alone 7/7. The suite gives each test 30 s.
+- Tried by hand besides, through the built program, all as it should be: an order that goes on from one that itself went on from another, with the project in a subdirectory of its repository; the same `--request-id` sent twice, and once without `--from`; `retry --attempts` with 0, 11, 1.5, -1 and with an old `--at` (refused), and twice one after the other; an order with `--from` added to a series that had not stopped, and cancelled in the middle of its work.
+- Whole suite at `b267b81`, once on each machine: Linux exit 0, 1661 pass, 25 skip, 0 fail, 325 s of 350.7 s; Mac exit 0, 1636 pass, 50 skip, 0 fail, 149.9 s of 156.3 s. Conformance of the checkpointer: the same results as `MemorySaver` on both. After it only this file, `docs-proposal.md` and the measured time of one test file on the Mac changed.
+
+Not done: nothing is pushed, released or installed; the specification waits for the user's word; no live run with a model was made for this version.

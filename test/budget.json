@@ -1097,7 +1097,7 @@
           "ceiling": 5.1
         },
         "test/unit/going-on.test.ts": {
-          "measured": 0.02,
+          "measured": 0.01,
           "ceiling": 5.1
         },
         "test/unit/holdout.test.ts": {
