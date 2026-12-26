@@ -209,6 +209,8 @@ export interface PushParams {
 export interface SubmitParams {
   cwd: string;
   request: string;
+  // The closed order whose work this one goes on from; null for one that begins anew.
+  from: string | null;
   requestId: string;
   requester: string | null;
 }
@@ -248,6 +250,8 @@ export interface SeriesActParams {
   seriesId: string;
   orderId: string | null;
   text: string | null;
+  // For an added order: the closed one whose work it goes on from.
+  from: string | null;
   requestId: string;
   requester: string | null;
 }
@@ -562,10 +566,13 @@ export function parseSeriesActParams(method: 'series.go-on' | 'series.add' | 'se
     seriesId: clientId(obj, 'seriesId'),
     orderId: method === 'series.cancel' || (obj.orderId ?? null) === null ? null : clientId(obj, 'orderId'),
     text: method === 'series.go-on' ? null : requestOf(obj, 'text'),
+    from: method === 'series.add' ? fromOf(obj) : null,
     requestId: clientId(obj, 'requestId'),
     requester: requesterOf(obj),
   };
 }
+
+const fromOf = (obj: Record<string, unknown>): string | null => ((obj.from ?? null) === null ? null : clientId(obj, 'from'));
 
 export function parseSubmitParams(raw: unknown): SubmitParams {
   const obj = asObject(raw);
@@ -577,6 +584,7 @@ export function parseSubmitParams(raw: unknown): SubmitParams {
   return {
     cwd: absPath(obj, 'cwd'),
     request,
+    from: fromOf(obj),
     requestId: clientId(obj, 'requestId'),
     requester,
   };

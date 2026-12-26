@@ -364,7 +364,7 @@ test('a brief says what stopped the order, what was tried, each command, and wha
   // An order with a branch of its own brought nothing into the project.
   assert.deepEqual(
     briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute', branch: 'vigivela/ord_test' }, pending, null, []).options.slice(1).map((o) => o.does),
-    ['Closes the order as failed. What it made stays on the branch vigivela/ord_test.', 'Closes the order as cancelled. What it made stays on the branch vigivela/ord_test.'],
+    ['Closes the order as failed. What it made stays on the branch vigivela/ord_test, and a new order can go on from there (--from ord_test).', 'Closes the order as cancelled. What it made stays on the branch vigivela/ord_test, and a new order can go on from there (--from ord_test).'],
   );
 
   // A cause that is not a block kind still gets its commands; nothing is recommended.

@@ -24,6 +24,8 @@ export interface OrderRow {
   step: string | null;
   outcome: ClosureOutcome | null;
   closedAt: string | null;
+  // The closed order whose work this one goes on from; null for one that begins anew.
+  continues: OrderId | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,6 +45,7 @@ interface RawOrderRow {
   step: string | null;
   outcome: string | null;
   closed_at: string | null;
+  continues: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -66,6 +69,7 @@ function toOrder(row: RawOrderRow): OrderRow {
     step: row.step,
     outcome: row.outcome as ClosureOutcome | null,
     closedAt: row.closed_at,
+    continues: row.continues as OrderId | null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -84,13 +88,14 @@ export type NewOrder = Pick<
   | 'originalRequest'
   | 'createdAt'
   | 'updatedAt'
->;
+> &
+  Partial<Pick<OrderRow, 'continues'>>;
 
 export function insertOrder(db: Database, order: NewOrder): void {
   db.query(
     `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface,
-       requester, original_request, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       requester, original_request, continues, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     order.orderId,
     order.projectId,
@@ -101,6 +106,7 @@ export function insertOrder(db: Database, order: NewOrder): void {
     order.sourceInterface,
     order.requester,
     order.originalRequest,
+    order.continues ?? null,
     order.createdAt,
     order.updatedAt,
   );

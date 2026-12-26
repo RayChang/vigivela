@@ -188,7 +188,7 @@ export function isBlockKind(value: string): value is BlockKind {
 
 // `branch` is the order's own branch, null where it works in the project itself.
 function optionFor(command: DecisionCommand, order: { orderId: string; stateVersion: number; branch?: string | null }, step: string | null, kind: BlockKind | null = null): BriefOption {
-  const left = (order.branch ?? null) === null ? 'What was brought into the project stays there.' : `What it made stays on the branch ${order.branch}.`;
+  const left = (order.branch ?? null) === null ? 'What was brought into the project stays there.' : `What it made stays on the branch ${order.branch}, and a new order can go on from there (--from ${order.orderId}).`;
   const at = `--at ${order.stateVersion}`;
   const id = order.orderId;
   switch (command) {

@@ -221,9 +221,9 @@ Usage:
       by itself. What you changed in it is left, unless --replace is given,
       which keeps your text beside it. --remove takes it away. It stays on
       this machine: git leaves it out.
-  vigivela submit "<request>" [--request-id <id>] [--json]
+  vigivela submit "<request>" [--from <orderId>] [--request-id <id>] [--json]
   vigivela submit --file <form> [<form>...] [--look-after <name>]...
-          [--request-id <id>] [--json]
+          [--from <orderId>] [--request-id <id>] [--json]
   vigivela submit --form
       Save a request as a new order in the current project and return its ID.
       One sentence is enough: the AI fills in the form of an order (goal,
@@ -245,6 +245,10 @@ Usage:
       names no feature stands alone. --look-after <name> holds up what depends
       on that order until you have looked at its result. "Part of" needs
       orders with a branch of their own (vigivela init --deliver).
+      --from <orderId> has one new order go on from a closed one that ended
+      without a result: the files that one left on its branch are in place when
+      the work begins, and are checked and delivered with the new order. What
+      the main line changed at the same place meanwhile stays as it is there.
   vigivela series submit "<title>" <form> <form>... [--look-after <n>]...
           [--request-id <id>] [--json]
       Place a series of which each order depends on the one before, in the
@@ -259,10 +263,11 @@ Usage:
       without a result. --order names the order it has stopped at, where it has
       at more than one.
   vigivela series add <seriesId> "<request>" | --file <form>
-          [--order <orderId>]
+          [--from <orderId>] [--order <orderId>]
       Add an order: to have something changed that an earlier one made, or to
-      take the place of one that ended without a result. It comes last, or next
-      where the series has stopped.
+      take the place of one that ended without a result (--from <orderId> goes
+      on from what that one made, as with submit). It comes last, or next where
+      the series has stopped.
   vigivela series cancel <seriesId> "<reason>"
       Give the series up: each of its open orders closes as cancelled.
   vigivela list [--json]
@@ -722,12 +727,12 @@ async function cmdSubmit(args: string[]): Promise<number> {
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, form: { type: 'boolean' }, file: { type: 'string', multiple: true }, 'look-after': { type: 'string', multiple: true } },
+      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, form: { type: 'boolean' }, file: { type: 'string', multiple: true }, 'look-after': { type: 'string', multiple: true }, from: { type: 'string' } },
     }),
   );
-  const { file, 'look-after': looks = [] } = values;
+  const { file, from = null, 'look-after': looks = [] } = values;
   if (values.form) {
-    if (positionals.length > 0 || file !== undefined || looks.length > 0 || values['request-id'] !== undefined || values.json) throw new VigivelaError('usage', '--form only prints an empty form, and goes with nothing else.');
+    if (positionals.length > 0 || file !== undefined || from !== null || looks.length > 0 || values['request-id'] !== undefined || values.json) throw new VigivelaError('usage', '--form only prints an empty form, and goes with nothing else.');
     process.stdout.write(EMPTY_FORM);
     return EXIT.ok;
   }
@@ -737,13 +742,14 @@ async function cmdSubmit(args: string[]): Promise<number> {
     throw new VigivelaError('usage', 'Pass the request as one quoted argument, vigivela submit "<request>", or filled forms, vigivela submit --file <form> [<form>...].');
   }
   if (paths.length > MAX_ORDERS_AT_ONCE) throw new VigivelaError('usage', `At most ${MAX_ORDERS_AT_ONCE} orders are placed in one go, and these are ${paths.length}.`);
+  if (paths.length > 1 && from !== null) throw new VigivelaError('usage', '--from names the closed order that one new order goes on from: place that one by itself.');
   if (paths.length < 2 && looks.length > 0) throw new VigivelaError('usage', '--look-after names one of several orders placed in one go: what depends on it waits until you have looked. The result of a single order waits for you anyway.');
   const json = values.json ?? false;
   const common = { cwd: process.cwd(), requestId: values['request-id'] ?? `cli-${randomUUID()}`, requester: currentUser() };
   if (paths.length < 2) {
     const [path] = paths;
     const request = path === undefined ? (positionals[0] ?? '') : formIn(path);
-    const result = await call<SubmissionResult>('order.submit', { ...common, request });
+    const result = await call<SubmissionResult>('order.submit', { ...common, request, from });
     emit(json, result, () => format.submission(result));
     await stay(json, [{ orderId: result.orderId }], common);
     return EXIT.ok;
@@ -779,7 +785,7 @@ async function cmdSeries(args: string[]): Promise<number> {
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, file: { type: 'string' }, 'look-after': { type: 'string', multiple: true }, order: { type: 'string' } },
+      options: { json: { type: 'boolean' }, 'request-id': { type: 'string' }, file: { type: 'string' }, 'look-after': { type: 'string', multiple: true }, order: { type: 'string' }, from: { type: 'string' } },
     }),
   );
   const json = values.json ?? false;
@@ -791,6 +797,7 @@ async function cmdSeries(args: string[]): Promise<number> {
   if (looks !== undefined && action !== 'submit') throw new VigivelaError('usage', '--look-after belongs to "vigivela series submit".');
   if (values.file !== undefined && action !== 'add') throw new VigivelaError('usage', '--file belongs to "vigivela series add". "series submit" takes the forms by their paths.');
   if (values.order !== undefined && action !== 'go-on' && action !== 'add') throw new VigivelaError('usage', '--order belongs to "vigivela series go-on" and "vigivela series add": it names the order the series has stopped at.');
+  if (values.from !== undefined && action !== 'add') throw new VigivelaError('usage', '--from belongs to "vigivela series add" and "vigivela submit": it names the closed order that the new one goes on from.');
   if (action === 'submit') {
     const [title, ...forms] = rest;
     if (title === undefined || forms.length < MIN_SERIES_ORDERS || forms.length > MAX_SERIES_ORDERS) {
@@ -810,9 +817,9 @@ async function cmdSeries(args: string[]): Promise<number> {
     const [seriesId, said, ...more] = rest;
     const text = action === 'add' && values.file !== undefined && said === undefined ? formIn(values.file) : said;
     if (seriesId === undefined || more.length > 0 || (action === 'go-on') !== (text === undefined) || (values.file !== undefined && said !== undefined)) {
-      throw new VigivelaError('usage', action === 'go-on' ? 'Usage: vigivela series go-on <seriesId> [--order <orderId>].' : action === 'add' ? 'Usage: vigivela series add <seriesId> "<request>", or --file <form>; with --order <orderId> where it has stopped at more than one.' : 'Usage: vigivela series cancel <seriesId> "<reason>".');
+      throw new VigivelaError('usage', action === 'go-on' ? 'Usage: vigivela series go-on <seriesId> [--order <orderId>].' : action === 'add' ? 'Usage: vigivela series add <seriesId> "<request>", or --file <form>; with --from <orderId> to go on from what a closed order made, and with --order <orderId> where it has stopped at more than one.' : 'Usage: vigivela series cancel <seriesId> "<reason>".');
     }
-    const result = await call<SeriesResult>(`series.${action}`, { cwd, seriesId, orderId: values.order ?? null, text: text ?? null, requestId, requester }, action === 'cancel' ? PUSH_CALL_MS : undefined);
+    const result = await call<SeriesResult>(`series.${action}`, { cwd, seriesId, orderId: values.order ?? null, text: text ?? null, from: values.from ?? null, requestId, requester }, action === 'cancel' ? PUSH_CALL_MS : undefined);
     emit(json, result, () => format.seriesChanged(action, result));
     return EXIT.ok;
   }

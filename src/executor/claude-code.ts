@@ -33,6 +33,7 @@ import {
   ASKING_FOR_MORE,
   checksSection,
   earlierSection,
+  goesOnSection,
   CLAUDE_TOOL_WORDS,
   commandOutcomesSection,
   commandsSystem,
@@ -1408,7 +1409,7 @@ ${INTAKE_ASKS}`,
   if (request.workOrder?.goal) {
     parts.push(section('The draft so far', `Goal: ${request.workOrder.goal}\nDeliverables:\n${bullets(request.workOrder.deliverables.map((d) => `${d.path}: ${d.description}`))}`));
   }
-  parts.push(...earlierSection(request), ...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push(...goesOnSection(request), ...earlierSection(request), ...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer as the structured output: outcome "proposal" with "proposal", or outcome "question" with "question".');
   return parts.join('\n\n');
 }
@@ -1426,7 +1427,7 @@ How your work is taken:
 - If a stop condition below is met, stop and answer with "stop", repeating the condition word for word.
 - Otherwise finish the work and answer with "done" and a short summary of what you changed.`,
   ];
-  parts.push(...orderSection(request), ...shared(request), ...returnedSection(request), ...limitsSection(request));
+  parts.push(...orderSection(request), ...shared(request), ...goesOnSection(request), ...returnedSection(request), ...limitsSection(request));
   parts.push(section('If you propose a change', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer as the structured output: outcome "done" with "summary", "question" with "question", "stop" with "stop", or "change" with "change".');
   return parts.join('\n\n');

@@ -125,6 +125,7 @@ import {
   supersedeRevision,
   markAttemptApplied,
   markAttemptProcessEnded,
+  insertEvent,
   recordAttemptImport,
   recordAttemptProcess,
   recordAttemptCircumstances,
@@ -194,6 +195,7 @@ import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
 import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
+import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, type GoesOn, type TookOver } from './going-on.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
@@ -1569,6 +1571,7 @@ export class Engine {
           process.kill(process.pid, 'SIGKILL');
         }
       });
+      await this.lookAtLeft(row);
     } catch (error) {
       // Closed meanwhile: the decision had this run go round once more, and what was made is removed then.
       if (closed()) return null;
@@ -1576,6 +1579,79 @@ export class Engine {
     }
     const now = loadOrder(this.db, orderId);
     return now.state === 'closed' ? null : now;
+  }
+
+  // --- Going on from what a closed order made (going-on.ts) ------------------------
+
+  // What an order goes on from is worked out once, when it has its place and before its draft, and put on record.
+  private async lookAtLeft({ orderId, projectId, continues }: OrderRow): Promise<void> {
+    if (continues === null || goesOnFrom(this.db, orderId) !== null) return;
+    const { files, removed, clash, other } = await this.trees.carriedOver({ orderId, projectId }, { orderId: continues, projectId });
+    const payload: GoesOn = {
+      from: continues,
+      files: files.map((f) => f.path),
+      removed,
+      notTaken: [
+        ...clash.map((path) => ({ path, why: 'it was changed on the main line too, at the same place, and stays as it is there' })),
+        ...other.map((path) => ({ path, why: 'it is no plain file' })),
+      ],
+    };
+    transaction(this.db, () => this.note(loadOrder(this.db, orderId), GOES_ON, `${files.length + removed.length} file(s) of order ${continues}.`, payload));
+    this.log(`order ${orderId}: goes on from order ${continues}: ${files.length} file(s), ${removed.length} removed, ${payload.notTaken.length} not taken over`);
+  }
+
+  // Before the first attempt of such an order: bring in what the closed one made. The service writes each file under the
+  // claim of the attempt, as it writes the worker's own, so the agreement decides what comes in. An attempt that was cut
+  // short on the way did not finish this, and the next one does it again.
+  private async bringOver(row: OrderRow, claim: ClaimRow, attempt: AttemptRow): Promise<void> {
+    const goesOn = goesOnFrom(this.db, row.orderId);
+    if (goesOn === null || tookOver(this.db, row.orderId) !== null) return;
+    const root = filesOf(this.db, row);
+    const { commit, files, removed } = await this.trees.carriedOver(row, { orderId: goesOn.from as OrderId, projectId: row.projectId });
+    const payload: TookOver = { from: goesOn.from, attemptId: attempt.attemptId, files: [], removed: [], notTaken: [...goesOn.notTaken] };
+    const allowed = (path: string): boolean => {
+      const decision = this.writeDecision(row, path);
+      if (!decision.ok) payload.notTaken.push({ path, why: decision.detail });
+      return decision.ok;
+    };
+    // Removals first: a file may have made way for a directory of its name.
+    for (const path of removed) {
+      if (!allowed(path)) continue;
+      transaction(this.db, () => checkWriteClaim(this.db, claim.claimId));
+      this.keepBefore(row.orderId, root, path);
+      if (this.onDisk(root, path) !== null) unlinkSync(resolveForRead(root, path));
+      payload.removed.push(path);
+    }
+    for (const { path, executable } of files) {
+      if (!allowed(path)) continue;
+      const { digest } = this.publish(row, claim, attempt, path, await this.trees.fileIn(row, commit, path), executable);
+      payload.files.push({ path, digest });
+    }
+    transaction(this.db, () => {
+      const now = this.now();
+      if (payload.removed.length > 0) recordAttemptImport(this.db, attempt.attemptId, { imported: [], removed: payload.removed, leftOut: [], at: now });
+      this.note(loadOrder(this.db, row.orderId), TOOK_OVER, `${payload.files.length + payload.removed.length} file(s) of order ${goesOn.from}.`, payload);
+    });
+    this.log(`order ${row.orderId}: attempt ${attempt.number}: took over ${payload.files.length} file(s) of order ${goesOn.from}, ${payload.removed.length} removed, ${payload.notTaken.length} not taken over`);
+  }
+
+  // What a closed order made is on its branch once its directory is gone, which its last run sees to.
+  async leftBy(order: OrderRow): Promise<{ base: string; commit: string } | null> {
+    if (orderTreeOf(this.db, order.orderId)?.removedAt === null) {
+      this.kick(order.orderId);
+      await this.runners.get(order.orderId);
+    }
+    return this.trees.leftBy(order);
+  }
+
+  // What an executor is told of the closed order this one goes on from.
+  private goingOn(row: OrderRow): Pick<ExecutorRequest, 'goesOn'> {
+    return row.continues === null ? {} : goingOnFor(this.db, row, loadOrder(this.db, row.continues));
+  }
+
+  // An event that leaves the order as it is.
+  private note(row: OrderRow, kind: string, reason: string, payload: unknown): void {
+    insertEvent(this.db, { orderId: row.orderId, revision: row.revision, stateVersion: row.stateVersion, fromState: row.state, toState: row.state, kind, actor: SERVICE_ACTOR, reason, payload, createdAt: this.now() });
   }
 
   // --- A series of orders (series.ts) ---------------------------------------------
@@ -1793,6 +1869,7 @@ export class Engine {
         objections: this.objectionsOf(row),
         overriddenStopConditions: [],
         ...(earlier.length > 0 ? { earlier } : {}),
+        ...this.goingOn(row),
       };
       const kept = this.keptOf(row);
       const tools: ExecutorTools = {
@@ -1898,7 +1975,8 @@ export class Engine {
             break;
           }
           const resolved = this.criteriaOf(row, response.proposal);
-          const workOrder = this.withBaseline(row, this.workOrderFrom(row, response.proposal, resolved, attempt.contextVersions), now);
+          const drafted = this.workOrderFrom(row, response.proposal, resolved, attempt.contextVersions);
+          const workOrder = this.withBaseline(row, withTakenOver(drafted, goesOnFrom(this.db, row.orderId)), now);
           saveDraft(this.db, row.orderId, row.revision, workOrder, now);
           const missing = this.missingForDispatch(workOrder);
           // The parser refuses a proposal that contradicts itself; here it is held against what the owner wrote.
@@ -2355,6 +2433,11 @@ export class Engine {
       .at(-1);
     const returnReason = returned?.kind === 'change_admitted' ? changeMade((returned.payload as { kept?: string[] }).kept ?? []) : (returned?.reason ?? null);
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
+    try {
+      await this.bringOver(row, claim, attempt);
+    } catch (error) {
+      return this.finishUncalled(row.orderId, attempt.attemptId, `What order ${row.continues} made could not be put in place: ${(error as Error).message}`);
+    }
     // An executor that edits files itself works in a copy of the project made
     // for this claim. It never writes into the project: after the call the
     // service brings in what the agreement allows (importCandidate).
@@ -2386,6 +2469,7 @@ export class Engine {
       priorReview,
       returnReason,
       ...(await this.setAsideBy(row, returned)),
+      ...this.goingOn(row),
       priorResolution: this.priorResolution(row.orderId),
       objections: [],
       overriddenStopConditions: this.overriddenStops(row.orderId, attempt.attemptId),
@@ -2446,7 +2530,10 @@ export class Engine {
     // A call cut short leaves its work copy in an unknown state: it is not a candidate.
     this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
     if (this.reconcileIntents(row)) return;
-    const artifacts = listArtifacts(this.db, row.orderId, attempt.attemptId);
+    // What it took over from another order is nothing of its own to be reviewed.
+    const took = tookOver(this.db, row.orderId);
+    const over = new Set(took?.attemptId === attempt.attemptId ? took.files.map((f) => `${f.digest} ${f.path}`) : []);
+    const artifacts = row.continues !== null && took === null ? [] : listArtifacts(this.db, row.orderId, attempt.attemptId).filter((a) => !over.has(`${a.digest} ${a.path}`));
     const now = this.now();
     if (artifacts.length > 0) {
       const response: ExecutorResponse = {
@@ -2919,7 +3006,8 @@ export class Engine {
       this.dropWorkCopy(copy);
       return true;
     }
-    const record: ImportRecord = { imported: [], removed: [], leftOut: [], at: this.now() };
+    // An order that goes on from another one began with files removed.
+    const record: ImportRecord = { imported: [], removed: [...(attempt.import?.removed ?? [])], leftOut: [], at: this.now() };
     let failure: string | null = null;
     try {
       this.importWorkCopy(row, claim, attempt, copy, manifest, record);
@@ -2935,7 +3023,7 @@ export class Engine {
     }
     const broke = failure;
     transaction(this.db, () => {
-      recordAttemptImport(this.db, attempt.attemptId, record);
+      recordAttemptImport(this.db, attempt.attemptId, { ...record, removed: [...new Set(record.removed)] });
       if (broke !== null) this.blockAfterFailedImport(attempt, broke, this.now());
     });
     if (broke !== null && this.faults.has('crash_after_failed_import')) {

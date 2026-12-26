@@ -77,6 +77,11 @@ The orders of a feature are a **series**. `vigivela list` shows all orders, `vig
 
 What was done in a series stands under what follows, so it is not returned. When the user wants something of it changed, that is one more order: `vigivela series add <series ID> --file <file>`, written and shown like the others. It goes into the same request, also when that is open already. `vigivela series go-on <series ID>` has a series go on after a stop. Where it has stopped at more than one order, both take `--order <order ID>`, as the status says.
 
+An order can stop or end without a result. Say what it lacked, and what the user can do:
+
+- **It waits with its attempts used up.** `vigivela retry <order ID> --attempts <n>` gives it more under the same agreement: right when little is missing. The agreement does not change by it.
+- **It is closed, and what was asked was wrong or incomplete.** Write a new order that says it right and place it with `--from <order ID>` (`submit`, or `series add` where it was one of a series): it goes on from the files the closed one made. Leave `--from` out when those were on the wrong track.
+
 ## What the user decides
 
 - **At their word about that very order**, you run `submit`, `series submit`, `series go-on`, `series add`, `series cancel`, `approve`, `return`, `cancel`, `retry`, `fail` and `fault`. A yes to one order is a yes to that one only. `--at` takes the state version of the status that they were told about.

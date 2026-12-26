@@ -138,9 +138,12 @@ export function submission(s: SubmissionResult): string {
     `Order ${s.orderId} saved in project ${s.projectId}.`,
     `  state: ${s.state} (revision ${s.revision}, state version ${s.stateVersion})`,
     ...(s.startsFrom ? startLines(s.startsFrom) : []),
+    ...goesOn(s.continues),
     ...notThere(s.notFound),
   ].join('\n');
 }
+
+const goesOn = (from: string | undefined): string[] => (from === undefined ? [] : [`  goes on from order ${from}: what that one made is in place when the work begins, and is delivered with this order`]);
 
 // A draft as the form of an order, for the owner to read before the work starts.
 export function filledForm(w: WorkOrder): string {
@@ -310,6 +313,7 @@ export function orderStatus(s: OrderStatus): string {
     ['revision', String(s.revision)],
     ['state version', String(s.stateVersion)],
     ['request', s.originalRequest],
+    ...(s.continues ? ([['goes on from', `order ${s.continues}, whose files it begins with`]] as [string, string][]) : []),
     ...(s.series ? ([['series', `${s.series.title} (${s.series.seriesId}), number ${s.series.place} of ${s.series.of}`]] as [string, string][]) : []),
     ['waiting', s.waiting ? `${s.waiting.cause}: ${s.waiting.detail}` : 'no'],
     ['question', s.pendingQuestion ? `${s.pendingQuestion.text} (expected: ${s.pendingQuestion.expectedDecision})` : 'none'],

@@ -285,6 +285,7 @@ test('a series stops where the owner wants to look and where an order ends witho
       writes('colour', 'Give it a colour', 'colour.txt', 'BLUE\n', [['sync.txt', 'SYNC']]),
       ...['left', 'right'].map((side) => writes(side, `Go ${side}`, 'way.txt', `${side}\n`, [], { budget: { maxTokens: null, maxAttempts: 1 } })),
       writes('end', 'Arrive', 'end.txt', 'END\n'),
+      writes('after all', 'Go both ways', 'way.txt', 'left, right\n'),
     ],
     null,
   );
@@ -357,9 +358,20 @@ test('a series stops where the owner wants to look and where an order ends witho
   assert.match(stuck.waiting?.detail ?? '', /^Order 1 of the series was done while this one was at work, and both changed the same place in way\.txt\. The attempt limit of 1 is used up\.$/);
   assert.equal(git(d.project, 'show', `vigivela/${right}:way.txt`), 'right', 'what it made is still on its branch');
   assert.equal((await shown(d, other.seriesId)).needs?.orderId, right);
+  // Another order goes on from it, in its place. What clashed is not taken over.
+  await decideOk(d, 'fail', right, stuck.stateVersion, 'Not beside the other');
+  const end = other.orders[2]?.orderId ?? '';
+  const waits = await until(d, end, 'the stop', causeIs('series_held'));
+  assert.match(waits.nextAction.description, new RegExp(`with --from ${right} to go on from what that one made`));
+  const { added: instead = '', series: mended } = await act(d, 'add', other.seriesId, 'Both of them after all', '--from', right);
+  assert.deepEqual(mended.orders.map((o) => o.dependsOn), [[], [], [1, 2, 4], [2]]);
+  await start(d, instead);
+  await until(d, instead, 'to have joined', causeIs('in_series'));
+  assert.equal(git(d.project, 'show', `vigivela/${instead}:way.txt`), 'left, right');
+  assert.equal((await status(d, instead)).continues, right);
   // A series that is given up closes all it has left, also what has not begun.
   const given = await act(d, 'cancel', other.seriesId, 'No longer wanted');
-  assert.deepEqual([given.series.standing, given.series.orders.map((o) => o.outcome)], ['over', ['cancelled', 'cancelled', 'cancelled']]);
+  assert.deepEqual([given.series.standing, given.series.orders.map((o) => o.outcome)], ['over', ['cancelled', 'failed', 'cancelled', 'cancelled']]);
 
   // What cannot be placed is refused as a whole, and says why.
   const form = join(await makeTempDir('vgv-form-'), 'one.md');

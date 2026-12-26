@@ -118,6 +118,9 @@ export interface ExecutorRequest {
   overriddenStopConditions: string[];
   // At intake, for an order of a series: what the orders before it were checked for, which the service adds to the draft.
   earlier?: { id: string; expected: string }[];
+  // For an order that goes on from what a closed one made: which, how that one ended, its files as they are taken over (at
+  // intake: as they will be), what is not taken over and why, and what its last review found wrong.
+  goesOn?: { orderId: string; closed: string; files: string[]; removed: string[]; notTaken: { path: string; why: string }[]; found: string[] };
 }
 
 // A criterion as an executor proposes it. For a check that runs a command the

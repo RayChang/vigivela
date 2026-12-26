@@ -471,8 +471,28 @@ export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Int
   const orderId = newOrderId();
   standsAlone(params.request);
   // A request that was answered before gets its answer again, whatever became of the repository since.
-  if (delivery.way === 'directory' || findRequest(db, project.projectId, params.requestId)) return placeOrder(ctx, params, via, act, project, orderId, null);
-  return planOrder(ctx, project.projectId, delivery, orderId).then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+  if (findRequest(db, project.projectId, params.requestId)) return placeOrder(ctx, params, via, act, project, orderId, null);
+  if (delivery.way === 'directory') {
+    if (params.from !== null) throw goesOnByBranch();
+    return placeOrder(ctx, params, via, act, project, orderId, null);
+  }
+  return left(ctx, project, params.from)
+    .then(() => planOrder(ctx, project.projectId, delivery, orderId))
+    .then((plan) => placeOrder(ctx, params, via, act, project, orderId, plan));
+}
+
+const goesOnByBranch = (): VigivelaError =>
+  new VigivelaError('invalid_request', 'Nothing was placed: the orders of this project write into the project itself, so what an earlier one made is there already. Place the order without --from.');
+
+// Refuses an order that is to go on from one that left nothing to go on from.
+export async function left(ctx: ServiceContext, project: ProjectRow, from: string | null): Promise<void> {
+  if (from === null) return;
+  const order = getOrder(ctx.db, project.projectId, from);
+  const no = (why: string): VigivelaError => new VigivelaError('invalid_request', `Nothing was placed: ${why}`, { orderId: from });
+  if (!order) throw new VigivelaError('order_not_found', `Nothing was placed: there is no order ${from} in this project to go on from.`, { orderId: from });
+  if (order.state !== 'closed') throw no(`order ${from} is still open, and only a closed one can be gone on from. How it stands: vigivela status ${from}.`);
+  if (orderTreeOf(ctx.db, from) === undefined) throw goesOnByBranch();
+  if ((await ctx.engine.leftBy(order)) === null) throw no(`order ${from} left nothing on a branch of its own to go on from. Place the order without --from.`);
 }
 
 // An order that is placed by itself speaks of no other one: what it says of them would be dropped without a word.
@@ -537,7 +557,7 @@ function placeOrder(
   plan: OrderPlan | null,
 ): SubmissionResult {
   const { db } = ctx;
-  const paramsDigest = digest(['order.submit', params.request]);
+  const paramsDigest = digest(['order.submit', params.request, ...(params.from === null ? [] : [['from', params.from]])]);
 
   const result = transaction(db, () => {
     const prior = findRequest(db, project.projectId, params.requestId);
@@ -555,7 +575,7 @@ function placeOrder(
     }
 
     const now = ctx.now();
-    const response = putOrder(db, project, { orderId, request: params.request, requester: params.requester, via }, plan, now);
+    const response = putOrder(db, project, { orderId, request: params.request, requester: params.requester, via, continues: params.from as OrderId | null }, plan, now);
     act?.record(db, { requestId: params.requestId }, { orderId });
     recordRequest(db, project.projectId, params.requestId, 'order.submit', paramsDigest, JSON.stringify(response), now);
     return response;
@@ -565,7 +585,7 @@ function placeOrder(
 }
 
 // Put an order that stands alone on record, with its place in the repository. Call inside transaction().
-export function putOrder(db: Database, project: ProjectRow, from: { orderId: OrderId; request: string; requester: string | null; via: Interface | null }, plan: OrderPlan | null, now: string): SubmissionResult {
+export function putOrder(db: Database, project: ProjectRow, from: { orderId: OrderId; request: string; requester: string | null; via: Interface | null; continues?: OrderId | null }, plan: OrderPlan | null, now: string): SubmissionResult {
   const order = receiveOrder(db, { ...from, projectId: project.projectId }, now);
   if (plan) insertOrderTree(db, plan.tree);
   if (plan?.remote) insertOrderRequest(db, order.orderId, plan.remote);
@@ -578,12 +598,13 @@ export function putOrder(db: Database, project: ProjectRow, from: { orderId: Ord
     stateVersion: order.stateVersion,
     state: order.state,
     ...(plan ? { startsFrom: plan.start } : {}),
+    ...(order.continues === null ? {} : { continues: order.continues }),
     ...(notFound.length > 0 ? { notFound } : {}),
   };
 }
 
 // Put a new order on record. Call inside transaction().
-export function receiveOrder(db: Database, from: { orderId: OrderId; projectId: ProjectId; requester: string | null; request: string; via: Interface | null }, now: string): NewOrder {
+export function receiveOrder(db: Database, from: { orderId: OrderId; projectId: ProjectId; requester: string | null; request: string; via: Interface | null; continues?: OrderId | null }, now: string): NewOrder {
   const order: NewOrder = {
     orderId: from.orderId,
     projectId: from.projectId,
@@ -594,6 +615,7 @@ export function receiveOrder(db: Database, from: { orderId: OrderId; projectId: 
     sourceInterface: from.via ?? 'cli',
     requester: from.requester,
     originalRequest: from.request,
+    continues: from.continues ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -881,6 +903,7 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     blocks: listBlocks(ctx.db, row.orderId).map(blockRecord),
     rejectedAnswers: rejectedAnswerViews(ctx.db, row.orderId),
     place: placeOf(ctx.db, row.orderId),
+    ...(row.continues === null ? {} : { continues: row.continues }),
   };
 }
 

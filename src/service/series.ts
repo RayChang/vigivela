@@ -21,7 +21,7 @@ import type { ProjectRow } from '../store/projects.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { getSeries, insertAfter, insertPlace, insertSeries, listSeries, markPassed, placesOf, type SeriesPlace, type SeriesRow } from '../store/series.ts';
 import { leftThere, OPEN_STATES } from './decisions.ts';
-import { digest, notInProject, orderView, planOrder, planOrders, putOrder, receiveOrder, relationOf, requireProject, type OrderPlan, type ServiceContext } from './handlers.ts';
+import { digest, left, notInProject, orderView, planOrder, planOrders, putOrder, receiveOrder, relationOf, requireProject, type OrderPlan, type ServiceContext } from './handlers.ts';
 
 const orderAt = (db: Database, orderId: string): OrderRow => {
   const row = getOrderById(db, orderId);
@@ -272,22 +272,27 @@ export function handleSeriesGoOn(ctx: ServiceContext, params: SeriesActParams, v
 }
 
 // Add an order: after all the others, or right after the one the series has stopped at, before what depends on that.
-export function handleSeriesAdd(ctx: ServiceContext, params: SeriesActParams, via: Interface | null = null, act: Act | null = null): SeriesResult {
+export async function handleSeriesAdd(ctx: ServiceContext, params: SeriesActParams, via: Interface | null = null, act: Act | null = null): Promise<SeriesResult> {
   const { project, series } = named(ctx, params, act);
   const { seriesId } = series;
+  const { from } = params;
   const request = params.text ?? '';
   const { partOf, dependsOn } = relationOf(request);
   if (partOf !== null && !sameWords(partOf, series.title)) throw new VigivelaError('invalid_request', `Nothing was placed: the order is part of "${partOf}", and series ${seriesId} is "${series.title}".`, { seriesId });
   if (dependsOn.length > 0) throw new VigivelaError('invalid_request', 'Nothing was placed: an order that is added begins after all the others of its series, or next where the series has stopped. Leave its "Depends on" out.', { seriesId });
-  const result = once(ctx, project, seriesId, 'series.add', params.requestId, digest(['series.add', seriesId, request, ...(params.orderId === null ? [] : [params.orderId])]), act, via, (now) => {
+  if (!findRequest(ctx.db, project.projectId, params.requestId)) await left(ctx, project, from);
+  const paramsDigest = digest(['series.add', seriesId, request, ...(params.orderId === null ? [] : [params.orderId]), ...(from === null ? [] : [['from', from]])]);
+  const result = once(ctx, project, seriesId, 'series.add', params.requestId, paramsDigest, act, via, (now) => {
     const { db } = ctx;
     const standing = standingOf(db, seriesId);
     const places = placesOf(db, seriesId);
     if (standing.kind === 'over') throw new VigivelaError('decision_not_pending', `Series ${seriesId} is over, and nothing can be added to it. Place an order by itself: vigivela submit "<request>".`, { seriesId });
     if (places.length >= MAX_SERIES_ORDERS) throw new VigivelaError('invalid_request', `Series ${seriesId} has ${places.length} orders, which is the most there can be.`, { seriesId });
-    const stop = stopMeant(seriesId, standing, params.orderId);
+    // An order that goes on from the one the series has stopped at is meant to take its place.
+    const at = params.orderId ?? standing.stops.find((s) => s.at.orderId === from)?.at.orderId ?? null;
+    const stop = stopMeant(seriesId, standing, at);
     const orderId = newOrderId();
-    receiveOrder(db, { orderId, projectId: project.projectId, requester: params.requester, request, via }, now);
+    receiveOrder(db, { orderId, projectId: project.projectId, requester: params.requester, request, via, continues: from as OrderId | null }, now);
     const ends = places.filter((p) => !places.some((o) => o.after.includes(p.orderId)));
     // Whoever changes what they looked at looks again once that is done.
     insertPlace(db, { seriesId, orderId, place: places.length + 1, after: stop ? [stop.at.orderId] : ends.map((p) => p.orderId), lookAfter: stop?.why === 'look' });

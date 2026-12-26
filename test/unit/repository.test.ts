@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { addOrderTree, changeIn, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type OrderTree } from '../../src/engine/repository.ts';
+import { addOrderTree, changeIn, clashBetween, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, fileIn, filesChanged, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type OrderTree } from '../../src/engine/repository.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -405,4 +405,28 @@ test('where a file of one order lies where the other has a directory, or one mov
   assert.deepEqual(await together(directory, file), [['n'], '']);
   assert.deepEqual(await together(change, move), [['a.txt'], 'A b.txt, M run.sh']);
   assert.deepEqual(await together(move, change), [['a.txt'], '']);
+});
+
+test('what an order left on its branch is told file by file and read as git would write it, without what else lay there when it closed', async () => {
+  const p = await place('app', { 'a.txt': 'one\n', 'gone.txt': 'gone\n', 'run.sh': 'x\n', '.gitattributes': 'crlf.txt text eol=crlf\n' });
+  put(p.files, { 'a.txt': 'ONE\n', 'sub/new é.txt': 'new\n', 'crlf.txt': 'a\r\nb\r\n' });
+  writeFileSync(join(p.files, 'bytes.bin'), Uint8Array.of(0, 255, 128, 10));
+  chmodSync(join(p.files, 'run.sh'), 0o755);
+  rmSync(join(p.files, 'gone.txt'));
+  symlinkSync('a.txt', join(p.files, 'link'));
+  put(p.at.tree, { 'outside.txt': 'of the owner\n' });
+  owner(p.at.tree, 'add', '-A');
+  owner(p.at.tree, 'commit', '-q', '-m', 'Mine');
+  const mine = owner(p.at.tree, 'rev-parse', 'HEAD');
+  put(p.files, { 'left.txt': 'by a check\n' });
+  await commitLeft(p.at.tree, 'ord_1');
+  assert.notEqual(owner(p.at.tree, 'rev-parse', 'HEAD'), mine);
+  assert.deepEqual([await ownCommit(p.root, p.at.branch), await ownCommit(p.root, 'vigivela/ord_2')], [mine, null]);
+  assert.deepEqual(await filesChanged(p.root, p.base, mine), {
+    files: ['a.txt', 'bytes.bin', 'crlf.txt', 'run.sh', 'sub/new é.txt'].map((path) => ({ path, executable: path === 'run.sh' })),
+    removed: ['gone.txt'],
+    other: ['link'],
+  });
+  for (const path of ['a.txt', 'bytes.bin', 'crlf.txt', 'sub/new é.txt']) assert.deepEqual(await fileIn(p.root, 'app', mine, path), new Uint8Array(readFileSync(join(p.files, path))), path);
+  await assert.rejects(fileIn(p.root, 'app', mine, 'gone.txt'), /git could not read gone\.txt/);
 });

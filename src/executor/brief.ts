@@ -423,6 +423,33 @@ export function earlierSection(request: Pick<ExecutorRequest, 'earlier'>): strin
   return request.earlier?.length ? [section('What the earlier orders of the series were checked for', `${EARLIER_RULE}\n\n${bullets(request.earlier.map((e) => `[${e.id}] ${e.expected}`))}`)] : [];
 }
 
+// More files than this are counted, not named.
+const MAX_FILES_NAMED = 200;
+
+// What a closed order made that this one goes on from.
+export function goesOnSection(request: Pick<ExecutorRequest, 'goesOn' | 'purpose'>): string[] {
+  const from = request.goesOn;
+  if (!from) return [];
+  const named = (paths: readonly string[]): string => `${bullets(paths.slice(0, MAX_FILES_NAMED))}${paths.length > MAX_FILES_NAMED ? `\n- and ${paths.length - MAX_FILES_NAMED} more` : ''}`;
+  const drafting = request.purpose === 'intake';
+  return [
+    section(
+      'What an earlier order made, which this one goes on from',
+      [
+        `Order ${from.orderId} was closed (${from.closed}). ${
+          drafting
+            ? 'The files below are put in place as it left them before the work begins; the project you read does not hold them yet. The proposal is for the whole of what the request asks, with these files as part of it. Each of them is a deliverable: the service adds the ones you do not list.'
+            : 'The files below are in place as it left them, and are delivered with this order: they are yours now. Keep what is right in them, and change what the work order asks to be otherwise.'
+        }`,
+        `Files:\n${named(from.files)}`,
+        ...(from.removed.length > 0 ? [`Removed:\n${named(from.removed)}`] : []),
+        ...(from.notTaken.length > 0 ? [`Not taken over:\n${bullets(from.notTaken.map((n) => `${n.path}: ${n.why}`))}`] : []),
+        ...(from.found.length > 0 ? [`What its last review did not pass:\n${bullets(from.found)}`] : []),
+      ].join('\n\n'),
+    ),
+  ];
+}
+
 // The agreement the work is done under.
 export function orderSection(request: ExecutorRequest): string[] {
   return request.workOrder ? agreementSection(request.workOrder, request.overriddenStopConditions) : [];

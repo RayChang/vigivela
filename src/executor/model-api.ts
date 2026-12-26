@@ -29,6 +29,7 @@ import {
   ASKING_FOR_MORE,
   checksSection,
   earlierSection,
+  goesOnSection,
   contextSection,
   INTAKE_ASKS,
   INTAKE_SCHEMA,
@@ -761,13 +762,13 @@ export function intakeBrief(request: ExecutorRequest): string {
   if (request.workOrder?.goal) {
     parts.push(section('The draft so far', `Goal: ${request.workOrder.goal}\nDeliverables:\n${bullets(request.workOrder.deliverables.map((d) => `${d.path}: ${d.description}`))}`));
   }
-  parts.push(...earlierSection(request), ...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
+  parts.push(...goesOnSection(request), ...earlierSection(request), ...objectionsSection(request), section('What a proposal holds', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer in the agreed shape: outcome "proposal" with "proposal", or outcome "question" with "question".');
   return parts.join('\n\n');
 }
 
 export function workBrief(request: ExecutorRequest): string {
-  const parts = [...orderSection(request), ...shared(request), ...returnedSection(request), ...limitsSection(request)];
+  const parts = [...orderSection(request), ...shared(request), ...goesOnSection(request), ...returnedSection(request), ...limitsSection(request)];
   parts.push(section('If you propose a change', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer in the agreed shape: outcome "done" with "summary", "question" with "question", "stop" with "stop", or "change" with "change".');
   return parts.join('\n\n');

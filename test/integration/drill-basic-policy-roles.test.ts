@@ -768,7 +768,7 @@ test('criterion 6: with the new basic policy accepted and no wall in force an or
 
 // --- Criterion 5 with the stand-in of Claude Code -------------------------------------------------------------------
 
-const SETTINGS = ['--max-attempts', '4', '--max-tokens', '100000'];
+const SETTINGS = ['--max-attempts', '3', '--max-tokens', '100000'];
 const MATCH = 'Basic Claude flow';
 
 const claudeCriteria = (instructions: string, more: Record<string, unknown>[] = []): Record<string, unknown>[] => [
@@ -805,7 +805,7 @@ const claudeScenario = (): NonNullable<FakeScript['scenarios']>[number] => ({
   arbitrate: [{ answer: { kind: 'decision', verdict: 'allow', rules: ['change.widenBeside'], reason: 'ARBITER-WHY it adds one file beside the first.' } }],
   resolve: [{ answer: { kind: 'approach', approach: 'SECRET-APPROACH write the word alpha into out/result.txt.', evidence: ['SECRET-EVIDENCE criterion A reads it.'] } }],
   // Behind a wall the stand-in keeps no count: a step is told by what its prompt holds (the attempts the agreement leaves:
-  // the change was the first of four, revision 2 begins at its second).
+  // the request for the change used none of the three, so revision 2 has them all).
   execute: [
     { when: { promptHas: ['Another approach, found by a separate look'] }, answer: doneAnswer(), edits: claudeFiles('leaked\n') },
     { when: { promptHas: ['(revision 2)', 'This is the last attempt the agreement allows.'] }, answer: doneAnswer(), edits: claudeFiles('alpha\n') },

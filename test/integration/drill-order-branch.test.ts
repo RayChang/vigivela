@@ -11,8 +11,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ErrorRecord, InitResult, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
+import type { ExecutorRequest } from '../../src/executor/adapter.ts';
 import { DRAFTS_DIR, OWNER_PLACES, SKILL_FILE } from '../../src/project/skill.ts';
-import { canTalk, cleanup, openTerminal, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
+import { canTalk, cleanup, makeTempDir, openTerminal, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
@@ -31,13 +32,13 @@ const drafted = (path: string, criteria: unknown[], goal = `Change ${path}`, mor
   proposal: proposal({ goal, deliverables: [path, ...more].map((p) => ({ path: p, description: p })), criteria }),
 });
 const edits = (...list: unknown[]): Record<string, unknown> => ({ respond: 'artifacts', edits: list });
-const agent = (scenarios: unknown[]): Record<string, unknown> => ({ name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', scenarios });
+const agent = (scenarios: unknown[], record?: string): Record<string, unknown> => ({ ...(record ? { record } : {}), name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', scenarios });
 
 const FILES = { 'app.txt': 'one\ntwo\nthree\n', 'old.txt': 'old\n', 'notes.txt': 'notes\n', '.gitignore': 'node_modules/\nlocal.cfg\n.vigivela/secrets/\n' };
 
 // A project under git, its files committed, whose results go to branches.
-async function onBranches(scenarios: unknown[], more: Record<string, string> = {}, prefix = ''): Promise<Drill> {
-  const d = await setup(agent(scenarios), {}, prefix === '' ? 'project' : `repo/${prefix}`, DEVELOPER_TOOLS);
+async function onBranches(scenarios: unknown[], more: Record<string, string> = {}, prefix = '', record?: string): Promise<Drill> {
+  const d = await setup(agent(scenarios, record), {}, prefix === '' ? 'project' : `repo/${prefix}`, DEVELOPER_TOOLS);
   const top = prefix === '' ? d.project : join(d.sb.base, 'repo');
   git(top, 'init', '--quiet', '--initial-branch=main');
   git(top, 'config', 'user.name', 'Owner');
@@ -196,27 +197,65 @@ test('a result sent back is worked on again on its branch; where it and the main
   assert.equal(git(d.project, 'rev-parse', 'main'), mine);
 });
 
-test('an order cancelled in the middle leaves what it had made on its branch, and one that made nothing leaves no branch', async () => {
-  const d = await onBranches([
-    { match: 'half', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')], undefined, ['local.cfg'])], execute: [edits({ path: 'app.txt', content: 'half\n' }, { path: 'local.cfg', content: 'half\n' }), { respond: 'wait' }] },
-    { match: 'nothing', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')])], execute: [] },
-  ]);
+test('an order cancelled in the middle leaves what it had made on its branch, and a new order goes on from there; one that made nothing leaves no branch', async () => {
+  const asked = join(await makeTempDir('vgv-asked-'), 'asked.jsonl');
+  const made = [{ path: 'app.txt', content: 'half\n' }, { path: 'extra.txt', content: 'extra\n' }, { path: 'notes.txt', content: 'notes of the order\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'half\n' }];
+  const d = await onBranches(
+    [
+      { match: 'half', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')], undefined, ['extra.txt', 'notes.txt', 'old.txt', 'local.cfg'])], execute: [edits(...made), { respond: 'wait' }] },
+      { match: 'nothing', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done')])], execute: [] },
+      { match: 'finish', intake: [drafted('app.txt', [contains('A', 'app.txt', 'done'), contains('B', 'extra.txt', 'extra')])], execute: [{ respond: 'wait' }, edits({ path: 'app.txt', content: 'done\n' })] },
+    ],
+    {},
+    '',
+    asked,
+  );
   const orderId = await approved(d, 'Do it half');
   // The first try failed its review, and the second is under way.
   const working = await until(d, orderId, 'the second try', (s) => s.state === 'running' && s.latestReview !== null);
+  const goOn = (from: string): ReturnType<typeof runCli> => runCli(d.sb, d.project, ['submit', 'Now finish it', '--from', from, '--json']);
+  assert.match((await goOn(orderId)).stdout, new RegExp(`Nothing was placed: order ${orderId} is still open`));
   await decideOk(d, 'cancel', orderId, working.stateVersion, 'Enough.');
-  await gone(d, orderId);
+  // Meanwhile the main line changed one of its files at the same place. What the order made is on its branch at once.
+  await writeFiles(d.project, { 'notes.txt': 'notes of the owner\n' });
+  git(d.project, 'commit', '--quiet', '--all', '-m', 'meanwhile');
+  const placed = await goOn(orderId);
+  assert.equal(placed.code, 0, placed.stdout + placed.stderr);
+  const { orderId: next, continues } = placed.json<SubmissionResult>();
+  assert.equal(continues, orderId);
   assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
   assert.equal(git(d.project, 'log', '-1', '--format=%s', `vigivela/${orderId}`), 'Unfinished: Change app.txt');
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:app.txt`), 'half');
   const left = (await status(d, orderId)).place;
   assert.deepEqual([left?.branchKept, left?.ignored, read(left?.ignoredIn ?? '', 'local.cfg')], [true, ['local.cfg'], 'half\n']);
 
+  // The new one begins with those files: they are agreed, though its draft names one of them, and go in with its own.
+  const { stateVersion, workOrder, continues: from } = await until(d, next, 'the proposal', pendingKind('approve_revision'));
+  assert.deepEqual([from, workOrder?.deliverables.map((o) => o.path)], [orderId, ['app.txt', 'extra.txt', 'old.txt']]);
+  await decideOk(d, 'approve', next, stateVersion);
+  await until(d, next, 'the work', inState('running'));
+  await waitFor('its first call', async () => (readFileSync(asked, 'utf8').includes('"purpose":"execute"') && queryDb(d.sb, "SELECT 1 FROM order_events WHERE order_id = ? AND kind = 'took_over'", next).length === 1 ? true : undefined));
+  // Stopped in the middle of the first call: what was put in place is no result, and is not put there twice.
+  await d.service.stop();
+  d.service = await startService(d.sb);
+  const done = await until(d, next, 'the result', pendingKind('take_in'));
+  assert.equal(git(d.project, 'diff', '--name-status', 'main', `vigivela/${next}`), 'M\tapp.txt\nA\textra.txt\nD\told.txt');
+  assert.equal(git(d.project, 'show', `vigivela/${next}:app.txt`), 'done');
+  assert.equal(git(d.project, 'log', '--format=%s', `main..vigivela/${next}`), 'Change app.txt');
+  const told = readFileSync(asked, 'utf8').trim().split('\n').map((line) => (JSON.parse(line) as { request: ExecutorRequest }).request).filter((r) => r.orderId === next);
+  assert.deepEqual(told.map((r) => [r.purpose, r.goesOn?.closed, r.goesOn?.files, r.goesOn?.removed, r.goesOn?.notTaken.map((n) => n.path)]), ['intake', 'execute', 'execute'].map((purpose) => [purpose, 'cancelled: Enough.', ['app.txt', 'extra.txt'], ['old.txt'], ['notes.txt']]));
+  assert.match(told[0]?.goesOn?.found.join() ?? '', /^app\.txt says done \(fail: /);
+  await decideOk(d, 'cancel', next, done.stateVersion, 'Seen.');
+  await gone(d, next);
+  git(d.project, 'branch', '--quiet', '-D', `vigivela/${next}`);
+
   const other = await submit(d, 'Do nothing');
   const proposed = await until(d, other, 'the proposal', pendingKind('approve_revision'));
   await decideOk(d, 'cancel', other, proposed.stateVersion, 'No.');
   await gone(d, other);
   assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
+  assert.match((await goOn(other)).stdout, new RegExp(`Nothing was placed: order ${other} left nothing on a branch`));
+  assert.match((await goOn('ord_none')).stdout, /there is no order ord_none in this project/);
   assert.deepEqual(readdirSync(join(d.sb.stateDir, 'orders')), [orderId], 'only what git ignored is kept beside a closed order');
   assert.equal(git(d.project, 'status', '--porcelain'), '');
 });

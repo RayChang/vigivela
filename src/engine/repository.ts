@@ -415,17 +415,62 @@ export async function changeIn(root: string, base: string, commit: string, files
   return (await git(root, ['--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--relative', base, commit, '--', ...files])).stdout;
 }
 
+export interface ChangedFiles {
+  files: { path: string; executable: boolean }[];
+  removed: string[];
+  // Links and other repositories: no plain files.
+  other: string[];
+}
+
+// Which files of the project the commits after `base` changed or removed. `root` is the project.
+export async function filesChanged(root: string, base: string, commit: string): Promise<ChangedFiles> {
+  const out = parts(await gitOrThrow(root, ['diff', '--raw', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', '--relative', base, commit]));
+  const changed: ChangedFiles = { files: [], removed: [], other: [] };
+  const plain = (mode: string | undefined): boolean => mode === '100644' || mode === '100755';
+  for (let i = 0; i + 1 < out.length; i += 2) {
+    const [before, after, , , status] = (out[i] as string).slice(1).split(' ');
+    const path = out[i + 1] as string;
+    if (status === 'D' && plain(before)) changed.removed.push(path);
+    else if (status !== 'D' && plain(after)) changed.files.push({ path, executable: after === '100755' });
+    else changed.other.push(path);
+  }
+  return changed;
+}
+
+// A file of the project as a commit has it, and as git would write it into a directory.
+export function fileIn(root: string, prefix: string, commit: string, path: string): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      [...SETTINGS, 'cat-file', '--filters', `${commit}:${prefix === '' ? path : `${prefix}/${path}`}`],
+      { cwd: root, env: gitEnvironment(), timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, encoding: 'buffer' },
+      (error, stdout, stderr) => (error === null ? resolve(new Uint8Array(stdout)) : reject(new Error(`git could not read ${path}: ${stderr.toString('utf8').trim() || error.message}`))),
+    ).stdin?.end();
+  });
+}
+
+// The last commit of a branch that an order made; what else lay in its directory when it closed (commitLeft) is not its
+// work. Null where the branch is gone.
+export async function ownCommit(root: string, branch: string): Promise<string | null> {
+  const last = await commitOf(root, branchRef(branch));
+  if (last === null) return null;
+  const subject = (await gitOrThrow(root, ['log', '-1', '--format=%s', last])).trim();
+  return subject === LEFT_BEHIND ? commitOf(root, `${last}^`) : last;
+}
+
 // What was changed in an order's tree and is in no commit: the owner may have
 // tried something there. Relative to the top of the repository; what git ignores is not named.
 export async function leftInTree(tree: string): Promise<string[]> {
   return parts(await gitOrThrow(tree, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'])).map((line) => line.slice(3));
 }
 
+const LEFT_BEHIND = 'Left in the directory of the order when it closed';
+
 // Commit all of that on the order's branch, before the tree is removed.
-export async function commitLeft(tree: string, message: string): Promise<void> {
+export async function commitLeft(tree: string, orderId: string): Promise<void> {
   if ((await leftInTree(tree)).length === 0) return;
   await gitOrThrow(tree, ['add', '--all']);
-  await gitOrThrow(tree, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], message);
+  await gitOrThrow(tree, ['commit', '--quiet', '--no-verify', '--no-gpg-sign', '--cleanup=whitespace', '--file=-'], `${LEFT_BEHIND}\n\nVigivela-Order: ${orderId}\n`);
 }
 
 // --- Into the main line -----------------------------------------------------------

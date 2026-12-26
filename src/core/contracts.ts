@@ -171,6 +171,8 @@ export interface SubmissionResult {
   state: OrderState;
   // Where the order works on a branch of its own: what it starts from, and what of the owner's work is not in it.
   startsFrom?: OrderStart;
+  // The closed order whose work this one goes on from. Absent for one that begins anew.
+  continues?: OrderId;
   // Paths that the form says are not to be touched and that the project does not have: misspelled, perhaps. Absent where there are none.
   notFound?: string[];
 }
@@ -330,6 +332,8 @@ export interface OrderStatus extends OrderView {
   rejectedAnswers: RejectedAnswerView[];
   // Null for an order that works in the project itself.
   place: OrderPlace | null;
+  // The closed order whose work this one goes on from. Absent for one that begins anew.
+  continues?: OrderId;
 }
 
 // `vigivela report`: the closure report once closed; for open work, the

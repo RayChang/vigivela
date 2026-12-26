@@ -169,6 +169,7 @@ export function seriesWait(db: Database, row: OrderRow): { waiting: WaitingReaso
     const which = now.stops.length > 1 ? ` --order ${at.orderId}` : '';
     const go = holds.length === 0 ? 'offer what is done' : `go on with ${byPlace(holds)}`;
     const add = `vigivela series add ${seriesId} "<what to do first>"${which}`;
+    const kept = orderTreeOf(db, at.orderId)?.branchKept !== false;
     return why === 'look'
       ? {
           waiting: { cause: 'series_look', detail: `Order ${at.place} of the series is done, and you wanted to look at it before what depends on it begins.` },
@@ -177,7 +178,7 @@ export function seriesWait(db: Database, row: OrderRow): { waiting: WaitingReaso
         }
       : {
           waiting: { cause: 'series_held', detail: `Order ${at.place} of the series (${at.orderId}) ended as ${at.outcome ?? 'closed'}, and ${holds.length === 0 ? 'the others are done' : `${byPlace(holds)} ${holds.length === 1 ? 'depends' : 'depend'} on it`}.` },
-          person: `To have another order do it: ${add}. To ${go} without it: vigivela series go-on ${seriesId}${which}. To give the series up: vigivela series cancel ${seriesId} "<reason>".`,
+          person: `To have another order do it: ${add}${kept ? `, with --from ${at.orderId} to go on from what that one made` : ''}. To ${go} without it: vigivela series go-on ${seriesId}${which}. To give the series up: vigivela series cancel ${seriesId} "<reason>".`,
           service: '',
         };
   }

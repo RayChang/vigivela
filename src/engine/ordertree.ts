@@ -19,7 +19,7 @@ import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
 import { placeInSeries } from '../store/series.ts';
-import { addOrderTree, branchRef, changeIn, commitLeft, commitPaths, copyIgnored, dropEmptyBranch, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
+import { addOrderTree, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
 import { mainThere, seenThere } from './remote.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
@@ -167,6 +167,35 @@ export class OrderTrees {
     markMoved(this.db, order.orderId);
   }
 
+  // Where the work of a closed order is on its branch, and what it started from; null where it left nothing there.
+  async leftBy(order: Pick<OrderRow, 'orderId' | 'projectId'>): Promise<{ base: string; commit: string } | null> {
+    const tree = this.treeOf(order.orderId);
+    if (tree.removedAt === null || tree.branchKept === false) return null;
+    const root = projectRoot(this.db, order.projectId);
+    return this.inTurn(tree.gitDir, async () => {
+      const commit = await ownCommit(root, tree.branch);
+      return commit === null || (await contentOf(root, commit)) === (await contentOf(root, tree.base)) ? null : { base: tree.base, commit };
+    });
+  }
+
+  // What a closed order made, on top of what `order` starts from: a commit that is on no branch, and the files of the
+  // project it changes. `clash`: what changed in both at the same place, which stays as `order` starts with it.
+  async carriedOver(order: Pick<OrderRow, 'orderId' | 'projectId'>, from: Pick<OrderRow, 'orderId' | 'projectId'>): Promise<ChangedFiles & PutOnto> {
+    const tree = this.treeOf(order.orderId);
+    const left = await this.leftBy(from);
+    if (left === null) throw new Error(`the branch of order ${from.orderId}, which it goes on from, is gone or holds nothing of that order`);
+    const root = projectRoot(this.db, order.projectId);
+    return this.inTurn(tree.gitDir, async () => {
+      const put = await putOnto(root, join(this.base, order.orderId, 'onto'), { ...left, onto: tree.base, prefix: tree.prefix });
+      return { ...put, ...(await filesChanged(root, tree.base, put.commit)) };
+    });
+  }
+
+  // A file as such a commit has it.
+  fileIn(order: Pick<OrderRow, 'orderId' | 'projectId'>, commit: string, path: string): Promise<Uint8Array> {
+    return fileIn(projectRoot(this.db, order.projectId), this.treeOf(order.orderId).prefix, commit, path);
+  }
+
   // What the commits of an order after `base` changed in some files of the project.
   changeIn(order: Pick<OrderRow, 'projectId'>, base: string, commit: string, files: readonly string[]): Promise<string> {
     return changeIn(projectRoot(this.db, order.projectId), base, commit, files);
@@ -229,7 +258,7 @@ export class OrderTrees {
     const merged = request?.seen === 'rebased' || request?.seen === 'squashed' ? tree.delivered : null;
     let branchKept = true;
     await this.inTurn(tree.gitDir, async () => {
-      if (stands) await commitLeft(tree.tree, `Left in the directory of the order when it closed\n\nVigivela-Order: ${order.orderId}\n`);
+      if (stands) await commitLeft(tree.tree, order.orderId);
       if (!(await removeOrderTree(root, tree.tree))) throw new Error(`${tree.tree} could not be removed`);
       // The order's own directory goes with it, unless it holds what git ignored: only an empty one can be removed so.
       await rmdir(dirname(tree.tree)).catch(() => {});
