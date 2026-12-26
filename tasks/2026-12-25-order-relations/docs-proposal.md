@@ -1,6 +1,6 @@
 # Proposed for the product documents (0.5.1)
 
-`docs/` changes only with the user's agreement: **asked for, not given yet**. All of it is in `docs/vigivela-implementation-spec.md`.
+`docs/` changes only with the user's agreement: **given on 2026-12-26, with the word to publish 0.5.1, and applied**. All of it is in `docs/vigivela-implementation-spec.md`.
 
 ## Table of commands
 

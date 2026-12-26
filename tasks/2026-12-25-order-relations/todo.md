@@ -52,4 +52,6 @@ Whole suite, Mac:
 
 Both machines are green on the same commit, `56dcab2`; only this file changed after it.
 
-Pending: the user's word on `docs-proposal.md` and on publishing.
+The user gave the word to publish 0.5.1 on 2026-12-26; the text of `docs-proposal.md` went into the specification with it.
+
+Pending: the user's word to update their two installs.
