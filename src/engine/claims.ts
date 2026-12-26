@@ -114,6 +114,10 @@ export function remainingLimits(db: Database, orderId: string, grant: Authorizat
   return { attemptsLeft, tokensLeft, exhausted };
 }
 
+// What the owner can do about an order whose limits are used up. More attempts can be given; more tokens cannot, so
+// where those ran out the order can only be closed.
+export const limitCommands = (limits: Limits): DecisionCommand[] => (limits.attemptsLeft === 0 && limits.tokensLeft !== 0 ? ['retry', 'fail', 'cancel'] : ['fail', 'cancel']);
+
 // The block record of an order stopped because the attempts or tokens of its
 // agreement are used up. `what` is the one step of the rung it is on: a person's
 // unless the caller says why it is not (see the extension of a budget by rule).
@@ -205,9 +209,9 @@ export function claimStep(
       claimId: existing.claimId,
     });
   }
-  const block = (kind: string, reason: string, record?: BlockInput): ClaimOutcome => ({
+  const block = (kind: string, reason: string, record?: BlockInput, commands: DecisionCommand[] = ['fail', 'cancel']): ClaimOutcome => ({
     kind: 'blocked',
-    row: blockOrder(db, row, { kind, reason, step: 'execute', commands: ['fail', 'cancel'], block: record }, now),
+    row: blockOrder(db, row, { kind, reason, step: 'execute', commands, block: record }, now),
   });
 
   const revision = getRevision(db, row.orderId, row.revision);
@@ -223,7 +227,7 @@ export function claimStep(
   const unavailable = required.filter((c) => !input.executor.capabilities.includes(c));
   if (unavailable.length > 0) return block('capability_unavailable', `The executor cannot provide ${unavailable.join(', ')}.`);
   const limits = remainingLimits(db, row.orderId, grant);
-  if (limits.exhausted) return block('limit_reached', limits.exhausted, limitsBlock(limits));
+  if (limits.exhausted) return block('limit_reached', limits.exhausted, limitsBlock(limits), limitCommands(limits));
 
   const claim = {
     claimId: newId('clm'),

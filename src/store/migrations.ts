@@ -1531,6 +1531,18 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // continues: the closed order whose files a new one goes on from. An order that was stopped with its attempts used up
+    // could only be closed before; now its owner may give it more.
+    version: 34,
+    sql: `
+      ALTER TABLE orders ADD COLUMN continues TEXT REFERENCES orders(order_id);
+
+      UPDATE orders SET pending_decision = json_set(pending_decision, '$.commands', json('["retry","fail","cancel"]'))
+        WHERE state = 'blocked' AND step = 'execute' AND json_extract(waiting, '$.cause') = 'limit_reached'
+          AND json_extract(waiting, '$.detail') LIKE '%The attempt limit of % is used up.%';
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

@@ -997,3 +997,29 @@ test('a series placed before orders could depend on each other as a graph goes o
   assert.throws(() => db.run('DELETE FROM series_after'), /depends on/);
   db.close();
 });
+
+test('an order stopped with its attempts used up before more could be given is offered them once the database is upgraded, and no other one', async () => {
+  const path = await dbPath();
+  const old = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 33)) old.run(migration.sql);
+  old.run("INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', 't', 't')");
+  const stopped: [cause: string, detail: string][] = [
+    ['limit_reached', 'Review 3: 33/34 criteria pass. Failed: U. The attempt limit of 3 is used up.'],
+    ['limit_reached', 'The token budget of 1000 is used up (1000 tokens recorded).'],
+    ['authorization_revoked', 'The grant for revision 1 was revoked.'],
+  ];
+  for (const [i, [cause, detail]] of stopped.entries()) {
+    old.query("INSERT INTO orders (order_id, project_id, revision, state_version, state, step, waiting, pending_decision, source_kind, source_interface, original_request, created_at, updated_at) VALUES (?, 'prj_1', 1, 7, 'blocked', 'execute', ?, ?, 'person', 'cli', 'x', 't', 't')").run(
+      `ord_${i}`,
+      JSON.stringify({ cause, detail }),
+      JSON.stringify({ kind: 'resolve_block', reason: detail, commands: ['fail', 'cancel'] }),
+    );
+  }
+  old.run('PRAGMA user_version = 33');
+  old.close();
+  const db = openDatabase(path);
+  const rows = db.query<{ p: string; state_version: number }, []>('SELECT pending_decision AS p, state_version FROM orders ORDER BY order_id').all();
+  assert.deepEqual(rows.map((r) => [(JSON.parse(r.p) as { commands: string[] }).commands, r.state_version]), [[['retry', 'fail', 'cancel'], 7], [['fail', 'cancel'], 7], [['fail', 'cancel'], 7]]);
+  assert.equal((JSON.parse(rows[0]?.p ?? '') as { reason: string }).reason, stopped[0]?.[1]);
+  db.close();
+});

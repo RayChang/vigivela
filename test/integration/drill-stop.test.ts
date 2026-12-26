@@ -21,7 +21,11 @@ const SCRIPT = script([
   {
     match: 'one try',
     intake: [{ respond: 'proposal', proposal: proposal({ criteria: NEEDS_DONE, budget: { maxTokens: null, maxAttempts: 1 } }) }],
-    execute: [{ respond: 'artifacts', files: [{ path: 'result.txt', content: 'not yet\n' }] }],
+    execute: [
+      { respond: 'artifacts', files: [{ path: 'result.txt', content: 'not yet\n' }] },
+      // The third attempt in all, the second of those the owner gave.
+      { respond: 'artifacts', files: [{ path: 'result.txt', content: 'not yet either\n' }] },
+    ],
   },
   {
     match: 'expensive',
@@ -49,7 +53,7 @@ async function approved(d: Drill, request: string): Promise<string> {
   return orderId;
 }
 
-test('a used-up attempt limit blocks with the reason and next action; failing it keeps the evidence', async () => {
+test('a used-up attempt limit blocks with the reason and next action; the owner gives more attempts, and failing it keeps the evidence', async () => {
   const d = await setup(SCRIPT);
   const orderId = await approved(d, 'Give it one try');
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
@@ -57,13 +61,23 @@ test('a used-up attempt limit blocks with the reason and next action; failing it
   assert.match(blocked.waiting?.detail ?? '', /0\/1 criteria pass\. Failed: A .* The attempt limit of 1 is used up\./);
   assert.equal(blocked.nextAction.actor, 'person');
   assert.match(blocked.nextAction.description, new RegExp(`vigivela fail ${orderId}`));
-  assert.deepEqual(blocked.pendingDecision?.commands, ['fail', 'cancel']);
-  // Retry is not offered for a used-up limit.
-  const retry = await serviceRpc<{ error: { code: string } }>(d.sb, 'order.retry', { cwd: d.project, orderId, at: blocked.stateVersion, requestId: 'r1', text: null, requester: null });
-  assert.equal(retry.body.error.code, 'decision_not_pending');
+  assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
+  assert.match(blocked.nextAction.description, new RegExp(`Give it one more attempt: vigivela retry ${orderId} --at ${blocked.stateVersion} `));
 
-  await decideOk(d, 'fail', orderId, blocked.stateVersion, 'Out of attempts.');
+  // Two more: both are used without asking again, under the same agreement with a higher limit.
+  const more = await runCli(d.sb, d.project, ['retry', orderId, '--attempts', '2', '--at', String(blocked.stateVersion), '--json']);
+  assert.equal(more.code, 0, more.stdout + more.stderr);
+  const again = await until(d, orderId, 'the block after them', (s) => inState('blocked')(s) && s.stateVersion > blocked.stateVersion);
+  assert.match(again.waiting?.detail ?? '', /^Review 2: 0\/1 criteria pass\..* The attempt limit of 3 is used up\.$/);
+  assert.deepEqual([again.revision, again.workOrder?.budget, again.workOrder?.criteria], [2, { maxTokens: null, maxAttempts: 3 }, blocked.workOrder?.criteria]);
+  const given = queryDb<{ reason: string; actor: string }>(d.sb, "SELECT reason, actor FROM order_events WHERE order_id = ? AND kind = 'retry'", orderId);
+  assert.equal(given.length, 1);
+  assert.match(given[0]?.reason ?? '', /^Review 1: 0\/1 criteria pass\..* The attempt limit of 1 is used up\. The owner gave it 2 more\.$/);
+  assert.match(given[0]?.actor ?? '', /^person:/);
+
+  await decideOk(d, 'fail', orderId, again.stateVersion, 'Out of attempts.');
   const r = (await report(d, orderId)).report;
+  assert.deepEqual(r?.interventions.events.map((e) => e.kind), ['approval', 'retry', 'correction', 'rework', 'failure']);
   assert.ok(r);
   assert.equal(r.outcome, 'failed');
   assert.equal(r.reason, 'Out of attempts.');

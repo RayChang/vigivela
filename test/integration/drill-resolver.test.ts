@@ -649,7 +649,7 @@ test('the extension is made once, and never without a gain or above the ceiling:
   const blocked = await until(once, first, 'the block', inState('blocked'));
   assert.equal(blocked.waiting?.cause, 'limit_reached');
   assert.equal(blocked.revision, 2);
-  assert.deepEqual(blocked.pendingDecision?.commands, ['fail', 'cancel']);
+  assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
   assert.equal(briefOf(blocked).tried.at(-1)?.what, 'The budget was extended 1 time(s) for this order, which is the cap (limits.budgetExtension.times). A person decides.');
   await cleanup();
 

@@ -787,13 +787,15 @@ function describeState(
       };
     }
     case 'blocked': {
-      // Not every block can be retried: a limit of the agreement that is used up stays used up.
+      // Not every block can be retried: a token limit of the agreement that is used up stays used up.
       const retry = row.pendingDecision?.commands.includes('retry') === true;
       return {
         waiting: row.waiting,
         nextAction: {
           actor: 'person',
-          description: retry
+          description: retry && row.waiting?.cause === 'limit_reached' && row.step === 'execute'
+            ? `Give it one more attempt: vigivela retry ${id} ${at} (--attempts <n> for more), or close it with vigivela fail ${id} "<reason>" ${at}.`
+            : retry
             ? `Resolve the cause, then vigivela retry ${id} ${at}, or close it with vigivela fail ${id} "<reason>" ${at}.`
             : `The order cannot go on as it is: close it with vigivela fail ${id} "<reason>" ${at}, or ${cancel}.`,
         },

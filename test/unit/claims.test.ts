@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type Authorization, type WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { attemptsUsed, checkWriteClaim, claimStep, limitBeforeApproval, limitUsedUp, remainingLimits, type ExecutorIdentity } from '../../src/engine/claims.ts';
+import { attemptsUsed, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitUsedUp, remainingLimits, type ExecutorIdentity } from '../../src/engine/claims.ts';
 import { transition } from '../../src/engine/transitions.ts';
 import type { ExecutorResponse } from '../../src/executor/adapter.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -211,6 +211,9 @@ test('an attempt that only asked for another agreement is not counted, the first
     for (const n of [4, 5, 6]) attempt(n, { proposal });
     assert.equal(attemptsUsed(one, ORDER), 3, 'a worker that only asks comes to an end');
     assert.equal(said(), 'The attempt limit of 2 is used up. 3 requests to change the agreement are not counted.');
+    // What the owner can do about it: more attempts, where there are tokens for them.
+    const left = { attemptsLeft: 0, tokensLeft: null, exhausted: '' };
+    assert.deepEqual([left, { ...left, tokensLeft: 5 }, { ...left, tokensLeft: 0 }, { ...left, attemptsLeft: 1, tokensLeft: 0 }].map((l) => limitCommands(l).includes('retry')), [true, true, false, false]);
   });
 });
 

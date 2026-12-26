@@ -176,7 +176,7 @@ import { baselineWarnings, changedSinceReview, commandVerdict, reviewCriteria, R
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
-import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
+import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
@@ -377,6 +377,9 @@ const INSIDE_THE_AGREEMENT = 'The agreement stays as it is: reach its goal insid
 // What the worker is told under an agreement that a request of its own, or of the resolver, has widened.
 const changeMade = (kept: readonly string[]): string =>
   `The change that was asked for was made, and the agreement above holds it.${kept.length === 0 ? '' : ` What else the request would have altered stays as agreed: ${kept.join(', ')}.`}`;
+
+// The attempts an owner gave an order whose own were used up, by the event of that retry; 0 for every other event.
+const givenAttempts = (e: { kind: string; payload: unknown }): number => (e.kind === 'retry' ? ((e.payload as { attempts?: number } | null)?.attempts ?? 0) : 0);
 
 // The events that count as a request to change the agreement (`change.maxRequests`).
 const CHANGE_REQUESTS: readonly string[] = ['change_proposed', 'change_admitted', 'change_denied'];
@@ -2348,7 +2351,7 @@ export class Engine {
     const priorReview: Review | null = lastReview && revision ? workerReview(lastReview, revision.workOrder.criteria) : lastReview;
     // Why the person sent the work back: a returned candidate or a returned change proposal. Or that a change was made.
     const returned = listEvents(this.db, row.orderId)
-      .filter((e) => e.revision === row.revision && (RETURN_KINDS.includes(e.kind) || e.kind === 'change_admitted'))
+      .filter((e) => e.revision === row.revision && (RETURN_KINDS.includes(e.kind) || e.kind === 'change_admitted' || givenAttempts(e) > 0))
       .at(-1);
     const returnReason = returned?.kind === 'change_admitted' ? changeMade((returned.payload as { kept?: string[] }).kept ?? []) : (returned?.reason ?? null);
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
@@ -3290,7 +3293,7 @@ export class Engine {
     if (!grant) {
       blockOrder(this.db, row, { kind: 'not_authorized', actor: decider, reason: `${sentence} The grant was revoked.`, step: 'execute', commands: ['fail', 'cancel'] }, now);
     } else if (limits?.exhausted) {
-      blockOrder(this.db, row, { kind: 'limit_reached', actor: decider, reason: `${sentence} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits) }, now);
+      blockOrder(this.db, row, { kind: 'limit_reached', actor: decider, reason: `${sentence} ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits) }, now);
     } else {
       transition(
         this.db,
@@ -3716,7 +3719,9 @@ export class Engine {
         // With rules in force the work loop has caps of its own: so many
         // reviews of one order, and two in a row that fail the same criteria.
         const rules = this.rules(row.projectId);
-        const stop = rules ? reviewStop(listReviews(this.db, row.orderId), rules.limits) : null;
+        // An attempt the owner gave the order comes with its review.
+        const given = listEvents(this.db, row.orderId).reduce((sum, e) => sum + givenAttempts(e), 0);
+        const stop = rules ? reviewStop(listReviews(this.db, row.orderId), { ...rules.limits, reviewRounds: rules.limits.reviewRounds + given }) : null;
         if (limits.exhausted) {
           scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
           // The budget is used up. Where the owner's rules allow it, it is
@@ -3767,7 +3772,7 @@ export class Engine {
                 actor: REVIEWER,
                 reason: `${reason}. ${limits.exhausted}`,
                 step: 'execute',
-                commands: ['fail', 'cancel'],
+                commands: limitCommands(limits),
                 payload,
                 block: { ...limitsBlock(limits, failedIds), what: extension.reason },
               },
@@ -4045,8 +4050,8 @@ export class Engine {
         const limits = grant ? remainingLimits(this.db, row.orderId, grant) : null;
         if (!limits || limits.exhausted) {
           // Its own commit stays on its branch as it was made.
-          const why = limits?.exhausted ? { kind: 'limit_reached' as const, detail: limits.exhausted, block: limitsBlock(limits) } : { kind: 'not_authorized' as const, detail: 'The grant was revoked.' };
-          blockOrder(this.db, row, { kind: why.kind, reason: `${same} ${why.detail}`, step: 'execute', commands: ['fail', 'cancel'], ...('block' in why ? { block: why.block } : {}) }, now);
+          const why = limits?.exhausted ? { kind: 'limit_reached' as const, detail: limits.exhausted, block: limitsBlock(limits), commands: limitCommands(limits) } : { kind: 'not_authorized' as const, detail: 'The grant was revoked.', commands: ['fail', 'cancel'] as DecisionCommand[] };
+          blockOrder(this.db, row, { kind: why.kind, reason: `${same} ${why.detail}`, step: 'execute', commands: why.commands, ...('block' in why ? { block: why.block } : {}) }, now);
           return true;
         }
       }
@@ -5387,7 +5392,7 @@ export class Engine {
             blockOrder(
               this.db,
               row,
-              { kind: 'limit_reached', actor: decider, reason: `${asked.reason}. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, asked.failed) },
+              { kind: 'limit_reached', actor: decider, reason: `${asked.reason}. ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits, asked.failed) },
               now,
             );
           } else {
@@ -5514,7 +5519,7 @@ export class Engine {
         blockOrder(
           this.db,
           row,
-          { kind: 'limit_reached', actor: decider, reason: `The question was answered. ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, []) },
+          { kind: 'limit_reached', actor: decider, reason: `The question was answered. ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits, []) },
           now,
         );
       } else {

@@ -372,7 +372,12 @@ export interface DecisionParams {
   text: string | null;
   // For take: the owner says that the result was merged at the remote, which Vigivela did not see.
   merged: boolean;
+  // For retry of an order whose attempts are used up: how many more it is given (one, where null).
+  attempts: number | null;
 }
+
+// The most attempts an order is given at once.
+export const MAX_ATTEMPTS_GIVEN = 10;
 
 function invalid(message: string): VigivelaError {
   return new VigivelaError('invalid_request', message);
@@ -660,7 +665,9 @@ export function parseDecisionParams(method: DecisionMethod, raw: unknown): Decis
   }
   const merged = obj.merged === true;
   if (merged && method !== 'order.take') throw invalid('"merged" belongs to order.take.');
-  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text, merged };
+  const attempts = optionalCount(obj, 'attempts', 1, MAX_ATTEMPTS_GIVEN);
+  if (attempts !== null && method !== 'order.retry') throw invalid('"attempts" belongs to order.retry.');
+  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text, merged, attempts };
 }
 
 function optionalCount(obj: Record<string, unknown>, key: string, min: number, max: number): number | null {

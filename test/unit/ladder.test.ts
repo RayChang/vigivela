@@ -375,6 +375,10 @@ test('a brief says what stopped the order, what was tried, each command, and wha
   const limits = openBlock(db, order, { kind: 'limits', attempt: 2, step: 'execute', facts: facts('No attempt is left.', { cause: 'attempts' }), rung: 4, what: 'A person decides.' }, T(4));
   assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, { ...pending, commands: ['fail', 'cancel'] }, limits, []).recommended, 'fail');
   assert.equal(briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, { ...pending, commands: ['cancel'] }, limits, []).recommended, null);
+  // Where the owner can give more attempts, whether that helps is theirs to say.
+  const more = briefFor({ orderId: ORDER, stateVersion: 9, step: 'execute' }, { ...pending, commands: ['retry', 'fail', 'cancel'] }, limits, []);
+  assert.deepEqual([more.recommended, more.options[0]?.run], [null, `vigivela retry ${ORDER} --at 9`]);
+  assert.match(more.options[0]?.does ?? '', /^Gives the order one more attempt \(with --attempts <n> as many as you say\)/);
 
   const question: Extract<PendingDecision, { kind: 'answer_question' }> = { kind: 'answer_question', questionId: 'q_1', question: 'Which file?', expectedDecision: 'A path.', commands: ['reply', 'cancel'] };
   const asked = openBlock(db, order, { kind: 'needs_decision', attempt: 2, step: 'execute', facts: facts('The executor asked: Which file?', { questionId: 'q_1' }), rung: 4, what: 'A person answers.' }, T(5));

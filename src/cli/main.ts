@@ -289,9 +289,11 @@ Usage:
       Send the reviewed artifacts back for correction.
   vigivela cancel <orderId> "<reason>"
       Stop an open order; it closes as cancelled with a report.
-  vigivela retry <orderId>
+  vigivela retry <orderId> [--attempts <n>]
       Resume blocked or waiting work once its cause is resolved. While a
-      judgment is pending, review the files again as they are now.
+      judgment is pending, review the files again as they are now. An order
+      that has used up its attempts gets one more and goes on from what it
+      has made; --attempts gives it that many (1 to 10).
   vigivela fail <orderId> "<reason>"
       Close blocked work as failed, with a report.
   vigivela take <orderId>
@@ -915,7 +917,7 @@ async function cmdDecision(command: DecisionCommand, args: string[]): Promise<nu
       args,
       allowPositionals: true,
       strict: true,
-      options: { json: { type: 'boolean' }, at: { type: 'string' }, 'request-id': { type: 'string' }, ...(command === 'take' ? { merged: { type: 'boolean' as const } } : {}) },
+      options: { json: { type: 'boolean' }, at: { type: 'string' }, 'request-id': { type: 'string' }, ...(command === 'take' ? { merged: { type: 'boolean' as const } } : {}), ...(command === 'retry' ? { attempts: { type: 'string' as const } } : {}) },
     }),
   );
   const expected = spec.text ? 2 : 1;
@@ -927,7 +929,8 @@ async function cmdDecision(command: DecisionCommand, args: string[]): Promise<nu
     );
   }
   const merged = 'merged' in values && values.merged === true;
-  const at = await versionReviewed(merged ? `${command}, as merged at the remote,` : command, orderId, values.at, values.json ?? false);
+  const attempts = 'attempts' in values ? wholeNumber(values.attempts as string | undefined, '--attempts') : null;
+  const at = await versionReviewed(merged ? `${command}, as merged at the remote,` : attempts !== null ? `${command} with ${attempts} more attempt(s)` : command, orderId, values.at, values.json ?? false);
   if (at === null) return EXIT.failure;
   const result = await call<DecisionResult>(spec.method, {
     cwd: process.cwd(),
@@ -935,6 +938,7 @@ async function cmdDecision(command: DecisionCommand, args: string[]): Promise<nu
     at,
     text: text ?? null,
     ...(merged ? { merged } : {}),
+    ...(attempts === null ? {} : { attempts }),
     requestId: values['request-id'] ?? `cli-${randomUUID()}`,
     requester: currentUser(),
   });

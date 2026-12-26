@@ -187,7 +187,7 @@ export function isBlockKind(value: string): value is BlockKind {
 // --- The brief ------------------------------------------------------------------
 
 // `branch` is the order's own branch, null where it works in the project itself.
-function optionFor(command: DecisionCommand, order: { orderId: string; stateVersion: number; branch?: string | null }, step: string | null): BriefOption {
+function optionFor(command: DecisionCommand, order: { orderId: string; stateVersion: number; branch?: string | null }, step: string | null, kind: BlockKind | null = null): BriefOption {
   const left = (order.branch ?? null) === null ? 'What was brought into the project stays there.' : `What it made stays on the branch ${order.branch}.`;
   const at = `--at ${order.stateVersion}`;
   const id = order.orderId;
@@ -195,6 +195,9 @@ function optionFor(command: DecisionCommand, order: { orderId: string; stateVers
     case 'reply':
       return { command, does: 'Answers the question; the work goes on with the answer.', run: `vigivela reply ${id} "<answer>" ${at}` };
     case 'retry':
+      if (kind === 'limits' && step === 'execute') {
+        return { command, does: 'Gives the order one more attempt (with --attempts <n> as many as you say) under the same agreement. It goes on from what it has made.', run: `vigivela retry ${id} ${at}` };
+      }
       return {
         command,
         does: step === 'intake' ? 'Runs intake again.' : step === 'deliver' ? "Commits the accepted result on the order's branch again." : step === 'review' ? 'Reviews the files again as they are now.' : 'Grants one further round: one attempt and its review. The counters of the order are not reset.',
@@ -237,6 +240,7 @@ function recommend(block: BlockRow | null, commands: readonly DecisionCommand[])
     case 'unverified':
       return pick('retry', 'After you restored what the check needs. It reviews the files again as they are.');
     case 'limits':
+      if (commands.includes('retry')) return { recommended: null, why: 'The summary says what is still missing. More attempts help where that is little; where the agreement itself is in the way, fail the order and place another.' };
       return pick('fail', 'The attempts or tokens of the agreement are used up. Failing records what was reached; cancel is for work that is no longer wanted.');
     case 'stop_condition':
       return { recommended: null, why: 'You wrote this condition to be stopped. Retry goes on for one round although it is met.' };
@@ -266,7 +270,7 @@ export function briefFor(
     kind: block?.kind ?? null,
     summary: block?.facts.detail ?? (pending.kind === 'resolve_block' ? pending.reason : pending.question),
     tried,
-    options: pending.commands.map((command) => optionFor(command, order, order.step)),
+    options: pending.commands.map((command) => optionFor(command, order, order.step, block?.kind ?? null)),
     ...recommend(block, pending.commands),
   };
 }

@@ -6,6 +6,7 @@
 import {
   SCHEMA_VERSION,
   type Authorization,
+  type Budget,
   type DecisionCommand,
   type DecisionResult,
 } from '../core/contracts.ts';
@@ -16,7 +17,7 @@ import { briefRows, placeWord, requestWord, statusRow } from '../core/words.ts';
 import { digestOf, reachOf } from '../core/workspace.ts';
 import { changedSinceReview, takeBaseline, type ChangedFile } from '../engine/checks.ts';
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
-import { blockOrder, limitsBlock, remainingLimits } from '../engine/claims.ts';
+import { attemptsUsed, blockOrder, limitCommands, limitsBlock, remainingLimits } from '../engine/claims.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf } from '../engine/holdout.ts';
 import { filesOf } from '../engine/ordertree.ts';
 import { inSeriesInstead } from '../engine/requests.ts';
@@ -143,20 +144,7 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
       { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion, problems },
     );
   }
-  const grant: Authorization = {
-    authorizationId: newId('auth'),
-    revision: number,
-    actor,
-    policy: 'explicit_approval',
-    policyDigest: null,
-    ruleId: null,
-    executor: executor.name,
-    grantedCapabilities: revision.workOrder.requiredCapabilities,
-    limits: revision.workOrder.budget,
-    grantedAt: now,
-    revokedAt: null,
-    revokeReason: null,
-  };
+  const grant = personsGrant(number, actor, executor.name, revision.workOrder.requiredCapabilities, revision.workOrder.budget, now);
   insertAuthorization(ctx.db, row.orderId, grant);
   // Take the baseline again: the project may have changed while the revision
   // waited, and this is the last moment before work starts. It is saved with
@@ -164,6 +152,59 @@ function grantRevision(ctx: ServiceContext, row: OrderRow, number: number, actor
   saveDraft(ctx.db, row.orderId, number, { ...revision.workOrder, baseline: takeBaseline(root, revision.workOrder, now, hiddenPathsOf(latestCheckSet(ctx.db, row.projectId))) }, now);
   approveRevision(ctx.db, row.orderId, number, now);
   return grant;
+}
+
+const personsGrant = (revision: number, actor: string, executor: string, grantedCapabilities: string[], limits: Budget, now: string): Authorization => ({
+  authorizationId: newId('auth'),
+  revision,
+  actor,
+  policy: 'explicit_approval',
+  policyDigest: null,
+  ruleId: null,
+  executor,
+  grantedCapabilities,
+  limits,
+  grantedAt: now,
+  revokedAt: null,
+  revokeReason: null,
+});
+
+// More attempts for an order that has used up its own: the agreement as it stands with a higher limit, as a revision that
+// the person who gives them approves. What the order was told when it stopped goes to the worker with it.
+function giveAttempts(ctx: ServiceContext, row: OrderRow, params: DecisionParams, actor: string, now: string): OrderRow {
+  const { db } = ctx;
+  const old = activeAuthorization(db, row.orderId, row.revision);
+  const agreement = getRevision(db, row.orderId, row.revision)?.workOrder;
+  const executor = ctx.engine.executorFor(row.projectId);
+  if (!old || !agreement?.budget) throw notPending(row, 'retry');
+  if (!executor) throw new VigivelaError('not_authorized', 'No executor is chosen for the project, so nothing can be authorized to run this order.');
+  if (remainingLimits(db, row.orderId, old).tokensLeft === 0) {
+    throw new VigivelaError('decision_not_pending', `The token budget of order ${row.orderId} is used up too, and more attempts would have nothing to work with. Close it with fail or cancel.`, { orderId: row.orderId, state: row.state, stateVersion: row.stateVersion });
+  }
+  const attempts = params.attempts ?? 1;
+  const revision = row.revision + 1;
+  const budget = { ...agreement.budget, maxAttempts: Math.max(old.limits.maxAttempts, attemptsUsed(db, row.orderId)) + attempts };
+  saveDraft(db, row.orderId, revision, { ...agreement, revision, budget, authorization: null }, now);
+  const grant = personsGrant(revision, actor, executor.name, agreement.requiredCapabilities, budget, now);
+  insertAuthorization(db, row.orderId, grant);
+  approveRevision(db, row.orderId, revision, now);
+  supersedeRevision(db, row.orderId, row.revision);
+  return transition(
+    db,
+    {
+      orderId: row.orderId,
+      expectedVersion: params.at,
+      from: ['blocked'],
+      to: 'queued',
+      kind: 'retry',
+      actor,
+      reason: `${row.waiting?.detail ?? ''} The owner gave it ${attempts} more.`.trim(),
+      payload: { attempts, revision, supersedes: row.revision, authorizationId: grant.authorizationId, executor: grant.executor, limits: grant.limits },
+      revision,
+      step: 'execute',
+    },
+    now,
+  );
 }
 
 const DECISIONS: Record<DecisionMethod, Decide> = {
@@ -288,7 +329,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       }
       const limits = remainingLimits(ctx.db, row.orderId, grant);
       if (limits.exhausted) {
-        return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Change returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits) }, now);
+        return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Change returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits) }, now);
       }
       return transition(
         ctx.db,
@@ -363,7 +404,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     }
     const limits = remainingLimits(ctx.db, row.orderId, grant);
     if (limits.exhausted) {
-      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: ['fail', 'cancel'], block: limitsBlock(limits, pending.criteria), payload: { replaced } }, now);
+      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits, pending.criteria), payload: { replaced } }, now);
     }
     return transition(
       ctx.db,
@@ -440,6 +481,8 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
   // person resolved, or while a judgment is pending.
   'order.retry': (ctx, row, params, actor, now) => {
     if (!row.pendingDecision?.commands.includes('retry')) throw notPending(row, 'retry');
+    if (row.waiting?.cause === 'limit_reached' && row.step === 'execute') return giveAttempts(ctx, row, params, actor, now);
+    if (params.attempts !== null) throw new VigivelaError('invalid_request', `Order ${row.orderId} has not used up its attempts, so it is given no more: retry it without a number.`);
     const to = goingOnFrom(row.step);
     return transition(
       ctx.db,
@@ -578,8 +621,8 @@ function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionPar
   if (act) act.orderId = params.orderId;
   const project = requireProject(db, params.cwd);
   if (act) act.projectId = project.projectId;
-  const paramsDigest = digest([method, params.orderId, params.at, params.text, ...(params.merged ? ['merged'] : [])]);
-  const payload = { requestId: params.requestId, at: params.at, text: params.text !== null, ...(params.merged ? { merged: true } : {}) };
+  const paramsDigest = digest([method, params.orderId, params.at, params.text, ...(params.merged ? ['merged'] : []), ...(params.attempts === null ? [] : [params.attempts])]);
+  const payload = { requestId: params.requestId, at: params.at, text: params.text !== null, ...(params.merged ? { merged: true } : {}), ...(params.attempts === null ? {} : { attempts: params.attempts }) };
   const result = transaction(db, () => {
     const prior = findRequest(db, project.projectId, params.requestId);
     if (prior) {
