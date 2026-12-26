@@ -23,4 +23,7 @@ The place of the socket follows the environment (`XDG_RUNTIME_DIR`, `VIGIVELA_RU
 
 ## Results
 
+- Verifier with a fresh context: PASS. 26 starts at the same moment from two environments gave one service each; after a kill both environments start one again; a socket of another service gets the health request without a token and is not used; a service that hangs is told as such after 2 s and no second one is started. Put right: a pipe in the place of the address held every command (only the owner can put one there).
+- Left, as it can only come from the update itself: where a service of 0.5.1 or older runs elsewhere, `service stop` says "No service was running" and `service status` that none is running at its own place; any other command names the running one after 10 s.
+- `vigivela wait` across a restart in another environment was read, not run.
 - With the released 0.5.1 running without `XDG_RUNTIME_DIR` and the new client in an environment that has it: the client says after 10 seconds that a service is running elsewhere and that `service.log` names its process; after that process was ended, the next command started the service at once. With the new service, clients of both environments find it.
