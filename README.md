@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.5.2: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.2); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.5.3: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.3); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -157,7 +157,7 @@ vigivela series cancel <seriesId> "…" # give it up
 
 An order begins when everything it depends on is done, from those results; nothing has to be merged for that. Orders that do not depend on each other are worked at the same time. Dependencies may branch and come together again, and a circle is refused. The orders of a feature go in together: one pull or merge request when all of them have passed. What one order was checked for is checked again in each that joins after it, so that nothing built before breaks unnoticed; where two changed the same place, the one that is done later puts its change right by itself. An order that needs you, one that ends without a result, and one you asked to look at hold up only what depends on them. "Part of" needs orders with a branch of their own (`vigivela init` asks where results go). A worker installs nothing, so have the packages a feature needs in your main line before you place it.
 
-When an order waits for you, answer with `vigivela reply`, or decide with `approve`, `return`, `cancel`, `retry` or `fail`. `vigivela doctor` changes nothing and says what would block an order. `vigivela help` lists every command and option.
+When an order waits for you, answer with `vigivela reply`, or decide with `approve`, `return`, `cancel`, `retry` or `fail`. One that has used up its attempts with little missing gets more with `vigivela retry <orderId> --attempts 2`. One that ended without a result can be taken up again: `vigivela submit "…" --from <orderId>` (or `vigivela series add <seriesId> "…" --from <orderId>`) places a new order that goes on from the files the closed one made, where orders have a branch of their own. `vigivela doctor` changes nothing and says what would block an order. `vigivela help` lists every command and option.
 
 When Claude Code reaches a usage limit of the subscription (the five-hour or the weekly one), the order uses none of its attempts: the service waits until the limit resets and goes on by itself.
 
