@@ -14,7 +14,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { masked } from '../executor/masking.ts';
 import type { Database } from '../store/database.ts';
-import { getAttempt, getRevision, insertAttempt, listAttempts, listOrderAttempts, listUsage, type AttemptRow } from '../store/engine.ts';
+import { getAttempt, getRevision, insertAttempt, listAttempts, listEvents, listOrderAttempts, listUsage, type AttemptRow } from '../store/engine.ts';
 import {
   activeAuthorization,
   activeClaim,
@@ -38,17 +38,33 @@ export interface ExecutorIdentity {
   capabilities: readonly string[];
 }
 
-// Execute attempts that count against the attempt limit, across every revision
-// of the order (an approved change does not reset the limit): an attempt cut
-// short by a restart and rerun does not count, nor does one that met a used-up quota.
-export function attemptsUsed(db: Database, orderId: string): number {
-  return listOrderAttempts(db, orderId, 'execute').filter((a) => !usesNoAttempt(a)).length;
+// How many times a worker may ask for another agreement at no cost to the attempts of the order. Those after them count,
+// so that a worker that only asks comes to an end.
+const FREE_REQUESTS = 3;
+
+// The execute attempts of an order, by whether each counts against the attempt limit. The limit holds across every
+// revision (an approved change does not reset it). Not counted: an attempt cut short by a restart and rerun, one that met
+// a used-up quota, and one that asked for another agreement and handed nothing in, whatever became of the request.
+function countAttempts(db: Database, orderId: string): { used: number; refused: number; asked: number } {
+  const handedIn = new Set(listEvents(db, orderId).flatMap((e) => (e.kind === 'submitted' ? [(e.payload as { attemptId?: string } | null)?.attemptId] : [])));
+  const n = { used: 0, refused: 0, asked: 0 };
+  for (const a of listOrderAttempts(db, orderId, 'execute')) {
+    if (usesNoAttempt(a)) n.refused += a.outcome === 'interrupted' ? 0 : 1;
+    else if (n.asked < FREE_REQUESTS && a.response?.kind === 'result' && a.response.proposal && !handedIn.has(a.attemptId)) n.asked += 1;
+    else n.used += 1;
+  }
+  return n;
 }
 
-// The numbers of the attempts run on through a used-up quota: where the limit is told, so are the tries that do not count.
-function refusedTries(db: Database, orderId: string): string {
-  const n = listOrderAttempts(db, orderId, 'execute').filter((a) => a.outcome !== 'interrupted' && usesNoAttempt(a)).length;
-  return n === 0 ? '' : n === 1 ? ' 1 try that a used-up quota refused is not counted.' : ` ${n} tries that a used-up quota refused are not counted.`;
+export const attemptsUsed = (db: Database, orderId: string): number => countAttempts(db, orderId).used;
+
+// Where the limit is told, so are the attempts that do not count.
+function notCounted(db: Database, orderId: string): string {
+  const { refused, asked } = countAttempts(db, orderId);
+  return [
+    refused === 0 ? '' : refused === 1 ? ' 1 try that a used-up quota refused is not counted.' : ` ${refused} tries that a used-up quota refused are not counted.`,
+    asked === 0 ? '' : asked === 1 ? ' 1 request to change the agreement is not counted.' : ` ${asked} requests to change the agreement are not counted.`,
+  ].join('');
 }
 
 export interface Limits {
@@ -93,7 +109,7 @@ export function remainingLimits(db: Database, orderId: string, grant: Authorizat
   const tokens = grant.limits.maxTokens === null ? null : leftOf(db, orderId, grant.limits.maxTokens);
   const tokensLeft = tokens?.left ?? null;
   let exhausted: string | null = null;
-  if (attemptsLeft === 0) exhausted = `The attempt limit of ${grant.limits.maxAttempts} is used up.${refusedTries(db, orderId)}`;
+  if (attemptsLeft === 0) exhausted = `The attempt limit of ${grant.limits.maxAttempts} is used up.${notCounted(db, orderId)}`;
   else if (tokens?.left === 0) exhausted = `The token budget of ${grant.limits.maxTokens} is used up (${tokens.used} tokens recorded).`;
   return { attemptsLeft, tokensLeft, exhausted };
 }

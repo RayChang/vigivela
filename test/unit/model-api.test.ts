@@ -384,7 +384,7 @@ function arbitrateRequest(): ArbitrateRequest {
     rules: RULES,
     current,
     proposed,
-    facts: { leftOut: [{ path: 'docs/notes.md', reason: 'out_of_scope' }], failedCriteria: ['A', `not of the agreement ${MARK}`], knownTokens: 1200, attempts: 1, widenings: 0, requests: 1 },
+    facts: { leftOut: [{ path: 'docs/notes.md', reason: 'out_of_scope' }], failedCriteria: ['A', `not of the agreement ${MARK}`], failures: [], knownTokens: 1200, attempts: 1, widenings: 0, requests: 1 },
   };
   return arbiterRequest(input);
 }

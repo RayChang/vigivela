@@ -26,6 +26,7 @@ import { readModels } from './usage-facts.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
+  ASKING_FOR_MORE,
   checksSection,
   earlierSection,
   contextSection,
@@ -672,7 +673,7 @@ You cannot run commands. Every request you make is paid for by the person, so re
 How your work is taken:
 
 - After your call the service checks every criterion on the files themselves. What you say in your answer satisfies none of them. Where a criterion names a registered check, the service runs it and sends the work back with the result if it fails.
-- Decide before you write. If you need something only the person can say, answer with "question". If the work cannot be done inside the deliverables, answer with "change" and the work order you need. A file you wrote before such an answer stays written.
+- Decide before you write. If you need something only the person can say, answer with "question". If the work cannot be done inside the deliverables, answer with "change" and the work order you need. ${ASKING_FOR_MORE} A file you wrote before such an answer stays written.
 - If a stop condition of the work order is met, stop and answer with "stop", repeating the condition word for word.
 - Otherwise finish the work and answer with "done" and a short summary of what you changed.`;
 

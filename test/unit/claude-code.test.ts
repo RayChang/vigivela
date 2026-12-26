@@ -1072,7 +1072,7 @@ test('a role\'s answer the service cannot read is asked for once more, with no t
   // The arbiter and the resolver.
   const arbiter = roleTools([say({ kind: 'decision', verdict: 'deny', rules: 'r', reason: 'x' }), say({ kind: 'decision', verdict: 'deny', rules: ['r'], reason: 'x' })]);
   const decided = await executor.arbitrate(
-    { purpose: 'arbitrate', roleCallId: 'rcl_1', projectId: 'p', orderId: 'o', revision: 1, call: 1, gate: 'change', originalRequest: 'x', rules: { policyDigest: 'd', change: { widenWithin: [], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: true }, ceilings: null }, agreement: { deliverables: [], criteria: [], budget: null }, change: { pathsAdded: [], criteriaAdded: [], budget: null }, facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 0 } } as never,
+    { purpose: 'arbitrate', roleCallId: 'rcl_1', projectId: 'p', orderId: 'o', revision: 1, call: 1, gate: 'change', originalRequest: 'x', rules: { policyDigest: 'd', change: { widenWithin: [], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: true }, ceilings: null }, agreement: { deliverables: [], criteria: [], budget: null }, change: { pathsAdded: [], criteriaAdded: [], budget: null }, facts: { leftOut: [], failedCriteria: [], addedPathsNamed: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 0 } } as never,
     arbiter.tools,
     live(),
   );
@@ -1307,7 +1307,7 @@ const ARBITRATE: Parameters<ClaudeCodeExecutor['arbitrate']>[0] = {
   rules: { policyDigest: 'sha256:policy', change: { widenWithin: ['docs'] } as never, ceilings: null },
   agreement: { deliverables: ['docs/changelog.md'], criteria: [], budget: null },
   change: { pathsAdded: ['docs/notes.md'], criteriaAdded: [], budget: null },
-  facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 0, widenings: 0, requests: 0 },
+  facts: { leftOut: [], failedCriteria: [], addedPathsNamed: [], knownTokens: 0, attempts: 0, widenings: 0, requests: 0 },
 };
 const JUDGE = {
   purpose: 'judge',

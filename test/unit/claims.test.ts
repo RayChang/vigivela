@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type Authorization, type WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { checkWriteClaim, claimStep, limitBeforeApproval, limitUsedUp, type ExecutorIdentity } from '../../src/engine/claims.ts';
+import { attemptsUsed, checkWriteClaim, claimStep, limitBeforeApproval, limitUsedUp, remainingLimits, type ExecutorIdentity } from '../../src/engine/claims.ts';
 import { transition } from '../../src/engine/transitions.ts';
+import type { ExecutorResponse } from '../../src/executor/adapter.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { approveRevision, insertAttempt, recordUsage, saveDraft } from '../../src/store/engine.ts';
+import { approveRevision, finishAttempt, insertAttempt, recordUsage, saveDraft } from '../../src/store/engine.ts';
 import { endActiveClaim, insertAuthorization, insertClaim, revokeAuthorization } from '../../src/store/execution.ts';
 import { getOrderById, insertOrder } from '../../src/store/orders.ts';
 import { insertProject } from '../../src/store/projects.ts';
@@ -188,6 +189,29 @@ test('a used-up attempt limit blocks the claim with the limit as the reason', ()
   const outcome = claim(one, seen);
   assert.equal(outcome.kind, 'blocked');
   assert.match(getOrderById(one, ORDER)?.waiting?.detail ?? '', /attempt limit of 1 is used up/);
+});
+
+test('an attempt that only asked for another agreement is not counted, the first three times; one that handed work in with it is', () => {
+  const seen = queuedOrder(one, 2);
+  const proposal = { goal: 'Do more' };
+  const attempt = (n: number, response: object): void => {
+    insertAttempt(one, { attemptId: `att_${n}`, orderId: ORDER, revision: 1, purpose: 'execute', number: n, claimId: null, executor: 'scripted', executorVersion: '1', contextVersions: [], startedAt: `2026-12-11T00:0${n}:00.000Z` });
+    finishAttempt(one, `att_${n}`, 'result', { kind: 'result', summary: '', usage: [], ...response } as unknown as ExecutorResponse, NOW);
+  };
+  const said = (): string | null => remainingLimits(one, ORDER, { ...grant('auth_1'), limits: { maxTokens: null, maxAttempts: 2 } }).exhausted;
+  transaction(one, () => {
+    attempt(1, { proposal });
+    assert.equal(attemptsUsed(one, ORDER), 0);
+    // The proposal that came with a candidate restated the agreement, so the candidate was reviewed.
+    attempt(2, { proposal });
+    transition(one, { orderId: ORDER, expectedVersion: seen, from: ['queued'], to: 'queued', kind: 'submitted', actor: 'scripted', payload: { attemptId: 'att_2' } }, NOW);
+    attempt(3, {});
+    assert.equal(attemptsUsed(one, ORDER), 2);
+    assert.equal(said(), 'The attempt limit of 2 is used up. 1 request to change the agreement is not counted.');
+    for (const n of [4, 5, 6]) attempt(n, { proposal });
+    assert.equal(attemptsUsed(one, ORDER), 3, 'a worker that only asks comes to an end');
+    assert.equal(said(), 'The attempt limit of 2 is used up. 3 requests to change the agreement are not counted.');
+  });
 });
 
 test('before an approval the limit is the draft\'s where it has a budget, otherwise the one the executor was chosen with; what the order is known to have used is taken off', () => {

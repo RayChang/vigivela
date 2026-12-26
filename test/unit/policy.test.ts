@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { Authorization, Baseline, Criterion, PolicyRules, WorkOrder, WorkOrderField } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
-import { admissionVerdict, changeVerdict, extensionVerdict, negotiatedVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
+import { additionsOf, admissionVerdict, changeVerdict, extensionVerdict, negotiatedVerdict, type ChangeFacts, type DraftFacts, type ExtensionFacts, type SpendFacts } from '../../src/engine/policy.ts';
 import { BASIC_POLICY, basicPoliciesFor, BY_ITSELF_POLICY, completeRules, DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, parsePolicy, parsePolicyValue, PolicyFileError, touchesConfig, within } from '../../src/project/policy-file.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertAuthorization, revokeAuthorization } from '../../src/store/execution.ts';
@@ -176,7 +176,9 @@ test('a project whose orders have a branch each is offered the same rules with n
   assert.deepEqual(basicPoliciesFor('directory'), [BASIC_POLICY]);
   assert.equal(BASIC_POLICY.digest, 'sha256:b8039d6f0688927d43ddf92238b7283a12f927d75dc0f046a0cc6dfd80c22105', 'an owner who accepted it is not asked again');
   for (const way of ['branch', 'request'] as const) assert.deepEqual(basicPoliciesFor(way), [BY_ITSELF_POLICY, BASIC_POLICY], 'who does not want that can accept the other');
-  assert.deepEqual(BY_ITSELF_POLICY.rules, { ...BASIC_POLICY.rules, deliversByItself: true, gates: { clarify: 'auto', start: 'auto', change: 'auto', accept: 'auto', unblock: 'auto', resume: 'auto' } });
+  // Nobody is there to ask for a file the order did not name, so it may gain one wherever it could have named one at the start.
+  const change = { widenWithin: ['.'], widenBeside: false, maxWidenings: 3, maxRequests: 6, arbiter: true };
+  assert.deepEqual(BY_ITSELF_POLICY.rules, { ...BASIC_POLICY.rules, deliversByItself: true, change, gates: { clarify: 'auto', start: 'auto', change: 'auto', accept: 'auto', unblock: 'auto', resume: 'auto' } });
 });
 
 // --- The start gate ----------------------------------------------------------------
@@ -385,6 +387,32 @@ test('a change is the system\'s when everything agreed is still there and what i
   // Work may be under way: a criterion that passes already is no objection here.
   const underWay = widened(current, 'docs/b.md');
   assert.equal(changeVerdict(rules, current, { ...underWay, baseline: baselineOf(underWay.criteria, { alreadyPassing: ['A', 'Z'] }) }, BOTH, NO_HISTORY).verdict, 'allow');
+});
+
+test('of a request that rewords the agreement and adds to it, what it adds stands by itself, and every word agreed stays', () => {
+  const current = draft(['docs/a.md', 'docs/b.md'], { constraints: ['Plain text.'], stopConditions: ['Stop at one page.'] });
+  const added = { path: 'docs/c.md', description: 'The third.' };
+  const asked: WorkOrder = {
+    ...current,
+    revision: 2,
+    goal: 'Something else.',
+    scope: 'More.',
+    constraints: [],
+    requiredCapabilities: ['workspace.write', 'network'],
+    deliverables: [{ path: 'docs/a.md', description: 'Reworded.' }, added],
+    criteria: [tool('A', 'docs/other.md'), tool('Z', 'docs/c.md')],
+  };
+  const fields: WorkOrderField[] = ['goal', 'scope', 'constraints', 'requiredCapabilities', ...BOTH];
+  const found = additionsOf(current, asked, fields);
+  assert.deepEqual(found?.kept, ['goal', 'scope', 'constraints', 'requiredCapabilities', ...BOTH]);
+  assert.deepEqual(found?.proposed, { ...current, revision: 2, deliverables: [...current.deliverables, added], criteria: [...current.criteria, tool('Z', 'docs/c.md')] });
+  // Only what is left as agreed is named: here the deliverables and criteria are added to and nothing of them is altered.
+  assert.deepEqual(additionsOf(current, { ...widened(current, 'docs/c.md'), goal: 'Something else.' }, ['goal', ...BOTH])?.kept, ['goal']);
+  // Nothing to set aside, nothing added, and what is a person's: the request stays the one that was made.
+  assert.equal(additionsOf(current, widened(current, 'docs/c.md'), BOTH), null);
+  assert.equal(additionsOf(current, { ...current, revision: 2, goal: 'Something else.' }, ['goal']), null);
+  assert.equal(additionsOf(current, { ...asked, budget: { maxTokens: 30_000, maxAttempts: 9 } }, [...fields, 'budget']), null);
+  assert.equal(additionsOf(current, asked, [...fields, 'replaces']), null);
 });
 
 test('a change that takes anything agreed away, or alters it, is a person\'s', () => {

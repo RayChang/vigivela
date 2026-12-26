@@ -83,7 +83,7 @@ const REQUEST: ArbitrateRequest = {
   rules: { policyDigest: 'sha256:policy', change: { ...NO_CHANGE, widenWithin: ['docs'] }, ceilings: null },
   agreement: { deliverables: ['docs/changelog.md'], criteria: [], budget: null },
   change: { pathsAdded: ['docs/notes.md'], criteriaAdded: [], budget: null },
-  facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 0, widenings: 0, requests: 0 },
+  facts: { leftOut: [], failedCriteria: [], addedPathsNamed: [], knownTokens: 0, attempts: 0, widenings: 0, requests: 0 },
 };
 const arbitrate = async (adapter: ExecutorAdapter | null): Promise<string> => {
   assert.ok(adapter?.arbitrate, 'the model API adapter plays the arbiter');

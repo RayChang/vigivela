@@ -276,7 +276,7 @@ const roleCall = {
         rules: { policyDigest: 'sha256:x', change: { widenWithin: [], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: true }, ceilings: null },
         agreement: { deliverables: [], criteria: [], budget: null },
         change: { pathsAdded: [], criteriaAdded: [], budget: null },
-        facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 1 },
+        facts: { leftOut: [], failedCriteria: [], addedPathsNamed: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 1 },
       },
       rig.tools,
       noSignal,

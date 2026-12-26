@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
   ArtifactRef,
@@ -178,7 +179,7 @@ import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
-import { admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
+import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
@@ -373,6 +374,10 @@ const endOf = (members: readonly Member[]): number => Math.max(0, ...members.map
 // What the worker is told with every change that was refused.
 const INSIDE_THE_AGREEMENT = 'The agreement stays as it is: reach its goal inside it, and leave out what lies beyond it.';
 
+// What the worker is told under an agreement that a request of its own, or of the resolver, has widened.
+const changeMade = (kept: readonly string[]): string =>
+  `The change that was asked for was made, and the agreement above holds it.${kept.length === 0 ? '' : ` What else the request would have altered stays as agreed: ${kept.join(', ')}.`}`;
+
 // The events that count as a request to change the agreement (`change.maxRequests`).
 const CHANGE_REQUESTS: readonly string[] = ['change_proposed', 'change_admitted', 'change_denied'];
 
@@ -401,6 +406,8 @@ interface ChangeProposal {
   reason: string;
   problems: readonly string[];
   notes: readonly string[];
+  // Where only what the request adds was taken up (additionsOf): the fields in which it asked for more, and which stay as agreed.
+  kept: readonly WorkOrderField[];
 }
 
 // What an attempt tried to change outside the agreement: the writes the
@@ -2337,12 +2344,13 @@ export class Engine {
     this.faultAt('work_error', row.orderId);
     const revision = getRevision(this.db, row.orderId, row.revision);
     // The worker's copy of the review: no output of a hidden check.
-    const lastReview = listReviews(this.db, row.orderId, row.revision).at(-1);
-    const priorReview: Review | null = lastReview && revision ? workerReview(lastReview, revision.workOrder.criteria) : (lastReview ?? null);
-    // Why the person sent the work back: a returned candidate or a returned change proposal.
+    const lastReview = this.lastReview(row);
+    const priorReview: Review | null = lastReview && revision ? workerReview(lastReview, revision.workOrder.criteria) : lastReview;
+    // Why the person sent the work back: a returned candidate or a returned change proposal. Or that a change was made.
     const returned = listEvents(this.db, row.orderId)
-      .filter((e) => e.revision === row.revision && RETURN_KINDS.includes(e.kind))
+      .filter((e) => e.revision === row.revision && (RETURN_KINDS.includes(e.kind) || e.kind === 'change_admitted'))
       .at(-1);
+    const returnReason = returned?.kind === 'change_admitted' ? changeMade((returned.payload as { kept?: string[] }).kept ?? []) : (returned?.reason ?? null);
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
     // An executor that edits files itself works in a copy of the project made
     // for this claim. It never writes into the project: after the call the
@@ -2373,7 +2381,7 @@ export class Engine {
       permittedTools: workDir === null ? ['publish'] : [],
       remainingLimits: { tokens: limits.tokensLeft, attempts: limits.attemptsLeft },
       priorReview,
-      returnReason: returned?.reason ?? null,
+      returnReason,
       ...(await this.setAsideBy(row, returned)),
       priorResolution: this.priorResolution(row.orderId),
       objections: [],
@@ -2395,6 +2403,20 @@ export class Engine {
       list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
     };
     return this.invoke(row.orderId, attempt.attemptId, request, tools);
+  }
+
+  // The last review of the order's work. A change of the agreement does not take it away: until the first one under the
+  // new agreement, it is the last one before, for the criteria that are still the same.
+  private lastReview(row: OrderRow): Review | null {
+    const criteria = getRevision(this.db, row.orderId, row.revision)?.workOrder.criteria.map(asAgreed) ?? [];
+    for (let revision = row.revision; revision > 0; revision -= 1) {
+      const review = listReviews(this.db, row.orderId, revision).at(-1);
+      if (!review) continue;
+      if (revision === row.revision) return review;
+      const same = (getRevision(this.db, row.orderId, revision)?.workOrder.criteria ?? []).filter((c) => criteria.some((now) => isDeepStrictEqual(now, asAgreed(c)))).map((c) => c.id);
+      return { ...review, criteria: review.criteria.filter((c) => same.includes(c.criterionId)) };
+    }
+    return null;
   }
 
   // For an order that was sent back over a clash: its own change to the files that clashed, which stand as the other left them.
@@ -3140,18 +3162,25 @@ export class Engine {
   private proposeChange(
     row: OrderRow,
     source: ChangeSource,
-    proposed: WorkOrder,
-    changed: WorkOrderField[],
+    asked: WorkOrder,
+    askedFields: WorkOrderField[],
     summary: string | null,
     now: string,
     problems: readonly string[] = [],
     notes: readonly string[] = [],
   ): void {
     const next = row.revision + 1;
+    // Where nobody is asked, what the request adds is decided by itself; what else it would alter stays as agreed.
+    const current = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    const ruled = this.gateOf(row, 'change');
+    const additions = current && ruled?.mode === 'auto' && ruled.rules.deliversByItself ? additionsOf(current, asked, askedFields) : null;
+    const proposed = additions?.proposed ?? asked;
+    const changed = current && additions ? changedFields(current, proposed) : askedFields;
+    const kept = additions?.kept ?? [];
     const draft = this.withBaseline(row, proposed, now);
     saveDraft(this.db, row.orderId, next, draft, now);
     const reason = summary?.trim() || 'The executor proposed a change to the agreement.';
-    const proposal: ChangeProposal = { source, next, draft, changed, reason, problems, notes };
+    const proposal: ChangeProposal = { source, next, draft, changed, reason, problems, notes, kept };
     const { gate, verdict } = this.ruleVerdict(row, proposal);
     // The arbiter is a second lock on a change the rules allow: asked, or the
     // reason it is not, before the rules alone admit it.
@@ -3178,6 +3207,7 @@ export class Engine {
                 changed,
                 problems,
                 notes,
+                ...(kept.length > 0 ? { kept } : {}),
                 verdict: { verdict: verdict.verdict, reason: verdict.reason, ruleId: verdict.ruleId },
                 policyDigest: gate.rules.digest,
               },
@@ -3285,7 +3315,7 @@ export class Engine {
   // and the revision it replaces is kept, superseded. `arbiter` is what the
   // arbiter said, to end the reason of the event with. Call inside transaction().
   private admitChange(row: OrderRow, proposal: ChangeProposal, rules: Rules, verdict: GateVerdict, arbiter: string, now: string, callId: string | null = null): string {
-    const { source, next, draft, changed, reason } = proposal;
+    const { source, next, draft, changed, reason, kept } = proposal;
     const grant = this.grantByRule(row, next, draft, verdict, rules, now);
     supersedeRevision(this.db, row.orderId, row.revision);
     transition(
@@ -3297,12 +3327,13 @@ export class Engine {
         to: 'queued',
         kind: 'change_admitted',
         actor: SERVICE_ACTOR,
-        reason: `${reason} ${verdict.reason}${arbiter}`,
+        reason: `${reason} ${verdict.reason}${kept.length > 0 ? ` What else was asked for stays as agreed: ${kept.join(', ')}.` : ''}${arbiter}`,
         payload: {
           attemptId: source.attemptId,
           revision: next,
           supersedes: row.revision,
           changed,
+          ...(kept.length > 0 ? { kept } : {}),
           authorizationId: grant.authorizationId,
           executor: grant.executor,
           limits: grant.limits,
@@ -5529,7 +5560,7 @@ export class Engine {
     const event = listEvents(this.db, row.orderId)
       .filter((e) => e.kind === 'arbitration_requested')
       .at(-1);
-    const p = event?.payload as { attemptId?: unknown; label?: unknown; actor?: unknown; revision?: unknown; changed?: unknown; problems?: unknown; notes?: unknown } | null | undefined;
+    const p = event?.payload as { attemptId?: unknown; label?: unknown; actor?: unknown; revision?: unknown; changed?: unknown; problems?: unknown; notes?: unknown; kept?: unknown } | null | undefined;
     if (!event || !p || typeof p.attemptId !== 'string' || typeof p.label !== 'string' || typeof p.actor !== 'string' || typeof p.revision !== 'number' || !Array.isArray(p.changed)) return null;
     const draft = getRevision(this.db, row.orderId, p.revision)?.workOrder;
     if (!draft) return null;
@@ -5542,6 +5573,7 @@ export class Engine {
       reason: event.reason ?? '',
       problems: strings(p.problems),
       notes: strings(p.notes),
+      kept: strings(p.kept) as WorkOrderField[],
     };
   }
 
@@ -5591,7 +5623,7 @@ export class Engine {
       if (fresh.stateVersion !== row.stateVersion) return;
       const events = listEvents(this.db, row.orderId);
       const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
-      const failed = listReviews(this.db, row.orderId, row.revision).at(-1)?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId) ?? [];
+      const failed = this.lastReview(row)?.criteria.filter((c) => c.result === 'fail') ?? [];
       const call = await this.callRole({
         row,
         executor,
@@ -5608,7 +5640,8 @@ export class Engine {
             proposed: proposal.draft,
             facts: {
               leftOut: (attempt?.import?.leftOut ?? []).map((c) => ({ path: c.path, reason: c.reason })),
-              failedCriteria: failed,
+              failedCriteria: failed.map((c) => c.criterionId),
+              failures: failed.flatMap((c) => [c.evidence?.observed ?? '', ...(c.evidence?.runs ?? []).map((run) => run.outputTail)]),
               knownTokens: summarizeUsage(listUsage(this.db, row.orderId)).knownTokens,
               attempts: attemptsUsed(this.db, row.orderId),
               widenings: events.filter((e) => e.kind === 'change_admitted').length,
@@ -6924,8 +6957,10 @@ function movedBetween(before: readonly ArtifactRef[], after: readonly ArtifactRe
 function agreed(workOrder: WorkOrder, field: WorkOrderField): unknown {
   if (field === 'doNotTouch') return [...(workOrder.doNotTouch ?? [])].sort();
   if (field !== 'criteria') return workOrder[field] ?? null;
-  return workOrder.criteria.map((c) => (c.check.kind === 'command' ? { ...c, check: { ...c.check, registration: null } } : c));
+  return workOrder.criteria.map(asAgreed);
 }
+
+const asAgreed = (c: Criterion): object => (c.check.kind === 'command' ? { ...c, check: { ...c.check, registration: null } } : c);
 
 // Agreement fields where a proposed work order differs from the one in force.
 function changedFields(current: WorkOrder, proposed: WorkOrder): WorkOrderField[] {

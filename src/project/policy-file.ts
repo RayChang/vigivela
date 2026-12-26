@@ -389,7 +389,9 @@ const BASIC_POLICY_TEXT = `{
 `;
 
 // For a project whose orders have a branch each: Vigivela starts, checks and delivers an order by itself, and the owner
-// takes the result in. The rules are those above, with nobody asked where a rule or an evaluator can decide.
+// takes the result in. The rules are those above, with nobody asked where a rule or an evaluator can decide. A file that
+// an order turns out to need may lie anywhere: named at the start, the same rules would have started the order with it.
+// Up to 0.5.2 it had to lie beside what the order delivered; a project that accepted that text keeps it.
 const BY_ITSELF_POLICY_TEXT = `{
   "schemaVersion": 1,
   "deliversByItself": true,
@@ -397,7 +399,7 @@ const BY_ITSELF_POLICY_TEXT = `{
   "admission": [
     { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 4 }
   ],
-  "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
+  "change": { "widenWithin": ["."], "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
   "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
   "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
   "ceilings": { "ordersPerDay": 20 }

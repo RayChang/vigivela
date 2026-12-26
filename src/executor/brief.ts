@@ -390,6 +390,9 @@ export function keptRequest<T extends object>(request: T): T {
 // When the one who drafts asks, and how: afterwards nobody is there to be asked.
 export const INTAKE_ASKS = `Answer with a work order proposal. The person is there while you draft and not while the work is done, so ask now: answer with one question instead when something only they can say would change the result, or when the request cannot become a checkable work order without it. Put everything you need to know into that one question, in everyday words and in the language of the request; where it is more than one thing, each on a numbered line. Do not ask what you can find in the project, nor what you can well decide yourself: say in the constraints what you took for granted.`;
 
+// For a worker: how a request is made that can be granted at once.
+export const ASKING_FOR_MORE = 'To be given another file, propose the work order as it stands, word for word, with the file added to its deliverables, and with a criterion for it where none of those there covers it. The first three requests of an order use none of its attempts.';
+
 export const PROPOSAL_RULES = `A proposal holds:
 
 - goal: what is true when the work is done, in one or two sentences.
@@ -746,8 +749,9 @@ export function arbitrateBrief(request: ArbitrateRequest): string {
       [
         `Changes left out:\n${bullets(facts.leftOut.map((l) => `${l.path}: ${l.reason}`))}`,
         `Criteria that failed:\n${bullets(facts.failedCriteria)}`,
+        `Added paths that the review names where it says what failed:\n${bullets(facts.addedPathsNamed)}`,
         `Tokens known to be used: ${facts.knownTokens}`,
-        `Attempts: ${facts.attempts}`,
+        `Attempts used: ${facts.attempts}`,
         `Widenings so far: ${facts.widenings}`,
         `Change requests so far: ${facts.requests}`,
       ].join('\n'),

@@ -173,6 +173,40 @@ export const agreedSentence = (n: { round: number; rounds: number }): string => 
 // The agreement fields an autonomous change may differ in.
 const WIDENABLE: readonly WorkOrderField[] = ['deliverables', 'criteria'];
 
+// Of a request that rewords the agreement and also adds to it: the agreement as it stands, word for word, with what the
+// request adds, and the fields in which it asked for more than that. A worker that needs another file often tidies the
+// words of the order on the way, and nothing is lost by leaving those as agreed. Null where there is nothing to set
+// aside, where nothing is added, and where the request gives a point up or costs more, which only a person may decide.
+export function additionsOf(current: WorkOrder, asked: WorkOrder, changed: readonly WorkOrderField[]): { proposed: WorkOrder; kept: WorkOrderField[] } | null {
+  if (changed.includes('replaces') || changed.includes('budget')) return null;
+  const deliverables = asked.deliverables.filter((d) => !current.deliverables.some((old) => old.path === d.path));
+  const criteria = asked.criteria.filter((c) => !current.criteria.some((old) => old.id === c.id));
+  if (deliverables.length === 0 && criteria.length === 0) return null;
+  const kept = changed.filter((field) => {
+    if (field === 'deliverables') return !current.deliverables.every((old) => asked.deliverables.some((d) => isDeepStrictEqual(d, old)));
+    if (field === 'criteria') return !current.criteria.every((old) => asked.criteria.some((c) => isDeepStrictEqual(c, old)));
+    return true;
+  });
+  if (kept.length === 0) return null;
+  const { goal, context, scope, constraints, doNotTouch, requiredCapabilities, stopConditions, impactStudy } = current;
+  return {
+    proposed: {
+      ...asked,
+      goal,
+      ...(context === undefined ? {} : { context }),
+      scope,
+      constraints,
+      ...(doNotTouch === undefined ? {} : { doNotTouch }),
+      requiredCapabilities,
+      stopConditions,
+      impactStudy,
+      deliverables: [...current.deliverables, ...deliverables],
+      criteria: [...current.criteria, ...criteria],
+    },
+    kept,
+  };
+}
+
 // True when `path` lies beside what the order already delivers: in a directory
 // that directly holds a deliverable (never the project root), or inside a
 // deliverable that is a directory.

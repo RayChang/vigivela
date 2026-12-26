@@ -30,6 +30,7 @@ import { masked, maskedError } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
   AnswerError,
+  ASKING_FOR_MORE,
   checksSection,
   earlierSection,
   CLAUDE_TOOL_WORDS,
@@ -1420,7 +1421,7 @@ How your work is taken:
 
 - When you finish, the service brings into the project only what you changed under the deliverables below. A change anywhere else is left out and recorded.
 - The service then checks every criterion on the files themselves. What you say in your answer satisfies none of them.
-- If the work cannot be done inside the deliverables, do not work around it. Answer with "change" and the work order you need; nothing you edited is taken from such a call.
+- If the work cannot be done inside the deliverables, do not work around it. Answer with "change" and the work order you need; nothing you edited is taken from such a call. ${ASKING_FOR_MORE}
 - If you need something only the person can say, answer with "question".
 - If a stop condition below is met, stop and answer with "stop", repeating the condition word for word.
 - Otherwise finish the work and answer with "done" and a short summary of what you changed.`,

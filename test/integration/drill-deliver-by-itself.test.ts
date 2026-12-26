@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Observation } from '../../src/core/contracts.ts';
+import type { ExecutorRequest } from '../../src/executor/adapter.ts';
 import { canaries } from '../helpers/canaries.ts';
 import { cleanup, makeTempDir, queryDb, runCli, waitFor } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
@@ -21,7 +22,7 @@ const uses = (name: string, model: string, phase?: string): Obj[] => [{ callId: 
 
 const says = (id: string, path: string, text: string): Obj => ({ id, expected: `${path} says ${text}`, check: { kind: 'tool', tool: 'text_contains', path, text } });
 const judged = (id: string, expected: string, more: Obj = {}): Obj => ({ id, expected, check: { kind: 'human', instructions: `Open it and see: ${expected.toLowerCase()}.`, ...more } });
-const work = (path: string, criteria: unknown[], goal: string): Obj => proposal({ goal, deliverables: [{ path, description: path }], criteria, budget: { maxTokens: null, maxAttempts: 4 } });
+const work = (path: string, criteria: unknown[], goal: string, maxAttempts = 4): Obj => proposal({ goal, deliverables: [{ path, description: path }], criteria, budget: { maxTokens: null, maxAttempts } });
 const edits = (path: string, content: string): Obj => ({ respond: 'artifacts', edits: [{ path, content }], usage: uses(`work-${content}`, 'mid', 'execution') });
 const verdict = (v: string, note: string, model: string, more: Obj = {}): Obj => ({ respond: 'verdicts', run: [['cat', 'greet.js']], verdicts: [{ criterionId: 'J', verdict: v, cite: true, note }], usage: uses('judge', model), ...more });
 
@@ -30,6 +31,7 @@ const BY_ITSELF: Obj = {
   gates: { start: 'auto', change: 'auto', accept: 'auto' },
   acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true },
   admission: [{ id: 'all', writes: ['.'], capabilities: ['workspace.write'], maxAttempts: 4 }],
+  change: { widenWithin: ['.'], maxWidenings: 1, maxRequests: 3 },
   ceilings: { ordersPerDay: 100 },
   limits: { negotiationRounds: 2 },
 };
@@ -54,16 +56,25 @@ const trialsOf = (d: Drill): { evaluator: string; outcome: string }[] => queryDb
 
 const kinds = (d: Drill, orderId: string): { kind: string; actor: string }[] => queryDb(d.sb, 'SELECT kind, actor FROM order_events WHERE order_id = ? ORDER BY rowid', orderId);
 
-test('an order reaches its branch with nobody asked: a change is refused, the second look finds a fault, and what only a person can confirm is handed over as open', async () => {
+test('an order reaches its branch with nobody asked: a change of its words is refused, a file it asks for is added, neither uses an attempt, the second look finds a fault, and what only a person can confirm is handed over as open', async () => {
   const criteria = [says('A', 'greet.js', 'HELLO'), judged('J', 'The greeting is kind'), judged('P', 'It is easy to read on a phone', { needsPerson: true })];
   const record = join(await makeTempDir('vgv-asked-'), 'asked.jsonl');
   const atNight: Obj = work('greet.js', [judged('J', 'The greeting fits the night')], 'Greet at night');
   const d = await byItself([
     {
       match: 'greet louder',
-      intake: [{ respond: 'proposal', proposal: work('greet.js', criteria, 'Greet louder'), usage: uses('intake', 'mid', 'intake') }],
+      intake: [{ respond: 'proposal', proposal: work('greet.js', criteria, 'Greet louder', 2), usage: uses('intake', 'mid', 'intake') }],
       negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
-      execute: [{ respond: 'change', proposal: work('greet.js', [says('A', 'greet.js', 'HELLO')], 'Rewrite the notes as well'), reason: 'The notes are old.' }, edits('greet.js', 'HELLO, you\n'), edits('greet.js', 'HELLO, dear\n')],
+      execute: [
+        {
+          when: { revision: 1 },
+          then: { respond: 'change', proposal: work('greet.js', [says('A', 'greet.js', 'HELLO')], 'Rewrite the notes as well', 2), reason: 'The notes are old.' },
+          else: { respond: 'artifacts', edits: [{ path: 'greet.js', content: 'HELLO, dear\n' }, { path: 'lib/words.js', content: 'dear\n' }], usage: uses('work-last', 'mid', 'execution') },
+        },
+        edits('greet.js', 'HELLO, you\n'),
+        // It needs one more file, and rewords the goal and a criterion on the way.
+        { respond: 'change', proposal: { ...work('greet.js', [says('A', 'greet.js', 'hi'), ...criteria.slice(1)], 'Greet from a word list', 2), deliverables: [{ path: 'greet.js', description: 'greet.js' }, { path: 'lib/words.js', description: 'The words.' }] }, reason: 'The words belong in a file of their own.' },
+      ],
       // What is older than the work is not held against it, though it stands in the file that was worked on.
       judge: [verdict('pass', 'It is loud.', 'mid', { findings: [{ criterionId: 'J', path: 'greet.js', what: 'No full stop.', before: true }] }), verdict('pass', 'It is loud and kind.', 'mid')],
       second: [verdict('fail', 'It is loud but not kind.', 'big'), verdict('pass', 'Kind.', 'big')],
@@ -87,8 +98,14 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
   assert.match(waiting.waiting?.detail ?? '', /^The result passed everything that could be checked \(not confirmed: "It is easy to read on a phone"\) and is on the branch/);
   const events = kinds(d, orderId);
   assert.deepEqual(events.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind), [], 'nobody was asked');
-  assert.deepEqual(events.map((e) => e.kind).filter((k) => ['change_denied', 'correction', 'accepted'].includes(k)), ['change_denied', 'correction', 'accepted']);
+  assert.deepEqual(events.map((e) => e.kind).filter((k) => ['change_denied', 'correction', 'change_admitted', 'accepted'].includes(k)), ['change_denied', 'correction', 'change_admitted', 'accepted']);
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:notes.txt`), 'notes');
+  assert.equal(git(d.project, 'show', `vigivela/${orderId}:lib/words.js`), 'dear');
+  // The agreement gained the file and lost no word, and the worker under it knows what the look before found.
+  const last = readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { purpose: string; request: ExecutorRequest }).filter((a) => a.purpose === 'execute').at(-1)?.request;
+  assert.deepEqual([last?.workOrder?.goal, last?.workOrder?.criteria[0]?.expected, last?.workOrder?.deliverables.map((x) => x.path)], ['Greet louder', 'greet.js says HELLO', ['greet.js', 'lib/words.js']]);
+  assert.deepEqual(last?.priorReview?.criteria.filter((c) => c.result === 'fail').map((c) => c.criterionId), ['J']);
+  assert.equal(last?.returnReason, 'The change that was asked for was made, and the agreement above holds it. What else the request would have altered stays as agreed: goal, criteria.');
 
   const taken = await runCli(d.sb, d.project, ['take', orderId, '--at', String(waiting.stateVersion)]);
   assert.equal(taken.code, 0, taken.stderr);
@@ -98,7 +115,7 @@ test('an order reaches its branch with nobody asked: a change is refused, the se
     { look: 2, evaluator: 'evaluator:scripted:big', model: 'big', why: null },
   ]);
   assert.deepEqual(r?.unconfirmed, [{ criterionId: 'P', expected: 'It is easy to read on a phone', howToTry: 'Open it and see: it is easy to read on a phone.', seen: null, doubted: false }]);
-  assert.deepEqual(r?.autonomy?.decisions.map((x) => `${x.gate} ${x.verdict}`), ['start allow', 'change deny', 'accept deny', 'accept allow']);
+  assert.deepEqual(r?.autonomy?.decisions.map((x) => `${x.gate} ${x.verdict}`), ['start allow', 'change deny', 'accept deny', 'change allow', 'accept allow']);
   assert.deepEqual(r?.autonomy?.verification.map((v) => v.by), ['tool', 'evaluator', 'none']);
   const said = (await runCli(d.sb, d.project, ['report', orderId])).stdout;
   assert.match(said, /second look: +evaluator:scripted:big \(big answered\)/);

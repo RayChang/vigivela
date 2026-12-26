@@ -238,7 +238,7 @@ function input(over: Partial<ArbiterInput> = {}): ArbiterInput {
     rules: RULES,
     current,
     proposed,
-    facts: { leftOut: [{ path: 'docs/notes.md', reason: 'out_of_scope' }], failedCriteria: ['A', `not of the agreement ${MARK}`], knownTokens: 1200, attempts: 1, widenings: 0, requests: 1 },
+    facts: { leftOut: [{ path: 'docs/notes.md', reason: 'out_of_scope' }], failedCriteria: ['A', `not of the agreement ${MARK}`], failures: [`${MARK} docs/notes.md:3 is missing.`], knownTokens: 1200, attempts: 1, widenings: 0, requests: 1 },
     ...over,
   };
 }
@@ -279,7 +279,7 @@ test('the arbiter request has no field for text an executor wrote: it holds the 
       ],
       budget: { maxTokens: 30_000, maxAttempts: 2 },
     },
-    facts: { leftOut: [{ path: 'docs/notes.md', reason: 'out_of_scope' }], failedCriteria: ['A'], knownTokens: 1200, attempts: 1, widenings: 0, requests: 1 },
+    facts: { leftOut: [{ path: 'docs/notes.md', reason: 'out_of_scope' }], failedCriteria: ['A'], addedPathsNamed: ['docs/notes.md'], knownTokens: 1200, attempts: 1, widenings: 0, requests: 1 },
   });
   // Nothing an executor wrote as text is anywhere in it.
   assert.equal(JSON.stringify(request).includes(MARK), false, JSON.stringify(request));
@@ -301,6 +301,8 @@ test('the arbiter request has no field for text an executor wrote: it holds the 
       'change.criteriaAdded[].id',
       'change.criteriaAdded[].kind',
       'change.pathsAdded[]',
+      // Which of the added paths the review names: found by the service, and nothing of what the review says.
+      'facts.addedPathsNamed[]',
       'facts.attempts',
       'facts.failedCriteria[]',
       'facts.knownTokens',
@@ -335,6 +337,18 @@ test('a change of nothing but wording reaches the arbiter as no change at all, a
   const long = `docs/${'x'.repeat(300)}.md`;
   const widened = arbiterRequest(input({ proposed: agreement({ revision: 2, deliverables: [...current.deliverables, { path: long, description: 'd' }] }) }));
   assert.deepEqual(widened.change.pathsAdded, ['(a path of 308 characters)']);
+});
+
+test('an added path counts as named by the review when it stands there in full or with the directory that holds it, and not as a part of another', () => {
+  const current = agreement();
+  const named = (path: string, observed: string): boolean => {
+    const facts = { ...input().facts, failures: ['Nothing here.', observed] };
+    return arbiterRequest(input({ facts, proposed: agreement({ revision: 2, deliverables: [...current.deliverables, { path, description: 'd' }] }) })).facts.addedPathsNamed.length === 1;
+  };
+  for (const text of ['apps/web/src/routes/new.tsx still asks twice.', 'See src/routes/new.tsx:12.', 'In (routes/new.tsx).', 'It is routes/new.tsx']) assert.equal(named('apps/web/src/routes/new.tsx', text), true, text);
+  for (const text of ['new.tsx', 'old-routes/new.tsx', 'routes/new.tsx.bak', 'routes/new.tsx/more', 'routes/new']) assert.equal(named('apps/web/src/routes/new.tsx', text), false, text);
+  assert.equal(named('greet.js', 'See greet.js.'), true);
+  assert.equal(named('greet.js', 'See lib/greet.js.'), false);
 });
 
 // --- The scripted executor plays the roles ---------------------------------------------

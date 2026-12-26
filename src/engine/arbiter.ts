@@ -46,6 +46,8 @@ export interface ArbiterInput {
     leftOut: readonly { path: string; reason: LeftOutReason }[];
     // IDs of criteria of the agreement in force that the last review failed.
     failedCriteria: readonly string[];
+    // What that review observed of them. Read here for the added paths it names, and never copied.
+    failures: readonly string[];
     knownTokens: number;
     attempts: number;
     widenings: number;
@@ -53,9 +55,24 @@ export interface ArbiterInput {
   };
 }
 
+// Whether what a review observed names `path`: in full or, as one who worked in a part of the project wrote it, by its
+// name and the directory that holds it.
+function namedIn(observed: readonly string[], path: string): boolean {
+  const parts = path.split('/');
+  const end = parts.slice(-2).join('/');
+  const before = parts.length > 1 ? /[\w.-]$/ : /[\w./-]$/;
+  return observed.some((text) => {
+    for (let at = text.indexOf(end); at >= 0; at = text.indexOf(end, at + 1)) {
+      if (!before.test(text.slice(0, at)) && !/^(?:[\w/-]|\.\w)/.test(text.slice(at + end.length))) return true;
+    }
+    return false;
+  });
+}
+
 export function arbiterRequest(input: ArbiterInput): ArbitrateRequest {
   const { current, proposed } = input;
   const listed = new Set(current.deliverables.map((d) => d.path));
+  const added = proposed.deliverables.map((d) => d.path).filter((path) => !listed.has(path));
   const agreed = new Map(current.criteria.map((c, i) => [c.id, structure(c, i + 1)]));
   const sameBudget = JSON.stringify(current.budget) === JSON.stringify(proposed.budget);
   return {
@@ -74,7 +91,7 @@ export function arbiterRequest(input: ArbiterInput): ArbitrateRequest {
       budget: current.budget,
     },
     change: {
-      pathsAdded: proposed.deliverables.filter((d) => !listed.has(d.path)).map((d) => plainPath(d.path)),
+      pathsAdded: added.map(plainPath),
       criteriaAdded: proposed.criteria.map((c, i) => ({ criterion: c, position: i + 1 })).filter(({ criterion }) => !agreed.has(criterion.id)).map(({ criterion, position }) => structure(criterion, position)),
       budget: sameBudget ? null : proposed.budget,
     },
@@ -82,6 +99,7 @@ export function arbiterRequest(input: ArbiterInput): ArbitrateRequest {
       leftOut: input.facts.leftOut.map((c) => ({ path: plainPath(c.path), reason: c.reason })),
       // Named as the agreement names them; one the agreement does not hold is left out.
       failedCriteria: input.facts.failedCriteria.flatMap((id) => agreed.get(id)?.id ?? []),
+      addedPathsNamed: added.filter((path) => namedIn(input.facts.failures, path)).map(plainPath),
       knownTokens: input.facts.knownTokens,
       attempts: input.facts.attempts,
       widenings: input.facts.widenings,

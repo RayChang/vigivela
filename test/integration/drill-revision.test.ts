@@ -171,20 +171,20 @@ test('returning a proposed change keeps revision 1: the executor is told why and
   assert.equal(r?.interventions.clarifications, 1, 'returning the change is a clarification of scope');
 });
 
-test('attempt limits count across revisions', async () => {
+test('attempt limits count across revisions, and a request for another agreement uses none of them', async () => {
   const d = await setup(
     script([
       {
         match: 'notes file',
         intake: [{ respond: 'proposal', proposal: V1 }],
-        // Revision 2 allows two attempts in all; revision 1 already used one.
+        // Revision 2 allows two attempts in all; the work of revision 1 already used one.
         execute: [
           {
             when: { revision: 1 },
-            then: change({ maxTokens: null, maxAttempts: 2 }),
+            then: { respond: 'artifacts', files: [{ path: 'notes.txt', content: 'nothing yet\n' }] },
             else: { respond: 'artifacts', files: [{ path: 'notes.txt', content: 'items: 3\n' }] },
           },
-          { respond: 'artifacts', files: [{ path: 'notes.txt', content: '# Notes\nitems: 3\n' }] },
+          { when: { revision: 1 }, then: change({ maxTokens: null, maxAttempts: 2 }), else: { respond: 'artifacts', files: [{ path: 'notes.txt', content: '# Notes\nitems: 3\n' }] } },
         ],
       },
     ]),
@@ -195,13 +195,13 @@ test('attempt limits count across revisions', async () => {
   const asked = await until(d, orderId, 'the change decision', pendingKind('approve_change'));
   await decideOk(d, 'approve', orderId, asked.stateVersion);
 
-  // Revision 2's first candidate misses B. One attempt of revision 1 plus one of
+  // Revision 2's first candidate misses B. The work of revision 1 plus that of
   // revision 2 use up the limit of two, so the order blocks instead of retrying.
   const blocked = await until(d, orderId, 'the limit', inState('blocked'));
   assert.equal(blocked.revision, 2);
   assert.equal(blocked.waiting?.cause, 'limit_reached');
-  assert.match(blocked.waiting?.detail ?? '', /The attempt limit of 2 is used up\./);
-  assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.n, 2);
+  assert.match(blocked.waiting?.detail ?? '', /The attempt limit of 2 is used up\. 1 request to change the agreement is not counted\./);
+  assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.n, 3);
 });
 
 test('a proposal identical to the agreement does not pause; a change that cannot be dispatched can only be returned or cancelled', async () => {
@@ -264,16 +264,21 @@ test('cancelling a pending change closes the order under the revision in force',
 
 test('returning a change when the attempt limit is used up blocks with the reason instead of running again', async () => {
   const d = await setup(
-    script([{ match: 'notes file', intake: [{ respond: 'proposal', proposal: proposal({ deliverables: DELIVERABLES, criteria: [A], budget: { maxTokens: null, maxAttempts: 1 } }) }], execute: [change()] }]),
+    script([{ match: 'notes file', intake: [{ respond: 'proposal', proposal: proposal({ deliverables: DELIVERABLES, criteria: [A], budget: { maxTokens: null, maxAttempts: 1 } }) }], execute: [change(), change(), change(), change()] }]),
   );
   const orderId = await submit(d, 'Write the notes file');
   const proposed = await until(d, orderId, 'the first approval', pendingKind('approve_revision'));
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
-  const asked = await until(d, orderId, 'the change decision', pendingKind('approve_change'));
-  await decideOk(d, 'return', orderId, asked.stateVersion, 'Keep the original format.');
+  // The first three requests use no attempt; the fourth does, and it was the only one.
+  let seen = proposed.stateVersion;
+  for (let n = 1; n <= 4; n += 1) {
+    const asked = await until(d, orderId, `the change decision ${n}`, (s) => pendingKind('approve_change')(s) && s.stateVersion > seen);
+    seen = asked.stateVersion;
+    await decideOk(d, 'return', orderId, asked.stateVersion, 'Keep the original format.');
+  }
   const blocked = await until(d, orderId, 'the limit', inState('blocked'));
   assert.equal(blocked.revision, 1);
   assert.equal(blocked.waiting?.cause, 'limit_reached');
   assert.match(blocked.waiting?.detail ?? '', /Change returned: Keep the original format\. The attempt limit of 1 is used up\./);
-  assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.n, 1);
+  assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.n, 4);
 });

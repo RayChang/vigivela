@@ -251,6 +251,8 @@ export interface ArbitrateRequest {
   facts: {
     leftOut: { path: string; reason: LeftOutReason }[];
     failedCriteria: string[];
+    // Of the paths the change adds, those the review names where it says what failed.
+    addedPathsNamed: string[];
     knownTokens: number;
     attempts: number;
     widenings: number;

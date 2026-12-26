@@ -78,7 +78,7 @@ const arbitrate = {
   rules: { policyDigest: 'p', change: { widenWithin: [], widenBeside: false, maxWidenings: 1, maxRequests: 1, arbiter: true }, ceilings: null },
   agreement: { deliverables: ['src/a.ts'], criteria: [{ id: 'U', kind: 'command', check: 'unit' }], budget: null },
   change: { pathsAdded: [], criteriaAdded: [], budget: null },
-  facts: { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 0 },
+  facts: { leftOut: [], failedCriteria: [], addedPathsNamed: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 0 },
 } as unknown as ArbitrateRequest;
 
 test('no text that goes to a model carries what a check does not cover', () => {

@@ -201,7 +201,7 @@ test('allow makes the revision with no person; the arbiter is told the person\'s
   assert.deepEqual([request?.purpose, request?.gate, request?.call, request?.rules.change.arbiter, request?.rules.policyDigest], ['arbitrate', 'change', 1, true, digest]);
   assert.deepEqual(request?.agreement, { deliverables: ['docs/a.md'], criteria: [{ id: 'A', kind: 'tool', check: 'text_contains' }], budget: BUDGET });
   assert.deepEqual(request?.change, { pathsAdded: ['docs/b.md'], criteriaAdded: [{ id: 'B', kind: 'tool', check: 'text_contains' }], budget: null });
-  assert.deepEqual(request?.facts, { leftOut: [], failedCriteria: [], knownTokens: 0, attempts: 1, widenings: 0, requests: 0 });
+  assert.deepEqual(request?.facts, { leftOut: [], failedCriteria: [], addedPathsNamed: [], knownTokens: 0, attempts: 0, widenings: 0, requests: 0 });
   const seen = JSON.stringify(asked(requests));
   for (const marker of MARKERS) assert.equal(seen.includes(marker), false, `${marker} reached the arbiter`);
   // The worker, in its turn, was never given what the arbiter said.
@@ -255,16 +255,16 @@ test('deny returns the work as a person\'s return does: the worker\'s next reque
 });
 
 test('a denial with the limits used up leaves the limits block, as after a person\'s return', async () => {
-  const tight = { maxTokens: 20_000, maxAttempts: 1 };
+  const tight = { maxTokens: 500, maxAttempts: 1 };
   const d = await setup(
-    script([{ match: 'tight', intake: [{ respond: 'proposal', proposal: { ...first, budget: tight } }], execute: [asking({}, wider(tight))], arbitrate: [decision('deny', 'ARBITER-WHY no.')] }]),
+    script([{ match: 'tight', intake: [{ respond: 'proposal', proposal: { ...first, budget: tight } }], execute: [asking({}, wider(tight))], arbitrate: [decision('deny', 'ARBITER-WHY no.', { usage: [tokens('arbiter', 500)] })] }]),
     rules(),
   );
   const orderId = await submit(d, 'Please deny it when tight');
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
   assert.equal(blocked.waiting?.cause, 'limit_reached');
   assert.deepEqual(blocked.pendingDecision?.commands, ['fail', 'cancel']);
-  assert.ok(blocked.waiting?.detail.startsWith('The arbiter denied the change (deliverables, criteria): ARBITER-WHY no. The attempt limit of 1 is used up.'), blocked.waiting?.detail);
+  assert.ok(blocked.waiting?.detail.startsWith('The arbiter denied the change (deliverables, criteria): ARBITER-WHY no. The token budget of 500 is used up (500 tokens recorded).'), blocked.waiting?.detail);
   assert.equal(kindsOf(d, orderId).includes('change_denied'), false, 'the order is blocked, not queued again');
   assert.deepEqual(
     concluded(d, orderId).map((c) => [c.gate, c.verdict, c.state_version]),
