@@ -15,7 +15,7 @@ The user's word, 2026-12-27: "approve", to the question whether to design the ne
 - [x] Slice 1, the same real order on the Mac (`live/slice1-mac.json`)
 - [x] Slice 2, Codex and the model API: built and tested, no real order (see Working notes)
 - [x] Slice 3, all faults in one round
-- [ ] Slice 4, ran or only read
+- [x] Slice 4, ran or only read
 - [ ] The specification, the knowledge base, `tasks/open-items.md`
 - [ ] Slice 5: fresh verifier, both suites once, one real order with a planted fault
 

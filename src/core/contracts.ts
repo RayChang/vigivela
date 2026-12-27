@@ -1367,7 +1367,8 @@ export interface AutonomyReport {
   // What the verdict on each criterion of the final revision rests on; `none`
   // when it was not checked or its check did not reach a verdict.
   // `doesNotCover` is the owner's text of a command criterion that has one; absent in a report stored before it.
-  verification: { criterionId: string; by: VerifiedBy; result: CriterionOutcome | null; doesNotCover?: string }[];
+  // `how`, for a pass of the evaluator: whether it rests on a run of the work or on reading it; absent in a report stored before it.
+  verification: { criterionId: string; by: VerifiedBy; result: CriterionOutcome | null; doesNotCover?: string; how?: 'ran' | 'read' }[];
 }
 
 export interface ArtifactRef {

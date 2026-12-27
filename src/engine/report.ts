@@ -215,7 +215,8 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
         else if (criterion.check.kind === 'command') by = 'command';
         else if (reviewed.reviewer.startsWith('person:')) by = 'person';
       }
-      return { criterionId: criterion.id, by, result, ...(criterion.check.kind === 'command' && criterion.check.doesNotCover !== undefined ? { doesNotCover: criterion.check.doesNotCover } : {}) };
+      const how = by === 'evaluator' && result === 'pass' ? reviewed?.evidence?.args.how : undefined;
+      return { criterionId: criterion.id, by, result, ...(how === 'ran' || how === 'read' ? { how } : {}), ...(criterion.check.kind === 'command' && criterion.check.doesNotCover !== undefined ? { doesNotCover: criterion.check.doesNotCover } : {}) };
     }),
   };
 }

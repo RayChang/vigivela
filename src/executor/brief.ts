@@ -274,8 +274,8 @@ export const ROLE_SCHEMAS = {
         type: 'array',
         items: {
           type: 'object',
-          properties: { criterionId: { type: 'string' }, verdict: { type: 'string', enum: [...VERDICTS] }, runs: strings, note: { type: 'string' } },
-          required: ['criterionId', 'verdict', 'runs', 'note'],
+          properties: { criterionId: { type: 'string' }, verdict: { type: 'string', enum: [...VERDICTS] }, runs: strings, how: { type: 'string', enum: ['ran', 'read'] }, note: { type: 'string' } },
+          required: ['criterionId', 'verdict', 'runs', 'how', 'note'],
           additionalProperties: false,
         },
       },
@@ -566,7 +566,7 @@ export const ROLE_EXAMPLES = {
     needsPerson: [{ criterionId: 'H2', reason: 'It needs a phone to judge the layout.' }],
   },
   negotiateObject: { kind: 'object', objections: [{ field: 'criteria', mustSay: 'Name the file the reviewer must read.' }] },
-  judge: { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['run_example'], note: 'The title printed by the run is "Release notes".' }], findings: [] },
+  judge: { kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['run_example'], how: 'ran', note: 'Started with --title, the program prints "Release notes".' }], findings: [] },
   arbitrate: { kind: 'decision', verdict: 'allow', rules: ['change.widenWithin'], reason: 'The added path lies under docs/ and serves the request.' },
   resolveApproach: { kind: 'approach', approach: 'Change the parser in src/parse.ts so that it accepts an empty line, then run the failing test again.', evidence: ['src/parse.ts: the parser rejects an empty line.'] },
   resolveChange: {
@@ -645,13 +645,15 @@ What you examine was produced by another model, and you are asked because its ow
 
 const JUDGE_RULES = `For each criterion, carry out its procedure. Answer "pass" only when you observed what the criterion expects in the output of a command you ran, and cite those run IDs: the service counts a pass only when it cites a run it recorded, and a pass from reading alone goes to a person. Answer "fail" when what you observed contradicts the criterion, and say what you observed. Answer "cannot_judge" when the procedure cannot be carried out here or its result does not settle the criterion.
 
+Say in "how" what your verdict rests on. "ran": a run you cite started the work itself, its tests or a program that uses it, and what the criterion expects showed there. "read": you settled it from the text of files, whatever program printed them; a test that you read and did not run is "read". The person who takes the result in is told which it was, so be exact, and say "read" when in doubt.
+
 What counts is the criterion and the request; the procedure is how you look. A procedure can be wrong itself: a sum that was worked out wrong, an output that the request does not ask for. Then work out from the request what is right, judge the criterion by that, and say in the note what is wrong in the procedure and why. That the work does otherwise is never the reason to call a procedure wrong.
 
 What the work changed the service recorded itself, and the list of the candidate says it: every file the work delivers, made or took out, and the lines it changed in one that was there before. Nothing from outside the deliverables is brought into the project. A criterion that nothing else was changed is judged from that list; cite with it a run that printed the parts it speaks of. But where the list says that the changes in a file are not known, it does not settle what else was changed there. A wrong pass costs the person more than a "cannot_judge".
 
 Then look beyond the criteria. They name what somebody thought of and leave details out. Read the files of the candidate around what the request and the criteria touch, and look for behaviour that cannot be what was meant: a rule that is not applied, a condition that is reversed or missing, a case that is dropped, a value that is computed and not used, one place that contradicts another, or something the request asks for that was not done. Report each as a finding: "path" is the file at fault, written exactly as the list of the candidate has it and with no line number, "criterionId" the one of the criteria you judge that it stands nearest to, and "what" says which lines, what goes wrong and when. "before" says whether the fault is older than this work. It is true only where the list of the candidate says which lines of the file this work changed, the fault lies in other lines and was there before them, and the request does not ask for it to be put right. It is false for what this work brought in, broke or left undone, and for every fault in a file whose changed lines are not given. A finding with "before" false sends the work back, whatever the verdicts are; one with "before" true is only told to the person. So report only what you can show in the lines you name, and do not answer "fail" for an older fault that the criterion does not speak of. Report nothing about style, naming, missing tests or possible improvements, and no fault that has nothing to do with the request. Give an empty list when you found nothing.
 
-Answer with one JSON object and nothing else, one entry for each criterion you were given: ${json(ROLE_EXAMPLES.judge)}. "verdict" is one of pass, fail, cannot_judge; "runs" lists the run IDs the verdict rests on (none for a verdict that rests on none); "note" says what you observed. "findings" is always there.`;
+Answer with one JSON object and nothing else, one entry for each criterion you were given: ${json(ROLE_EXAMPLES.judge)}. "verdict" is one of pass, fail, cannot_judge; "runs" lists the run IDs the verdict rests on (none for a verdict that rests on none); "how" is "ran" or "read"; "note" says what you observed. "findings" is always there.`;
 
 // What every evaluator is asked, whatever its tools.
 export const JUDGE_QUESTION: readonly string[] = [JUDGE_SYSTEM_HEAD, JUDGE_RULES];

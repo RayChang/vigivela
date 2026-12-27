@@ -4,7 +4,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { CriterionReview, WorkOrder } from '../../src/core/contracts.ts';
 import type { JudgeCriterion, JudgeResponse } from '../../src/executor/roles.ts';
-import { acceptedTogether, acceptedWords, judgedReviews, type CallRun } from '../../src/engine/judging.ts';
+import { acceptedTogether, acceptedWords, afterBothLooks, judgedReviews, type CallRun } from '../../src/engine/judging.ts';
 import { reviewStop } from '../../src/engine/ladder.ts';
 import { agreementOf, SHIPPED_CASES, type ShippedCase } from '../../src/engine/shipped-cases.ts';
 import type { Evaluator, Standing } from '../../src/engine/trials.ts';
@@ -112,6 +112,11 @@ test('a result is looked at twice, also where the first look or a check found a 
   const more = await play(WORK, [{ model: 'mid', says: ['pass'] }, { model: 'big', says: ['fail'] }], null, 'A');
   assert.deepEqual(results(more.looks), { A: 'fail', J: 'fail' });
   assert.deepEqual(looked(more.looks).conclusion.reason, 'A check failed A. An evaluator failed J: fail by big');
+  // The first only read it and the second ran it: the point stands on what was run.
+  const point = (how: string, look: string): CriterionReview => ({ criterionId: 'J', result: 'pass', testedVersion: 'v', reviewer: look, evidence: { tool: 'evaluator', args: { verdict: 'pass', how }, passed: true, observed: look, testedDigest: null, checkedAt: T } });
+  const stands = (first: string, second: string): string | undefined => afterBothLooks([passes('A'), open('J')], [point(first, 'first')], [point(second, 'second')], WORK, null)[1]?.reviewer;
+  assert.deepEqual([stands('read', 'ran'), stands('ran', 'read'), stands('read', 'read'), stands('ran', 'ran')], ['second', 'first', 'first', 'first']);
+
   // What programs check is all there is: the second look is told what the program said, and what it adds stands beside it.
   const only = await play(agreed([byProgram]), [{ model: 'mid', says: [] }, { model: 'big', says: ['fail'] }], null, 'A');
   assert.match(only.criteria[0]?.[0]?.procedure ?? '', /reported: a\.txt does not contain "ok"/);

@@ -35,7 +35,7 @@ export function handleOpen(ctx: ServiceContext, params: StatusParams): OpenView 
     directory: place.directory,
     page: project.page,
     suggested: project.page === null ? pageCommandOf(project.root) : null,
-    parts: text.parts.flatMap(({ about, heading, lines }) => (about === 'confirmed' || about === 'look' ? [] : [{ heading, lines }])),
+    parts: text.parts.flatMap(({ about, heading, lines }) => (about === 'look' ? [] : [{ heading, lines }])),
     next: orderView(ctx, row).nextAction.description,
   };
 }

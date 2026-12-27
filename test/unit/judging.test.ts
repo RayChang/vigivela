@@ -10,6 +10,7 @@ import {
   evaluatorCriteria,
   judgeFailureSentence,
   failedBeside,
+  howSettled,
   findingsInProject,
   judgedReviews,
   judgeVerdict,
@@ -23,6 +24,7 @@ import {
   type CallRun,
   type Judged,
 } from '../../src/engine/judging.ts';
+import { startsWork } from '../../src/engine/run-kind.ts';
 import { parseJudgeResponse, type CriterionVerdict } from '../../src/executor/roles.ts';
 
 const human = (id: string, extra: Record<string, unknown> = {}): Criterion => ({ id, expected: `${id} reads well`, check: { kind: 'human', instructions: `Look at ${id}.`, ...extra } }) as Criterion;
@@ -119,7 +121,7 @@ test('each verdict is recorded as a review entry with evidence of tool evaluator
     result: 'pass',
     testedVersion: by.version,
     reviewer: by.actor,
-    evidence: { tool: 'evaluator', args: { verdict: 'pass' }, passed: true, observed: 'P noted', testedDigest: null, checkedAt: by.now, runs: [ran('run_ok')] },
+    evidence: { tool: 'evaluator', args: { verdict: 'pass', how: 'read' }, passed: true, observed: 'P noted', testedDigest: null, checkedAt: by.now, runs: [ran('run_ok')] },
   });
   assert.deepEqual(reviews[1], {
     criterionId: 'Q',
@@ -131,6 +133,28 @@ test('each verdict is recorded as a review entry with evidence of tool evaluator
   assert.deepEqual([reviews[2]?.result, reviews[2]?.reviewer, reviews[2]?.evidence?.passed, reviews[2]?.evidence?.args], ['fail', by.actor, false, { verdict: 'fail' }]);
   // A pending criterion that cites a run keeps it as evidence, though the verdict does not count.
   assert.deepEqual([reviews[3]?.result, reviews[3]?.reviewer, reviews[3]?.evidence?.runs?.length, reviews[3]?.evidence?.passed], ['pending', 'person', 1, false]);
+});
+
+test('a pass is "ran" only where the evaluator says so and a run it cites started more than a program that prints files', () => {
+  const how = (said: 'ran' | 'read' | undefined, argv: string[] | null, runs = ['run_1'], timedOut = false): string => {
+    const run: CallRun = { runId: 'run_1', outcome: 'completed', result: { ...ran('run_1'), timedOut }, argv };
+    return howSettled({ criterionId: 'P', verdict: 'pass', runs, note: '', ...(said ? { how: said } : {}) }, [run]);
+  };
+  assert.equal(how('ran', ['bun', 'test', 'a.test.ts']), 'ran');
+  assert.equal(how('read', ['bun', 'test', 'a.test.ts']), 'read');
+  assert.equal(how(undefined, ['bun', 'test', 'a.test.ts']), 'read', 'an answer from before it was asked');
+  assert.equal(how('ran', ['cat', 'a.ts']), 'read');
+  assert.equal(how('ran', null), 'read');
+  assert.equal(how('ran', ['bun', 'test'], ['run_2']), 'read', 'a run it does not cite');
+  assert.equal(how('ran', ['bun', 'test'], ['run_1'], true), 'read', 'a run that did not end by itself');
+  const prints = ['nl -ba a.ts', 'sed -n 1,20p a.ts; echo; grep -n "x; node y" b.ts | head', 'for f in a.ts b.ts; do cat "$f"; done', 'cd src && git show HEAD:a.ts 2>&1 | wc -l', 'test -f a.ts && echo yes || echo no', 'if [ -f a ]; then cat a; fi', "awk '/a|b/{print}' a.ts", 'LC_ALL=C find . -name "*.ts" | xargs grep -l x'];
+  for (const script of prints) assert.equal(startsWork(['sh', '-c', script]), false, script);
+  assert.equal(startsWork(['/usr/bin/env', 'cat', 'a.ts']), false);
+  const starts = ['cat a.ts; bun test', 'cd app && npm test', 'printf "1 2" | node sum.js', 'for i in 1 2; do ./run.sh $i; done', 'CI=1 npx tsc --noEmit', 'timeout 20 node a.js', 'if node a.js; then echo ok; fi'];
+  for (const script of starts) assert.equal(startsWork(['bash', '-lc', script]), true, script);
+  assert.equal(startsWork(['sh', 'check.sh']), true);
+  assert.equal(startsWork(['/usr/local/bin/node', '-e', 'console.log(1)']), true);
+  assert.equal(startsWork([]), false);
 });
 
 test('a finding in a file of the candidate fails the criterion it stands nearest to, whatever its verdict; one elsewhere is only noted', () => {
@@ -157,8 +181,8 @@ test('a finding in a file of the candidate fails the criterion it stands nearest
     ['fail', by.actor, false, { verdict: 'pass', beside: 'src/a.ts, src/b.ts' }],
     ['fail', by.actor, false, { verdict: 'cannot_judge', beside: 'src/a.ts' }],
     ['fail', by.actor, false, { verdict: 'fail', beside: 'src/a.ts' }],
-    ['pass', by.actor, true, { verdict: 'pass' }],
-    ['pass', by.actor, true, { verdict: 'pass' }],
+    ['pass', by.actor, true, { verdict: 'pass', how: 'read' }],
+    ['pass', by.actor, true, { verdict: 'pass', how: 'read' }],
   ]);
   assert.equal(reviews[0]?.evidence?.observed, 'Broken beside the criterion: src/a.ts: Line 3 drops the last item. src/b.ts: Line 9 is reversed.');
   // What failed for a finding alone is not known to fail: it makes no canary case.

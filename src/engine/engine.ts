@@ -4695,7 +4695,7 @@ export class Engine {
   private reviewsOf(call: RoleCallRow, response: Extract<JudgeResponse, { kind: 'verdicts' }>, actor: string, artifacts: ArtifactRef[], now: string): ReturnType<typeof judgedReviews> {
     const runs: CallRun[] = listCheckRuns(this.db, call.orderId)
       .filter((r) => r.roleCallId === call.callId)
-      .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result }));
+      .map((r) => ({ runId: r.runId, outcome: r.outcome, result: r.result, argv: r.argv }));
     const order = loadOrder(this.db, call.orderId);
     const root = filesOf(this.db, order);
     // A fault counts where the worker may still write: a file that a changed agreement no longer names is only told of.

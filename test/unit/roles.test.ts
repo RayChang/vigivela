@@ -69,12 +69,13 @@ test('the evaluator at negotiation agrees, with procedures and marks for criteri
 test('the evaluator at acceptance gives a verdict for criteria it was asked about, each once, and nothing else', () => {
   const asked = new Set(['H1', 'H2']);
   assert.deepEqual(
-    parseJudgeResponse({ kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['run_1'], note: 'The title is right.' }, { criterionId: 'H2', verdict: 'cannot_judge', note: 'No phone.' }], usage }, asked),
+    parseJudgeResponse({ kind: 'verdicts', verdicts: [{ criterionId: 'H1', verdict: 'pass', runs: ['run_1'], how: 'ran', note: 'The title is right.' }, { criterionId: 'H2', verdict: 'cannot_judge', how: 'neither', note: 'No phone.' }], usage }, asked),
     {
       kind: 'verdicts',
       verdicts: [
-        { criterionId: 'H1', verdict: 'pass', runs: ['run_1'], note: 'The title is right.' },
-        { criterionId: 'H2', verdict: 'cannot_judge', runs: [], note: 'No phone.' },
+        { criterionId: 'H1', verdict: 'pass', runs: ['run_1'], how: 'ran', note: 'The title is right.' },
+        // Any other word is the careful one, and no reason to ask again.
+        { criterionId: 'H2', verdict: 'cannot_judge', runs: [], how: 'read', note: 'No phone.' },
       ],
       usage: [{ callId: 'c1', phase: 'evaluation', source: 'provider', inputTokens: 10, outputTokens: 5, totalTokens: null, models: null, turns: null, durationMs: null, end: null }],
     },

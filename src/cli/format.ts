@@ -408,7 +408,7 @@ function autonomyLines(a: AutonomyReport): string[] {
     if (x.mode === 'auto') lines.push(`    resolver answered ${x.questionId}${x.assumed ? ' (a default: the project does not settle it)' : ''}: ${answerLine(x.answer)}`);
     else lines.push(`    shadow clarify ${x.questionId}: the resolver would have answered: ${answerLine(x.answer)}; a person answered: ${answerLine(x.personAnswer ?? '')}`);
   }
-  if (a.verification.length > 0) lines.push(`    verified by:  ${a.verification.map((v) => `${v.criterionId} ${v.by}`).join(', ')}`);
+  if (a.verification.length > 0) lines.push(`    verified by:  ${a.verification.map((v) => `${v.criterionId} ${v.by}${v.how === undefined ? '' : v.how === 'ran' ? ' (ran it)' : ' (only read it)'}`).join(', ')}`);
   return lines;
 }
 

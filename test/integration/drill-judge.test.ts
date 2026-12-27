@@ -180,7 +180,7 @@ test('a pass that cites a command the evaluator ran closes the order with no per
   assert.match(h?.testedVersion ?? '', /^result\.txt@sha256:/);
   assert.equal(h?.evidence?.tool, 'evaluator');
   assert.deepEqual(Object.keys(h?.evidence ?? {}).sort(), ['args', 'checkedAt', 'observed', 'passed', 'runs', 'testedDigest', 'tool']);
-  assert.deepEqual(h?.evidence?.args, { verdict: 'pass' });
+  assert.deepEqual(h?.evidence?.args, { verdict: 'pass', how: 'read' }, 'neither run started anything of the work');
   assert.equal(h?.evidence?.passed, true);
   assert.ok(h?.evidence?.observed.startsWith('It is polite. | ran cat result.txt: exit 0: alpha'), h?.evidence?.observed);
   assert.match(h?.evidence?.observed ?? '', /\| read result\.txt: alpha/);

@@ -185,6 +185,8 @@ export interface CriterionVerdict {
   verdict: Verdict;
   // The runs the verdict rests on: IDs the `run` tool returned in this call.
   runs: string[];
+  // Whether a pass rests on a run of the work or on reading it. Absent in an answer stored before the evaluator was asked.
+  how?: 'ran' | 'read';
   note: string;
 }
 
@@ -480,6 +482,8 @@ export function parseJudgeResponse(value: unknown, asked: ReadonlySet<string>, c
       criterionId: criterionId(item.criterionId, `verdicts[${i}].criterionId`, asked, seen),
       verdict,
       runs: strList(item.runs, `verdicts[${i}].runs`).slice(0, MAX_ITEMS),
+      // No reason to ask again: any other word is the careful one.
+      ...(item.how === undefined || item.how === null ? {} : { how: item.how === 'ran' ? ('ran' as const) : ('read' as const) }),
       note: text(item.note, `verdicts[${i}].note`),
     };
   });

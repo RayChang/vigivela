@@ -31,8 +31,9 @@ test('the text says what it does, what was not confirmed before what was, and na
     asMarkdown(text),
     [
       '## What this does\n\n- Let the menu close on a phone.\n- `src/menu.tsx`: The menu closes; see @\u200bsomeone and #\u200b12',
-      '## Not confirmed\n\n- The menu closes: it was checked that the text is in the file, not that it works.\n- The tests pass: the menu on a phone',
-      "## Confirmed\n\n- The menu closes (checked by the program)\n- It looks right on a phone (judged by a second AI)\n- The tests pass (checked by the project's own check)",
+      '## Not confirmed\n\nNothing that was agreed on is left open. The checks show no more than what they look at, and nobody has opened the result in a browser or on a device.',
+      '## Judged by reading only\n\nIt looks right on a phone (judged by a second AI)',
+      "## Confirmed by running it\n\n- The menu closes (checked by the program: only that the text is in the file, not that it works)\n- The tests pass (checked by the project's own check: it does not cover the menu on a phone)",
       '## How to have a look\n\nOn the machine it was made on, `vigivela open ord_1` starts it. Elsewhere, get the branch `vigivela/ord_1` and start the project as you always do.',
       'Vigivela-Order: ord_1',
     ].join('\n\n'),
@@ -42,10 +43,24 @@ test('the text says what it does, what was not confirmed before what was, and na
 test('an order in Chinese gets its headings in Traditional Chinese; a failed point stands first among the open ones', () => {
   const failed = { ...report, finalReview: { criteria: [{ criterionId: 'A', result: 'pass' }, { criterionId: 'B', result: 'fail' }, { criterionId: 'C', result: 'pass' }] } } as unknown as DeliveryReport;
   const text = requestText(failed, order('讓選單在手機上可以關閉。'), 'x');
-  assert.deepEqual(text.parts.map((p) => p.heading), ['這次做了什麼', '還沒確認的', '確認過的', '怎麼看成果']);
+  assert.deepEqual(text.parts.map((p) => p.heading), ['這次做了什麼', '還沒確認的', '實際跑過、確認沒問題的', '怎麼看成果']);
+  assert.deepEqual(text.parts[2]?.lines, ['The menu closes（由程式檢查；只檢查了檔案裡有這段文字，沒有檢查實際能不能用）', 'The tests pass（由專案自己的檢查確認；沒有涵蓋：the menu on a phone）']);
   assert.equal(text.parts[1]?.lines[0], 'It looks right on a phone');
   assert.equal(text.title, '讓選單在手機上可以關閉');
   assert.equal(requestText(report, order('メニューを閉じる'), 'x').parts[0]?.heading, 'What this does');
+});
+
+test('a point that was run, one that was only read and one a person judged stand apart, each in one group', () => {
+  const groups = (by: string, how?: string, goal = '讓選單可以關閉'): string[] => {
+    const verification = [{ criterionId: 'A', by: 'tool' }, { criterionId: 'B', by, ...(how ? { how } : {}) }, { criterionId: 'C', by: 'command' }];
+    const { parts } = requestText({ ...report, autonomy: { verification, assumptions: [] } } as unknown as DeliveryReport, order(goal), 'x');
+    return parts.filter((p) => p.lines.some((line) => line.startsWith('It looks right'))).map((p) => p.heading);
+  };
+  assert.deepEqual(groups('evaluator', 'ran'), ['實際跑過、確認沒問題的']);
+  assert.deepEqual(groups('evaluator', 'read'), ['只讀過程式、沒有實際跑過的']);
+  assert.deepEqual(groups('evaluator'), ['只讀過程式、沒有實際跑過的'], 'a report from before it was asked: the careful words');
+  assert.deepEqual(groups('person'), ['由人判斷的']);
+  assert.deepEqual(groups('person', undefined, 'Let it close'), ['Judged by a person']);
 });
 
 test('what nothing confirmed comes with how to try it and what the second look saw, and a result only one looked at says so at the top', () => {
@@ -56,8 +71,8 @@ test('what nothing confirmed comes with how to try it and what the second look s
   } as unknown as DeliveryReport;
   const text = asMarkdown(requestText(open, order('Let the menu close.'), 'x'));
   assert.match(text, /^## Please note\n\nOnly one AI looked at this result; the second look could not be made\.\n\n## What this does/);
-  assert.match(text, /## Not confirmed\n\n- It looks right on a phone: To try it: Open the menu on a phone\. The second AI that looked holds it for a fault, the first does not: The last line is cut; see @\u200bsomeone\.\n/);
-  assert.match(asMarkdown(requestText(open, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n這份成果只有一個 AI 看過[\s\S]*- It looks right on a phone：怎麼試：Open the menu on a phone。第二個看的 AI 認為這裡有問題，第一個認為沒有：/);
+  assert.match(text, /## Not confirmed\n\nIt looks right on a phone: To try it: Open the menu on a phone\. The second AI that looked holds it for a fault, the first does not: The last line is cut; see @\u200bsomeone\.\n/);
+  assert.match(asMarkdown(requestText(open, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n這份成果只有一個 AI 看過[\s\S]*\nIt looks right on a phone：怎麼試：Open the menu on a phone。第二個看的 AI 認為這裡有問題，第一個認為沒有：/);
 
   const half = { ...report, finalReview: { ...report.finalReview, looks: [{ look: 1, evaluator: 'evaluator:a:m', model: null, why: null }, { look: 2, evaluator: 'evaluator:a:n', model: null, why: null, unsettled: ['B'] }] } } as unknown as DeliveryReport;
   assert.match(asMarkdown(requestText(half, order('Let the menu close.'), 'x')), /^## Please note\n\nOne AI that looked at this result could not settle: It looks right on a phone\n\n## What this does/);
@@ -77,7 +92,7 @@ test('the request of a series says what each order did, each point once, and wha
     place,
     originalRequest: 'x',
     workOrder: { goal, deliverables: [], criteria, ...more } as unknown as WorkOrder,
-    report: { ...report, orderId: `ord_${place}`, finalReview: { criteria: (criteria as { id: string }[]).map((c) => ({ criterionId: c.id, result: open.includes(c.id) ? 'pending' : 'pass' })) }, autonomy: { verification: [], assumptions: [] } } as unknown as DeliveryReport,
+    report: { ...report, orderId: `ord_${place}`, finalReview: { criteria: (criteria as { id: string }[]).map((c) => ({ criterionId: c.id, result: open.includes(c.id) ? 'pending' : 'pass' })) }, autonomy: { verification: (criteria as { id: string }[]).map((c) => ({ criterionId: c.id, by: 'evaluator', how: 'ran' })), assumptions: [] } } as unknown as DeliveryReport,
   });
   const from = { from: { orderId: 'ord_1', place: 1, criterionId: 'B' } };
   const first = result(1, 'Keep a store.', [tool('A', 'Offline is not built.'), tool('B', 'The store is there.'), tool('C', 'It is quick.')]);
@@ -88,15 +103,15 @@ test('the request of a series says what each order did, each point once, and wha
   const lines = (about: string): string[] => text.parts.find((p) => p.about === about)?.lines ?? [];
   assert.deepEqual(lines('does'), ['Keep a store.', 'Open offline.', 'No longer so, on purpose: Offline is not built (It is built now)']);
   assert.deepEqual(lines('unconfirmed'), ['It is quick']);
-  assert.deepEqual(lines('confirmed'), ['The store is there (not checked)', 'It opens offline (not checked)']);
+  assert.deepEqual(lines('ran'), ['The store is there (judged by a second AI)', 'It opens offline (judged by a second AI)']);
   assert.match(lines('look').join(), /vigivela open ord_2.*vigivela\/ser_1/);
 
   // The second changed the same files, and nobody looked at the first's point again.
   const files = { deliverables: [{ path: 'src', description: 'src' }] };
   const unseen = seriesText('Work offline', 'vigivela/ser_1', [result(1, 'Keep a store.', [tool('A', 'It is quick.')], files), result(2, 'Open offline.', [tool('A', 'It opens offline.')], files)]);
-  assert.deepEqual(unseen.parts.filter((p) => p.about === 'unconfirmed' || p.about === 'confirmed').map((p) => p.lines), [
+  assert.deepEqual(unseen.parts.filter((p) => p.about === 'unconfirmed' || p.about === 'ran').map((p) => p.lines), [
     ['It is quick: it held when its order was done. Later orders may have changed it, and it was not looked at again.'],
-    ['It opens offline (not checked)'],
+    ['It opens offline (judged by a second AI)'],
   ]);
 });
 

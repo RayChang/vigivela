@@ -9,6 +9,7 @@ import { normalizeRelativePath } from '../core/workspace.ts';
 import type { CriterionVerdict, JudgeAnswer, JudgeArtifact, JudgeCriterion, JudgeFinding, JudgeRequest, JudgeResponse } from '../executor/roles.ts';
 import type { CheckRunOutcome } from '../store/checks.ts';
 import { workerCriterion } from './holdout.ts';
+import { startsWork } from './run-kind.ts';
 
 // The limits of the `run` tool.
 export const RUNS_PER_CALL = 20;
@@ -88,6 +89,7 @@ export interface CallRun {
   runId: string;
   outcome: CheckRunOutcome | null;
   result: CommandRun | null;
+  argv?: readonly string[] | null;
 }
 
 // A run counts when it ended by itself: not at its time limit, not stopped.
@@ -98,6 +100,13 @@ export type Judged =
   | { criterionId: string; kind: 'pass'; runs: number; note: string }
   | { criterionId: string; kind: 'fail'; note: string }
   | { criterionId: string; kind: 'pending'; why: string; note: string };
+
+// Whether a pass rests on a run of the work or on reading it: the evaluator's word, and "ran" only where a run it cites
+// started more than a program that prints files. A wrong word can so only make the text the owner reads more careful.
+export const howSettled = (verdict: CriterionVerdict, callRuns: readonly CallRun[]): 'ran' | 'read' =>
+  verdict.how === 'ran' && callRuns.some((r) => verdict.runs.includes(r.runId) && counts(r) && r.argv != null && startsWork(r.argv)) ? 'ran' : 'read';
+
+export const onlyRead = (c: CriterionReview): boolean => c.evidence?.tool === 'evaluator' && c.evidence.args.how !== 'ran';
 
 export const NO_RUN_CITED = 'the pass cites no run the service recorded';
 export const CANNOT_JUDGE = 'the evaluator cannot judge it';
@@ -263,7 +272,7 @@ function failedTwice(base: CriterionReview, second: CriterionReview): CriterionR
 //   - What failed already keeps that, with what the second look says of it where it fails it too.
 //   - What it failed in the review before as well, and the first passes, the two cannot settle: with nothing else at fault the
 //     point stays open (`pending`), with what the second saw.
-//   - What the first could not judge takes the second's pass.
+//   - What the first could not judge takes the second's pass, and so does what the first only read and the second ran.
 export function afterBothLooks(checked: readonly CriterionReview[], first: readonly CriterionReview[], second: readonly CriterionReview[], agreed: WorkOrder, before: Pick<Review, 'criteria'> | null): CriterionReview[] {
   const mayPass = new Set(evaluatorCriteria(agreed).map((c) => c.criterionId));
   const failedBefore = new Set((before?.criteria ?? []).filter((c) => c.result === 'fail' && bySecondLook(c)).map(failureName));
@@ -274,7 +283,8 @@ export function afterBothLooks(checked: readonly CriterionReview[], first: reado
     if (base.result === 'fail') return { review: found.result === 'fail' ? failedTwice(base, found) : base, again: null };
     const said: CriterionReview = { ...found, evidence: { ...found.evidence, args: { ...found.evidence.args, look: 'second' } } };
     if (said.result === 'fail') return { review: said, again: base.result === 'pass' && failedBefore.has(failureName(said)) ? { ...said, result: 'pending', testedVersion: null, reviewer: 'person' } : null };
-    return { review: said.result === 'pass' && base.result === 'pending' && mayPass.has(own.criterionId) ? said : base, again: null };
+    const settles = base.result === 'pending' || (base.result === 'pass' && onlyRead(base) && !onlyRead(said));
+    return { review: said.result === 'pass' && settles && mayPass.has(own.criterionId) ? said : base, again: null };
   });
   const settled = merged.some(({ review, again }) => review.result === 'fail' && again === null);
   return merged.map(({ review, again }) => (settled ? review : (again ?? review)));
@@ -308,7 +318,7 @@ export function judgedReviews(
     const cited = new Set(v.runs);
     const evidence: CheckEvidence = {
       tool: 'evaluator',
-      args: { verdict: v.verdict, ...(filesAtFault(i) === '' ? {} : { beside: filesAtFault(i) }) },
+      args: { verdict: v.verdict, ...(outcome.kind === 'pass' ? { how: howSettled(v, callRuns) } : {}), ...(filesAtFault(i) === '' ? {} : { beside: filesAtFault(i) }) },
       passed: outcome.kind === 'pass',
       observed: outcome.note,
       testedDigest: null,
