@@ -59,7 +59,7 @@ const kinds = (d: Drill, orderId: string): { kind: string; actor: string }[] => 
 test('an order reaches its branch with nobody asked: a change of its words is refused, a file it asks for is added, neither uses an attempt, the second look finds a fault, and what only a person can confirm is handed over as open', async () => {
   const criteria = [says('A', 'greet.js', 'HELLO'), judged('J', 'The greeting is kind'), judged('P', 'It is easy to read on a phone', { needsPerson: true })];
   const record = join(await makeTempDir('vgv-asked-'), 'asked.jsonl');
-  const atNight: Obj = work('greet.js', [judged('J', 'The greeting fits the night')], 'Greet at night');
+  const atNight: Obj = work('greet.js', [says('N', 'greet.js', 'night'), judged('J', 'The greeting fits the night')], 'Greet at night');
   const d = await byItself([
     {
       match: 'greet louder',
@@ -131,6 +131,10 @@ test('an order reaches its branch with nobody asked: a change of its words is re
   const night = await submit(d, 'Please greet at night');
   const second = await until(d, night, 'the second result on its branch', pendingKind('take_in'));
   assert.deepEqual(kinds(d, night).map((e) => e.kind).filter((k) => ['correction', 'accepted'].includes(k)), ['correction', 'accepted']);
+  // A program found the first fault and the second look another: the worker had both at once.
+  const back = readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { purpose: string; request: ExecutorRequest }).filter((a) => a.purpose === 'execute' && a.request.orderId === night).at(-1)?.request;
+  assert.deepEqual(back?.priorReview?.criteria.map((c) => [c.criterionId, c.result, c.evidence?.tool]), [['N', 'fail', 'text_contains'], ['J', 'fail', 'evaluator']]);
+  assert.match(back?.returnReason ?? '', /Failed: N \(.*\); J \(It is too short\./);
   const open = (await status(d, night)).latestReview?.criteria.find((c) => c.criterionId === 'J');
   assert.deepEqual([open?.result, open?.evidence?.args.look], ['pending', 'second'], 'the two could not settle it');
   // Both looks are told what the order did to each file, and nothing of one that it made and took out again.

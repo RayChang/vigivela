@@ -899,6 +899,11 @@ test('the first message of each role renders its request field by field', () => 
   assert.match(judge, /- \[A\] pass \(by reviewer:vigivela\): the entry holds the text/);
   assert.match(judge, /You may run commands with run_command\./);
   assert.match(roleBrief(judgeRequest(false)), /You may not run commands\./);
+  // Where one of the service's checks failed, the evaluator is told so, and that it is asked all the same.
+  assert.doesNotMatch(judge, /failed on this work/);
+  const evidence = judgeRequest(true).evidence;
+  const failing = roleBrief({ ...judgeRequest(true), evidence: evidence.map((c) => ({ ...c, result: 'fail' as const })) });
+  assert.match(failing, /- \[A\] fail \(by reviewer:vigivela\): the entry holds the text\n\nWhat failed there goes back to the worker\. Judge your criteria all the same, [^\n]*answer "cannot_judge" for that criterion\./);
   // What the order did to each file is said for every one of them, and that it is not known where it is not.
   const file = { digest: 'sha256:aa', size: 12 };
   const candidate = roleBrief({
@@ -926,7 +931,7 @@ test('the four system texts are the product text word for word, each ends in the
   assert.match(PROPOSAL_RULES, /Write no criterion that only certain files are changed: the service itself brings nothing in from outside the deliverables\./);
   assert.match(negotiate, /a criterion that other files, or other parts of a file, stay as they were needs no person/);
   const judge = roleSystem(judgeRequest(true));
-  assert.ok(judge.startsWith("You are the evaluator of Vigivela, a service that has work done and then checks it itself. The work on the order below is done and the service's own checks passed."));
+  assert.ok(judge.startsWith("You are the evaluator of Vigivela, a service that has work done and then checks it itself. The work on the order below is done, and the service has run its own checks."));
   assert.match(judge, /Nothing from outside the deliverables is brought into the project\. .*where the list says that the changes in a file are not known, it does not settle what else was changed there\./);
   // A slip in the procedure does not stand against good work, and does not excuse bad work.
   assert.match(judge, /A procedure can be wrong itself[^\n]* judge the criterion by that[^\n]* That the work does otherwise is never the reason to call a procedure wrong\./);

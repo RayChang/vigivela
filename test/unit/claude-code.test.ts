@@ -454,6 +454,17 @@ test('the worker\'s brief shows the resolver\'s approach and each line of what i
   assert.doesNotMatch(returnedSection(request({ priorResolution: { approach: 'Only this.', evidence: [] } }))[0] ?? '', /What it found/);
   // No approach: no section, and no mention of one.
   assert.deepEqual(returnedSection(request({ purpose: 'execute', priorResolution: null })), []);
+
+  // What two looks found is one list. A point that nobody could settle while a check fails is the next review's, not the worker's.
+  const seen = (tool: string, observed: string) => ({ tool, args: { verdict: 'fail' }, passed: false, observed, testedDigest: null, checkedAt: 'now' });
+  const point = (criterionId: string, result: 'pass' | 'fail' | 'pending', tool: string, observed: string) => ({ criterionId, result, testedVersion: null, reviewer: 'r', evidence: seen(tool, observed) });
+  const back = (criteria: ReturnType<typeof point>[]): string =>
+    returnedSection(request({ purpose: 'execute', priorReview: { reviewId: 'rev', revision: 1, attempt: 1, candidate: 1, artifacts: [], criteria, passed: 0, total: criteria.length, createdAt: 'now', looks: [1, 2].map((look) => ({ look: look as 1 | 2, evaluator: 'e', model: 'm', why: null })) } as unknown as NonNullable<ExecutorRequest['priorReview']> })).join('\n');
+  const failing = back([point('A', 'fail', 'command', 'unit: exit status 1.'), point('H', 'fail', 'evaluator', 'It is too short.'), point('K', 'pending', 'evaluator', 'The tests do not start.')]);
+  assert.match(failing, /Criterion A was fail: unit: exit status 1\.\nCriterion H was fail: It is too short\./);
+  assert.match(failing, /Two evaluators looked at the same files, neither knowing what the other found: one fault may be told twice, in other words\./);
+  assert.doesNotMatch(failing, /Criterion K/);
+  assert.match(back([point('H', 'fail', 'evaluator', 'It is too short.'), point('K', 'pending', 'evaluator', 'No browser here.')]), /Criterion K was pending: No browser here\./);
   assert.doesNotMatch(workPrompt(request({ purpose: 'execute', workOrder: ORDER, returnReason: 'Criterion A failed.' })), /Another approach|separate look/);
 });
 

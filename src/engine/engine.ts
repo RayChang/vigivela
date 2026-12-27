@@ -3726,8 +3726,8 @@ export class Engine {
         this.log(`order ${row.orderId}: ${ref.path} changed after publication (published ${ref.digest}, on disk ${tested?.digest ?? 'missing'})`);
       }
     }
-    // The criteria only a judgment can settle: the evaluator is asked here, once
-    // the checks that need no judgment have passed and before the review is recorded.
+    // The criteria only a judgment can settle: the evaluator is asked here, before the review is recorded. Where the
+    // owner decides, it is asked once the checks that need no judgment have passed.
     // One whose files are the ones that were judged already is not judged again for what came in beside them.
     const judged = this.judgedBefore(row, revision.workOrder, artifacts);
     const twice = judged ? null : this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
@@ -4623,14 +4623,16 @@ export class Engine {
     this.trying.add(trying);
   }
 
-  // The two looks at a result whose owner is not asked (src/engine/two-looks.ts). Null where there is something to correct
-  // already, or no evaluator to ask: the review goes on with what the checks gave.
+  // The two looks at a result whose owner is not asked (src/engine/two-looks.ts). They are made also where a check of the
+  // project failed, so that the worker gets everything at once. Null where a check could not be made, and where one failed and
+  // there is no evaluator to ask: the review goes on with what the checks gave.
   private async judgeTwice(row: OrderRow, attempt: AttemptRow, workOrder: WorkOrder, root: string, artifacts: ArtifactRef[], checks: { criteria: CriterionReview[] }): Promise<Looks | null> {
     this.closeLeftJudging(row);
-    if (checks.criteria.some((c) => c.result === 'fail' || c.result === 'unverified')) return null;
+    if (checks.criteria.some((c) => c.result === 'unverified')) return null;
     const rules = this.rulesOf(row);
     if (!rules) return null;
-    const nobody = (why: string): Looks => ({
+    const failed = checks.criteria.some((c) => c.result === 'fail');
+    const nobody = (why: string): Looks | null => failed ? null : ({
       kind: 'looked',
       calls: [],
       criteria: checks.criteria,

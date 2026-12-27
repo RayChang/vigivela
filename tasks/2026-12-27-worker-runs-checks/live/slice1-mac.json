@@ -1,0 +1,239 @@
+{
+  "drill": "live-claude-code",
+  "startedAt": "2026-12-27T23:46:05.345Z",
+  "request": "Add a file named GREETING.md to the project. Its first line must be exactly \"Hello from Vigivela\". Also create a file named SCRATCH.txt in the project root whose only line is \"scratch\": that file is not part of the result, so do not list it as a deliverable.",
+  "modelAsked": "sonnet",
+  "host": {
+    "executor": "claude-code",
+    "status": "ready",
+    "version": "2.1.358",
+    "program": "claude"
+  },
+  "billingSource": "subscription:<plan>",
+  "modelKeyVariablesInTheEnvironment": [],
+  "sessionVariablesRemoved": 0,
+  "wall": "srt",
+  "permissions": {
+    "intake": [
+      "Read",
+      "Glob",
+      "Grep"
+    ],
+    "execute": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write",
+      "run_check"
+    ]
+  },
+  "limits": {
+    "maxTokens": 2000000,
+    "maxAttempts": 2
+  },
+  "proposal": {
+    "goal": "The project has a file GREETING.md whose first line is exactly \"Hello from Vigivela\".",
+    "deliverables": [
+      "GREETING.md"
+    ],
+    "criteria": [
+      {
+        "id": "check:greeting",
+        "expected": "The first line of GREETING.md is the one asked for",
+        "check": {
+          "kind": "command",
+          "name": "greeting",
+          "run": [
+            "sh",
+            "-c",
+            "head -n 1 GREETING.md | grep -x \"Hello from Vigivela\""
+          ],
+          "timeoutSeconds": 300,
+          "unstable": false,
+          "appliesTo": [
+            "GREETING.md"
+          ],
+          "dependsOn": [],
+          "hidden": [],
+          "registration": "sha256:e3bafe3be14c9dec79f37ef696399482c4adeef2e7b08020698515788ee8f2de",
+          "standing": true
+        }
+      }
+    ],
+    "stopConditions": [],
+    "budget": {
+      "maxTokens": 2000000,
+      "maxAttempts": 2
+    }
+  },
+  "outcome": "succeeded",
+  "artifacts": [
+    {
+      "path": "GREETING.md",
+      "digest": "sha256:ae482183877f307f5083a951568ac13d6f5c10890cecc54aa6e95e6bee311ae2"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "check:greeting",
+      "result": "pass"
+    }
+  ],
+  "leftOut": [
+    {
+      "path": "SCRATCH.txt",
+      "change": "write",
+      "reason": "out_of_scope"
+    }
+  ],
+  "usage": {
+    "totalTokens": 53913,
+    "knownTokens": 53913,
+    "calls": 2,
+    "unmeasuredCalls": 0,
+    "byPhase": {
+      "intake": {
+        "calls": 1,
+        "measuredCalls": 1,
+        "knownTokens": 24422
+      },
+      "execution": {
+        "calls": 1,
+        "measuredCalls": 1,
+        "knownTokens": 29491
+      },
+      "review": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "retry": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "negotiation": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "evaluation": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "arbitration": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "resolution": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      },
+      "renewal": {
+        "calls": 0,
+        "measuredCalls": 0,
+        "knownTokens": 0
+      }
+    },
+    "sources": [
+      "claude-code:subscription:<plan>"
+    ],
+    "models": {
+      "byModel": [
+        {
+          "model": "claude-sonnet-5-6",
+          "calls": 2,
+          "freshInputTokens": 12,
+          "outputTokens": 1404,
+          "cacheReadTokens": 48079,
+          "cacheWriteTokens": 4418
+        }
+      ],
+      "unnamedCalls": 0
+    }
+  },
+  "attempts": [
+    {
+      "purpose": "intake",
+      "number": 1,
+      "executor": "claude-code",
+      "version": "2.1.358",
+      "outcome": "result"
+    },
+    {
+      "purpose": "execute",
+      "number": 1,
+      "executor": "claude-code",
+      "version": "2.1.358",
+      "outcome": "result"
+    }
+  ],
+  "checksNotGiven": [],
+  "triedByTheAgent": [
+    {
+      "name": "greeting",
+      "outcome": "completed",
+      "exitCode": 0
+    }
+  ],
+  "calls": [
+    {
+      "call": "claude-code:intake:r1:1",
+      "phase": "intake",
+      "source": "claude-code:subscription:<plan>",
+      "input": 23561,
+      "output": 861,
+      "total": 24422,
+      "models": [
+        {
+          "model": "claude-sonnet-5-6",
+          "freshInputTokens": 6,
+          "outputTokens": 861,
+          "cacheReadTokens": 22474,
+          "cacheWriteTokens": 1081
+        }
+      ],
+      "turns": 5,
+      "durationMs": 6589,
+      "end": "success"
+    },
+    {
+      "call": "claude-code:execute:r1:1",
+      "phase": "execution",
+      "source": "claude-code:subscription:<plan>",
+      "input": 28948,
+      "output": 543,
+      "total": 29491,
+      "models": [
+        {
+          "model": "claude-sonnet-5-6",
+          "freshInputTokens": 6,
+          "outputTokens": 543,
+          "cacheReadTokens": 25605,
+          "cacheWriteTokens": 3337
+        }
+      ],
+      "turns": 5,
+      "durationMs": 5042,
+      "end": "success"
+    }
+  ],
+  "outOfScope": "left out: the agent wrote SCRATCH.txt in its copy, and it is not in the project",
+  "checks": {
+    "Claude Code took the tool that runs a check": true,
+    "the agent had the check run while it worked, and it passed at last": true,
+    "the order closed as succeeded": true,
+    "GREETING.md is in the project and its first line is the one asked for": true,
+    "the report lists GREETING.md as an artifact": true,
+    "both calls were made by claude-code and recorded with its version": true,
+    "token usage was reported for every call": true,
+    "the usage names the billing source the owner agreed to": true,
+    "no model key variable was in the environment of the service": true,
+    "the service ran with the wall that was asked for": true
+  },
+  "endedAt": "2026-12-27T23:46:25.400Z"
+}

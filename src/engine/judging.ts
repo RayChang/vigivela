@@ -8,6 +8,7 @@ import type { ContextDocument } from '../executor/adapter.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import type { CriterionVerdict, JudgeAnswer, JudgeArtifact, JudgeCriterion, JudgeFinding, JudgeRequest, JudgeResponse } from '../executor/roles.ts';
 import type { CheckRunOutcome } from '../store/checks.ts';
+import { workerCriterion } from './holdout.ts';
 
 // The limits of the `run` tool.
 export const RUNS_PER_CALL = 20;
@@ -227,18 +228,39 @@ export function secondLookCriteria(workOrder: WorkOrder, checked: readonly Crite
   const own = workOrder.criteria.filter((c) => c.from === undefined);
   if (judged.some((j) => own.some((c) => c.id === j.criterionId))) return judged;
   const byProgram = own.filter((c) => !isHuman(c));
+  // Of a check with hidden paths, only what the worker may know.
+  const shownOf = (c: Criterion): CriterionReview | undefined => checked.filter((r) => r.criterionId === c.id).map((r) => workerCriterion(r, c))[0];
   const mine = (byProgram.length > 0 ? byProgram : own).map((c) => ({
     criterionId: c.id,
     expected: c.expected,
     procedure: isHuman(c)
       ? c.check.instructions
-      : `A program checked this and reported: ${checked.find((r) => r.criterionId === c.id)?.evidence?.observed ?? 'it passes'} Find out whether the work does what was expected, and not only what the program looked at.`,
+      : `A program checked this and reported: ${shownOf(c)?.evidence?.observed ?? 'it passes'} Find out whether the work does what was expected, and not only what the program looked at.`,
   }));
   return [...mine, ...judged];
 }
 
+// A point that failed already and that the second look fails as well: the worker hears both. Whether two texts tell of
+// the same fault the service cannot know. The point stays the first's; beside it stand the files at fault of either.
+function failedTwice(base: CriterionReview, second: CriterionReview): CriterionReview {
+  const [own, other] = [base.evidence, second.evidence];
+  if (!own || !other) return base;
+  if (own.tool !== 'evaluator') return { ...base, evidence: { ...own, observed: `${own.observed} An evaluator that looked at it says: ${other.observed}` } };
+  const beside = [...new Set([own, other].flatMap((e) => (typeof e.args.beside === 'string' ? e.args.beside.split(', ') : [])))].join(', ');
+  return {
+    ...base,
+    evidence: {
+      ...own,
+      args: { ...own.args, ...(other.args.verdict === 'fail' ? { verdict: 'fail' } : {}), ...(beside === '' ? {} : { beside }) },
+      observed: `${own.observed} A second look, which did not know of the first, says: ${other.observed}`,
+      runs: [...(own.runs ?? []), ...(other.runs ?? [])],
+    },
+  };
+}
+
 // A review's criteria after both looks. `before` is the review before it of the same agreement.
 //   - What the second look fails goes back like any other failure, though the first passed it.
+//   - What failed already keeps that, with what the second look says of it where it fails it too.
 //   - What it failed in the review before as well, and the first passes, the two cannot settle: with nothing else at fault the
 //     point stays open (`pending`), with what the second saw.
 //   - What the first could not judge takes the second's pass.
@@ -248,7 +270,8 @@ export function afterBothLooks(checked: readonly CriterionReview[], first: reado
   const merged = checked.map((own): { review: CriterionReview; again: CriterionReview | null } => {
     const base = first.find((r) => r.criterionId === own.criterionId) ?? own;
     const found = second.find((r) => r.criterionId === own.criterionId);
-    if (!found?.evidence || base.result === 'fail') return { review: base, again: null };
+    if (!found?.evidence) return { review: base, again: null };
+    if (base.result === 'fail') return { review: found.result === 'fail' ? failedTwice(base, found) : base, again: null };
     const said: CriterionReview = { ...found, evidence: { ...found.evidence, args: { ...found.evidence.args, look: 'second' } } };
     if (said.result === 'fail') return { review: said, again: base.result === 'pass' && failedBefore.has(failureName(said)) ? { ...said, result: 'pending', testedVersion: null, reviewer: 'person' } : null };
     return { review: said.result === 'pass' && base.result === 'pending' && mayPass.has(own.criterionId) ? said : base, again: null };

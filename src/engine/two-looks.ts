@@ -1,7 +1,9 @@
 // Judging a result that nobody is asked about: the evaluator looks as at every
-// review, and where it finds no fault the same agent looks once more, with a
-// stronger model where it has one. Who is asked, in which order, and what
-// becomes of a look that fails. The engine makes the calls (`ask`).
+// review, and the same agent looks once more, with a stronger model where it
+// has one. Both look whatever a check or the first look found, so that the
+// worker gets everything at once; the second is not told what the first found.
+// Who is asked, in which order, and what becomes of a look that fails. The
+// engine makes the calls (`ask`).
 import type { CriterionReview, Review, ReviewLook, WorkOrder } from '../core/contracts.ts';
 import { writersOf } from '../executor/looks.ts';
 import type { JudgeCriterion, JudgeResponse } from '../executor/roles.ts';
@@ -19,7 +21,7 @@ export interface Looker {
 
 export interface LooksInput {
   workOrder: WorkOrder;
-  // What the checks that need no judgment gave: none fails.
+  // What the checks that need no judgment gave. Some may have failed; none is `unverified`.
   checked: readonly CriterionReview[];
   // The review before this one of the same agreement.
   before: Pick<Review, 'criteria'> | null;
@@ -117,14 +119,13 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
   const own = evaluatorCriteria(input.workOrder);
   const first = own.length > 0 ? await look(1, [input.first], own) : null;
   if (first && 'kind' in first) return first;
-  const after = afterBothLooks(input.checked, first?.reviews ?? [], [], input.workOrder, null);
-  const failedAtFirst = after.some((c) => c.result === 'fail');
-  const second = failedAtFirst ? null : await look(2, await input.second(), secondLookCriteria(input.workOrder, input.checked));
-  if (second && 'kind' in second) return second;
+  const second = await look(2, await input.second(), secondLookCriteria(input.workOrder, input.checked));
+  if ('kind' in second) return second;
 
   const made = [first, second].flatMap((d) => (d?.reviews ? [d] : []));
-  const criteria = second?.reviews ? afterBothLooks(input.checked, first?.reviews ?? [], second.reviews, input.workOrder, input.before) : after;
-  const asks = made.length === 0 || first?.unfit === true || second?.unfit === true;
+  const criteria = afterBothLooks(input.checked, first?.reviews ?? [], second.reviews ?? [], input.workOrder, input.before);
+  // What failed goes back to the worker, whoever looked: a person is asked about a result that nothing speaks against.
+  const asks = !criteria.some((c) => c.result === 'fail') && (made.length === 0 || first?.unfit === true || second.unfit);
   const looks = [first, second].flatMap((d) => (d ? [d.look] : []));
   return {
     kind: 'looked',
@@ -133,7 +134,7 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
     looks,
     asks,
     conclusion: conclusionOf({ criteria, looks }, asks, made.length, looks.flatMap((l) => (l.why ? [`${l.look === 1 ? 'First' : 'Second'} look: ${l.why}`] : []))),
-    by: made.at(-1)?.call ?? second?.call ?? first?.call ?? null,
+    by: made.at(-1)?.call ?? second.call ?? first?.call ?? null,
   };
 }
 
@@ -141,7 +142,12 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
 function conclusionOf(review: Pick<Review, 'criteria' | 'looks'>, asks: boolean, made: number, missing: readonly string[]): JudgmentConclusion {
   const { criteria } = review;
   const failed = criteria.filter((c) => c.result === 'fail');
-  if (failed.length > 0) return { verdict: 'deny', reason: `An evaluator failed ${failed.map((c) => `${c.criterionId}: ${c.evidence?.observed ?? ''}`).join('; ')}` };
+  if (failed.length > 0) {
+    const byCheck = failed.filter((c) => c.evidence?.tool !== 'evaluator').map((c) => c.criterionId);
+    const byLook = failed.filter((c) => c.evidence?.tool === 'evaluator').map((c) => `${c.criterionId}: ${c.evidence?.observed ?? ''}`);
+    const looked = byLook.length > 0 ? `An evaluator failed ${byLook.join('; ')}` : made > 0 ? 'No evaluator found another fault.' : `No evaluator looked at the result. ${missing.join(' ')}`;
+    return { verdict: 'deny', reason: `${byCheck.length > 0 ? `A check failed ${byCheck.join(', ')}. ` : ''}${looked}` };
+  }
   if (asks) return { verdict: 'escalate', reason: `${made === 0 ? 'No evaluator looked at the result' : 'Only one of the two evaluators may look at the result'}, so a person decides. ${missing.join(' ')}` };
   const open = criteria.filter((c) => c.result !== 'pass').map((c) => c.criterionId);
   return {

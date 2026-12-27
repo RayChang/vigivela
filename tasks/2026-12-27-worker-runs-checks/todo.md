@@ -12,9 +12,9 @@ The user's word, 2026-12-27: "approve", to the question whether to design the ne
 - [x] The design checked before the user decides (`/cove`, the user, 2026-12-27): `cove.md`; design corrected
 - [x] The user agrees to the corrected design, the narrower A1 and the changes to the specification included ("approve", 2026-12-28)
 - [x] Slice 1, Claude Code, on Linux: built, tested, one real order (`live/slice1-linux.json`)
-- [ ] Slice 1, the same real order on the Mac
+- [x] Slice 1, the same real order on the Mac (`live/slice1-mac.json`)
 - [x] Slice 2, Codex and the model API: built and tested, no real order (see Working notes)
-- [ ] Slice 3, all faults in one round
+- [x] Slice 3, all faults in one round
 - [ ] Slice 4, ran or only read
 - [ ] The specification, the knowledge base, `tasks/open-items.md`
 - [ ] Slice 5: fresh verifier, both suites once, one real order with a planted fault
