@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-28] capture | The worker runs the project's checks
+- `decisions/worker-runs-checks.md` (new): the reasons and what the trials showed.
+- `decisions/sandbox-runtime-wall.md`: "The agent still runs no commands" is outdated in part.
+
 ## [2026-12-25] capture | What was put right was not what was sent
 - `lessons/sending-results.md` (new): a comparison that always said "the same", and a permission taken for content it was not given for.
 

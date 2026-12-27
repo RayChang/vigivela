@@ -76,7 +76,7 @@ An order that met the five-hour or the weekly limit used up its attempts within 
 ## What stays open
 
 - The limit of a subscription is recognised by the program's error status 429. That rests on nine refusals in interactive sessions of one machine (2026-11-18 to 2026-12-13, at the five-hour and the weekly limit) and on one user's report of a run in print mode; Vigivela itself never met it.
-- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands. Its login read-only was solved by the renewal above; whether the real program renews behind Vigivela's wall day after day is a live check of step 5 of the first version ([[lessons/claude-login-renewal]]).
+- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands of its own; since 0.6.0 it may have the accepted checks run by name (`src/executor/claude-control.ts`). Its login read-only was solved by the renewal above; whether the real program renews behind Vigivela's wall day after day is a live check of step 5 of the first version ([[lessons/claude-login-renewal]]).
 - The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
 - On a Mac, a login of Vigivela's own outside the service's home cannot be written beside by the agent, because the Mac wall moves only directories of the home into the process's own home ([[lessons/claude-login-renewal]]). The default place is in the home. The ways and the recommendation are open item 3 of `tasks/2026-12-17-claude-login-renewal/todo.md`: the wall moves such a directory too. That changes a rule of the Mac wall, so it waits for the user.
 

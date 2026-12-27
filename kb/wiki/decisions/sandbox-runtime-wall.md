@@ -1,12 +1,12 @@
 ---
 title: The wall with a way out (sandbox runtime)
-summary: The default wall engine, built on Anthropic's sandbox runtime — it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands.
+summary: The default wall engine, built on Anthropic's sandbox runtime — it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands of its own.
 category: decisions
 tags: [decisions, containment, executors, dependencies]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-order-to-request/live/results.md]
 created: 2026-12-13
-updated: 2026-12-24
+updated: 2026-12-28
 ---
 
 # The wall with a way out (sandbox runtime)
@@ -38,7 +38,9 @@ The adapter names the file of the login by its path and neither it nor the servi
 
 Who pays is asked outside the wall with the variables the call gets, because a model key among the service's variables changes the answer and does not pass the wall.
 
-## The agent still runs no commands
+## The agent runs no commands of its own
+
+> **Status: Outdated** (2026-12-28) — was "The agent still runs no commands". It may now have the project's accepted checks run, by name, behind the inner wall the last sentence asks for: [[decisions/worker-runs-checks]]. For any other command what follows still holds.
 
 The whole agent is behind one wall, so a command it runs finds what the agent finds: the login, and the model's host, which serves every account. A command could hand the login or the project's files to another account there, and the wall cannot tell that from the agent's own calls. With file tools only, nothing behind the wall can send anything except through the agent's model calls. The service runs the registered checks on what the agent delivers, behind a wall with no network. Letting the agent run commands needs an inner wall without the login and without network first; that is the user's to decide.
 

@@ -16,7 +16,7 @@ The user's word, 2026-12-27: "approve", to the question whether to design the ne
 - [x] Slice 2, Codex and the model API: built and tested, no real order (see Working notes)
 - [x] Slice 3, all faults in one round
 - [x] Slice 4, ran or only read
-- [ ] The specification, the knowledge base, `tasks/open-items.md`
+- [x] The specification, README, the knowledge base, `tasks/open-items.md`, version 0.6.0
 - [ ] Slice 5: fresh verifier, both suites once, one real order with a planted fault
 
 ## Dispatch
@@ -33,11 +33,14 @@ Not split. The slices are one chain over the same files (`src/engine/engine.ts`,
 - **Found by a test of slice 1:** the program's result can come before the service holds its input, and the input then stayed open until the call's limit. Fixed.
 - **Codex and the model API had no real order:** no key for the model API is on either machine, and the user works with the Claude subscription. Falsified by the first real order with either.
 
-## Follow-ups, to `tasks/open-items.md` when the design is agreed
+- **A pass a person gave** stands in the request under a heading of its own ("Judged by a person"), which the design does not name: that it was run is not known. It is shown only where there is one.
+- **`vigivela open` shows every group,** since what a check does not cover now stands with its point and not under "Not confirmed".
+- **Where the first look only read a point and the second ran it,** the point stands on the second's look.
+- **The evaluator's question changed,** so each evaluator is tried once more with the shipped cases before its next order (`SHIPPED_DIGEST`).
 
-- A check without hidden paths can read, at a review, the files another check hides, and its output goes to the worker (`commandChecksOn`, `src/engine/engine.ts`). From reading; needs a test that goes red first.
-- `resolveCriteria` (`src/engine/registered.ts`) drops a criterion under a standing check's ID without telling the person when it differs from that check.
-- What "Not in this version" of the design lists.
+## Follow-ups
+
+In `tasks/open-items.md`, section 5, "After the review of the eight real orders".
 
 ## Results
 

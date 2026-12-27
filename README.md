@@ -4,22 +4,22 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.5.3: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.3); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.6.0: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.5.3); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
 1. **You submit a request.** `vigivela submit` stores it and prints an order ID. From then on the service has the order; your terminal or conversation can end.
 2. **The order is agreed before any work.** The coding agent reads the project and drafts an agreement: the criteria the result must meet, the files it may deliver and a budget. What is unclear is asked at once, in your terminal or later with `vigivela reply`. Nothing starts until you approve the agreement, or it meets the rules you accepted.
-3. **The work runs behind a wall.** The agent reads and edits a copy of the project inside a sandbox; it runs no commands and never sees your keys. Only changes inside the agreed deliverables are brought back; the review lists anything left out and why.
+3. **The work runs behind a wall.** The agent reads and edits a copy of the project inside a sandbox and never sees your keys. It can have the service run the checks you accepted, by name and in a sandbox of their own, so that it finds its faults before it hands the work in; it runs no other command. Only changes inside the agreed deliverables are brought back; the review lists anything left out and why.
 4. **The result is checked against the agreement.** The service runs the checks you registered for the project (commands in `.vigivela/checks.json`, used only after you accept them) on the delivered version. A criterion that needs a judgment comes to you, or, where your project's policy allows it, goes to an evaluator, a separate call that did not do the work. Work that fails a criterion goes back with the reason.
-5. **You take the result in.** In a project under git each order works on a branch of its own, and nothing of yours changes meanwhile. The finished result waits on that branch, or goes to GitHub, GitLab or another git host as a request that you merge. Its text says what was done, what could not be confirmed and how to try it. Without git, results are written into the project.
+5. **You take the result in.** In a project under git each order works on a branch of its own, and nothing of yours changes meanwhile. The finished result waits on that branch, or goes to GitHub, GitLab or another git host as a request that you merge. Its text says what was done, what could not be confirmed and how to try it, what an AI only read, and what was confirmed by running it. Without git, results are written into the project.
 6. **The order closes with a report.** The report shows which criteria passed on the first delivery and on the final one, how often the work went back, what the order cost in tokens, and what remains open.
 
 ### Without you between the start and the result
 
 At `vigivela init` you can say yes to one question: may Vigivela start, check and deliver by itself? From then on you place an order, answer what is unclear, and meet it again as a finished result.
 
-- **A second look at every order.** After the first evaluator, a second one looks at the result: a stronger model where your plan has one, else the same with more effort. What it finds goes back to the worker.
+- **Two looks at every result.** After the first evaluator, a second one looks: a stronger model where your plan has one, else the same with more effort. What the checks and both of them find goes back to the worker in one go.
 - **What cannot be confirmed is said.** A point that needs your eyes or a device does not stop the order. It is delivered as not confirmed, with how to try it.
 - **What is known to fail is never delivered.** Then, and where a login ended, more money would be spent, or something protected would change, the order stops and asks you.
 - **The merge is always yours.** It says that you took the result in. Whether it is right you find out by trying it (`vigivela open`), and a fault you find later is counted (`vigivela fault`, `vigivela numbers`).
